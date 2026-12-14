@@ -1,0 +1,263 @@
+//! Static catalog metadata. The array length binds the processor's parameter
+//! count to its controls so a host can never supply a stale declared count.
+use crate::processor::{make, Dual, Effect, Kernel};
+
+/// Vendor shown in plug-in browsers for both macOS formats.
+pub const VENDOR: &str = "rsAirwindows";
+const NAME_PREFIX: &str = "rs";
+
+/// Stable plug-in identity, controls and processor constructor shared by both hosts.
+#[derive(Debug)]
+pub struct Descriptor {
+    /// Original case-sensitive name for source lookups and stable bundle IDs.
+    /// Use [Self::plugin_name] for display in the host.
+    pub name: &'static str,
+    /// Stable six-byte ID shared by both adapters, including the `rs` prefix.
+    pub id: &'static str,
+    dynamic_latency: Option<fn(f64) -> u32>,
+    /// Host controls in the order used by automation and saved sessions.
+    pub params: &'static [Parameter],
+    /// Whether the processor uses independent mono kernels for each channel.
+    pub mono: bool,
+    /// Nominal delay at 44.1 kHz. Hosts should use [Self::latency_at].
+    pub latency: u32,
+    /// Allocate one fresh processor. Call before entering the audio callback.
+    pub create: fn() -> Box<dyn Effect>,
+}
+
+/// A normalized control. [Descriptor::display] converts its value for the host.
+#[derive(Debug)]
+pub struct Parameter {
+    /// Host-facing control label.
+    pub name: &'static str,
+    /// Normalized value loaded by a new instance, between zero and one.
+    pub default: f32,
+    pub(crate) unit: &'static str,
+    pub(crate) scale: Scale,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Scale {
+    Normalized,
+    Linear { min: f64, span: f64 },
+    Curve(fn(f64) -> f64),
+    Custom(fn(f64) -> f64, fn(&str) -> Option<f64>),
+    Menu(Menu),
+}
+
+/// A menu and its exact bin boundaries, shared by the kernel and host.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Menu {
+    pub(crate) labels: &'static [&'static str],
+    select: fn(f64, f64) -> usize,
+}
+
+impl Menu {
+    /// Original VST selectors keep the upper endpoint in the last bin.
+    pub(crate) const fn new(labels: &'static [&'static str]) -> Self {
+        Self::with_selector(labels, |x, count| (x * (count - 0.001)) as usize)
+    }
+
+    /// Original AU selectors round a one-based Float32 index to the nearest integer.
+    pub(crate) const fn indexed(labels: &'static [&'static str]) -> Self {
+        Self::with_selector(labels, |x, count| {
+            let raw = (1.0 + x * (count - 1.0)) as f32;
+            (f64::from(raw) + 0.5).floor() as usize - 1
+        })
+    }
+
+    pub(crate) const fn with_selector(
+        labels: &'static [&'static str],
+        select: fn(f64, f64) -> usize,
+    ) -> Self {
+        assert!(labels.len() >= 2);
+        let mut i = 0;
+        while i < labels.len() {
+            assert!(!labels[i].is_empty());
+            i += 1;
+        }
+        Self { labels, select }
+    }
+
+    /// Both callers supply a finite, normalized control at kernel precision.
+    pub(crate) fn index(self, value: f32) -> usize {
+        (self.select)(f64::from(value), self.labels.len() as f64)
+    }
+}
+
+impl Parameter {
+    pub(crate) const fn new(name: &'static str, default: f32) -> Self {
+        assert!(!name.is_empty());
+        assert!(default >= 0.0 && default <= 1.0);
+        Self {
+            name,
+            default,
+            unit: "",
+            scale: Scale::Normalized,
+        }
+    }
+
+    pub(crate) const fn unit(self, unit: &'static str) -> Self {
+        Self { unit, ..self }
+    }
+
+    pub(crate) const fn linear(self, min: f64, max: f64) -> Self {
+        let span = max - min;
+        assert!(span.is_finite() && span > 0.0);
+        Self {
+            scale: Scale::Linear { min, span },
+            ..self
+        }
+    }
+
+    /// Monotonically increasing, possibly quantized. The host inverts the
+    /// same function for text edits.
+    pub(crate) const fn curve(self, curve: fn(f64) -> f64) -> Self {
+        Self {
+            scale: Scale::Curve(curve),
+            ..self
+        }
+    }
+
+    pub(crate) const fn menu(self, menu: Menu) -> Self {
+        Self {
+            scale: Scale::Menu(menu),
+            ..self
+        }
+    }
+
+    /// Linear amplitude in [0, 1], including silence. Only parameters opting
+    /// into this scale reference the logarithmic conversion functions.
+    pub(crate) const fn decibels(self) -> Self {
+        Self {
+            unit: "dB",
+            scale: Scale::Custom(
+                |x| 20.0 * x.log10(),
+                |text| {
+                    if text.eq_ignore_ascii_case("-inf") {
+                        return Some(0.0);
+                    }
+                    let value = text.parse::<f64>().ok()?;
+                    (value.is_finite() && value <= 0.0).then(|| 10.0_f64.powf(value / 20.0))
+                },
+            ),
+            ..self
+        }
+    }
+
+    /// Convert a normalized control to its physical value or zero-based menu index.
+    pub(crate) fn plain(&self, x: f64) -> f64 {
+        match self.scale {
+            Scale::Normalized => x,
+            Scale::Linear { min, span } => x * span + min,
+            Scale::Curve(curve) | Scale::Custom(curve, _) => curve(x),
+            Scale::Menu(menu) => menu.index(x as f32) as f64,
+        }
+    }
+}
+
+impl Descriptor {
+    /// Effect name shown in the host and used for the bundle and executable.
+    pub fn plugin_name(&self) -> String {
+        format!("{NAME_PREFIX}{}", self.name)
+    }
+
+    /// Build and test tools also accept the original spelling for existing scripts.
+    pub fn matches_name(&self, name: &str) -> bool {
+        name == self.name || name.strip_prefix(NAME_PREFIX) == Some(self.name)
+    }
+
+    pub(crate) const fn stereo<K: Kernel<N> + 'static, const N: usize>(
+        name: &'static str,
+        id: &'static str,
+        params: &'static [Parameter; N],
+    ) -> Self {
+        let bytes = id.as_bytes();
+        assert!(!name.is_empty());
+        assert!(id.len() == 6 && bytes[0] == b'r' && bytes[1] == b's');
+        let mut i = 2;
+        while i < bytes.len() {
+            assert!(bytes[i] >= 32 && bytes[i] <= 126);
+            i += 1;
+        }
+        Self {
+            name,
+            id,
+            dynamic_latency: None,
+            params,
+            mono: false,
+            latency: 0,
+            create: make::<K, N>,
+        }
+    }
+
+    /// A mono AU can also be loaded by a stereo host. Never share its state
+    /// between the two channels.
+    pub(crate) const fn mono<K: Kernel<N> + 'static, const N: usize>(
+        name: &'static str,
+        id: &'static str,
+        params: &'static [Parameter; N],
+    ) -> Self {
+        Self {
+            mono: true,
+            ..Self::stereo::<Dual<K>, N>(name, id, params)
+        }
+    }
+
+    pub(crate) const fn with_latency(mut self, samples: u32) -> Self {
+        self.latency = samples;
+        self
+    }
+
+    pub(crate) const fn with_rate_dependent_latency(
+        mut self,
+        samples: fn(f64) -> u32,
+        nominal: u32,
+    ) -> Self {
+        self.latency = nominal;
+        self.dynamic_latency = Some(samples);
+        self
+    }
+
+    /// Delay in samples for host compensation at the supplied rate in Hz.
+    pub fn latency_at(&self, rate: f64) -> u32 {
+        self.dynamic_latency
+            .map_or(self.latency, |latency| latency(rate))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Precision;
+
+    #[derive(Default)]
+    struct Passthrough;
+
+    impl<const N: usize> Kernel<N> for Passthrough {
+        fn render(&mut self, _: Precision, _: f64, _: &[f32; N], _: &mut [f64], _: &mut [f64]) {}
+    }
+
+    #[test]
+    fn readouts_follow_parameters_across_effects_and_positions() {
+        const GAIN: Parameter = Parameter::new("Gain", 0.5).linear(-12.0, 12.0).unit("dB");
+        const MODE: Parameter = Parameter::new("Mode", 0.0).menu(Menu::new(&["Low", "High"]));
+        // Exercise slots beyond the former 37-control display table.
+        const MANY: [Parameter; 64] = {
+            let mut params = [const { Parameter::new("Level", 0.5) }; 64];
+            params[62] = MODE;
+            params[63] = GAIN;
+            params
+        };
+        let small = Descriptor::stereo::<Passthrough, _>("Small", "rssmll", &[GAIN, MODE]);
+        let large = Descriptor::stereo::<Passthrough, _>("Large", "rslrge", &MANY);
+        for (effect, gain, mode) in [(&small, 0, 1), (&large, 63, 62)] {
+            assert_eq!(effect.unit(gain), "dB");
+            assert_eq!(effect.display(gain, 0.75), "6");
+            assert_eq!(effect.parse_display(gain, "6 dB"), Some(0.75));
+            assert_eq!(effect.menu_steps(mode), 1);
+            assert_eq!(effect.display(mode, 1.0), "High");
+            assert_eq!(effect.parse_display(mode, "low"), Some(0.0));
+        }
+    }
+}

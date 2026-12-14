@@ -1,0 +1,52 @@
+[workspace]
+members = ["dsp", "vst3", "au", "validation", "macos"]
+resolver = "2"
+
+[profile.release]
+codegen-units = 64
+
+[profile.dev]
+debug = 0
+
+[workspace.dependencies]
+atomic_refcell = "0.1"
+objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = [
+    "std", "AUComponent", "AudioComponent", "AudioUnitProperties",
+    "objc2-core-audio-types", "objc2-core-foundation"
+] }
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["CoreAudioBaseTypes"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std", "CFString", "CFDictionary", "CFNumber", "CFData"
+] }
+vst3 = "0.3"
+
+# BeautifulRust checks shared by the DSP library, host adapters and tools.
+# Keep the intentional sample conversions, coefficient precision and explicit
+# processing order in the kernels. Review those with the audio comparisons.
+[workspace.lints.rust]
+rust_2018_idioms = { level = "warn", priority = -1 }
+unsafe_op_in_unsafe_fn = "deny"
+unreachable_pub = "warn"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "warn"
+missing_panics_doc = "warn"
+missing_errors_doc = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+clone_on_ref_ptr = "warn"
+redundant_clone = "warn"
+rc_buffer = "warn"
+exhaustive_enums = "warn"
+string_add = "warn"
+wildcard_imports = "warn"
+dbg_macro = "warn"
+todo = "warn"
+cast_lossless = "warn"
+format_push_string = "warn"
+redundant_closure_for_method_calls = "warn"
+needless_raw_string_hashes = "warn"

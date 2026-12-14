@@ -1,0 +1,22 @@
+[package]
+name = "airwindows-au"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+airwindows-dsp = { path = "../dsp" }
+atomic_refcell.workspace = true
+objc2-audio-toolbox.workspace = true
+objc2-core-audio-types.workspace = true
+objc2-core-foundation.workspace = true
+
+[dev-dependencies]
+libloading = "0.8"
+
+[lints]
+workspace = true

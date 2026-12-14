@@ -1,0 +1,410 @@
+//! Native `AUv2` dispatch. The host owns an opaque, stable pointer from Factory
+//! to Close and serializes those lifecycle calls against every selector.
+//! During use, selectors take only shared references. Concurrent parameter
+//! changes are atomic. Processing state has one non-blocking mutable borrower.
+#![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
+
+mod kernel;
+mod properties;
+mod render;
+mod state;
+
+use airwindows_dsp::{CATALOG, Descriptor};
+use atomic_refcell::AtomicRefCell;
+use kernel::{Controls, Kernel};
+use objc2_audio_toolbox::{
+    self as au, AudioComponentDescription, AudioComponentPlugInInterface, AudioUnit,
+};
+use std::ffi::c_void;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+
+const TYPE: u32 = u32::from_be_bytes(*b"aufx");
+const MANUFACTURER: u32 = u32::from_be_bytes(*b"rsAw");
+const BUSY: i32 = au::kAudioUnitErr_CannotDoInCurrentContext;
+type Status = Result<(), i32>;
+
+// C's AudioComponentMethod is an erased function pointer. On macOS function
+// and data pointers have the same representation. Return the address without
+// ever invoking a typed callback via a variadic signature.
+#[repr(C)]
+struct Interface {
+    open: extern "C" fn(&mut Plugin, AudioUnit) -> i32,
+    close: extern "C" fn(Box<Plugin>) -> i32,
+    lookup: extern "C" fn(i16) -> *const c_void,
+    reserved: *mut c_void,
+}
+
+const _: () = assert!(
+    size_of::<Interface>() == size_of::<AudioComponentPlugInInterface>(),
+    "AU dispatch table must fit the SDK plug-in interface"
+);
+
+#[repr(C)]
+struct Plugin {
+    interface: Interface,
+    instance: AudioUnit,
+    subtype: u32,
+    desc: &'static Descriptor,
+    controls: Controls,
+    setup: AtomicRefCell<render::Setup>,
+    kernel: AtomicRefCell<Option<Kernel>>,
+    listeners: AtomicRefCell<Vec<properties::Listener>>,
+    last_error: AtomicI32,
+}
+
+// SAFETY: Unique export referenced by factoryFunction in our bundle manifest.
+// AudioComponent supplies a valid description. C owns the returned allocation
+// exclusively until Close consumes it as a Box (same ABI as Plugin *).
+#[unsafe(export_name = "rsAirwindowsFactory")]
+extern "C" fn factory(desc: Option<&AudioComponentDescription>) -> *mut Plugin {
+    let Some(desc) = desc else { return null_mut() };
+    if desc.componentType != TYPE || desc.componentManufacturer != MANUFACTURER {
+        return null_mut();
+    }
+    let subtype = desc.componentSubType;
+    let Some(desc) = CATALOG
+        .iter()
+        .find(|d| d.id.as_bytes().get(2..) == Some(&subtype.to_be_bytes()))
+    else {
+        return null_mut();
+    };
+    Box::into_raw(Box::new(Plugin::new(desc, subtype)))
+}
+
+impl Plugin {
+    fn new(desc: &'static Descriptor, subtype: u32) -> Self {
+        Self {
+            interface: Interface {
+                open,
+                close,
+                lookup,
+                reserved: null_mut(),
+            },
+            instance: null_mut(),
+            subtype,
+            desc,
+            controls: Controls::new(desc),
+            setup: AtomicRefCell::new(render::Setup::default()),
+            kernel: AtomicRefCell::new(None),
+            listeners: AtomicRefCell::new(Vec::new()),
+            last_error: AtomicI32::new(0),
+        }
+    }
+}
+
+extern "C" fn open(unit: &mut Plugin, instance: AudioUnit) -> i32 {
+    unit.instance = instance;
+    0
+}
+
+extern "C" fn close(_unit: Box<Plugin>) -> i32 {
+    0
+}
+
+extern "C" fn lookup(selector: i16) -> *const c_void {
+    let Ok(selector) = u32::try_from(selector) else {
+        return null();
+    };
+    match selector {
+        au::kAudioUnitInitializeSelect => initialize as _,
+        au::kAudioUnitUninitializeSelect => uninitialize as _,
+        au::kAudioUnitResetSelect => reset as _,
+        au::kAudioUnitGetParameterSelect => get_parameter as _,
+        au::kAudioUnitSetParameterSelect => set_parameter as _,
+        au::kAudioUnitGetPropertyInfoSelect => properties::info as _,
+        au::kAudioUnitGetPropertySelect => properties::get as _,
+        au::kAudioUnitSetPropertySelect => properties::set as _,
+        au::kAudioUnitAddPropertyListenerSelect => properties::listen as _,
+        au::kAudioUnitRemovePropertyListenerSelect => properties::remove as _,
+        au::kAudioUnitRemovePropertyListenerWithUserDataSelect => properties::remove_exact as _,
+        au::kAudioUnitAddRenderNotifySelect => render::add_notify as _,
+        au::kAudioUnitRemoveRenderNotifySelect => render::remove_notify as _,
+        au::kAudioUnitRenderSelect => render::render as _,
+        au::kAudioUnitProcessSelect => render::process as _,
+        _ => null(),
+    }
+}
+
+fn guard(task: impl FnOnce() -> Status) -> i32 {
+    match catch_unwind(AssertUnwindSafe(task)) {
+        Ok(Ok(())) => 0,
+        Ok(Err(status)) => status,
+        Err(_) => au::kAudioUnitErr_FailedInitialization,
+    }
+}
+
+impl Plugin {
+    fn channels(&self) -> u32 {
+        if self.desc.mono { 1 } else { 2 }
+    }
+
+    fn initialize(&self) -> Status {
+        let setup = self.setup.try_borrow().map_err(|_| BUSY)?;
+        let mut kernel = self.kernel.try_borrow_mut().map_err(|_| BUSY)?;
+        if setup.rates[0] != setup.rates[1] {
+            return Err(au::kAudioUnitErr_FormatNotSupported);
+        }
+        if kernel.is_none() {
+            self.controls.reset()?;
+            *kernel = Some(Kernel::new(
+                self.desc,
+                setup.max_frames as usize,
+                setup.rates[1],
+            ));
+        }
+        self.last_error.store(0, Relaxed);
+        Ok(())
+    }
+}
+
+extern "C" fn initialize(unit: &Plugin) -> i32 {
+    guard(|| unit.initialize())
+}
+
+extern "C" fn uninitialize(unit: &Plugin) -> i32 {
+    guard(|| {
+        *unit.kernel.try_borrow_mut().map_err(|_| BUSY)? = None;
+        Ok(())
+    })
+}
+
+extern "C" fn reset(unit: &Plugin, scope: u32, elem: u32) -> i32 {
+    guard(|| {
+        if elem != 0 {
+            return Err(au::kAudioUnitErr_InvalidElement);
+        }
+        if scope > au::kAudioUnitScope_Output {
+            return Err(au::kAudioUnitErr_InvalidScope);
+        }
+        let mut state = unit.kernel.try_borrow_mut().map_err(|_| BUSY)?;
+        unit.controls.reset()?;
+        if let Some(kernel) = state.as_mut() {
+            kernel.reset();
+        }
+        unit.last_error.store(0, Relaxed);
+        Ok(())
+    })
+}
+
+extern "C" fn get_parameter(
+    unit: &Plugin,
+    id: u32,
+    scope: u32,
+    elem: u32,
+    out: Option<&mut std::mem::MaybeUninit<f32>>,
+) -> i32 {
+    let Some(value) = unit.controls.params.get(id as usize) else {
+        return au::kAudioUnitErr_InvalidParameter;
+    };
+    let Some(out) = out else {
+        return au::kAudioUnitErr_InvalidParameter;
+    };
+    if scope != 0 || elem != 0 {
+        return au::kAudioUnitErr_InvalidParameter;
+    }
+    out.write(f32::from_bits(value.load(Relaxed)));
+    0
+}
+
+extern "C" fn set_parameter(
+    unit: &Plugin,
+    id: u32,
+    scope: u32,
+    elem: u32,
+    value: f32,
+    offset: u32,
+) -> i32 {
+    let Some(param) = unit.controls.params.get(id as usize) else {
+        return au::kAudioUnitErr_InvalidParameter;
+    };
+    if scope != 0 || elem != 0 {
+        return au::kAudioUnitErr_InvalidParameter;
+    }
+    if !value.is_finite() {
+        return au::kAudioUnitErr_InvalidParameterValue;
+    }
+    let value = value.clamp(0.0, 1.0);
+    if offset > 0 {
+        return guard(|| {
+            let setup = unit.setup.try_borrow().map_err(|_| BUSY)?;
+            if offset >= setup.max_frames {
+                return Err(au::kAudioUnitErr_InvalidParameterValue);
+            }
+            unit.controls.queue(id as usize, offset as usize, value)
+        });
+    }
+    param.store(value.to_bits(), Relaxed);
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2_audio_toolbox::{AudioUnitParameterValueFromString, AudioUnitRenderActionFlags};
+    use objc2_core_audio_types::{AudioBufferList, AudioTimeStamp};
+    use objc2_core_foundation::CFNumber;
+    use std::cell::Cell;
+    use std::mem::MaybeUninit;
+    use std::ptr::NonNull;
+
+    fn slew() -> Plugin {
+        let desc = CATALOG
+            .iter()
+            .find(|d| d.name == "Slew4")
+            .expect("test catalog must include Slew4");
+        Plugin::new(desc, u32::from_be_bytes(*b"slw4"))
+    }
+
+    #[test]
+    fn factory_rejects_missing_or_foreign_descriptions() {
+        assert!(factory(None).is_null());
+        let mut desc = AudioComponentDescription {
+            componentType: TYPE,
+            componentSubType: 0,
+            componentManufacturer: MANUFACTURER,
+            componentFlags: 0,
+            componentFlagsMask: 0,
+        };
+        assert!(factory(Some(&desc)).is_null());
+        desc.componentSubType = slew().subtype;
+        desc.componentManufacturer = 0;
+        assert!(factory(Some(&desc)).is_null());
+        assert!(lookup(-1).is_null());
+    }
+
+    #[test]
+    fn short_property_read_preserves_the_destination_and_last_error() {
+        let unit = slew();
+        unit.last_error.store(BUSY, Relaxed);
+        let mut bytes = [0xa5u8; 3];
+        let mut size = bytes.len() as u32;
+        // SAFETY: The supplied buffer contains three writable bytes. This
+        // property is output only and must reject a short buffer.
+        let status = unsafe {
+            properties::get(
+                &unit,
+                au::kAudioUnitProperty_LastRenderError,
+                0,
+                0,
+                bytes.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        assert_eq!(status, au::kAudioUnitErr_InvalidPropertyValue);
+        assert_eq!(bytes, [0xa5; 3]);
+        assert_eq!(unit.last_error.load(Relaxed), BUSY);
+    }
+
+    #[test]
+    fn impossible_offsets_do_not_poison_the_next_render() {
+        let unit = slew();
+        unit.setup.borrow_mut().max_frames = 8;
+        unit.initialize()
+            .expect("Slew4 supports the initial format");
+        assert_eq!(set_parameter(&unit, 0, 0, 0, 0.25, 7), 0);
+        assert_eq!(
+            set_parameter(&unit, 0, 0, 0, 0.75, 8),
+            au::kAudioUnitErr_InvalidParameterValue
+        );
+        unit.kernel
+            .borrow_mut()
+            .as_mut()
+            .expect("initialize installs a kernel")
+            .process(&unit.controls, 44_100.0, 8)
+            .expect("valid automation should survive a rejected offset");
+        assert_eq!(f32::from_bits(unit.controls.params[0].load(Relaxed)), 0.25);
+    }
+
+    #[test]
+    fn parameter_text_rejects_non_string_cf_objects() {
+        let unit = slew();
+        let number = CFNumber::new_i32(123);
+        let mut query = AudioUnitParameterValueFromString {
+            inParamID: 0,
+            inString: NonNull::from(&*number).cast(),
+            outValue: -1.0,
+        };
+        let mut size = size_of_val(&query) as u32;
+        // SAFETY: The initialized query references a live CFNumber whose
+        // dynamic type the selector must check before interpreting it.
+        let status = unsafe {
+            properties::get(
+                &unit,
+                au::kAudioUnitProperty_ParameterValueFromString,
+                0,
+                0,
+                (&raw mut query).cast(),
+                &mut size,
+            )
+        };
+        assert_eq!(status, au::kAudioUnitErr_InvalidPropertyValue);
+        assert_eq!(query.outValue, -1.0);
+    }
+
+    #[test]
+    fn post_render_observer_can_consume_the_current_error_once() {
+        thread_local! {
+            static UNIT: Plugin = slew();
+            static OBSERVED: Cell<i32> = const { Cell::new(0) };
+        }
+        extern "C" fn observe(
+            _: *mut c_void,
+            _: *mut AudioUnitRenderActionFlags,
+            _: *const AudioTimeStamp,
+            _: u32,
+            _: u32,
+            _: *mut AudioBufferList,
+        ) -> i32 {
+            UNIT.with(|unit| {
+                let mut error = 0i32;
+                // SAFETY: LastRenderError writes one OSStatus into error.
+                let status = unsafe {
+                    properties::get(
+                        unit,
+                        au::kAudioUnitProperty_LastRenderError,
+                        0,
+                        0,
+                        (&raw mut error).cast(),
+                        &mut 4,
+                    )
+                };
+                OBSERVED.set(error);
+                status
+            })
+        }
+        UNIT.with(|unit| {
+            unit.initialize()
+                .expect("Slew4 supports the initial format");
+            // SAFETY: The observer has static lifetime and ignores its context.
+            let status = unsafe { render::add_notify(unit, Some(observe), null_mut()) };
+            assert_eq!(status, 0);
+            // No input source. Rendering fails before reading the buffer list.
+            let mut time = MaybeUninit::<AudioTimeStamp>::zeroed();
+            let mut data = MaybeUninit::<AudioBufferList>::zeroed();
+            // SAFETY: Both structs are zero initialized, with no buffers
+            // declared. The observer only reads the error property.
+            let error = unsafe {
+                render::render(
+                    unit,
+                    None,
+                    Some(NonNull::from(&mut time).cast()),
+                    0,
+                    1,
+                    Some(NonNull::from(&mut data).cast()),
+                )
+            };
+            assert_eq!(error, au::kAudioUnitErr_NoConnection);
+            assert_eq!(OBSERVED.get(), error);
+            assert_eq!(unit.last_error.load(Relaxed), 0);
+            // SAFETY: No pointers are supplied. An invalid bus fails first.
+            let status = unsafe { render::render(unit, None, None, 1, 1, None) };
+            assert_eq!(status, au::kAudioUnitErr_InvalidElement);
+            assert_eq!(
+                unit.last_error.load(Relaxed),
+                au::kAudioUnitErr_InvalidElement
+            );
+        });
+    }
+}

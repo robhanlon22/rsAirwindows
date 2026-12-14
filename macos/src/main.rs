@@ -1,0 +1,450 @@
+//! Build and sign isolated AUv2 and VST3 bundles. No installation step.
+#![forbid(unsafe_code)]
+
+mod build;
+mod bundle;
+
+use airwindows_dsp::{CATALOG, Descriptor, MODULES};
+use std::collections::HashSet;
+use std::fs;
+use std::io::{self, Error, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread;
+
+const USAGE: &str = "Usage: ./package.sh [both|au|vst3] [--out DIR] [EFFECT ...]";
+
+struct Selection {
+    formats: &'static [&'static str],
+    out: PathBuf,
+    effects: Vec<(&'static Descriptor, &'static str)>,
+}
+
+impl Selection {
+    fn parse(args: impl IntoIterator<Item = String>) -> io::Result<Self> {
+        let mut args = args.into_iter().peekable();
+        let formats: &[&str] = match args.peek().map(String::as_str) {
+            Some("au") => &["au"],
+            Some("vst3") => &["vst3"],
+            Some("both") | None => &["au", "vst3"],
+            _ => return Err(Error::other(USAGE)),
+        };
+        args.next();
+        let mut out = PathBuf::from("dist");
+        let mut names = HashSet::new();
+        while let Some(value) = args.next() {
+            if value == "--out" {
+                let dir = args
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| Error::other(USAGE))?;
+                // A trailing slash can cause lstat to follow the final link.
+                out = Path::new(&dir).components().collect();
+            } else {
+                let desc = CATALOG
+                    .iter()
+                    .find(|d| d.matches_name(&value))
+                    .ok_or_else(|| Error::other(format!("unknown effect {value:?}. {USAGE}")))?;
+                if !names.insert(desc.name) {
+                    return Err(Error::other(format!("duplicate effect {value}")));
+                }
+            }
+        }
+        let all = names.is_empty();
+        let effects = CATALOG
+            .iter()
+            .zip(MODULES.iter().copied())
+            .filter(|(desc, _)| all || names.contains(desc.name))
+            .collect();
+        Ok(Self {
+            formats,
+            out,
+            effects,
+        })
+    }
+
+    fn stage(&self, root: &Path, work: &Path, staging: &Path) -> io::Result<()> {
+        let binaries = work.join("build/release/examples");
+        for name in ["LICENSE", "THIRD_PARTY.txt", "INSTALL.txt"] {
+            fs::copy(root.join(name), staging.join(name))?;
+        }
+        // Each worker owns a distinct set of bundles. Bound concurrent invocations
+        // of Apple's signing tools independently of the number of processors.
+        let workers = thread::available_parallelism()?.get().min(8);
+        thread::scope(|scope| {
+            let tasks: Vec<_> = self
+                .effects
+                .chunks(self.effects.len().div_ceil(workers))
+                .map(|chunk| {
+                    let binaries = &binaries;
+                    scope.spawn(move || -> io::Result<()> {
+                        for &(desc, module) in chunk {
+                            for &format in self.formats {
+                                let binary = binaries.join(format!("lib{module}_{format}.dylib"));
+                                build::audit(&binary, module)?;
+                                bundle::package(
+                                    root,
+                                    &binary,
+                                    &staging.join(format),
+                                    format,
+                                    desc,
+                                )?;
+                            }
+                        }
+                        Ok(())
+                    })
+                })
+                .collect();
+            for task in tasks {
+                task.join()
+                    .map_err(|_| Error::other("bundle worker panicked"))??;
+            }
+            Ok(())
+        })
+    }
+
+    fn archive_name(&self, format: &str) -> String {
+        let arch = match std::env::consts::ARCH {
+            "aarch64" => "arm64",
+            other => other,
+        };
+        let subset = if self.effects.len() < CATALOG.len() {
+            "-selection"
+        } else {
+            ""
+        };
+        format!("rsAirwindows-{format}{subset}-macOS-{arch}.zip")
+    }
+
+    fn preflight(&self) -> io::Result<Vec<(&'static str, Vec<String>)>> {
+        // Check every selected format before moving even the first bundle.
+        check_directory(&self.out)?;
+        let mut plans = Vec::new();
+        for &format in self.formats {
+            let directory = self.out.join(format);
+            check_directory(&directory)?;
+            let (extension, namespace) = match format {
+                "au" => ("component", "audiounit"),
+                "vst3" => ("vst3", "vst3"),
+                _ => return Err(Error::other(USAGE)),
+            };
+            let mut names = Vec::with_capacity(self.effects.len());
+            for &(desc, _) in &self.effects {
+                let name = format!("{}.{extension}", desc.plugin_name());
+                let identifier = format!("rs.com.airwindows.{namespace}.{}", desc.name);
+                check_bundle(&directory.join(&name), &identifier)?;
+                names.push(name);
+            }
+            check_archive(&self.out.join(self.archive_name(format)), format, extension)?;
+            plans.push((format, names));
+        }
+        Ok(plans)
+    }
+
+    fn publish(&self, staging: &Path) -> io::Result<()> {
+        for &format in self.formats {
+            let file = self.archive_name(format);
+            let zip = staging.join(&file);
+            // Archive only this invocation's selection, even if the user has a
+            // larger set in dist from a previous run.
+            let status = Command::new("/usr/bin/zip")
+                .current_dir(staging)
+                .args([
+                    "-q",
+                    "-X",
+                    "-r",
+                    &file,
+                    format,
+                    "LICENSE",
+                    "THIRD_PARTY.txt",
+                    "INSTALL.txt",
+                ])
+                .status()?;
+            if !status.success()
+                || !Command::new("/usr/bin/unzip")
+                    .arg("-tq")
+                    .arg(&zip)
+                    .status()?
+                    .success()
+            {
+                return Err(Error::other(format!(
+                    "archive verification failed for {file}"
+                )));
+            }
+        }
+        for (format, names) in self.preflight()? {
+            let file = self.archive_name(format);
+            let zip = staging.join(&file);
+            let destination = self.out.join(format);
+            if !check_directory(&destination)? {
+                fs::create_dir(&destination)?;
+            }
+            for name in names {
+                let current = destination.join(&name);
+                let backup = staging.join(&name);
+                let replacing = check_directory(&current)?;
+                if replacing {
+                    fs::rename(&current, &backup)?;
+                }
+                if let Err(error) = fs::rename(staging.join(format).join(&name), &current) {
+                    if replacing {
+                        fs::rename(&backup, &current)?;
+                    }
+                    return Err(error);
+                }
+            }
+            let archive = self.out.join(file);
+            fs::rename(zip, &archive)?;
+            println!(
+                "{} standalone {format} plug-ins in {}",
+                self.effects.len(),
+                archive.display()
+            );
+        }
+        Ok(())
+    }
+}
+
+// Unlike exists(), this treats a dangling symlink as an occupied path.
+fn existing(path: &Path) -> io::Result<Option<fs::FileType>> {
+    match fs::symlink_metadata(path) {
+        Ok(info) => Ok(Some(info.file_type())),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn conflict(path: &Path) -> Error {
+    Error::new(
+        ErrorKind::AlreadyExists,
+        format!("refusing to replace unrelated output {}", path.display()),
+    )
+}
+
+fn check_directory(path: &Path) -> io::Result<bool> {
+    match existing(path)? {
+        None => Ok(false),
+        Some(kind) if kind.is_dir() => Ok(true),
+        _ => Err(conflict(path)),
+    }
+}
+
+fn check_bundle(path: &Path, identifier: &str) -> io::Result<()> {
+    if !check_directory(path)? {
+        return Ok(());
+    }
+    let contents = path.join("Contents");
+    let plist = contents.join("Info.plist");
+    if !check_directory(&contents)? || !existing(&plist)?.is_some_and(|f| f.is_file()) {
+        return Err(conflict(path));
+    }
+    // Recognize only the XML layout produced by bundle::package. A foreign
+    // or unrecognized plist must never authorize replacing an entire folder.
+    let xml = fs::read_to_string(&plist)?;
+    let key = "<key>CFBundleIdentifier</key>";
+    let expected = format!("{key}<string>{identifier}</string>");
+    if xml.contains("<!--")
+        || xml.matches(key).count() != 1
+        || !xml.lines().any(|line| line.trim() == expected)
+    {
+        return Err(conflict(path));
+    }
+    Ok(())
+}
+
+fn check_archive(path: &Path, format: &str, extension: &str) -> io::Result<()> {
+    let Some(kind) = existing(path)? else {
+        return Ok(());
+    };
+    if !kind.is_file() {
+        return Err(conflict(path));
+    }
+    // A previous selection may contain other effects. Check its inventory
+    // without extracting anything or trusting an arbitrary file named .zip.
+    let listing = Command::new("/usr/bin/unzip")
+        .arg("-Z1")
+        .arg(path)
+        .output()?;
+    let text = std::str::from_utf8(&listing.stdout).map_err(|_| conflict(path))?;
+    let mut names: HashSet<_> = text.lines().collect();
+    let prefix = format!("{format}/");
+    if !listing.status.success()
+        || !["LICENSE", "INSTALL.txt", "THIRD_PARTY.txt"]
+            .iter()
+            .all(|name| names.remove(name))
+        || names
+            .iter()
+            .any(|name| !name.starts_with(&prefix) || name.contains("/../"))
+        || !CATALOG.iter().any(|desc| {
+            names.contains(
+                format!(
+                    "{prefix}{}.{extension}/Contents/Info.plist",
+                    desc.plugin_name()
+                )
+                .as_str(),
+            )
+        })
+    {
+        return Err(conflict(path));
+    }
+    Ok(())
+}
+
+fn main() -> io::Result<()> {
+    let selection = Selection::parse(std::env::args().skip(1))?;
+    check_directory(&selection.out)?;
+    let root = std::env::current_dir()?;
+    let work = root.join("target/standalone");
+    fs::create_dir_all(&work)?;
+    let lock = fs::File::create(work.join("package.lock"))?;
+    lock.try_lock()
+        .map_err(|_| Error::other("another standalone build is in progress"))?;
+    let modules: Vec<_> = selection
+        .effects
+        .iter()
+        .map(|(_, module)| *module)
+        .collect();
+    build::compile(&root, &work, &modules, selection.formats)?;
+    fs::create_dir_all(&selection.out)?;
+    let staging = selection
+        .out
+        .join(format!(".rs-build-{}", std::process::id()));
+    fs::create_dir(&staging)?;
+    selection.stage(&root, &work, &staging)?;
+    selection.publish(&staging)?;
+    // Finder can create a .DS_Store after the directory walk but before
+    // the final rmdir. Retry that race once on our private staging tree.
+    match fs::remove_dir_all(&staging) {
+        Err(e) if e.kind() == ErrorKind::DirectoryNotEmpty => fs::remove_dir_all(staging),
+        result => result,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    fn temporary(test: impl FnOnce(&Path, &Selection) -> io::Result<()>) -> io::Result<()> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "rs-publish-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir)?;
+        let mut selection = Selection::parse(["both", "Slew4"].map(String::from))?;
+        selection.out = dir.join("output");
+        fs::create_dir(&selection.out)?;
+        let result = test(&dir, &selection);
+        fs::remove_dir_all(dir)?;
+        result
+    }
+
+    #[test]
+    fn rejects_links_including_dangling_links_and_ordinary_files() -> io::Result<()> {
+        temporary(|dir, selection| {
+            let out = &selection.out;
+            let outside = dir.join("outside");
+            fs::create_dir(&outside)?;
+            symlink(&outside, out.join("au"))?;
+            let rejected = || {
+                assert_eq!(
+                    selection.preflight().unwrap_err().kind(),
+                    ErrorKind::AlreadyExists
+                );
+            };
+            rejected();
+            assert_eq!(fs::read_dir(&outside)?.count(), 0);
+            fs::remove_file(out.join("au"))?;
+            fs::create_dir(out.join("au"))?;
+            let bundle = out.join("au/rsSlew4.component");
+            symlink(dir.join("missing"), &bundle)?;
+            rejected();
+            fs::remove_file(&bundle)?;
+            fs::create_dir(&bundle)?;
+            symlink(&outside, bundle.join("Contents"))?;
+            rejected();
+            fs::remove_file(bundle.join("Contents"))?;
+            fs::create_dir(bundle.join("Contents"))?;
+            symlink(dir.join("missing"), bundle.join("Contents/Info.plist"))?;
+            rejected();
+            fs::remove_dir_all(&bundle)?;
+            fs::write(&bundle, "mine")?;
+            rejected();
+            assert_eq!(fs::read_to_string(&bundle)?, "mine");
+            fs::remove_file(bundle)?;
+            let zip = out.join(selection.archive_name("vst3"));
+            symlink(dir.join("missing"), &zip)?;
+            rejected();
+            fs::remove_file(&zip)?;
+            fs::write(&zip, "mine")?;
+            rejected();
+            assert_eq!(fs::read_to_string(zip)?, "mine");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn checks_all_identities_before_replacing_prior_outputs() -> io::Result<()> {
+        temporary(|dir, selection| {
+            let out = &selection.out;
+            let stage = dir.join("stage");
+            let au = "au/rsSlew4.component/Contents";
+            let vst = "vst3/rsSlew4.vst3/Contents";
+            for (path, namespace) in [(au, "audiounit"), (vst, "vst3")] {
+                fs::create_dir_all(stage.join(path))?;
+                fs::create_dir_all(out.join(path))?;
+                let xml = format!(
+                    "<dict>\n<key>CFBundleIdentifier</key><string>rs.com.airwindows.{namespace}.Slew4</string>\n</dict>"
+                );
+                fs::write(stage.join(path).join("Info.plist"), &xml)?;
+                fs::write(out.join(path).join("Info.plist"), xml)?;
+            }
+            for name in ["LICENSE", "INSTALL.txt", "THIRD_PARTY.txt"] {
+                fs::write(stage.join(name), name)?;
+            }
+            let original = out.join(au).join("previous");
+            fs::write(&original, "keep")?;
+            let foreign = out.join(vst).join("Info.plist");
+            fs::write(
+                &foreign,
+                "<key>CFBundleIdentifier</key><string>org.other</string>",
+            )?;
+            assert_eq!(
+                selection.publish(&stage).unwrap_err().kind(),
+                ErrorKind::AlreadyExists
+            );
+            assert_eq!(fs::read_to_string(&original)?, "keep");
+            assert!(stage.join(au).is_dir());
+            fs::copy(stage.join(vst).join("Info.plist"), foreign)?;
+            selection.publish(&stage)?;
+            assert!(!original.exists());
+            check_archive(&out.join(selection.archive_name("au")), "au", "component")?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn selection_matches_exact_names_and_fails_closed() {
+        let one =
+            Selection::parse(["au", "--out", "build here", "rsSlew4"].map(String::from)).unwrap();
+        assert_eq!(one.effects.len(), 1);
+        assert_eq!(one.effects[0].1, "slew4");
+        assert_eq!(one.formats, ["au"]);
+        assert_eq!(one.out, Path::new("build here"));
+        for args in [
+            &["both", "slew4"][..],
+            &["vst3", "Slew4", "Slew4"],
+            &["vst3", "rsSlew4", "Slew4"],
+            &["au", "rsrsSlew4"],
+            &["au", "--out"],
+        ] {
+            assert!(Selection::parse(args.iter().map(ToString::to_string)).is_err());
+        }
+        let all = Selection::parse(Vec::new()).unwrap();
+        assert_eq!(all.effects.len(), CATALOG.len());
+        assert_eq!(all.formats, ["au", "vst3"]);
+    }
+}

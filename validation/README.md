@@ -1,0 +1,64 @@
+# Comparing the Rust processors to Airwindows
+
+Run from the workspace root on macOS with the [pinned Rust toolchain](../rust-toolchain.toml) and Apple Clang. The reference generator compiles and runs code from the supplied checkout. Use the original Airwindows revision `6d87013e5091dbc907af7d62ab9451c0afb44b6e` in a separate directory. If you already have it at `../upstream`, skip the first command.
+
+```sh
+git worktree add --detach ../upstream 6d87013e5091dbc907af7d62ab9451c0afb44b6e
+cargo run -p airwindows-validation --bin make-reference -- ../upstream
+cargo run -p airwindows-validation --release
+cargo run -p airwindows-validation --bin make-reference -- --f32 ../upstream
+cargo run -p airwindows-validation --release -- --f32
+```
+
+The first comparison uses the 540 original VST double-precision processors and the 27 additional Mac Audio Unit kernels. The Audio Unit kernels use their native 32-bit input and output format. The second comparison uses all 540 original VST single-precision processors and the corresponding Rust single-precision paths, including dither where present. Each reference captures the audio actually supplied to the original processor, the normalized parameter values and the output.
+
+The C++ test hosts run as separate processes. Neither their code nor the original processors are linked into the Rust binaries. Each profile has a separate cache under `target/`. After changes to Rust code, rerun just the comparison commands. Add effect names after `--` for a narrower comparison.
+
+## What the test checks
+
+Each processor receives asymmetric impulses, two tones per channel and a silent tail over nine blocks of 1 to 2,048 frames. Each rate starts with a fresh instance and a fresh reference process so static noise sources start in the same state.
+
+| Rate | Parameters |
+| --- | --- |
+| 44.1 kHz | Constructor defaults, also compared against the catalog |
+| 48 kHz | Fixed non-default values |
+| 96 kHz | Different settings at each block boundary |
+
+The 48 kHz test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. Cases last 4,463 frames except for kAlienSpaceship, kCathedral4, kCathedral5, kStation and VerbSixes. Their additional 16 silent blocks bring each case to 37,231 frames to capture late reflections.
+
+The comparator rejects mismatched defaults, nonfinite samples and absolute errors above `1e-7` on either channel. It reports the first differing frame and largest error for each failed case. Some long delays and timers outlast these tests. The comparison covers processor behavior for the given inputs. It does not exercise plug-in loading, DAW automation or every possible parameter combination.
+
+## Auditing behavior changes
+
+The default reference applies reviewed corrections to temporary C++ sources. Each edit checks the expected occurrence count in the upstream source. The separate `--upstream` profile omits these changes to show their effect. A nonzero exit from these two comparison commands is expected when they detect the fixes.
+
+```sh
+cargo run -p airwindows-validation --bin make-reference -- --upstream ../upstream
+cargo run -p airwindows-validation --release -- --upstream
+cargo run -p airwindows-validation --bin make-reference -- --upstream --f32 ../upstream
+cargo run -p airwindows-validation --release -- --upstream --f32
+```
+
+| Processor | Corrected behavior |
+| --- | --- |
+| AverMatrix | All ten taps contribute at maximum width. Dry gain stays at unity when the wet signal is inverted. |
+| BassAmp | The left filter adds its own correction term in both phases. |
+| Compresaturator | The 32-bit path updates each compression envelope separately before advancing the buffer index. It keeps its original cubic range control and dither. |
+| ConsoleX3 and ConsoleX3Mono | The compressor waits for a positive smoothed threshold before dividing by it, preventing a startup pulse. |
+| DeBess | The second phase checks its own gain ratio on each channel. |
+| Disintegrate | Preserve delay and output filter levels when Top dB changes. The offline reference converts the whole delay buffer while Rust converts only the taps it reads. |
+| EveryConsole | Scale the normalized selector before the integer conversion so all twelve consoles are audible. |
+| Huge, Pafnuty and Pafnuty2 | Limit the Chebyshev polynomial inputs to [−1, 1] to prevent extreme harmonic gain on overload. Preserve the unclipped direct signal. Huge applies its trim before splitting the two paths. |
+| kAlienSpaceship, kCathedral5 and kStation | The right reverb accumulator combines the current and previous right samples. |
+| kAlienSpaceship, kBeyond, kCathedral4, kCathedral5, kCyberCity, kGuitarHall2, kRockstar, kRockstar2, kStation, kWoodRoom, VerbSixes and VerbSevens | Each right-channel delay advances once per reverb sample. The fifth stage advances ZA instead of advancing ZB twice. |
+| Mastering, Mastering2 and MasteringMono | NJAD returns each channel's selected 24-bit sample. Mastering and Mastering2 also map the six Dither menu entries to processing modes 1 through 6, from Dark to Bypass. |
+| NotJustAnotherDither | The 32-bit path returns each channel's selected quantized value. |
+| PocketVerbs | Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. |
+| RawGlitters and RawTimbers | Use the current quantizer scale for all three samples, preventing spikes when Quant or DeRez changes. |
+| Slew4 | Each channel interpolates using its own filter depth. |
+| Ultralight3 | Zero damping bypasses the reverb matrix before the wet and dry signals mix. |
+| ZHighpass | The 64-bit path applies input trim once. |
+
+All profiles use zeroed history buffers and fixed noise seeds. The host supplies the active sample rate before construction and uses independent instances for mono channels. It starts the process RNG at 1 before construction and again before processing. The left and right xorshift seeds are 123456789 and 987654321. Mono kernels use the left seed.
+
+Both profiles keep two safeguards in the reference. PunchyGuitar needs 16 history columns for its maximum drive and indexes past the original 12 even at the default. Ditherbox, NotJustAnotherCD, Righteous4 and StudioTan can convert a negative value outside the signed 32-bit range before classifying a leading digit. The reference clamps those conversions to match Rust. These safeguards avoid relying on undefined C++ behavior. The checkout on disk stays unchanged.

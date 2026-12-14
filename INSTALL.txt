@@ -1,0 +1,31 @@
+rsAirwindows 0.1.0 for macOS
+=============================
+
+Each .component or .vst3 bundle contains one effect. Choose the format
+your host uses. You can install just the effects you want.
+
+If you installed the earlier combined rsAirwindows.component or
+rsAirwindows.vst3, quit the host and move that bundle out of the plug-in
+folder before using the standalone version of the same format. Both versions
+declare the same effect IDs. Keep the combined bundle somewhere safe until
+you have checked your saved sessions. Original Airwindows plug-ins have
+different IDs and can stay installed.
+
+In Finder, use Shift-Command-G to open the folder for the format you use.
+
+    AU      ~/Library/Audio/Plug-Ins/Components/
+    VST3    ~/Library/Audio/Plug-Ins/VST3/
+
+With the host closed, copy the selected bundles from au/ or vst3/ into that
+folder. For example, copy rsSlew4.component or rsSlew4.vst3. Leave each
+bundle intact. Reopen the host and look under rsAirwindows for rsSlew4.
+Rescan if your host still shows the old names. The plug-in IDs and bundle
+filenames are unchanged from the previous standalone Rust build.
+
+The filename of the ZIP identifies the Mac architecture. These are ad hoc
+signed builds without notarization. If macOS blocks the downloaded binaries,
+build from the source archive. For VST3 offline renders, choose an explicit
+end time if the host uses automatic tail detection. These VST3 processors
+report an infinite tail.
+
+To uninstall an effect, close the host and remove its corresponding bundle.

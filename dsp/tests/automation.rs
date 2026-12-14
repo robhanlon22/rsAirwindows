@@ -1,0 +1,304 @@
+//! Automation, overload recovery and latency regressions.
+#![forbid(unsafe_code)]
+use airwindows_dsp::{Descriptor, CATALOG};
+
+fn effect(name: &str) -> &'static Descriptor {
+    CATALOG
+        .iter()
+        .find(|d| d.name == name)
+        .unwrap_or_else(|| panic!("missing test effect {name}"))
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Sweep {
+    Maximum,
+    Minimum,
+    Midpoint,
+    Alternating,
+    Inverse,
+    Flip,
+    RandomEnds,
+    Random,
+    Defaults,
+    Hold,
+}
+
+fn exercise(
+    name: &str,
+    rate: u32,
+    sweep: Sweep,
+    amplitude: f64,
+    blocks: usize,
+    single: bool,
+    limit: f64,
+) {
+    use Sweep::*;
+    let d = effect(name);
+    let mut processor = (d.create)();
+    let mut params = vec![0.0; d.params.len()];
+    let mut seed = 1973u32;
+    let mut draw = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        f64::from(seed) / f64::from(u32::MAX)
+    };
+    let mut frames = 0;
+    for block in 0..blocks {
+        for (i, param) in params.iter_mut().enumerate() {
+            *param = match sweep {
+                Maximum => 1.0,
+                Minimum => 0.0,
+                Midpoint => 0.5,
+                Alternating => (i % 2) as f32,
+                Inverse => ((i + 1) % 2) as f32,
+                Flip => ((i + block) % 2) as f32,
+                RandomEnds => f32::from(draw() >= 0.5),
+                Random => draw() as f32,
+                Defaults => d.params[i].default,
+                Hold => f32::from((block / 16) % 2 == 0),
+            };
+        }
+        let short = matches!(sweep, Flip | RandomEnds | Random | Defaults | Hold) && block % 4 == 0;
+        let len = if short { 1 } else { 257 };
+        let mut left = [0.0; 257];
+        let mut right = left;
+        for i in 0..len {
+            let frame = frames + i;
+            let x = match (frame / 1024) % 5 {
+                0 if frame % 2 == 0 => 1.0,
+                0 => -1.0,
+                1 => 0.0,
+                2 => 1.0,
+                3 => (frame as f64 * 0.105).sin(),
+                _ => draw() * 2.0 - 1.0,
+            };
+            left[i] = x * amplitude;
+            if frame % 7 != 1 {
+                right[i] = (draw() * 2.0 - 1.0) * amplitude;
+            }
+        }
+        let (l, r) = (&mut left[..len], &mut right[..len]);
+        if single {
+            processor.process_f32(rate.into(), &params, l, r);
+        } else {
+            processor.process(rate.into(), &params, l, r);
+        }
+        for sample in l.iter().chain(r.iter()) {
+            assert!(
+                sample.abs() < limit,
+                "{name} {rate} Hz {sweep:?} single={single} block {block} produced {sample}"
+            );
+        }
+        frames += len;
+    }
+}
+
+#[test]
+fn feedback_remains_bounded_through_abrupt_retuning() {
+    use Sweep::*;
+    for (name, rate, sweep, blocks) in [
+        ("Baxandall2", 192000, RandomEnds, 1024),
+        ("BiquadNonLin", 44100, Hold, 256),
+        ("Capacitor2", 44100, Maximum, 64),
+        ("ConsoleR", 48000, RandomEnds, 64),
+        ("ConsoleX2Pre", 192000, Flip, 1024),
+        ("ConsoleXBuss", 48000, RandomEnds, 1024),
+        ("DubCenter", 44100, RandomEnds, 64),
+        ("DubSub", 44100, RandomEnds, 64),
+        ("Edge", 44100, Flip, 512),
+        ("Isolator2", 44100, Flip, 64),
+        ("MidBump", 88200, RandomEnds, 1024),
+        ("PitchDelay", 88200, Flip, 512),
+        ("Preponderant", 44100, RandomEnds, 1024),
+        ("SmoothEQ", 44100, Flip, 64),
+        ("SmoothEQ2", 192000, Flip, 1024),
+        ("TapeDelay", 44100, Alternating, 64),
+        ("TapeDelay2", 44100, RandomEnds, 512),
+    ] {
+        for single in [false, true] {
+            exercise(name, rate, sweep, 1.0, blocks, single, 4096.0);
+        }
+    }
+}
+
+#[test]
+fn overloaded_nonlinear_stages_recover() {
+    use Sweep::*;
+    for (name, rate, sweep) in [
+        ("AngleFilter", 44100, Maximum),
+        ("BiquadStack", 44100, RandomEnds),
+        ("ConsoleRMono", 96000, RandomEnds),
+        ("DeEss", 44100, Midpoint),
+        ("Fracture2", 44100, Maximum),
+        ("Parametric", 48000, RandomEnds),
+        ("PointyGuitar", 132300, RandomEnds),
+        ("Verbity2", 44100, Alternating),
+    ] {
+        for single in [false, true] {
+            exercise(name, rate, sweep, 2.0, 96, single, 4096.0);
+        }
+    }
+}
+
+#[test]
+fn res_eq_default_mix_and_bypass_share_the_current_frame() {
+    let d = effect("ResEQ");
+    let params: Vec<_> = d.params.iter().map(|p| p.default).collect();
+    let input_l = [0.5, -0.25, 0.125, 0.375];
+    let input_r = [-0.125, 0.25, -0.375, 0.5];
+    for rate in [44100.0, 48000.0, 96000.0, 192000.0] {
+        let (mut left, mut right) = (input_l, input_r);
+        (d.create)().process(rate, &params, &mut left, &mut right);
+        assert_eq!((left, right), (input_l, input_r));
+        let mut bypass = airwindows_dsp::bypass::DryDelay::new(d.latency_at(rate));
+        bypass.capture(&input_l, &input_r, |i, frame| {
+            assert_eq!(frame, [left[i], right[i]]);
+        });
+    }
+}
+
+#[test]
+fn one_sample_lookahead_matches_bypass_across_blocks() {
+    for name in [
+        "ClipOnly",
+        "ClipOnly2",
+        "ClipOnly3",
+        "ClipSoftly",
+        "FinalClip",
+        "ADClip9",
+        "BeziComp",
+        "BeziCompMono",
+        "Console8BussOut",
+        "Console8LiteBuss",
+        "DitherMeDiskers",
+        "DitherMeTimbers",
+        "FatEQ",
+        "Isolator3",
+        "Mastering",
+        "Mastering2",
+        "MasteringMono",
+        "PointyDeluxe",
+        "Pressure5",
+        "PunchyDeluxe2",
+        "ToTape7",
+        "ToTape7Mono",
+        "ToTape8",
+        "ToTape8Mono",
+        "ToTape9",
+        "ToTape9Mono",
+        "X2Buss",
+    ] {
+        let d = effect(name);
+        // Isolate the fixed output stage from the tape speed modulation.
+        let params: Vec<_> = d
+            .params
+            .iter()
+            .map(|p| if p.name == "Flutter" { 0.0 } else { p.default })
+            .collect();
+        for rate in [44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0] {
+            for single in [false, true] {
+                let mut processor = (d.create)();
+                let mut bypass = airwindows_dsp::bypass::DryDelay::new(d.latency_at(rate));
+                let mut left = [0.0; 33];
+                let mut right = left;
+                left[31] = 0.125;
+                right[31] = -0.125;
+                bypass.advance(&left[..32], &right[..32]);
+                for (l, r) in left.chunks_mut(32).zip(right.chunks_mut(32)) {
+                    if single {
+                        processor.process_f32(rate, &params, l, r);
+                    } else {
+                        processor.process(rate, &params, l, r);
+                    }
+                }
+                // Allow one 16-bit quantization step before the impulse arrives.
+                for channel in [&left, &right] {
+                    assert!(channel[31].abs() <= 1.0 / 32768.0, "{name} at {rate} Hz");
+                    assert!(channel[32].abs() > 1e-4, "{name} at {rate} Hz");
+                }
+                bypass.capture(&[0.0], &[0.0], |_, frame| {
+                    assert_eq!(frame, [0.125, -0.125], "{name} at {rate} Hz");
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn raw_quantizers_report_the_delayed_middle_sample() {
+    for d in [effect("RawGlitters"), effect("RawTimbers")] {
+        for rate in [44100.0, 192000.0] {
+            assert_eq!(d.latency_at(rate), 1);
+            let mut left = [0.25, 0.0];
+            let mut right = [-0.25, 0.0];
+            (d.create)().process(rate, &[1.0, 0.0], &mut left, &mut right);
+            let step = 1.0 / 8_388_608.0;
+            assert!(left[0].abs() <= step && right[0].abs() <= step);
+            assert!((left[1] - 0.25).abs() <= step && (right[1] + 0.25).abs() <= step);
+        }
+    }
+}
+
+#[test]
+fn chebyshev_overload_preserves_the_direct_signal() {
+    for d in [effect("Huge"), effect("Pafnuty"), effect("Pafnuty2")] {
+        let params = vec![1.0; d.params.len()];
+        let render = |input: f64| {
+            let mut left = [input; 8];
+            let mut right = [-input; 8];
+            (d.create)().process(44100.0, &params, &mut left, &mut right);
+            [left, right]
+        };
+        let normal = render(1.0);
+        let hot = render(2.0);
+        for (channel, extra) in [(0, 1.0), (1, -1.0)] {
+            for i in 0..8 {
+                assert!(
+                    (hot[channel][i] - normal[channel][i] - extra).abs() < 1e-12,
+                    "{}",
+                    d.name
+                );
+            }
+        }
+    }
+}
+
+/// The catalog includes intentional gains as high as 65536 (BitShiftGain).
+/// Allow a factor of two above its peak with 2x input. The targeted tests
+/// above use a tighter threshold for the feedback and overload regressions.
+#[test]
+#[ignore = "extended seven-rate sweep over the entire catalog"]
+fn sweep_entire_catalog() {
+    use Sweep::*;
+    let sweeps = [
+        Maximum,
+        Minimum,
+        Midpoint,
+        Alternating,
+        Inverse,
+        Flip,
+        RandomEnds,
+        Random,
+        Defaults,
+        Hold,
+    ];
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    std::thread::scope(|scope| {
+        for worker in 0..workers {
+            scope.spawn(move || {
+                for d in CATALOG.iter().skip(worker).step_by(workers) {
+                    for rate in [44100, 48000, 88200, 96000, 132300, 176400, 192000] {
+                        for sweep in sweeps {
+                            for single in [false, true] {
+                                for (amplitude, blocks) in [(1.0, 64), (2.0, 96)] {
+                                    exercise(
+                                        d.name, rate, sweep, amplitude, blocks, single, 262144.0,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+}

@@ -1,0 +1,77 @@
+# Mac Audio Units
+
+Each effect has its own optimized AUv2 bundle in `dist/au`. For example,
+`rsSlew4.component` contains the executable `Contents/MacOS/rsSlew4`.
+It registers as `rsAirwindows: rsSlew4` and saves `rsSlew4` as the preset name.
+
+Run these commands from the workspace root on macOS to build, ad hoc sign
+and verify the bundles, then exercise them with the native host.
+
+```sh
+./au/package.sh
+cargo test --locked -p airwindows-au
+cargo run --release --locked -p airwindows-au --example au_host
+```
+
+By default the host expects every catalog effect in `dist/au`. To test a
+subset, pass the directory followed by plug-in names. The original
+case-sensitive names also work. Passing only a directory tests the full catalog there.
+
+```sh
+cargo run --release --locked -p airwindows-au --example au_host -- dist/au rsSlew4 rsSampleUndelay
+```
+
+The host checks that each manifest declares one effect and its factory
+rejects every other catalog subtype. It registers components only in the
+test process and keeps the libraries loaded until exit. It installs nothing.
+Core Audio instantiates, configures and renders each selected effect at
+44.1, 48, 96 and 192 kHz. The host checks
+parameter defaults and text conversion, preset names and restoration with
+both the original and prefixed names, rejection of
+invalid state and oversized blocks, sample-offset changes, bypass latency and
+reset. Wet renders are compared to a fresh instance of the Rust processor.
+Each block is requested twice, alternating AU and host output storage. A
+48 kHz graph connects two instances and checks that a rejected bus change
+leaves the original connection intact.
+See the [reference tests](../validation/README.md) for comparisons with
+Airwindows. System discovery and `auval` require installation.
+
+## Identity and processing
+
+AUv2 uses three four-character codes. For a catalog ID `rsXXXX`, the component
+is `aufx XXXX rsAw`. The manufacturer carries the prefix so that the original
+subtype fits. Each bundle ID ends with the original, case-sensitive effect
+name, for example `rs.com.airwindows.audiounit.Slew4`.
+
+The host provides the editor. Each effect accepts noninterleaved 32-bit float
+audio in its declared mono or stereo layout. The engine keeps processing
+during bypass and delays the dry signal by the reported latency. Live
+parameters use normalized values. `AudioUnitSetParameter` accepts immediate
+changes and up to 2,048 nonzero sample offsets per render. The unit does
+not advertise ramp scheduling or a fixed tail length.
+
+An input connection adopts the upstream bus's supported format. Configure
+the output for the same sample rate before initialization. Replacing a
+source while initialized requires the current rate.
+
+For `AudioUnitRender`, the unit keeps the last successful block private.
+Requests with the same valid sample time and frame count reuse it. Host time
+is the fallback when sample time is unavailable. Resetting or changing the
+source invalidates it. `AudioUnitProcess` always consumes its supplied audio.
+
+ClassInfo stores a property list with the component identity and a data
+payload. The payload contains `rs01`, one bypass byte and a little-endian
+normalized `f32` for each parameter in catalog order. The loader checks
+identity, length, version and every value before updating controls. Audio
+history is transient.
+
+## Host boundary
+
+The AU entry points use Apple's C calling convention. The host owns the
+instance from its creation until Close, retains callback contexts and
+provides storage matching each advertised property and buffer size. The Rust
+adapter checks sizes, copies samples into preallocated storage before writing
+outputs and allows only one mutable render at a time. Unsafe operations are
+limited to the factory export, host property and buffer memory, Core Foundation
+type conversion and callbacks. The processing and automation module forbids
+unsafe code.

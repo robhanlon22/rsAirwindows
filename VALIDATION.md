@@ -1,0 +1,131 @@
+# Local verification for 0.1.0
+
+Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The standalone release builds 567 AUv2 bundles and 567 VST3 bundles.
+
+## One-sample lookahead
+
+The [timing regression](dsp/tests/automation.rs) sends an impulse on the last frame of a block. In [27 effects](CHANGELOG.md#one-sample-lookahead) the processed impulse reached the next block while bypass advanced a sample early. Both paths now deliver the impulse on the first frame of the next block. The test covers both precisions and six rates from 44.1 to 192 kHz with tape flutter disabled.
+
+## AU graph and ResEQ regressions
+
+The [changelog](CHANGELOG.md) lists the behavior changes. The following checks reproduced all three review findings against the previous Rust build at `188277068`.
+
+| Check | Previous result | Expected result |
+| --- | --- | --- |
+| Request the same Slew4 block twice at sample zero, 44.1 kHz | Different audio on the second pull | Identical audio for both consumers, with one advance of DSP history |
+| Connect two instances at 48 kHz, set only the destination output rate, then try source bus 1 | The destination accepted a nonexistent output bus | Reject bus 1, keep bus 0 connected, initialize and render at 48 kHz |
+| Compare ResEQ's default dry mix with host-compensated bypass | VST3 reported one sample of latency and bypass started with silence | Both paths return the current input sample |
+
+The [AU cache tests](au/src/render/tests.rs) count upstream pulls and check retries, output ownership, automation, resets, source changes, frame counts and timestamp validity. The [connection tests](au/src/properties.rs) exercise incompatible formats, failed and short property reads, live replacement and disconnection. The [ResEQ regression](dsp/tests/automation.rs) checks both channels at four sample rates.
+
+## Host names
+
+The [catalog test](dsp/tests/catalog.rs) checks that each plug-in name is exactly `rs` plus its upstream name, with no collisions across either spelling. The packager and both native test hosts rejected a selection containing both `rsSlew4` and `Slew4`. The [AU host](au/examples/au_host.rs) detected the old component name in the previous Slew4 release. The [VST3 host](vst3/examples/check_vst3.rs) detected the old factory vendor in that release.
+
+For an upgrade test, Ableton Live 12 Suite's plug-in scanner first indexed all 567 previous VST3 bundles under `Airwindows` in a temporary directory and database. After replacing those bundles in place and rescanning the same paths, all 567 were enabled under `rsAirwindows`. Every effect had the expected prefix and the same device ID it had before the upgrade.
+
+## Parameter ownership
+
+The migration moved 451 controls with explicit units or scales into 201 effect modules. Across the catalog, 2,204 controls include 182 with units and 52 named menus with 340 total entries. The [descriptor tests](dsp/src/descriptor.rs) move a gain and a menu between two unrelated effects, including positions 63 and 64 beyond the old fixed table. The [display tests](dsp/tests/display.rs) cover menu boundaries, decimal edits, invalid indices and the full set of integer SampleUndelay offsets.
+
+A local comparison against the preceding Rust release checked 780,643 displays and menu selections and 922,651 text edits. Only SoftClock3's Triplet control differed. At 0.4 the old display said `0` while the processor played triplets. Typing `0` could also enable triplets after conversion to single precision. The readout now follows the processor's original threshold. With that one correction in a temporary baseline, every probe matched, including the exact normalized values returned by text edits. The regression renders before and after an edit and fails on the previous build.
+
+The unmodified previous release and the updated processors produced identical sample bits across 47,808,576 stereo frames in 168,192 blocks. The comparison covered all 567 effects, both precisions, changing control values and resets at 44.1, 48, 96 and 192 kHz. It also checked IDs, control order, names, defaults, channel layouts and latency.
+
+## C++ audio comparison
+
+The [reference harness](validation/README.md) uses deterministic seeds and initialized histories. It builds the original C++ in temporary test hosts with the documented corrections. Peak error is the largest absolute difference in sample value across both channels. An exact effect matched every sample in every tested case.
+
+| Optimized Rust path | Effects within 1e-7 | Exact effects | Cases | Stereo frames | Peak error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Double plus AU-only kernels at native precision | 567/567 | 543 | 1,701 | 8,083,083 | 6.4449e-10 |
+| Single | 540/540 | 539 | 1,620 | 7,721,580 | 2.9802e-8 |
+
+All 3,321 cases were exact in the debug build. The optimized build allows small rounding differences. The tests cover 44.1, 48 and 96 kHz with defaults, changed controls and automation between blocks.
+
+A second comparison without the intentional signal corrections exceeded the tolerance on 30 effects in the double and AU profile and 29 in the single profile, 32 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+
+The [Mastering regression](dsp/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
+
+## Rust cleanup
+
+A local comparison against the preceding standalone release matched bit for bit across 42,860,664 stereo frames for all 567 effects. The test changed controls between variable-length blocks, reset each instance and used both precisions at 44.1, 48, 96 and 192 kHz. It also checked catalog order, names, IDs, layouts, controls, display strings and latency. A longer comparison of TakeCare, Pear and the ten effects with rewritten gain calculations matched another 27,942,912 stereo frames.
+
+A separate [BitShiftPan regression](dsp/tests/catalog.rs) exercises a value outside that comparison. At zero volume with pan set to `1e-12`, a right input of 0.5 previously produced 2.0 in the optimized build. The attenuation step count overflowed when combined with the volume setting. The [shared gain calculation](dsp/src/bit_shift.rs) now caps attenuation before the integer conversion. Both channels stay silent.
+
+The [workspace check](check.sh) reached 608 distinct Rust source files, including the macro-loaded DSP modules. In a temporary checkout, rustfmt caught formatting errors in an effect and a shared helper. Clippy blocked a Slew4 package build when a different effect contained `dbg!`. Declaring a three-control kernel with a two-control descriptor failed at compile time. The restored checkout passed.
+
+## Bug fixes and stress tests
+
+The [automation regression tests](dsp/tests/automation.rs) reproduce failures in 25 processors from the previous standalone build. The stimuli include alternating full-scale samples, silence, DC, sine waves and noise. Rapid parameter changes include one-frame blocks. The targeted cases include 17 tests at full scale and eight at twice full scale, each run in both precisions. All 25 exceeded the test threshold on the previous build.
+
+The additional full-catalog sweep (`cargo test --release --locked -p airwindows-dsp --test automation -- --ignored`) covers 567 effects, seven rates from 44.1 to 192 kHz, both precisions, ten parameter patterns and two input levels. It runs 64 blocks at full scale and 96 at twice full scale. All 158,760 runs passed without a panic, a nonfinite sample or a peak at or above 262,144. This is a numerical stability check. The broad threshold allows for BitShiftGain's intentional 65,536× gain. Output can still substantially exceed full scale.
+
+| Area | Changes |
+| --- | --- |
+| Models and units | EveryConsole now selects all twelve models. Menu labels use the same control precision as the processor. SampleDelay accepts zero and fractional offsets and SampleUndelay rounds the same way as its processor. |
+| Stored levels | RawGlitters and RawTimbers retain unscaled samples and report one sample of latency. Disintegrate rescales delayed taps and output filter history when Top dB changes. |
+| Overload | Huge, Pafnuty and Pafnuty2 restrict only the inputs to the harmonic polynomials to the Chebyshev domain. AngleFilter, DeEss, Fracture2, PointyGuitar and Verbity2 protect their nonlinear stages from excessive input. |
+| Feedback | DubCenter, DubSub, Capacitor2 and TapeDelay constrain the level inside their feedback paths. MidBump, ConsoleR and ConsoleRMono attenuate overloaded resonator history as a unit. |
+| Rapid filter changes | Edge, the ConsoleX and ConsoleX2 filters, both SmoothEQ versions, BiquadNonLin, BiquadStack, Parametric, Baxandall2, PitchDelay, TapeDelay2, Isolator2 and Preponderant limit stored filter energy. Each pair of integrator values is scaled together to preserve their ratio. The bounds allow more headroom for resonant and cascaded filters. |
+| AUv2 | Preset restoration updates controls and bypass together. Invalid automation offsets and non-string control text are rejected. Post-render observers can read the current render error once, and invalid bus failures are recorded. |
+| VST3 | State transfers handle partial reads and writes, and reject stalls. Invalid automation points no longer split a block. Indexed plain values round-trip through the menus. |
+| Packaging | Checks for symlinks, unrelated files, mismatched bundle identifiers and incompatible archive inventories cover all selected formats before replacement. |
+
+The guards act inside the affected processors. They can change loud or rapidly automated signals, including some signals below full scale. The corrected reference comparison covers the listed signals, while the stress tests look for runaway values and do not certify listening levels.
+
+## Earlier DSP refactor comparison
+
+Before the standalone packaging change, a separate local comparison used the initial Rust port with only two corrections applied. Twelve matrix reverbs now advance the right ZA and ZB delays once each. In PocketVerbs Room mode, both internal taps previously inherited the right channel’s gate. They now use the base wet level, with each channel applying its own gate at the output.
+
+All 567 effects matched that corrected Rust baseline bit for bit across 42,860,664 stereo frames. The comparison used 36 variable-length blocks per rate and precision, changed parameters between blocks and reset the processors between runs. Rates were 44.1, 48, 96 and 192 kHz. A longer run on the 13 reverbs matched across another 3,783,936 stereo frames. Comparing to the original Rust port without either correction detected differences only in those 13 effects, including two that required the longer run.
+
+The catalog comparison also checked effect order, IDs, names, mono flags, parameter names, defaults, units, display strings at six values per control and latency at all four rates. All matched.
+
+## Regression coverage
+
+- The workspace passed 78 regular tests in both debug and release. The release stress test ran 512 successive blocks per rate and precision for each effect at 44.1, 48, 88.2, 96, 176.4 and 192 kHz. It changes controls between blocks and checks for nonfinite audio.
+- New regressions check stereo delay advancement, quiet retuning of reflections, PocketVerbs gate independence and noise sequence order. Both hosts exercise bypass changes with pending audio in the delay line.
+- Focused tests cover independent channel detection in Slew4 and Compresaturator, Slew4 latency, AverMatrix DC gain, ConsoleX3 startup, SubTight, VariMu, both Infinity versions and kCathedral3 under sustained automation and fractional delays at maximum range. At 192 kHz SampleDelay and SampleUndelay now reach 100 ms plus the full fine control and one interpolation sample.
+- The DSP has no external crates. The workspace passed formatting checks and Clippy with warnings denied.
+
+The following stability fixes also cover inputs outside the reference signals.
+
+| Area | Change |
+| --- | --- |
+| Infinity and Infinity2 | The feedback attenuator now stops at zero. Previously, a loud return could reverse polarity and increase the gain with every pass. The regression for Infinity runs for 3,200 blocks at 88.2 kHz. |
+| kCathedral3, SubTight and related bass filters | The gain on the stored filter state stays at or below one. This prevents exponential growth under repeated changes. |
+| VariMu | The envelope speed stays at or above one sample, keeping its smoothing weights nonnegative at high rates. |
+| BassAmp, FathomFive, Dirt and FireAmp | Cubic stages stay within their stable range when driven hard or after abrupt control changes. |
+| PunchyGuitar | The history has room for every stage, including the 16-stage setting. |
+| SoftClock and Hype | SoftClock avoids division by a zero beat count. Hype updates the sample-rate-dependent filter spacing. |
+| Delay lines | SampleDelay and SampleUndelay share an interpolating delay sized for 192 kHz. Circular buffers in the console and distance effects handle negative positions when wrapping. |
+
+## Standalone build checks before the AU graph fixes
+
+Each generated crate imports the selected processor by path. The release build uses full LTO, one code generation unit, optimization level 3 and dead stripping. The packaging tests reject a missing effect, a different effect, any extra processor or the full registry in the compiler inputs.
+
+An earlier clean source checkout built Biquad, Noise, PocketVerbs, Reverb, SampleUndelay and Slew4 for both formats, using paths containing spaces. All twelve bundles passed their native tests. A second build selected only Slew4 in each format. Both selection archives contained only that bundle and the accompanying notices.
+
+To exercise mixed spellings in the current source ZIP, extract it to a clean directory and run `./package.sh both rsSlew4 PurestGain rsEveryConsole rsSampleUndelay rsSoftClock3 rskCathedral3 rsuLawEncode`. Compare the fourteen bundle manifests with the corresponding full release entries.
+
+The two plug-in ZIPs were unpacked and checked against the staged binaries. All 1,134 signatures verified after extraction. Each arm64 executable had exactly its own install name and only system library dependencies. Each AU exported just the factory. Each VST3 exported the three host entry points. Every AU manifest declared `rsAirwindows: rs<Name>` with its previous type, subtype and manufacturer code. All 1,134 bundle identifiers were unique and unchanged.
+
+A `.DS_Store` appeared in the temporary directory during final cleanup, causing packaging to report an error after publishing the ZIPs. The packager now retries that cleanup once if the directory became nonempty. A second full packaging run completed and every archived file matched byte for byte.
+
+| Format | Binaries | Smallest executable | Median executable | Largest executable |
+| --- | ---: | ---: | ---: | ---: |
+| AUv2 | 567 | 351,136 bytes | 351,232 bytes | 433,248 bytes |
+| VST3 | 567 | 349,808 bytes | 349,888 bytes | 415,488 bytes |
+
+During the earlier parameter migration on arm64, a Rust descriptor shrank from 960 to 72 bytes and a parameter grew from 24 to 72 bytes. Both median executable sizes stayed the same. Together the 1,134 signed executables grew by 126,448 bytes (0.03%) in that migration.
+
+## Native hosts
+
+Both hosts check the text and parsing of every control at its default, both endpoints, 0.4, 0.5 and each menu choice. The AU host checks each component name, reads the prefixed name from the saved preset and restores the preset with both spellings. The VST3 host checks processor and controller names through both factory interfaces, factory and class vendors, and the titles and units exposed by the controller.
+
+The Core Audio test host loaded each standalone AUv2 bundle and registered its component in its own process. All 567 components passed the render and control tests at 44.1, 48, 96 and 192 kHz. The VST3 test host also passed all 567 processor/controller pairs at those rates in both precisions. Each AU factory rejected the 566 other component subtypes. Each VST3 factory exposed exactly two classes and rejected the other 566 processor IDs and 566 controller IDs. The host tests compare wet output to the Rust processor and check bypass separately. The original C++ comparison is independent.
+
+The fresh scan uses an empty database and a module limit of 1,000. It requires all 567 VST3 effects to be enabled under `rsAirwindows` and compares every prefixed name and processor ID with the previous catalog. The host tests and scanner use the unpacked release ZIPs.
+
+The checks did not install the bundles or verify system-wide AU discovery, a Live Set or listening quality. The native AU test uses in-process registration. System-wide validation with Apple’s standalone validator remains unverified. Some long delay tails, timer cycles and possible parameter sequences exceed these tests.

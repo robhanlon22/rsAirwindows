@@ -1,0 +1,125 @@
+// Test host only. Built separately against the original Airwindows checkout.
+// Avoid an SDK dependency by supplying only the names the sources use.
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <math.h>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#define __audioeffect__
+using VstInt32 = int32_t;
+using VstPlugCategory = int;
+using audioMasterCallback = void *;
+constexpr int kPlugCategEffect = 1, kVstMaxProgNameLen = 24, kVstMaxParamStrLen = 8,
+              kVstMaxVendorStrLen = 64, kVstMaxProductStrLen = 64;
+void vst_strncpy(char *, const char *, int) {}
+void float2string(float, char *, int) {}
+void int2string(int, char *, int) {}
+void dB2string(float, char *, int) {}
+
+static float initialRate = 44100;
+struct AudioEffectX {
+    AudioEffectX(audioMasterCallback, int, int) {}
+    void setNumInputs(int) {}
+    void setNumOutputs(int) {}
+    void setUniqueID(unsigned long) {}
+    void canProcessReplacing() {}
+    void canDoubleReplacing() {}
+    void programsAreChunks(bool) {}
+    float sampleRate = initialRate;
+    float getSampleRate() const { return sampleRate; }
+};
+using AudioEffect = AudioEffectX;
+
+// A few original constructors initialize only part of their history arrays.
+// Give every instance zeroed, suitably aligned storage, as in the Rust port.
+template <class T> struct Fixture : T {
+    Fixture() : T(nullptr) {
+        if constexpr (requires { this->fpdL; }) this->fpdL = 123456789;
+        if constexpr (requires { this->fpdR; }) this->fpdR = 987654321;
+        if constexpr (requires { this->fpd; }) this->fpd = 123456789;
+    }
+    static void* operator new(size_t size) {
+        if (auto p = std::calloc(1, size)) return p;
+        throw std::bad_alloc();
+    }
+    static void operator delete(void *p) { std::free(p); }
+};
+
+template <typename T> void write(FILE *out, const T *data, size_t count = 1) {
+    if (std::fwrite(data, sizeof(T), count, out) != count) std::abort();
+}
+template <typename T> void read(FILE *in, T *data, size_t count = 1) {
+    if (std::fread(data, sizeof(T), count, in) != count) std::abort();
+}
+
+static std::string testCase;
+
+template <class T, uint32_t count, bool single = false>
+void render(const char *name, const char *signal = "signals") {
+    std::fprintf(stderr, "%s\n", name);
+    auto input = std::fopen((std::string(signal) + "_" + testCase + ".dat").c_str(), "rb");
+    bool first = testCase == "0";
+    auto output = std::fopen((std::string(name) + ".bin").c_str(), first ? "wb" : "ab");
+    if (!input || !output) std::abort();
+    static_assert(count <= 64);
+    uint32_t cases;
+    read(input, &cases);
+    if (first) {
+        write(output, &cases);
+        constexpr auto size = count;
+        write(output, &size);
+    }
+    uint32_t rate, blocks;
+    read(input, &rate);
+    read(input, &blocks);
+    write(output, &rate);
+    write(output, &blocks);
+    // Hype caches coefficients in its constructor.
+    initialRate = rate;
+    std::srand(1);
+    auto plugin = std::make_unique<Fixture<T>>();
+    std::srand(1); // Make TapeDust independent of constructor calls.
+    plugin->sampleRate = rate;
+    for (uint32_t b = 0; b < blocks; b++) {
+        uint32_t frames;
+        std::array<float, 64> params;
+        read(input, &frames);
+        read(input, params.data(), params.size());
+        write(output, &frames);
+        if constexpr (count > 0) {
+            for (uint32_t j = 0; j < count; j++) {
+                if (params[j] >= 0) plugin->setParameter(j, params[j]);
+                float value = params[j] >= 0 ? params[j] : plugin->getParameter(j);
+                write(output, &value);
+            }
+        }
+        std::vector<double> left(frames), right(frames), outL(frames), outR(frames);
+        double *in[] = {left.data(), right.data()};
+        double *out[] = {outL.data(), outR.data()};
+        for (auto p : in) read(input, p, frames);
+        if constexpr (single) {
+            std::vector<float> a(left.begin(), left.end()), b(right.begin(), right.end());
+            std::vector<float> c(frames), d(frames);
+            float *src[] = {a.data(), b.data()};
+            float *dst[] = {c.data(), d.data()};
+            for (int ch = 0; ch < 2; ch++) {
+                std::copy_n(src[ch], frames, in[ch]);
+                write(output, in[ch], frames);
+            }
+            plugin->processReplacing(src, dst, frames);
+            for (int ch = 0; ch < 2; ch++) std::copy_n(dst[ch], frames, out[ch]);
+        } else {
+            if constexpr (requires { plugin->roundInputs(in, frames); }) plugin->roundInputs(in, frames);
+            for (auto p : in) write(output, p, frames);
+            plugin->processDoubleReplacing(in, out, frames);
+        }
+        for (auto p : out) write(output, p, frames);
+    }
+    if (std::fclose(input) || std::fclose(output)) std::abort();
+}

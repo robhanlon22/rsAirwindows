@@ -1,0 +1,59 @@
+# Mac VST3 plug-ins
+
+Each effect has its own native binary and bundle in `dist/vst3`. For example,
+`rsPocketVerbs.vst3` contains `Contents/MacOS/rsPocketVerbs` and uses the bundle
+ID `rs.com.airwindows.vst3.PocketVerbs`. Both its processor and controller
+report the name `rsPocketVerbs` and vendor `rsAirwindows`.
+
+Run these commands from the workspace root on a Mac to package and test the
+full catalog. The package script signs each bundle ad hoc and verifies the
+signature. The test host loads the binaries directly without installation.
+
+```sh
+./vst3/package.sh
+cargo test --locked -p airwindows-vst3
+cargo run --release --locked -p airwindows-vst3 --example check_vst3
+```
+
+The first optional argument to `check_vst3` is the directory containing the
+bundles. It defaults to `dist/vst3`. Omit effect names to require every bundle,
+or list plug-in names to check a subset. The original case-sensitive names also work.
+
+```sh
+cargo run --release --locked -p airwindows-vst3 --example check_vst3 -- dist/vst3 rsPocketVerbs rsSlew4
+```
+
+The host checks names, vendor and class IDs through both factory interfaces.
+Each factory must expose only its own processor and controller and reject
+both class IDs of every other effect. The host opens the pair, checks
+defaults and text conversions, and renders stereo at 44.1, 48, 96 and 192 kHz.
+It tests separate 32-bit buffers and in-place 64-bit buffers with bypass
+changes at frames 53 and 221. For wet samples it compares the binary to a
+second instance of the Rust DSP. For dry samples it verifies latency
+compensation. See the [reference tests](../validation/README.md) for
+independent comparisons with upstream.
+
+## Interface and state
+
+- Each processor uses the 16-byte ID `rsXXXX.audioProc` and its controller uses
+  `rsXXXX.paramCtrl`, where `XXXX` is the catalog fourCC. The class IDs stay
+  the same across changes to the bundle layout and catalog order.
+- The host provides the parameter editor. Automation points take effect at
+  their sample offsets. The final parameter controls bypass. Effects continue
+  processing during bypass to preserve their history.
+- The state chunk has four bytes of magic (`rsV1`), the 16-byte processor ID,
+  a little-endian `u32` parameter count and one little-endian normalized
+  `f32` per parameter including bypass. Loading validates every field before
+  updating parameters. Delay lines and other signal history remain transient.
+- Every effect conservatively reports an infinite tail. Hosts
+  may keep processing silence. Offline renders should use an explicit end time
+  when the host offers automatic tail detection.
+
+## Host boundary
+
+The VST3 SDK uses COM interfaces, raw pointers and three fixed export names.
+The Rust bindings declare the interface methods unsafe. The adapter borrows
+interfaces for each call and copies inputs into private storage before writing
+outputs, including in-place hosts. It uses a nonblocking borrow for render
+state and keeps host-controlled parameter values atomic. Render memory is
+allocated during setup and activation. The engine and DSP forbid unsafe code.
