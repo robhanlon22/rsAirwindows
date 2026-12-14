@@ -7,47 +7,41 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     &[Parameter::new("Soar", 0.0), Parameter::new("Un/Wide", 0.5)],
 );
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct State {
     noise: crate::noise::Stereo,
+}
+
+fn match_magnitude(input: f64, own: f64, other: f64, soar: f64) -> f64 {
+    if input > 0.0 {
+        ((other / own).sqrt() * own - soar).max(0.0)
+    } else if input < 0.0 {
+        (-(other / own).sqrt() * own + soar).min(0.0)
+    } else {
+        0.0
+    }
 }
 
 impl Kernel<2> for State {
     fn render(
         &mut self,
         precision: crate::Precision,
-        _sample_rate: f64,
+        _rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_soar, control_un_wide] = params;
-        let soar: f64 = 0.3 - f64::from(control_soar) * 0.3;
-        let blend: f64 = -(f64::from(control_un_wide) - 0.5);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let mut out_l: f64 = 0.0;
-            let mut out_r: f64 = 0.0;
-            let in_l = f64::abs(input_sample_l) + soar * soar;
-            let in_r = f64::abs(input_sample_r) + soar * soar;
-            if input_sample_l > 0.0 {
-                out_l = f64::max(f64::sqrt(in_r / in_l) * in_l - soar, 0.0);
-            }
-            if input_sample_l < 0.0 {
-                out_l = f64::min(-f64::sqrt(in_r / in_l) * in_l + soar, 0.0);
-            }
-            if input_sample_r > 0.0 {
-                out_r = f64::max(f64::sqrt(in_l / in_r) * in_r - soar, 0.0);
-            }
-            if input_sample_r < 0.0 {
-                out_r = f64::min(-f64::sqrt(in_l / in_r) * in_r + soar, 0.0);
-            }
-            input_sample_l = out_l * blend + input_sample_l * (1.0 - blend);
-            input_sample_r = out_r * blend + input_sample_r * (1.0 - blend);
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let [soar, width] = params.map(f64::from);
+        let soar = 0.3 - soar * 0.3;
+        let blend = -(width - 0.5);
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let levels = input.map(|x| x.abs() + soar * soar);
+            let frame = std::array::from_fn(|i| {
+                let matched = match_magnitude(input[i], levels[i], levels[1 - i], soar);
+                matched * blend + input[i] * (1.0 - blend)
+            });
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

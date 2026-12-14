@@ -11,20 +11,29 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
 struct State {
+    channels: [[f64; 102]; 2],
     noise: crate::noise::Stereo,
-    slew_l: [f64; 102],
-    slew_r: [f64; 102],
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
-            noise: crate::noise::Stereo::default(),
-            slew_l: [0.0; 102],
-            slew_r: [0.0; 102],
+            channels: [[0.0; 102]; 2],
+            noise: Default::default(),
         }
+    }
+}
+
+fn cascade(mut sample: f64, stages: &mut [f64], drive: f64) -> f64 {
+    for stage in stages.iter_mut() {
+        sample = (*stage + (*stage - sample).sin() * 0.5) * drive;
+        *stage = sample * 0.5;
+    }
+    if stages.len() % 2 == 1 {
+        -sample
+    } else {
+        sample
     }
 }
 
@@ -32,54 +41,23 @@ impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: crate::Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_drive, control_depth, control_inv_wet] = params;
-        let overallscale = crate::math::scale(sample_rate);
-        let source: f64 = 1.0 - f64::powf(1.0 - f64::from(control_drive), 5.0);
-        let stages: i32 =
-            (f64::powf(f64::from(control_depth), 2.0) * 32.0 * f64::sqrt(overallscale) + 1.0)
-                as i32;
-        let wet = f64::from(control_inv_wet) * 2.0 - 1.0;
-        let mut dry: f64 = 2.0 - f64::from(control_inv_wet) * 2.0;
-        if dry > 1.0 {
-            dry = 1.0;
-        }
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let mut dry_sample_l: f64 = input_sample_l;
-            let mut dry_sample_r: f64 = input_sample_r;
-            {
-                let mut x: i32 = 0;
-                while x < stages {
-                    input_sample_l = (self.slew_l[x as usize]
-                        + f64::sin(self.slew_l[x as usize] - input_sample_l) * 0.5)
-                        * source;
-                    self.slew_l[x as usize] = input_sample_l * 0.5;
-                    input_sample_r = (self.slew_r[x as usize]
-                        + f64::sin(self.slew_r[x as usize] - input_sample_r) * 0.5)
-                        * source;
-                    self.slew_r[x as usize] = input_sample_r * 0.5;
-                    x += 1;
-                }
-            }
-            if stages % 2 > 0 {
-                input_sample_l = -input_sample_l;
-                input_sample_r = -input_sample_r;
-            }
-            input_sample_l *= wet;
-            input_sample_r *= wet;
-            dry_sample_l *= dry;
-            dry_sample_r *= dry;
-            input_sample_l += dry_sample_l;
-            input_sample_r += dry_sample_r;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let [drive, depth, mix] = params.map(f64::from);
+        let drive = 1.0 - (1.0 - drive).powf(5.0);
+        let stages = (depth.powf(2.0) * 32.0 * crate::math::scale(rate).sqrt() + 1.0) as usize;
+        let wet = mix * 2.0 - 1.0;
+        let dry = (2.0 - mix * 2.0).min(1.0);
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let frame = std::array::from_fn(|i| {
+                let signal = cascade(input[i], &mut self.channels[i][..stages], drive);
+                signal * wet + input[i] * dry
+            });
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

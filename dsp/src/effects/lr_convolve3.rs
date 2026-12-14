@@ -16,6 +16,18 @@ struct State {
     noise: crate::noise::Stereo,
 }
 
+impl State {
+    fn modulate(&mut self, carrier: f64, input: f64, smooth: f64) -> f64 {
+        let level = input.abs();
+        self.iir_sample = self.iir_sample.max(level);
+        let envelope = self.iir_sample * smooth + level * (1.0 - smooth);
+        if envelope > 0.0 {
+            ((carrier.abs() / envelope).sqrt() * envelope).copysign(carrier)
+        } else {
+            carrier
+        }
+    }
+}
 impl Kernel<2> for State {
     fn render(
         &mut self,
@@ -29,32 +41,14 @@ impl Kernel<2> for State {
         let overallscale = crate::math::scale(sample_rate);
         let smooth = f64::powf(f64::from(control_smooth), 4.0) * (0.5 / overallscale);
         let channel = f64::from(control_channel);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let mut carrier: f64 = input_sample_l;
-            let mut modulate = f64::abs(input_sample_r);
-            if channel > 0.5 {
-                carrier = input_sample_r;
-                modulate = f64::abs(input_sample_l);
-            }
-            if self.iir_sample < modulate {
-                self.iir_sample = modulate;
-            }
-            modulate = self.iir_sample * smooth + modulate * (1.0 - smooth);
-            if carrier > 0.0 && modulate > 0.0 {
-                carrier = f64::sqrt(carrier / modulate) * modulate;
-            }
-            if carrier < 0.0 && modulate > 0.0 {
-                carrier = -f64::sqrt(-carrier / modulate) * modulate;
-            }
-            input_sample_l = {
-                input_sample_r = carrier;
-                input_sample_r
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let output = if channel > 0.5 {
+                self.modulate(input[1], input[0], smooth)
+            } else {
+                self.modulate(input[0], input[1], smooth)
             };
-            [*left_sample, *right_sample] = self
-                .noise
-                .output_decorrelated([input_sample_l, input_sample_r], precision);
+            [*l, *r] = self.noise.output_decorrelated([output; 2], precision);
         }
     }
 }

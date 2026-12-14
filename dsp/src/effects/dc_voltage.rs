@@ -1,11 +1,10 @@
 //! DCVoltage · Airwindows (MIT)
 use crate::{Descriptor, Kernel, Parameter};
 
-pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "DCVoltage",
-    "rsdcvo",
-    &[Parameter::new("Voltage", 0.5).linear(-1.0, 1.0)],
-);
+const VOLTAGE: Parameter = Parameter::new("Voltage", 0.5).linear(-1.0, 1.0);
+
+pub(super) const DESCRIPTOR: Descriptor =
+    Descriptor::stereo::<State, _>("DCVoltage", "rsdcvo", &[VOLTAGE]);
 
 #[derive(Debug, Default)]
 struct State;
@@ -19,11 +18,9 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_voltage] = params;
-        let voltage = f64::from(control_voltage) * 2.0 - 1.0;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            *left_sample += voltage;
-            *right_sample += voltage;
+        let voltage = VOLTAGE.plain(f64::from(params[0]));
+        for sample in left.iter_mut().chain(right) {
+            *sample += voltage;
         }
     }
 }

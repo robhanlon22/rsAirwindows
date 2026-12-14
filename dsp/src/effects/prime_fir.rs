@@ -103,6 +103,57 @@ impl State {
     }
 }
 
+struct Window {
+    taps: [f64; 1000],
+    length: usize,
+    prime: bool,
+    gain: f64,
+}
+
+impl Window {
+    fn new(rate: f64, [freq, width, spacing]: [f32; 3]) -> Self {
+        let scale = crate::math::scale(rate);
+        let freq = (f64::from(freq).powf(2.0) * std::f64::consts::FRAC_PI_2).max(0.0001);
+        let length = ((f64::from(width) * 256.0 * scale) as usize).clamp(2, 998);
+        let center = (length as f64 * (freq.sin() * 0.5)) as usize;
+        let freq = freq / scale;
+        let prime = spacing >= 0.5;
+        let mut taps = [0.0; 1000];
+        for (i, tap) in taps[..length].iter_mut().enumerate() {
+            let distance = i.abs_diff(center);
+            *tap = if distance == 0 {
+                1.0
+            } else {
+                let x = if prime {
+                    f64::from(PRIME[distance])
+                } else {
+                    f64::from(i as i32 - center as i32)
+                } * freq;
+                x.sin() / x * (i as f64 / length as f64 * std::f64::consts::PI).sin()
+            };
+        }
+        Self {
+            taps,
+            length,
+            prime,
+            gain: freq.sqrt(),
+        }
+    }
+
+    fn convolve(&self, left: &[f64], right: &[f64], position: usize) -> [f64; 2] {
+        let mut sum = [0.0; 2];
+        // Both spacings skip tap zero even when the sinc is centered there.
+        for (i, &tap) in self.taps[..self.length].iter().enumerate().skip(1) {
+            let delay = if self.prime { PRIME[i] as usize } else { i };
+            let index = (position + delay) % 32768;
+            sum[0] += left[index] * tap;
+            sum[1] += right[index] * tap;
+        }
+        let trim = if self.prime { 0.5 } else { 0.25 };
+        sum.map(|x| x * trim * self.gain)
+    }
+}
+
 impl Kernel<3> for State {
     fn reset(&mut self) {
         *self = Self::initialize(Some(self));
@@ -115,152 +166,16 @@ impl Kernel<3> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_freq, control_window, control_prime] = params;
-        let overallscale = crate::math::scale(sample_rate);
-        let mut freq = f64::powf(f64::from(control_freq), 2.0) * std::f64::consts::FRAC_PI_2;
-        if freq < 0.0001 {
-            freq = 0.0001;
-        }
-        let position_middle = f64::sin(freq) * 0.5;
-        freq /= overallscale;
-        let mut window: i32 = (f64::from(control_window) * 256.0 * overallscale) as i32;
-        window = window.clamp(2, 998);
-        let mut fir: [f64; 1000] = [0.0; 1000];
-        let middle: i32 = (f64::from(window) * position_middle) as i32;
-        let non_prime: bool = f64::from(control_prime) < 0.5;
-        if non_prime {
-            {
-                let mut fip: i32 = 0;
-                while fip < middle {
-                    fir[fip as usize] = f64::from(fip - middle) * freq;
-                    fir[fip as usize] = f64::sin(fir[fip as usize]) / fir[fip as usize];
-                    fir[fip as usize] *=
-                        f64::sin(f64::from(fip) / f64::from(window) * std::f64::consts::PI);
-                    fip += 1;
-                }
-            }
-            fir[middle as usize] = 1.0;
-            {
-                let mut fip: i32 = middle + 1;
-                while fip < window {
-                    fir[fip as usize] = f64::from(fip - middle) * freq;
-                    fir[fip as usize] = f64::sin(fir[fip as usize]) / fir[fip as usize];
-                    fir[fip as usize] *=
-                        f64::sin(f64::from(fip) / f64::from(window) * std::f64::consts::PI);
-                    fip += 1;
-                }
-            }
-        } else {
-            {
-                let mut fip: i32 = 0;
-                while fip < middle {
-                    fir[fip as usize] = f64::from(PRIME[(middle - fip) as usize]) * freq;
-                    fir[fip as usize] = f64::sin(fir[fip as usize]) / fir[fip as usize];
-                    fir[fip as usize] *=
-                        f64::sin(f64::from(fip) / f64::from(window) * std::f64::consts::PI);
-                    fip += 1;
-                }
-            }
-            fir[middle as usize] = 1.0;
-            {
-                let mut fip: i32 = middle + 1;
-                while fip < window {
-                    fir[fip as usize] = f64::from(PRIME[(fip - middle) as usize]) * freq;
-                    fir[fip as usize] = f64::sin(fir[fip as usize]) / fir[fip as usize];
-                    fir[fip as usize] *=
-                        f64::sin(f64::from(fip) / f64::from(window) * std::f64::consts::PI);
-                    fip += 1;
-                }
-            }
-        }
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            if self.fir_position < 0 || self.fir_position > 32767 {
+        let window = Window::new(sample_rate, *params);
+        for (l, r) in left.iter_mut().zip(right) {
+            if self.fir_position < 0 {
                 self.fir_position = 32767;
             }
-            let firp: i32 = self.fir_position;
-            self.fir_buffer_l[firp as usize] = input_sample_l;
-            input_sample_l = 0.0;
-            self.fir_buffer_r[firp as usize] = input_sample_r;
-            input_sample_r = 0.0;
-            if non_prime {
-                if firp + window < 32767 {
-                    {
-                        let mut fip: i32 = 1;
-                        while fip < window {
-                            input_sample_l +=
-                                self.fir_buffer_l[(firp + fip) as usize] * fir[fip as usize];
-                            input_sample_r +=
-                                self.fir_buffer_r[(firp + fip) as usize] * fir[fip as usize];
-                            fip += 1;
-                        }
-                    }
-                } else {
-                    {
-                        let mut fip: i32 = 1;
-                        while fip < window {
-                            input_sample_l += self.fir_buffer_l[(firp + fip
-                                - (if firp + fip > 32767 { 32768 } else { 0 }))
-                                as usize]
-                                * fir[fip as usize];
-                            input_sample_r += self.fir_buffer_r[(firp + fip
-                                - (if firp + fip > 32767 { 32768 } else { 0 }))
-                                as usize]
-                                * fir[fip as usize];
-                            fip += 1;
-                        }
-                    }
-                }
-                input_sample_l *= 0.25;
-                input_sample_r *= 0.25;
-            } else {
-                if firp + PRIME[window as usize] < 32767 {
-                    {
-                        let mut fip: i32 = 1;
-                        while fip < window {
-                            input_sample_l += self.fir_buffer_l
-                                [(firp + PRIME[fip as usize]) as usize]
-                                * fir[fip as usize];
-                            input_sample_r += self.fir_buffer_r
-                                [(firp + PRIME[fip as usize]) as usize]
-                                * fir[fip as usize];
-                            fip += 1;
-                        }
-                    }
-                } else {
-                    {
-                        let mut fip: i32 = 1;
-                        while fip < window {
-                            input_sample_l += self.fir_buffer_l[(firp + PRIME[fip as usize]
-                                - (if firp + PRIME[fip as usize] > 32767 {
-                                    32768
-                                } else {
-                                    0
-                                }))
-                                as usize]
-                                * fir[fip as usize];
-                            input_sample_r += self.fir_buffer_r[(firp + PRIME[fip as usize]
-                                - (if firp + PRIME[fip as usize] > 32767 {
-                                    32768
-                                } else {
-                                    0
-                                }))
-                                as usize]
-                                * fir[fip as usize];
-                            fip += 1;
-                        }
-                    }
-                }
-                input_sample_l *= 0.5;
-                input_sample_r *= 0.5;
-            }
-            input_sample_l *= f64::sqrt(freq);
-            input_sample_r *= f64::sqrt(freq);
+            let index = self.fir_position as usize;
+            [self.fir_buffer_l[index], self.fir_buffer_r[index]] = self.noise.input(*l, *r);
+            let frame = window.convolve(&self.fir_buffer_l, &self.fir_buffer_r, index);
             self.fir_position -= 1;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

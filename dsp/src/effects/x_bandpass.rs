@@ -1,5 +1,5 @@
 //! XBandpass · Airwindows (MIT)
-use crate::{Descriptor, Kernel, Parameter};
+use crate::{Descriptor, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     "XBandpass",
@@ -12,209 +12,23 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug, Default)]
-struct State {
-    biquad: [f64; 15],
-    biquad_a: [f64; 15],
-    biquad_b: [f64; 15],
-    biquad_c: [f64; 15],
-    biquad_d: [f64; 15],
-    noise: crate::noise::Stereo,
-}
+use crate::filters::{
+    drive::{Shape, XFilter, XTuning},
+    Bandpass,
+};
 
-impl Kernel<4> for State {
-    fn render(
-        &mut self,
-        precision: crate::Precision,
-        sample_rate: f64,
-        params: &[f32; 4],
-        left: &mut [f64],
-        right: &mut [f64],
-    ) {
-        let &[control_gain, control_freq, control_nuke, control_dry_wet] = params;
-        let gain = f64::powf(f64::from(control_gain) + 0.5, 4.0);
-        self.biquad_a[0] = f64::powf(f64::from(control_freq), 4.0) * 20000.0 / sample_rate;
-        if self.biquad_a[0] < 5e-05 {
-            self.biquad_a[0] = 5e-05;
-        }
-        let compensation = f64::sqrt(self.biquad_a[0]) * 6.4;
-        let clip_factor: f64 = 0.768 + self.biquad_a[0] * f64::from(control_nuke) * 37.0;
-        let k = f64::tan(std::f64::consts::PI * self.biquad_a[0]);
-        let norm: f64 = 1.0 / (1.0 + k / 0.7071 + k * k);
-        self.biquad_a[2] = k / 0.7071 * norm;
-        self.biquad_a[4] = -self.biquad_a[2];
-        self.biquad_a[5] = 2.0 * (k * k - 1.0) * norm;
-        self.biquad_a[6] = (1.0 - k / 0.7071 + k * k) * norm;
-        {
-            let mut x: i32 = 0;
-            while x < 7 {
-                self.biquad[x as usize] = {
-                    self.biquad_d[x as usize] = {
-                        self.biquad_c[x as usize] = {
-                            self.biquad_b[x as usize] = self.biquad_a[x as usize];
-                            self.biquad_b[x as usize]
-                        };
-                        self.biquad_c[x as usize]
-                    };
-                    self.biquad_d[x as usize]
-                };
-                x += 1;
-            }
-        }
-        let [a_wet, b_wet, c_wet, d_wet] = crate::math::stage_mix(f64::from(control_nuke));
-        let wet = f64::from(control_dry_wet);
-        let mut out_sample: f64;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
-            if gain != 1.0 {
-                input_sample_l *= gain;
-                input_sample_r *= gain;
-            }
-            let mut nuke_level_l: f64;
-            let mut nuke_level_r: f64;
-            input_sample_l *= clip_factor;
-            out_sample = self.biquad[2] * input_sample_l + self.biquad[4] * self.biquad[8]
-                - self.biquad[5] * self.biquad[9]
-                - self.biquad[6] * self.biquad[10];
-            self.biquad[8] = self.biquad[7];
-            self.biquad[7] = input_sample_l;
-            self.biquad[10] = self.biquad[9];
-            out_sample = out_sample.clamp(-1.57079633, 1.57079633);
-            self.biquad[9] = f64::sin(out_sample);
-            input_sample_l = out_sample / compensation;
-            nuke_level_l = input_sample_l;
-            input_sample_r *= clip_factor;
-            out_sample = self.biquad[2] * input_sample_r + self.biquad[4] * self.biquad[12]
-                - self.biquad[5] * self.biquad[13]
-                - self.biquad[6] * self.biquad[14];
-            self.biquad[12] = self.biquad[11];
-            self.biquad[11] = input_sample_r;
-            self.biquad[14] = self.biquad[13];
-            out_sample = out_sample.clamp(-1.57079633, 1.57079633);
-            self.biquad[13] = f64::sin(out_sample);
-            input_sample_r = out_sample / compensation;
-            nuke_level_r = input_sample_r;
-            if a_wet > 0.0 {
-                input_sample_l *= clip_factor;
-                out_sample = self.biquad_a[2] * input_sample_l
-                    + self.biquad_a[4] * self.biquad_a[8]
-                    - self.biquad_a[5] * self.biquad_a[9]
-                    - self.biquad_a[6] * self.biquad_a[10];
-                self.biquad_a[8] = self.biquad_a[7];
-                self.biquad_a[7] = input_sample_l;
-                self.biquad_a[10] = self.biquad_a[9];
-                out_sample = out_sample.clamp(-1.57079633, 1.57079633);
-                self.biquad_a[9] = f64::sin(out_sample);
-                input_sample_l = out_sample / compensation;
-                input_sample_l = input_sample_l * a_wet + nuke_level_l * (1.0 - a_wet);
-                nuke_level_l = input_sample_l;
-                input_sample_r *= clip_factor;
-                out_sample = self.biquad_a[2] * input_sample_r
-                    + self.biquad_a[4] * self.biquad_a[12]
-                    - self.biquad_a[5] * self.biquad_a[13]
-                    - self.biquad_a[6] * self.biquad_a[14];
-                self.biquad_a[12] = self.biquad_a[11];
-                self.biquad_a[11] = input_sample_r;
-                self.biquad_a[14] = self.biquad_a[13];
-                out_sample = out_sample.clamp(-1.57079633, 1.57079633);
-                self.biquad_a[13] = f64::sin(out_sample);
-                input_sample_r = out_sample / compensation;
-                input_sample_r = input_sample_r * a_wet + nuke_level_r * (1.0 - a_wet);
-                nuke_level_r = input_sample_r;
-            }
-            if b_wet > 0.0 {
-                input_sample_l *= clip_factor;
-                out_sample = self.biquad_b[2] * input_sample_l
-                    + self.biquad_b[4] * self.biquad_b[8]
-                    - self.biquad_b[5] * self.biquad_b[9]
-                    - self.biquad_b[6] * self.biquad_b[10];
-                self.biquad_b[8] = self.biquad_b[7];
-                self.biquad_b[7] = input_sample_l;
-                self.biquad_b[10] = self.biquad_b[9];
-                out_sample = out_sample.clamp(-1.57079633, 1.57079633);
-                self.biquad_b[9] = f64::sin(out_sample);
-                input_sample_l = out_sample / compensation;
-                input_sample_l = input_sample_l * b_wet + nuke_level_l * (1.0 - b_wet);
-                nuke_level_l = input_sample_l;
-                input_sample_r *= clip_factor;
-                out_sample = self.biquad_b[2] * input_sample_r
-                    + self.biquad_b[4] * self.biquad_b[12]
-                    - self.biquad_b[5] * self.biquad_b[13]
-                    - self.biquad_b[6] * self.biquad_b[14];
-                self.biquad_b[12] = self.biquad_b[11];
-                self.biquad_b[11] = input_sample_r;
-                self.biquad_b[14] = self.biquad_b[13];
-                out_sample = out_sample.clamp(-1.57079633, 1.57079633);
-                self.biquad_b[13] = f64::sin(out_sample);
-                input_sample_r = out_sample / compensation;
-                input_sample_r = input_sample_r * b_wet + nuke_level_r * (1.0 - b_wet);
-                nuke_level_r = input_sample_r;
-            }
-            if c_wet > 0.0 {
-                input_sample_l *= clip_factor;
-                out_sample = self.biquad_c[2] * input_sample_l
-                    + self.biquad_c[4] * self.biquad_c[8]
-                    - self.biquad_c[5] * self.biquad_c[9]
-                    - self.biquad_c[6] * self.biquad_c[10];
-                self.biquad_c[8] = self.biquad_c[7];
-                self.biquad_c[7] = input_sample_l;
-                self.biquad_c[10] = self.biquad_c[9];
-                out_sample = out_sample.clamp(-1.57079633, 1.57079633);
-                self.biquad_c[9] = f64::sin(out_sample);
-                input_sample_l = out_sample / compensation;
-                input_sample_l = input_sample_l * c_wet + nuke_level_l * (1.0 - c_wet);
-                nuke_level_l = input_sample_l;
-                input_sample_r *= clip_factor;
-                out_sample = self.biquad_c[2] * input_sample_r
-                    + self.biquad_c[4] * self.biquad_c[12]
-                    - self.biquad_c[5] * self.biquad_c[13]
-                    - self.biquad_c[6] * self.biquad_c[14];
-                self.biquad_c[12] = self.biquad_c[11];
-                self.biquad_c[11] = input_sample_r;
-                self.biquad_c[14] = self.biquad_c[13];
-                out_sample = out_sample.clamp(-1.57079633, 1.57079633);
-                self.biquad_c[13] = f64::sin(out_sample);
-                input_sample_r = out_sample / compensation;
-                input_sample_r = input_sample_r * c_wet + nuke_level_r * (1.0 - c_wet);
-                nuke_level_r = input_sample_r;
-            }
-            if d_wet > 0.0 {
-                input_sample_l *= clip_factor;
-                out_sample = self.biquad_d[2] * input_sample_l
-                    + self.biquad_d[4] * self.biquad_d[8]
-                    - self.biquad_d[5] * self.biquad_d[9]
-                    - self.biquad_d[6] * self.biquad_d[10];
-                self.biquad_d[8] = self.biquad_d[7];
-                self.biquad_d[7] = input_sample_l;
-                self.biquad_d[10] = self.biquad_d[9];
-                out_sample = out_sample.clamp(-1.57079633, 1.57079633);
-                self.biquad_d[9] = f64::sin(out_sample);
-                input_sample_l = out_sample / compensation;
-                input_sample_l = input_sample_l * d_wet + nuke_level_l * (1.0 - d_wet);
+type State = XFilter<Bandpass>;
 
-                input_sample_r *= clip_factor;
-                out_sample = self.biquad_d[2] * input_sample_r
-                    + self.biquad_d[4] * self.biquad_d[12]
-                    - self.biquad_d[5] * self.biquad_d[13]
-                    - self.biquad_d[6] * self.biquad_d[14];
-                self.biquad_d[12] = self.biquad_d[11];
-                self.biquad_d[11] = input_sample_r;
-                self.biquad_d[14] = self.biquad_d[13];
-                out_sample = out_sample.clamp(-1.57079633, 1.57079633);
-                self.biquad_d[13] = f64::sin(out_sample);
-                input_sample_r = out_sample / compensation;
-                input_sample_r = input_sample_r * d_wet + nuke_level_r * (1.0 - d_wet);
-            }
-            if wet < 1.0 {
-                input_sample_l = dry_sample_l * (1.0 - wet) + input_sample_l * wet;
-                input_sample_r = dry_sample_r * (1.0 - wet) + input_sample_r * wet;
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
-        }
+impl XTuning for Bandpass {
+    fn tune(rate: f64, freq: f32, nuke: f32) -> (f64, Shape) {
+        let frequency = (f64::from(freq).powf(4.0) * 20000.0 / rate).max(0.00005);
+        (
+            frequency,
+            Shape::Resonant {
+                input: 0.768 + frequency * f64::from(nuke) * 37.0,
+                drive: 1.0,
+                compensation: frequency.sqrt() * 6.4,
+            },
+        )
     }
 }

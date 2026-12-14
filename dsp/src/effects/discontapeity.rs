@@ -7,12 +7,12 @@ pub(super) const DESCRIPTOR: Descriptor =
 const DSC_BUF: i32 = 256;
 #[derive(Debug)]
 struct State {
-    d_ba_l: Box<[f64]>,
-    d_ba_pos_l: f64,
-    d_ba_xl: i32,
-    d_ba_r: Box<[f64]>,
-    d_ba_pos_r: f64,
-    d_ba_xr: i32,
+    left_delay: Box<[f64]>,
+    left_position: f64,
+    left_cursor: i32,
+    right_delay: Box<[f64]>,
+    right_position: f64,
+    right_cursor: i32,
     noise: crate::noise::Stereo,
 }
 
@@ -25,12 +25,12 @@ impl Default for State {
 impl State {
     fn initialize(mut old: Option<&mut Self>) -> Self {
         Self {
-            d_ba_l: crate::buffer(old.as_deref_mut().map(|s| &mut s.d_ba_l), 0.0, 261),
-            d_ba_pos_l: 0.0,
-            d_ba_xl: 1,
-            d_ba_r: crate::buffer(old.map(|s| &mut s.d_ba_r), 0.0, 261),
-            d_ba_pos_r: 0.0,
-            d_ba_xr: 1,
+            left_delay: crate::buffer(old.as_deref_mut().map(|s| &mut s.left_delay), 0.0, 261),
+            left_position: 0.0,
+            left_cursor: 1,
+            right_delay: crate::buffer(old.map(|s| &mut s.right_delay), 0.0, 261),
+            right_position: 0.0,
+            right_cursor: 1,
             noise: crate::noise::Stereo::default(),
         }
     }
@@ -40,6 +40,7 @@ impl Kernel<1> for State {
     fn reset(&mut self) {
         *self = Self::initialize(Some(self));
     }
+
     fn render(
         &mut self,
         precision: crate::Precision,
@@ -55,74 +56,36 @@ impl Kernel<1> for State {
             1e-05,
         );
         let more_tape_hack = f64::from(control_more) * 1.4152481 + 1.2;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            input_sample_l *= more_discontinuity;
-            self.d_ba_l[self.d_ba_xl as usize] = input_sample_l;
-            self.d_ba_pos_l *= 0.5;
-            self.d_ba_pos_l += f64::abs(input_sample_l * (input_sample_l * 0.25 - 0.5) * 0.5);
-            self.d_ba_pos_l = f64::min(self.d_ba_pos_l, 1.0);
-            let mut d_bdly: i32 = f64::floor(self.d_ba_pos_l * f64::from(DSC_BUF)) as i32;
-            let mut d_bi: f64 = self.d_ba_pos_l * f64::from(DSC_BUF) - f64::from(d_bdly);
-            input_sample_l =
-                self.d_ba_l[(self.d_ba_xl - d_bdly).rem_euclid(DSC_BUF) as usize] * (1.0 - d_bi);
-            d_bdly += 1;
-            input_sample_l +=
-                self.d_ba_l[(self.d_ba_xl - d_bdly).rem_euclid(DSC_BUF) as usize] * d_bi;
-            self.d_ba_xl += 1;
-            if self.d_ba_xl < 0 || self.d_ba_xl >= DSC_BUF {
-                self.d_ba_xl = 0;
-            }
-            input_sample_l /= more_discontinuity;
-            input_sample_l =
-                (input_sample_l * more_tape_hack).clamp(-2.305929007734908, 2.305929007734908);
-            let mut addtwo: f64 = input_sample_l * input_sample_l;
-            let mut empower: f64 = input_sample_l * addtwo;
-            input_sample_l -= empower / 6.0;
-            empower *= addtwo;
-            input_sample_l += empower / 69.0;
-            empower *= addtwo;
-            input_sample_l -= empower / 2530.08;
-            empower *= addtwo;
-            input_sample_l += empower / 224985.6;
-            empower *= addtwo;
-            input_sample_l -= empower / f64::from(9979200.0f32);
-            input_sample_l *= 0.9239;
-            input_sample_r *= more_discontinuity;
-            self.d_ba_r[self.d_ba_xr as usize] = input_sample_r;
-            self.d_ba_pos_r *= 0.5;
-            self.d_ba_pos_r += f64::abs(input_sample_r * (input_sample_r * 0.25 - 0.5) * 0.5);
-            self.d_ba_pos_r = f64::min(self.d_ba_pos_r, 1.0);
-            d_bdly = f64::floor(self.d_ba_pos_r * f64::from(DSC_BUF)) as i32;
-            d_bi = self.d_ba_pos_r * f64::from(DSC_BUF) - f64::from(d_bdly);
-            input_sample_r =
-                self.d_ba_r[(self.d_ba_xr - d_bdly).rem_euclid(DSC_BUF) as usize] * (1.0 - d_bi);
-            d_bdly += 1;
-            input_sample_r +=
-                self.d_ba_r[(self.d_ba_xr - d_bdly).rem_euclid(DSC_BUF) as usize] * d_bi;
-            self.d_ba_xr += 1;
-            if self.d_ba_xr < 0 || self.d_ba_xr >= DSC_BUF {
-                self.d_ba_xr = 0;
-            }
-            input_sample_r /= more_discontinuity;
-            input_sample_r =
-                (input_sample_r * more_tape_hack).clamp(-2.305929007734908, 2.305929007734908);
-            addtwo = input_sample_r * input_sample_r;
-            empower = input_sample_r * addtwo;
-            input_sample_r -= empower / 6.0;
-            empower *= addtwo;
-            input_sample_r += empower / 69.0;
-            empower *= addtwo;
-            input_sample_r -= empower / 2530.08;
-            empower *= addtwo;
-            input_sample_r += empower / 224985.6;
-            empower *= addtwo;
-            input_sample_r -= empower / f64::from(9979200.0f32);
-            input_sample_r *= 0.9239;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        for (l, r) in left.iter_mut().zip(right) {
+            let [a, b] = self.noise.input(*l, *r);
+            let delayed = [
+                read(
+                    &mut self.left_delay,
+                    &mut self.left_cursor,
+                    &mut self.left_position,
+                    a * more_discontinuity,
+                ),
+                read(
+                    &mut self.right_delay,
+                    &mut self.right_cursor,
+                    &mut self.right_position,
+                    b * more_discontinuity,
+                ),
+            ];
+            let output = delayed.map(|x| {
+                crate::clip::soft_saturate(x / more_discontinuity * more_tape_hack) * 0.9239
+            });
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
+}
+
+fn read(history: &mut [f64], cursor: &mut i32, position: &mut f64, x: f64) -> f64 {
+    history[*cursor as usize] = x;
+    *position = (*position * 0.5 + (x * (x * 0.25 - 0.5) * 0.5).abs()).min(1.0);
+    let delay = *position * f64::from(DSC_BUF);
+    let first = (*cursor - delay.floor() as i32).rem_euclid(DSC_BUF);
+    let second = (first - 1).rem_euclid(DSC_BUF);
+    *cursor = (*cursor + 1) % DSC_BUF;
+    history[first as usize] * (1.0 - delay.fract()) + history[second as usize] * delay.fract()
 }

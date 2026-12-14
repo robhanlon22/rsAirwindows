@@ -74,9 +74,7 @@ struct State {
     fir: Box<[f64]>,
     fir_position: i32,
     firlast_sample_l: f64,
-    infirmediate_l: [f64; 16],
     firlast_sample_r: f64,
-    infirmediate_r: [f64; 16],
     noise: crate::noise::Stereo,
 }
 
@@ -102,18 +100,46 @@ impl State {
             fir: crate::buffer(old.map(|s| &mut s.fir), 0.0, 1000),
             fir_position: 0,
             firlast_sample_l: 0.0,
-            infirmediate_l: [0.0; 16],
             firlast_sample_r: 0.0,
-            infirmediate_r: [0.0; 16],
             noise: crate::noise::Stereo::default(),
         }
     }
+}
+
+fn windowed_sinc(taps: &mut [f64], middle: usize, frequency: f64) {
+    let length = taps.len() as f64;
+    for (i, tap) in taps.iter_mut().enumerate() {
+        if i == middle {
+            *tap = 1.0;
+            continue;
+        }
+        let phase = f64::from(UNPRIME[i.abs_diff(middle)]) * frequency;
+        let window = (i as f64 / length * std::f64::consts::PI).sin();
+        *tap = (phase.sin() / phase) * window;
+    }
+}
+
+fn convolve(line: &[f64], write: usize, taps: &[f64]) -> f64 {
+    let mut output = 0.0;
+    for (i, tap) in taps.iter().enumerate().skip(1) {
+        output += line[(write + UNPRIME[i] as usize) % line.len()] * tap;
+    }
+    output
+}
+
+fn soften(previous: &mut f64, input: f64) -> f64 {
+    let speed = 1.0 / input.abs().max(1.0);
+    let next = input.sin() * 0.9549925859 * speed + *previous * (1.0 - speed);
+    // The original descending copy carries the newest value all the way
+    // to slot zero each sample. Only the preceding frame is audible.
+    std::mem::replace(previous, next)
 }
 
 impl Kernel<3> for State {
     fn reset(&mut self) {
         *self = Self::initialize(Some(self));
     }
+
     fn render(
         &mut self,
         precision: crate::Precision,
@@ -122,152 +148,30 @@ impl Kernel<3> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_silken, control_freq, control_window] = params;
-        let overallscale = crate::math::scale(sample_rate);
-        let mut spacing: i32 = f64::floor(overallscale) as i32;
-        spacing = spacing.clamp(1, 16);
-        let wet = f64::from(control_silken);
-        let mut freq = f64::powf(f64::from(control_freq), 2.0) * std::f64::consts::FRAC_PI_2;
-        if freq < 0.0001 {
-            freq = 0.0001;
-        }
-        let position_middle = f64::sin(freq) * 0.5;
-        freq /= overallscale;
-        let window: i32 = f64::min(
-            f64::from(control_window * control_window) * 256.0 * overallscale + 2.0,
-            998.0,
-        ) as i32;
-        let middle: i32 = (f64::from(window) * position_middle) as i32;
-        {
-            let mut fip: i32 = 0;
-            while fip < middle {
-                self.fir[fip as usize] = f64::from(UNPRIME[(middle - fip) as usize]) * freq;
-                self.fir[fip as usize] = f64::sin(self.fir[fip as usize]) / self.fir[fip as usize];
-                self.fir[fip as usize] *=
-                    f64::sin(f64::from(fip) / f64::from(window) * std::f64::consts::PI);
-                fip += 1;
-            }
-        }
-        self.fir[middle as usize] = 1.0;
-        {
-            let mut fip: i32 = middle + 1;
-            while fip < window {
-                self.fir[fip as usize] = f64::from(UNPRIME[(fip - middle) as usize]) * freq;
-                self.fir[fip as usize] = f64::sin(self.fir[fip as usize]) / self.fir[fip as usize];
-                self.fir[fip as usize] *=
-                    f64::sin(f64::from(fip) / f64::from(window) * std::f64::consts::PI);
-                fip += 1;
-            }
-        }
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            if self.fir_position < 0 || self.fir_position > 32767 {
-                self.fir_position = 32767;
-            }
-            let firp: i32 = self.fir_position;
-            self.fir_buffer_l[firp as usize] = input_sample_l;
-            input_sample_l = 0.0;
-            self.fir_buffer_r[firp as usize] = input_sample_r;
-            input_sample_r = 0.0;
-            if firp + UNPRIME[window as usize] < 32767 {
-                {
-                    let mut fip: i32 = 1;
-                    while fip < window {
-                        input_sample_l += self.fir_buffer_l
-                            [(firp + UNPRIME[fip as usize]) as usize]
-                            * self.fir[fip as usize];
-                        input_sample_r += self.fir_buffer_r
-                            [(firp + UNPRIME[fip as usize]) as usize]
-                            * self.fir[fip as usize];
-                        fip += 1;
-                    }
-                }
-            } else {
-                {
-                    let mut fip: i32 = 1;
-                    while fip < window {
-                        input_sample_l += self.fir_buffer_l[(firp + UNPRIME[fip as usize]
-                            - (if firp + UNPRIME[fip as usize] > 32767 {
-                                32768
-                            } else {
-                                0
-                            }))
-                            as usize]
-                            * self.fir[fip as usize];
-                        input_sample_r += self.fir_buffer_r[(firp + UNPRIME[fip as usize]
-                            - (if firp + UNPRIME[fip as usize] > 32767 {
-                                32768
-                            } else {
-                                0
-                            }))
-                            as usize]
-                            * self.fir[fip as usize];
-                        fip += 1;
-                    }
-                }
-            }
-            input_sample_l *= f64::sqrt(freq * 0.6180339887498949);
-            input_sample_r *= f64::sqrt(freq * 0.6180339887498949);
-            self.fir_position -= 1;
-            let mut soft_speed = f64::abs(input_sample_l);
-            if soft_speed < 1.0 {
-                soft_speed = 1.0;
-            } else {
-                soft_speed = 1.0 / soft_speed;
-            }
-            input_sample_l = f64::sin(input_sample_l) * 0.9549925859;
-            input_sample_l =
-                input_sample_l * soft_speed + self.firlast_sample_l * (1.0 - soft_speed);
-            soft_speed = f64::abs(input_sample_r);
-            if soft_speed < 1.0 {
-                soft_speed = 1.0;
-            } else {
-                soft_speed = 1.0 / soft_speed;
-            }
-            input_sample_r = f64::sin(input_sample_r) * 0.9549925859;
-            input_sample_r =
-                input_sample_r * soft_speed + self.firlast_sample_r * (1.0 - soft_speed);
-            self.infirmediate_l[spacing as usize] = input_sample_l;
-            input_sample_l = self.firlast_sample_l;
-            {
-                let mut x: i32 = spacing;
-                while x > 0 {
-                    self.infirmediate_l[(x - 1) as usize] = self.infirmediate_l[x as usize];
-                    x -= 1;
-                }
-            }
-            self.firlast_sample_l = self.infirmediate_l[0];
-            self.infirmediate_r[spacing as usize] = input_sample_r;
-            input_sample_r = self.firlast_sample_r;
-            {
-                let mut x: i32 = spacing;
-                while x > 0 {
-                    self.infirmediate_r[(x - 1) as usize] = self.infirmediate_r[x as usize];
-                    x -= 1;
-                }
-            }
-            self.firlast_sample_r = self.infirmediate_r[0];
-            if firp + UNPRIME[middle as usize] < 32768 {
-                input_sample_l = self.fir_buffer_l[(firp + UNPRIME[middle as usize]) as usize]
-                    * (wet + 1.0)
-                    - input_sample_l * wet;
-                input_sample_r = self.fir_buffer_r[(firp + UNPRIME[middle as usize]) as usize]
-                    * (wet + 1.0)
-                    - input_sample_r * wet;
-            } else {
-                input_sample_l = self.fir_buffer_l
-                    [(firp + UNPRIME[middle as usize] - 32768) as usize]
-                    * (wet + 1.0)
-                    - input_sample_l * wet;
-                input_sample_r = self.fir_buffer_r
-                    [(firp + UNPRIME[middle as usize] - 32768) as usize]
-                    * (wet + 1.0)
-                    - input_sample_r * wet;
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let &[silken, control, window] = params;
+        let wet = f64::from(silken);
+        let scale = crate::math::scale(sample_rate);
+        let frequency = (f64::from(control).powf(2.0) * std::f64::consts::FRAC_PI_2).max(0.0001);
+        let length = (f64::from(window * window) * 256.0 * scale + 2.0).min(998.0) as usize;
+        let middle = (length as f64 * (frequency.sin() * 0.5)) as usize;
+        let taps = &mut self.fir[..length];
+        windowed_sinc(taps, middle, frequency / scale);
+        let gain = (frequency / scale * 0.6180339887498949).sqrt();
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let write = self.fir_position as usize;
+            let read = (write + UNPRIME[middle] as usize) % 32768;
+            let process = |line: &mut [f64], previous: &mut f64, input: f64| {
+                line[write] = input;
+                let filtered = convolve(line, write, taps) * gain;
+                line[read] * (wet + 1.0) - soften(previous, filtered) * wet
+            };
+            let frame = [
+                process(&mut self.fir_buffer_l, &mut self.firlast_sample_l, dry[0]),
+                process(&mut self.fir_buffer_r, &mut self.firlast_sample_r, dry[1]),
+            ];
+            self.fir_position = (self.fir_position - 1).rem_euclid(32768);
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

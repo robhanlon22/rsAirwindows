@@ -1,4 +1,5 @@
 //! AverMatrix · Airwindows (MIT)
+
 use crate::{Descriptor, Kernel, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -13,23 +14,44 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
-struct State {
-    b_l: [[f64; 11]; 11],
-    b_r: [[f64; 11]; 11],
-    f: [f64; 11],
-    noise: crate::noise::Stereo,
+struct Taps {
+    weights: [f64; 10],
+    count: usize,
 }
 
-impl Default for State {
-    fn default() -> Self {
+impl Taps {
+    fn new(length: f64) -> Self {
+        let weights = std::array::from_fn(|i| (length - i as f64).clamp(0.0, 1.0) / length);
         Self {
-            b_l: [[0.0; 11]; 11],
-            b_r: [[0.0; 11]; 11],
-            f: [0.0; 11],
-            noise: crate::noise::Stereo::default(),
+            weights,
+            count: length.ceil() as usize,
         }
     }
+}
+
+#[derive(Default)]
+struct Channel([[f64; 11]; 11]);
+impl Channel {
+    fn process(&mut self, mut input: f64, taps: &Taps, depth: f64) -> f64 {
+        let mut previous = 0.0;
+        for history in &mut self.0[..=depth as usize] {
+            history.copy_within(..=taps.count.min(9), 1);
+            history[0] = input;
+            previous = input;
+            input = 0.0;
+            for (&sample, weight) in history.iter().zip(&taps.weights[..taps.count]) {
+                input += sample * weight;
+            }
+        }
+        let fraction = depth - depth.floor();
+        previous * (1.0 - fraction) + input * fraction
+    }
+}
+
+#[derive(Default)]
+struct State {
+    channels: [Channel; 2],
+    noise: crate::noise::Stereo,
 }
 
 impl Kernel<3> for State {
@@ -41,93 +63,17 @@ impl Kernel<3> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_average, control_depth, control_inv_wet] = params;
-        let mut overalltaps = f64::from(control_average) * 9.0 + 1.0;
-        let mut taps: f64 = overalltaps;
-        let overallpoles = f64::from(control_depth) * 9.0 + 1.0;
-        let y_limit: i32 = (f64::floor(overallpoles) + 1.0) as i32;
-        let y_partial: f64 = overallpoles - f64::floor(overallpoles);
-        let wet = f64::from(control_inv_wet) * 2.0 - 1.0;
-        let mut dry: f64 = 1.0 - wet;
-        if dry > 1.0 {
-            dry = 1.0;
-        }
-        let mut x_limit: i32 = 1;
-        {
-            let mut x: i32 = 0;
-            while x < 11 {
-                if taps > 1.0 {
-                    self.f[x as usize] = 1.0;
-                    taps -= 1.0;
-                    x_limit += 1;
-                } else {
-                    self.f[x as usize] = taps;
-                    taps = 0.0;
-                }
-                x += 1;
-            }
-        }
-        if x_limit > 10 {
-            x_limit = 10;
-        }
-        if overalltaps < 1.0 {
-            overalltaps = 1.0;
-        }
-        {
-            let mut x: i32 = 0;
-            while x < x_limit {
-                self.f[x as usize] /= overalltaps;
-                x += 1;
-            }
-        }
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
-            let mut previous_pole_l: f64 = 0.0;
-            let mut previous_pole_r: f64 = 0.0;
-            {
-                let mut y: i32 = 0;
-                while y < y_limit {
-                    {
-                        let mut x: i32 = x_limit.min(9);
-                        while x >= 0 {
-                            self.b_l[(x + 1) as usize][y as usize] =
-                                self.b_l[x as usize][y as usize];
-                            self.b_r[(x + 1) as usize][y as usize] =
-                                self.b_r[x as usize][y as usize];
-                            x -= 1;
-                        }
-                    }
-                    self.b_l[0][y as usize] = {
-                        previous_pole_l = input_sample_l;
-                        previous_pole_l
-                    };
-                    self.b_r[0][y as usize] = {
-                        previous_pole_r = input_sample_r;
-                        previous_pole_r
-                    };
-                    input_sample_l = 0.0;
-                    input_sample_r = 0.0;
-                    {
-                        let mut x: i32 = 0;
-                        while x < x_limit {
-                            input_sample_l += self.b_l[x as usize][y as usize] * self.f[x as usize];
-                            input_sample_r += self.b_r[x as usize][y as usize] * self.f[x as usize];
-                            x += 1;
-                        }
-                    }
-                    y += 1;
-                }
-            }
-            input_sample_l = previous_pole_l * (1.0 - y_partial) + input_sample_l * y_partial;
-            input_sample_r = previous_pole_r * (1.0 - y_partial) + input_sample_r * y_partial;
-            input_sample_l = input_sample_l * wet + dry_sample_l * dry;
-            input_sample_r = input_sample_r * wet + dry_sample_r * dry;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let [average, depth, mix] = params.map(f64::from);
+        let taps = Taps::new(average * 9.0 + 1.0);
+        let depth = depth * 9.0 + 1.0;
+        let wet = mix * 2.0 - 1.0;
+        let dry = (1.0 - wet).min(1.0);
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let frame = std::array::from_fn(|ch| {
+                self.channels[ch].process(input[ch], &taps, depth) * wet + input[ch] * dry
+            });
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

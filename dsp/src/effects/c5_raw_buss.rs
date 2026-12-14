@@ -1,61 +1,36 @@
 //! C5RawBuss · Airwindows (MIT)
+use crate::console;
 use crate::{Descriptor, Kernel, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor =
     Descriptor::stereo::<State, _>("C5RawBuss", "rsconm", &[Parameter::new("Center", 0.0)]);
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct State {
     noise: crate::noise::Stereo,
-    last_fx_buss_l: f64,
-    last_sample_buss_l: f64,
-    last_fx_buss_r: f64,
-    last_sample_buss_r: f64,
+    delta: [console::Difference; 2],
 }
 
 impl Kernel<1> for State {
     fn render(
         &mut self,
         precision: crate::Precision,
-        _sample_rate: f64,
+        _rate: f64,
         params: &[f32; 1],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_center] = params;
-        let mut centering = f64::from(control_center) * 0.5;
-        centering = 1.0 - f64::powf(centering, 5.0);
-        let mut difference_l: f64;
-        let mut difference_r: f64;
-        let mut input_sample_l: f64;
-        let mut input_sample_r: f64;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            [input_sample_l, input_sample_r] = self.noise.input(*left_sample, *right_sample);
-            input_sample_l = input_sample_l.clamp(-1.0, 1.0);
-            input_sample_l = f64::asin(input_sample_l);
-            input_sample_r = input_sample_r.clamp(-1.0, 1.0);
-            input_sample_r = f64::asin(input_sample_r);
-            difference_l = self.last_sample_buss_l - input_sample_l;
-            self.last_sample_buss_l = input_sample_l;
-            difference_r = self.last_sample_buss_r - input_sample_r;
-            self.last_sample_buss_r = input_sample_r;
-            difference_l = difference_l.clamp(-1.57079633, 1.57079633);
-            difference_r = difference_r.clamp(-1.57079633, 1.57079633);
-            input_sample_l = self.last_fx_buss_l + f64::sin(difference_l);
-            self.last_fx_buss_l = input_sample_l;
-            if centering < 1.0 {
-                self.last_fx_buss_l *= centering;
-            }
-            input_sample_r = self.last_fx_buss_r + f64::sin(difference_r);
-            self.last_fx_buss_r = input_sample_r;
-            if centering < 1.0 {
-                self.last_fx_buss_r *= centering;
-            }
-            self.last_fx_buss_l = self.last_fx_buss_l.clamp(-1.0, 1.0);
-            self.last_fx_buss_r = self.last_fx_buss_r.clamp(-1.0, 1.0);
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let centering = 1.0 - (f64::from(params[0]) * 0.5).powf(5.0);
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let output = std::array::from_fn(|i| {
+                self.delta[i].raw(
+                    console::curve::arcsine(input[i]),
+                    centering,
+                    crate::clip::sine,
+                )
+            });
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

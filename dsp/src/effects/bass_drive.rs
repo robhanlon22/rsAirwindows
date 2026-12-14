@@ -1,4 +1,5 @@
 //! BassDrive · Airwindows (MIT)
+use crate::clip;
 use crate::{Descriptor, Kernel, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -13,606 +14,91 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct State {
     noise: crate::noise::Stereo,
-    presence_in_al: [f64; 7],
-    presence_out_al: [f64; 7],
-    high_in_al: [f64; 7],
-    high_out_al: [f64; 7],
-    mid_in_al: [f64; 7],
-    mid_out_al: [f64; 7],
-    low_in_al: [f64; 7],
-    low_out_al: [f64; 7],
-    presence_in_bl: [f64; 7],
-    presence_out_bl: [f64; 7],
-    high_in_bl: [f64; 7],
-    high_out_bl: [f64; 7],
-    mid_in_bl: [f64; 7],
-    mid_out_bl: [f64; 7],
-    low_in_bl: [f64; 7],
-    low_out_bl: [f64; 7],
-    presence_in_ar: [f64; 7],
-    presence_out_ar: [f64; 7],
-    high_in_ar: [f64; 7],
-    high_out_ar: [f64; 7],
-    mid_in_ar: [f64; 7],
-    mid_out_ar: [f64; 7],
-    low_in_ar: [f64; 7],
-    low_out_ar: [f64; 7],
-    presence_in_br: [f64; 7],
-    presence_out_br: [f64; 7],
-    high_in_br: [f64; 7],
-    high_out_br: [f64; 7],
-    mid_in_br: [f64; 7],
-    mid_out_br: [f64; 7],
-    low_in_br: [f64; 7],
-    low_out_br: [f64; 7],
-    flip: bool,
+    banks: [[Bands; 2]; 2],
+    bank: usize,
+}
+
+#[derive(Default)]
+struct Band {
+    input: [f64; 7],
+    output: [f64; 4],
+}
+
+impl Band {
+    fn filter(&mut self, sample: f64, feedforward: [f64; 2], feedback: [f64; 4]) -> f64 {
+        self.input.rotate_left(1);
+        self.input[6] = sample;
+        let [a, b, c, d, e, f, g] = self.input;
+        let [x, y, z, w] = self.output;
+        let [outer, center] = feedforward;
+        let [p, q, r, s] = feedback;
+        let out = a + g + outer * (b + f) - (c + e) + center * d + p * x + q * y + r * z + s * w;
+        self.output = [y, z, w, out];
+        out
+    }
+}
+
+#[derive(Default)]
+struct Bands {
+    presence: Band,
+    high: Band,
+    mid: Band,
+    low: Band,
+}
+
+impl Bands {
+    fn sum(&mut self, x: f64, [presence, high, mid, low]: [f64; 4]) -> f64 {
+        let drive = |amount: f64| clip::sine(x * amount) * amount;
+        let presence = self.presence.filter(
+            x * presence,
+            [1.9152966321, -3.8305932641],
+            [-0.2828214615, 0.2613069963, -0.8628193852, 0.5387164389],
+        );
+        let high = self.high.filter(
+            drive(high),
+            [-0.5141967433, 1.0283934866],
+            [-0.2828214615, 1.0195930909, -1.9633013869, 2.1020162751],
+        );
+        let mid = self.mid.filter(
+            drive(mid),
+            [-1.179025779, 2.358051558],
+            [-0.6292082828, 2.7785843605, -4.6638295236, 3.5142515802],
+        );
+        let low = self.low.filter(
+            drive(low),
+            [-1.9193504547, 3.8387009093],
+            [-0.9195964462, 3.7538173833, -5.7487775603, 3.9145559258],
+        );
+        clip::sine(presence) + clip::sine(high) + mid + low
+    }
 }
 
 impl Kernel<5> for State {
     fn render(
         &mut self,
         precision: crate::Precision,
-        _sample_rate: f64,
+        _rate: f64,
         params: &[f32; 5],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_presnce, control_high, control_mid, control_low, control_drive] = params;
-        let mut sum_l: f64;
-        let mut sum_r: f64;
-        let presence = f64::powf(f64::from(control_presnce), 5.0) * 8.0;
-        let high = f64::powf(f64::from(control_high), 3.0) * 4.0;
-        let mid = f64::powf(f64::from(control_mid), 2.0);
-        let low = f64::from(control_low) / 4.0;
-        let drive = f64::from(control_drive) * 2.0;
-        let mut bridgerectifier: f64;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            sum_l = 0.0;
-            sum_r = 0.0;
-            if self.flip {
-                self.presence_in_al[0] = self.presence_in_al[1];
-                self.presence_in_al[1] = self.presence_in_al[2];
-                self.presence_in_al[2] = self.presence_in_al[3];
-                self.presence_in_al[3] = self.presence_in_al[4];
-                self.presence_in_al[4] = self.presence_in_al[5];
-                self.presence_in_al[5] = self.presence_in_al[6];
-                self.presence_in_al[6] = input_sample_l * presence;
-                self.presence_out_al[2] = self.presence_out_al[3];
-                self.presence_out_al[3] = self.presence_out_al[4];
-                self.presence_out_al[4] = self.presence_out_al[5];
-                self.presence_out_al[5] = self.presence_out_al[6];
-                self.presence_out_al[6] = self.presence_in_al[0]
-                    + self.presence_in_al[6]
-                    + 1.9152966321 * (self.presence_in_al[1] + self.presence_in_al[5])
-                    - (self.presence_in_al[2] + self.presence_in_al[4])
-                    - 3.8305932641 * self.presence_in_al[3]
-                    + -0.2828214615 * self.presence_out_al[2]
-                    + 0.2613069963 * self.presence_out_al[3]
-                    + -0.8628193852 * self.presence_out_al[4]
-                    + 0.5387164389 * self.presence_out_al[5];
-                bridgerectifier = f64::abs(self.presence_out_al[6]);
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if self.presence_out_al[6] > 0.0 {
-                    sum_l += bridgerectifier;
-                } else {
-                    sum_l -= bridgerectifier;
-                }
-                self.presence_in_ar[0] = self.presence_in_ar[1];
-                self.presence_in_ar[1] = self.presence_in_ar[2];
-                self.presence_in_ar[2] = self.presence_in_ar[3];
-                self.presence_in_ar[3] = self.presence_in_ar[4];
-                self.presence_in_ar[4] = self.presence_in_ar[5];
-                self.presence_in_ar[5] = self.presence_in_ar[6];
-                self.presence_in_ar[6] = input_sample_r * presence;
-                self.presence_out_ar[2] = self.presence_out_ar[3];
-                self.presence_out_ar[3] = self.presence_out_ar[4];
-                self.presence_out_ar[4] = self.presence_out_ar[5];
-                self.presence_out_ar[5] = self.presence_out_ar[6];
-                self.presence_out_ar[6] = self.presence_in_ar[0]
-                    + self.presence_in_ar[6]
-                    + 1.9152966321 * (self.presence_in_ar[1] + self.presence_in_ar[5])
-                    - (self.presence_in_ar[2] + self.presence_in_ar[4])
-                    - 3.8305932641 * self.presence_in_ar[3]
-                    + -0.2828214615 * self.presence_out_ar[2]
-                    + 0.2613069963 * self.presence_out_ar[3]
-                    + -0.8628193852 * self.presence_out_ar[4]
-                    + 0.5387164389 * self.presence_out_ar[5];
-                bridgerectifier = f64::abs(self.presence_out_ar[6]);
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if self.presence_out_ar[6] > 0.0 {
-                    sum_r += bridgerectifier;
-                } else {
-                    sum_r -= bridgerectifier;
-                }
-                self.high_in_al[0] = self.high_in_al[1];
-                self.high_in_al[1] = self.high_in_al[2];
-                self.high_in_al[2] = self.high_in_al[3];
-                self.high_in_al[3] = self.high_in_al[4];
-                self.high_in_al[4] = self.high_in_al[5];
-                self.high_in_al[5] = self.high_in_al[6];
-                bridgerectifier = f64::abs(input_sample_l) * high;
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if input_sample_l > 0.0 {
-                    self.high_in_al[6] = bridgerectifier;
-                } else {
-                    self.high_in_al[6] = -bridgerectifier;
-                }
-                self.high_in_al[6] *= high;
-                self.high_out_al[2] = self.high_out_al[3];
-                self.high_out_al[3] = self.high_out_al[4];
-                self.high_out_al[4] = self.high_out_al[5];
-                self.high_out_al[5] = self.high_out_al[6];
-                self.high_out_al[6] = self.high_in_al[0] + self.high_in_al[6]
-                    - 0.5141967433 * (self.high_in_al[1] + self.high_in_al[5])
-                    - (self.high_in_al[2] + self.high_in_al[4])
-                    + 1.0283934866 * self.high_in_al[3]
-                    + -0.2828214615 * self.high_out_al[2]
-                    + 1.0195930909 * self.high_out_al[3]
-                    + -1.9633013869 * self.high_out_al[4]
-                    + 2.1020162751 * self.high_out_al[5];
-                bridgerectifier = f64::abs(self.high_out_al[6]);
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if self.high_out_al[6] > 0.0 {
-                    sum_l += bridgerectifier;
-                } else {
-                    sum_l -= bridgerectifier;
-                }
-                self.high_in_ar[0] = self.high_in_ar[1];
-                self.high_in_ar[1] = self.high_in_ar[2];
-                self.high_in_ar[2] = self.high_in_ar[3];
-                self.high_in_ar[3] = self.high_in_ar[4];
-                self.high_in_ar[4] = self.high_in_ar[5];
-                self.high_in_ar[5] = self.high_in_ar[6];
-                bridgerectifier = f64::abs(input_sample_r) * high;
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if input_sample_r > 0.0 {
-                    self.high_in_ar[6] = bridgerectifier;
-                } else {
-                    self.high_in_ar[6] = -bridgerectifier;
-                }
-                self.high_in_ar[6] *= high;
-                self.high_out_ar[2] = self.high_out_ar[3];
-                self.high_out_ar[3] = self.high_out_ar[4];
-                self.high_out_ar[4] = self.high_out_ar[5];
-                self.high_out_ar[5] = self.high_out_ar[6];
-                self.high_out_ar[6] = self.high_in_ar[0] + self.high_in_ar[6]
-                    - 0.5141967433 * (self.high_in_ar[1] + self.high_in_ar[5])
-                    - (self.high_in_ar[2] + self.high_in_ar[4])
-                    + 1.0283934866 * self.high_in_ar[3]
-                    + -0.2828214615 * self.high_out_ar[2]
-                    + 1.0195930909 * self.high_out_ar[3]
-                    + -1.9633013869 * self.high_out_ar[4]
-                    + 2.1020162751 * self.high_out_ar[5];
-                bridgerectifier = f64::abs(self.high_out_ar[6]);
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if self.high_out_ar[6] > 0.0 {
-                    sum_r += bridgerectifier;
-                } else {
-                    sum_r -= bridgerectifier;
-                }
-                self.mid_in_al[0] = self.mid_in_al[1];
-                self.mid_in_al[1] = self.mid_in_al[2];
-                self.mid_in_al[2] = self.mid_in_al[3];
-                self.mid_in_al[3] = self.mid_in_al[4];
-                self.mid_in_al[4] = self.mid_in_al[5];
-                self.mid_in_al[5] = self.mid_in_al[6];
-                bridgerectifier = f64::abs(input_sample_l) * mid;
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if input_sample_l > 0.0 {
-                    self.mid_in_al[6] = bridgerectifier;
-                } else {
-                    self.mid_in_al[6] = -bridgerectifier;
-                }
-                self.mid_in_al[6] *= mid;
-                self.mid_out_al[2] = self.mid_out_al[3];
-                self.mid_out_al[3] = self.mid_out_al[4];
-                self.mid_out_al[4] = self.mid_out_al[5];
-                self.mid_out_al[5] = self.mid_out_al[6];
-                self.mid_out_al[6] = self.mid_in_al[0] + self.mid_in_al[6]
-                    - 1.179025779 * (self.mid_in_al[1] + self.mid_in_al[5])
-                    - (self.mid_in_al[2] + self.mid_in_al[4])
-                    + 2.358051558 * self.mid_in_al[3]
-                    + -0.6292082828 * self.mid_out_al[2]
-                    + 2.7785843605 * self.mid_out_al[3]
-                    + -4.6638295236 * self.mid_out_al[4]
-                    + 3.5142515802 * self.mid_out_al[5];
-                sum_l += self.mid_out_al[6];
-                self.mid_in_ar[0] = self.mid_in_ar[1];
-                self.mid_in_ar[1] = self.mid_in_ar[2];
-                self.mid_in_ar[2] = self.mid_in_ar[3];
-                self.mid_in_ar[3] = self.mid_in_ar[4];
-                self.mid_in_ar[4] = self.mid_in_ar[5];
-                self.mid_in_ar[5] = self.mid_in_ar[6];
-                bridgerectifier = f64::abs(input_sample_r) * mid;
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if input_sample_r > 0.0 {
-                    self.mid_in_ar[6] = bridgerectifier;
-                } else {
-                    self.mid_in_ar[6] = -bridgerectifier;
-                }
-                self.mid_in_ar[6] *= mid;
-                self.mid_out_ar[2] = self.mid_out_ar[3];
-                self.mid_out_ar[3] = self.mid_out_ar[4];
-                self.mid_out_ar[4] = self.mid_out_ar[5];
-                self.mid_out_ar[5] = self.mid_out_ar[6];
-                self.mid_out_ar[6] = self.mid_in_ar[0] + self.mid_in_ar[6]
-                    - 1.179025779 * (self.mid_in_ar[1] + self.mid_in_ar[5])
-                    - (self.mid_in_ar[2] + self.mid_in_ar[4])
-                    + 2.358051558 * self.mid_in_ar[3]
-                    + -0.6292082828 * self.mid_out_ar[2]
-                    + 2.7785843605 * self.mid_out_ar[3]
-                    + -4.6638295236 * self.mid_out_ar[4]
-                    + 3.5142515802 * self.mid_out_ar[5];
-                sum_r += self.mid_out_ar[6];
-                self.low_in_al[0] = self.low_in_al[1];
-                self.low_in_al[1] = self.low_in_al[2];
-                self.low_in_al[2] = self.low_in_al[3];
-                self.low_in_al[3] = self.low_in_al[4];
-                self.low_in_al[4] = self.low_in_al[5];
-                self.low_in_al[5] = self.low_in_al[6];
-                bridgerectifier = f64::abs(input_sample_l) * low;
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if input_sample_l > 0.0 {
-                    self.low_in_al[6] = bridgerectifier;
-                } else {
-                    self.low_in_al[6] = -bridgerectifier;
-                }
-                self.low_in_al[6] *= low;
-                self.low_out_al[2] = self.low_out_al[3];
-                self.low_out_al[3] = self.low_out_al[4];
-                self.low_out_al[4] = self.low_out_al[5];
-                self.low_out_al[5] = self.low_out_al[6];
-                self.low_out_al[6] = self.low_in_al[0] + self.low_in_al[6]
-                    - 1.9193504547 * (self.low_in_al[1] + self.low_in_al[5])
-                    - (self.low_in_al[2] + self.low_in_al[4])
-                    + 3.8387009093 * self.low_in_al[3]
-                    + -0.9195964462 * self.low_out_al[2]
-                    + 3.7538173833 * self.low_out_al[3]
-                    + -5.7487775603 * self.low_out_al[4]
-                    + 3.9145559258 * self.low_out_al[5];
-                sum_l += self.low_out_al[6];
-                self.low_in_ar[0] = self.low_in_ar[1];
-                self.low_in_ar[1] = self.low_in_ar[2];
-                self.low_in_ar[2] = self.low_in_ar[3];
-                self.low_in_ar[3] = self.low_in_ar[4];
-                self.low_in_ar[4] = self.low_in_ar[5];
-                self.low_in_ar[5] = self.low_in_ar[6];
-                bridgerectifier = f64::abs(input_sample_r) * low;
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if input_sample_r > 0.0 {
-                    self.low_in_ar[6] = bridgerectifier;
-                } else {
-                    self.low_in_ar[6] = -bridgerectifier;
-                }
-                self.low_in_ar[6] *= low;
-                self.low_out_ar[2] = self.low_out_ar[3];
-                self.low_out_ar[3] = self.low_out_ar[4];
-                self.low_out_ar[4] = self.low_out_ar[5];
-                self.low_out_ar[5] = self.low_out_ar[6];
-                self.low_out_ar[6] = self.low_in_ar[0] + self.low_in_ar[6]
-                    - 1.9193504547 * (self.low_in_ar[1] + self.low_in_ar[5])
-                    - (self.low_in_ar[2] + self.low_in_ar[4])
-                    + 3.8387009093 * self.low_in_ar[3]
-                    + -0.9195964462 * self.low_out_ar[2]
-                    + 3.7538173833 * self.low_out_ar[3]
-                    + -5.7487775603 * self.low_out_ar[4]
-                    + 3.9145559258 * self.low_out_ar[5];
-                sum_r += self.low_out_ar[6];
-            } else {
-                self.presence_in_bl[0] = self.presence_in_bl[1];
-                self.presence_in_bl[1] = self.presence_in_bl[2];
-                self.presence_in_bl[2] = self.presence_in_bl[3];
-                self.presence_in_bl[3] = self.presence_in_bl[4];
-                self.presence_in_bl[4] = self.presence_in_bl[5];
-                self.presence_in_bl[5] = self.presence_in_bl[6];
-                self.presence_in_bl[6] = input_sample_l * presence;
-                self.presence_out_bl[2] = self.presence_out_bl[3];
-                self.presence_out_bl[3] = self.presence_out_bl[4];
-                self.presence_out_bl[4] = self.presence_out_bl[5];
-                self.presence_out_bl[5] = self.presence_out_bl[6];
-                self.presence_out_bl[6] = self.presence_in_bl[0]
-                    + self.presence_in_bl[6]
-                    + 1.9152966321 * (self.presence_in_bl[1] + self.presence_in_bl[5])
-                    - (self.presence_in_bl[2] + self.presence_in_bl[4])
-                    - 3.8305932641 * self.presence_in_bl[3]
-                    + -0.2828214615 * self.presence_out_bl[2]
-                    + 0.2613069963 * self.presence_out_bl[3]
-                    + -0.8628193852 * self.presence_out_bl[4]
-                    + 0.5387164389 * self.presence_out_bl[5];
-                bridgerectifier = f64::abs(self.presence_out_bl[6]);
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if self.presence_out_bl[6] > 0.0 {
-                    sum_l += bridgerectifier;
-                } else {
-                    sum_l -= bridgerectifier;
-                }
-                self.presence_in_br[0] = self.presence_in_br[1];
-                self.presence_in_br[1] = self.presence_in_br[2];
-                self.presence_in_br[2] = self.presence_in_br[3];
-                self.presence_in_br[3] = self.presence_in_br[4];
-                self.presence_in_br[4] = self.presence_in_br[5];
-                self.presence_in_br[5] = self.presence_in_br[6];
-                self.presence_in_br[6] = input_sample_r * presence;
-                self.presence_out_br[2] = self.presence_out_br[3];
-                self.presence_out_br[3] = self.presence_out_br[4];
-                self.presence_out_br[4] = self.presence_out_br[5];
-                self.presence_out_br[5] = self.presence_out_br[6];
-                self.presence_out_br[6] = self.presence_in_br[0]
-                    + self.presence_in_br[6]
-                    + 1.9152966321 * (self.presence_in_br[1] + self.presence_in_br[5])
-                    - (self.presence_in_br[2] + self.presence_in_br[4])
-                    - 3.8305932641 * self.presence_in_br[3]
-                    + -0.2828214615 * self.presence_out_br[2]
-                    + 0.2613069963 * self.presence_out_br[3]
-                    + -0.8628193852 * self.presence_out_br[4]
-                    + 0.5387164389 * self.presence_out_br[5];
-                bridgerectifier = f64::abs(self.presence_out_br[6]);
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if self.presence_out_br[6] > 0.0 {
-                    sum_r += bridgerectifier;
-                } else {
-                    sum_r -= bridgerectifier;
-                }
-                self.high_in_bl[0] = self.high_in_bl[1];
-                self.high_in_bl[1] = self.high_in_bl[2];
-                self.high_in_bl[2] = self.high_in_bl[3];
-                self.high_in_bl[3] = self.high_in_bl[4];
-                self.high_in_bl[4] = self.high_in_bl[5];
-                self.high_in_bl[5] = self.high_in_bl[6];
-                bridgerectifier = f64::abs(input_sample_l) * high;
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if input_sample_l > 0.0 {
-                    self.high_in_bl[6] = bridgerectifier;
-                } else {
-                    self.high_in_bl[6] = -bridgerectifier;
-                }
-                self.high_in_bl[6] *= high;
-                self.high_out_bl[2] = self.high_out_bl[3];
-                self.high_out_bl[3] = self.high_out_bl[4];
-                self.high_out_bl[4] = self.high_out_bl[5];
-                self.high_out_bl[5] = self.high_out_bl[6];
-                self.high_out_bl[6] = self.high_in_bl[0] + self.high_in_bl[6]
-                    - 0.5141967433 * (self.high_in_bl[1] + self.high_in_bl[5])
-                    - (self.high_in_bl[2] + self.high_in_bl[4])
-                    + 1.0283934866 * self.high_in_bl[3]
-                    + -0.2828214615 * self.high_out_bl[2]
-                    + 1.0195930909 * self.high_out_bl[3]
-                    + -1.9633013869 * self.high_out_bl[4]
-                    + 2.1020162751 * self.high_out_bl[5];
-                bridgerectifier = f64::abs(self.high_out_bl[6]);
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if self.high_out_bl[6] > 0.0 {
-                    sum_l += bridgerectifier;
-                } else {
-                    sum_l -= bridgerectifier;
-                }
-                self.high_in_br[0] = self.high_in_br[1];
-                self.high_in_br[1] = self.high_in_br[2];
-                self.high_in_br[2] = self.high_in_br[3];
-                self.high_in_br[3] = self.high_in_br[4];
-                self.high_in_br[4] = self.high_in_br[5];
-                self.high_in_br[5] = self.high_in_br[6];
-                bridgerectifier = f64::abs(input_sample_r) * high;
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if input_sample_r > 0.0 {
-                    self.high_in_br[6] = bridgerectifier;
-                } else {
-                    self.high_in_br[6] = -bridgerectifier;
-                }
-                self.high_in_br[6] *= high;
-                self.high_out_br[2] = self.high_out_br[3];
-                self.high_out_br[3] = self.high_out_br[4];
-                self.high_out_br[4] = self.high_out_br[5];
-                self.high_out_br[5] = self.high_out_br[6];
-                self.high_out_br[6] = self.high_in_br[0] + self.high_in_br[6]
-                    - 0.5141967433 * (self.high_in_br[1] + self.high_in_br[5])
-                    - (self.high_in_br[2] + self.high_in_br[4])
-                    + 1.0283934866 * self.high_in_br[3]
-                    + -0.2828214615 * self.high_out_br[2]
-                    + 1.0195930909 * self.high_out_br[3]
-                    + -1.9633013869 * self.high_out_br[4]
-                    + 2.1020162751 * self.high_out_br[5];
-                bridgerectifier = f64::abs(self.high_out_br[6]);
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if self.high_out_br[6] > 0.0 {
-                    sum_r += bridgerectifier;
-                } else {
-                    sum_r -= bridgerectifier;
-                }
-                self.mid_in_bl[0] = self.mid_in_bl[1];
-                self.mid_in_bl[1] = self.mid_in_bl[2];
-                self.mid_in_bl[2] = self.mid_in_bl[3];
-                self.mid_in_bl[3] = self.mid_in_bl[4];
-                self.mid_in_bl[4] = self.mid_in_bl[5];
-                self.mid_in_bl[5] = self.mid_in_bl[6];
-                bridgerectifier = f64::abs(input_sample_l) * mid;
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if input_sample_l > 0.0 {
-                    self.mid_in_bl[6] = bridgerectifier;
-                } else {
-                    self.mid_in_bl[6] = -bridgerectifier;
-                }
-                self.mid_in_bl[6] *= mid;
-                self.mid_out_bl[2] = self.mid_out_bl[3];
-                self.mid_out_bl[3] = self.mid_out_bl[4];
-                self.mid_out_bl[4] = self.mid_out_bl[5];
-                self.mid_out_bl[5] = self.mid_out_bl[6];
-                self.mid_out_bl[6] = self.mid_in_bl[0] + self.mid_in_bl[6]
-                    - 1.179025779 * (self.mid_in_bl[1] + self.mid_in_bl[5])
-                    - (self.mid_in_bl[2] + self.mid_in_bl[4])
-                    + 2.358051558 * self.mid_in_bl[3]
-                    + -0.6292082828 * self.mid_out_bl[2]
-                    + 2.7785843605 * self.mid_out_bl[3]
-                    + -4.6638295236 * self.mid_out_bl[4]
-                    + 3.5142515802 * self.mid_out_bl[5];
-                sum_l += self.mid_out_bl[6];
-                self.mid_in_br[0] = self.mid_in_br[1];
-                self.mid_in_br[1] = self.mid_in_br[2];
-                self.mid_in_br[2] = self.mid_in_br[3];
-                self.mid_in_br[3] = self.mid_in_br[4];
-                self.mid_in_br[4] = self.mid_in_br[5];
-                self.mid_in_br[5] = self.mid_in_br[6];
-                bridgerectifier = f64::abs(input_sample_r) * mid;
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if input_sample_r > 0.0 {
-                    self.mid_in_br[6] = bridgerectifier;
-                } else {
-                    self.mid_in_br[6] = -bridgerectifier;
-                }
-                self.mid_in_br[6] *= mid;
-                self.mid_out_br[2] = self.mid_out_br[3];
-                self.mid_out_br[3] = self.mid_out_br[4];
-                self.mid_out_br[4] = self.mid_out_br[5];
-                self.mid_out_br[5] = self.mid_out_br[6];
-                self.mid_out_br[6] = self.mid_in_br[0] + self.mid_in_br[6]
-                    - 1.179025779 * (self.mid_in_br[1] + self.mid_in_br[5])
-                    - (self.mid_in_br[2] + self.mid_in_br[4])
-                    + 2.358051558 * self.mid_in_br[3]
-                    + -0.6292082828 * self.mid_out_br[2]
-                    + 2.7785843605 * self.mid_out_br[3]
-                    + -4.6638295236 * self.mid_out_br[4]
-                    + 3.5142515802 * self.mid_out_br[5];
-                sum_r += self.mid_out_br[6];
-                self.low_in_bl[0] = self.low_in_bl[1];
-                self.low_in_bl[1] = self.low_in_bl[2];
-                self.low_in_bl[2] = self.low_in_bl[3];
-                self.low_in_bl[3] = self.low_in_bl[4];
-                self.low_in_bl[4] = self.low_in_bl[5];
-                self.low_in_bl[5] = self.low_in_bl[6];
-                bridgerectifier = f64::abs(input_sample_l) * low;
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if input_sample_l > 0.0 {
-                    self.low_in_bl[6] = bridgerectifier;
-                } else {
-                    self.low_in_bl[6] = -bridgerectifier;
-                }
-                self.low_in_bl[6] *= low;
-                self.low_out_bl[2] = self.low_out_bl[3];
-                self.low_out_bl[3] = self.low_out_bl[4];
-                self.low_out_bl[4] = self.low_out_bl[5];
-                self.low_out_bl[5] = self.low_out_bl[6];
-                self.low_out_bl[6] = self.low_in_bl[0] + self.low_in_bl[6]
-                    - 1.9193504547 * (self.low_in_bl[1] + self.low_in_bl[5])
-                    - (self.low_in_bl[2] + self.low_in_bl[4])
-                    + 3.8387009093 * self.low_in_bl[3]
-                    + -0.9195964462 * self.low_out_bl[2]
-                    + 3.7538173833 * self.low_out_bl[3]
-                    + -5.7487775603 * self.low_out_bl[4]
-                    + 3.9145559258 * self.low_out_bl[5];
-                sum_l += self.low_out_bl[6];
-                self.low_in_br[0] = self.low_in_br[1];
-                self.low_in_br[1] = self.low_in_br[2];
-                self.low_in_br[2] = self.low_in_br[3];
-                self.low_in_br[3] = self.low_in_br[4];
-                self.low_in_br[4] = self.low_in_br[5];
-                self.low_in_br[5] = self.low_in_br[6];
-                bridgerectifier = f64::abs(input_sample_r) * low;
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if input_sample_r > 0.0 {
-                    self.low_in_br[6] = bridgerectifier;
-                } else {
-                    self.low_in_br[6] = -bridgerectifier;
-                }
-                self.low_in_br[6] *= low;
-                self.low_out_br[2] = self.low_out_br[3];
-                self.low_out_br[3] = self.low_out_br[4];
-                self.low_out_br[4] = self.low_out_br[5];
-                self.low_out_br[5] = self.low_out_br[6];
-                self.low_out_br[6] = self.low_in_br[0] + self.low_in_br[6]
-                    - 1.9193504547 * (self.low_in_br[1] + self.low_in_br[5])
-                    - (self.low_in_br[2] + self.low_in_br[4])
-                    + 3.8387009093 * self.low_in_br[3]
-                    + -0.9195964462 * self.low_out_br[2]
-                    + 3.7538173833 * self.low_out_br[3]
-                    + -5.7487775603 * self.low_out_br[4]
-                    + 3.9145559258 * self.low_out_br[5];
-                sum_r += self.low_out_br[6];
-            }
-            input_sample_l = f64::abs(sum_l) * drive;
-            if input_sample_l > 1.57079633 {
-                input_sample_l = 1.57079633;
-            }
-            input_sample_l = f64::sin(input_sample_l);
-            if sum_l < 0.0 {
-                input_sample_l = -input_sample_l;
-            }
-            input_sample_r = f64::abs(sum_r) * drive;
-            if input_sample_r > 1.57079633 {
-                input_sample_r = 1.57079633;
-            }
-            input_sample_r = f64::sin(input_sample_r);
-            if sum_r < 0.0 {
-                input_sample_r = -input_sample_r;
-            }
-            self.flip = !self.flip;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let [presence, high, mid, low, drive] = params.map(f64::from);
+        let gains = [
+            presence.powf(5.0) * 8.0,
+            high.powf(3.0) * 4.0,
+            mid.powf(2.0),
+            low / 4.0,
+        ];
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let bank = &mut self.banks[self.bank];
+            self.bank ^= 1;
+            let output =
+                std::array::from_fn(|i| clip::sine(bank[i].sum(input[i], gains) * (drive * 2.0)));
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

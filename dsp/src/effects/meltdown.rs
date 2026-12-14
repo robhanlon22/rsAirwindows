@@ -1,28 +1,72 @@
 //! Meltdown · Airwindows (MIT)
-use crate::{Descriptor, Kernel, Parameter};
+use crate::{noise, Descriptor, Kernel, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor =
     Descriptor::stereo::<State, _>("Meltdown", "rsmtdn", &[Parameter::new("Dry/Wet", 0.0)]);
 
-#[derive(Debug)]
 struct State {
-    prev_buffer_gain_l: f64,
-    prev_buffer_gain_r: f64,
-    noise: crate::noise::Stereo,
+    previous: [f64; 2],
+    noise: noise::Stereo,
 }
-
 impl Default for State {
     fn default() -> Self {
-        let mut state = Self {
-            prev_buffer_gain_l: 0.0,
-            prev_buffer_gain_r: 1.0,
-            noise: crate::noise::Stereo::default(),
-        };
-        state.prev_buffer_gain_l = state.prev_buffer_gain_r;
-        state
+        Self {
+            previous: [1.0; 2],
+            noise: Default::default(),
+        }
     }
 }
 
+struct Ramp {
+    start: f64,
+    target: f64,
+    peak: usize,
+}
+impl Ramp {
+    fn scan(block: &[f64], previous: f64, wet: f64) -> Self {
+        let inverse = |x: f64| if x > 0.0 { 1.0 / x } else { x };
+        let mut start = inverse(previous);
+        let window = (0.16180339887498948 * block.len() as f64) as usize;
+        let mut peak = 0;
+        let mut maximum = 0.0;
+        for (index, sample) in block.iter().enumerate() {
+            // The render path replaces samples below this threshold with
+            // noise. Inverting their raw levels could amplify it to full
+            // scale or even overflow when the whole tail is subnormal.
+            let level = sample.abs();
+            if level < noise::DENORMAL_THRESHOLD {
+                continue;
+            }
+            if index >= block.len() - window {
+                start = start.max(level);
+            }
+            if level > maximum {
+                maximum = level;
+                peak = index + 1;
+            }
+        }
+        Self {
+            start: inverse(start),
+            target: inverse(maximum.max(1.0 - wet)),
+            peak,
+        }
+    }
+    fn apply(&self, sample: f64, seed: u32, frame: usize, wet: f64) -> f64 {
+        // Never normalize the substitute noise. A quiet but real peak can
+        // otherwise turn leading silence into full-scale positive samples.
+        if sample.abs() < noise::DENORMAL_THRESHOLD {
+            return noise::denormal(sample, seed) * (1.0 - wet);
+        }
+        // Both frame and peak are one-based. Interpolate in floating point so
+        // pre-peak samples approach the target instead of jumping to it.
+        let gain = if frame < self.peak {
+            self.start + (self.target - self.start) * (frame as f64 / self.peak as f64)
+        } else {
+            self.target
+        };
+        (sample * gain).clamp(-1.0, 1.0) * wet + sample * (1.0 - wet)
+    }
+}
 impl Kernel<1> for State {
     fn render(
         &mut self,
@@ -32,82 +76,73 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_dry_wet] = params;
-        let mut sample_frames = left.len() as i32;
-        let mut n_prescan_frames: i32 = sample_frames;
-        let meltdown: f64 = 1.0 - f64::powf(1.0 - f64::from(control_dry_wet), 3.0);
-        let mut highest_buffer_gain_l: f64 = 0.0;
-        let mut highest_buffer_gain_r: f64 = 0.0;
-        let mut highest_gain_pos_l: i32 = 0;
-        let mut highest_gain_pos_r: i32 = 0;
-        let prescan_window: i32 = (0.16180339887498948 * f64::from(sample_frames)) as i32;
-        if self.prev_buffer_gain_l > 0.0 {
-            self.prev_buffer_gain_l = 1.0 / self.prev_buffer_gain_l;
+        let wet = 1.0 - (1.0 - f64::from(params[0])).powf(3.0);
+        let a = Ramp::scan(left, self.previous[0], wet);
+        let b = Ramp::scan(right, self.previous[1], wet);
+        for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
+            let frame = [
+                a.apply(*l, self.noise.left, i + 1, wet),
+                b.apply(*r, self.noise.right, i + 1, wet),
+            ];
+            [*l, *r] = self.noise.output_decorrelated(frame, precision);
         }
-        if self.prev_buffer_gain_r > 0.0 {
-            self.prev_buffer_gain_r = 1.0 / self.prev_buffer_gain_r;
-        }
-        for (&prescan_l, &prescan_r) in left.iter().zip(right.iter()) {
-            n_prescan_frames -= 1;
-            if self.prev_buffer_gain_l < f64::abs(prescan_l) && n_prescan_frames < prescan_window {
-                self.prev_buffer_gain_l = f64::abs(prescan_l);
+        self.previous = [a.target, b.target];
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::{Kernel, State};
+    #[test]
+    fn lookahead_interpolates_before_each_channels_peak() {
+        let mut left = [0.25, 0.25, 0.25, 2.0, 0.25];
+        let mut right = [0.25, 2.0, 0.25, 0.25, 0.25];
+        State::default().render(
+            crate::Precision::Double,
+            44100.0,
+            &[1.0],
+            &mut left,
+            &mut right,
+        );
+        assert_eq!(left, [0.21875, 0.1875, 0.15625, 1.0, 0.125]);
+        assert_eq!(right, [0.1875, 1.0, 0.125, 0.125, 0.125]);
+    }
+
+    #[test]
+    fn silence_stays_quiet_before_and_after_a_tiny_peak() {
+        for single in [false, true] {
+            let mut processor = (super::DESCRIPTOR.create)();
+            for peak in [1e-12, 0.5] {
+                let mut left = [0.0, 0.0, 0.0, 0.0, peak];
+                let mut right = [-peak, 0.0, 0.0, 0.0, 0.0];
+                if single {
+                    processor.process_f32(44100.0, &[1.0], &mut left, &mut right);
+                } else {
+                    processor.process(44100.0, &[1.0], &mut left, &mut right);
+                }
+                assert!(left[..4].iter().chain(&right[1..]).all(|x| x.abs() < 1e-7));
+                assert!((left[4] - 1.0).abs() < 1e-6);
+                assert!((right[0] + 1.0).abs() < 1e-6);
             }
-            if self.prev_buffer_gain_r < f64::abs(prescan_r) && n_prescan_frames < prescan_window {
-                self.prev_buffer_gain_r = f64::abs(prescan_r);
+        }
+    }
+
+    #[test]
+    fn a_subthreshold_tail_is_silence_even_at_full_wet() {
+        for precision in [crate::Precision::Single, crate::Precision::Double] {
+            let mut processor = State::default();
+            let mut silent = State::default();
+            for level in [1e-25, 1e-25, 1e-310, 1e-310] {
+                let mut left = [level; 32];
+                let mut right = [-level; 32];
+                left[31] *= 2.0;
+                right[31] *= 2.0;
+                let mut zero_l = [0.0; 32];
+                let mut zero_r = [0.0; 32];
+                silent.render(precision, 44100.0, &[1.0], &mut zero_l, &mut zero_r);
+                processor.render(precision, 44100.0, &[1.0], &mut left, &mut right);
+                assert_eq!(left, zero_l);
+                assert_eq!(right, zero_r);
             }
-            if highest_buffer_gain_l < f64::abs(prescan_l) {
-                highest_buffer_gain_l = f64::abs(prescan_l);
-                highest_gain_pos_l = sample_frames - n_prescan_frames;
-            }
-            if highest_buffer_gain_r < f64::abs(prescan_r) {
-                highest_buffer_gain_r = f64::abs(prescan_r);
-                highest_gain_pos_r = sample_frames - n_prescan_frames;
-            }
         }
-        if highest_buffer_gain_l < 1.0 - meltdown {
-            highest_buffer_gain_l = 1.0 - meltdown;
-        }
-        if highest_buffer_gain_r < 1.0 - meltdown {
-            highest_buffer_gain_r = 1.0 - meltdown;
-        }
-        if highest_buffer_gain_l > 0.0 {
-            highest_buffer_gain_l = 1.0 / highest_buffer_gain_l;
-        }
-        if highest_buffer_gain_r > 0.0 {
-            highest_buffer_gain_r = 1.0 / highest_buffer_gain_r;
-        }
-        if self.prev_buffer_gain_l > 0.0 {
-            self.prev_buffer_gain_l = 1.0 / self.prev_buffer_gain_l;
-        }
-        if self.prev_buffer_gain_r > 0.0 {
-            self.prev_buffer_gain_r = 1.0 / self.prev_buffer_gain_r;
-        }
-        let in_frames_to_process: i32 = sample_frames;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let mut ramp_gain_l: f64 = highest_buffer_gain_l;
-            let mut ramp_gain_r: f64 = highest_buffer_gain_r;
-            if i32::wrapping_abs(in_frames_to_process - sample_frames) < highest_gain_pos_l {
-                ramp_gain_l = self.prev_buffer_gain_l
-                    + (highest_buffer_gain_l - self.prev_buffer_gain_l)
-                        * f64::from((in_frames_to_process - sample_frames) / highest_gain_pos_l);
-            }
-            if i32::wrapping_abs(in_frames_to_process - sample_frames) < highest_gain_pos_r {
-                ramp_gain_r = self.prev_buffer_gain_r
-                    + (highest_buffer_gain_r - self.prev_buffer_gain_r)
-                        * f64::from((in_frames_to_process - sample_frames) / highest_gain_pos_r);
-            }
-            input_sample_l = (input_sample_l * ramp_gain_l).clamp(-1.0, 1.0) * meltdown
-                + input_sample_l * (1.0 - meltdown);
-            input_sample_r = (input_sample_r * ramp_gain_r).clamp(-1.0, 1.0) * meltdown
-                + input_sample_r * (1.0 - meltdown);
-            [*left_sample, *right_sample] = self
-                .noise
-                .output_decorrelated([input_sample_l, input_sample_r], precision);
-        }
-        self.prev_buffer_gain_l = highest_buffer_gain_l;
-        self.prev_buffer_gain_r = highest_buffer_gain_r;
     }
 }

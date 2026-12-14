@@ -144,6 +144,16 @@ fn corrections(name: &str) -> &'static [(&'static str, &'static str)] {
                 "inputSampleR = outputSample / outScale;",
             ),
         ],
+        "Shape" => &[(
+            "fixA[fix_sL1] = 0.0;\n\tfixA[fix_sL2] = 0.0;\n\tfixA[fix_sR1] = 0.0;\n\tfixA[fix_sR2] = 0.0;",
+            "// The filter starts at zero once per instance.",
+        )],
+        "Highpass" | "Lowpass" => &[
+            ("frexpf((float)inputSampleL", "frexpf((float)outputSampleL"),
+            ("frexpf((float)inputSampleR", "frexpf((float)outputSampleR"),
+            ("inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36l", "outputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36l"),
+            ("inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36l", "outputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36l"),
+        ],
         "ZHighpass" => &[(
             "inputSampleR -= iirSampleAR;\n\t\t\n\t\tif (inTrim != 1.0) {inputSampleL *= inTrim; inputSampleR *= inTrim;}",
             "inputSampleR -= iirSampleAR;",
@@ -163,6 +173,31 @@ fn corrections(name: &str) -> &'static [(&'static str, &'static str)] {
         "PocketVerbs" => &[(
             "while (--sampleFrames >= 0)\n    {",
             "while (--sampleFrames >= 0)\n    {\n        wetness = wetnesstarget;",
+        )],
+        // SoftClock3 caches step by BPM. Flavor can change at fixed BPM,
+        // so evaluate its swing multiplier outside the tempo-change branch.
+        "SoftClock3" => &[
+            ("swagger = pow((0.5-fabs(step-0.5))*2.0,1.618033988749894) * 0.5 * accent;", ""),
+            ("double swing = (triplet+swagger)*bpmTarget*0.33333;",
+             "swagger = pow((0.5-fabs(step-0.5))*2.0,1.618033988749894) * 0.5 * accent;\n\tdouble swing = (triplet+swagger)*bpmTarget*0.33333;"),
+        ],
+        // Interpolate gain with a floating-point fraction up to each peak.
+        "Meltdown" => &[
+            ("(double)((inFramesToProcess-sampleFrames)/highestGainPosL)", "((double)(inFramesToProcess-sampleFrames)/highestGainPosL)"),
+            ("(double)((inFramesToProcess-sampleFrames)/highestGainPosR)", "((double)(inFramesToProcess-sampleFrames)/highestGainPosR)"),
+            // The wet path must never amplify the dry path's denormal noise.
+            ("prevBufferGainL < fabs(*prescanL)", "fabs(*prescanL) >= 1.18e-23 && prevBufferGainL < fabs(*prescanL)"),
+            ("prevBufferGainR < fabs(*prescanR)", "fabs(*prescanR) >= 1.18e-23 && prevBufferGainR < fabs(*prescanR)"),
+            ("highestBufferGainL < fabs(*prescanL)", "fabs(*prescanL) >= 1.18e-23 && highestBufferGainL < fabs(*prescanL)"),
+            ("highestBufferGainR < fabs(*prescanR)", "fabs(*prescanR) >= 1.18e-23 && highestBufferGainR < fabs(*prescanR)"),
+            ("inputSampleL*rampGainL", "(fabs(*in1) < 1.18e-23 ? 0.0 : inputSampleL*rampGainL)"),
+            ("inputSampleR*rampGainR", "(fabs(*in2) < 1.18e-23 ? 0.0 : inputSampleR*rampGainR)"),
+        ],
+        // Third compressor stage, right positive detector. Include the
+        // corresponding read to distinguish the left update above it.
+        "Logical4" => &[(
+            "targetposCL *= dynamicDivisor;\n\t\t\t\ttargetposCL += (inputpos * dynamicRemainder);\n\t\t\t\tcalcpos = pow((1.0/targetposCR),2);",
+            "targetposCR *= dynamicDivisor;\n\t\t\t\ttargetposCR += (inputpos * dynamicRemainder);\n\t\t\t\tcalcpos = pow((1.0/targetposCR),2);",
         )],
         "EveryConsole" => &[(
             "int console = (int) A*11.999;",
@@ -309,7 +344,12 @@ fn apply_corrections(name: &str, source: &mut String) -> io::Result<()> {
         }
     }
     let count = match name {
-        "ConsoleX3Mono" | "MasteringMono" | "NotJustAnotherDither" | "ZHighpass" => 1,
+        "ConsoleX3Mono"
+        | "MasteringMono"
+        | "NotJustAnotherDither"
+        | "ZHighpass"
+        | "Highpass"
+        | "Lowpass" => 1,
         _ => 2, // both precision paths
     };
     for &(old, new) in corrections(name) {
@@ -382,6 +422,18 @@ fn write_vst(
     name: &str,
     profile: Profile,
 ) -> io::Result<()> {
+    if name == "Shape" && needs_correction(name, profile) {
+        // The corrected process function preserves history between calls.
+        // Initialize it in the instance instead, including the first frame.
+        let path = src.join("Shape/Shape.h");
+        let header = fs::read_to_string(&path).map_err(path_error(&path))?;
+        check_occurrences(name, &header, "double fixA[fix_total];", 1)?;
+        writeln!(
+            code,
+            "{}",
+            header.replace("double fixA[fix_total];", "double fixA[fix_total] = {};")
+        )?;
+    }
     // Upstream uses up to 16 poles but allocates only 12 columns. UB here
     // would contaminate both channels at the default setting of 13 poles.
     if name == "PunchyGuitar" {
@@ -643,6 +695,65 @@ mod tests {
         assert!(needs_correction(name, Profile::default()));
         apply_corrections(name, &mut source).expect("both precision paths contain the selector");
         assert_eq!(source.matches("(int)(A*11.999)").count(), 2);
+    }
+
+    #[test]
+    fn soft_clock_recomputes_swing_in_both_precision_paths() {
+        let name = "SoftClock3";
+        let mut source = "if (bpm != currentBPM) {
+            swagger = pow((0.5-fabs(step-0.5))*2.0,1.618033988749894) * 0.5 * accent;
+        }
+        double swing = (triplet+swagger)*bpmTarget*0.33333;"
+            .repeat(2);
+        assert!(!needs_correction(
+            name,
+            Profile {
+                upstream: true,
+                ..Profile::default()
+            }
+        ));
+        assert!(needs_correction(name, Profile::default()));
+        apply_corrections(name, &mut source).expect("both swing calculations must move");
+        let compact = source.split_whitespace().collect::<String>();
+        assert_eq!(compact.matches("}swagger=").count(), 2);
+        assert_eq!(compact.matches("accent;doubleswing=").count(), 2);
+    }
+
+    #[test]
+    fn meltdown_interpolates_both_channels_in_both_precision_paths() {
+        let mut source = "(double)((inFramesToProcess-sampleFrames)/highestGainPosL)
+        (double)((inFramesToProcess-sampleFrames)/highestGainPosR)
+        prevBufferGainL < fabs(*prescanL)
+        prevBufferGainR < fabs(*prescanR)
+        highestBufferGainL < fabs(*prescanL)
+        highestBufferGainR < fabs(*prescanR)
+        inputSampleL*rampGainL
+        inputSampleR*rampGainR"
+            .repeat(2);
+        apply_corrections("Meltdown", &mut source).expect("both channel fractions must be present");
+        assert_eq!(source.matches(">= 1.18e-23").count(), 8);
+        assert_eq!(source.matches("< 1.18e-23 ? 0.0").count(), 4);
+        assert_eq!(
+            source
+                .matches("((double)(inFramesToProcess-sampleFrames)/highestGainPos")
+                .count(),
+            4
+        );
+    }
+
+    #[test]
+    fn logical4_keeps_left_and_right_detectors_independent() {
+        let right = concat!(
+            "targetposCL *= dynamicDivisor;\n",
+            "\t\t\t\ttargetposCL += (inputpos * dynamicRemainder);\n",
+            "\t\t\t\tcalcpos = pow((1.0/targetposCR),2);"
+        );
+        let left = right.replace("targetposCR", "targetposCL");
+        let mut source = format!("{left}\n{right}").repeat(2);
+        apply_corrections("Logical4", &mut source)
+            .expect("both right detector updates must be present");
+        assert_eq!(source.matches(&left).count(), 2);
+        assert_eq!(source.matches("targetposCR +=").count(), 2);
     }
 
     #[test]

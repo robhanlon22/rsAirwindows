@@ -10,61 +10,46 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct State {
-    fix_a: crate::biquad::Stereo,
     noise: crate::noise::Stereo,
+}
+
+fn warm(sample: f64, amount: f64) -> f64 {
+    (sample * 1.57079634 * amount).sin() / 1.57079634 + sample * (1.0 - amount)
 }
 
 impl Kernel<2> for State {
     fn render(
         &mut self,
         precision: crate::Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_dry_pos, control_dry_neg] = params;
-        let pos = f64::from(control_dry_pos);
-        let neg = f64::from(control_dry_neg);
-        let mut cutoff: f64 = 25000.0 / sample_rate;
-        if cutoff > 0.49 {
-            cutoff = 0.49;
-        }
-        self.fix_a.freq = cutoff;
-        self.fix_a.reso = 0.70710678;
-        self.fix_a.tune_lowpass();
-        self.fix_a.s_l1 = 0.0;
-        self.fix_a.s_l2 = 0.0;
-        self.fix_a.s_r1 = 0.0;
-        self.fix_a.s_r2 = 0.0;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let mut out_sample: f64 = self.fix_a.left(input_sample_l);
-            input_sample_l = out_sample;
-            if input_sample_l > 0.0 {
-                input_sample_l = f64::sin(input_sample_l * 1.57079634 * pos) / 1.57079634
-                    + input_sample_l * (1.0 - pos);
-            }
-            if input_sample_l < 0.0 {
-                input_sample_l = f64::sin(input_sample_l * 1.57079634 * neg) / 1.57079634
-                    + input_sample_l * (1.0 - neg);
-            }
-            out_sample = self.fix_a.right(input_sample_r);
-            input_sample_r = out_sample;
-            if input_sample_r > 0.0 {
-                input_sample_r = f64::sin(input_sample_r * 1.57079634 * pos) / 1.57079634
-                    + input_sample_r * (1.0 - pos);
-            }
-            if input_sample_r < 0.0 {
-                input_sample_r = f64::sin(input_sample_r * 1.57079634 * neg) / 1.57079634
-                    + input_sample_r * (1.0 - neg);
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let [positive, negative] = params.map(f64::from);
+        // The original resets its ultrasonic filter at each block boundary.
+        let mut lowpass = crate::biquad::Stereo {
+            freq: (25000.0 / rate).min(0.49),
+            reso: 0.70710678,
+            ..Default::default()
+        };
+        lowpass.tune_lowpass();
+
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let filtered = [lowpass.left(input[0]), lowpass.right(input[1])];
+            let output = filtered.map(|mut x| {
+                if x > 0.0 {
+                    x = warm(x, positive);
+                }
+                if x < 0.0 {
+                    x = warm(x, negative);
+                }
+                x
+            });
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

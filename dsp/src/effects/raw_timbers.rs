@@ -1,7 +1,11 @@
 //! RawTimbers · Airwindows (MIT)
-use crate::{noise::RESOLUTIONS, raw_quantizer::Quantizer, Descriptor, Parameter};
+use crate::{
+    noise::RESOLUTIONS,
+    raw_quantizer::{Quantizer, Timbers},
+    Descriptor, Parameter,
+};
 
-pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Quantizer<false>, _>(
+pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Quantizer<Timbers>, _>(
     "RawTimbers",
     "rsratb",
     &[

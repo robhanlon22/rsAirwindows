@@ -11,6 +11,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 - Recheck timing on tracks using **ResEQ**, **RawGlitters**, **RawTimbers** or the [processors with one sample of lookahead](#one-sample-lookahead). ResEQ now reports zero samples of latency. RawGlitters and RawTimbers now report one sample each.
 - Audition **EveryConsole** presets and heavily automated or overdriven passages at a conservative level. Previously unreachable models now work. The stability fixes below can change the sound, and some effects still provide very high gain.
 - Check the **Dither** setting on **Mastering** and **Mastering2** before exporting. Saved values now select the displayed mode. In particular, the default **Bypass** setting skips 24-bit quantization.
+- Recheck the gain ramp in **Meltdown**, the stereo balance in **Logical4** and any **SoftClock3** Flavor automation. These fixes can change playback of existing sessions.
 - Recheck **Cabs** on HPStack, Vintage, Boutiqe and Large C. Their final speaker taps are audible again. **MasteringMono** now adds the intended noise in PaulDither mode.
 
 ### Plug-ins and controls
@@ -19,15 +20,21 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 - Added distinct Rust identities using `rs` on the VST3 class IDs and `rsAw` for the AU manufacturer. Resolved upstream ID collisions by using `bze4` for BezEQ4 and `biqs` for BiquadStereo.
 - Moved units, conversion curves, text edits and menus into each effect's control declarations. All 52 menus use the same selection rules in the display and processor. Removed the 37-control display limit and added compile-time checks for control counts, defaults, ranges and menus.
 - **EveryConsole** now selects all twelve models. Previously the selector rounded before scaling and could reach only two.
-- **SoftClock3** displays the actual Triplet state at the switching threshold. At a normalized value of 0.4 it shows `1`, and entering `0` reliably disables triplets. Existing normalized automation plays as before.
+- **SoftClock3** displays the actual Triplet state at the switching threshold. At a normalized value of 0.4 it shows `1`, and entering `0` reliably disables triplets. Existing Triplet automation plays as before.
 - **SampleDelay** accepts zero and fractional offsets. **SampleUndelay** uses the same rounding for typed offsets and playback. Both reach the full delay range at 176.4 and 192 kHz, including fine adjustment.
 
 ### Audio corrections
 
 | Effects | What changed |
 | --- | --- |
+| Highpass, Lowpass | Apply 32-bit dither to the filtered output. Previously the dither went into a discarded input sample. The 64-bit path is unchanged. |
+| Shape | Preserve low-pass filter history between buffers so a host block boundary no longer restarts the filter. |
+| Logical4 | The third compressor stage now tracks positive right-channel peaks in the right detector. It previously updated the left detector twice. |
+| Meltdown | Ramp gain smoothly toward each channel's peak. Integer division previously held the initial gain until the peak. Keep denormal noise out of the gain calculation and the wet signal so silence around a quiet peak stays quiet. |
+| SoftClock3 | Changing Flavor now updates swing even when the tempo stays fixed. |
 | Cabs | The speaker delay now covers all 87 taps. Four responses previously ended at tap 82. Small C and BassAmp retain their original lengths. |
 | MasteringMono | Advance the random generator on every PaulDither sample. Reusing one draw cancelled the dither on steady signals. |
+| kChamberAR | Reserve a full second of predelay at the internal sample rate. Intermediate host rates such as 57.6 and 64 kHz could overrun the old buffer. A fractional delay that rounds up on wrap can no longer leave the write cursor chasing an unreachable position. |
 | kPlateA, kPlateB, kPlateC, kPlateD | Reserve the full half-second predelay at intermediate sample rates. Maximum predelay at 64 kHz could stop rendering with an out-of-bounds access. |
 | kPlate140, kPlate240 | Bound the gain in the bass feedback path so extreme overload cannot leave the reverb producing NaNs. |
 | DeRez, DeRez2 | Bound the quantizer loop. Very large samples could previously stall the audio thread. Above 4,096 steps the quantizer skips whole bins with a remainder, which can change rounding on overloaded signals. |
@@ -53,7 +60,8 @@ Twelve reverbs now advance the right ZA and ZB delays once each. The fifth stage
 
 ### DSP maintenance
 
-- Split long sample loops into named stages. Related effects now share parameter ramps, interpolation, clipping, tape processing, response tables, filters, reverb networks and dithering. Controls, plug-in IDs and saved parameter order are unchanged.
+- Finished splitting the long sample loops into named stages across all 567 effects. Related effects now share parameter ramps, interpolation, clipping, tape processing, response tables, filters, reverb networks and dithering. Controls, plug-in IDs and saved parameter order are unchanged.
+- ConsoleR, ConsoleX3 and several dynamics processors share their signal paths with their mono versions. In stereo, linked compressors still advance the detector once per frame. The mono versions keep independent histories.
 - MV and MV2 now use one stereo delay per all-pass stage, reducing the delay samples stored per instance from 3,782,784 bytes to 1,890,976 bytes.
 
 ### One-sample lookahead
@@ -67,6 +75,8 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 ### Stability under automation and overload
 
+- **BassKit, Deckwrecka and DubSub2** contain runaway bass feedback after extreme transients. **Channel8, Channel9 and ChannelX** clear the affected filter history if overload would make the bass filter unstable. ChannelX also bounds the bias and drive stages to prevent infinite 32-bit output after a large impulse.
+- **GlitchShifter and TripleSpread** use explicit wrapping arithmetic for fixed-width sample calculations. This keeps the optimized result and prevents integer overflow panics in debug builds.
 - **PunchyGuitar** now allocates history for all 16 stages. The old 12-stage buffer was too short even at the default setting.
 - Delay lines in the **ConsoleH, ConsoleX and ConsoleX2** families, **Distance3, Discontapeity, Discontinuity, kCathedral3 and kGuitarHall** wrap negative buffer positions safely.
 - **Ditherbox, NotJustAnotherCD, Righteous4 and StudioTan** handle out-of-range values during leading-digit conversion.

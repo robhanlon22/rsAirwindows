@@ -38,55 +38,110 @@ impl Tap {
     }
 }
 
-#[derive(Debug)]
-struct State {
-    d_ba_l: Box<[[Tap; 22]]>,
-    d_ba_pos_l: [f64; 22],
-    d_ba_pos_bl: [f64; 22],
-    d_ba_xl: [i32; 22],
-    out_filter_l: f64,
-    filter_scale: f64,
-    d_ba_r: Box<[[Tap; 22]]>,
-    d_ba_pos_r: [f64; 22],
-    d_ba_pos_br: [f64; 22],
-    d_ba_xr: [i32; 22],
-    out_filter_r: f64,
-    noise: crate::noise::Stereo,
+const LAYERS: usize = 20;
+#[derive(Clone, Copy)]
+struct Cursor {
+    write: usize,
+    position: f64,
+    velocity: f64,
 }
 
-impl Default for State {
+impl Default for Cursor {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
         Self {
-            d_ba_l: crate::buffer(
-                old.as_deref_mut().map(|s| &mut s.d_ba_l),
-                [Tap::EMPTY; 22],
-                185,
-            ),
-            d_ba_pos_l: [0.0; 22],
-            d_ba_pos_bl: [0.0; 22],
-            d_ba_xl: [1; 22],
-            out_filter_l: 0.0,
-            filter_scale: 1.0,
-            d_ba_r: crate::buffer(old.map(|s| &mut s.d_ba_r), [Tap::EMPTY; 22], 185),
-            d_ba_pos_r: [0.0; 22],
-            d_ba_pos_br: [0.0; 22],
-            d_ba_xr: [1; 22],
-            out_filter_r: 0.0,
-            noise: crate::noise::Stereo::default(),
+            write: 1,
+            position: 0.0,
+            velocity: 0.0,
         }
     }
 }
 
+struct Channel {
+    history: Box<[[Tap; LAYERS]]>,
+    cursors: [Cursor; LAYERS],
+    output: f64,
+    gain: f64,
+}
+
+impl Default for Channel {
+    fn default() -> Self {
+        Self {
+            history: vec![[Tap::EMPTY; LAYERS]; DSC_BUF_MAX as usize].into_boxed_slice(),
+            cursors: [Cursor::default(); LAYERS],
+            output: 0.0,
+            gain: 1.0,
+        }
+    }
+}
+
+struct Settings {
+    gain: f64,
+    length: usize,
+    layers: usize,
+    filter: f64,
+    boost: f64,
+}
+
+impl Channel {
+    fn process(&mut self, input: f64, settings: &Settings) -> f64 {
+        let Settings {
+            gain,
+            length,
+            layers,
+            filter,
+            boost,
+        } = *settings;
+        let mut sample = input * gain;
+        for (index, cursor) in self.cursors[..layers].iter_mut().enumerate() {
+            sample = (sample * boost).clamp(-0.222, 0.222);
+            self.history[cursor.write][index] = Tap {
+                value: sample,
+                scale: gain,
+            };
+            cursor.position = cursor.position * (1.0 - filter) + cursor.velocity * filter;
+            cursor.velocity =
+                cursor.velocity * (1.0 - filter) + (sample * (sample * 0.25 - 0.5) * filter).abs();
+            let offset = cursor.position * length as f64;
+            let fraction = offset - offset.floor();
+            // Only wrap negative offsets. A shorter automated length may
+            // still read the previous ring for this sample.
+            let read = |delay: usize| {
+                let position = if delay > cursor.write {
+                    cursor.write + length - delay
+                } else {
+                    cursor.write - delay
+                };
+                self.history[position][index].read(gain)
+            };
+            sample =
+                read(offset as usize) * (1.0 - fraction) + read(offset as usize + 1) * fraction;
+            cursor.write += 1;
+            if cursor.write >= length {
+                cursor.write = 0;
+            }
+        }
+        self.output = self.output * filter + sample * (1.0 - filter);
+        self.output / gain
+    }
+}
+
+#[derive(Default)]
+struct State {
+    channels: [Channel; 2],
+    noise: crate::noise::Stereo,
+}
+
 impl Kernel<5> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        for channel in &mut self.channels {
+            channel.history.fill([Tap::EMPTY; LAYERS]);
+            channel.cursors.fill(Cursor::default());
+            channel.output = 0.0;
+            channel.gain = 1.0;
+        }
+        self.noise = Default::default();
     }
+
     fn render(
         &mut self,
         precision: crate::Precision,
@@ -95,128 +150,30 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_top_d_b, control_buf_size, control_layers, control_filter, control_dry_wet] =
-            params;
-        let overallscale = crate::math::scale(sample_rate);
-        let refd_b: f64 = 60.0 + f64::from(control_top_d_b) * 80.0;
-        let topd_b: f64 = 6.4e-08 * f64::powf(10.0, refd_b / 20.0) * overallscale;
-        if self.filter_scale != topd_b {
-            self.out_filter_l = (self.out_filter_l / self.filter_scale) * topd_b;
-            self.out_filter_r = (self.out_filter_r / self.filter_scale) * topd_b;
-            self.filter_scale = topd_b;
-        }
-        let dsc_buf: i32 = (f64::from(control_buf_size) * f64::from(DSC_BUF_MAX - 1) + 1.0) as i32;
-        let layers: i32 = (f64::from(control_layers) * 20.0) as i32;
-        let mut f = f64::powf(f64::from(control_filter), 2.0);
-        let boost: f64 = 1.0 + f / f64::from(layers + 1);
-        if f == 0.0 {
-            f = 1e-06;
-        }
-        let wet = f64::from(control_dry_wet);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
-            input_sample_l *= topd_b;
-            input_sample_r *= topd_b;
-            {
-                let mut x: i32 = 0;
-                while x < layers {
-                    input_sample_l *= boost;
-                    input_sample_l = input_sample_l.clamp(-0.222, 0.222);
-                    self.d_ba_l[self.d_ba_xl[x as usize] as usize][x as usize] = Tap {
-                        value: input_sample_l,
-                        scale: topd_b,
-                    };
-                    self.d_ba_pos_l[x as usize] *= 1.0 - f;
-                    self.d_ba_pos_l[x as usize] += self.d_ba_pos_bl[x as usize] * f;
-                    self.d_ba_pos_bl[x as usize] *= 1.0 - f;
-                    self.d_ba_pos_bl[x as usize] +=
-                        f64::abs(input_sample_l * (input_sample_l * 0.25 - 0.5) * f);
-                    let mut d_bdly: i32 =
-                        f64::floor(self.d_ba_pos_l[x as usize] * f64::from(dsc_buf)) as i32;
-                    let d_bi: f64 =
-                        self.d_ba_pos_l[x as usize] * f64::from(dsc_buf) - f64::from(d_bdly);
-                    input_sample_l = self.d_ba_l[(self.d_ba_xl[x as usize] - d_bdly
-                        + (if self.d_ba_xl[x as usize] - d_bdly < 0 {
-                            dsc_buf
-                        } else {
-                            0
-                        })) as usize][x as usize]
-                        .read(topd_b)
-                        * (1.0 - d_bi);
-                    d_bdly += 1;
-                    input_sample_l += self.d_ba_l[(self.d_ba_xl[x as usize] - d_bdly
-                        + (if self.d_ba_xl[x as usize] - d_bdly < 0 {
-                            dsc_buf
-                        } else {
-                            0
-                        })) as usize][x as usize]
-                        .read(topd_b)
-                        * d_bi;
-                    self.d_ba_xl[x as usize] += 1;
-                    if self.d_ba_xl[x as usize] < 0 || self.d_ba_xl[x as usize] >= dsc_buf {
-                        self.d_ba_xl[x as usize] = 0;
-                    }
-                    x += 1;
-                }
+        let [top, size, layers, filter, wet] = params.map(f64::from);
+        let gain =
+            6.4e-08 * 10.0f64.powf((60.0 + top * 80.0) / 20.0) * crate::math::scale(sample_rate);
+        let layers = (layers * LAYERS as f64) as usize;
+        let filter = filter.powf(2.0);
+        let settings = Settings {
+            gain,
+            length: (size * f64::from(DSC_BUF_MAX - 1) + 1.0) as usize,
+            layers,
+            boost: 1.0 + filter / (layers + 1) as f64,
+            filter: if filter == 0.0 { 1e-06 } else { filter },
+        };
+        for ch in &mut self.channels {
+            if ch.gain != gain {
+                ch.output = (ch.output / ch.gain) * gain;
+                ch.gain = gain;
             }
-            {
-                let mut x: i32 = 0;
-                while x < layers {
-                    input_sample_r *= boost;
-                    input_sample_r = input_sample_r.clamp(-0.222, 0.222);
-                    self.d_ba_r[self.d_ba_xr[x as usize] as usize][x as usize] = Tap {
-                        value: input_sample_r,
-                        scale: topd_b,
-                    };
-                    self.d_ba_pos_r[x as usize] *= 1.0 - f;
-                    self.d_ba_pos_r[x as usize] += self.d_ba_pos_br[x as usize] * f;
-                    self.d_ba_pos_br[x as usize] *= 1.0 - f;
-                    self.d_ba_pos_br[x as usize] +=
-                        f64::abs(input_sample_r * (input_sample_r * 0.25 - 0.5) * f);
-                    let mut d_bdly: i32 =
-                        f64::floor(self.d_ba_pos_r[x as usize] * f64::from(dsc_buf)) as i32;
-                    let d_bi: f64 =
-                        self.d_ba_pos_r[x as usize] * f64::from(dsc_buf) - f64::from(d_bdly);
-                    input_sample_r = self.d_ba_r[(self.d_ba_xr[x as usize] - d_bdly
-                        + (if self.d_ba_xr[x as usize] - d_bdly < 0 {
-                            dsc_buf
-                        } else {
-                            0
-                        })) as usize][x as usize]
-                        .read(topd_b)
-                        * (1.0 - d_bi);
-                    d_bdly += 1;
-                    input_sample_r += self.d_ba_r[(self.d_ba_xr[x as usize] - d_bdly
-                        + (if self.d_ba_xr[x as usize] - d_bdly < 0 {
-                            dsc_buf
-                        } else {
-                            0
-                        })) as usize][x as usize]
-                        .read(topd_b)
-                        * d_bi;
-                    self.d_ba_xr[x as usize] += 1;
-                    if self.d_ba_xr[x as usize] < 0 || self.d_ba_xr[x as usize] >= dsc_buf {
-                        self.d_ba_xr[x as usize] = 0;
-                    }
-                    x += 1;
-                }
-            }
-            self.out_filter_l *= f;
-            self.out_filter_l += input_sample_l * (1.0 - f);
-            input_sample_l = self.out_filter_l;
-            input_sample_l /= topd_b;
-            input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-            self.out_filter_r *= f;
-            self.out_filter_r += input_sample_r * (1.0 - f);
-            input_sample_r = self.out_filter_r;
-            input_sample_r /= topd_b;
-            input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        }
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let frame = std::array::from_fn(|ch| {
+                self.channels[ch].process(dry[ch], &settings) * wet + dry[ch] * (1.0 - wet)
+            });
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

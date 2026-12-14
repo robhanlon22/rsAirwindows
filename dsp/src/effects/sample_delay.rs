@@ -17,6 +17,13 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
+fn delay_tap(params: &[f32; 4], rate: f64) -> Tap {
+    // Keep both controls fractional until the tap floors their sum.
+    let [coarse, fine, fraction, mix] = params.map(f64::from);
+    let samples = coarse * (4410.0 * crate::math::scale(rate)) + fine * 10.0;
+    Tap::new(samples, fraction, mix * 2.0 - 1.0)
+}
+
 struct State {
     left: Line,
     right: Line,
@@ -45,14 +52,7 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        // Keep both dials fractional. The tap floors only their sum in samples.
-        let coarse = f64::from(params[0]) * (4410.0 * crate::math::scale(rate));
-        let fine = f64::from(params[1]) * 10.0;
-        let tap = Tap::new(
-            coarse + fine,
-            f64::from(params[2]),
-            f64::from(params[3]) * 2.0 - 1.0,
-        );
+        let tap = delay_tap(params, rate);
         for (l, r) in left.iter_mut().zip(right) {
             *l = self.left.process(*l, &tap, precision);
             *r = self.right.process(*r, &tap, precision);

@@ -41,10 +41,30 @@ impl State {
     }
 }
 
+fn moving_average(history: &mut [f64], position: usize, input: f64, window: usize) -> f64 {
+    history[position] = input;
+    history[position + 50] = input;
+    let sum = history[position..position + window]
+        .iter()
+        .fold(0.0, |sum, x| sum + x);
+    sum * (1.0 / window as f64)
+}
+
+fn extrapolate(line: &mut [f64], position: usize, input: f64, long: usize, short: usize) -> f64 {
+    line[position] = input;
+    line[position + 2000] = input;
+    let history = &line[position..position + long];
+    let initial = history[..short].iter().fold(0.0, |sum, x| sum + x);
+    let total = history[short..].iter().fold(initial, |sum, x| sum + x);
+    let recent = initial * (1.0 / short as f64);
+    recent + (recent - total * (1.0 / long as f64))
+}
+
 impl Kernel<2> for State {
     fn reset(&mut self) {
         *self = Self::initialize(Some(self));
     }
+
     fn render(
         &mut self,
         precision: crate::Precision,
@@ -53,95 +73,30 @@ impl Kernel<2> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_freq, control_bright] = params;
-        let mut overallscale: f64 = 1.0;
-        overallscale /= 96000.0;
-        overallscale *= sample_rate;
-        if overallscale > 1.0 {
-            overallscale = 1.0;
-        }
-        let hull_setting = f64::powf(f64::from(control_freq), 3.0) * overallscale;
-        let limit_a: i32 = (hull_setting * 2000.0 + 1.0) as i32;
-        let divisor_a: f64 = 1.0 / f64::from(limit_a);
-        let limit_b: i32 = (hull_setting * 1000.0 + 1.0) as i32;
-        let divisor_b: f64 = 1.0 / f64::from(limit_b);
-        let limit_c: i32 = (f64::sqrt(hull_setting * 2000.0) + 1.0) as i32;
-        let divisor_c: f64 = 1.0 / f64::from(limit_c);
-        let wet: f64 = -(f64::from(control_bright) * 2.0 - 1.0);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
-            self.b_pointer -= 1;
-            if self.b_pointer < 0 {
-                self.b_pointer = i32::wrapping_add(self.b_pointer, 2000);
-            }
-            self.b_l[self.b_pointer as usize] = {
-                self.b_l[(self.b_pointer + 2000) as usize] = input_sample_l;
-                self.b_l[(self.b_pointer + 2000) as usize]
-            };
-            self.b_r[self.b_pointer as usize] = {
-                self.b_r[(self.b_pointer + 2000) as usize] = input_sample_r;
-                self.b_r[(self.b_pointer + 2000) as usize]
-            };
-            let mut x: i32 = self.b_pointer;
-            let mut long_average_l: f64 = 0.0;
-            let mut long_average_r: f64 = 0.0;
-            let mut short_average_l: f64 = 0.0;
-            let mut short_average_r: f64 = 0.0;
-            while x < self.b_pointer + limit_b {
-                short_average_l += self.b_l[x as usize];
-                short_average_r += self.b_r[x as usize];
-                long_average_l += self.b_l[x as usize];
-                long_average_r += self.b_r[x as usize];
-                x += 1;
-            }
-            while x < self.b_pointer + limit_a {
-                long_average_l += self.b_l[x as usize];
-                long_average_r += self.b_r[x as usize];
-                x += 1;
-            }
-            long_average_l *= divisor_a;
-            long_average_r *= divisor_a;
-            short_average_l *= divisor_b;
-            short_average_r *= divisor_b;
-            self.c_pointer -= 1;
-            if self.c_pointer < 0 {
-                self.c_pointer = i32::wrapping_add(self.c_pointer, 50);
-            }
-            self.c_l[self.c_pointer as usize] = {
-                self.c_l[(self.c_pointer + 50) as usize] =
-                    short_average_l + (short_average_l - long_average_l);
-                self.c_l[(self.c_pointer + 50) as usize]
-            };
-            self.c_r[self.c_pointer as usize] = {
-                self.c_r[(self.c_pointer + 50) as usize] =
-                    short_average_r + (short_average_r - long_average_r);
-                self.c_r[(self.c_pointer + 50) as usize]
-            };
-            x = self.c_pointer;
-            let mut shortest_average_l: f64 = 0.0;
-            let mut shortest_average_r: f64 = 0.0;
-            while x < self.c_pointer + limit_c {
-                shortest_average_l += self.c_l[x as usize];
-                shortest_average_r += self.c_r[x as usize];
-                x += 1;
-            }
-            shortest_average_l *= divisor_c;
-            shortest_average_r *= divisor_c;
-            if wet > 0.0 {
-                input_sample_l = shortest_average_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = shortest_average_r * wet + dry_sample_r * (1.0 - wet);
-            } else {
-                input_sample_l = (input_sample_l - shortest_average_l) * f64::abs(wet)
-                    + dry_sample_l * (1.0 + wet);
-                input_sample_r = (input_sample_r - shortest_average_r) * f64::abs(wet)
-                    + dry_sample_r * (1.0 + wet);
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let [frequency, brightness] = params.map(f64::from);
+        let scale = ((1.0 / 96000.0) * sample_rate).min(1.0);
+        let depth = frequency.powf(3.0) * scale;
+        let long = (depth * 2000.0 + 1.0) as usize;
+        let short = (depth * 1000.0 + 1.0) as usize;
+        let smoothing = ((depth * 2000.0).sqrt() + 1.0) as usize;
+        let wet = -(brightness * 2.0 - 1.0);
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            self.b_pointer = (self.b_pointer - 1).rem_euclid(2000);
+            self.c_pointer = (self.c_pointer - 1).rem_euclid(50);
+            let mut history = [&mut self.b_l, &mut self.b_r];
+            let mut smooth = [&mut self.c_l, &mut self.c_r];
+            let frame = std::array::from_fn(|ch| {
+                let signal =
+                    extrapolate(history[ch], self.b_pointer as usize, dry[ch], long, short);
+                let low = moving_average(smooth[ch], self.c_pointer as usize, signal, smoothing);
+                if wet > 0.0 {
+                    low * wet + dry[ch] * (1.0 - wet)
+                } else {
+                    (dry[ch] - low) * wet.abs() + dry[ch] * (1.0 + wet)
+                }
+            });
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

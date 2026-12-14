@@ -1,21 +1,11 @@
 //! kStation · Airwindows (MIT)
 use crate::{
     reverb::{Reverb, Room},
-    Descriptor, Parameter,
+    Descriptor,
 };
 
-pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "kStation",
-    "rsksta",
-    &[
-        Parameter::new("Regen", 0.5),
-        Parameter::new("Derez", 0.5),
-        Parameter::new("Filter", 0.5),
-        Parameter::new("EarlyRF", 0.5),
-        Parameter::new("Positin", 0.9),
-        Parameter::new("Dry/Wet", 0.5),
-    ],
-);
+pub(super) const DESCRIPTOR: Descriptor =
+    Descriptor::stereo::<State, _>("kStation", "rsksta", &crate::reverb::positioned(0.5, 0.9));
 
 type State = Reverb<Station>;
 struct Station;

@@ -18,7 +18,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 struct State {
     d_l: Box<[f64]>,
     d_r: Box<[f64]>,
-    gcount: i32,
+    cursor: usize,
     noise: crate::noise::Stereo,
 }
 
@@ -33,7 +33,7 @@ impl State {
         Self {
             d_l: crate::buffer(old.as_deref_mut().map(|s| &mut s.d_l), 0.0, 5000),
             d_r: crate::buffer(old.map(|s| &mut s.d_r), 0.0, 5000),
-            gcount: 0,
+            cursor: 0,
             noise: crate::noise::Stereo::default(),
         }
     }
@@ -53,50 +53,53 @@ impl Kernel<2> for State {
     ) {
         let &[control_node, control_phase] = params;
         let overallscale = crate::math::scale(sample_rate);
-        let mut offset_a: i32 = (f64::from(control_node * 100.0f32) * overallscale) as i32;
-        offset_a = offset_a.clamp(1, 2440);
-        let phase = MODES.index(control_phase);
-        let mut input_sample_l: f64;
-        let mut input_sample_r: f64;
-        let mut current_dither_l: f64;
-        let mut current_dither_r: f64;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            [input_sample_l, input_sample_r] = self.noise.input(*left_sample, *right_sample);
-            input_sample_l *= 8388608.0;
-            input_sample_r *= 8388608.0;
-            if self.gcount < 0 || self.gcount > 2450 {
-                self.gcount = 2450;
-            }
-            current_dither_l = f64::from(self.noise.left) / crate::noise::UINT_MAX;
-            input_sample_l += current_dither_l;
-            current_dither_r = f64::from(self.noise.right) / crate::noise::UINT_MAX;
-            input_sample_r += current_dither_r;
-            if phase == 1 {
-                input_sample_l -= 1.0;
-                input_sample_l += self.d_l[(self.gcount + offset_a) as usize];
-                input_sample_r -= 1.0;
-                input_sample_r += self.d_r[(self.gcount + offset_a) as usize];
-            } else {
-                input_sample_l -= self.d_l[(self.gcount + offset_a) as usize];
-                input_sample_r -= self.d_r[(self.gcount + offset_a) as usize];
-            }
-            input_sample_l = f64::floor(input_sample_l);
-            input_sample_r = f64::floor(input_sample_r);
-            self.d_l[(self.gcount + 2450) as usize] = {
-                self.d_l[self.gcount as usize] = current_dither_l;
-                self.d_l[self.gcount as usize]
-            };
-            self.d_r[(self.gcount + 2450) as usize] = {
-                self.d_r[self.gcount as usize] = current_dither_r;
-                self.d_r[self.gcount as usize]
-            };
-            self.gcount -= 1;
-            input_sample_l /= 8388608.0;
-            input_sample_r /= 8388608.0;
-            crate::noise::xorshift(&mut self.noise.left);
-            crate::noise::xorshift(&mut self.noise.right);
-            *left_sample = input_sample_l;
-            *right_sample = input_sample_r;
+
+        let offset = ((f64::from(control_node * 100.0) * overallscale) as usize).clamp(1, 2440);
+        let in_phase = MODES.index(control_phase) == 1;
+        for (l, r) in left.iter_mut().zip(right) {
+            let [x, y] = self.noise.input(*l, *r);
+            *l = quantize(
+                x,
+                self.noise.left,
+                &mut self.d_l,
+                self.cursor,
+                offset,
+                in_phase,
+            );
+            *r = quantize(
+                y,
+                self.noise.right,
+                &mut self.d_r,
+                self.cursor,
+                offset,
+                in_phase,
+            );
+            self.cursor = self.cursor.checked_sub(1).unwrap_or(SPAN);
+            self.noise.advance();
         }
     }
+}
+
+const SPAN: usize = 2450;
+
+fn quantize(
+    input: f64,
+    seed: u32,
+    history: &mut [f64],
+    cursor: usize,
+    offset: usize,
+    in_phase: bool,
+) -> f64 {
+    use crate::quantize::HD;
+    let draw = f64::from(seed) / crate::noise::UINT_MAX;
+    let delayed = history[cursor + offset];
+    history[cursor] = draw;
+    history[cursor + SPAN] = draw;
+    let scaled = input * HD + draw;
+    let dithered = if in_phase {
+        scaled - 1.0 + delayed
+    } else {
+        scaled - delayed
+    };
+    dithered.floor() / HD
 }

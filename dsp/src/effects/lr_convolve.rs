@@ -9,6 +9,14 @@ struct State {
     noise: crate::noise::Stereo,
 }
 
+fn signed_mean([l, r]: [f64; 2]) -> f64 {
+    let value = (l.abs() * r.abs()).sqrt();
+    if (l < 0.0) == (r < 0.0) {
+        value
+    } else {
+        -value
+    }
+}
 impl Kernel<0> for State {
     fn render(
         &mut self,
@@ -18,29 +26,10 @@ impl Kernel<0> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let mut out: f64 = 0.0;
-            if input_sample_l > 0.0 && input_sample_r > 0.0 {
-                out = f64::sqrt(f64::abs(input_sample_l) * f64::abs(input_sample_r));
-            }
-            if input_sample_l < 0.0 && input_sample_r > 0.0 {
-                out = -f64::sqrt(f64::abs(input_sample_l) * f64::abs(input_sample_r));
-            }
-            if input_sample_l > 0.0 && input_sample_r < 0.0 {
-                out = -f64::sqrt(f64::abs(input_sample_l) * f64::abs(input_sample_r));
-            }
-            if input_sample_l < 0.0 && input_sample_r < 0.0 {
-                out = f64::sqrt(f64::abs(input_sample_l) * f64::abs(input_sample_r));
-            }
-            input_sample_l = {
-                input_sample_r = out;
-                input_sample_r
-            };
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let output = signed_mean(input);
+            [*l, *r] = self.noise.output([output; 2], precision);
         }
     }
 }

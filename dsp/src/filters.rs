@@ -1,9 +1,23 @@
-//! The Y and Z2 families share their frequency responses. Their clipping
-//! and coefficient smoothing belong to the individual signal paths.
+//! Shared filter responses, coefficient ramps and signal paths for the
+//! X, Y, Z, Region, crossover and tone control families.
 use crate::{biquad::Stereo, ramp::Ramp};
 
+pub(crate) mod baxandall;
+pub(crate) mod classic;
+pub(crate) mod crossover;
+pub(crate) mod drive;
+pub(crate) mod kalman;
+pub(crate) mod limits;
+pub(crate) mod regions;
+pub(crate) mod sections;
 pub(crate) mod y;
 pub(crate) mod z;
+
+#[expect(
+    clippy::approx_constant,
+    reason = "Preserve the rounded Q used by the original X and Region bands"
+)]
+const REGION_Q: f64 = 0.7071;
 
 pub(crate) trait Response: Default + Send {
     const Y_RESONANCE_FLOOR: f64 = 0.5571;

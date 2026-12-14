@@ -1,0 +1,211 @@
+//! Direct-form X and Z filter cascades. Bypassed stages keep their history
+//! until the Nuke or Poles control brings them back into the signal path.
+use super::{limits::Direct, Coefficients, Lowpass, Response};
+use crate::{clip, math, noise, Kernel, Precision};
+use std::marker::PhantomData;
+
+pub(crate) enum Shape {
+    Resonant {
+        input: f64,
+        drive: f64,
+        compensation: f64,
+    },
+    Limit(f64),
+    Notch(f64),
+}
+impl Shape {
+    fn section(
+        &self,
+        stage: &mut Direct,
+        coefficients: Coefficients,
+        frame: [f64; 2],
+        first: bool,
+    ) -> [f64; 2] {
+        match *self {
+            Self::Resonant {
+                input,
+                drive,
+                compensation,
+            } => stage.shaped(frame.map(|x| x * input), coefficients, |sample| {
+                let clipped = (sample * drive).clamp(-clip::SINE_LIMIT, clip::SINE_LIMIT);
+                (clipped.sin(), clipped / compensation)
+            }),
+            Self::Limit(limit) => stage.shaped(frame, coefficients, |sample| {
+                let y = sample.clamp(-limit, limit);
+                (y, y)
+            }),
+            Self::Notch(gain) => {
+                let driven = frame.map(|x| clip::sine(if first { x } else { x * gain }));
+                stage.filter::<false>(driven, coefficients)
+            }
+        }
+    }
+}
+
+pub(crate) trait XTuning: Response {
+    fn tune(rate: f64, freq: f32, nuke: f32) -> (f64, Shape);
+}
+
+#[derive(Default)]
+pub(crate) struct XFilter<R> {
+    stages: [Direct; 5],
+    noise: noise::Stereo,
+    response: PhantomData<R>,
+}
+impl<R: XTuning> Kernel<4> for XFilter<R> {
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; 4],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let &[gain, freq, nuke, wet] = params;
+        let gain = (f64::from(gain) + 0.5).powf(4.0);
+        let (frequency, shape) = R::tune(rate, freq, nuke);
+        let coeff = Coefficients::tune::<R>(frequency, super::REGION_Q);
+        let mixes = math::stage_mix::<4>(f64::from(nuke));
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let mut frame = shape.section(&mut self.stages[0], coeff, dry.map(|x| x * gain), true);
+            for (stage, amount) in self.stages[1..].iter_mut().zip(mixes) {
+                if amount == 0.0 {
+                    break;
+                }
+                let filtered = shape.section(stage, coeff, frame, false);
+                // Retain both terms at full strength for signed zeros.
+                frame = std::array::from_fn(|i| filtered[i] * amount + frame[i] * (1.0 - amount));
+            }
+            if matches!(shape, Shape::Notch(_)) {
+                frame = frame.map(clip::sine);
+            }
+            [*l, *r] = self
+                .noise
+                .output(math::mix(dry, frame, f64::from(wet)), precision);
+        }
+    }
+}
+
+pub(crate) fn input_gain(input: f64) -> f64 {
+    let gain = input * 10.0;
+    let squared = gain * gain;
+    squared * squared
+}
+
+pub(crate) struct OutputTuning {
+    dc_amount: f64,
+    lowpass: Coefficients,
+    gain: f64,
+}
+impl OutputTuning {
+    pub(crate) fn new(rate: f64, (frequency, q): (f64, f64), gain: f64) -> Self {
+        Self {
+            dc_amount: 0.00069 / math::scale(rate),
+            lowpass: Coefficients::tune::<Lowpass>(frequency / rate, q),
+            gain,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct OutputStage {
+    dc: [f64; 2],
+    before: Direct,
+    after: Direct,
+}
+impl OutputStage {
+    fn remove_dc(&mut self, frame: [f64; 2], amount: f64) -> [f64; 2] {
+        std::array::from_fn(|ch| {
+            let dc = &mut self.dc[ch];
+            if dc.abs() < 1.18e-37 {
+                *dc = 0.0;
+            }
+            *dc = *dc * (1.0 - amount) + frame[ch] * amount;
+            frame[ch] - *dc
+        })
+    }
+
+    pub(crate) fn process(
+        &mut self,
+        frame: [f64; 2],
+        settings: &OutputTuning,
+        curve: impl Fn(f64) -> f64,
+    ) -> [f64; 2] {
+        let ac = self.remove_dc(frame, settings.dc_amount);
+        let limited = self
+            .before
+            .filter::<false>(ac, settings.lowpass)
+            .map(|sample| {
+                let x = sample.clamp(-1.0, 1.0);
+                curve(x)
+            });
+        self.after
+            .filter::<false>(limited, settings.lowpass)
+            .map(|x| x * settings.gain)
+    }
+}
+
+pub(crate) fn quintic(x: f64) -> f64 {
+    x - x * x * x * x * x * 0.1768
+}
+
+pub(crate) trait ZTuning: Response {
+    fn saturate(x: f64) -> f64 {
+        quintic(x)
+    }
+    const RESONANCE: f64;
+    const OUTPUT_FILTER: (f64, f64) = (15500.0, 0.935);
+    const SCALE_FIRST: bool = true;
+    fn cutoff_and_clip(rate: f64, freq: f64) -> (f64, f64);
+}
+
+#[derive(Default)]
+pub(crate) struct ZFilter<R> {
+    stages: [Direct; 4],
+    output: OutputStage,
+    noise: noise::Stereo,
+    response: PhantomData<R>,
+}
+impl<R: ZTuning> Kernel<4> for ZFilter<R> {
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; 4],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let [input, freq, output, poles] = params.map(f64::from);
+        let gain = input_gain(input);
+        let (frequency, clip) = R::cutoff_and_clip(rate, freq);
+        let coeff = Coefficients::tune::<R>(frequency, R::RESONANCE);
+        let trim = 0.1 + 3.712 * frequency;
+        let [wet, b, c, d] = math::stage_mix(poles.powf(2.0));
+        let tuning = OutputTuning::new(rate, R::OUTPUT_FILTER, output * 10.0);
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let driven = dry.map(|x| {
+                let level = (x * gain).clamp(-1.0, 1.0) * trim;
+                if R::SCALE_FIRST {
+                    level / clip
+                } else {
+                    level
+                }
+            });
+            let mut frame = self.stages[0].filter::<true>(driven, coeff);
+            for (stage, amount) in self.stages[1..].iter_mut().zip([b, c, d]) {
+                if amount == 0.0 {
+                    break;
+                }
+                let filtered = stage.filter::<true>(frame.map(|x| x / clip), coeff);
+                // Retain both terms at full strength for signed zeros.
+                frame = std::array::from_fn(|i| filtered[i] * amount + frame[i] * (1.0 - amount));
+            }
+            let shaped = self
+                .output
+                .process(frame.map(|x| x / clip), &tuning, R::saturate);
+            [*l, *r] = self.noise.output(math::mix(dry, shaped, wet), precision);
+        }
+    }
+}

@@ -19,6 +19,24 @@ impl Default for State {
     }
 }
 
+impl State {
+    fn next_gain(&mut self, step: f64) -> f64 {
+        self.demotimer -= step;
+        let duck = if self.demotimer < 441.0 {
+            1.0 - self.demotimer / 441.0
+        } else if self.demotimer > 44100.0 {
+            (self.demotimer - 44100.0) / 441.0
+        } else {
+            0.0
+        };
+        if self.demotimer < 1.0 || self.demotimer > 441000.0 {
+            let random = f64::from(self.fpd) / crate::noise::UINT_MAX;
+            self.demotimer = 100000.0 * (random + 2.0);
+        }
+        crate::noise::xorshift(&mut self.fpd);
+        ((1.0 - duck.min(1.0)) * 1.57).sin()
+    }
+}
 impl Kernel<0> for State {
     fn render(
         &mut self,
@@ -28,31 +46,11 @@ impl Kernel<0> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let overallscale = crate::math::scale(sample_rate);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let mut input_sample_l: f64 = *left_sample;
-            let mut input_sample_r: f64 = *right_sample;
-            let mut duck: f64 = 0.0;
-            self.demotimer -= 1.0 / overallscale;
-            if self.demotimer < 441.0 {
-                duck = 1.0 - self.demotimer / 441.0;
-            }
-            if self.demotimer > 44100.0 {
-                duck = (self.demotimer - 44100.0) / 441.0;
-            }
-            if duck > 1.0 {
-                duck = 1.0;
-            }
-            duck = f64::sin((1.0 - duck) * 1.57);
-            if self.demotimer < 1.0 || self.demotimer > 441000.0 {
-                let randy: f64 = f64::from(self.fpd) / crate::noise::UINT_MAX;
-                self.demotimer = 100000.0 * (randy + 2.0);
-            }
-            input_sample_l *= duck;
-            input_sample_r *= duck;
-            crate::noise::xorshift(&mut self.fpd);
-            *left_sample = input_sample_l;
-            *right_sample = input_sample_r;
+        let step = 1.0 / crate::math::scale(sample_rate);
+        for (l, r) in left.iter_mut().zip(right) {
+            let gain = self.next_gain(step);
+            *l *= gain;
+            *r *= gain;
         }
     }
 }

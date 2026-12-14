@@ -1,19 +1,12 @@
 //! kGuitarHall2 · Airwindows (MIT)
 use crate::reverb::render::{regeneration, Interpolator, PearChain, Reflections};
 use crate::reverb::{Clock, Early};
-use crate::{Descriptor, Kernel, Parameter};
+use crate::{Descriptor, Kernel};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     "kGuitarHall2",
     "rskgti",
-    &[
-        Parameter::new("Regen", 0.5),
-        Parameter::new("Derez", 0.5),
-        Parameter::new("Filter", 0.5),
-        Parameter::new("EarlyRF", 0.5),
-        Parameter::new("Positin", 0.5),
-        Parameter::new("Dry/Wet", 0.5),
-    ],
+    &crate::reverb::positioned(0.5, 0.5),
 );
 
 const LATE: [[usize; 6]; 6] = [
@@ -28,7 +21,6 @@ const LATE: [[usize; 6]; 6] = [
 struct State {
     interpolator: Interpolator,
     room: Reflections,
-
     filters: PearChain<3>,
 }
 
@@ -37,7 +29,6 @@ impl Default for State {
         Self {
             interpolator: Interpolator::default(),
             room: Reflections::new(Early::variable(LATE), LATE),
-
             filters: Default::default(),
         }
     }
@@ -47,7 +38,6 @@ impl Kernel<6> for State {
     fn reset(&mut self) {
         self.interpolator = Interpolator::default();
         self.room.reset();
-
         self.filters = Default::default();
     }
 
@@ -59,16 +49,18 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let regen = regeneration(params[0]);
-        let rate = Clock::new(params[1], Some(crate::math::scale(sample_rate)));
-        let frequency = f64::from(params[2]) + 0.02;
-        let early_level = f64::from(params[3]);
-        self.room.early.set_position(params[4]);
-        let wet = f64::from(params[5]);
+        let &[regen, rate, filter, early, position, mix] = params;
+        let regen = regeneration(regen);
+        let rate = Clock::new(rate, Some(crate::math::scale(sample_rate)));
+        let frequency = f64::from(filter) + 0.02;
+        let early_level = f64::from(early);
+        self.room.early.set_position(position);
+        let wet = f64::from(mix);
+        const SENSITIVITY: [f64; 3] = [0.125, 1.0, 1.0];
         self.interpolator
             .render(&rate, -0.0625, wet, precision, [left, right], |input| {
                 self.room.process(input, regen, early_level, true, |early| {
-                    self.filters.process(early, frequency, [0.125, 1.0, 1.0])
+                    self.filters.process(early, frequency, SENSITIVITY)
                 })
             });
     }

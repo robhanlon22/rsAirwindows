@@ -16,23 +16,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-const D4_A: i32 = 1626;
-const D4_B: i32 = 650;
-const D4_C: i32 = 470;
-const D4_D: i32 = 47;
-const D4_E: i32 = 1149;
-const D4_F: i32 = 575;
-const D4_G: i32 = 456;
-const D4_H: i32 = 52;
-const D4_I: i32 = 1756;
-const D4_J: i32 = 888;
-const D4_K: i32 = 173;
-const D4_L: i32 = 49;
-const D4_M: i32 = 1798;
-const D4_N: i32 = 776;
-const D4_O: i32 = 152;
-const D4_P: i32 = 21;
-const PRIME: [i32; 999] = [
+const PRIME: [usize; 999] = [
     3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97,
     101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193,
     197, 199, 211, 223, 227, 229, 233, 239, 241, 251, 257, 263, 269, 271, 277, 281, 283, 293, 307,
@@ -95,201 +79,181 @@ const PRIME: [i32; 999] = [
     7691, 7699, 7703, 7717, 7723, 7727, 7741, 7753, 7757, 7759, 7789, 7793, 7817, 7823, 7829, 7841,
     7853, 7867, 7873, 7877, 7879, 7883, 7901, 7907, 7919,
 ];
-#[derive(Debug)]
+
+const LENGTHS: [[usize; 4]; 4] = [
+    [1626, 650, 470, 47],
+    [1149, 575, 456, 52],
+    [1756, 888, 173, 49],
+    [1798, 776, 152, 21],
+];
+
+struct Line {
+    history: Box<[f32]>,
+    write: usize,
+}
+
+impl Line {
+    fn new(maximum: usize) -> Self {
+        Self {
+            history: vec![0.0; maximum + 1].into_boxed_slice(),
+            write: 1,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.history.fill(0.0);
+        self.write = 1;
+    }
+
+    fn push(&mut self, input: f32, length: usize) -> f32 {
+        self.history[self.write] = input;
+        self.write = if self.write >= length {
+            0
+        } else {
+            self.write + 1
+        };
+        self.history[self.write]
+    }
+
+    fn allpass(&mut self, input: f32, length: usize) -> f32 {
+        // A newly shortened delay subtracts the new ring length once
+        // before reading, and then wraps the write cursor to zero.
+        let next = if self.write >= length {
+            self.write - length
+        } else {
+            self.write + 1
+        };
+        let send = input - self.history[next] * 0.5;
+        send * 0.5 + self.push(send, length)
+    }
+}
+
+struct Predelay {
+    lines: [Line; 4],
+    outputs: [f32; 4],
+}
+
+impl Predelay {
+    fn lengths(control: f32) -> [usize; 4] {
+        let mut index = control * 998.0;
+        let last = PRIME[index as usize];
+        let mut next = || {
+            index = f64::from(index * 81.408).sqrt() as f32;
+            PRIME[index as usize]
+        };
+        [next(), next(), next(), last]
+    }
+
+    fn process(&mut self, input: f32, lengths: [usize; 4]) -> f32 {
+        for (i, &length) in lengths.iter().take(3).enumerate() {
+            self.outputs[i] = self.lines[i].allpass(self.outputs[i + 1], length);
+        }
+        self.outputs[3] = input * 0.0 + self.lines[3].push(input, lengths[3]);
+        self.outputs[0]
+    }
+}
+
+type Row = [f32; 4];
+fn diffuse(row: Row) -> Row {
+    let [a, b, c, d] = row;
+    let sum = -(a + b + c + d);
+    row.map(|x| x * 2.0 + sum)
+}
+
+#[derive(Default)]
+struct Feedback {
+    taps: Row,
+    highs: Row,
+    lows: Row,
+}
+
+impl Feedback {
+    fn damp(&mut self, solid: usize, reflect: usize) {
+        for i in 4 - solid..4 {
+            self.highs[i] *= 0.25;
+            self.taps[i] -= self.highs[i] * 0.125;
+            self.highs[i] += self.taps[i];
+        }
+        for i in 0..reflect {
+            self.taps[i] = (self.taps[i] + self.lows[i]) * 0.5;
+            self.lows[i] = self.taps[i];
+        }
+    }
+}
+
 struct State {
-    a_a: Box<[f32]>,
-    a_b: Box<[f32]>,
-    a_c: Box<[f32]>,
-    a_d: [f32; 52],
-    a_e: Box<[f32]>,
-    a_f: Box<[f32]>,
-    a_g: Box<[f32]>,
-    a_h: [f32; 57],
-    a_i: Box<[f32]>,
-    a_j: Box<[f32]>,
-    a_k: Box<[f32]>,
-    a_l: [f32; 54],
-    a_m: Box<[f32]>,
-    a_n: Box<[f32]>,
-    a_o: Box<[f32]>,
-    a_p: [f32; 26],
-    a_q: Box<[f32]>,
-    a_r: Box<[f32]>,
-    a_s: Box<[f32]>,
-    a_t: Box<[f32]>,
-    c_a: i32,
-    c_b: i32,
-    c_c: i32,
-    c_d: i32,
-    c_e: i32,
-    c_f: i32,
-    c_g: i32,
-    c_h: i32,
-    c_i: i32,
-    c_j: i32,
-    c_k: i32,
-    c_l: i32,
-    c_m: i32,
-    c_n: i32,
-    c_o: i32,
-    c_p: i32,
-    c_q: i32,
-    c_r: i32,
-    c_s: i32,
-    c_t: i32,
-    o_q: f32,
-    o_r: f32,
-    o_s: f32,
-    o_t: f32,
-    f_a: f32,
-    f_b: f32,
-    f_c: f32,
-    f_d: f32,
-    fh_a: f32,
-    fh_b: f32,
-    fh_c: f32,
-    fh_d: f32,
-    fl_a: f32,
-    fl_b: f32,
-    fl_c: f32,
-    fl_d: f32,
-    h_a: f32,
-    h_b: f32,
-    h_c: f32,
-    h_d: f32,
-    h_e: f32,
-    h_f: f32,
-    h_g: f32,
-    h_h: f32,
-    h_i: f32,
-    fd_la: f32,
-    fd_lb: f32,
-    fd_lc: f32,
-    fd_ld: f32,
-    fd_le: f32,
-    fd_lf: f32,
-    fd_lg: f32,
-    fd_lh: f32,
-    fd_ra: f32,
-    fd_rb: f32,
-    fd_rc: f32,
-    fd_rd: f32,
-    fd_re: f32,
-    fd_rf: f32,
-    fd_rg: f32,
-    fd_rh: f32,
-    point_cycle: f32,
-    point_al: f32,
-    point_bl: f32,
-    point_ar: f32,
-    point_br: f32,
+    pre: Predelay,
+    network: [[Line; 4]; 4],
+    feedback: Feedback,
+    previous: [f32; 2],
+    current: [f32; 2],
+    phase: f32,
+    distance: [crate::propagation::FastDistance; 2],
     noise: crate::noise::Stereo,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
+        let maxima = Predelay::lengths(1.0);
         Self {
-            a_a: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_a), 0.0, 1631),
-            a_b: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_b), 0.0, 655),
-            a_c: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_c), 0.0, 475),
-            a_d: [0.0; 52],
-            a_e: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_e), 0.0, 1154),
-            a_f: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_f), 0.0, 580),
-            a_g: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_g), 0.0, 461),
-            a_h: [0.0; 57],
-            a_i: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_i), 0.0, 1761),
-            a_j: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_j), 0.0, 893),
-            a_k: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_k), 0.0, 178),
-            a_l: [0.0; 54],
-            a_m: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_m), 0.0, 1803),
-            a_n: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_n), 0.0, 781),
-            a_o: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_o), 0.0, 157),
-            a_p: [0.0; 26],
-            a_q: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_q), 0.0, 1885),
-            a_r: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_r), 0.0, 915),
-            a_s: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_s), 0.0, 625),
-            a_t: crate::buffer(old.map(|s| &mut s.a_t), 0.0, 7925),
-            c_a: 1,
-            c_b: 1,
-            c_c: 1,
-            c_d: 1,
-            c_e: 1,
-            c_f: 1,
-            c_g: 1,
-            c_h: 1,
-            c_i: 1,
-            c_j: 1,
-            c_k: 1,
-            c_l: 1,
-            c_m: 1,
-            c_n: 1,
-            c_o: 1,
-            c_p: 1,
-            c_q: 1,
-            c_r: 1,
-            c_s: 1,
-            c_t: 1,
-            o_q: 0.0,
-            o_r: 0.0,
-            o_s: 0.0,
-            o_t: 0.0,
-            f_a: 0.0,
-            f_b: 0.0,
-            f_c: 0.0,
-            f_d: 0.0,
-            fh_a: 0.0,
-            fh_b: 0.0,
-            fh_c: 0.0,
-            fh_d: 0.0,
-            fl_a: 0.0,
-            fl_b: 0.0,
-            fl_c: 0.0,
-            fl_d: 0.0,
-            h_a: 0.0,
-            h_b: 0.0,
-            h_c: 0.0,
-            h_d: 0.0,
-            h_e: 0.0,
-            h_f: 0.0,
-            h_g: 0.0,
-            h_h: 0.0,
-            h_i: 0.0,
-            fd_la: 0.0,
-            fd_lb: 0.0,
-            fd_lc: 0.0,
-            fd_ld: 0.0,
-            fd_le: 0.0,
-            fd_lf: 0.0,
-            fd_lg: 0.0,
-            fd_lh: 0.0,
-            fd_ra: 0.0,
-            fd_rb: 0.0,
-            fd_rc: 0.0,
-            fd_rd: 0.0,
-            fd_re: 0.0,
-            fd_rf: 0.0,
-            fd_rg: 0.0,
-            fd_rh: 0.0,
-            point_cycle: 0.0,
-            point_al: 0.0,
-            point_bl: 0.0,
-            point_ar: 0.0,
-            point_br: 0.0,
-            noise: crate::noise::Stereo::default(),
+            pre: Predelay {
+                lines: maxima.map(Line::new),
+                outputs: [0.0; 4],
+            },
+            network: LENGTHS.map(|row| row.map(Line::new)),
+            feedback: Default::default(),
+            previous: [0.0; 2],
+            current: [0.0; 2],
+            phase: 0.0,
+            distance: Default::default(),
+            noise: Default::default(),
         }
     }
 }
 
+impl State {
+    fn reflect(&mut self, input: f32, damping: f32) -> [Row; 2] {
+        let mut frame = self.feedback.taps.map(|tap| tap * damping + input);
+        let mut floor = [0.0; 4];
+        for (stage, lines) in self.network.iter_mut().enumerate() {
+            if stage != 0 {
+                frame = diffuse(frame);
+            }
+            for (tap, (line, length)) in frame.iter_mut().zip(lines.iter_mut().zip(LENGTHS[stage]))
+            {
+                *tap = line.push(*tap, length);
+            }
+            if stage == 2 {
+                floor = frame.map(|x| x * 0.25);
+            }
+        }
+        self.feedback.taps = diffuse(frame);
+        [floor, frame.map(|x| x * 0.125)]
+    }
+}
+
+fn position([floor, top]: [Row; 2], back: f32, ceiling: f32) -> [f64; 2] {
+    std::array::from_fn(|ch| {
+        let low =
+            floor[ch + 2] * back * (1.0 - ceiling) + floor[ch] * (1.0 - ceiling) * (1.0 - back);
+        let high = top[ch + 2] * back * ceiling + top[ch] * ceiling * (1.0 - back);
+        f64::from(low) + f64::from(high)
+    })
+}
+
 impl Kernel<8> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        self.pre.lines.iter_mut().for_each(Line::reset);
+        self.pre.outputs = [0.0; 4];
+        self.network.iter_mut().flatten().for_each(Line::reset);
+        self.feedback = Default::default();
+        self.previous = [0.0; 2];
+        self.current = [0.0; 2];
+        self.phase = 0.0;
+        self.distance = Default::default();
+        self.noise = Default::default();
     }
+
     fn render(
         &mut self,
         precision: crate::Precision,
@@ -298,303 +262,57 @@ impl Kernel<8> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_damping, control_un_solid, control_un_reflc, control_predlay, control_dry_wet, control_frnt_bk, control_bot_top, control_distnce] =
-            params;
-        let mut overallscale: f64 = 1.0;
-        overallscale /= 48000.0;
-        overallscale *= sample_rate;
-        let point_derez: f32 = (f64::from(1.0f32) / overallscale) as f32;
-        let bypass_pre: bool = ((control_predlay * 998.0f32) as i32) < 1;
-        let mut x_: f32 = control_predlay * 998.0f32;
-        let dp_t: i32 = PRIME[(x_ as i32) as usize];
-        x_ = f64::sqrt(f64::from(x_ * 81.408_f32)) as f32;
-        let dp_q: i32 = PRIME[(x_ as i32) as usize];
-        x_ = f64::sqrt(f64::from(x_ * 81.408_f32)) as f32;
-        let dp_r: i32 = PRIME[(x_ as i32) as usize];
-        x_ = f64::sqrt(f64::from(x_ * 81.408_f32)) as f32;
-        let dp_s: i32 = PRIME[(x_ as i32) as usize];
-        let bypass_verb: bool = ((control_damping * 9.99_f32) as i32) < 1;
-        let damping: f32 = 0.0625f32 - ((control_damping * 9.99_f32) as i32) as f32 * 0.003_125_f32;
-        let un_solid: i32 = 4 - (control_un_solid * 4.99_f32) as i32;
-        let un_reflect: i32 = 4 - (control_un_reflc * 4.99_f32) as i32;
-        let wet: f32 = control_dry_wet;
-        let back: f32 = control_frnt_bk;
-        let ceiling: f32 = control_bot_top;
-        let distance: f32 = f64::powf(
-            f64::from(1.0f32 - control_distnce),
-            overallscale + f64::from(1.0f32),
-        ) as f32;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            self.point_cycle += point_derez;
-            if self.point_cycle > 0.999_999_9_f32 {
-                let dry_sample_l: f32 = input_sample_l as f32;
-                let dry_sample_r: f32 = input_sample_r as f32;
-                let input_sample: f32 =
-                    ((input_sample_l + input_sample_r) * f64::from(0.5f32)) as f32;
-                self.o_q = self.o_r
-                    - self.a_q[(self.c_q + 1 - (if self.c_q + 1 > dp_q { dp_q + 1 } else { 0 }))
-                        as usize]
-                        * 0.5f32;
-                self.o_r = self.o_s
-                    - self.a_r[(self.c_r + 1 - (if self.c_r + 1 > dp_r { dp_r + 1 } else { 0 }))
-                        as usize]
-                        * 0.5f32;
-                self.o_s = self.o_t
-                    - self.a_s[(self.c_s + 1 - (if self.c_s + 1 > dp_s { dp_s + 1 } else { 0 }))
-                        as usize]
-                        * 0.5f32;
-                self.o_t = input_sample;
-                self.a_q[self.c_q as usize] = self.o_q;
-                self.a_r[self.c_r as usize] = self.o_r;
-                self.a_s[self.c_s as usize] = self.o_s;
-                self.a_t[self.c_t as usize] = self.o_t;
-                self.c_q += 1;
-                self.c_r += 1;
-                self.c_s += 1;
-                self.c_t += 1;
-                if self.c_q > dp_q {
-                    self.c_q = 0;
-                }
-                if self.c_r > dp_r {
-                    self.c_r = 0;
-                }
-                if self.c_s > dp_s {
-                    self.c_s = 0;
-                }
-                if self.c_t > dp_t {
-                    self.c_t = 0;
-                }
-                self.o_q = self.o_q * 0.5f32 + self.a_q[self.c_q as usize];
-                self.o_r = self.o_r * 0.5f32 + self.a_r[self.c_r as usize];
-                self.o_s = self.o_s * 0.5f32 + self.a_s[self.c_s as usize];
-                self.o_t = self.o_t * 0.0f32 + self.a_t[self.c_t as usize];
-                if bypass_pre {
-                    self.o_q = input_sample;
-                }
-                self.a_a[self.c_a as usize] = self.f_a * damping + self.o_q;
-                self.a_b[self.c_b as usize] = self.f_b * damping + self.o_q;
-                self.a_c[self.c_c as usize] = self.f_c * damping + self.o_q;
-                self.a_d[self.c_d as usize] = self.f_d * damping + self.o_q;
-                self.c_a += 1;
-                self.c_b += 1;
-                self.c_c += 1;
-                self.c_d += 1;
-                if self.c_a > D4_A {
-                    self.c_a = 0;
-                }
-                if self.c_b > D4_B {
-                    self.c_b = 0;
-                }
-                if self.c_c > D4_C {
-                    self.c_c = 0;
-                }
-                if self.c_d > D4_D {
-                    self.c_d = 0;
-                }
-                self.h_a = self.a_a[self.c_a as usize];
-                self.h_b = self.a_b[self.c_b as usize];
-                self.h_c = self.a_c[self.c_c as usize];
-                self.h_d = self.a_d[self.c_d as usize];
-                self.h_i = -(self.h_a + self.h_b + self.h_c + self.h_d);
-                self.a_e[self.c_e as usize] = self.h_a * 2.0f32 + self.h_i;
-                self.a_f[self.c_f as usize] = self.h_b * 2.0f32 + self.h_i;
-                self.a_g[self.c_g as usize] = self.h_c * 2.0f32 + self.h_i;
-                self.a_h[self.c_h as usize] = self.h_d * 2.0f32 + self.h_i;
-                self.c_e += 1;
-                self.c_f += 1;
-                self.c_g += 1;
-                self.c_h += 1;
-                if self.c_e > D4_E {
-                    self.c_e = 0;
-                }
-                if self.c_f > D4_F {
-                    self.c_f = 0;
-                }
-                if self.c_g > D4_G {
-                    self.c_g = 0;
-                }
-                if self.c_h > D4_H {
-                    self.c_h = 0;
-                }
-                self.h_a = self.a_e[self.c_e as usize];
-                self.h_b = self.a_f[self.c_f as usize];
-                self.h_c = self.a_g[self.c_g as usize];
-                self.h_d = self.a_h[self.c_h as usize];
-                self.h_i = -(self.h_a + self.h_b + self.h_c + self.h_d);
-                self.a_i[self.c_i as usize] = self.h_a * 2.0f32 + self.h_i;
-                self.a_j[self.c_j as usize] = self.h_b * 2.0f32 + self.h_i;
-                self.a_k[self.c_k as usize] = self.h_c * 2.0f32 + self.h_i;
-                self.a_l[self.c_l as usize] = self.h_d * 2.0f32 + self.h_i;
-                self.c_i += 1;
-                self.c_j += 1;
-                self.c_k += 1;
-                self.c_l += 1;
-                if self.c_i > D4_I {
-                    self.c_i = 0;
-                }
-                if self.c_j > D4_J {
-                    self.c_j = 0;
-                }
-                if self.c_k > D4_K {
-                    self.c_k = 0;
-                }
-                if self.c_l > D4_L {
-                    self.c_l = 0;
-                }
-                self.h_a = self.a_i[self.c_i as usize];
-                self.h_b = self.a_j[self.c_j as usize];
-                self.h_c = self.a_k[self.c_k as usize];
-                self.h_d = self.a_l[self.c_l as usize];
-                self.h_i = -(self.h_a + self.h_b + self.h_c + self.h_d);
-                self.a_m[self.c_m as usize] = self.h_a * 2.0f32 + self.h_i;
-                self.a_n[self.c_n as usize] = self.h_b * 2.0f32 + self.h_i;
-                self.a_o[self.c_o as usize] = self.h_c * 2.0f32 + self.h_i;
-                self.a_p[self.c_p as usize] = self.h_d * 2.0f32 + self.h_i;
-                self.c_m += 1;
-                self.c_n += 1;
-                self.c_o += 1;
-                self.c_p += 1;
-                if self.c_m > D4_M {
-                    self.c_m = 0;
-                }
-                if self.c_n > D4_N {
-                    self.c_n = 0;
-                }
-                if self.c_o > D4_O {
-                    self.c_o = 0;
-                }
-                if self.c_p > D4_P {
-                    self.c_p = 0;
-                }
-                self.h_e = self.a_m[self.c_m as usize];
-                self.h_f = self.a_n[self.c_n as usize];
-                self.h_g = self.a_o[self.c_o as usize];
-                self.h_h = self.a_p[self.c_p as usize];
-                self.h_i = -(self.h_e + self.h_f + self.h_g + self.h_h);
-                self.f_a = self.h_e * 2.0f32 + self.h_i;
-                self.f_b = self.h_f * 2.0f32 + self.h_i;
-                self.f_c = self.h_g * 2.0f32 + self.h_i;
-                self.f_d = self.h_h * 2.0f32 + self.h_i;
-                self.h_a *= 0.25f32;
-                self.h_b *= 0.25f32;
-                self.h_c *= 0.25f32;
-                self.h_d *= 0.25f32;
-                self.h_e *= 0.125f32;
-                self.h_f *= 0.125f32;
-                self.h_g *= 0.125f32;
-                self.h_h *= 0.125f32;
-                {
-                    let selector = un_solid;
-                    let mut active = false;
-                    active |= selector == 0;
-                    if active {
-                        self.fh_a *= 0.25f32;
-                        self.f_a -= self.fh_a * 0.125f32;
-                        self.fh_a += self.f_a;
-                    }
-                    active |= selector == 1;
-                    if active {
-                        self.fh_b *= 0.25f32;
-                        self.f_b -= self.fh_b * 0.125f32;
-                        self.fh_b += self.f_b;
-                    }
-                    active |= selector == 2;
-                    if active {
-                        self.fh_c *= 0.25f32;
-                        self.f_c -= self.fh_c * 0.125f32;
-                        self.fh_c += self.f_c;
-                    }
-                    active |= selector == 3;
-                    if active {
-                        self.fh_d *= 0.25f32;
-                        self.f_d -= self.fh_d * 0.125f32;
-                        self.fh_d += self.f_d;
-                    }
-                }
-                {
-                    let selector = un_reflect;
-                    let mut active = false;
-                    active |= selector == 0;
-                    if active {
-                        self.f_d = (self.f_d + self.fl_d) * 0.5f32;
-                        self.fl_d = self.f_d;
-                    }
-                    active |= selector == 1;
-                    if active {
-                        self.f_c = (self.f_c + self.fl_c) * 0.5f32;
-                        self.fl_c = self.f_c;
-                    }
-                    active |= selector == 2;
-                    if active {
-                        self.f_b = (self.f_b + self.fl_b) * 0.5f32;
-                        self.fl_b = self.f_b;
-                    }
-                    active |= selector == 3;
-                    if active {
-                        self.f_a = (self.f_a + self.fl_a) * 0.5f32;
-                        self.fl_a = self.f_a;
-                    }
-                }
-
-                input_sample_l = f64::from(
-                    self.h_c * back * (1.0f32 - ceiling)
-                        + self.h_a * (1.0f32 - ceiling) * (1.0f32 - back),
-                );
-                input_sample_r = f64::from(
-                    self.h_d * back * (1.0f32 - ceiling)
-                        + self.h_b * (1.0f32 - ceiling) * (1.0f32 - back),
-                );
-                input_sample_l +=
-                    f64::from(self.h_g * back * ceiling + self.h_e * ceiling * (1.0f32 - back));
-                input_sample_r +=
-                    f64::from(self.h_h * back * ceiling + self.h_f * ceiling * (1.0f32 - back));
-                if bypass_verb {
-                    input_sample_l = f64::from(self.o_q);
-                    input_sample_r = input_sample_l;
-                }
-                input_sample_l =
-                    input_sample_l * f64::from(wet) + f64::from(dry_sample_l * (1.0f32 - wet));
-                input_sample_r =
-                    input_sample_r * f64::from(wet) + f64::from(dry_sample_r * (1.0f32 - wet));
-                self.point_al = self.point_bl;
-                self.point_bl = input_sample_l as f32;
-                self.point_ar = self.point_br;
-                self.point_br = input_sample_r as f32;
-                self.point_cycle = 0.0f32;
+        let &[damping, solid, reflect, pre, wet, back, ceiling, distance] = params;
+        let scale = (1.0 / 48000.0) * sample_rate;
+        let step = (1.0 / scale) as f32;
+        let lengths = Predelay::lengths(pre);
+        let bypass_pre = pre * 998.0 < 1.0;
+        let damping = (damping * 9.99) as usize;
+        let decay = 0.0625 - damping as f32 * 0.003125;
+        let solid = (solid * 4.99) as usize;
+        let reflect = (reflect * 4.99) as usize;
+        let distance = f64::from(1.0 - distance).powf(scale + 1.0) as f32;
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            self.phase += step;
+            if self.phase > 0.999_999_9 {
+                let mono = ((dry[0] + dry[1]) * 0.5) as f32;
+                let delayed = self.pre.process(mono, lengths);
+                let input = if bypass_pre { mono } else { delayed };
+                let room = self.reflect(input, decay);
+                self.feedback.damp(solid, reflect);
+                let output = if damping == 0 {
+                    [f64::from(input); 2]
+                } else {
+                    position(room, back, ceiling)
+                };
+                self.previous = self.current;
+                self.current = std::array::from_fn(|ch| {
+                    (output[ch] * f64::from(wet) + f64::from(dry[ch] as f32 * (1.0 - wet))) as f32
+                });
+                self.phase = 0.0;
             }
-            input_sample_l =
-                f64::from(self.point_al + (self.point_bl - self.point_al) * self.point_cycle);
-            input_sample_r =
-                f64::from(self.point_ar + (self.point_br - self.point_ar) * self.point_cycle);
-            input_sample_l *= f64::from(0.5f32);
-            input_sample_r *= f64::from(0.5f32);
-            self.fd_le = (f64::from(distance * 0.875f32)
-                * (input_sample_l - f64::from(self.fd_la) - f64::from(self.fd_le))
-                + f64::from(self.fd_le)) as f32;
-            self.fd_lf = distance * (self.fd_la - self.fd_lb - self.fd_lf) + self.fd_lf;
-            self.fd_lg = distance * (self.fd_lb - self.fd_lc - self.fd_lg) + self.fd_lg;
-            self.fd_lh = distance * (self.fd_lc - self.fd_ld - self.fd_lh) + self.fd_lh;
-            self.fd_la += distance * 0.875f32 * self.fd_le;
-            self.fd_lb += distance * self.fd_lf;
-            self.fd_lc += distance * self.fd_lg;
-            self.fd_ld += distance * self.fd_lh;
-            input_sample_l = f64::from(self.fd_lc + self.fd_ld);
-            self.fd_re = (f64::from(distance * 0.875f32)
-                * (input_sample_r - f64::from(self.fd_ra) - f64::from(self.fd_re))
-                + f64::from(self.fd_re)) as f32;
-            self.fd_rf = distance * (self.fd_ra - self.fd_rb - self.fd_rf) + self.fd_rf;
-            self.fd_rg = distance * (self.fd_rb - self.fd_rc - self.fd_rg) + self.fd_rg;
-            self.fd_rh = distance * (self.fd_rc - self.fd_rd - self.fd_rh) + self.fd_rh;
-            self.fd_ra += distance * 0.875f32 * self.fd_re;
-            self.fd_rb += distance * self.fd_rf;
-            self.fd_rc += distance * self.fd_rg;
-            self.fd_rd += distance * self.fd_rh;
-            input_sample_r = f64::from(self.fd_rc + self.fd_rd);
-            [*left_sample, *right_sample] = self
-                .noise
-                .output_decorrelated([input_sample_l, input_sample_r], precision);
+            let frame = std::array::from_fn(|ch| {
+                let point = self.previous[ch] + (self.current[ch] - self.previous[ch]) * self.phase;
+                self.distance[ch].process(f64::from(point), distance, false)
+            });
+            [*l, *r] = self.noise.output_decorrelated(frame, precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shorter_predelay_reads_the_old_tail_before_resetting_the_cursor() {
+        let mut line = Line::new(10);
+        line.write = 9;
+        line.history[6] = 0.25;
+        line.history[0] = 0.125;
+        assert_eq!(line.allpass(1.0, 3), 0.5625);
+        assert_eq!(line.history[9], 0.875);
+        assert_eq!(line.write, 0);
     }
 }

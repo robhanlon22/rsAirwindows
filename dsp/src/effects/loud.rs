@@ -32,71 +32,38 @@ impl Kernel<3> for State {
         let boost = f64::powf(f64::from(control_boost) + 1.0, 5.0);
         let output = f64::from(control_output_level);
         let wet = f64::from(control_dry_wet);
-        let dry: f64 = 1.0 - wet;
-        let mut input_sample_l: f64;
-        let mut input_sample_r: f64;
-        let mut dry_sample_l: f64;
-        let mut dry_sample_r: f64;
-        let mut clamp: f64;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            [input_sample_l, input_sample_r] = self.noise.input(*left_sample, *right_sample);
-            dry_sample_l = input_sample_l;
-            dry_sample_r = input_sample_r;
-            input_sample_l *= boost;
-            clamp = input_sample_l - self.last_sample_l;
-            if clamp > 0.0 {
-                input_sample_l = -(input_sample_l - 1.0);
-                input_sample_l *= 1.2566108;
-                input_sample_l = input_sample_l.clamp(0.0, 3.141527);
-                input_sample_l = f64::sin(input_sample_l) * overallscale;
-                if clamp > input_sample_l {
-                    clamp = input_sample_l;
+
+        for (l, r) in left.iter_mut().zip(right) {
+            let [a, b] = self.noise.input(*l, *r);
+            let process = |x: f64, previous: &mut f64| {
+                let shaped = limit_slew(x * boost, previous, overallscale) * output;
+                if wet < 1.0 {
+                    x * (1.0 - wet) + shaped * wet
+                } else {
+                    shaped
                 }
-            }
-            if clamp < 0.0 {
-                input_sample_l += 1.0;
-                input_sample_l *= 1.2566108;
-                input_sample_l = input_sample_l.clamp(0.0, 3.141527);
-                input_sample_l = -f64::sin(input_sample_l) * overallscale;
-                if clamp < input_sample_l {
-                    clamp = input_sample_l;
-                }
-            }
-            input_sample_l = self.last_sample_l + clamp;
-            self.last_sample_l = input_sample_l;
-            input_sample_r *= boost;
-            clamp = input_sample_r - self.last_sample_r;
-            if clamp > 0.0 {
-                input_sample_r = -(input_sample_r - 1.0);
-                input_sample_r *= 1.2566108;
-                input_sample_r = input_sample_r.clamp(0.0, 3.141527);
-                input_sample_r = f64::sin(input_sample_r) * overallscale;
-                if clamp > input_sample_r {
-                    clamp = input_sample_r;
-                }
-            }
-            if clamp < 0.0 {
-                input_sample_r += 1.0;
-                input_sample_r *= 1.2566108;
-                input_sample_r = input_sample_r.clamp(0.0, 3.141527);
-                input_sample_r = -f64::sin(input_sample_r) * overallscale;
-                if clamp < input_sample_r {
-                    clamp = input_sample_r;
-                }
-            }
-            input_sample_r = self.last_sample_r + clamp;
-            self.last_sample_r = input_sample_r;
-            if output < 1.0 {
-                input_sample_l *= output;
-                input_sample_r *= output;
-            }
-            if wet < 1.0 {
-                input_sample_l = dry_sample_l * dry + input_sample_l * wet;
-                input_sample_r = dry_sample_r * dry + input_sample_r * wet;
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            };
+            [*l, *r] = self.noise.output(
+                [
+                    process(a, &mut self.last_sample_l),
+                    process(b, &mut self.last_sample_r),
+                ],
+                precision,
+            );
         }
     }
+}
+
+fn limit_slew(x: f64, previous: &mut f64, scale: f64) -> f64 {
+    let limit = |headroom: f64| (headroom * 1.2566108).clamp(0.0, 3.141527).sin() * scale;
+    let change = x - *previous;
+    let change = if change > 0.0 {
+        change.min(limit(1.0 - x))
+    } else if change < 0.0 {
+        change.max(-limit(x + 1.0))
+    } else {
+        change
+    };
+    *previous += change;
+    *previous
 }

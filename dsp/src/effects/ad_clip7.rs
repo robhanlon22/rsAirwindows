@@ -14,54 +14,138 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
-struct State {
-    noise: crate::noise::Stereo,
-    last_sample_l: f64,
-    last_sample_r: f64,
-    b_l: Box<[f32]>,
-    b_r: Box<[f32]>,
-    gcount: i32,
-    lows_l: f64,
-    lows_r: f64,
-    iir_lows_al: f64,
-    iir_lows_ar: f64,
-    iir_lows_bl: f64,
-    iir_lows_br: f64,
-    refclip_l: f64,
-    refclip_r: f64,
+const SPAN: usize = 11020;
+const TAPS: [usize; 32] = [
+    127, 113, 109, 107, 103, 101, 97, 89, 83, 79, 73, 71, 67, 61, 59, 53, 47, 43, 41, 37, 31, 29,
+    23, 19, 17, 13, 11, 7, 5, 3, 2, 1,
+];
+struct Settings {
+    gain: f64,
+    softness: f64,
+    mode: usize,
+    enhance: bool,
+    adjust: f64,
+    calibration: f64,
+    subs: f64,
+    treble: [f64; 3],
+    bass: [usize; 2],
 }
-
-impl Default for State {
+struct Channel {
+    history: Box<[f32]>,
+    previous: f64,
+    ceiling: f64,
+    low: f64,
+    filters: [f64; 2],
+}
+impl Default for Channel {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
         Self {
-            noise: crate::noise::Stereo::default(),
-            last_sample_l: 0.0,
-            last_sample_r: 0.0,
-            b_l: crate::buffer(old.as_deref_mut().map(|s| &mut s.b_l), 0.0, 22200),
-            b_r: crate::buffer(old.map(|s| &mut s.b_r), 0.0, 22200),
-            gcount: 0,
-            lows_l: 0.0,
-            lows_r: 0.0,
-            iir_lows_al: 0.0,
-            iir_lows_ar: 0.0,
-            iir_lows_bl: 0.0,
-            iir_lows_br: 0.0,
-            refclip_l: 0.99,
-            refclip_r: 0.99,
+            history: crate::buffer(None, 0.0, SPAN * 2 + 1),
+            previous: 0.0,
+            ceiling: 0.99,
+            low: 0.0,
+            filters: [0.0; 2],
         }
     }
 }
-
+fn signed_sine(x: f64, gain: f64) -> f64 {
+    let magnitude = (x.abs() * gain).sin();
+    if x > 0.0 {
+        magnitude
+    } else {
+        -magnitude
+    }
+}
+impl Channel {
+    fn reset(&mut self) {
+        self.history.fill(0.0);
+        self.previous = 0.0;
+        self.ceiling = 0.99;
+        self.low = 0.0;
+        self.filters = [0.0; 2];
+    }
+    fn treble(&self, cursor: usize, s: &Settings) -> f64 {
+        let mut high = 0.0;
+        for (offset, sign) in s.treble.into_iter().zip([-1.0, 1.0, -1.0]) {
+            let index = cursor + offset as usize;
+            let fraction = offset.fract();
+            let [a, b, c] = [
+                self.history[index],
+                self.history[index + 1],
+                self.history[index + 2],
+            ];
+            high += sign * f64::from(a) * (1.0 - fraction);
+            high += sign * f64::from(b);
+            high += sign * f64::from(c) * fraction;
+            high -= sign * f64::from((a - b - (b - c)) / 50.0);
+            high *= s.adjust;
+        }
+        signed_sine(high, 1.0 - s.softness)
+    }
+    fn bass(&mut self, cursor: usize, s: &Settings) {
+        if s.enhance {
+            for (offset, sign) in s.bass.into_iter().zip([-1.0, 1.0]) {
+                self.low *= s.subs;
+                for tap in TAPS {
+                    self.low += sign * f64::from(self.history[cursor + offset + tap]);
+                }
+                self.low *= s.subs;
+            }
+        }
+        self.low = signed_sine(self.low, s.softness);
+        for filter in &mut self.filters {
+            *filter = *filter * (1.0 - s.calibration) + self.low * s.calibration;
+            self.low = signed_sine(*filter, 1.0);
+        }
+        self.low *= 2.0;
+    }
+    fn limit(&mut self, x: f64, softness: f64) -> f64 {
+        if x.abs() > self.ceiling && self.ceiling > 0.9 {
+            self.ceiling -= 0.01;
+        }
+        if self.ceiling < 0.99 {
+            self.ceiling += 1e-5;
+        }
+        self.previous = crate::clip::soften_pair(self.previous, x, self.ceiling, softness, || {}).1;
+        self.previous
+    }
+    fn process(&mut self, input: f64, cursor: usize, s: &Settings) -> f64 {
+        let mut x = input * s.gain;
+        let excess = (x.abs() - self.ceiling).max(0.0);
+        self.history[cursor] = excess as f32;
+        self.history[cursor + SPAN] = excess as f32;
+        let high = if s.enhance {
+            self.treble(cursor, s)
+        } else {
+            0.0
+        };
+        self.bass(cursor, s);
+        if s.enhance {
+            x += high * (1.0 - (x * (1.0 - s.softness)).abs());
+            x += self.low * (1.0 - (x * s.softness).abs());
+        }
+        let limited = self.limit(x, s.softness);
+        let output = match s.mode {
+            2 => limited / s.gain,
+            3 => excess + high + self.low,
+            _ => limited,
+        };
+        output.clamp(-self.ceiling, self.ceiling)
+    }
+}
+#[derive(Default)]
+struct State {
+    channels: [Channel; 2],
+    cursor: usize,
+    noise: crate::noise::Stereo,
+}
 impl Kernel<4> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        for channel in &mut self.channels {
+            channel.reset();
+        }
+        self.cursor = 0;
+        self.noise = Default::default();
     }
     fn render(
         &mut self,
@@ -77,444 +161,28 @@ impl Kernel<4> for State {
         let fp_new: f64 = 1.0 - fp_old;
         let input_gain = f64::powf(10.0, f64::from(control_boost) * 18.0 / 20.0);
         let softness = f64::from(control_soften) * fp_new;
-        let hardness: f64 = 1.0 - softness;
-        let highslift: f64 = 0.307 * f64::from(control_enhance);
-        let adjust = f64::powf(highslift, 3.0) * 0.416;
-        let subslift: f64 = 0.796 * f64::from(control_enhance);
-        let calibsubs: f64 = subslift / 53.0;
-        let invcalibsubs: f64 = 1.0 - calibsubs;
-        let subs: f64 = 0.81 + calibsubs * 2.0;
-        let mut bridgerectifier: f64;
-        let mode = MODES.index(control_mode) + 1;
-        let mut overshoot_l: f64;
-        let mut overshoot_r: f64;
-        let mut offset_h1: f64 = 1.84;
-        offset_h1 *= overallscale;
-        let offset_h2: f64 = offset_h1 * 1.9;
-        let offset_h3: f64 = offset_h1 * 2.7;
-        let mut offset_l1: f64 = 612.0;
-        offset_l1 *= overallscale;
-        let offset_l2: f64 = offset_l1 * 2.0;
-        let ref_h1: i32 = f64::floor(offset_h1) as i32;
-        let ref_h2: i32 = f64::floor(offset_h2) as i32;
-        let ref_h3: i32 = f64::floor(offset_h3) as i32;
-        let ref_l1: i32 = f64::floor(offset_l1) as i32;
-        let ref_l2: i32 = f64::floor(offset_l2) as i32;
-        let mut temp: i32;
-        let fraction_h1: f64 = offset_h1 - f64::floor(offset_h1);
-        let fraction_h2: f64 = offset_h2 - f64::floor(offset_h2);
-        let fraction_h3: f64 = offset_h3 - f64::floor(offset_h3);
-        let minus_h1: f64 = 1.0 - fraction_h1;
-        let minus_h2: f64 = 1.0 - fraction_h2;
-        let minus_h3: f64 = 1.0 - fraction_h3;
-        let mut highs_l: f64 = 0.0;
-        let mut highs_r: f64 = 0.0;
-        let mut count: i32;
-        let mut input_sample_l: f64;
-        let mut input_sample_r: f64;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            [input_sample_l, input_sample_r] = self.noise.input(*left_sample, *right_sample);
-            if input_gain != 1.0 {
-                input_sample_l *= input_gain;
-                input_sample_r *= input_gain;
-            }
-            overshoot_l = f64::abs(input_sample_l) - self.refclip_l;
-            overshoot_r = f64::abs(input_sample_r) - self.refclip_r;
-            if overshoot_l < 0.0 {
-                overshoot_l = 0.0;
-            }
-            if overshoot_r < 0.0 {
-                overshoot_r = 0.0;
-            }
-            if self.gcount < 0 || self.gcount > 11020 {
-                self.gcount = 11020;
-            }
-            count = self.gcount;
-            self.b_l[(count + 11020) as usize] = {
-                self.b_l[count as usize] = overshoot_l as f32;
-                self.b_l[count as usize]
-            };
-            self.b_r[(count + 11020) as usize] = {
-                self.b_r[count as usize] = overshoot_r as f32;
-                self.b_r[count as usize]
-            };
-            self.gcount -= 1;
-            if highslift > 0.0 {
-                temp = count + ref_h3;
-                highs_l = -(f64::from(self.b_l[temp as usize]) * minus_h3);
-                highs_l -= f64::from(self.b_l[(temp + 1) as usize]);
-                highs_l -= f64::from(self.b_l[(temp + 2) as usize]) * fraction_h3;
-                highs_l += f64::from(
-                    (self.b_l[temp as usize]
-                        - self.b_l[(temp + 1) as usize]
-                        - (self.b_l[(temp + 1) as usize] - self.b_l[(temp + 2) as usize]))
-                        / 50.0f32,
-                );
-                highs_l *= adjust;
-                highs_r = -(f64::from(self.b_r[temp as usize]) * minus_h3);
-                highs_r -= f64::from(self.b_r[(temp + 1) as usize]);
-                highs_r -= f64::from(self.b_r[(temp + 2) as usize]) * fraction_h3;
-                highs_r += f64::from(
-                    (self.b_r[temp as usize]
-                        - self.b_r[(temp + 1) as usize]
-                        - (self.b_r[(temp + 1) as usize] - self.b_r[(temp + 2) as usize]))
-                        / 50.0f32,
-                );
-                highs_r *= adjust;
-                temp = count + ref_h2;
-                highs_l += f64::from(self.b_l[temp as usize]) * minus_h2;
-                highs_l += f64::from(self.b_l[(temp + 1) as usize]);
-                highs_l += f64::from(self.b_l[(temp + 2) as usize]) * fraction_h2;
-                highs_l -= f64::from(
-                    (self.b_l[temp as usize]
-                        - self.b_l[(temp + 1) as usize]
-                        - (self.b_l[(temp + 1) as usize] - self.b_l[(temp + 2) as usize]))
-                        / 50.0f32,
-                );
-                highs_l *= adjust;
-                highs_r += f64::from(self.b_r[temp as usize]) * minus_h2;
-                highs_r += f64::from(self.b_r[(temp + 1) as usize]);
-                highs_r += f64::from(self.b_r[(temp + 2) as usize]) * fraction_h2;
-                highs_r -= f64::from(
-                    (self.b_r[temp as usize]
-                        - self.b_r[(temp + 1) as usize]
-                        - (self.b_r[(temp + 1) as usize] - self.b_r[(temp + 2) as usize]))
-                        / 50.0f32,
-                );
-                highs_r *= adjust;
-                temp = count + ref_h1;
-                highs_l -= f64::from(self.b_l[temp as usize]) * minus_h1;
-                highs_l -= f64::from(self.b_l[(temp + 1) as usize]);
-                highs_l -= f64::from(self.b_l[(temp + 2) as usize]) * fraction_h1;
-                highs_l += f64::from(
-                    (self.b_l[temp as usize]
-                        - self.b_l[(temp + 1) as usize]
-                        - (self.b_l[(temp + 1) as usize] - self.b_l[(temp + 2) as usize]))
-                        / 50.0f32,
-                );
-                highs_l *= adjust;
-                highs_r -= f64::from(self.b_r[temp as usize]) * minus_h1;
-                highs_r -= f64::from(self.b_r[(temp + 1) as usize]);
-                highs_r -= f64::from(self.b_r[(temp + 2) as usize]) * fraction_h1;
-                highs_r += f64::from(
-                    (self.b_r[temp as usize]
-                        - self.b_r[(temp + 1) as usize]
-                        - (self.b_r[(temp + 1) as usize] - self.b_r[(temp + 2) as usize]))
-                        / 50.0f32,
-                );
-                highs_r *= adjust;
-            }
-            bridgerectifier = f64::sin(f64::abs(highs_l) * hardness);
-            if highs_l > 0.0 {
-                highs_l = bridgerectifier;
-            } else {
-                highs_l = -bridgerectifier;
-            }
-            bridgerectifier = f64::sin(f64::abs(highs_r) * hardness);
-            if highs_r > 0.0 {
-                highs_r = bridgerectifier;
-            } else {
-                highs_r = -bridgerectifier;
-            }
-            if subslift > 0.0 {
-                self.lows_l *= subs;
-                self.lows_r *= subs;
-                temp = count + ref_l1;
-                self.lows_l -= f64::from(self.b_l[(temp + 127) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 113) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 109) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 107) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 103) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 101) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 97) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 89) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 83) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 79) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 73) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 71) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 67) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 61) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 59) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 53) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 47) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 43) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 41) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 37) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 31) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 29) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 23) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 19) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 17) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 13) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 11) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 7) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 5) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 3) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 2) as usize]);
-                self.lows_l -= f64::from(self.b_l[(temp + 1) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 127) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 113) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 109) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 107) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 103) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 101) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 97) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 89) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 83) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 79) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 73) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 71) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 67) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 61) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 59) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 53) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 47) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 43) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 41) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 37) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 31) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 29) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 23) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 19) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 17) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 13) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 11) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 7) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 5) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 3) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 2) as usize]);
-                self.lows_r -= f64::from(self.b_r[(temp + 1) as usize]);
-                self.lows_l *= subs;
-                self.lows_l *= subs;
-                self.lows_r *= subs;
-                self.lows_r *= subs;
-                temp = count + ref_l2;
-                self.lows_l += f64::from(self.b_l[(temp + 127) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 113) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 109) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 107) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 103) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 101) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 97) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 89) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 83) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 79) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 73) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 71) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 67) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 61) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 59) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 53) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 47) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 43) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 41) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 37) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 31) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 29) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 23) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 19) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 17) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 13) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 11) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 7) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 5) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 3) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 2) as usize]);
-                self.lows_l += f64::from(self.b_l[(temp + 1) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 127) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 113) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 109) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 107) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 103) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 101) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 97) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 89) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 83) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 79) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 73) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 71) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 67) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 61) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 59) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 53) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 47) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 43) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 41) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 37) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 31) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 29) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 23) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 19) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 17) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 13) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 11) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 7) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 5) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 3) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 2) as usize]);
-                self.lows_r += f64::from(self.b_r[(temp + 1) as usize]);
-                self.lows_l *= subs;
-                self.lows_r *= subs;
-            }
-            bridgerectifier = f64::sin(f64::abs(self.lows_l) * softness);
-            if self.lows_l > 0.0 {
-                self.lows_l = bridgerectifier;
-            } else {
-                self.lows_l = -bridgerectifier;
-            }
-            bridgerectifier = f64::sin(f64::abs(self.lows_r) * softness);
-            if self.lows_r > 0.0 {
-                self.lows_r = bridgerectifier;
-            } else {
-                self.lows_r = -bridgerectifier;
-            }
-            self.iir_lows_al = self.iir_lows_al * invcalibsubs + self.lows_l * calibsubs;
-            self.lows_l = self.iir_lows_al;
-            bridgerectifier = f64::sin(f64::abs(self.lows_l));
-            if self.lows_l > 0.0 {
-                self.lows_l = bridgerectifier;
-            } else {
-                self.lows_l = -bridgerectifier;
-            }
-            self.iir_lows_ar = self.iir_lows_ar * invcalibsubs + self.lows_r * calibsubs;
-            self.lows_r = self.iir_lows_ar;
-            bridgerectifier = f64::sin(f64::abs(self.lows_r));
-            if self.lows_r > 0.0 {
-                self.lows_r = bridgerectifier;
-            } else {
-                self.lows_r = -bridgerectifier;
-            }
-            self.iir_lows_bl = self.iir_lows_bl * invcalibsubs + self.lows_l * calibsubs;
-            self.lows_l = self.iir_lows_bl;
-            bridgerectifier = f64::sin(f64::abs(self.lows_l)) * 2.0;
-            if self.lows_l > 0.0 {
-                self.lows_l = bridgerectifier;
-            } else {
-                self.lows_l = -bridgerectifier;
-            }
-            self.iir_lows_br = self.iir_lows_br * invcalibsubs + self.lows_r * calibsubs;
-            self.lows_r = self.iir_lows_br;
-            bridgerectifier = f64::sin(f64::abs(self.lows_r)) * 2.0;
-            if self.lows_r > 0.0 {
-                self.lows_r = bridgerectifier;
-            } else {
-                self.lows_r = -bridgerectifier;
-            }
-            if highslift > 0.0 {
-                input_sample_l += highs_l * (1.0 - f64::abs(input_sample_l * hardness));
-            }
-            if subslift > 0.0 {
-                input_sample_l += self.lows_l * (1.0 - f64::abs(input_sample_l * softness));
-            }
-            if highslift > 0.0 {
-                input_sample_r += highs_r * (1.0 - f64::abs(input_sample_r * hardness));
-            }
-            if subslift > 0.0 {
-                input_sample_r += self.lows_r * (1.0 - f64::abs(input_sample_r * softness));
-            }
-            if input_sample_l > self.refclip_l && self.refclip_l > 0.9 {
-                self.refclip_l -= 0.01;
-            }
-            if input_sample_l < -self.refclip_l && self.refclip_l > 0.9 {
-                self.refclip_l -= 0.01;
-            }
-            if self.refclip_l < 0.99 {
-                self.refclip_l += 1e-05;
-            }
-            if input_sample_r > self.refclip_r && self.refclip_r > 0.9 {
-                self.refclip_r -= 0.01;
-            }
-            if input_sample_r < -self.refclip_r && self.refclip_r > 0.9 {
-                self.refclip_r -= 0.01;
-            }
-            if self.refclip_r < 0.99 {
-                self.refclip_r += 1e-05;
-            }
-            if self.last_sample_l >= self.refclip_l {
-                if input_sample_l < self.refclip_l {
-                    self.last_sample_l = self.refclip_l * hardness + input_sample_l * softness;
-                } else {
-                    self.last_sample_l = self.refclip_l;
-                }
-            }
-            if self.last_sample_r >= self.refclip_r {
-                if input_sample_r < self.refclip_r {
-                    self.last_sample_r = self.refclip_r * hardness + input_sample_r * softness;
-                } else {
-                    self.last_sample_r = self.refclip_r;
-                }
-            }
-            if self.last_sample_l <= -self.refclip_l {
-                if input_sample_l > -self.refclip_l {
-                    self.last_sample_l = -self.refclip_l * hardness + input_sample_l * softness;
-                } else {
-                    self.last_sample_l = -self.refclip_l;
-                }
-            }
-            if self.last_sample_r <= -self.refclip_r {
-                if input_sample_r > -self.refclip_r {
-                    self.last_sample_r = -self.refclip_r * hardness + input_sample_r * softness;
-                } else {
-                    self.last_sample_r = -self.refclip_r;
-                }
-            }
-            if input_sample_l > self.refclip_l {
-                if self.last_sample_l < self.refclip_l {
-                    input_sample_l = self.refclip_l * hardness + self.last_sample_l * softness;
-                } else {
-                    input_sample_l = self.refclip_l;
-                }
-            }
-            if input_sample_r > self.refclip_r {
-                if self.last_sample_r < self.refclip_r {
-                    input_sample_r = self.refclip_r * hardness + self.last_sample_r * softness;
-                } else {
-                    input_sample_r = self.refclip_r;
-                }
-            }
-            if input_sample_l < -self.refclip_l {
-                if self.last_sample_l > -self.refclip_l {
-                    input_sample_l = -self.refclip_l * hardness + self.last_sample_l * softness;
-                } else {
-                    input_sample_l = -self.refclip_l;
-                }
-            }
-            if input_sample_r < -self.refclip_r {
-                if self.last_sample_r > -self.refclip_r {
-                    input_sample_r = -self.refclip_r * hardness + self.last_sample_r * softness;
-                } else {
-                    input_sample_r = -self.refclip_r;
-                }
-            }
-            self.last_sample_l = input_sample_l;
-            self.last_sample_r = input_sample_r;
-            match mode {
-                1 => {}
-                2 => {
-                    input_sample_l /= input_gain;
-                    input_sample_r /= input_gain;
-                }
-                3 => {
-                    input_sample_l = overshoot_l + highs_l + self.lows_l;
-                    input_sample_r = overshoot_r + highs_r + self.lows_r;
-                }
-                _ => {}
-            }
-            if input_sample_l > self.refclip_l {
-                input_sample_l = self.refclip_l;
-            }
-            if input_sample_l < -self.refclip_l {
-                input_sample_l = -self.refclip_l;
-            }
-            if input_sample_r > self.refclip_r {
-                input_sample_r = self.refclip_r;
-            }
-            if input_sample_r < -self.refclip_r {
-                input_sample_r = -self.refclip_r;
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+
+        let lift = 0.307 * f64::from(control_enhance);
+        let calibration = 0.796 * f64::from(control_enhance) / 53.0;
+        let high = 1.84 * overallscale;
+        let low = 612.0 * overallscale;
+        let settings = Settings {
+            gain: input_gain,
+            softness,
+            mode: MODES.index(control_mode) + 1,
+            enhance: lift > 0.0,
+            adjust: lift.powf(3.0) * 0.416,
+            calibration,
+            subs: 0.81 + calibration * 2.0,
+            treble: [high * 2.7, high * 1.9, high],
+            bass: [low as usize, (low * 2.0) as usize],
+        };
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let frame =
+                std::array::from_fn(|i| self.channels[i].process(dry[i], self.cursor, &settings));
+            self.cursor = self.cursor.checked_sub(1).unwrap_or(SPAN);
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

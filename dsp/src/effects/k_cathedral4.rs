@@ -1,20 +1,12 @@
 //! kCathedral4 · Airwindows (MIT)
-use crate::reverb::render::{regeneration, Interpolator, PearChain, Predelay, Reflections};
-use crate::reverb::{Clock, Early};
-use crate::{Descriptor, Kernel, Parameter};
+use crate::reverb::{
+    render::{PearChain, PredelayedRoom, PREDELAY_CONTROLS},
+    Early,
+};
+use crate::{Descriptor, Kernel};
 
-pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "kCathedral4",
-    "rskctk",
-    &[
-        Parameter::new("Regen", 0.5),
-        Parameter::new("Derez", 1.0),
-        Parameter::new("Filter", 0.5),
-        Parameter::new("EarlyRF", 0.5),
-        Parameter::new("Predlay", 0.0),
-        Parameter::new("Dry/Wet", 0.5),
-    ],
-);
+pub(super) const DESCRIPTOR: Descriptor =
+    Descriptor::stereo::<State, _>("kCathedral4", "rskctk", PREDELAY_CONTROLS);
 
 const LATE: [[usize; 6]; 6] = [
     [102, 444, 1196, 273, 655, 99],
@@ -27,18 +19,14 @@ const LATE: [[usize; 6]; 6] = [
 const EARLY: [[usize; 3]; 3] = [[2278, 2955, 3113], [2009, 2374, 2671], [1671, 2006, 2534]];
 
 struct State {
-    interpolator: Interpolator,
-    room: Reflections,
-    predelay: Predelay,
+    room: PredelayedRoom,
     filters: PearChain<2>,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
-            interpolator: Interpolator::default(),
-            room: Reflections::new(Early::fixed(EARLY, false), LATE),
-            predelay: Default::default(),
+            room: PredelayedRoom::new(Early::fixed(EARLY, false), LATE),
             filters: Default::default(),
         }
     }
@@ -46,9 +34,7 @@ impl Default for State {
 
 impl Kernel<6> for State {
     fn reset(&mut self) {
-        self.interpolator = Interpolator::default();
         self.room.reset();
-        self.predelay.reset();
         self.filters = Default::default();
     }
 
@@ -60,19 +46,14 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let regen = regeneration(params[0]);
-        let rate = Clock::fixed(params[1], sample_rate);
         let frequency = f64::from(params[2]).powf(3.0) + 0.025;
-        let early_level = f64::from(params[3]);
-        let length = Predelay::length(params[4], &rate);
-        let wet = f64::from(params[5]);
-        self.interpolator
-            .render(&rate, -0.125, wet, precision, [left, right], |input| {
-                let input = self.predelay.process(input, length);
-                self.room
-                    .process(input, regen, early_level, false, |early| {
-                        self.filters.process(early, frequency, [1.0; 2])
-                    })
-            });
+        self.room.render(
+            precision,
+            sample_rate,
+            params,
+            -0.125,
+            [left, right],
+            |early| self.filters.process(early, frequency, [1.0; 2]),
+        );
     }
 }

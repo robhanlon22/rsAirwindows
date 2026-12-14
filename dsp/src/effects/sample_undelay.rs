@@ -30,6 +30,14 @@ fn samples(x: f64) -> f64 {
     (f64::from(fine) + 0.5).floor()
 }
 
+fn delay_tap(params: &[f32; 4], rate: f64) -> Tap {
+    // Host compensation subtracts 50 ms, giving the dial its negative range.
+    let [coarse, fine, fraction, mix] = params.map(f64::from);
+    let delayed = (50.0 + milliseconds(coarse)) * (44.1 * crate::math::scale(rate));
+    let wet = f64::from((mix * 2.0 - 1.0) as f32);
+    Tap::new(delayed + samples(fine), fraction, wet)
+}
+
 struct State(Line);
 
 impl Default for State {
@@ -51,12 +59,7 @@ impl Kernel<4> for State {
         left: &mut [f64],
         _right: &mut [f64],
     ) {
-        // Host compensation subtracts 50 ms, giving the dial its negative range.
-        let ms = milliseconds(f64::from(params[0]));
-        let fine = samples(f64::from(params[1]));
-        let coarse = (50.0 + ms) * (44.1 * crate::math::scale(rate));
-        let wet = f64::from((f64::from(params[3]) * 2.0 - 1.0) as f32);
-        let tap = Tap::new(coarse + fine, f64::from(params[2]), wet);
+        let tap = delay_tap(params, rate);
         // This AU-only processor always uses its native output dither.
         for x in left {
             *x = self.0.process(*x, &tap, crate::Precision::Single);

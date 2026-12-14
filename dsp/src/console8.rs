@@ -74,12 +74,7 @@ impl Input {
         self.right.flush_denormals();
         self.high_pass = 12.66 / sample_rate;
         self.filter.prepare(sample_rate, resonance);
-        // The original maps three samples per interval up to four.
-        self.stride = match crate::math::scale(sample_rate) as usize {
-            0 | 1 => 4,
-            2 => 2,
-            _ => 1,
-        };
+        self.stride = stride(sample_rate);
     }
 
     #[inline]
@@ -87,8 +82,8 @@ impl Input {
         let l = self.left.high_pass(l, self.high_pass);
         let r = self.right.high_pass(r, self.high_pass);
         self.filter.process([
-            self.left.shape(l, self.stride, response),
-            self.right.shape(r, self.stride, response),
+            self.left.curvature.shape(l, self.stride, response),
+            self.right.curvature.shape(r, self.stride, response),
         ])
     }
 }
@@ -101,7 +96,7 @@ pub(crate) fn decode(input: Frame) -> Frame {
 struct Channel {
     low: f64,
     offset: f64,
-    history: [f64; 9],
+    curvature: Curvature,
 }
 
 impl Channel {
@@ -120,9 +115,25 @@ impl Channel {
         self.offset = self.offset * (1.0 - tracking) + self.low * tracking;
         sample - self.offset
     }
+}
 
+pub(crate) fn stride(rate: f64) -> usize {
+    // The original maps three samples per interval up to four.
+    match crate::math::scale(rate) as usize {
+        0 | 1 => 4,
+        2 => 2,
+        _ => 1,
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Curvature {
+    history: [f64; 9],
+}
+
+impl Curvature {
     #[inline]
-    fn shape(&mut self, input: f64, stride: usize, response: Response) -> f64 {
+    pub(crate) fn shape(&mut self, input: f64, stride: usize, response: Response) -> f64 {
         // Shift only the taps used at this rate. The intervening samples
         // remain in place if a later block switches back to a higher rate.
         match stride {
@@ -202,27 +213,34 @@ mod tests {
         for i in 1..=9 {
             input
                 .left
+                .curvature
                 .shape(f64::from(i), input.stride, Response::Channel);
         }
         input.prepare(88_200.0, 0.5);
-        input.left.shape(10.0, input.stride, Response::Channel);
+        input
+            .left
+            .curvature
+            .shape(10.0, input.stride, Response::Channel);
         assert_eq!(
-            input.left.history,
+            input.left.curvature.history,
             [10.0, 8.0, 9.0, 6.0, 7.0, 4.0, 5.0, 2.0, 3.0]
         );
         input.prepare(44_100.0, 0.5);
-        input.left.shape(11.0, input.stride, Response::Channel);
+        input
+            .left
+            .curvature
+            .shape(11.0, input.stride, Response::Channel);
         assert_eq!(
-            input.left.history,
+            input.left.curvature.history,
             [11.0, 8.0, 9.0, 6.0, 10.0, 4.0, 5.0, 2.0, 7.0]
         );
     }
 
     #[test]
     fn hype_emphasizes_curvature_while_the_standard_input_softens_peaks() {
-        let mut channel = Channel::default();
+        let mut channel = Curvature::default();
         assert_eq!(channel.shape(1.0, 4, Response::Channel), 0.0);
-        let mut hype = Channel::default();
+        let mut hype = Curvature::default();
         assert_eq!(
             hype.shape(1.0, 4, Response::Hype),
             1.0_f64.sin() * 0.61803398

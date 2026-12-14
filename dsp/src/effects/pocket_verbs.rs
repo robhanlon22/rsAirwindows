@@ -18,10 +18,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 // delay itself, so each line needs exactly one extra slot.
 const STAGES: usize = 26;
 const Z: usize = STAGES - 1;
-const MAX_DELAY: [usize; STAGES] = [
-    7573, 7307, 7177, 6907, 6779, 6521, 5981, 5563, 5297, 4903, 4759, 4489, 4391, 4229, 4153, 3989,
-    3659, 3407, 3251, 2999, 2917, 2749, 2503, 2423, 2146, 2088,
-];
+use crate::reverb::PRIME_DELAYS as MAX_DELAY;
 
 /// Avoid short common factors in the delay lengths. Preserve the original
 /// search order, including resuming at divisor 3 after an increment.
@@ -281,6 +278,55 @@ impl State {
     }
 }
 
+impl Controls {
+    fn new(params: &[f32; 4]) -> Self {
+        let mix = f64::from(params[3]);
+        Self {
+            mode: match MODES.index(params[0]) {
+                0 => Mode::Chamber,
+                1 => Mode::Spring,
+                2 => Mode::Tiled,
+                3 => Mode::Room,
+                4 => Mode::Stretch,
+                _ => Mode::Zarathustra,
+            },
+            release: 8e-5 * f64::from(params[2]).powf(3.0),
+            mix,
+            gain: 0.5 + mix * 0.5,
+        }
+    }
+
+    fn drive(&self, dry: Frame) -> Frame {
+        dry.map(|sample| {
+            let driven = sample * self.gain;
+            let shaped = driven.abs().sin();
+            if driven > 0.0 {
+                shaped
+            } else {
+                -shaped
+            }
+        })
+    }
+
+    fn gate(&self, wet: Frame, dry: Frame, peak: &mut Frame) -> Frame {
+        std::array::from_fn(|ch| {
+            let mut output = wet[ch];
+            let correction = 1.0 - output.abs().cos();
+            if output > 0.0 {
+                output -= correction;
+            } else {
+                output += correction;
+            }
+            output /= self.gain;
+            peak[ch] = (peak[ch] - self.release)
+                .max((dry[ch] * 2.0).abs())
+                .min(1.0);
+            let amount = self.mix * peak[ch];
+            output * amount + dry[ch] * (1.0 - amount)
+        })
+    }
+}
+
 impl Kernel<4> for State {
     fn reset(&mut self) {
         self.network.reset();
@@ -298,20 +344,7 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let mix = f64::from(params[3]);
-        let controls = Controls {
-            mode: match MODES.index(params[0]) {
-                0 => Mode::Chamber,
-                1 => Mode::Spring,
-                2 => Mode::Tiled,
-                3 => Mode::Room,
-                4 => Mode::Stretch,
-                _ => Mode::Zarathustra,
-            },
-            release: 8e-5 * f64::from(params[2]).powf(3.0),
-            mix,
-            gain: 0.5 + mix * 0.5,
-        };
+        let controls = Controls::new(params);
         if controls.release == 0.0 {
             self.peak = [1.0; 2];
         }
@@ -319,31 +352,9 @@ impl Kernel<4> for State {
 
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let input = dry.map(|sample| {
-                let driven = sample * controls.gain;
-                let shaped = driven.abs().sin();
-                if driven > 0.0 {
-                    shaped
-                } else {
-                    -shaped
-                }
-            });
+            let input = controls.drive(dry);
             let wet = self.network.process(input, dry, &controls);
-            let mixed = std::array::from_fn(|ch| {
-                let mut output = wet[ch];
-                let correction = 1.0 - output.abs().cos();
-                if output > 0.0 {
-                    output -= correction;
-                } else {
-                    output += correction;
-                }
-                output /= controls.gain;
-                self.peak[ch] = (self.peak[ch] - controls.release)
-                    .max((dry[ch] * 2.0).abs())
-                    .min(1.0);
-                let amount = mix * self.peak[ch];
-                output * amount + dry[ch] * (1.0 - amount)
-            });
+            let mixed = controls.gate(wet, dry, &mut self.peak);
             [*l, *r] = self.noise.output(mixed, precision);
         }
     }

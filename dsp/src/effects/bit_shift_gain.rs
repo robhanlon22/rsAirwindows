@@ -24,9 +24,6 @@ impl Kernel<1> for State {
         // The original switch truncates toward zero, including negative steps.
         let steps = (params[0] * 32.0 - 16.0) as i32;
         let gain = 2.0_f64.powi(steps);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            *left_sample *= gain;
-            *right_sample *= gain;
-        }
+        crate::routing::apply_gains(left, right, [gain; 2]);
     }
 }
