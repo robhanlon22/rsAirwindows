@@ -2,6 +2,8 @@
 
 Develop against this workspace. The original Airwindows repository is maintained separately by Chris Johnson.
 
+For an upstream sync or a single-effect backport, use [`$airwindows-sync`](.agents/skills/airwindows-sync/SKILL.md). It includes a read-only inventory of changes between two upstream commits, the Rust porting workflow and the checks for both Mac plug-in formats.
+
 Run `./check.sh` before submitting changes. Use `./check.sh --format` to format the whole tree and run Clippy. Both the packaging scripts and [macOS CI](.github/workflows/rust.yml) enforce the same checks. The five crates share the [workspace lints](Cargo.toml), adapted from [BeautifulRust](https://github.com/morganlinton/BeautifulRust). Keep conversions that deliberately round or quantize a signal explicit. For an intentional exception, use a narrowly scoped `#[expect(..., reason = "...")]` and explain the behavior being preserved.
 
 1. Locate the effect's module in [the catalog](dsp/src/effects/mod.rs). Keep the existing ID, parameter order and defaults stable for saved sessions. Put shared algorithms in the DSP crate and host-specific behavior in the adapter that owns it.
