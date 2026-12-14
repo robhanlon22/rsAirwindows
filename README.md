@@ -71,7 +71,7 @@ The initial translation used Clang's typed syntax trees, followed by Rust refact
 
 Run [`./check.sh`](check.sh) to check formatting without editing files and run Clippy with warnings denied across all workspace targets and features. Use `./check.sh --format` to apply formatting and then lint. The script also runs rustfmt on the shared DSP modules and catalog entries that Cargo's formatter misses behind macros.
 
-The [macOS workflow](.github/workflows/rust.yml) runs the following checks on pushes and pull requests.
+The [macOS workflow](.github/workflows/rust.yml) runs once per pull request update and on pushes to `main`. A newer revision cancels an unfinished check on the same PR. CI caches Cargo dependencies and compiled workspace artifacts across runs. Local builds reuse the workspace and standalone Cargo targets under `target/`.
 
 ```sh
 ./check.sh
