@@ -1,6 +1,7 @@
 //! ResEQ · Airwindows (MIT)
 use crate::{Descriptor, Kernel, Parameter};
 
+// Only the resonant taps use past samples. The dry path mixes in the current frame.
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     "ResEQ",
     "rsreso",
@@ -15,8 +16,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
         Parameter::new("Reso 8", 0.0),
         Parameter::new("Dry/Wet", 0.0),
     ],
-)
-.with_latency(1);
+);
 
 #[derive(Debug)]
 struct State {

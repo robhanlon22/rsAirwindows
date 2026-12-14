@@ -140,6 +140,23 @@ fn overloaded_nonlinear_stages_recover() {
 }
 
 #[test]
+fn res_eq_default_mix_and_bypass_share_the_current_frame() {
+    let d = effect("ResEQ");
+    let params: Vec<_> = d.params.iter().map(|p| p.default).collect();
+    let input_l = [0.5, -0.25, 0.125, 0.375];
+    let input_r = [-0.125, 0.25, -0.375, 0.5];
+    for rate in [44100.0, 48000.0, 96000.0, 192000.0] {
+        let (mut left, mut right) = (input_l, input_r);
+        (d.create)().process(rate, &params, &mut left, &mut right);
+        assert_eq!((left, right), (input_l, input_r));
+        let mut bypass = airwindows_dsp::bypass::DryDelay::new(d.latency_at(rate));
+        bypass.capture(&input_l, &input_r, |i, frame| {
+            assert_eq!(frame, [left[i], right[i]]);
+        });
+    }
+}
+
+#[test]
 fn raw_quantizers_report_the_delayed_middle_sample() {
     for d in [effect("RawGlitters"), effect("RawTimbers")] {
         for rate in [44100.0, 192000.0] {
