@@ -40,19 +40,15 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let &[control_freq, control_soar, control_dry_wet] = params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         let overallscale = crate::math::scale(sample_rate);
         self.inc_a = self.inc_b;
         self.inc_b = f64::powf(f64::from(control_freq), 5.0) / overallscale;
         let soar: f64 = 0.3 - f64::from(control_soar) * 0.3;
         let wet = f64::powf(f64::from(control_dry_wet), 2.0);
-        for (left_sample, _right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, _right_sample, ramp) in crate::ramp::frames(left, right) {
             let mut input_sample: f64 = crate::noise::denormal(*left_sample, self.fpd);
             let dry_sample: f64 = input_sample;
-            let temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let inc: f64 = self.inc_a * temp + self.inc_b * (1.0 - temp);
+            let inc: f64 = ramp.between(self.inc_a, self.inc_b);
             self.sine_pos += inc;
             if self.sine_pos > 6.283185307179586 {
                 self.sine_pos -= 6.283185307179586;

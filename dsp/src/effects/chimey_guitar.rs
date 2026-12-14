@@ -113,8 +113,6 @@ impl Kernel<10> for State {
     ) {
         let &[control_compres, control_presnce, control_high, control_mid, control_low, control_sub, control_h_speakr, control_l_speakr, control_speed, control_output] =
             params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         let overallscale = crate::math::scale(sample_rate);
         let poles: i32 = (f64::powf(f64::from(control_compres), 2.0) * 20.0) as i32;
         self.ang_g[0] = f64::sqrt(f64::from(control_presnce) * 2.0);
@@ -135,12 +133,10 @@ impl Kernel<10> for State {
             self.bez_rez_b = 1.0;
         }
         let output = f64::from(control_output);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
-            let temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let bez_rez: f64 = self.bez_rez_a * temp + self.bez_rez_b * (1.0 - temp);
+            let bez_rez: f64 = ramp.between(self.bez_rez_a, self.bez_rez_b);
             let mut cbal: f64 = 0.0;
             {
                 let mut x: i32 = 0;

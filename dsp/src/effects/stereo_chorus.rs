@@ -23,9 +23,7 @@ struct State {
     air_odd_r: f64,
     air_factor_r: f64,
     flip: bool,
-    last_ref_l: [f64; 7],
-    last_ref_r: [f64; 7],
-    cycle: i32,
+    interpolation: crate::resample::Interpolator,
     noise: crate::noise::Stereo,
 }
 
@@ -52,9 +50,7 @@ impl State {
             air_odd_r: 0.0,
             air_factor_r: 0.0,
             flip: false,
-            last_ref_l: [0.0; 7],
-            last_ref_r: [0.0; 7],
-            cycle: 0,
+            interpolation: crate::resample::Interpolator::default(),
             noise: crate::noise::Stereo::default(),
         };
         state.sweep_l = std::f64::consts::PI / 2.7;
@@ -77,19 +73,14 @@ impl Kernel<2> for State {
     ) {
         let &[control_speed, control_depth] = params;
         let overallscale = crate::math::scale(sample_rate);
-        let mut cycle_end: i32 = f64::floor(overallscale) as i32;
-        cycle_end = cycle_end.clamp(1, 4);
-        if self.cycle > cycle_end - 1 {
-            self.cycle = cycle_end - 1;
-        }
+        self.interpolation.configure(overallscale);
         let speed = f64::powf(0.32 + f64::from(control_speed / 6.0f32), 10.0);
         let depth: f64 = f64::from(control_depth / 60.0f32) / speed;
         let tupi: f64 = std::f64::consts::PI * 2.0;
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
-            self.cycle += 1;
-            if self.cycle == cycle_end {
+            if self.interpolation.advance() {
                 self.air_factor_l = self.air_prev_l - input_sample_l;
                 if self.flip {
                     self.air_even_l += self.air_factor_l;
@@ -189,51 +180,9 @@ impl Kernel<2> for State {
                 self.gcount -= 1;
                 input_sample_l = f64::from(temp_l) / 16776704.0;
                 input_sample_r = f64::from(temp_r) / 16776704.0;
-                if cycle_end == 4 {
-                    self.last_ref_l[0] = self.last_ref_l[4];
-                    self.last_ref_l[2] = (self.last_ref_l[0] + input_sample_l) / 2.0;
-                    self.last_ref_l[1] = (self.last_ref_l[0] + self.last_ref_l[2]) / 2.0;
-                    self.last_ref_l[3] = (self.last_ref_l[2] + input_sample_l) / 2.0;
-                    self.last_ref_l[4] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[4];
-                    self.last_ref_r[2] = (self.last_ref_r[0] + input_sample_r) / 2.0;
-                    self.last_ref_r[1] = (self.last_ref_r[0] + self.last_ref_r[2]) / 2.0;
-                    self.last_ref_r[3] = (self.last_ref_r[2] + input_sample_r) / 2.0;
-                    self.last_ref_r[4] = input_sample_r;
-                }
-                if cycle_end == 3 {
-                    self.last_ref_l[0] = self.last_ref_l[3];
-                    self.last_ref_l[2] =
-                        (self.last_ref_l[0] + self.last_ref_l[0] + input_sample_l) / 3.0;
-                    self.last_ref_l[1] =
-                        (self.last_ref_l[0] + input_sample_l + input_sample_l) / 3.0;
-                    self.last_ref_l[3] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[3];
-                    self.last_ref_r[2] =
-                        (self.last_ref_r[0] + self.last_ref_r[0] + input_sample_r) / 3.0;
-                    self.last_ref_r[1] =
-                        (self.last_ref_r[0] + input_sample_r + input_sample_r) / 3.0;
-                    self.last_ref_r[3] = input_sample_r;
-                }
-                if cycle_end == 2 {
-                    self.last_ref_l[0] = self.last_ref_l[2];
-                    self.last_ref_l[1] = (self.last_ref_l[0] + input_sample_l) / 2.0;
-                    self.last_ref_l[2] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[2];
-                    self.last_ref_r[1] = (self.last_ref_r[0] + input_sample_r) / 2.0;
-                    self.last_ref_r[2] = input_sample_r;
-                }
-                if cycle_end == 1 {
-                    self.last_ref_l[0] = input_sample_l;
-                    self.last_ref_r[0] = input_sample_r;
-                }
-                self.cycle = 0;
-                input_sample_l = self.last_ref_l[self.cycle as usize];
-                input_sample_r = self.last_ref_r[self.cycle as usize];
-            } else {
-                input_sample_l = self.last_ref_l[self.cycle as usize];
-                input_sample_r = self.last_ref_r[self.cycle as usize];
+                self.interpolation.push([input_sample_l, input_sample_r]);
             }
+            [input_sample_l, input_sample_r] = self.interpolation.frame();
             [*left_sample, *right_sample] = self
                 .noise
                 .output([input_sample_l, input_sample_r], precision);

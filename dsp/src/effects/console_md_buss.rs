@@ -39,18 +39,14 @@ impl Kernel<1> for State {
         right: &mut [f64],
     ) {
         let &[control_master] = params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         let overallscale = crate::math::scale(sample_rate);
         self.gain_a = self.gain_b;
         self.gain_b = f64::from(control_master.sqrt());
         let thresh_sinew: f64 = 0.5171104 / overallscale;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
-            let mut temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let gain: f64 = self.gain_a * temp + self.gain_b * (1.0 - temp);
+            let gain: f64 = ramp.between(self.gain_a, self.gain_b);
             if gain < 1.0 {
                 input_sample_l *= gain;
                 input_sample_r *= gain;
@@ -77,7 +73,7 @@ impl Kernel<1> for State {
                 input_sample_l *= gain;
                 input_sample_r *= gain;
             }
-            temp = input_sample_l;
+            let mut temp = input_sample_l;
             let mut clamp: f64 = input_sample_l - self.last_sinew_l;
             self.last_sinew_l = self.last_sinew_l.clamp(-1.0, 1.0);
             let mut sinew: f64 = thresh_sinew * f64::cos(self.last_sinew_l);

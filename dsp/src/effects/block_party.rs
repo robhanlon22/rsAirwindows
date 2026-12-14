@@ -124,10 +124,8 @@ impl Kernel<2> for State {
         }
         voicing = voicing.clamp(0.0, 1.0);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
             let mut mu_makeup_gain_l: f64 = 1.0 / self.threshold_l;
             let out_makeup_gain_l = f64::sqrt(mu_makeup_gain_l);
             mu_makeup_gain_l += out_makeup_gain_l;
@@ -527,10 +525,8 @@ impl Kernel<2> for State {
                 input_sample_r *= out_makeup_gain_r;
             }
             self.fp_flip = !self.fp_flip;
-            if wet < 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
+            [input_sample_l, input_sample_r] =
+                crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
             input_sample_l = input_sample_l.clamp(-0.999, 0.999);
             input_sample_r = input_sample_r.clamp(-0.999, 0.999);
             [*left_sample, *right_sample] = self

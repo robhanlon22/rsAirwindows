@@ -39,6 +39,18 @@ impl Stereo {
         self.tune_lowpass();
     }
 
+    pub(crate) fn tune_bandpass(&mut self, frequency: f64, resonance: f64) {
+        self.freq = frequency;
+        self.reso = resonance;
+        let k = (std::f64::consts::PI * self.freq).tan();
+        let norm = 1.0 / (1.0 + k / self.reso + k * k);
+        self.a0 = k / self.reso * norm;
+        self.a1 = 0.0;
+        self.a2 = -self.a0;
+        self.b1 = 2.0 * (k * k - 1.0) * norm;
+        self.b2 = (1.0 - k / self.reso + k * k) * norm;
+    }
+
     pub(crate) fn tune_lowpass(&mut self) {
         let k = (std::f64::consts::PI * self.freq).tan();
         let norm = 1.0 / (1.0 + k / self.reso + k * k);

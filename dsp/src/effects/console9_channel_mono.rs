@@ -34,15 +34,11 @@ impl Kernel<1> for State {
         right: &mut [f64],
     ) {
         let &[control_fader] = params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         self.in_trim_a = self.in_trim_b;
         self.in_trim_b = f64::from(control_fader) * 2.0;
-        for (left_sample, _right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, _right_sample, ramp) in crate::ramp::frames(left, right) {
             let mut input_sample: f64 = crate::noise::denormal(*left_sample, self.fpd);
-            let temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let mut gain: f64 = self.in_trim_a * temp + self.in_trim_b * (1.0 - temp);
+            let mut gain: f64 = ramp.between(self.in_trim_a, self.in_trim_b);
             if gain > 1.0 {
                 gain *= gain;
             }

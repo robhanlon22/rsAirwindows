@@ -123,13 +123,12 @@ impl Kernel<3> for State {
                 (f64::sin(diff_sample_l) - f64::sin(self.hysteresis_l)) * dist_scaling;
             input_sample_r +=
                 (f64::sin(diff_sample_r) - f64::sin(self.hysteresis_r)) * dist_scaling;
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            let mixed = crate::math::mix(
+                [dry_sample_l, dry_sample_r],
+                [input_sample_l, input_sample_r],
+                wet,
+            );
+            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }
     }
 }

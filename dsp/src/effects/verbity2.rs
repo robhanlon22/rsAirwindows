@@ -51,7 +51,6 @@ struct State {
     previous_cl: f64,
     previous_dl: f64,
     previous_el: f64,
-    last_ref_l: [f64; 7],
     iir_ar: f64,
     iir_br: f64,
     a_ar: Box<[f64]>,
@@ -89,7 +88,6 @@ struct State {
     previous_cr: f64,
     previous_dr: f64,
     previous_er: f64,
-    last_ref_r: [f64; 7],
     count_a: i32,
     delay_a: i32,
     count_b: i32,
@@ -140,7 +138,7 @@ struct State {
     delay_x: i32,
     count_y: i32,
     delay_y: i32,
-    cycle: i32,
+    interpolation: crate::resample::Interpolator,
     noise: crate::noise::Stereo,
 }
 
@@ -190,7 +188,6 @@ impl State {
             previous_cl: 0.0,
             previous_dl: 0.0,
             previous_el: 0.0,
-            last_ref_l: [0.0; 7],
             iir_ar: 0.0,
             iir_br: 0.0,
             a_ar: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_ar), 0.0, 5005),
@@ -228,7 +225,6 @@ impl State {
             previous_cr: 0.0,
             previous_dr: 0.0,
             previous_er: 0.0,
-            last_ref_r: [0.0; 7],
             count_a: 1,
             delay_a: 0,
             count_b: 1,
@@ -279,7 +275,7 @@ impl State {
             delay_x: 0,
             count_y: 1,
             delay_y: 0,
-            cycle: 0,
+            interpolation: crate::resample::Interpolator::default(),
             noise: crate::noise::Stereo::default(),
         }
     }
@@ -304,11 +300,7 @@ impl Kernel<4> for State {
     ) {
         let &[control_rm_size, control_sustain, control_mulch, control_wetness] = params;
         let overallscale = crate::math::scale(sample_rate);
-        let mut cycle_end: i32 = f64::floor(overallscale) as i32;
-        cycle_end = cycle_end.clamp(1, 4);
-        if self.cycle > cycle_end - 1 {
-            self.cycle = cycle_end - 1;
-        }
+        self.interpolation.configure(overallscale);
         let size = f64::powf(f64::from(control_rm_size), 2.0) * 0.9 + 0.1;
         let regen: f64 = (1.0 - f64::powf(1.0 - f64::from(control_sustain), 3.0)) * 0.00032;
         let mulch_setting = f64::from(control_mulch);
@@ -363,8 +355,7 @@ impl Kernel<4> for State {
                 + interpolate_max * (f64::from(self.noise.left) / crate::noise::UINT_MAX);
             let interpolate_r: f64 = interpolate_max
                 + interpolate_max * (f64::from(self.noise.right) / crate::noise::UINT_MAX);
-            self.cycle += 1;
-            if self.cycle == cycle_end {
+            if self.interpolation.advance() {
                 self.feedback_al =
                     self.feedback_al * (1.0 - interpolate_l) + self.previous_al * interpolate_l;
                 self.previous_al = self.feedback_al;
@@ -907,51 +898,9 @@ impl Kernel<4> for State {
                 self.feedback_el = out_yr * 3.0 - (out_ur + out_vr + out_wr + out_xr) * 2.0;
                 input_sample_l = (out_ul + out_vl + out_wl + out_xl + out_yl) * 0.0016;
                 input_sample_r = (out_ur + out_vr + out_wr + out_xr + out_yr) * 0.0016;
-                if cycle_end == 4 {
-                    self.last_ref_l[0] = self.last_ref_l[4];
-                    self.last_ref_l[2] = (self.last_ref_l[0] + input_sample_l) / 2.0;
-                    self.last_ref_l[1] = (self.last_ref_l[0] + self.last_ref_l[2]) / 2.0;
-                    self.last_ref_l[3] = (self.last_ref_l[2] + input_sample_l) / 2.0;
-                    self.last_ref_l[4] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[4];
-                    self.last_ref_r[2] = (self.last_ref_r[0] + input_sample_r) / 2.0;
-                    self.last_ref_r[1] = (self.last_ref_r[0] + self.last_ref_r[2]) / 2.0;
-                    self.last_ref_r[3] = (self.last_ref_r[2] + input_sample_r) / 2.0;
-                    self.last_ref_r[4] = input_sample_r;
-                }
-                if cycle_end == 3 {
-                    self.last_ref_l[0] = self.last_ref_l[3];
-                    self.last_ref_l[2] =
-                        (self.last_ref_l[0] + self.last_ref_l[0] + input_sample_l) / 3.0;
-                    self.last_ref_l[1] =
-                        (self.last_ref_l[0] + input_sample_l + input_sample_l) / 3.0;
-                    self.last_ref_l[3] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[3];
-                    self.last_ref_r[2] =
-                        (self.last_ref_r[0] + self.last_ref_r[0] + input_sample_r) / 3.0;
-                    self.last_ref_r[1] =
-                        (self.last_ref_r[0] + input_sample_r + input_sample_r) / 3.0;
-                    self.last_ref_r[3] = input_sample_r;
-                }
-                if cycle_end == 2 {
-                    self.last_ref_l[0] = self.last_ref_l[2];
-                    self.last_ref_l[1] = (self.last_ref_l[0] + input_sample_l) / 2.0;
-                    self.last_ref_l[2] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[2];
-                    self.last_ref_r[1] = (self.last_ref_r[0] + input_sample_r) / 2.0;
-                    self.last_ref_r[2] = input_sample_r;
-                }
-                if cycle_end == 1 {
-                    self.last_ref_l[0] = input_sample_l;
-                    self.last_ref_r[0] = input_sample_r;
-                }
-                self.cycle = 0;
-                input_sample_l = self.last_ref_l[self.cycle as usize];
-                input_sample_r = self.last_ref_r[self.cycle as usize];
-            } else {
-                input_sample_l = self.last_ref_l[self.cycle as usize];
-                input_sample_r = self.last_ref_r[self.cycle as usize];
+                self.interpolation.push([input_sample_l, input_sample_r]);
             }
+            [input_sample_l, input_sample_r] = self.interpolation.frame();
             if f64::abs(self.iir_bl) < 1.18e-37 {
                 self.iir_bl = 0.0;
             }

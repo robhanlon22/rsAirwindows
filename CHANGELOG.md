@@ -11,6 +11,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 - Recheck timing on tracks using **ResEQ**, **RawGlitters**, **RawTimbers** or the [processors with one sample of lookahead](#one-sample-lookahead). ResEQ now reports zero samples of latency. RawGlitters and RawTimbers now report one sample each.
 - Audition **EveryConsole** presets and heavily automated or overdriven passages at a conservative level. Previously unreachable models now work. The stability fixes below can change the sound, and some effects still provide very high gain.
 - Check the **Dither** setting on **Mastering** and **Mastering2** before exporting. Saved values now select the displayed mode. In particular, the default **Bypass** setting skips 24-bit quantization.
+- Recheck **Cabs** on HPStack, Vintage, Boutiqe and Large C. Their final speaker taps are audible again. **MasteringMono** now adds the intended noise in PaulDither mode.
 
 ### Plug-ins and controls
 
@@ -25,6 +26,12 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 | Effects | What changed |
 | --- | --- |
+| Cabs | The speaker delay now covers all 87 taps. Four responses previously ended at tap 82. Small C and BassAmp retain their original lengths. |
+| MasteringMono | Advance the random generator on every PaulDither sample. Reusing one draw cancelled the dither on steady signals. |
+| kPlateA, kPlateB, kPlateC, kPlateD | Reserve the full half-second predelay at intermediate sample rates. Maximum predelay at 64 kHz could stop rendering with an out-of-bounds access. |
+| kPlate140, kPlate240 | Bound the gain in the bass feedback path so extreme overload cannot leave the reverb producing NaNs. |
+| DeRez, DeRez2 | Bound the quantizer loop. Very large samples could previously stall the audio thread. Above 4,096 steps the quantizer skips whole bins with a remainder, which can change rounding on overloaded signals. |
+| FastDistance, Ultralight, Ultralight2 | Avoid overflow when averaging or interpolating near the limits of 32-bit floating-point audio. |
 | ResEQ | Host compensation and bypass now follow the undelayed dry signal. The wet filter and dry/wet mix are unchanged. |
 | BitShiftPan | Zero volume stays muted even when automation approaches the hard-left limit. An attenuation calculation could overflow into gain. |
 | Slew4 | Each channel uses its own filter depth. The processor reports its two-sample lookahead. |
@@ -43,6 +50,11 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 | SoftClock, Hype | SoftClock handles a zero beat count. Hype updates its filter spacing for the active sample rate. |
 
 Twelve reverbs now advance the right ZA and ZB delays once each. The fifth stage previously advanced ZB twice and left ZA stationary. This affects **kAlienSpaceship, kBeyond, kCathedral4, kCathedral5, kCyberCity, kGuitarHall2, kRockstar, kRockstar2, kStation, kWoodRoom, VerbSixes and VerbSevens**.
+
+### DSP maintenance
+
+- Split long sample loops into named stages. Related effects now share parameter ramps, interpolation, clipping, tape processing, response tables, filters, reverb networks and dithering. Controls, plug-in IDs and saved parameter order are unchanged.
+- MV and MV2 now use one stereo delay per all-pass stage, reducing the delay samples stored per instance from 3,782,784 bytes to 1,890,976 bytes.
 
 ### One-sample lookahead
 

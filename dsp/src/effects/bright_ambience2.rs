@@ -140,10 +140,8 @@ impl Kernel<4> for State {
         let feedback_amount: f64 = 1.0 - f64::powf(1.0 - f64::from(control_feedbck), 2.0);
         let wet = f64::from(control_dry_wet);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
             let mut temp_l: f64 = 0.0;
             let mut temp_r: f64 = 0.0;
             if self.gcount < 0 || self.gcount > 32767 {
@@ -189,13 +187,8 @@ impl Kernel<4> for State {
             self.feedback_b =
                 self.feedback_b * (1.0 - feedback_amount) + input_sample_l * feedback_amount;
             self.gcount -= 1;
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            let mixed = crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
+            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }
     }
 }

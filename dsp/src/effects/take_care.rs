@@ -174,8 +174,6 @@ impl Kernel<8> for State {
     ) {
         let &[control_speed, control_rando, control_depth, control_regen, control_derez, control_buffer, control_output, control_dry_wet] =
             params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         let overallscale = crate::math::scale(sample_rate);
 
         let vib_speed = f64::powf(f64::from(control_speed), 5.0) * 0.1;
@@ -204,16 +202,12 @@ impl Kernel<8> for State {
         self.out_b = f64::from(control_output);
         self.wet_a = self.wet_b;
         self.wet_b = 1.0 - f64::powf(1.0 - f64::from(control_dry_wet), 2.0);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
-            let temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let derez: f64 = self.derez_a * temp + self.derez_b * (1.0 - temp);
-            let out: f64 = self.out_a * temp + self.out_b * (1.0 - temp);
-            let wet: f64 = self.wet_a * temp + self.wet_b * (1.0 - temp);
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
+            let derez: f64 = ramp.between(self.derez_a, self.derez_b);
+            let out: f64 = ramp.between(self.out_a, self.out_b);
+            let wet: f64 = ramp.between(self.wet_a, self.wet_b);
             self.bez[BEZ_CYCLE] += derez;
             self.bez[BEZ_SAMP_L] += (input_sample_l + self.bez[BEZ_IN_L]) * derez;
             self.bez[BEZ_SAMP_R] += (input_sample_r + self.bez[BEZ_IN_R]) * derez;
@@ -337,13 +331,8 @@ impl Kernel<8> for State {
                 input_sample_l *= out;
                 input_sample_r *= out;
             }
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            let mixed = crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
+            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }
     }
 }

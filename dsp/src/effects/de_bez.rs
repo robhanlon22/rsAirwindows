@@ -63,8 +63,6 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let &[control_de_bez, control_de_rez, control_inv_wet] = params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         self.rez_a = self.rez_b;
         self.rez_b = f64::from(control_de_bez) * 2.0;
         self.bit_a = self.bit_b;
@@ -86,16 +84,14 @@ impl Kernel<3> for State {
         } else {
             bez_freq_trim = 1.0 - f64::powf(self.rez_b * 0.5, 1.0 / (self.rez_b * 0.5));
         }
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
             let dry_sample_l: f64 = input_sample_l;
             let dry_sample_r: f64 = input_sample_r;
-            let temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let rez: f64 = self.rez_a * temp + self.rez_b * (1.0 - temp);
-            let mut bit: f64 = self.bit_a * temp + self.bit_b * (1.0 - temp) - 1.0;
-            let mut wet: f64 = self.wet_a * temp + self.wet_b * (1.0 - temp) - 1.0;
+            let rez: f64 = ramp.between(self.rez_a, self.rez_b);
+            let mut bit: f64 = ramp.between(self.bit_a, self.bit_b) - 1.0;
+            let mut wet: f64 = ramp.between(self.wet_a, self.wet_b) - 1.0;
             let mut dry: f64 = 1.0 - wet;
             wet = wet.clamp(-1.0, 1.0);
             dry = dry.clamp(0.0, 1.0);

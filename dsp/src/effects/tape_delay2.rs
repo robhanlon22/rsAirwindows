@@ -22,15 +22,15 @@ struct State {
     sweep_l: f64,
     regen_filter_l: [f64; 9],
     out_filter_l: [f64; 9],
-    last_ref_l: [f64; 10],
     d_r: Box<[f64]>,
     prev_sample_r: f64,
     delay_r: f64,
     sweep_r: f64,
     regen_filter_r: [f64; 9],
     out_filter_r: [f64; 9],
-    last_ref_r: [f64; 10],
-    cycle: i32,
+    smooth_l: [f64; 3],
+    smooth_r: [f64; 3],
+    interpolation: crate::resample::Interpolator,
     noise: crate::noise::Stereo,
 }
 
@@ -49,15 +49,15 @@ impl State {
             sweep_l: 0.0,
             regen_filter_l: [0.0; 9],
             out_filter_l: [0.0; 9],
-            last_ref_l: [0.0; 10],
             d_r: crate::buffer(old.map(|s| &mut s.d_r), 0.0, 88211),
             prev_sample_r: 0.0,
             delay_r: 0.0,
             sweep_r: 0.0,
             regen_filter_r: [0.0; 9],
             out_filter_r: [0.0; 9],
-            last_ref_r: [0.0; 10],
-            cycle: 0,
+            smooth_l: [0.0; 3],
+            smooth_r: [0.0; 3],
+            interpolation: crate::resample::Interpolator::default(),
             noise: crate::noise::Stereo::default(),
         }
     }
@@ -78,11 +78,7 @@ impl Kernel<6> for State {
         let &[control_time, control_regen, control_freq, control_reso, control_flutter, control_dry_wet] =
             params;
         let overallscale = crate::math::scale(sample_rate);
-        let mut cycle_end: i32 = f64::floor(overallscale) as i32;
-        cycle_end = cycle_end.clamp(1, 4);
-        if self.cycle > cycle_end - 1 {
-            self.cycle = cycle_end - 1;
-        }
+        self.interpolation.configure(overallscale);
         let base_speed = f64::powf(f64::from(control_time), 4.0) * 25.0 + 1.0;
         let feedback = f64::powf(f64::from(control_regen), 2.0);
         self.regen_filter_l[0] = {
@@ -149,8 +145,7 @@ impl Kernel<6> for State {
                 self.noise.input(*left_sample, *right_sample);
             let mut dry_sample_l: f64 = input_sample_l;
             let mut dry_sample_r: f64 = input_sample_r;
-            self.cycle += 1;
-            if self.cycle == cycle_end {
+            if self.interpolation.advance() {
                 let speed_l: f64 = base_speed + vib_speed * (f64::sin(self.sweep_l) + 1.0);
                 let speed_r: f64 = base_speed + vib_speed * (f64::sin(self.sweep_r) + 1.0);
                 self.sweep_l += 0.05 * input_sample_l * input_sample_l;
@@ -226,82 +221,15 @@ impl Kernel<6> for State {
                     input_sample_r * self.out_filter_r[4] - temp_sample * self.out_filter_r[6];
                 crate::biquad::bound_history::<16>(&mut self.out_filter_r, 7);
                 input_sample_r = temp_sample;
-                if cycle_end == 4 {
-                    self.last_ref_l[0] = self.last_ref_l[4];
-                    self.last_ref_l[2] = (self.last_ref_l[0] + input_sample_l) / 2.0;
-                    self.last_ref_l[1] = (self.last_ref_l[0] + self.last_ref_l[2]) / 2.0;
-                    self.last_ref_l[3] = (self.last_ref_l[2] + input_sample_l) / 2.0;
-                    self.last_ref_l[4] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[4];
-                    self.last_ref_r[2] = (self.last_ref_r[0] + input_sample_r) / 2.0;
-                    self.last_ref_r[1] = (self.last_ref_r[0] + self.last_ref_r[2]) / 2.0;
-                    self.last_ref_r[3] = (self.last_ref_r[2] + input_sample_r) / 2.0;
-                    self.last_ref_r[4] = input_sample_r;
-                }
-                if cycle_end == 3 {
-                    self.last_ref_l[0] = self.last_ref_l[3];
-                    self.last_ref_l[2] =
-                        (self.last_ref_l[0] + self.last_ref_l[0] + input_sample_l) / 3.0;
-                    self.last_ref_l[1] =
-                        (self.last_ref_l[0] + input_sample_l + input_sample_l) / 3.0;
-                    self.last_ref_l[3] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[3];
-                    self.last_ref_r[2] =
-                        (self.last_ref_r[0] + self.last_ref_r[0] + input_sample_r) / 3.0;
-                    self.last_ref_r[1] =
-                        (self.last_ref_r[0] + input_sample_r + input_sample_r) / 3.0;
-                    self.last_ref_r[3] = input_sample_r;
-                }
-                if cycle_end == 2 {
-                    self.last_ref_l[0] = self.last_ref_l[2];
-                    self.last_ref_l[1] = (self.last_ref_l[0] + input_sample_l) / 2.0;
-                    self.last_ref_l[2] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[2];
-                    self.last_ref_r[1] = (self.last_ref_r[0] + input_sample_r) / 2.0;
-                    self.last_ref_r[2] = input_sample_r;
-                }
-                if cycle_end == 1 {
-                    self.last_ref_l[0] = input_sample_l;
-                    self.last_ref_r[0] = input_sample_r;
-                }
-                self.cycle = 0;
-                input_sample_l = self.last_ref_l[self.cycle as usize];
-                input_sample_r = self.last_ref_r[self.cycle as usize];
-            } else {
-                input_sample_l = self.last_ref_l[self.cycle as usize];
-                input_sample_r = self.last_ref_r[self.cycle as usize];
+                self.interpolation.push([input_sample_l, input_sample_r]);
             }
-            {
-                let selector = cycle_end;
-                let mut active = false;
-                active |= selector == 4;
-                if active {
-                    self.last_ref_l[8] = input_sample_l;
-                    input_sample_l = (input_sample_l + self.last_ref_l[7]) * 0.5;
-                    self.last_ref_l[7] = self.last_ref_l[8];
-                    self.last_ref_r[8] = input_sample_r;
-                    input_sample_r = (input_sample_r + self.last_ref_r[7]) * 0.5;
-                    self.last_ref_r[7] = self.last_ref_r[8];
-                }
-                active |= selector == 3;
-                if active {
-                    self.last_ref_l[8] = input_sample_l;
-                    input_sample_l = (input_sample_l + self.last_ref_l[6]) * 0.5;
-                    self.last_ref_l[6] = self.last_ref_l[8];
-                    self.last_ref_r[8] = input_sample_r;
-                    input_sample_r = (input_sample_r + self.last_ref_r[6]) * 0.5;
-                    self.last_ref_r[6] = self.last_ref_r[8];
-                }
-                active |= selector == 2;
-                if active {
-                    self.last_ref_l[8] = input_sample_l;
-                    input_sample_l = (input_sample_l + self.last_ref_l[5]) * 0.5;
-                    self.last_ref_l[5] = self.last_ref_l[8];
-                    self.last_ref_r[8] = input_sample_r;
-                    input_sample_r = (input_sample_r + self.last_ref_r[5]) * 0.5;
-                    self.last_ref_r[5] = self.last_ref_r[8];
-                }
-            }
+            [input_sample_l, input_sample_r] = self.interpolation.frame();
+            input_sample_l = self
+                .interpolation
+                .smooth(input_sample_l, &mut self.smooth_l);
+            input_sample_r = self
+                .interpolation
+                .smooth(input_sample_r, &mut self.smooth_r);
             if wet < 1.0 {
                 input_sample_l *= wet;
                 input_sample_r *= wet;

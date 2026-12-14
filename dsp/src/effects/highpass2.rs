@@ -80,10 +80,8 @@ impl Kernel<4> for State {
         let [a_wet, b_wet, c_wet, d_wet] = crate::math::stage_mix(f64::from(control_poles));
         let wet = f64::from(control_dry_wet);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
             if tight > 0.0 {
                 offset_l = 1.0 - tight + f64::abs(input_sample_l) * tight;
             } else {
@@ -179,14 +177,9 @@ impl Kernel<4> for State {
                         + input_sample_r * (1.0 - d_wet);
                 }
             }
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
+            let mixed = crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
             self.fp_flip = !self.fp_flip;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }
     }
 }

@@ -50,14 +50,9 @@ impl Kernel<5> for State {
         let inverse_hardness: f64 = 1.0 - voicing;
         let mut clip_engage: bool;
         let wet = f64::from(control_dry_wet);
-        let mut dry_sample_l: f64;
-        let mut dry_sample_r: f64;
-        let mut input_sample_l: f64;
-        let mut input_sample_r: f64;
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            [input_sample_l, input_sample_r] = self.noise.input(*left_sample, *right_sample);
-            dry_sample_l = input_sample_l;
-            dry_sample_r = input_sample_r;
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
             if input_gain != 1.0 {
                 input_sample_l *= input_gain;
                 input_sample_r *= input_gain;
@@ -95,10 +90,8 @@ impl Kernel<5> for State {
             }
             self.last_sample_l = input_sample_l;
             self.last_sample_r = input_sample_r;
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
+            [input_sample_l, input_sample_r] =
+                crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
             crate::noise::xorshift(&mut self.noise.left);
             crate::noise::xorshift(&mut self.noise.right);
             if precision.is_single() {

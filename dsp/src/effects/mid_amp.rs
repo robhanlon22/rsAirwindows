@@ -1,4 +1,5 @@
 //! MidAmp · Airwindows (MIT)
+use crate::convolution::{cabinets, History};
 use crate::{Descriptor, Kernel, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -40,17 +41,17 @@ struct State {
     even_r: Box<[f64]>,
     flip: bool,
     count: i32,
-    b_l: [f64; 90],
+    cabinet_l: History<{ cabinets::LARGE_COMBO.len() }>,
     last_cab_sample_l: f64,
     smooth_cab_al: f64,
     smooth_cab_bl: f64,
-    b_r: [f64; 90],
+    cabinet_r: History<{ cabinets::LARGE_COMBO.len() }>,
     last_cab_sample_r: f64,
     smooth_cab_ar: f64,
     smooth_cab_br: f64,
-    last_ref_l: [f64; 10],
-    last_ref_r: [f64; 10],
-    cycle: i32,
+    smooth_l: [f64; 3],
+    smooth_r: [f64; 3],
+    interpolation: crate::resample::Interpolator,
     fix_a: crate::biquad::Stereo,
     fix_b: crate::biquad::Stereo,
     fix_c: crate::biquad::Stereo,
@@ -95,17 +96,17 @@ impl State {
             even_r: crate::buffer(old.map(|s| &mut s.even_r), 0.0, 257),
             flip: false,
             count: 0,
-            b_l: [0.0; 90],
+            cabinet_l: History::default(),
             last_cab_sample_l: 0.0,
             smooth_cab_al: 0.0,
             smooth_cab_bl: 0.0,
-            b_r: [0.0; 90],
+            cabinet_r: History::default(),
             last_cab_sample_r: 0.0,
             smooth_cab_ar: 0.0,
             smooth_cab_br: 0.0,
-            last_ref_l: [0.0; 10],
-            last_ref_r: [0.0; 10],
-            cycle: 0,
+            smooth_l: [0.0; 3],
+            smooth_r: [0.0; 3],
+            interpolation: crate::resample::Interpolator::default(),
             fix_a: Default::default(),
             fix_b: Default::default(),
             fix_c: Default::default(),
@@ -139,11 +140,7 @@ impl Kernel<4> for State {
         let mut overallscale: f64 = 1.0;
         overallscale /= 44100.0;
         overallscale *= samplerate;
-        let mut cycle_end: i32 = f64::floor(overallscale) as i32;
-        cycle_end = cycle_end.clamp(1, 4);
-        if self.cycle > cycle_end - 1 {
-            self.cycle = cycle_end - 1;
-        }
+        self.interpolation.configure(overallscale);
         let bleed: f64 = outputlevel / 6.0;
         let beq: f64 = bleed / samplerate * 44100.0;
         let mut side: i32 = (0.0006092985 * samplerate) as i32;
@@ -421,273 +418,13 @@ impl Kernel<4> for State {
                 input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
                 input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
             }
-            self.cycle += 1;
-            if self.cycle == cycle_end {
+            if self.interpolation.advance() {
                 let mut temp: f64 = (input_sample_l + self.smooth_cab_al) / 3.0;
                 self.smooth_cab_al = input_sample_l;
                 input_sample_l = temp;
-                self.b_l[87] = self.b_l[86];
-                self.b_l[86] = self.b_l[85];
-                self.b_l[85] = self.b_l[84];
-                self.b_l[84] = self.b_l[83];
-                self.b_l[83] = self.b_l[82];
-                self.b_l[82] = self.b_l[81];
-                self.b_l[81] = self.b_l[80];
-                self.b_l[80] = self.b_l[79];
-                self.b_l[79] = self.b_l[78];
-                self.b_l[78] = self.b_l[77];
-                self.b_l[77] = self.b_l[76];
-                self.b_l[76] = self.b_l[75];
-                self.b_l[75] = self.b_l[74];
-                self.b_l[74] = self.b_l[73];
-                self.b_l[73] = self.b_l[72];
-                self.b_l[72] = self.b_l[71];
-                self.b_l[71] = self.b_l[70];
-                self.b_l[70] = self.b_l[69];
-                self.b_l[69] = self.b_l[68];
-                self.b_l[68] = self.b_l[67];
-                self.b_l[67] = self.b_l[66];
-                self.b_l[66] = self.b_l[65];
-                self.b_l[65] = self.b_l[64];
-                self.b_l[64] = self.b_l[63];
-                self.b_l[63] = self.b_l[62];
-                self.b_l[62] = self.b_l[61];
-                self.b_l[61] = self.b_l[60];
-                self.b_l[60] = self.b_l[59];
-                self.b_l[59] = self.b_l[58];
-                self.b_l[58] = self.b_l[57];
-                self.b_l[57] = self.b_l[56];
-                self.b_l[56] = self.b_l[55];
-                self.b_l[55] = self.b_l[54];
-                self.b_l[54] = self.b_l[53];
-                self.b_l[53] = self.b_l[52];
-                self.b_l[52] = self.b_l[51];
-                self.b_l[51] = self.b_l[50];
-                self.b_l[50] = self.b_l[49];
-                self.b_l[49] = self.b_l[48];
-                self.b_l[48] = self.b_l[47];
-                self.b_l[47] = self.b_l[46];
-                self.b_l[46] = self.b_l[45];
-                self.b_l[45] = self.b_l[44];
-                self.b_l[44] = self.b_l[43];
-                self.b_l[43] = self.b_l[42];
-                self.b_l[42] = self.b_l[41];
-                self.b_l[41] = self.b_l[40];
-                self.b_l[40] = self.b_l[39];
-                self.b_l[39] = self.b_l[38];
-                self.b_l[38] = self.b_l[37];
-                self.b_l[37] = self.b_l[36];
-                self.b_l[36] = self.b_l[35];
-                self.b_l[35] = self.b_l[34];
-                self.b_l[34] = self.b_l[33];
-                self.b_l[33] = self.b_l[32];
-                self.b_l[32] = self.b_l[31];
-                self.b_l[31] = self.b_l[30];
-                self.b_l[30] = self.b_l[29];
-                self.b_l[29] = self.b_l[28];
-                self.b_l[28] = self.b_l[27];
-                self.b_l[27] = self.b_l[26];
-                self.b_l[26] = self.b_l[25];
-                self.b_l[25] = self.b_l[24];
-                self.b_l[24] = self.b_l[23];
-                self.b_l[23] = self.b_l[22];
-                self.b_l[22] = self.b_l[21];
-                self.b_l[21] = self.b_l[20];
-                self.b_l[20] = self.b_l[19];
-                self.b_l[19] = self.b_l[18];
-                self.b_l[18] = self.b_l[17];
-                self.b_l[17] = self.b_l[16];
-                self.b_l[16] = self.b_l[15];
-                self.b_l[15] = self.b_l[14];
-                self.b_l[14] = self.b_l[13];
-                self.b_l[13] = self.b_l[12];
-                self.b_l[12] = self.b_l[11];
-                self.b_l[11] = self.b_l[10];
-                self.b_l[10] = self.b_l[9];
-                self.b_l[9] = self.b_l[8];
-                self.b_l[8] = self.b_l[7];
-                self.b_l[7] = self.b_l[6];
-                self.b_l[6] = self.b_l[5];
-                self.b_l[5] = self.b_l[4];
-                self.b_l[4] = self.b_l[3];
-                self.b_l[3] = self.b_l[2];
-                self.b_l[2] = self.b_l[1];
-                self.b_l[1] = self.b_l[0];
-                self.b_l[0] = input_sample_l;
-                input_sample_l += self.b_l[1]
-                    * (1.3181968080140456 + 0.00362521700518292 * f64::abs(self.b_l[1]));
-                input_sample_l += self.b_l[2]
-                    * (1.3773828412612792 + 0.14134596126256205 * f64::abs(self.b_l[2]));
-                input_sample_l += self.b_l[3]
-                    * (1.0995763722531162 + 0.33199581815501555 * f64::abs(self.b_l[3]));
-                input_sample_l +=
-                    self.b_l[4] * (0.6202535889965626 + 0.3747604204208814 * f64::abs(self.b_l[4]));
-                input_sample_l += self.b_l[5]
-                    * (0.12926194402137478 + 0.2470265556840676 * f64::abs(self.b_l[5]));
-                input_sample_l -=
-                    self.b_l[6] * (0.289279850113676 - 0.13289168298307708 * f64::abs(self.b_l[6]));
-                input_sample_l -= self.b_l[7]
-                    * (0.5651814633903345 - 0.11026641793526121 * f64::abs(self.b_l[7]));
-                input_sample_l -=
-                    self.b_l[8] * (0.5984320069681507 - 0.1013990923215427 * f64::abs(self.b_l[8]));
-                input_sample_l -= self.b_l[9]
-                    * (0.45219971861789204 - 0.1331335525590316 * f64::abs(self.b_l[9]));
-                input_sample_l -= self.b_l[10]
-                    * (0.3252049003233135 - 0.29009061730364216 * f64::abs(self.b_l[10]));
-                input_sample_l -= self.b_l[11]
-                    * (0.2977313187244291 - 0.4530749535699667 * f64::abs(self.b_l[11]));
-                input_sample_l -= self.b_l[12]
-                    * (0.31738895975218867 - 0.4319859195892892 * f64::abs(self.b_l[12]));
-                input_sample_l -= self.b_l[13]
-                    * (0.33336150604703757 - 0.2424041285027403 * f64::abs(self.b_l[13]));
-                input_sample_l -= self.b_l[14]
-                    * (0.3246163844204215 - 0.02779297492397464 * f64::abs(self.b_l[14]));
-                input_sample_l -= self.b_l[15]
-                    * (0.2781282947378777 + 0.15565718905032455 * f64::abs(self.b_l[15]));
-                input_sample_l -= self.b_l[16]
-                    * (0.19413454458668097 + 0.320876935351886 * f64::abs(self.b_l[16]));
-                input_sample_l -= self.b_l[17]
-                    * (0.12378036344480114 + 0.3773657595679416 * f64::abs(self.b_l[17]));
-                input_sample_l -= self.b_l[18]
-                    * (0.12550494837257106 + 0.255938111427223 * f64::abs(self.b_l[18]));
-                input_sample_l -= self.b_l[19]
-                    * (0.17725736033713696 + 0.07708896413593636 * f64::abs(self.b_l[19]));
-                input_sample_l -= self.b_l[20]
-                    * (0.2202369964770067 - 0.01600371273599124 * f64::abs(self.b_l[20]));
-                input_sample_l -= self.b_l[21]
-                    * (0.21987645486953747 + 0.00973336938352798 * f64::abs(self.b_l[21]));
-                input_sample_l -= self.b_l[22]
-                    * (0.15014276479707978 + 0.11602269600138954 * f64::abs(self.b_l[22]));
-                input_sample_l -= self.b_l[23]
-                    * (0.0517652020307356 + 0.20383164255692698 * f64::abs(self.b_l[23]));
-                input_sample_l -= self.b_l[24]
-                    * (0.04276687165294867 + 0.17785002166834518 * f64::abs(self.b_l[24]));
-                input_sample_l -= self.b_l[25]
-                    * (0.15951546388137597 + 0.06748854885822464 * f64::abs(self.b_l[25]));
-                input_sample_l -= self.b_l[26]
-                    * (0.30211952144352616 - 0.03440494237025149 * f64::abs(self.b_l[26]));
-                input_sample_l -= self.b_l[27]
-                    * (0.36462803375134506 - 0.05874284362202409 * f64::abs(self.b_l[27]));
-                input_sample_l -= self.b_l[28]
-                    * (0.3228396021937754 + 0.01189623197958362 * f64::abs(self.b_l[28]));
-                input_sample_l -= self.b_l[29]
-                    * (0.1924517866335072 + 0.1108885838371299 * f64::abs(self.b_l[29]));
-                input_sample_l += self.b_l[30]
-                    * (0.0068158956334959 - 0.1631425096345766 * f64::abs(self.b_l[30]));
-                input_sample_l += self.b_l[31]
-                    * (0.20927798345622584 - 0.16952981620487462 * f64::abs(self.b_l[31]));
-                input_sample_l += self.b_l[32]
-                    * (0.25638846543430976 - 0.11462562122281153 * f64::abs(self.b_l[32]));
-                input_sample_l += self.b_l[33]
-                    * (0.04584495673888605 + 0.0466967122980419 * f64::abs(self.b_l[33]));
-                input_sample_l -= self.b_l[34]
-                    * (0.2522156197818766 - 0.1925075874170376 * f64::abs(self.b_l[34]));
-                input_sample_l -= self.b_l[35]
-                    * (0.35662801992424953 - 0.12244680002787561 * f64::abs(self.b_l[35]));
-                input_sample_l -= self.b_l[36]
-                    * (0.21498114329314663 + 0.12152120956991189 * f64::abs(self.b_l[36]));
-                input_sample_l += self.b_l[37]
-                    * (0.00968605571673376 - 0.3059781251285856 * f64::abs(self.b_l[37]));
-                input_sample_l += self.b_l[38]
-                    * (0.1802911987061462 - 0.3156938646857678 * f64::abs(self.b_l[38]));
-                input_sample_l += self.b_l[39]
-                    * (0.22744437185251629 - 0.18028438460422197 * f64::abs(self.b_l[39]));
-                input_sample_l += self.b_l[40]
-                    * (0.09725687638959078 + 0.05479918522830433 * f64::abs(self.b_l[40]));
-                input_sample_l -= self.b_l[41]
-                    * (0.17970389267353537 - 0.29222750363124067 * f64::abs(self.b_l[41]));
-                input_sample_l -= self.b_l[42]
-                    * (0.4237196970476302 - 0.34924957781842314 * f64::abs(self.b_l[42]));
-                input_sample_l -= self.b_l[43]
-                    * (0.43313266755788055 - 0.11503731970288061 * f64::abs(self.b_l[43]));
-                input_sample_l -= self.b_l[44]
-                    * (0.221781656278518 + 0.25002925550036226 * f64::abs(self.b_l[44]));
-                input_sample_l -= self.b_l[45]
-                    * (0.00410198176852576 + 0.43283281457037676 * f64::abs(self.b_l[45]));
-                input_sample_l += self.b_l[46]
-                    * (0.09072426344812032 - 0.35318250460706446 * f64::abs(self.b_l[46]));
-                input_sample_l += self.b_l[47]
-                    * (0.0840583918396514 - 0.16936391987143717 * f64::abs(self.b_l[47]));
-                input_sample_l -= self.b_l[48]
-                    * (0.01110419756114383 - 0.01247164991313877 * f64::abs(self.b_l[48]));
-                input_sample_l -= self.b_l[49]
-                    * (0.18593334646855278 - 0.14513260199423966 * f64::abs(self.b_l[49]));
-                input_sample_l -= self.b_l[50]
-                    * (0.33665010871497486 - 0.14456206192169668 * f64::abs(self.b_l[50]));
-                input_sample_l -= self.b_l[51]
-                    * (0.3264496849143938 + 0.01594380759082303 * f64::abs(self.b_l[51]));
-                input_sample_l -= self.b_l[52]
-                    * (0.1485543767948543 + 0.23555511219002742 * f64::abs(self.b_l[52]));
-                input_sample_l += self.b_l[53]
-                    * (0.05113019250820622 - 0.355566171265952 * f64::abs(self.b_l[53]));
-                input_sample_l += self.b_l[54]
-                    * (0.12915754942362243 - 0.285716718257503 * f64::abs(self.b_l[54]));
-                input_sample_l += self.b_l[55]
-                    * (0.07406865846069306 - 0.10543886479975995 * f64::abs(self.b_l[55]));
-                input_sample_l -= self.b_l[56]
-                    * (0.0366957381419398 - 0.03194267657582078 * f64::abs(self.b_l[56]));
-                input_sample_l -= self.b_l[57]
-                    * (0.13429103278009327 - 0.06145796486786051 * f64::abs(self.b_l[57]));
-                input_sample_l -= self.b_l[58]
-                    * (0.1788402174997464 - 0.00156626902982124 * f64::abs(self.b_l[58]));
-                input_sample_l -= self.b_l[59]
-                    * (0.1613821222517824 + 0.09402070836837134 * f64::abs(self.b_l[59]));
-                input_sample_l -= self.b_l[60]
-                    * (0.1086702824525752 + 0.15407963447815898 * f64::abs(self.b_l[60]));
-                input_sample_l -= self.b_l[61]
-                    * (0.06312416389213464 + 0.11241095544179526 * f64::abs(self.b_l[61]));
-                input_sample_l -= self.b_l[62]
-                    * (0.05826376574081994 - 0.03635253545701986 * f64::abs(self.b_l[62]));
-                input_sample_l -= self.b_l[63]
-                    * (0.07991631148258237 - 0.18041947557579863 * f64::abs(self.b_l[63]));
-                input_sample_l -= self.b_l[64]
-                    * (0.077773975325065 - 0.20817156738202205 * f64::abs(self.b_l[64]));
-                input_sample_l -= self.b_l[65]
-                    * (0.03812528734394271 - 0.13679963125162486 * f64::abs(self.b_l[65]));
-                input_sample_l += self.b_l[66]
-                    * (0.00204900323943951 + 0.04009000730101046 * f64::abs(self.b_l[66]));
-                input_sample_l += self.b_l[67]
-                    * (0.01779599498119764 - 0.04218637577942354 * f64::abs(self.b_l[67]));
-                input_sample_l += self.b_l[68]
-                    * (0.00950301949319113 - 0.07908911305044238 * f64::abs(self.b_l[68]));
-                input_sample_l -= self.b_l[69]
-                    * (0.04283600714814891 + 0.02716262334097985 * f64::abs(self.b_l[69]));
-                input_sample_l -= self.b_l[70]
-                    * (0.14478320837041933 - 0.08823515277628832 * f64::abs(self.b_l[70]));
-                input_sample_l -= self.b_l[71]
-                    * (0.23250267035795688 - 0.15334197814956568 * f64::abs(self.b_l[71]));
-                input_sample_l -= self.b_l[72]
-                    * (0.22369031446225857 - 0.08550989980799503 * f64::abs(self.b_l[72]));
-                input_sample_l -= self.b_l[73]
-                    * (0.11142757883989868 + 0.0832148292825966 * f64::abs(self.b_l[73]));
-                input_sample_l += self.b_l[74]
-                    * (0.02752318631713307 - 0.2525290609921297 * f64::abs(self.b_l[74]));
-                input_sample_l += self.b_l[75]
-                    * (0.1194002841472749 - 0.34358127205009553 * f64::abs(self.b_l[75]));
-                input_sample_l += self.b_l[76]
-                    * (0.12702057126698307 - 0.31808560130583663 * f64::abs(self.b_l[76]));
-                input_sample_l += self.b_l[77]
-                    * (0.03639067777025356 - 0.17970282734717846 * f64::abs(self.b_l[77]));
-                input_sample_l -= self.b_l[78]
-                    * (0.11389848143835518 + 0.00470616711331971 * f64::abs(self.b_l[78]));
-                input_sample_l -= self.b_l[79]
-                    * (0.2302407297937431 - 0.09772245468884058 * f64::abs(self.b_l[79]));
-                input_sample_l -= self.b_l[80]
-                    * (0.243890150611126 - 0.09600959885615798 * f64::abs(self.b_l[80]));
-                input_sample_l -= self.b_l[81]
-                    * (0.16680269075295703 - 0.05194978963662898 * f64::abs(self.b_l[81]));
-                input_sample_l -= self.b_l[82]
-                    * (0.05108041495077725 - 0.01796071525570735 * f64::abs(self.b_l[82]));
-                input_sample_l += self.b_l[83]
-                    * (0.06489835353859555 - 0.00808013770331126 * f64::abs(self.b_l[83]));
-                input_sample_l += self.b_l[84]
-                    * (0.15481511440233464 - 0.02674063848284838 * f64::abs(self.b_l[84]));
-                input_sample_l += self.b_l[85]
-                    * (0.18620867857907253 - 0.01786423699465214 * f64::abs(self.b_l[85]));
-                input_sample_l += self.b_l[86]
-                    * (0.13879832139055756 + 0.01584446839973597 * f64::abs(self.b_l[86]));
-                input_sample_l += self.b_l[87]
-                    * (0.04878235109120615 + 0.02962866516075816 * f64::abs(self.b_l[87]));
+                input_sample_l = self
+                    .cabinet_l
+                    .color(input_sample_l, 1.0, cabinets::LARGE_COMBO);
                 temp = (input_sample_l + self.smooth_cab_bl) / 3.0;
                 self.smooth_cab_bl = input_sample_l;
                 input_sample_l = temp / 4.0;
@@ -701,268 +438,9 @@ impl Kernel<4> for State {
                 temp = (input_sample_r + self.smooth_cab_ar) / 3.0;
                 self.smooth_cab_ar = input_sample_r;
                 input_sample_r = temp;
-                self.b_r[87] = self.b_r[86];
-                self.b_r[86] = self.b_r[85];
-                self.b_r[85] = self.b_r[84];
-                self.b_r[84] = self.b_r[83];
-                self.b_r[83] = self.b_r[82];
-                self.b_r[82] = self.b_r[81];
-                self.b_r[81] = self.b_r[80];
-                self.b_r[80] = self.b_r[79];
-                self.b_r[79] = self.b_r[78];
-                self.b_r[78] = self.b_r[77];
-                self.b_r[77] = self.b_r[76];
-                self.b_r[76] = self.b_r[75];
-                self.b_r[75] = self.b_r[74];
-                self.b_r[74] = self.b_r[73];
-                self.b_r[73] = self.b_r[72];
-                self.b_r[72] = self.b_r[71];
-                self.b_r[71] = self.b_r[70];
-                self.b_r[70] = self.b_r[69];
-                self.b_r[69] = self.b_r[68];
-                self.b_r[68] = self.b_r[67];
-                self.b_r[67] = self.b_r[66];
-                self.b_r[66] = self.b_r[65];
-                self.b_r[65] = self.b_r[64];
-                self.b_r[64] = self.b_r[63];
-                self.b_r[63] = self.b_r[62];
-                self.b_r[62] = self.b_r[61];
-                self.b_r[61] = self.b_r[60];
-                self.b_r[60] = self.b_r[59];
-                self.b_r[59] = self.b_r[58];
-                self.b_r[58] = self.b_r[57];
-                self.b_r[57] = self.b_r[56];
-                self.b_r[56] = self.b_r[55];
-                self.b_r[55] = self.b_r[54];
-                self.b_r[54] = self.b_r[53];
-                self.b_r[53] = self.b_r[52];
-                self.b_r[52] = self.b_r[51];
-                self.b_r[51] = self.b_r[50];
-                self.b_r[50] = self.b_r[49];
-                self.b_r[49] = self.b_r[48];
-                self.b_r[48] = self.b_r[47];
-                self.b_r[47] = self.b_r[46];
-                self.b_r[46] = self.b_r[45];
-                self.b_r[45] = self.b_r[44];
-                self.b_r[44] = self.b_r[43];
-                self.b_r[43] = self.b_r[42];
-                self.b_r[42] = self.b_r[41];
-                self.b_r[41] = self.b_r[40];
-                self.b_r[40] = self.b_r[39];
-                self.b_r[39] = self.b_r[38];
-                self.b_r[38] = self.b_r[37];
-                self.b_r[37] = self.b_r[36];
-                self.b_r[36] = self.b_r[35];
-                self.b_r[35] = self.b_r[34];
-                self.b_r[34] = self.b_r[33];
-                self.b_r[33] = self.b_r[32];
-                self.b_r[32] = self.b_r[31];
-                self.b_r[31] = self.b_r[30];
-                self.b_r[30] = self.b_r[29];
-                self.b_r[29] = self.b_r[28];
-                self.b_r[28] = self.b_r[27];
-                self.b_r[27] = self.b_r[26];
-                self.b_r[26] = self.b_r[25];
-                self.b_r[25] = self.b_r[24];
-                self.b_r[24] = self.b_r[23];
-                self.b_r[23] = self.b_r[22];
-                self.b_r[22] = self.b_r[21];
-                self.b_r[21] = self.b_r[20];
-                self.b_r[20] = self.b_r[19];
-                self.b_r[19] = self.b_r[18];
-                self.b_r[18] = self.b_r[17];
-                self.b_r[17] = self.b_r[16];
-                self.b_r[16] = self.b_r[15];
-                self.b_r[15] = self.b_r[14];
-                self.b_r[14] = self.b_r[13];
-                self.b_r[13] = self.b_r[12];
-                self.b_r[12] = self.b_r[11];
-                self.b_r[11] = self.b_r[10];
-                self.b_r[10] = self.b_r[9];
-                self.b_r[9] = self.b_r[8];
-                self.b_r[8] = self.b_r[7];
-                self.b_r[7] = self.b_r[6];
-                self.b_r[6] = self.b_r[5];
-                self.b_r[5] = self.b_r[4];
-                self.b_r[4] = self.b_r[3];
-                self.b_r[3] = self.b_r[2];
-                self.b_r[2] = self.b_r[1];
-                self.b_r[1] = self.b_r[0];
-                self.b_r[0] = input_sample_r;
-                input_sample_r += self.b_r[1]
-                    * (1.3181968080140456 + 0.00362521700518292 * f64::abs(self.b_r[1]));
-                input_sample_r += self.b_r[2]
-                    * (1.3773828412612792 + 0.14134596126256205 * f64::abs(self.b_r[2]));
-                input_sample_r += self.b_r[3]
-                    * (1.0995763722531162 + 0.33199581815501555 * f64::abs(self.b_r[3]));
-                input_sample_r +=
-                    self.b_r[4] * (0.6202535889965626 + 0.3747604204208814 * f64::abs(self.b_r[4]));
-                input_sample_r += self.b_r[5]
-                    * (0.12926194402137478 + 0.2470265556840676 * f64::abs(self.b_r[5]));
-                input_sample_r -=
-                    self.b_r[6] * (0.289279850113676 - 0.13289168298307708 * f64::abs(self.b_r[6]));
-                input_sample_r -= self.b_r[7]
-                    * (0.5651814633903345 - 0.11026641793526121 * f64::abs(self.b_r[7]));
-                input_sample_r -=
-                    self.b_r[8] * (0.5984320069681507 - 0.1013990923215427 * f64::abs(self.b_r[8]));
-                input_sample_r -= self.b_r[9]
-                    * (0.45219971861789204 - 0.1331335525590316 * f64::abs(self.b_r[9]));
-                input_sample_r -= self.b_r[10]
-                    * (0.3252049003233135 - 0.29009061730364216 * f64::abs(self.b_r[10]));
-                input_sample_r -= self.b_r[11]
-                    * (0.2977313187244291 - 0.4530749535699667 * f64::abs(self.b_r[11]));
-                input_sample_r -= self.b_r[12]
-                    * (0.31738895975218867 - 0.4319859195892892 * f64::abs(self.b_r[12]));
-                input_sample_r -= self.b_r[13]
-                    * (0.33336150604703757 - 0.2424041285027403 * f64::abs(self.b_r[13]));
-                input_sample_r -= self.b_r[14]
-                    * (0.3246163844204215 - 0.02779297492397464 * f64::abs(self.b_r[14]));
-                input_sample_r -= self.b_r[15]
-                    * (0.2781282947378777 + 0.15565718905032455 * f64::abs(self.b_r[15]));
-                input_sample_r -= self.b_r[16]
-                    * (0.19413454458668097 + 0.320876935351886 * f64::abs(self.b_r[16]));
-                input_sample_r -= self.b_r[17]
-                    * (0.12378036344480114 + 0.3773657595679416 * f64::abs(self.b_r[17]));
-                input_sample_r -= self.b_r[18]
-                    * (0.12550494837257106 + 0.255938111427223 * f64::abs(self.b_r[18]));
-                input_sample_r -= self.b_r[19]
-                    * (0.17725736033713696 + 0.07708896413593636 * f64::abs(self.b_r[19]));
-                input_sample_r -= self.b_r[20]
-                    * (0.2202369964770067 - 0.01600371273599124 * f64::abs(self.b_r[20]));
-                input_sample_r -= self.b_r[21]
-                    * (0.21987645486953747 + 0.00973336938352798 * f64::abs(self.b_r[21]));
-                input_sample_r -= self.b_r[22]
-                    * (0.15014276479707978 + 0.11602269600138954 * f64::abs(self.b_r[22]));
-                input_sample_r -= self.b_r[23]
-                    * (0.0517652020307356 + 0.20383164255692698 * f64::abs(self.b_r[23]));
-                input_sample_r -= self.b_r[24]
-                    * (0.04276687165294867 + 0.17785002166834518 * f64::abs(self.b_r[24]));
-                input_sample_r -= self.b_r[25]
-                    * (0.15951546388137597 + 0.06748854885822464 * f64::abs(self.b_r[25]));
-                input_sample_r -= self.b_r[26]
-                    * (0.30211952144352616 - 0.03440494237025149 * f64::abs(self.b_r[26]));
-                input_sample_r -= self.b_r[27]
-                    * (0.36462803375134506 - 0.05874284362202409 * f64::abs(self.b_r[27]));
-                input_sample_r -= self.b_r[28]
-                    * (0.3228396021937754 + 0.01189623197958362 * f64::abs(self.b_r[28]));
-                input_sample_r -= self.b_r[29]
-                    * (0.1924517866335072 + 0.1108885838371299 * f64::abs(self.b_r[29]));
-                input_sample_r += self.b_r[30]
-                    * (0.0068158956334959 - 0.1631425096345766 * f64::abs(self.b_r[30]));
-                input_sample_r += self.b_r[31]
-                    * (0.20927798345622584 - 0.16952981620487462 * f64::abs(self.b_r[31]));
-                input_sample_r += self.b_r[32]
-                    * (0.25638846543430976 - 0.11462562122281153 * f64::abs(self.b_r[32]));
-                input_sample_r += self.b_r[33]
-                    * (0.04584495673888605 + 0.0466967122980419 * f64::abs(self.b_r[33]));
-                input_sample_r -= self.b_r[34]
-                    * (0.2522156197818766 - 0.1925075874170376 * f64::abs(self.b_r[34]));
-                input_sample_r -= self.b_r[35]
-                    * (0.35662801992424953 - 0.12244680002787561 * f64::abs(self.b_r[35]));
-                input_sample_r -= self.b_r[36]
-                    * (0.21498114329314663 + 0.12152120956991189 * f64::abs(self.b_r[36]));
-                input_sample_r += self.b_r[37]
-                    * (0.00968605571673376 - 0.3059781251285856 * f64::abs(self.b_r[37]));
-                input_sample_r += self.b_r[38]
-                    * (0.1802911987061462 - 0.3156938646857678 * f64::abs(self.b_r[38]));
-                input_sample_r += self.b_r[39]
-                    * (0.22744437185251629 - 0.18028438460422197 * f64::abs(self.b_r[39]));
-                input_sample_r += self.b_r[40]
-                    * (0.09725687638959078 + 0.05479918522830433 * f64::abs(self.b_r[40]));
-                input_sample_r -= self.b_r[41]
-                    * (0.17970389267353537 - 0.29222750363124067 * f64::abs(self.b_r[41]));
-                input_sample_r -= self.b_r[42]
-                    * (0.4237196970476302 - 0.34924957781842314 * f64::abs(self.b_r[42]));
-                input_sample_r -= self.b_r[43]
-                    * (0.43313266755788055 - 0.11503731970288061 * f64::abs(self.b_r[43]));
-                input_sample_r -= self.b_r[44]
-                    * (0.221781656278518 + 0.25002925550036226 * f64::abs(self.b_r[44]));
-                input_sample_r -= self.b_r[45]
-                    * (0.00410198176852576 + 0.43283281457037676 * f64::abs(self.b_r[45]));
-                input_sample_r += self.b_r[46]
-                    * (0.09072426344812032 - 0.35318250460706446 * f64::abs(self.b_r[46]));
-                input_sample_r += self.b_r[47]
-                    * (0.0840583918396514 - 0.16936391987143717 * f64::abs(self.b_r[47]));
-                input_sample_r -= self.b_r[48]
-                    * (0.01110419756114383 - 0.01247164991313877 * f64::abs(self.b_r[48]));
-                input_sample_r -= self.b_r[49]
-                    * (0.18593334646855278 - 0.14513260199423966 * f64::abs(self.b_r[49]));
-                input_sample_r -= self.b_r[50]
-                    * (0.33665010871497486 - 0.14456206192169668 * f64::abs(self.b_r[50]));
-                input_sample_r -= self.b_r[51]
-                    * (0.3264496849143938 + 0.01594380759082303 * f64::abs(self.b_r[51]));
-                input_sample_r -= self.b_r[52]
-                    * (0.1485543767948543 + 0.23555511219002742 * f64::abs(self.b_r[52]));
-                input_sample_r += self.b_r[53]
-                    * (0.05113019250820622 - 0.355566171265952 * f64::abs(self.b_r[53]));
-                input_sample_r += self.b_r[54]
-                    * (0.12915754942362243 - 0.285716718257503 * f64::abs(self.b_r[54]));
-                input_sample_r += self.b_r[55]
-                    * (0.07406865846069306 - 0.10543886479975995 * f64::abs(self.b_r[55]));
-                input_sample_r -= self.b_r[56]
-                    * (0.0366957381419398 - 0.03194267657582078 * f64::abs(self.b_r[56]));
-                input_sample_r -= self.b_r[57]
-                    * (0.13429103278009327 - 0.06145796486786051 * f64::abs(self.b_r[57]));
-                input_sample_r -= self.b_r[58]
-                    * (0.1788402174997464 - 0.00156626902982124 * f64::abs(self.b_r[58]));
-                input_sample_r -= self.b_r[59]
-                    * (0.1613821222517824 + 0.09402070836837134 * f64::abs(self.b_r[59]));
-                input_sample_r -= self.b_r[60]
-                    * (0.1086702824525752 + 0.15407963447815898 * f64::abs(self.b_r[60]));
-                input_sample_r -= self.b_r[61]
-                    * (0.06312416389213464 + 0.11241095544179526 * f64::abs(self.b_r[61]));
-                input_sample_r -= self.b_r[62]
-                    * (0.05826376574081994 - 0.03635253545701986 * f64::abs(self.b_r[62]));
-                input_sample_r -= self.b_r[63]
-                    * (0.07991631148258237 - 0.18041947557579863 * f64::abs(self.b_r[63]));
-                input_sample_r -= self.b_r[64]
-                    * (0.077773975325065 - 0.20817156738202205 * f64::abs(self.b_r[64]));
-                input_sample_r -= self.b_r[65]
-                    * (0.03812528734394271 - 0.13679963125162486 * f64::abs(self.b_r[65]));
-                input_sample_r += self.b_r[66]
-                    * (0.00204900323943951 + 0.04009000730101046 * f64::abs(self.b_r[66]));
-                input_sample_r += self.b_r[67]
-                    * (0.01779599498119764 - 0.04218637577942354 * f64::abs(self.b_r[67]));
-                input_sample_r += self.b_r[68]
-                    * (0.00950301949319113 - 0.07908911305044238 * f64::abs(self.b_r[68]));
-                input_sample_r -= self.b_r[69]
-                    * (0.04283600714814891 + 0.02716262334097985 * f64::abs(self.b_r[69]));
-                input_sample_r -= self.b_r[70]
-                    * (0.14478320837041933 - 0.08823515277628832 * f64::abs(self.b_r[70]));
-                input_sample_r -= self.b_r[71]
-                    * (0.23250267035795688 - 0.15334197814956568 * f64::abs(self.b_r[71]));
-                input_sample_r -= self.b_r[72]
-                    * (0.22369031446225857 - 0.08550989980799503 * f64::abs(self.b_r[72]));
-                input_sample_r -= self.b_r[73]
-                    * (0.11142757883989868 + 0.0832148292825966 * f64::abs(self.b_r[73]));
-                input_sample_r += self.b_r[74]
-                    * (0.02752318631713307 - 0.2525290609921297 * f64::abs(self.b_r[74]));
-                input_sample_r += self.b_r[75]
-                    * (0.1194002841472749 - 0.34358127205009553 * f64::abs(self.b_r[75]));
-                input_sample_r += self.b_r[76]
-                    * (0.12702057126698307 - 0.31808560130583663 * f64::abs(self.b_r[76]));
-                input_sample_r += self.b_r[77]
-                    * (0.03639067777025356 - 0.17970282734717846 * f64::abs(self.b_r[77]));
-                input_sample_r -= self.b_r[78]
-                    * (0.11389848143835518 + 0.00470616711331971 * f64::abs(self.b_r[78]));
-                input_sample_r -= self.b_r[79]
-                    * (0.2302407297937431 - 0.09772245468884058 * f64::abs(self.b_r[79]));
-                input_sample_r -= self.b_r[80]
-                    * (0.243890150611126 - 0.09600959885615798 * f64::abs(self.b_r[80]));
-                input_sample_r -= self.b_r[81]
-                    * (0.16680269075295703 - 0.05194978963662898 * f64::abs(self.b_r[81]));
-                input_sample_r -= self.b_r[82]
-                    * (0.05108041495077725 - 0.01796071525570735 * f64::abs(self.b_r[82]));
-                input_sample_r += self.b_r[83]
-                    * (0.06489835353859555 - 0.00808013770331126 * f64::abs(self.b_r[83]));
-                input_sample_r += self.b_r[84]
-                    * (0.15481511440233464 - 0.02674063848284838 * f64::abs(self.b_r[84]));
-                input_sample_r += self.b_r[85]
-                    * (0.18620867857907253 - 0.01786423699465214 * f64::abs(self.b_r[85]));
-                input_sample_r += self.b_r[86]
-                    * (0.13879832139055756 + 0.01584446839973597 * f64::abs(self.b_r[86]));
-                input_sample_r += self.b_r[87]
-                    * (0.04878235109120615 + 0.02962866516075816 * f64::abs(self.b_r[87]));
+                input_sample_r = self
+                    .cabinet_r
+                    .color(input_sample_r, 1.0, cabinets::LARGE_COMBO);
                 temp = (input_sample_r + self.smooth_cab_br) / 3.0;
                 self.smooth_cab_br = input_sample_r;
                 input_sample_r = temp / 4.0;
@@ -973,82 +451,15 @@ impl Kernel<4> for State {
                     * outputlevel;
                 self.last_cab_sample_r = input_sample_r;
                 input_sample_r = dry_sample_r;
-                if cycle_end == 4 {
-                    self.last_ref_l[0] = self.last_ref_l[4];
-                    self.last_ref_l[2] = (self.last_ref_l[0] + input_sample_l) / 2.0;
-                    self.last_ref_l[1] = (self.last_ref_l[0] + self.last_ref_l[2]) / 2.0;
-                    self.last_ref_l[3] = (self.last_ref_l[2] + input_sample_l) / 2.0;
-                    self.last_ref_l[4] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[4];
-                    self.last_ref_r[2] = (self.last_ref_r[0] + input_sample_r) / 2.0;
-                    self.last_ref_r[1] = (self.last_ref_r[0] + self.last_ref_r[2]) / 2.0;
-                    self.last_ref_r[3] = (self.last_ref_r[2] + input_sample_r) / 2.0;
-                    self.last_ref_r[4] = input_sample_r;
-                }
-                if cycle_end == 3 {
-                    self.last_ref_l[0] = self.last_ref_l[3];
-                    self.last_ref_l[2] =
-                        (self.last_ref_l[0] + self.last_ref_l[0] + input_sample_l) / 3.0;
-                    self.last_ref_l[1] =
-                        (self.last_ref_l[0] + input_sample_l + input_sample_l) / 3.0;
-                    self.last_ref_l[3] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[3];
-                    self.last_ref_r[2] =
-                        (self.last_ref_r[0] + self.last_ref_r[0] + input_sample_r) / 3.0;
-                    self.last_ref_r[1] =
-                        (self.last_ref_r[0] + input_sample_r + input_sample_r) / 3.0;
-                    self.last_ref_r[3] = input_sample_r;
-                }
-                if cycle_end == 2 {
-                    self.last_ref_l[0] = self.last_ref_l[2];
-                    self.last_ref_l[1] = (self.last_ref_l[0] + input_sample_l) / 2.0;
-                    self.last_ref_l[2] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[2];
-                    self.last_ref_r[1] = (self.last_ref_r[0] + input_sample_r) / 2.0;
-                    self.last_ref_r[2] = input_sample_r;
-                }
-                if cycle_end == 1 {
-                    self.last_ref_l[0] = input_sample_l;
-                    self.last_ref_r[0] = input_sample_r;
-                }
-                self.cycle = 0;
-                input_sample_l = self.last_ref_l[self.cycle as usize];
-                input_sample_r = self.last_ref_r[self.cycle as usize];
-            } else {
-                input_sample_l = self.last_ref_l[self.cycle as usize];
-                input_sample_r = self.last_ref_r[self.cycle as usize];
+                self.interpolation.push([input_sample_l, input_sample_r]);
             }
-            {
-                let selector = cycle_end;
-                let mut active = false;
-                active |= selector == 4;
-                if active {
-                    self.last_ref_l[8] = input_sample_l;
-                    input_sample_l = (input_sample_l + self.last_ref_l[7]) * 0.5;
-                    self.last_ref_l[7] = self.last_ref_l[8];
-                    self.last_ref_r[8] = input_sample_r;
-                    input_sample_r = (input_sample_r + self.last_ref_r[7]) * 0.5;
-                    self.last_ref_r[7] = self.last_ref_r[8];
-                }
-                active |= selector == 3;
-                if active {
-                    self.last_ref_l[8] = input_sample_l;
-                    input_sample_l = (input_sample_l + self.last_ref_l[6]) * 0.5;
-                    self.last_ref_l[6] = self.last_ref_l[8];
-                    self.last_ref_r[8] = input_sample_r;
-                    input_sample_r = (input_sample_r + self.last_ref_r[6]) * 0.5;
-                    self.last_ref_r[6] = self.last_ref_r[8];
-                }
-                active |= selector == 2;
-                if active {
-                    self.last_ref_l[8] = input_sample_l;
-                    input_sample_l = (input_sample_l + self.last_ref_l[5]) * 0.5;
-                    self.last_ref_l[5] = self.last_ref_l[8];
-                    self.last_ref_r[8] = input_sample_r;
-                    input_sample_r = (input_sample_r + self.last_ref_r[5]) * 0.5;
-                    self.last_ref_r[5] = self.last_ref_r[8];
-                }
-            }
+            [input_sample_l, input_sample_r] = self.interpolation.frame();
+            input_sample_l = self
+                .interpolation
+                .smooth(input_sample_l, &mut self.smooth_l);
+            input_sample_r = self
+                .interpolation
+                .smooth(input_sample_r, &mut self.smooth_r);
             [*left_sample, *right_sample] = self
                 .noise
                 .output([input_sample_l, input_sample_r], precision);

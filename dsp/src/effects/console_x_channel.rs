@@ -239,8 +239,6 @@ impl Kernel<37> for State {
     ) {
         let &[control_highpas, control_lowpass, control_air, control_fire, control_stone, control_range, control_fc_thrs, control_sc_thrs, control_fc_rati, control_sc_rati, control_fc_atk, control_sc_atk, control_fc_rls, control_sc_rls, control_fg_thrs, control_sg_thrs, control_fg_rati, control_sg_rati, control_fg_sust, control_sg_sust, control_fg_rls, control_sg_rls, control_tr_freq, control_treble, control_tr_reso, control_hm_freq, control_high_mid, control_hm_reso, control_lm_freq, control_low_mid, control_lm_reso, control_bs_freq, control_bass, control_bs_reso, control_top_d_b, control_pan, control_fader] =
             params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         let overallscale = crate::math::scale(sample_rate);
         self.highpass[HILP_FREQ] = (f64::from(control_highpas) * 330.0 + 20.0) / sample_rate;
         let mut highpass_engage: bool = true;
@@ -430,8 +428,7 @@ impl Kernel<37> for State {
         self.pan_b = f64::from(control_pan) * 1.57079633;
         self.in_trim_a = self.in_trim_b;
         self.in_trim_b = f64::from(control_fader) * 2.0;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
             if highpass_engage {
@@ -824,25 +821,24 @@ impl Kernel<37> for State {
             if self.bass[BIQS_LEVEL] > 1.0 {
                 self.bass[BIQS_OUT_R] *= self.bass[BIQS_LEVEL];
             }
-            let mut temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let mut gain_r: f64 = self.pan_a * temp + self.pan_b * (1.0 - temp);
+            let mut gain_r: f64 = ramp.between(self.pan_a, self.pan_b);
             let mut gain_l: f64 = 1.57079633 - gain_r;
             gain_r = f64::sin(gain_r);
             gain_l = f64::sin(gain_l);
-            let mut gain: f64 = self.in_trim_a * temp + self.in_trim_b * (1.0 - temp);
+            let mut gain: f64 = ramp.between(self.in_trim_a, self.in_trim_b);
             if gain > 1.0 {
                 gain *= gain;
             } else {
                 gain = 1.0 - f64::powf(1.0 - gain, 2.0);
             }
             gain *= 0.763932022500211;
-            let mut air_gain: f64 = self.air_gain_a * temp + self.air_gain_b * (1.0 - temp);
+            let mut air_gain: f64 = ramp.between(self.air_gain_a, self.air_gain_b);
             if air_gain > 1.0 {
                 air_gain *= air_gain;
             } else {
                 air_gain = 1.0 - f64::powf(1.0 - air_gain, 2.0);
             }
-            let mut fire_gain: f64 = self.fire_gain_a * temp + self.fire_gain_b * (1.0 - temp);
+            let mut fire_gain: f64 = ramp.between(self.fire_gain_a, self.fire_gain_b);
             if fire_gain > 1.0 {
                 fire_gain *= fire_gain;
             } else {
@@ -852,7 +848,7 @@ impl Kernel<37> for State {
             if fire_pad > 1.0 {
                 fire_pad = 1.0;
             }
-            let mut stone_gain: f64 = self.stone_gain_a * temp + self.stone_gain_b * (1.0 - temp);
+            let mut stone_gain: f64 = ramp.between(self.stone_gain_a, self.stone_gain_b);
             if stone_gain > 1.0 {
                 stone_gain *= stone_gain;
             } else {
@@ -885,7 +881,7 @@ impl Kernel<37> for State {
             self.air_[PV_AL1] = self.air_[GAIN_AL] * self.air_[OUT_AL] + dry_sample_l;
             let mut fire_l: f64 = dry_sample_l
                 - (self.air_[OUT_AL] * 0.5 + dry_sample_l * (0.457 - 0.017 * overallscale));
-            temp = (fire_l + self.air_[GNDAVG_L]) * 0.5;
+            let mut temp = (fire_l + self.air_[GNDAVG_L]) * 0.5;
             self.air_[GNDAVG_L] = fire_l;
             fire_l = temp;
             let mut air_l: f64 = (dry_sample_l - fire_l) * air_gain;

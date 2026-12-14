@@ -230,8 +230,6 @@ impl Kernel<26> for State {
     ) {
         let &[control_trim, control_more, control_high, control_mid, control_low, control_cross_fd, control_tr_freq, control_treble, control_tr_crush, control_hm_freq, control_high_mid, control_hm_crush, control_lm_freq, control_low_mid, control_lm_crush, control_bs_freq, control_bass, control_bs_crush, control_thresh, control_attack, control_release, control_gate, control_lowpass, control_hipass, control_pan, control_fader] =
             params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         let overallscale = crate::math::scale(sample_rate);
         let mut spacing: i32 = f64::floor(overallscale * 2.0) as i32;
         spacing = spacing.clamp(2, 32);
@@ -395,8 +393,7 @@ impl Kernel<26> for State {
         self.pan_b = f64::from(control_pan) * 1.57079633;
         self.in_trim_a = self.in_trim_b;
         self.in_trim_b = f64::from(control_fader) * 2.0;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
             input_sample_l *= more_tape_hack;
@@ -940,8 +937,7 @@ impl Kernel<26> for State {
                 input_sample_l *= 1.0 - f64::min(cba * bez_thresh, 1.0);
                 input_sample_r *= 1.0 - f64::min(cba * bez_thresh, 1.0);
             }
-            let temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let h_freq: f64 = self.h_freq_a * temp + self.h_freq_b * (1.0 - temp);
+            let h_freq: f64 = ramp.between(self.h_freq_a, self.h_freq_b);
             if h_freq > 0.0 {
                 let mut low_sample_l: f64 = input_sample_l;
                 let mut low_sample_r: f64 = input_sample_r;
@@ -981,7 +977,7 @@ impl Kernel<26> for State {
                     self.iir_h_angle_r[count as usize] = 0.0;
                 }
             }
-            let l_freq: f64 = self.l_freq_a * temp + self.l_freq_b * (1.0 - temp);
+            let l_freq: f64 = ramp.between(self.l_freq_a, self.l_freq_b);
             if l_freq < 1.0 {
                 for count in 0i32..13 {
                     self.iir_l_angle_l[count as usize] = self.iir_l_angle_l[count as usize]
@@ -1017,11 +1013,11 @@ impl Kernel<26> for State {
                     self.iir_l_angle_r[count as usize] = 0.0;
                 }
             }
-            let mut gain_r: f64 = self.pan_a * temp + self.pan_b * (1.0 - temp);
+            let mut gain_r: f64 = ramp.between(self.pan_a, self.pan_b);
             let mut gain_l: f64 = 1.57079633 - gain_r;
             gain_r = f64::sin(gain_r);
             gain_l = f64::sin(gain_l);
-            let mut gain: f64 = self.in_trim_a * temp + self.in_trim_b * (1.0 - temp);
+            let mut gain: f64 = ramp.between(self.in_trim_a, self.in_trim_b);
             if gain > 1.0 {
                 gain *= gain;
             }

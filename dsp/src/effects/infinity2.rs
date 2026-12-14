@@ -823,13 +823,12 @@ impl Kernel<6> for State {
             self.biquad_c[10] =
                 input_sample_r * self.biquad_c[4] - temp_sample_r * self.biquad_c[6];
             input_sample_r = temp_sample_r;
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            let mixed = crate::math::mix(
+                [dry_sample_l, dry_sample_r],
+                [input_sample_l, input_sample_r],
+                wet,
+            );
+            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }
     }
 }

@@ -82,8 +82,7 @@ impl Kernel<3> for State {
             let mut input_sample_r: f64 = *right_sample;
             input_sample_l = crate::noise::residue(input_sample_l, &mut self.noisesource_l);
             input_sample_r = crate::noise::residue(input_sample_r, &mut self.noisesource_r);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
+            let dry = [input_sample_l, input_sample_r];
             input_sample_l *= inputgain;
             input_sample_r *= inputgain;
             let mut divisor: f64 = compfactor / (1.0 + f64::abs(self.last_output_l));
@@ -193,10 +192,8 @@ impl Kernel<3> for State {
                 input_sample_l *= output;
                 input_sample_r *= output;
             }
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
+            [input_sample_l, input_sample_r] =
+                crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
             self.last_output_l = input_sample_l;
             self.last_output_r = input_sample_r;
             self.flip = !self.flip;

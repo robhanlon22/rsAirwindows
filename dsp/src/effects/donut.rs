@@ -85,8 +85,6 @@ impl Kernel<7> for State {
     ) {
         let &[control_attack, control_release, control_base_frq, control_move_frq, control_base_res, control_move_res, control_output] =
             params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         let overallscale = crate::math::scale(sample_rate);
         let mut bez_rez = f64::powf(1.0 - f64::from(control_attack), 6.0) / overallscale;
         let mut slo_rez = f64::powf(1.0 - f64::from(control_release), 6.0) / overallscale;
@@ -103,14 +101,12 @@ impl Kernel<7> for State {
         }
         let mov_reso = f64::from(control_move_res) * -2.0 + 1.0;
         self.out_b = f64::from(control_output) / f64::sqrt(self.reso_b);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
-            let temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let freq: f64 = self.freq_a * temp + self.freq_b * (1.0 - temp);
-            let reso: f64 = self.reso_a * temp + self.reso_b * (1.0 - temp);
-            let out: f64 = self.out_a * temp + self.out_b * (1.0 - temp);
+            let freq: f64 = ramp.between(self.freq_a, self.freq_b);
+            let reso: f64 = ramp.between(self.reso_a, self.reso_b);
+            let out: f64 = ramp.between(self.out_a, self.out_b);
             let mut ctrl = f64::abs(input_sample_l);
             self.bez_min_l = f64::max(self.bez_min_l - slo_rez, ctrl);
             self.bez_comp_l[BEZ_CYCLE] += bez_rez;

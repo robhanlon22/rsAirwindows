@@ -25,14 +25,8 @@ struct State {
     pear_a: [f64; 32],
     pear_b: [f64; 32],
     pear_c: [f64; 32],
-    last_sample_l: f64,
-    intermediate_l: [f64; 16],
-    was_pos_clip_l: bool,
-    was_neg_clip_l: bool,
-    last_sample_r: f64,
-    intermediate_r: [f64; 16],
-    was_pos_clip_r: bool,
-    was_neg_clip_r: bool,
+    clip_l: crate::clip::ClipOnly2,
+    clip_r: crate::clip::ClipOnly2,
     noise: crate::noise::Stereo,
 }
 
@@ -47,8 +41,6 @@ impl Kernel<5> for State {
     ) {
         let &[control_high, control_h_mid, control_l_mid, control_bass, control_out] = params;
         let overallscale = crate::math::scale(sample_rate);
-        let mut spacing: i32 = f64::floor(overallscale) as i32;
-        spacing = spacing.clamp(1, 16);
         let mut top_levl = f64::from(control_high) * 2.0;
         if top_levl < 1.0 {
             top_levl = f64::sqrt(top_levl);
@@ -437,76 +429,8 @@ impl Kernel<5> for State {
             }
             input_sample_l *= out;
             input_sample_r *= out;
-            input_sample_l = input_sample_l.clamp(-4.0, 4.0);
-            if self.was_pos_clip_l {
-                if input_sample_l < self.last_sample_l {
-                    self.last_sample_l = 0.7058208 + input_sample_l * 0.2609148;
-                } else {
-                    self.last_sample_l = 0.2491717 + self.last_sample_l * 0.7390851;
-                }
-            }
-            self.was_pos_clip_l = false;
-            if input_sample_l > 0.9549925859 {
-                self.was_pos_clip_l = true;
-                input_sample_l = 0.7058208 + self.last_sample_l * 0.2609148;
-            }
-            if self.was_neg_clip_l {
-                if input_sample_l > self.last_sample_l {
-                    self.last_sample_l = -0.7058208 + input_sample_l * 0.2609148;
-                } else {
-                    self.last_sample_l = -0.2491717 + self.last_sample_l * 0.7390851;
-                }
-            }
-            self.was_neg_clip_l = false;
-            if input_sample_l < -0.9549925859 {
-                self.was_neg_clip_l = true;
-                input_sample_l = -0.7058208 + self.last_sample_l * 0.2609148;
-            }
-            self.intermediate_l[spacing as usize] = input_sample_l;
-            input_sample_l = self.last_sample_l;
-            {
-                let mut x: i32 = spacing;
-                while x > 0 {
-                    self.intermediate_l[(x - 1) as usize] = self.intermediate_l[x as usize];
-                    x -= 1;
-                }
-            }
-            self.last_sample_l = self.intermediate_l[0];
-            input_sample_r = input_sample_r.clamp(-4.0, 4.0);
-            if self.was_pos_clip_r {
-                if input_sample_r < self.last_sample_r {
-                    self.last_sample_r = 0.7058208 + input_sample_r * 0.2609148;
-                } else {
-                    self.last_sample_r = 0.2491717 + self.last_sample_r * 0.7390851;
-                }
-            }
-            self.was_pos_clip_r = false;
-            if input_sample_r > 0.9549925859 {
-                self.was_pos_clip_r = true;
-                input_sample_r = 0.7058208 + self.last_sample_r * 0.2609148;
-            }
-            if self.was_neg_clip_r {
-                if input_sample_r > self.last_sample_r {
-                    self.last_sample_r = -0.7058208 + input_sample_r * 0.2609148;
-                } else {
-                    self.last_sample_r = -0.2491717 + self.last_sample_r * 0.7390851;
-                }
-            }
-            self.was_neg_clip_r = false;
-            if input_sample_r < -0.9549925859 {
-                self.was_neg_clip_r = true;
-                input_sample_r = -0.7058208 + self.last_sample_r * 0.2609148;
-            }
-            self.intermediate_r[spacing as usize] = input_sample_r;
-            input_sample_r = self.last_sample_r;
-            {
-                let mut x: i32 = spacing;
-                while x > 0 {
-                    self.intermediate_r[(x - 1) as usize] = self.intermediate_r[x as usize];
-                    x -= 1;
-                }
-            }
-            self.last_sample_r = self.intermediate_r[0];
+            input_sample_l = self.clip_l.process(input_sample_l);
+            input_sample_r = self.clip_r.process(input_sample_r);
             [*left_sample, *right_sample] = self
                 .noise
                 .output([input_sample_l, input_sample_r], precision);

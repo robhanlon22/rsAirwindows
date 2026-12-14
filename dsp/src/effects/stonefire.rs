@@ -105,8 +105,6 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let &[control_air, control_fire, control_stone, control_range] = params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         let overallscale = crate::math::scale(sample_rate);
         self.treble_gain_a = self.treble_gain_b;
         self.treble_gain_b = f64::from(control_air) * 2.0;
@@ -115,29 +113,26 @@ impl Kernel<4> for State {
         self.bass_gain_a = self.bass_gain_b;
         self.bass_gain_b = f64::from(control_stone) * 2.0;
         let kalman: f64 = 1.0 - f64::powf(f64::from(control_range), 2.0);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
             let dry_sample_l: f64 = input_sample_l;
             let dry_sample_r: f64 = input_sample_r;
-            let mut temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let mut treble_gain: f64 =
-                self.treble_gain_a * temp + self.treble_gain_b * (1.0 - temp);
+            let mut treble_gain: f64 = ramp.between(self.treble_gain_a, self.treble_gain_b);
             if treble_gain > 1.0 {
                 treble_gain = f64::powf(treble_gain, 3.0 + f64::sqrt(overallscale));
             }
             if treble_gain < 1.0 {
                 treble_gain = 1.0 - f64::powf(1.0 - treble_gain, 2.0);
             }
-            let mut mid_gain: f64 = self.mid_gain_a * temp + self.mid_gain_b * (1.0 - temp);
+            let mut mid_gain: f64 = ramp.between(self.mid_gain_a, self.mid_gain_b);
             if mid_gain > 1.0 {
                 mid_gain *= mid_gain;
             }
             if mid_gain < 1.0 {
                 mid_gain = 1.0 - f64::powf(1.0 - mid_gain, 2.0);
             }
-            let mut bass_gain: f64 = self.bass_gain_a * temp + self.bass_gain_b * (1.0 - temp);
+            let mut bass_gain: f64 = ramp.between(self.bass_gain_a, self.bass_gain_b);
             if bass_gain > 1.0 {
                 bass_gain *= bass_gain;
             }
@@ -166,7 +161,7 @@ impl Kernel<4> for State {
             self.air[PV_AL1] = self.air[GAIN_AL] * self.air[OUT_AL] + dry_sample_l;
             let mut mid_l: f64 = dry_sample_l
                 - (self.air[OUT_AL] * 0.5 + dry_sample_l * (0.457 - 0.017 * overallscale));
-            temp = (mid_l + self.air[GNDAVG_L]) * 0.5;
+            let mut temp = (mid_l + self.air[GNDAVG_L]) * 0.5;
             self.air[GNDAVG_L] = mid_l;
             mid_l = temp;
             let treble_l: f64 = dry_sample_l - mid_l;

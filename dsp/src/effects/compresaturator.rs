@@ -79,10 +79,8 @@ impl Kernel<5> for State {
         let output = f64::from(control_output);
         let wet = f64::from(control_dry_wet);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
             if self.d_count < 1 || self.d_count > 5000 {
                 self.d_count = 5000;
             }
@@ -200,10 +198,8 @@ impl Kernel<5> for State {
                 input_sample_l *= output;
                 input_sample_r *= output;
             }
-            if wet < 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
+            [input_sample_l, input_sample_r] =
+                crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
             if precision.is_single() {
                 let mut expon: i32;
                 expon = crate::noise::exponent(f64::from(input_sample_l as f32));

@@ -41,3 +41,14 @@ pub(crate) fn bass_stage(state: &mut f64, input: f64) -> f64 {
     *state = output * gain;
     output
 }
+
+/// Linear dry/wet balance. A fully wet signal skips the arithmetic so even
+/// the sign of a zero-valued sample is preserved.
+#[inline]
+pub(crate) fn mix(dry: [f64; 2], processed: [f64; 2], wet: f64) -> [f64; 2] {
+    if wet == 1.0 {
+        processed
+    } else {
+        std::array::from_fn(|i| processed[i] * wet + dry[i] * (1.0 - wet))
+    }
+}

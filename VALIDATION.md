@@ -2,6 +2,33 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The standalone release builds 567 AUv2 bundles and 567 VST3 bundles.
 
+## Shared DSP stages
+
+An optimized local comparison against `4eabb0546` matched all 567 effects bit for bit over 530,158,608 stereo frames. The comparison copy of the old Rust code had two corrections only. It advanced the Cabs speaker history through tap 87 and advanced the MasteringMono PaulDither seed after each draw. The same two changes are included in the [C++ reference corrections](validation/README.md#auditing-behavior-changes).
+
+A separate pass against the unmodified Rust baseline found differences only in Cabs and MasteringMono. An extended run on 19 effects matched another 102,828,000 stereo frames against the corrected baseline.
+
+The full comparison used 192 variable-length blocks per precision at each of 44.1, 48, 88.2, 96, 132.3, 144, 176.4 and 192 kHz. It exercised silence, impulses, fixed levels, asymmetric noise, defaults, control endpoints, automation and resets. It also checked catalog order, IDs, channel layouts, defaults, selected display values and latency.
+
+The [automation regressions](dsp/tests/automation.rs) also exercise the plate, quantizer and distance fixes through the public processing interface in both precisions. Separate tests isolate each stage.
+
+| Regression | What the test checks |
+| --- | --- |
+| [Cabs](dsp/src/effects/cabs.rs) and [MasteringMono](dsp/src/effects/mastering_mono.rs) | Each speaker reaches its last tap after a model change. PaulDither continues to vary a steady quantized signal. |
+| [Classic plates](dsp/src/effects/k_plate_a.rs) | Predelay retains its full half second at 64 kHz and just below the 88.2 kHz rate transition. |
+| [Modulated plates](dsp/src/plate.rs) | Bass history stays finite during sustained overload. |
+| [DeRez](dsp/src/de_rez.rs) | Extreme samples complete the quantizer with finite output. Ordinary bin boundaries retain the original repeated-subtraction rounding. |
+| [Distance](dsp/src/distance.rs) | Same-sign float peaks can be averaged and opposite-sign peaks can be interpolated without overflow. |
+
+The Apple Silicon build produced all 1,134 standalone bundles. The packager verified the signatures and single-effect compiler inputs. Each arm64 executable in the two full ZIPs matched its staged binary byte for byte. The 220 effects built first also matched their copies in the full build.
+
+Both native hosts passed all 567 effects at 44.1, 48, 96 and 192 kHz. VST3 covered both precisions. The AU host registered components in its own process. No plug-ins were installed. A separate binary check looked for the first four coefficient pairs of each of the 15 cabinet and console responses, including constants loaded directly into arm64 registers. The signatures appeared only in the models that use them.
+
+| Format | Binaries | Smallest executable | Median executable | Largest executable |
+| --- | ---: | ---: | ---: | ---: |
+| AUv2 | 567 | 351,216 bytes | 351,360 bytes | 400,576 bytes |
+| VST3 | 567 | 349,808 bytes | 349,888 bytes | 382,736 bytes |
+
 ## One-sample lookahead
 
 The [timing regression](dsp/tests/automation.rs) sends an impulse on the last frame of a block. In [27 effects](CHANGELOG.md#one-sample-lookahead) the processed impulse reached the next block while bypass advanced a sample early. Both paths now deliver the impulse on the first frame of the next block. The test covers both precisions and six rates from 44.1 to 192 kHz with tape flutter disabled.
@@ -43,7 +70,7 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 All 3,321 cases were exact in the debug build. The optimized build allows small rounding differences. The tests cover 44.1, 48 and 96 kHz with defaults, changed controls and automation between blocks.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 30 effects in the double and AU profile and 29 in the single profile, 32 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 31 effects in the double and AU profile and 30 in the single profile, 33 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](dsp/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

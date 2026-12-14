@@ -49,8 +49,6 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let &[control_type_val, control_freq, control_q, control_inv_wet] = params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         let type_val: i32 = crate::biquad::filter_type(f64::from(control_type_val)) as i32;
         self.biquad[BIQ_FREQ] =
             f64::from(control_freq * control_freq * control_freq) * 20000.0 / sample_rate;
@@ -110,18 +108,16 @@ impl Kernel<4> for State {
             self.biquad[BIQ_B_A1] = self.biquad[BIQ_B_B1];
             self.biquad[BIQ_B_A2] = self.biquad[BIQ_B_B2];
         }
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
             let dry_sample_l: f64 = input_sample_l;
             let dry_sample_r: f64 = input_sample_r;
-            let buf: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            self.biquad[BIQ_A0] = self.biquad[BIQ_A_A0] * buf + self.biquad[BIQ_A_B0] * (1.0 - buf);
-            self.biquad[BIQ_A1] = self.biquad[BIQ_A_A1] * buf + self.biquad[BIQ_A_B1] * (1.0 - buf);
-            self.biquad[BIQ_A2] = self.biquad[BIQ_A_A2] * buf + self.biquad[BIQ_A_B2] * (1.0 - buf);
-            self.biquad[BIQ_B1] = self.biquad[BIQ_B_A1] * buf + self.biquad[BIQ_B_B1] * (1.0 - buf);
-            self.biquad[BIQ_B2] = self.biquad[BIQ_B_A2] * buf + self.biquad[BIQ_B_B2] * (1.0 - buf);
+            self.biquad[BIQ_A0] = ramp.between(self.biquad[BIQ_A_A0], self.biquad[BIQ_A_B0]);
+            self.biquad[BIQ_A1] = ramp.between(self.biquad[BIQ_A_A1], self.biquad[BIQ_A_B1]);
+            self.biquad[BIQ_A2] = ramp.between(self.biquad[BIQ_A_A2], self.biquad[BIQ_A_B2]);
+            self.biquad[BIQ_B1] = ramp.between(self.biquad[BIQ_B_A1], self.biquad[BIQ_B_B1]);
+            self.biquad[BIQ_B2] = ramp.between(self.biquad[BIQ_B_A2], self.biquad[BIQ_B_B2]);
             let mut temp_sample: f64 = input_sample_l * self.biquad[BIQ_A0] + self.biquad[BIQ_S_L1];
             self.biquad[BIQ_S_L1] = input_sample_l * self.biquad[BIQ_A1]
                 - temp_sample * self.biquad[BIQ_B1]

@@ -88,6 +88,16 @@ fn corrections(name: &str) -> &'static [(&'static str, &'static str)] {
             ("drySampleL * (1.0-wet)", "drySampleL * dry"),
             ("drySampleR * (1.0-wet)", "drySampleR * dry"),
         ],
+        "Cabs" => &[
+            (
+                "bL[82] = bL[81];",
+                "for (int i = 87; i > 82; --i) bL[i] = bL[i-1]; bL[82] = bL[81];",
+            ),
+            (
+                "bR[82] = bR[81];",
+                "for (int i = 87; i > 82; --i) bR[i] = bR[i-1]; bR[82] = bR[81];",
+            ),
+        ],
         "Ultralight3" => &[
             ("if (bypassVerb) inputSampleL = inputSampleR = oQ;", ""),
             (
@@ -113,7 +123,13 @@ fn corrections(name: &str) -> &'static [(&'static str, &'static str)] {
                 "noiseShapingR = -fabs(inputSampleR);\n\t\t\t\tinputSampleR = outputSample / 8388608.0;",
             ),
         ],
-        "MasteringMono" => &[NJAD_LEFT],
+        "MasteringMono" => &[
+            NJAD_LEFT,
+            (
+                "currentDither = (double(fpdL)/UINT32_MAX);",
+                "currentDither = (double(fpdL)/UINT32_MAX); fpdL ^= fpdL << 13; fpdL ^= fpdL >> 17; fpdL ^= fpdL << 5;",
+            ),
+        ],
         "NotJustAnotherDither" => &[
             (
                 "noiseShapingL += outputSample - drySampleL;",

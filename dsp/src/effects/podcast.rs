@@ -61,10 +61,8 @@ impl Kernel<2> for State {
         let speed5: f64 = speed4 * 1.7;
         let mut trigger: f64;
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
             input_sample_l *= self.c1_l;
             trigger = f64::abs(input_sample_l) * 4.7;
             if trigger > 4.7 {
@@ -229,10 +227,8 @@ impl Kernel<2> for State {
                 input_sample_l /= compress;
                 input_sample_r /= compress;
             }
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
+            [input_sample_l, input_sample_r] =
+                crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
             input_sample_l = input_sample_l.clamp(-0.999, 0.999);
             input_sample_r = input_sample_r.clamp(-0.999, 0.999);
             [*left_sample, *right_sample] = self

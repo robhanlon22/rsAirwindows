@@ -11,6 +11,12 @@ Run `./check.sh` before submitting changes. Use `./check.sh --format` to format 
 3. Cover any behavior change with a regression test. For an intentional change from the pinned sources, document the failing case and compare it with the original using the [validation harness](validation/README.md).
 4. Run the [build and checks](README.md#verify). A new processor needs a unique six-character catalog ID, a module entry and an updated catalog completeness test. Both adapters derive their host entries from the catalog. Each standalone build can import the selected effect and shared DSP helpers only. Keep cross-effect code outside `dsp/src/effects/`. Build an isolated pair with `./package.sh both <Name>` and run the two test hosts with the corresponding directory and name.
 
+## Refactoring a signal path
+
+Use `render` to show the order of processing. Compute control mappings once per block, name the state that survives between samples, and give each stage a function that describes what it does. [Cabs](dsp/src/effects/cabs.rs) shows the midpoint, cabinet response and reconstruction. [Neverland](dsp/src/effects/neverland.rs) shows how a model can change the stage order in a shared processor.
+
+Check the single and double paths before sharing them. Preserve the order of random draws, intermediate rounding, inactive delay histories and the starting values of parameter ramps. For a table conversion, check both channels and the final tap. CrickBass deliberately uses two different cabinets. Compare the previous and revised kernels on the same inputs across block boundaries, then run the [C++ comparisons](validation/README.md). Document any intentional differences and add a regression for the failing input.
+
 ## Declaring an effect
 
 Use the original, case-sensitive name in the descriptor so source lookups and bundle IDs remain stable. Use `Descriptor::plugin_name()` for host metadata and filenames. It adds `rs` once, so `Balanced` appears as `rsBalanced` under `rsAirwindows`.

@@ -172,10 +172,8 @@ impl Kernel<10> for State {
         let glitch: f64 = 0.6;
         let mut temp_sample: f64;
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
             self.osc_gate += f64::abs((input_sample_l + input_sample_r) * 5.0);
             self.osc_gate -= 0.001;
             self.osc_gate = self.osc_gate.clamp(0.0, 1.0);
@@ -421,18 +419,13 @@ impl Kernel<10> for State {
             input_sample_r += (sub_bump + self.last_sub_bump) * sub_out_gain;
             self.last_head_bump = head_bump;
             self.last_sub_bump = sub_bump;
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
+            let mixed = crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
             self.flip = !self.flip;
             self.bflip += 1;
             if self.bflip < 1 || self.bflip > 3 {
                 self.bflip = 1;
             }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }
     }
 }
