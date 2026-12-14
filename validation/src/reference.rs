@@ -1,0 +1,645 @@
+//! Build the original C++ processors in isolated, test-only host processes.
+//! This file can also be compiled directly with rustc while porting the DSP.
+#![forbid(unsafe_code)]
+
+mod profile;
+use profile::{path_error, Profile};
+use std::fs::{self, File};
+use std::io::{self, BufWriter, Write};
+use std::path::Path;
+use std::process::Command;
+use std::thread;
+
+const RATES: [u32; 3] = [44_100, 48_000, 96_000];
+const MATRIX_REVERBS: &[&str] = &[
+    "kAlienSpaceship",
+    "kBeyond",
+    "kCathedral4",
+    "kCathedral5",
+    "kCyberCity",
+    "kGuitarHall2",
+    "kRockstar",
+    "kRockstar2",
+    "kStation",
+    "kWoodRoom",
+    "VerbSixes",
+    "VerbSevens",
+];
+
+fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -> io::Result<()> {
+    let mut blocks = vec![1_u32, 7, 32, 173, 512, 257, 409, 1024, 2048];
+    blocks.extend(std::iter::repeat_n(2048, tail_blocks));
+    let rates = u32::try_from(RATES.len()).map_err(io::Error::other)?;
+    let block_count = u32::try_from(blocks.len()).map_err(io::Error::other)?;
+    for (case, rate) in RATES.into_iter().enumerate() {
+        let signal = path.join(format!("{prefix}_{case}.dat"));
+        let file = File::create(&signal).map_err(path_error(&signal))?;
+        let mut writer = BufWriter::new(file);
+        writer.write_all(&rates.to_le_bytes())?;
+        writer.write_all(&rate.to_le_bytes())?;
+        writer.write_all(&block_count.to_le_bytes())?;
+        let mut sample = 0;
+        // The automated parameter sequence repeats every 32 blocks.
+        for (block, &frames) in (0_u16..32).cycle().zip(&blocks) {
+            writer.write_all(&frames.to_le_bytes())?;
+            for p in 0_u16..64 {
+                let value = match case {
+                    0 => -1.0, // Tell the reference host to keep constructor defaults.
+                    1 => fixed
+                        .get(usize::from(p))
+                        .copied()
+                        .unwrap_or_else(|| 0.13 + f32::from((p * 17 + 5) % 31) * 0.024),
+                    _ => 0.18 + f32::from((p * 29 + block * 7) % 32) * 0.02,
+                };
+                writer.write_all(&value.to_le_bytes())?;
+            }
+            for channel in [0, 1] {
+                for i in sample..sample + frames {
+                    let t = f64::from(i) / f64::from(rate);
+                    let phase = std::f64::consts::TAU * t;
+                    let x: f64 = match (i, channel) {
+                        (0, 0) => 1.13,
+                        (3, 1) => -0.87,
+                        (0..=7 | 3200.., _) => 0.0,
+                        (_, 0) => 0.69 * (phase * 997.).sin() + 0.1 * (phase * 11023.).cos(),
+                        _ => 0.49 * (phase * 137.).cos() - 0.2 * (phase * 7843.).sin(),
+                    };
+                    writer.write_all(&x.to_le_bytes())?;
+                }
+            }
+            sample += frames;
+        }
+        writer.flush()?;
+    }
+    Ok(())
+}
+
+// Deliberate behavioral deviations. The --upstream profile skips these edits.
+fn corrections(name: &str) -> &'static [(&'static str, &'static str)] {
+    match name {
+        "AverMatrix" => &[
+            ("if (xLimit > 9) xLimit = 9;", "if (xLimit > 10) xLimit = 10;"),
+            ("int x = xLimit; x >= 0", "int x = std::min(9, xLimit); x >= 0"),
+            ("drySampleL * (1.0-wet)", "drySampleL * dry"),
+            ("drySampleR * (1.0-wet)", "drySampleR * dry"),
+        ],
+        "Ultralight3" => &[
+            ("if (bypassVerb) inputSampleL = inputSampleR = oQ;", ""),
+            (
+                "//dry/wet is not part of the game engine reverb node",
+                "if (bypassVerb) inputSampleL = inputSampleR = oQ;",
+            ),
+        ],
+        "Slew4" => &[
+            (
+                "double depthTrim = depthAmt - (double)z;",
+                "double depthTrim = depthAmt - (double)z; const double leftDepth = depthTrim;",
+            ),
+            (
+                "(inputSampleL*(1.0-depthTrim))+(remainderSampleL*depthTrim)",
+                "(inputSampleL*(1.0-leftDepth))+(remainderSampleL*leftDepth)",
+            ),
+        ],
+        "NotJustAnotherDither" => &[
+            (
+                "noiseShapingL += outputSample - drySampleL;",
+                "noiseShapingL += outputSample - drySampleL; const double quantizedL = outputSample;",
+            ),
+            (
+                "inputSampleL /= outScale;",
+                "inputSampleL = quantizedL / outScale;",
+            ),
+            (
+                "inputSampleR /= outScale;",
+                "inputSampleR = outputSample / outScale;",
+            ),
+        ],
+        "ZHighpass" => &[(
+            "inputSampleR -= iirSampleAR;\n\t\t\n\t\tif (inTrim != 1.0) {inputSampleL *= inTrim; inputSampleR *= inTrim;}",
+            "inputSampleR -= iirSampleAR;",
+        )],
+        "kAlienSpaceship" | "kCathedral5" | "kStation" => &[(
+            "bezF[bez_SampR] += ((inputSampleL+bezF[bez_InR]) * derezFreq);",
+            "bezF[bez_SampR] += ((inputSampleR+bezF[bez_InR]) * derezFreq);",
+        )],
+        "BassAmp" => &[(
+            "tempSample -= LiirDriveSampleF; correction += RiirDriveSampleF;",
+            "tempSample -= LiirDriveSampleF; correction += LiirDriveSampleF;",
+        )],
+        "ConsoleX3" | "ConsoleX3Mono" => &[(
+            "if (!compBypass) {",
+            "if (!compBypass && bezThresh > 0.0) {",
+        )],
+        "PocketVerbs" => &[(
+            "while (--sampleFrames >= 0)\n    {",
+            "while (--sampleFrames >= 0)\n    {\n        wetness = wetnesstarget;",
+        )],
+        "EveryConsole" => &[(
+            "int console = (int) A*11.999;",
+            "int console = (int)(A*11.999);",
+        )],
+        "DeBess" => &[
+            (
+                "if (ratioAL > 1.0) inputSampleL = iirSampleBL+",
+                "if (ratioBL > 1.0) inputSampleL = iirSampleBL+",
+            ),
+            (
+                "if (ratioAR > 1.0) inputSampleR = iirSampleBR+",
+                "if (ratioBR > 1.0) inputSampleR = iirSampleBR+",
+            ),
+        ],
+        _ => level_corrections(name),
+    }
+}
+
+// Keep amplitude-dependent processing in the intended signal domain.
+fn level_corrections(name: &str) -> &'static [(&'static str, &'static str)] {
+    match name {
+        // The offline reference can convert the whole buffer on a scale
+        // change. Each render case runs in a separate process.
+        "Disintegrate" => &[(
+            "int dscBuf =",
+            r"static double previous = topdB;
+            if (previous != topdB) {
+                for (int i = 0; i < dscBufMax; ++i) {
+                    for (int x = 0; x < layersMax; ++x) {
+                        dBaL[i][x] = (dBaL[i][x] / previous) * topdB;
+                        dBaR[i][x] = (dBaR[i][x] / previous) * topdB;
+                    }
+                }
+                outFilterL = (outFilterL / previous) * topdB;
+                outFilterR = (outFilterR / previous) * topdB;
+                previous = topdB;
+            }
+            int dscBuf =",
+        )],
+        "Pafnuty" | "Pafnuty2" => &[
+            (
+                "inP2 = inputSampleL * inputSampleL;",
+                r"const double directL = inputSampleL, directR = inputSampleR;
+                inputSampleL = std::clamp(directL, -1.0, 1.0);
+                inputSampleR = std::clamp(directR, -1.0, 1.0);
+                inP2 = inputSampleL * inputSampleL;",
+            ),
+            (
+                "inputSampleL += (effxct",
+                "inputSampleL = directL + (effxct",
+            ),
+            (
+                "inputSampleR += (effxct",
+                "inputSampleR = directR + (effxct",
+            ),
+        ],
+        "Huge" => &[
+            (
+                "inputSampleR *= huge;",
+                r"inputSampleR *= huge;
+                const double directL = inputSampleL, directR = inputSampleR;
+                inputSampleL = std::clamp(directL, -1.0, 1.0);
+                inputSampleR = std::clamp(directR, -1.0, 1.0);",
+            ),
+            (
+                "inputSampleL += ((chebyshev",
+                "inputSampleL = directL + ((chebyshev",
+            ),
+            (
+                "inputSampleR += ((chebyshev",
+                "inputSampleR = directR + ((chebyshev",
+            ),
+        ],
+        "RawGlitters" | "RawTimbers" => &[
+            (
+                "inputSampleL *= scaleFactor;",
+                r"const double rawL = inputSampleL, rawR = inputSampleR;
+                const double previousL = lastSampleL, previousR = lastSampleR;
+                // After the denormal guard only uninitialized history can be zero.
+                auto scaled = [scaleFactor](double x) {
+                    return x == 0.0 ? 0.0 : x * scaleFactor + 0.381966011250105;
+                };
+                lastSampleL = scaled(lastSampleL);
+                lastSampleR = scaled(lastSampleR);
+                lastSample2L = scaled(lastSample2L);
+                lastSample2R = scaled(lastSample2R);
+                inputSampleL *= scaleFactor;",
+            ),
+            ("lastSample2L = lastSampleL;", "lastSample2L = previousL;"),
+            ("lastSample2R = lastSampleR;", "lastSample2R = previousR;"),
+            ("lastSampleL = inputSampleL;", "lastSampleL = rawL;"),
+            ("lastSampleR = inputSampleR;", "lastSampleR = rawR;"),
+        ],
+        _ => &[],
+    }
+}
+
+fn source_changed(name: &str, detail: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("{name} source changed, {detail}"),
+    )
+}
+
+fn check_occurrences(name: &str, source: &str, marker: &str, count: usize) -> io::Result<()> {
+    let found = source.matches(marker).count();
+    if found != count {
+        return Err(source_changed(
+            name,
+            &format!("expected {count} occurrences of {marker:?}, found {found}"),
+        ));
+    }
+    Ok(())
+}
+
+// Use the original source offsets for both precision paths. Changes to the
+// upstream layout must stop the render before an edit can cross a boundary.
+fn precision_offsets(name: &str, source: &str, marker: &str) -> io::Result<[usize; 2]> {
+    let mut positions = source.match_indices(marker).map(|(i, _)| i);
+    match (positions.next(), positions.next(), positions.next()) {
+        (Some(single), Some(double), None) => Ok([single, double]),
+        _ => Err(source_changed(
+            name,
+            &format!("expected one {marker:?} per precision path"),
+        )),
+    }
+}
+
+fn apply_corrections(name: &str, source: &mut String) -> io::Result<()> {
+    if MATRIX_REVERBS.contains(&name) {
+        // The fifth right-channel stage advanced the preceding stage's ZB
+        // cursor twice, leaving ZA stationary. Limit edits to ZA's write/read
+        // pair so the original ZB update in the preceding stage is untouched.
+        let stages = precision_offsets(name, source, "a6ZAR[c6ZAR] =")?;
+        for start in stages.into_iter().rev() {
+            let (stage, _) = source[start..]
+                .split_once("a6ZAR[c6ZAR-")
+                .ok_or_else(|| source_changed(name, "missing ZA delay read"))?;
+            check_occurrences(name, stage, "c6ZBR++", 1)?;
+            check_occurrences(name, stage, "d6ZB", 1)?;
+            let fixed = stage.replace("c6ZBR", "c6ZAR").replace("d6ZB", "d6ZA");
+            source.replace_range(start..start + stage.len(), &fixed);
+        }
+    }
+    let count = match name {
+        "ConsoleX3Mono" | "NotJustAnotherDither" | "ZHighpass" => 1,
+        _ => 2, // both precision paths
+    };
+    for &(old, new) in corrections(name) {
+        check_occurrences(name, source, old, count)?;
+        *source = source.replace(old, new);
+    }
+    Ok(())
+}
+
+// Copy only the independent compressor envelopes and ring update. Preserve
+// the single path's cubic range control and output dither.
+fn correct_compresaturator(source: &mut String) -> io::Result<()> {
+    let name = "Compresaturator";
+    let [start32, start64] = precision_offsets(name, source, "double temp = inputSampleL;")?;
+    let [end32, end64] = precision_offsets(name, source, "if (output < 1.0)")?;
+    if start32 >= end32 || end32 >= start64 || start64 >= end64 {
+        return Err(source_changed(name, "compressor markers are out of order"));
+    }
+    if !source[start32..end32].contains("//end pad R")
+        || !source[start64..end64].contains("dCount--;")
+    {
+        return Err(source_changed(name, "compressor envelope markers changed"));
+    }
+    let stereo = source[start64..end64].to_owned();
+    source.replace_range(start32..end32, &stereo);
+    Ok(())
+}
+
+fn needs_correction(name: &str, profile: Profile) -> bool {
+    !profile.upstream && (!corrections(name).is_empty() || MATRIX_REVERBS.contains(&name))
+}
+
+fn write_au(
+    code: &mut impl Write,
+    calls: &mut impl Write,
+    src: &Path,
+    name: &str,
+    profile: Profile,
+) -> io::Result<()> {
+    if needs_correction(name, profile) {
+        // Some AU sources use a legacy encoding in copyright comments.
+        let path = src.join(name).join(format!("{name}.cpp"));
+        let bytes = fs::read(&path).map_err(path_error(&path))?;
+        let mut source = String::from_utf8_lossy(&bytes).replace(
+            &format!("#include \"{name}.h\""),
+            &format!("#include \"{name}/{name}.h\""),
+        );
+        apply_corrections(name, &mut source)?;
+        writeln!(code, "{source}")?;
+    } else {
+        writeln!(code, "#include \"{name}/{name}.cpp\"")?;
+    }
+    writeln!(code, "}}")?;
+    let ty = format!("ref_{name}::{name}");
+    let adapter = if matches!(name, "BiquadStereo" | "Gatelinked") {
+        format!("Stereo<{ty}>")
+    } else {
+        format!("DualMono<{ty}, {ty}::{name}Kernel>")
+    };
+    writeln!(
+        calls,
+        "render<{adapter}, ref_{name}::kNumberOfParameters>(\"{name}\");"
+    )
+}
+
+fn write_vst(
+    code: &mut impl Write,
+    calls: &mut impl Write,
+    src: &Path,
+    name: &str,
+    profile: Profile,
+) -> io::Result<()> {
+    // Upstream uses up to 16 poles but allocates only 12 columns. UB here
+    // would contaminate both channels at the default setting of 13 poles.
+    if name == "PunchyGuitar" {
+        let path = src.join("PunchyGuitar/PunchyGuitar.h");
+        let header = fs::read_to_string(&path).map_err(path_error(&path))?;
+        check_occurrences(name, &header, "bip[bip_total][12]", 1)?;
+        writeln!(
+            code,
+            "{}",
+            header.replace("bip[bip_total][12]", "bip[bip_total][16]")
+        )?;
+    }
+    writeln!(code, "#include \"{name}/{name}.cpp\"")?;
+    // Clang's UB sanitizer catches conversion of very large negative
+    // doubles to int in these dithers, before the digit range check.
+    let clamp_digit = matches!(
+        name,
+        "Ditherbox" | "NotJustAnotherCD" | "StudioTan" | "Righteous4"
+    );
+    let fix_envelopes = !profile.upstream && name == "Compresaturator";
+    let corrected = needs_correction(name, profile);
+    if clamp_digit || fix_envelopes || corrected {
+        let path = src.join(name).join(format!("{name}Proc.cpp"));
+        let mut source = fs::read_to_string(&path).map_err(path_error(&path))?;
+        if fix_envelopes {
+            correct_compresaturator(&mut source)?;
+        }
+        if clamp_digit {
+            if !source.contains("floor(benfordize)") {
+                return Err(source_changed(name, "missing Benford digit conversion"));
+            }
+            source = source.replace(
+                "floor(benfordize)",
+                "std::clamp<double>(floor(benfordize), INT32_MIN, INT32_MAX)",
+            );
+        }
+        if corrected {
+            apply_corrections(name, &mut source)?;
+        }
+        writeln!(code, "{source}")?;
+    } else {
+        writeln!(code, "#include \"{name}/{name}Proc.cpp\"")?;
+    }
+    code.write_all(
+        b"}\n#undef __Gain_H\n#undef THREEBYTHREE\n#undef FOURBYFOUR\n#undef SIXBYSIX\n",
+    )?;
+    let signal = match name {
+        "kAlienSpaceship" | "kStation" | "kCathedral4" | "kCathedral5" | "VerbSixes" => "tail",
+        "AverMatrix" => "inverted",
+        "Ultralight3" => "bypass",
+        "PocketVerbs" => "room",
+        _ => "signals",
+    };
+    writeln!(
+        calls,
+        "render<ref_{name}::{name}, ref_{name}::kNumParameters, {}>(\"{name}\", \"{signal}\");",
+        profile.single
+    )
+}
+
+fn build_batch(
+    src: &Path,
+    target: &Path,
+    names: &[String],
+    batch: usize,
+    profile: Profile,
+) -> io::Result<()> {
+    let cpp = format!("batch_{batch}.cpp");
+    let executable = format!("batch_{batch}");
+    let path = target.join(&cpp);
+    let file = File::create(&path).map_err(path_error(&path))?;
+    let mut code = BufWriter::new(file);
+    let mut calls = Vec::new();
+    writeln!(code, "#include \"reference.hpp\"")?;
+    let is_au = src.ends_with("MacAU");
+    if is_au {
+        writeln!(code, "#include \"AUEffectBase.h\"")?;
+    }
+    for name in names {
+        // Headers have global constants and some share preprocessor switches.
+        writeln!(code, "namespace ref_{name} {{")?;
+        if is_au {
+            write_au(&mut code, &mut calls, src, name, profile)?;
+        } else {
+            write_vst(&mut code, &mut calls, src, name, profile)?;
+        }
+    }
+    writeln!(
+        code,
+        "int main(int argc, char **argv) {{if (argc != 2) return 1; testCase = argv[1];"
+    )?;
+    code.write_all(&calls)?;
+    writeln!(code, "}}")?;
+    code.flush().map_err(path_error(&path))?;
+    let compiled = Command::new("clang++")
+        .current_dir(target)
+        .args([
+            "-std=c++20",
+            "-fno-access-control",
+            "-fwrapv",
+            "-fno-strict-float-cast-overflow",
+            "-ffp-contract=off",
+            "-Wno-multichar",
+            "-Wno-deprecated-enum-float-conversion",
+            "-Wno-unused-value",
+            "-I.",
+            "-I",
+        ])
+        .arg(src)
+        .args([&cpp, "-o", &executable])
+        .status()
+        .map_err(|err| io::Error::new(err.kind(), format!("running clang++ for {cpp}: {err}")))?;
+    if !compiled.success() {
+        return Err(io::Error::other(format!(
+            "compiling {cpp} failed ({compiled})"
+        )));
+    }
+    // Some upstream kernels (e.g. DubSub) have function-local static RNG state.
+    // Start a clean process for each case to reproduce a fresh plug-in instance.
+    for case in 0..RATES.len() {
+        let output = Command::new(target.join(&executable))
+            .arg(case.to_string())
+            .current_dir(target)
+            .output()
+            .map_err(path_error(&target.join(&executable)))?;
+        if !output.status.success() {
+            return Err(io::Error::other(format!(
+                "{executable} failed in case {case} ({})\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn main() -> io::Result<()> {
+    let (profile, args) = Profile::parse(std::env::args_os().skip(1));
+    let [root] = args.as_slice() else {
+        return Err(io::Error::other(
+            "usage: make-reference [--f32] [--upstream] <upstream checkout path>",
+        ));
+    };
+    let plugins = Path::new(root).join("plugins");
+    let source_dir = |suffix: &str| {
+        let path = plugins.join(suffix);
+        path.canonicalize().map_err(path_error(&path))
+    };
+    let au = source_dir("MacAU")?;
+    let src = source_dir("LinuxVST/src")?;
+    let vst_names = names_in(&src)?;
+    if vst_names.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("no VST processors in {}", src.display()),
+        ));
+    }
+    let au_names: Vec<_> = names_in(&au)?
+        .into_iter()
+        .filter(|n| !profile.single && vst_names.binary_search(n).is_err())
+        .collect();
+    let mut names: Vec<_> = vst_names
+        .iter()
+        .chain(&au_names)
+        .map(String::as_str)
+        .collect();
+    names.sort_unstable();
+
+    let target = profile.dir();
+    fs::create_dir_all(target).map_err(path_error(target))?;
+    let lock = profile.lock_file()?;
+    lock.lock()?;
+    let target = target.canonicalize()?;
+    // An interrupted render must not leave a valid manifest for partial files.
+    fs::write(target.join("effects.txt"), "")?;
+    fs::write(
+        target.join("AUEffectBase.h"),
+        include_str!("../AUEffectBase.h"),
+    )?;
+    fs::write(
+        target.join("reference.hpp"),
+        include_str!("../reference.hpp"),
+    )?;
+    write_signals(&target, "signals", 0, &[])?;
+    // kAlienSpaceship's second stage starts later than the ordinary test ends.
+    write_signals(&target, "tail", 16, &[])?;
+    // Use the fixed 48 kHz case to exercise ten taps in inverse mode and the
+    // reverb bypass at damping zero, with no predelay or distance filtering.
+    write_signals(&target, "inverted", 0, &[1.0, 0.0, 0.0])?;
+    write_signals(&target, "bypass", 0, &[0., 0., 0., 0., 1., 0., 0., 0.])?;
+    // Room uses the ungated wet level in its internal delay taps.
+    write_signals(&target, "room", 0, &[0.58, 0.2, 1.0, 0.8])?;
+    let jobs = thread::available_parallelism()?.get().min(8);
+    thread::scope(|scope| {
+        let mut handles = Vec::new();
+        if !au_names.is_empty() {
+            handles.push(scope.spawn(|| build_batch(&au, &target, &au_names, jobs, profile)));
+        }
+        for (index, batch) in vst_names.chunks(vst_names.len().div_ceil(jobs)).enumerate() {
+            let (src, target) = (&src, &target);
+            handles.push(scope.spawn(move || build_batch(src, target, batch, index, profile)));
+        }
+        // Join every worker, including those that finish after a failed batch.
+        let mut result = Ok(());
+        for handle in handles {
+            let batch = handle
+                .join()
+                .unwrap_or_else(|_| Err(io::Error::other("reference worker panicked")));
+            result = result.and(batch);
+        }
+        result
+    })?;
+    fs::write(target.join("float-effects.txt"), au_names.join("\n"))?;
+    fs::write(target.join("effects.txt"), names.join("\n"))?;
+    writeln!(
+        io::stdout().lock(),
+        "Wrote {} references to {}",
+        names.len(),
+        target.display()
+    )
+}
+
+fn names_in(src: &Path) -> io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in src.read_dir().map_err(path_error(src))? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            let invalid = || {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("invalid effect directory {}", entry.path().display()),
+                )
+            };
+            let name = entry.file_name().into_string().map_err(|_| invalid())?;
+            if !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+                return Err(invalid());
+            }
+            names.push(name);
+        }
+    }
+    names.sort_unstable();
+    Ok(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{apply_corrections, correct_compresaturator, needs_correction, Profile};
+    use std::io;
+
+    #[test]
+    fn only_corrected_profiles_patch_both_precision_paths() {
+        let name = "EveryConsole";
+        let mut source = "int console = (int) A*11.999;\n".repeat(2);
+        let upstream = Profile {
+            upstream: true,
+            ..Profile::default()
+        };
+        assert!(!needs_correction(name, upstream));
+        assert!(needs_correction(name, Profile::default()));
+        apply_corrections(name, &mut source).expect("both precision paths contain the selector");
+        assert_eq!(source.matches("(int)(A*11.999)").count(), 2);
+    }
+
+    #[test]
+    fn changed_source_is_an_error_even_when_only_one_path_matches() {
+        let mut source = "int console = (int) A*11.999;".to_owned();
+        let err = apply_corrections("EveryConsole", &mut source)
+            .expect_err("an incomplete patch must not produce references");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("EveryConsole"));
+        let mut matrix = "a6ZAR[c6ZAR] = 0;".repeat(2);
+        let err = apply_corrections("kStation", &mut matrix)
+            .expect_err("each ZA write requires a corresponding read");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn compressor_edits_require_ordered_markers() {
+        let start = "double temp = inputSampleL;";
+        let end = "if (output < 1.0)";
+        let mut malformed = format!("{end} {start} {start} {end}");
+        assert!(correct_compresaturator(&mut malformed).is_err());
+
+        let mut source = format!("cubic {start} //end pad R\n{end} dither {start} dCount--; {end}");
+        correct_compresaturator(&mut source).expect("both ordered envelope blocks are present");
+        assert_eq!(
+            source,
+            format!("cubic {start} dCount--; {end} dither {start} dCount--; {end}")
+        );
+    }
+}

@@ -1,0 +1,339 @@
+//! ToTape7Mono · Airwindows (MIT)
+use crate::{Descriptor, Kernel, Parameter};
+
+pub(super) const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(
+    "ToTape7Mono",
+    "rstt7m",
+    &[
+        Parameter::new("EncAmt", 0.5),
+        Parameter::new("EncFreq", 0.5),
+        Parameter::new("TapeDrv", 0.5),
+        Parameter::new("Flutter", 0.5),
+        Parameter::new("FlutSpd", 0.5),
+        Parameter::new("Bias", 0.5),
+        Parameter::new("HeadBmp", 0.5),
+        Parameter::new("HeadFrq", 0.142_857_15)
+            .linear(25.0, 200.0)
+            .unit("Hz"),
+        Parameter::new("DecAmt", 0.5),
+        Parameter::new("DecFreq", 0.5),
+    ],
+);
+
+const THRESHOLD1: usize = 2;
+const THRESHOLD2: usize = 5;
+const THRESHOLD3: usize = 8;
+const THRESHOLD4: usize = 11;
+const THRESHOLD5: usize = 14;
+const THRESHOLD6: usize = 17;
+const THRESHOLD7: usize = 20;
+const THRESHOLD8: usize = 23;
+const THRESHOLD9: usize = 26;
+const GSLEW_TOTAL: i32 = 27;
+const HDB_FREQ: usize = 0;
+const HDB_RESO: usize = 1;
+const HDB_A0: usize = 2;
+const HDB_A1: usize = 3;
+const HDB_A2: usize = 4;
+const HDB_B1: usize = 5;
+const HDB_B2: usize = 6;
+const HDB_S_L1: usize = 7;
+const HDB_S_L2: usize = 8;
+#[derive(Debug)]
+struct State {
+    iir_enc_l: f64,
+    d_l: Box<[f64]>,
+    sweep_l: f64,
+    nextmax_l: f64,
+    gcount: i32,
+    gslew: [f64; 27],
+    iir_mid_roller_l: f64,
+    iir_low_cutoff_l: f64,
+    head_bump_l: f64,
+    hdb_a: [f64; 9],
+    hdb_b: [f64; 9],
+    iir_dec_l: f64,
+    last_sample_l: f64,
+    intermediate_l: [f64; 17],
+    was_pos_clip_l: bool,
+    was_neg_clip_l: bool,
+    fpd: u32,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self::initialize(None)
+    }
+}
+
+impl State {
+    fn initialize(old: Option<&mut Self>) -> Self {
+        Self {
+            iir_enc_l: 0.0,
+            d_l: crate::buffer(old.map(|s| &mut s.d_l), 0.0, 1002),
+            sweep_l: std::f64::consts::PI,
+            nextmax_l: 0.5,
+            gcount: 0,
+            gslew: [0.0; 27],
+            iir_mid_roller_l: 0.0,
+            iir_low_cutoff_l: 0.0,
+            head_bump_l: 0.0,
+            hdb_a: [0.0; 9],
+            hdb_b: [0.0; 9],
+            iir_dec_l: 0.0,
+            last_sample_l: 0.0,
+            intermediate_l: [0.0; 17],
+            was_pos_clip_l: false,
+            was_neg_clip_l: false,
+            fpd: 123456789,
+        }
+    }
+}
+
+impl Kernel<10> for State {
+    fn reset(&mut self) {
+        *self = Self::initialize(Some(self));
+    }
+    fn render(
+        &mut self,
+        _precision: crate::Precision,
+        sample_rate: f64,
+        params: &[f32; 10],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let &[control_enc_amt, control_enc_freq, control_tape_drv, control_flutter, control_flut_spd, control_bias, control_head_bmp, control_head_frq, control_dec_amt, control_dec_freq] =
+            params;
+        let overallscale = crate::math::scale(sample_rate);
+        let mut spacing: i32 = f64::floor(overallscale) as i32;
+        spacing = spacing.clamp(1, 16);
+        let dubly_amount = f64::powf(f64::from(control_enc_amt), 3.0) * 0.105468;
+        let iir_enc_freq = f64::from(control_enc_freq) / overallscale;
+        let iir_mid_freq = (f64::from(control_enc_freq) * 0.618 + 0.382) / overallscale;
+        let input_gain = f64::powf(f64::from(control_tape_drv) * 2.0, 2.0);
+        let mut flut_depth = f64::powf(f64::from(control_flutter), 6.0) * overallscale * 50.0;
+        if flut_depth > 498.0 {
+            flut_depth = 498.0;
+        }
+        let flut_frequency: f64 = 0.02 * f64::powf(f64::from(control_flut_spd), 3.0) / overallscale;
+        let bias = f64::from(control_bias) * 2.0 - 1.0;
+        let mut under_bias = f64::powf(bias, 4.0) * 0.25 / overallscale;
+        let mut over_bias = f64::powf(1.0 - bias, 3.0) / overallscale;
+        if bias > 0.0 {
+            under_bias = 0.0;
+        }
+        if bias < 0.0 {
+            over_bias = 1.0 / overallscale;
+        }
+        self.gslew[THRESHOLD9] = over_bias;
+        over_bias *= 1.618033988749895;
+        self.gslew[THRESHOLD8] = over_bias;
+        over_bias *= 1.618033988749895;
+        self.gslew[THRESHOLD7] = over_bias;
+        over_bias *= 1.618033988749895;
+        self.gslew[THRESHOLD6] = over_bias;
+        over_bias *= 1.618033988749895;
+        self.gslew[THRESHOLD5] = over_bias;
+        over_bias *= 1.618033988749895;
+        self.gslew[THRESHOLD4] = over_bias;
+        over_bias *= 1.618033988749895;
+        self.gslew[THRESHOLD3] = over_bias;
+        over_bias *= 1.618033988749895;
+        self.gslew[THRESHOLD2] = over_bias;
+        over_bias *= 1.618033988749895;
+        self.gslew[THRESHOLD1] = over_bias;
+
+        let head_bump_drive = f64::from(control_head_bmp) * 0.1 / overallscale;
+        let head_bump_mix = f64::from(control_head_bmp) * 0.5;
+        self.hdb_a[HDB_FREQ] =
+            f64::from((25.0 + f64::from(control_head_frq) * 175.0) as f32) / sample_rate;
+        self.hdb_b[HDB_FREQ] = self.hdb_a[HDB_FREQ] * 0.9375;
+        self.hdb_b[HDB_RESO] = {
+            self.hdb_a[HDB_RESO] = 0.6180339887498949;
+            self.hdb_a[HDB_RESO]
+        };
+        self.hdb_b[HDB_A1] = {
+            self.hdb_a[HDB_A1] = 0.0;
+            self.hdb_a[HDB_A1]
+        };
+        let mut k = f64::tan(std::f64::consts::PI * self.hdb_a[HDB_FREQ]);
+        let mut norm: f64 = 1.0 / (1.0 + k / self.hdb_a[HDB_RESO] + k * k);
+        self.hdb_a[HDB_A0] = k / self.hdb_a[HDB_RESO] * norm;
+        self.hdb_a[HDB_A2] = -self.hdb_a[HDB_A0];
+        self.hdb_a[HDB_B1] = 2.0 * (k * k - 1.0) * norm;
+        self.hdb_a[HDB_B2] = (1.0 - k / self.hdb_a[HDB_RESO] + k * k) * norm;
+        k = f64::tan(std::f64::consts::PI * self.hdb_b[HDB_FREQ]);
+        norm = 1.0 / (1.0 + k / self.hdb_b[HDB_RESO] + k * k);
+        self.hdb_b[HDB_A0] = k / self.hdb_b[HDB_RESO] * norm;
+        self.hdb_b[HDB_A2] = -self.hdb_b[HDB_A0];
+        self.hdb_b[HDB_B1] = 2.0 * (k * k - 1.0) * norm;
+        self.hdb_b[HDB_B2] = (1.0 - k / self.hdb_b[HDB_RESO] + k * k) * norm;
+        let outly_amount = f64::powf(f64::from(control_dec_amt), 3.0) * 0.109744;
+        let iir_dec_freq = f64::from(control_dec_freq) / overallscale;
+        let sub_curve = f64::sin(f64::from(control_head_bmp) * std::f64::consts::PI);
+        let iir_sub_freq: f64 = sub_curve * 0.008 / overallscale;
+        for (left_sample, _right_sample) in left.iter_mut().zip(right) {
+            let mut input_sample_l: f64 = crate::noise::denormal(*left_sample, self.fpd);
+            let mut doubly: f64;
+            if dubly_amount > 0.0 {
+                self.iir_enc_l =
+                    self.iir_enc_l * (1.0 - iir_enc_freq) + input_sample_l * iir_enc_freq;
+                let mut doubly: f64 = input_sample_l - self.iir_enc_l;
+                doubly = doubly.clamp(-1.0, 1.0);
+                if doubly > 0.0 {
+                    doubly = f64::ln(1.0 + 255.0 * f64::abs(doubly)) / 2.40823996531;
+                }
+                if doubly < 0.0 {
+                    doubly = -f64::ln(1.0 + 255.0 * f64::abs(doubly)) / 2.40823996531;
+                }
+                input_sample_l += doubly * dubly_amount;
+            }
+            if input_gain != 1.0 {
+                input_sample_l *= input_gain;
+            }
+            if flut_depth > 0.0 {
+                if self.gcount < 0 || self.gcount > 999 {
+                    self.gcount = 999;
+                }
+                self.d_l[self.gcount as usize] = input_sample_l;
+                let mut count: i32 = self.gcount;
+                let offset: f64 = flut_depth + flut_depth * f64::sin(self.sweep_l);
+                self.sweep_l += self.nextmax_l * flut_frequency;
+                if self.sweep_l > std::f64::consts::PI * 2.0 {
+                    self.sweep_l -= std::f64::consts::PI * 2.0;
+                    let flut_a: f64 = 0.24 + f64::from(self.fpd) / crate::noise::UINT_MAX * 0.74;
+                    self.nextmax_l = flut_a;
+                }
+                count = i32::wrapping_add(count, f64::floor(offset) as i32);
+                input_sample_l = self.d_l[(count - (if count > 999 { 1000 } else { 0 })) as usize]
+                    * (1.0 - (offset - f64::floor(offset)));
+                input_sample_l += self.d_l
+                    [(count + 1 - (if count + 1 > 999 { 1000 } else { 0 })) as usize]
+                    * (offset - f64::floor(offset));
+                self.gcount -= 1;
+            }
+            if f64::abs(bias) > 0.001 {
+                {
+                    let mut x: i32 = 0;
+                    while x < GSLEW_TOTAL {
+                        if under_bias > 0.0 {
+                            let stuck: f64 =
+                                f64::abs(input_sample_l - self.gslew[x as usize] / 0.975)
+                                    / under_bias;
+                            if stuck < 1.0 {
+                                input_sample_l = input_sample_l * stuck
+                                    + self.gslew[x as usize] / 0.975 * (1.0 - stuck);
+                            }
+                        }
+                        if input_sample_l - self.gslew[x as usize] > self.gslew[(x + 2) as usize] {
+                            input_sample_l = self.gslew[x as usize] + self.gslew[(x + 2) as usize];
+                        }
+                        if -(input_sample_l - self.gslew[x as usize]) > self.gslew[(x + 2) as usize]
+                        {
+                            input_sample_l = self.gslew[x as usize] - self.gslew[(x + 2) as usize];
+                        }
+                        self.gslew[x as usize] = input_sample_l * 0.975;
+                        x = i32::wrapping_add(x, 3);
+                    }
+                }
+            }
+            self.iir_mid_roller_l =
+                self.iir_mid_roller_l * (1.0 - iir_mid_freq) + input_sample_l * iir_mid_freq;
+            let mut highs_sample_l: f64 = input_sample_l - self.iir_mid_roller_l;
+            let mut lows_sample_l: f64 = self.iir_mid_roller_l;
+            if iir_sub_freq > 0.0 {
+                self.iir_low_cutoff_l =
+                    self.iir_low_cutoff_l * (1.0 - iir_sub_freq) + lows_sample_l * iir_sub_freq;
+                lows_sample_l -= self.iir_low_cutoff_l;
+            }
+            lows_sample_l = lows_sample_l.clamp(-1.57079633, 1.57079633);
+            lows_sample_l = f64::sin(lows_sample_l);
+            let mut thinned_high_sample = f64::abs(highs_sample_l) * 1.57079633;
+            if thinned_high_sample > 1.57079633 {
+                thinned_high_sample = 1.57079633;
+            }
+            thinned_high_sample = 1.0 - f64::cos(thinned_high_sample);
+            if highs_sample_l < 0.0 {
+                thinned_high_sample = -thinned_high_sample;
+            }
+            highs_sample_l -= thinned_high_sample;
+            let mut head_bump_sample_l: f64 = 0.0;
+            if head_bump_mix > 0.0 {
+                self.head_bump_l += lows_sample_l * head_bump_drive;
+                self.head_bump_l -= self.head_bump_l
+                    * self.head_bump_l
+                    * self.head_bump_l
+                    * (0.0618 / f64::sqrt(overallscale));
+                let head_biq_sample_l: f64 =
+                    self.head_bump_l * self.hdb_a[HDB_A0] + self.hdb_a[HDB_S_L1];
+                self.hdb_a[HDB_S_L1] = self.head_bump_l * self.hdb_a[HDB_A1]
+                    - head_biq_sample_l * self.hdb_a[HDB_B1]
+                    + self.hdb_a[HDB_S_L2];
+                self.hdb_a[HDB_S_L2] =
+                    self.head_bump_l * self.hdb_a[HDB_A2] - head_biq_sample_l * self.hdb_a[HDB_B2];
+                head_bump_sample_l = head_biq_sample_l * self.hdb_b[HDB_A0] + self.hdb_b[HDB_S_L1];
+                self.hdb_b[HDB_S_L1] = head_biq_sample_l * self.hdb_b[HDB_A1]
+                    - head_bump_sample_l * self.hdb_b[HDB_B1]
+                    + self.hdb_b[HDB_S_L2];
+                self.hdb_b[HDB_S_L2] = head_biq_sample_l * self.hdb_b[HDB_A2]
+                    - head_bump_sample_l * self.hdb_b[HDB_B2];
+            }
+            input_sample_l = lows_sample_l + highs_sample_l + head_bump_sample_l * head_bump_mix;
+            if outly_amount > 0.0 {
+                self.iir_dec_l =
+                    self.iir_dec_l * (1.0 - iir_dec_freq) + input_sample_l * iir_dec_freq;
+                doubly = input_sample_l - self.iir_dec_l;
+                doubly = doubly.clamp(-1.0, 1.0);
+                if doubly > 0.0 {
+                    doubly = f64::ln(1.0 + 255.0 * f64::abs(doubly)) / 2.40823996531;
+                }
+                if doubly < 0.0 {
+                    doubly = -f64::ln(1.0 + 255.0 * f64::abs(doubly)) / 2.40823996531;
+                }
+                input_sample_l -= doubly * outly_amount;
+            }
+            input_sample_l = input_sample_l.clamp(-4.0, 4.0);
+            if self.was_pos_clip_l {
+                if input_sample_l < self.last_sample_l {
+                    self.last_sample_l = 0.7058208 + input_sample_l * 0.2609148;
+                } else {
+                    self.last_sample_l = 0.2491717 + self.last_sample_l * 0.7390851;
+                }
+            }
+            self.was_pos_clip_l = false;
+            if input_sample_l > 0.9549925859 {
+                self.was_pos_clip_l = true;
+                input_sample_l = 0.7058208 + self.last_sample_l * 0.2609148;
+            }
+            if self.was_neg_clip_l {
+                if input_sample_l > self.last_sample_l {
+                    self.last_sample_l = -0.7058208 + input_sample_l * 0.2609148;
+                } else {
+                    self.last_sample_l = -0.2491717 + self.last_sample_l * 0.7390851;
+                }
+            }
+            self.was_neg_clip_l = false;
+            if input_sample_l < -0.9549925859 {
+                self.was_neg_clip_l = true;
+                input_sample_l = -0.7058208 + self.last_sample_l * 0.2609148;
+            }
+            self.intermediate_l[spacing as usize] = input_sample_l;
+            input_sample_l = self.last_sample_l;
+            {
+                let mut x: i32 = spacing;
+                while x > 0 {
+                    self.intermediate_l[(x - 1) as usize] = self.intermediate_l[x as usize];
+                    x -= 1;
+                }
+            }
+            self.last_sample_l = self.intermediate_l[0];
+
+            let expon: i32 = crate::noise::exponent(f64::from(input_sample_l as f32));
+            crate::noise::xorshift(&mut self.fpd);
+            input_sample_l += (f64::from(self.fpd) - 2147483647.0)
+                * 5.5e-36
+                * f64::powf(2.0, f64::from(expon + 62));
+            *left_sample = input_sample_l;
+        }
+    }
+}

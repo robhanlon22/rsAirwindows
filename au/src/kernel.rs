@@ -1,0 +1,231 @@
+//! Processing and latency-compensated bypass. No host pointers enter this module.
+#![forbid(unsafe_code)]
+
+use crate::{BUSY, Status};
+use airwindows_dsp::{Descriptor, Effect, bypass::DryDelay};
+use atomic_refcell::AtomicRefCell;
+use objc2_audio_toolbox::{
+    kAudioUnitErr_FailedInitialization, kAudioUnitErr_InvalidParameterValue,
+};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+
+const MAX_CHANGES: usize = 2_048;
+
+#[derive(Debug)]
+struct Change {
+    id: usize,
+    offset: usize,
+    value: f32,
+}
+
+#[derive(Debug)]
+pub(super) struct Controls {
+    pending: AtomicRefCell<Vec<Change>>,
+    pub(super) params: Box<[AtomicU32]>,
+    pub(super) bypass: AtomicBool,
+}
+
+impl Controls {
+    // Bound both memory and work per callback. Equal-offset changes retain
+    // host order. Hosts normally submit offsets in ascending order.
+    pub(super) fn queue(&self, id: usize, offset: usize, value: f32) -> Status {
+        let mut pending = self.pending.try_borrow_mut().map_err(|_| BUSY)?;
+        if pending.len() == pending.capacity() {
+            return Err(BUSY);
+        }
+        let pos = pending.partition_point(|e| e.offset <= offset);
+        pending.insert(pos, Change { id, offset, value });
+        Ok(())
+    }
+
+    pub(super) fn reset(&self) -> Status {
+        self.pending.try_borrow_mut().map_err(|_| BUSY)?.clear();
+        Ok(())
+    }
+
+    /// Keep the render's parameter snapshot from interleaving with a preset.
+    pub(super) fn restore(&self, values: impl Iterator<Item = f32>, bypass: bool) -> Status {
+        let mut pending = self.pending.try_borrow_mut().map_err(|_| BUSY)?;
+        pending.clear();
+        for (value, param) in values.zip(&self.params) {
+            param.store(value.to_bits(), Relaxed);
+        }
+        self.bypass.store(bypass, Relaxed);
+        Ok(())
+    }
+
+    pub(super) fn new(desc: &Descriptor) -> Self {
+        Self {
+            pending: AtomicRefCell::new(Vec::with_capacity(if desc.params.is_empty() {
+                0
+            } else {
+                MAX_CHANGES
+            })),
+            params: desc
+                .params
+                .iter()
+                .map(|param| AtomicU32::new(param.default.to_bits()))
+                .collect(),
+            bypass: AtomicBool::new(false),
+        }
+    }
+}
+
+pub(super) struct Kernel {
+    effect: Box<dyn Effect>,
+    failed: bool,
+    params: Box<[f32]>,
+    delay: DryDelay,
+    pub(super) audio: [Box<[f64]>; 2],
+    pub(super) input: [Box<[f32]>; 2],
+    pub(super) output: [Box<[f32]>; 2],
+}
+
+impl Kernel {
+    pub(super) fn new(desc: &Descriptor, frames: usize, rate: f64) -> Self {
+        Self {
+            effect: (desc.create)(),
+            failed: false,
+            params: vec![0.0; desc.params.len()].into_boxed_slice(),
+            delay: DryDelay::new(desc.latency_at(rate)),
+            audio: std::array::from_fn(|_| vec![0.0; frames].into_boxed_slice()),
+            input: std::array::from_fn(|_| vec![0.0; frames].into_boxed_slice()),
+            output: std::array::from_fn(|_| vec![0.0; frames].into_boxed_slice()),
+        }
+    }
+
+    /// AU reset preserves host parameters and all preallocated storage.
+    pub(super) fn reset(&mut self) {
+        self.effect.reset();
+        self.delay.reset();
+        self.failed = false;
+    }
+
+    pub(super) fn process(&mut self, controls: &Controls, rate: f64, frames: usize) -> Status {
+        if self.failed {
+            return Err(kAudioUnitErr_FailedInitialization);
+        }
+        if frames == 0 {
+            return Ok(());
+        }
+        let mut pending = controls.pending.try_borrow_mut().map_err(|_| BUSY)?;
+        if pending.last().is_some_and(|e| e.offset >= frames) {
+            pending.clear();
+            return Err(kAudioUnitErr_InvalidParameterValue);
+        }
+        let [a, b] = &mut self.audio;
+        let (left, right) = (&mut a[..frames], &mut b[..frames]);
+        // Snapshot bypass with the controls. A preset arriving while the
+        // processor runs is applied to the next block as a whole.
+        let bypass = controls.bypass.load(Relaxed);
+        if bypass {
+            let [dry_l, dry_r] = &mut self.output;
+            self.delay.capture(left, right, |i, [l, r]| {
+                dry_l[i] = l as f32;
+                dry_r[i] = r as f32;
+            });
+        } else {
+            self.delay.advance(left, right);
+        }
+        for (param, value) in self.params.iter_mut().zip(&controls.params) {
+            *param = f32::from_bits(value.load(Relaxed));
+        }
+        // Keep the effect state current even when bypassed.
+        // Retire partial state until reset if a processor panics. The outer
+        // AU entry point converts the unwind to a failed render.
+        self.failed = true;
+        let mut start = 0;
+        for change in pending.drain(..) {
+            if start < change.offset {
+                self.effect.process_f32(
+                    rate,
+                    &self.params,
+                    &mut left[start..change.offset],
+                    &mut right[start..change.offset],
+                );
+                start = change.offset;
+            }
+            self.params[change.id] = change.value;
+            controls.params[change.id].store(change.value.to_bits(), Relaxed);
+        }
+        // Release the automation queue before processing the rest of the
+        // block. A host restoring state can then clear it during rendering.
+        drop(pending);
+        self.effect
+            .process_f32(rate, &self.params, &mut left[start..], &mut right[start..]);
+        self.failed = false;
+        if !bypass {
+            for (out, input) in self.output.iter_mut().zip(&self.audio) {
+                for (out, &sample) in out[..frames].iter_mut().zip(input) {
+                    let sample = sample as f32;
+                    *out = if sample.is_normal() { sample } else { 0.0 };
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn slew() -> (Controls, Kernel) {
+        let desc = airwindows_dsp::CATALOG
+            .iter()
+            .find(|d| d.name == "Slew4")
+            .expect("test catalog must include Slew4");
+        (Controls::new(desc), Kernel::new(desc, 8, 48_000.0))
+    }
+
+    #[test]
+    fn wet_to_bypass_keeps_prior_dry_samples_and_reset_clears_them() -> Status {
+        let (controls, mut kernel) = slew();
+        kernel.audio[0][..3].copy_from_slice(&[0.0, -0.25, 0.75]);
+        kernel.process(&controls, 48_000.0, 3)?;
+        controls.bypass.store(true, Relaxed);
+        kernel.audio[0].fill(0.0);
+        kernel.process(&controls, 48_000.0, 2)?;
+        assert_eq!(kernel.output[0][..2], [-0.25, 0.75]);
+
+        kernel.audio[0][0] = 1.0;
+        kernel.process(&controls, 48_000.0, 1)?;
+        kernel.reset();
+        kernel.audio[0].fill(0.0);
+        kernel.process(&controls, 48_000.0, 3)?;
+        assert_eq!(kernel.output[0][..3], [0.0; 3]);
+        Ok(())
+    }
+
+    #[test]
+    fn preset_restore_excludes_render_and_clears_pending_automation() -> Status {
+        let (controls, mut kernel) = slew();
+        controls.queue(0, 1, 0.25)?;
+        let values = std::iter::once(0.75).inspect(|_| {
+            assert_eq!(kernel.process(&controls, 48_000.0, 8), Err(BUSY));
+        });
+        controls.restore(values, true)?;
+        kernel.process(&controls, 48_000.0, 8)?;
+        assert_eq!(*kernel.params, [0.75]);
+        assert!(controls.bypass.load(Relaxed));
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_automation_is_rejected_before_render_and_cleared() -> Status {
+        let (controls, mut kernel) = slew();
+        controls.queue(0, 1, 0.25)?;
+        controls.queue(0, 8, 0.75)?;
+        assert_eq!(
+            kernel.process(&controls, 48_000.0, 8),
+            Err(kAudioUnitErr_InvalidParameterValue)
+        );
+        kernel.process(&controls, 48_000.0, 8)?;
+        assert_eq!(*kernel.params, [0.5]);
+        controls.queue(0, 2, 0.25)?;
+        controls.queue(0, 2, 0.75)?;
+        kernel.process(&controls, 48_000.0, 8)?;
+        assert_eq!(*kernel.params, [0.75]);
+        Ok(())
+    }
+}

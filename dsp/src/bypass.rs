@@ -1,0 +1,78 @@
+//! Latency-compensated dry signal for both native hosts.
+
+/// Stereo history shared by the host adapters. Feed it the input before
+/// processing each block, including blocks where the effect is audible.
+#[derive(Debug, Default)]
+pub struct DryDelay {
+    history: Box<[[f64; 2]]>,
+    next: usize,
+}
+
+impl DryDelay {
+    /// Allocate at setup using the effect's latency in samples.
+    pub fn new(latency: u32) -> Self {
+        Self {
+            history: vec![[0.0; 2]; latency as usize].into_boxed_slice(),
+            next: 0,
+        }
+    }
+
+    /// Clear pending samples without reallocating on the audio thread.
+    pub fn reset(&mut self) {
+        self.history.fill([0.0; 2]);
+        self.next = 0;
+    }
+
+    /// Update history when the host already knows it will use the wet output.
+    pub fn advance(&mut self, left: &[f64], right: &[f64]) {
+        if !self.history.is_empty() {
+            self.capture(left, right, |_, _| {});
+        }
+    }
+
+    /// Emit each delayed frame to the host's own scratch buffers. The index
+    /// starts at zero for every block or automation segment.
+    pub fn capture(&mut self, left: &[f64], right: &[f64], mut write: impl FnMut(usize, [f64; 2])) {
+        for (i, (&l, &r)) in left.iter().zip(right).enumerate() {
+            let mut frame = [l, r];
+            if !self.history.is_empty() {
+                std::mem::swap(&mut frame, &mut self.history[self.next]);
+                self.next += 1;
+                if self.next == self.history.len() {
+                    self.next = 0;
+                }
+            }
+            write(i, frame);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_latency_passes_both_channels_at_full_precision() {
+        let mut delay = DryDelay::new(0);
+        let mut dry = [[0.0; 2]; 2];
+        let value = 0.5 + f64::EPSILON;
+        delay.capture(&[value, 1.0], &[-1.0, -value], |i, frame| dry[i] = frame);
+        assert_eq!(dry, [[value, -1.0], [1.0, -value]]);
+    }
+
+    #[test]
+    fn wet_history_wraps_across_segments_and_resets_in_place() {
+        let mut delay = DryDelay::new(2);
+        let storage = delay.history.as_ptr();
+        delay.advance(&[1.0, 2.0, 3.0], &[-1.0, -2.0, -3.0]);
+        let mut dry = [[0.0; 2]; 3];
+        delay.capture(&[4.0, 5.0, 6.0], &[-4.0, -5.0, -6.0], |i, frame| {
+            dry[i] = frame
+        });
+        assert_eq!(dry, [[2.0, -2.0], [3.0, -3.0], [4.0, -4.0]]);
+        delay.reset();
+        assert_eq!(storage, delay.history.as_ptr());
+        delay.capture(&[7.0; 3], &[-7.0; 3], |i, frame| dry[i] = frame);
+        assert_eq!(dry, [[0.0; 2], [0.0; 2], [7.0, -7.0]]);
+    }
+}

@@ -1,0 +1,107 @@
+//! Formatting and text edits for normalized AU and VST3 controls.
+//! Each parameter declares its own unit, scale and menu at the effect site.
+
+use crate::descriptor::{Descriptor, Menu, Scale};
+
+impl Descriptor {
+    /// Unit shown next to the value, or an empty string for a unitless or unknown control.
+    pub fn unit(&self, index: usize) -> &'static str {
+        self.params.get(index).map_or("", |param| param.unit)
+    }
+
+    fn menu(&self, index: usize) -> Option<Menu> {
+        match self.params.get(index)?.scale {
+            Scale::Menu(menu) => Some(menu),
+            _ => None,
+        }
+    }
+
+    /// Number of intervals in a named menu. Zero denotes a continuous control.
+    pub fn menu_steps(&self, index: usize) -> usize {
+        self.menu(index).map_or(0, |menu| menu.labels.len() - 1)
+    }
+
+    /// The selected menu entry, using the same control precision as the DSP.
+    pub fn menu_index(&self, index: usize, normalized: f64) -> Option<usize> {
+        let menu = self.menu(index)?;
+        normalized
+            .is_finite()
+            .then(|| menu.index(normalized.clamp(0.0, 1.0) as f32))
+    }
+
+    /// Format a normalized value. Hosts should show the unit separately.
+    pub fn display(&self, index: usize, normalized: f64) -> String {
+        let Some(param) = self.params.get(index) else {
+            return String::new();
+        };
+        if !normalized.is_finite() {
+            return String::new();
+        }
+        let x = normalized.clamp(0.0, 1.0);
+        if let Scale::Menu(menu) = param.scale {
+            return menu.labels[menu.index(x as f32)].to_owned();
+        }
+        let value = param.plain(x);
+        let mut text = format!("{value:.6}");
+        text.truncate(text.trim_end_matches('0').trim_end_matches('.').len());
+        if text == "-0" {
+            return "0".into();
+        }
+        text
+    }
+
+    /// Parse a DAW text edit without accepting invalid or out-of-range state.
+    pub fn parse_display(&self, index: usize, text: &str) -> Option<f64> {
+        let param = self.params.get(index)?;
+        let text = text.trim();
+        let text = text.strip_suffix(param.unit).unwrap_or(text).trim_end();
+        match param.scale {
+            Scale::Menu(menu) => {
+                let i = menu
+                    .labels
+                    .iter()
+                    .position(|s| s.eq_ignore_ascii_case(text))?;
+                Some(i as f64 / (menu.labels.len() - 1) as f64)
+            }
+            Scale::Custom(_, parse) => parse(text),
+            Scale::Normalized => {
+                let value = text.parse::<f64>().ok()?;
+                (0.0..=1.0).contains(&value).then_some(value)
+            }
+            Scale::Linear { .. } | Scale::Curve(_) => {
+                inverse(|x| param.plain(x), text.parse().ok()?)
+            }
+        }
+    }
+}
+
+// All numeric curves increase monotonically. Invert the same function used
+// for display rather than maintain duplicate formulas. For quantized values
+// choose the center of the matching interval to survive conversion to f32.
+fn inverse(curve: impl Fn(f64) -> f64, value: f64) -> Option<f64> {
+    if !(curve(0.0) - 1.0e-9..=curve(1.0) + 1.0e-9).contains(&value) {
+        return None;
+    }
+    let bound = |upper: bool| {
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for _ in 0..52 {
+            let mid = (lo + hi) * 0.5;
+            let at = curve(mid);
+            if at < value || (upper && at == value) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        (lo + hi) * 0.5
+    };
+    let x = (bound(false) + bound(true)) * 0.5;
+    let x = if x < 1.0e-14 {
+        0.0
+    } else if x > 1.0 - 1.0e-14 {
+        1.0
+    } else {
+        x
+    };
+    ((curve(x) - value).abs() < 1.0e-7).then_some(x)
+}

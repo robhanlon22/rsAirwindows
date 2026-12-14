@@ -1,0 +1,40 @@
+# Working on the Rust port
+
+Develop against this workspace. The original Airwindows repository is maintained separately by Chris Johnson.
+
+Run `./check.sh` before submitting changes. Use `./check.sh --format` to format the whole tree and run Clippy. Both the packaging scripts and [macOS CI](.github/workflows/rust.yml) enforce the same checks. The five crates share the [workspace lints](Cargo.toml), adapted from [BeautifulRust](https://github.com/morganlinton/BeautifulRust). Keep conversions that deliberately round or quantize a signal explicit. For an intentional exception, use a narrowly scoped `#[expect(..., reason = "...")]` and explain the behavior being preserved.
+
+1. Locate the effect's module in [the catalog](dsp/src/effects/mod.rs). Keep the existing ID, parameter order and defaults stable for saved sessions. Put shared algorithms in the DSP crate and host-specific behavior in the adapter that owns it.
+2. Keep memory allocation out of rendering. Retain each effect's state across blocks and reuse its storage on reset. Avoid changing operation order or rounding without measuring both output precisions.
+3. Cover any behavior change with a regression test. For an intentional change from the pinned sources, document the failing case and compare it with the original using the [validation harness](validation/README.md).
+4. Run the [build and checks](README.md#verify). A new processor needs a unique six-character catalog ID, a module entry and an updated catalog completeness test. Both adapters derive their host entries from the catalog. Each standalone build can import the selected effect and shared DSP helpers only. Keep cross-effect code outside `dsp/src/effects/`. Build an isolated pair with `./package.sh both <Name>` and run the two test hosts with the corresponding directory and name.
+
+## Declaring an effect
+
+Use the original, case-sensitive name in the descriptor so source lookups and bundle IDs remain stable. Use `Descriptor::plugin_name()` for host metadata and filenames. It adds `rs` once, so `Balanced` appears as `rsBalanced` under `rsAirwindows`.
+
+Choose `Descriptor::stereo` for a stereo kernel or `Descriptor::mono` for a mono AU that runs independently per channel in a stereo host. Let Rust infer the number of controls. For example, the Balanced effect uses this declaration.
+
+```rust
+pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
+    "Balanced",
+    "rsbala",
+    &[Parameter::new("BitShift", 0.0)
+        .curve(|x| (x * 8.0).trunc())
+        .unit("bits")],
+);
+```
+
+The [Balanced kernel](dsp/src/effects/balanced.rs) implements `Kernel<1>` for `State`. Its `render` method takes `params: &[f32; 1]` and a `crate::Precision`. The compiler checks that the parameter count matches the descriptor. For multiple controls, destructure the array in catalog order, as in [BitShiftPan](dsp/src/effects/bit_shift_pan.rs). The processor validates the host's dynamic parameter list before calling the kernel.
+
+Use `.with_latency(samples)` for fixed latency. Test any new latency through both host adapters, including a bypass change partway through a block. For the standard dither paths, use `noise::Stereo::input` before processing and `output` or `output_decorrelated` afterward. Keep any processor-specific noise draws in their original order.
+
+## Declaring controls
+
+Keep the label, normalized default, unit and scale together in the effect. A plain `Parameter::new` displays a unitless normalized value. Both hosts read the same parameter metadata. Avoid branching on an effect name or a catalog position in shared code.
+
+- Use `.linear(min, max)` for an increasing range. [PurestGain](dsp/src/effects/purest_gain.rs) uses `GAIN.plain(x)` in the kernel to reuse its declared dB range. Use `.decibels()` when the normalized value is an amplitude and zero means silence.
+- Use `.curve(function)` for a monotone nonlinear or stepped readout. The text parser inverts the curve, choosing the center of a step when several values have the same label. [SampleUndelay](dsp/src/effects/sample_undelay.rs) shares its rounding functions between readouts and DSP. Preserve the original arithmetic order and precision when a processor uses a different intermediate representation.
+- Declare a `const` menu and pass it to `.menu(...)`. Select the mode in the kernel with the same menu's `.index(control)`, as in [EveryConsole](dsp/src/effects/every_console.rs). `Menu::new` uses the original VST bins. `Menu::indexed` rounds a one-based Float32 index. `Menu::with_selector` supports other thresholds. Each entry needs a distinct, nonempty label.
+
+Run `cargo test --locked -p airwindows-dsp --test display` for catalog round trips. Cover unusual transitions at adjacent Float32 values and check that typing the displayed value preserves the audible setting.
