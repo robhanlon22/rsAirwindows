@@ -1,0 +1,70 @@
+# rsAirwindows changelog
+
+## Unreleased
+
+The first Rust release covers all 567 effects in the [upstream Mac catalog](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e). These notes include fixes to the original processors and to earlier Rust builds. Effect names below use their upstream spelling.
+
+### Upgrading a session
+
+- Look under **rsAirwindows** for **rsSlew4**, **rsEveryConsole** and the other prefixed names. Rescan the plug-ins if the previous names are still cached. The rename preserves the Rust IDs, filenames, parameter order and state formats.
+- Original Airwindows plug-ins have separate IDs and can stay installed. If you used the combined Rust builds, move those bundles out of the host's search path before installing the standalone equivalents. They share IDs.
+- Recheck timing on tracks using **ResEQ**, **RawGlitters** or **RawTimbers**. ResEQ now reports zero samples of latency. RawGlitters and RawTimbers now report one sample each.
+- Audition **EveryConsole** presets and heavily automated or overdriven passages at a conservative level. Previously unreachable models now work. The stability fixes below can change the sound, and some effects still provide very high gain.
+
+### Plug-ins and controls
+
+- Added independent AUv2 and VST3 bundles for macOS, with 540 effects from the VST processing paths and 27 additional Mac Audio Units. Both formats support 44.1 through 192 kHz. The host supplies the editor. Mono processors use independent state per channel in stereo hosts.
+- Added distinct Rust identities using `rs` on the VST3 class IDs and `rsAw` for the AU manufacturer. Resolved upstream ID collisions by using `bze4` for BezEQ4 and `biqs` for BiquadStereo.
+- Moved units, conversion curves, text edits and menus into each effect's control declarations. All 52 menus use the same selection rules in the display and processor. Removed the 37-control display limit and added compile-time checks for control counts, defaults, ranges and menus.
+- **EveryConsole** now selects all twelve models. Previously the selector rounded before scaling and could reach only two.
+- **SoftClock3** displays the actual Triplet state at the switching threshold. At a normalized value of 0.4 it shows `1`, and entering `0` reliably disables triplets. Existing normalized automation plays as before.
+- **SampleDelay** accepts zero and fractional offsets. **SampleUndelay** uses the same rounding for typed offsets and playback. Both reach the full delay range at 176.4 and 192 kHz, including fine adjustment.
+
+### Audio corrections
+
+| Effects | What changed |
+| --- | --- |
+| ResEQ | Host compensation and bypass now follow the undelayed dry signal. The wet filter and dry/wet mix are unchanged. |
+| BitShiftPan | Zero volume stays muted even when automation approaches the hard-left limit. An attenuation calculation could overflow into gain. |
+| Slew4 | Each channel uses its own filter depth. The processor reports its two-sample lookahead. |
+| Compresaturator | The 32-bit path updates the two channel envelopes independently before advancing the buffer index. |
+| AverMatrix | Maximum width uses all ten taps. Inverting the wet signal leaves the dry gain at unity. |
+| BassAmp, DeBess | BassAmp applies the left channel's own filter correction in both phases. DeBess checks the correct second-phase gain ratio on each channel. |
+| ConsoleX3, ConsoleX3Mono | The compressor waits for a positive threshold before dividing, removing a startup pulse. |
+| ZHighpass | The 64-bit input trim applies once. |
+| NotJustAnotherDither | The 32-bit path returns each channel's selected quantized sample. |
+| RawGlitters, RawTimbers | Keep delayed samples unscaled and quantize the three-sample window at the current setting. Changing Quant or DeRez no longer produces scale-change spikes. |
+| Disintegrate | Preserve the levels of delayed taps and output filter history as Top dB changes. |
+| PocketVerbs | Room mode applies each channel's gate only at the final mix. The right channel no longer gates the left channel's internal taps. |
+| Ultralight3 | Zero damping bypasses the reverb matrix before the wet/dry mix. |
+| kAlienSpaceship, kCathedral5, kStation | The right reverb accumulator combines the current and previous right samples. |
+| SoftClock, Hype | SoftClock handles a zero beat count. Hype updates its filter spacing for the active sample rate. |
+
+Twelve reverbs now advance the right ZA and ZB delays once each. The fifth stage previously advanced ZB twice and left ZA stationary. This affects **kAlienSpaceship, kBeyond, kCathedral4, kCathedral5, kCyberCity, kGuitarHall2, kRockstar, kRockstar2, kStation, kWoodRoom, VerbSixes and VerbSevens**.
+
+### Stability under automation and overload
+
+- **PunchyGuitar** now allocates history for all 16 stages. The old 12-stage buffer was too short even at the default setting.
+- Delay lines in the **ConsoleH, ConsoleX and ConsoleX2** families, **Distance3, Discontapeity, Discontinuity, kCathedral3 and kGuitarHall** wrap negative buffer positions safely.
+- **Ditherbox, NotJustAnotherCD, Righteous4 and StudioTan** handle out-of-range values during leading-digit conversion.
+- **Infinity and Infinity2** stop feedback attenuation at zero to prevent a loud return from reversing polarity and growing on every pass. **kCathedral3, SubTight** and related bass filters limit gain on stored state. **VariMu** keeps smoothing times at or above one sample at high rates.
+- **BassAmp, FathomFive, Dirt and FireAmp** keep cubic stages in their stable range. **AngleFilter, DeEss, Fracture2, PointyGuitar and Verbity2** handle excessive levels in nonlinear stages.
+- **Huge, Pafnuty and Pafnuty2** limit the inputs to the harmonic polynomials while preserving the direct signal. Huge applies trim before the split.
+- **DubCenter, DubSub, Capacitor2 and TapeDelay** limit internal feedback. **MidBump, ConsoleR and ConsoleRMono** attenuate overloaded resonator history together.
+- **Edge, the ConsoleX and ConsoleX2 filters, SmoothEQ, SmoothEQ2, BiquadNonLin, BiquadStack, Parametric, Baxandall2, PitchDelay, TapeDelay2, Isolator2 and Preponderant** constrain stored filter energy during rapid retuning. Paired filter values scale together to preserve their ratio.
+
+### Host behavior
+
+- **AUv2** now reuses a successful render when another consumer requests the same timestamp and frame count. Each consumer gets its own copy. Repeated requests leave input pulls, pending automation, filter history and bypass delay untouched.
+- **AUv2** negotiates the input format from the connected source bus. Connecting a 48 kHz source to a unit with 48 kHz output now works without separately setting the input rate. Invalid replacements preserve the working connection.
+- **AUv2** restores controls and bypass together, clears stale automation and accepts old preset names. Invalid offsets no longer affect the next block. Non-string parameter edits are rejected. Short property reads preserve the caller's buffer and the last error. Post-render observers can read the current error once. Invalid bus requests also set `LastRenderError`.
+- **VST3** resumes partial state transfers, rejects stalled streams and validates the entire state before applying it. Menu indices round-trip through plain values. Invalid automation points no longer split blocks or hide later changes. Parameter-only calls work with no audio frames.
+- Both formats apply automation at sample offsets, keep processor history current during bypass and delay the dry path by the reported latency. Resets clear signal history while retaining controls. Malformed DSP blocks leave audio and processor state intact.
+
+### Build and verification
+
+- Replaced combined binaries with one optimized processor per bundle. The packager uses full link-time optimization and dead stripping, checks each compiler input list, strips local build paths, signs each bundle ad hoc and verifies the archives.
+- Added selective builds and native tests accepting either spelling of each effect name. Fixed standalone module-name collisions with Biquad, Noise and Reverb. Each selection ZIP contains only the selected effects and notices.
+- Check all requested outputs for symlinks, unrelated files, conflicting bundle IDs and incompatible ZIPs before replacing any bundle. Retry temporary-directory cleanup once if Finder creates a file during removal.
+- Shared Rust modules now handle processing, noise and dither, delay storage, reverb networks, gain calculations and bypass. Resets reuse allocations. PocketVerbs shares delay storage across modes and TakeCare shares a cursor across 18 delay paths. The DSP and packaging crates forbid unsafe Rust.
+- Pinned the Rust toolchain and added rustfmt and Clippy checks to packaging and macOS CI, including Rust files reached through macros. Added native host tests, automation stress tests and a reproducible [C++ comparison harness](validation/README.md). See [validation results](VALIDATION.md) for coverage and limits.

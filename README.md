@@ -51,6 +51,8 @@ Keep the originals if old sessions use them. Both adapters support sample rates 
 
 ## Changes that can affect saved sessions
 
+See the [changelog](CHANGELOG.md) for the full list of fixes and upgrade notes. ResEQ now reports zero samples of latency so host compensation and bypass match its undelayed dry path. The mix itself is unchanged.
+
 SoftClock3's Triplet readout and text input now follow its playback threshold. For example, a normalized value of 0.4 plays triplets and now displays `1`. Existing normalized automation plays as before.
 
 The standalone IDs are unchanged. BitShiftPan now stays muted at zero volume even when automation lands extremely close to hard left. EveryConsole now selects all twelve models, so presets using the formerly unreachable models can sound different. RawGlitters and RawTimbers now report one sample of latency. They and Disintegrate preserve the level of stored samples during changes in resolution or gain. Several processors also have overload and feedback protections. See the [test results](VALIDATION.md) for the conditions covered. Monitor at a conservative level when auditioning extreme settings. Some effects intentionally provide very high gain.

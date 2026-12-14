@@ -2,6 +2,18 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The standalone release builds 567 AUv2 bundles and 567 VST3 bundles.
 
+## AU graph and ResEQ regressions
+
+The [changelog](CHANGELOG.md) lists the behavior changes. The following checks reproduced all three review findings against the previous Rust build at `188277068`.
+
+| Check | Previous result | Expected result |
+| --- | --- | --- |
+| Request the same Slew4 block twice at sample zero, 44.1 kHz | Different audio on the second pull | Identical audio for both consumers, with one advance of DSP history |
+| Connect two instances at 48 kHz, set only the destination output rate, then try source bus 1 | The destination accepted a nonexistent output bus | Reject bus 1, keep bus 0 connected, initialize and render at 48 kHz |
+| Compare ResEQ's default dry mix with host-compensated bypass | VST3 reported one sample of latency and bypass started with silence | Both paths return the current input sample |
+
+The [AU cache tests](au/src/render/tests.rs) count upstream pulls and check retries, output ownership, automation, resets, source changes, frame counts and timestamp validity. The [connection tests](au/src/properties.rs) exercise incompatible formats, failed and short property reads, live replacement and disconnection. The [ResEQ regression](dsp/tests/automation.rs) checks both channels at four sample rates.
+
 ## Host names
 
 The [catalog test](dsp/tests/catalog.rs) checks that each plug-in name is exactly `rs` plus its upstream name, with no collisions across either spelling. The packager and both native test hosts rejected a selection containing both `rsSlew4` and `Slew4`. The [AU host](au/examples/au_host.rs) detected the old component name in the previous Slew4 release. The [VST3 host](vst3/examples/check_vst3.rs) detected the old factory vendor in that release.
@@ -66,7 +78,7 @@ The catalog comparison also checked effect order, IDs, names, mono flags, parame
 
 ## Regression coverage
 
-- The workspace passed 70 regular tests in both debug and release. The release stress test ran 512 successive blocks per rate and precision for each effect at 44.1, 48, 88.2, 96, 176.4 and 192 kHz. It changes controls between blocks and checks for nonfinite audio.
+- The workspace passed 76 regular tests in both debug and release. The release stress test ran 512 successive blocks per rate and precision for each effect at 44.1, 48, 88.2, 96, 176.4 and 192 kHz. It changes controls between blocks and checks for nonfinite audio.
 - New regressions check stereo delay advancement, quiet retuning of reflections, PocketVerbs gate independence and noise sequence order. Both hosts exercise bypass changes with pending audio in the delay line.
 - Focused tests cover independent channel detection in Slew4 and Compresaturator, Slew4 latency, AverMatrix DC gain, ConsoleX3 startup, SubTight, VariMu, both Infinity versions and kCathedral3 under sustained automation and fractional delays at maximum range. At 192 kHz SampleDelay and SampleUndelay now reach 100 ms plus the full fine control and one interpolation sample.
 - The DSP has no external crates. The workspace passed formatting checks and Clippy with warnings denied.
@@ -83,7 +95,7 @@ The following stability fixes also cover inputs outside the reference signals.
 | SoftClock and Hype | SoftClock avoids division by a zero beat count. Hype updates the sample-rate-dependent filter spacing. |
 | Delay lines | SampleDelay and SampleUndelay share an interpolating delay sized for 192 kHz. Circular buffers in the console and distance effects handle negative positions when wrapping. |
 
-## Standalone build checks
+## Standalone build checks before the AU graph fixes
 
 Each generated crate imports the selected processor by path. The release build uses full LTO, one code generation unit, optimization level 3 and dead stripping. The packaging tests reject a missing effect, a different effect, any extra processor or the full registry in the compiler inputs.
 
