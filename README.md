@@ -51,7 +51,7 @@ Keep the originals if old sessions use them. Both adapters support sample rates 
 
 ## Changes that can affect saved sessions
 
-See the [changelog](CHANGELOG.md) for the full list of fixes and upgrade notes. ResEQ now reports zero samples of latency so host compensation and bypass match its undelayed dry path. The mix itself is unchanged.
+See the [changelog](CHANGELOG.md) for the full list of fixes and upgrade notes. ResEQ now reports zero samples of latency so host compensation and bypass match its undelayed dry path. The mix itself is unchanged. ClipOnly and [26 other processors](CHANGELOG.md#one-sample-lookahead) now report one sample of lookahead.
 
 SoftClock3's Triplet readout and text input now follow its playback threshold. For example, a normalized value of 0.4 plays triplets and now displays `1`. Existing normalized automation plays as before.
 

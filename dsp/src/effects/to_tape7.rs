@@ -18,7 +18,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
         Parameter::new("DecAmt", 0.5),
         Parameter::new("DecFreq", 0.5),
     ],
-);
+)
+.with_latency(1);
 
 const THRESHOLD1: usize = 2;
 const THRESHOLD2: usize = 5;

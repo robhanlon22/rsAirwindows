@@ -13,7 +13,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
         Parameter::new("Ceiling", 0.75),
         Parameter::new("Mode", 0.0).menu(MODES),
     ],
-);
+)
+.with_latency(1);
 
 #[derive(Debug)]
 struct State {

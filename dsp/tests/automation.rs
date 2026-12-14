@@ -157,6 +157,73 @@ fn res_eq_default_mix_and_bypass_share_the_current_frame() {
 }
 
 #[test]
+fn one_sample_lookahead_matches_bypass_across_blocks() {
+    for name in [
+        "ClipOnly",
+        "ClipOnly2",
+        "ClipOnly3",
+        "ClipSoftly",
+        "FinalClip",
+        "ADClip9",
+        "BeziComp",
+        "BeziCompMono",
+        "Console8BussOut",
+        "Console8LiteBuss",
+        "DitherMeDiskers",
+        "DitherMeTimbers",
+        "FatEQ",
+        "Isolator3",
+        "Mastering",
+        "Mastering2",
+        "MasteringMono",
+        "PointyDeluxe",
+        "Pressure5",
+        "PunchyDeluxe2",
+        "ToTape7",
+        "ToTape7Mono",
+        "ToTape8",
+        "ToTape8Mono",
+        "ToTape9",
+        "ToTape9Mono",
+        "X2Buss",
+    ] {
+        let d = effect(name);
+        // Isolate the fixed output stage from the tape speed modulation.
+        let params: Vec<_> = d
+            .params
+            .iter()
+            .map(|p| if p.name == "Flutter" { 0.0 } else { p.default })
+            .collect();
+        for rate in [44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0] {
+            for single in [false, true] {
+                let mut processor = (d.create)();
+                let mut bypass = airwindows_dsp::bypass::DryDelay::new(d.latency_at(rate));
+                let mut left = [0.0; 33];
+                let mut right = left;
+                left[31] = 0.125;
+                right[31] = -0.125;
+                bypass.advance(&left[..32], &right[..32]);
+                for (l, r) in left.chunks_mut(32).zip(right.chunks_mut(32)) {
+                    if single {
+                        processor.process_f32(rate, &params, l, r);
+                    } else {
+                        processor.process(rate, &params, l, r);
+                    }
+                }
+                // Allow one 16-bit quantization step before the impulse arrives.
+                for channel in [&left, &right] {
+                    assert!(channel[31].abs() <= 1.0 / 32768.0, "{name} at {rate} Hz");
+                    assert!(channel[32].abs() > 1e-4, "{name} at {rate} Hz");
+                }
+                bypass.capture(&[0.0], &[0.0], |_, frame| {
+                    assert_eq!(frame, [0.125, -0.125], "{name} at {rate} Hz");
+                });
+            }
+        }
+    }
+}
+
+#[test]
 fn raw_quantizers_report_the_delayed_middle_sample() {
     for d in [effect("RawGlitters"), effect("RawTimbers")] {
         for rate in [44100.0, 192000.0] {

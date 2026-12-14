@@ -2,7 +2,7 @@
 use crate::{Descriptor, Kernel};
 
 pub(super) const DESCRIPTOR: Descriptor =
-    Descriptor::stereo::<State, _>("DitherMeDiskers", "rsdmdk", &[]);
+    Descriptor::stereo::<State, _>("DitherMeDiskers", "rsdmdk", &[]).with_latency(1);
 
 #[derive(Debug, Default)]
 struct State {

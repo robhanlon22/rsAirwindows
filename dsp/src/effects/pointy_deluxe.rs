@@ -16,7 +16,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
         Parameter::new("Swing", 0.5),
         Parameter::new("Rarely", 0.5),
     ],
-);
+)
+.with_latency(1);
 
 #[derive(Debug)]
 struct State {

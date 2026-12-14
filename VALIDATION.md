@@ -2,6 +2,10 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The standalone release builds 567 AUv2 bundles and 567 VST3 bundles.
 
+## One-sample lookahead
+
+The [timing regression](dsp/tests/automation.rs) sends an impulse on the last frame of a block. In [27 effects](CHANGELOG.md#one-sample-lookahead) the processed impulse reached the next block while bypass advanced a sample early. Both paths now deliver the impulse on the first frame of the next block. The test covers both precisions and six rates from 44.1 to 192 kHz with tape flutter disabled.
+
 ## AU graph and ResEQ regressions
 
 The [changelog](CHANGELOG.md) lists the behavior changes. The following checks reproduced all three review findings against the previous Rust build at `188277068`.

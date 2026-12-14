@@ -16,7 +16,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
         Parameter::new("Swing", 0.5),
         Parameter::new("Bottom", 0.5),
     ],
-);
+)
+.with_latency(1);
 
 const BIP_DV_LA: usize = 0;
 const BIP_DV_LB: usize = 1;

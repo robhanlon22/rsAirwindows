@@ -17,7 +17,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
             .unit("Hz"),
         Parameter::new("Output", 0.5),
     ],
-);
+)
+.with_latency(1);
 
 const THRESHOLD1: usize = 2;
 const THRESHOLD2: usize = 5;

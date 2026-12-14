@@ -5,7 +5,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     "Console8LiteBuss",
     "rsc8bl",
     &[Parameter::new("Fader", 0.5)],
-);
+)
+.with_latency(1);
 
 #[derive(Debug)]
 struct State {

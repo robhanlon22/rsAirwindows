@@ -9,7 +9,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(
         Parameter::new("Speed", 0.5),
         Parameter::new("Dry/Wet", 0.5),
     ],
-);
+)
+.with_latency(1);
 
 const BEZ_AL: usize = 0;
 const BEZ_BL: usize = 1;

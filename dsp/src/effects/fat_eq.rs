@@ -11,7 +11,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
         Parameter::new("Bass", 0.5),
         Parameter::new("Out", 1.0),
     ],
-);
+)
+.with_latency(1);
 
 const PEAR_MAX: i32 = 24;
 const FIG_L: usize = 25;

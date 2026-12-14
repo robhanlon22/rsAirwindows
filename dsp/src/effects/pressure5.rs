@@ -12,7 +12,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
         Parameter::new("Output", 0.5),
         Parameter::new("Dry/Wet", 1.0),
     ],
-);
+)
+.with_latency(1);
 
 const FIX_FREQ: usize = 0;
 const FIX_RESO: usize = 1;

@@ -15,7 +15,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
         Parameter::new("Drive", 0.5),
         Parameter::new("Dither", 1.0).menu(MODES),
     ],
-);
+)
+.with_latency(1);
 
 const PV_AL1: usize = 0;
 const PV_SL1: usize = 1;

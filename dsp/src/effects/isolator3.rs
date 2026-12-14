@@ -5,7 +5,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     "Isolator3",
     "rsison",
     &[Parameter::new("Iso", 0.5), Parameter::new("Q", 0.0)],
-);
+)
+.with_latency(1);
 
 const BIQ_FREQ: usize = 0;
 const BIQ_RESO: usize = 1;

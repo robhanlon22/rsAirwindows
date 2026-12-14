@@ -8,7 +8,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 - Look under **rsAirwindows** for **rsSlew4**, **rsEveryConsole** and the other prefixed names. Rescan the plug-ins if the previous names are still cached. The rename preserves the Rust IDs, filenames, parameter order and state formats.
 - Original Airwindows plug-ins have separate IDs and can stay installed. If you used the combined Rust builds, move those bundles out of the host's search path before installing the standalone equivalents. They share IDs.
-- Recheck timing on tracks using **ResEQ**, **RawGlitters** or **RawTimbers**. ResEQ now reports zero samples of latency. RawGlitters and RawTimbers now report one sample each.
+- Recheck timing on tracks using **ResEQ**, **RawGlitters**, **RawTimbers** or the [processors with one sample of lookahead](#one-sample-lookahead). ResEQ now reports zero samples of latency. RawGlitters and RawTimbers now report one sample each.
 - Audition **EveryConsole** presets and heavily automated or overdriven passages at a conservative level. Previously unreachable models now work. The stability fixes below can change the sound, and some effects still provide very high gain.
 
 ### Plug-ins and controls
@@ -41,6 +41,15 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 | SoftClock, Hype | SoftClock handles a zero beat count. Hype updates its filter spacing for the active sample rate. |
 
 Twelve reverbs now advance the right ZA and ZB delays once each. The fifth stage previously advanced ZB twice and left ZA stationary. This affects **kAlienSpaceship, kBeyond, kCathedral4, kCathedral5, kCyberCity, kGuitarHall2, kRockstar, kRockstar2, kStation, kWoodRoom, VerbSixes and VerbSevens**.
+
+### One-sample lookahead
+
+These processors now report the one sample they hold for clipping or quantization. Hosts can align parallel tracks, and bypass keeps the same timing. The delay added by tape flutter still varies with the controls.
+
+- **Clippers** — ClipOnly, ClipOnly2, ClipOnly3, ClipSoftly, FinalClip and ADClip9.
+- **Dynamics and tone** — BeziComp, BeziCompMono, Console8BussOut, Console8LiteBuss, FatEQ, Isolator3, PointyDeluxe, Pressure5, PunchyDeluxe2 and X2Buss.
+- **Mastering and dither** — Mastering, Mastering2, MasteringMono, DitherMeDiskers and DitherMeTimbers.
+- **Tape** — ToTape7, ToTape8, ToTape9 and their Mono versions.
 
 ### Stability under automation and overload
 

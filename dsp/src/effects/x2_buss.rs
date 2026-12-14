@@ -16,7 +16,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
         Parameter::new("Thresh", 1.0).unit("dyn"),
         Parameter::new("Fader", 0.5),
     ],
-);
+)
+.with_latency(1);
 
 const BIQ_FREQ: usize = 0;
 const BIQ_RESO: usize = 1;

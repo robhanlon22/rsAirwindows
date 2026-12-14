@@ -2,7 +2,8 @@
 use crate::{Descriptor, Kernel, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor =
-    Descriptor::stereo::<State, _>("Console8BussOut", "rsc8bo", &[Parameter::new("Fader", 0.5)]);
+    Descriptor::stereo::<State, _>("Console8BussOut", "rsc8bo", &[Parameter::new("Fader", 0.5)])
+        .with_latency(1);
 
 #[derive(Debug)]
 struct State {
