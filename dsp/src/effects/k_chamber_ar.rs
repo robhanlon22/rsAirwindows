@@ -47,18 +47,64 @@ const DELAY_V: i32 = 191;
 const DELAY_W: i32 = 17;
 const DELAY_X: i32 = 233;
 const DELAY_Y: i32 = 101;
+
+// Just below 88.2 kHz the tank still runs every frame. Its rate is
+// rounded to f32, so a full second can require exactly 88,200 frames.
+const MAX_PREDELAY: usize = 88_200;
+
+#[derive(Debug)]
+struct Predelay {
+    frames: Box<[[f64; 2]]>,
+    previous: [f64; 2],
+    position: f64,
+}
+
+impl Predelay {
+    fn new(old: Option<&mut Self>) -> Self {
+        Self {
+            frames: crate::buffer(old.map(|delay| &mut delay.frames), [0.0; 2], MAX_PREDELAY),
+            previous: [0.0; 2],
+            position: 0.0,
+        }
+    }
+
+    fn process(&mut self, input: [f64; 2], speed: f64, length: usize) -> [f64; 2] {
+        let mut cursor = self.position as usize;
+        self.position -= speed;
+        if self.position < 0.0 {
+            let period = length as f64;
+            // A tiny negative fraction can round up to the period on wrap.
+            // Keep the destination reachable by the backward-moving cursor.
+            self.position = (self.position + period).min(period.next_down());
+        }
+        let destination = self.position as usize;
+        let increment = [
+            (input[0] - self.previous[0]) / speed,
+            (input[1] - self.previous[1]) / speed,
+        ];
+        // Shorter delays move faster. Fill every crossed frame so changing
+        // speed never exposes a gap between adjacent input samples.
+        while cursor != destination {
+            self.frames[cursor] = self.previous;
+            self.previous[0] += increment[0];
+            self.previous[1] += increment[1];
+            cursor = cursor.checked_sub(1).unwrap_or(length - 1);
+        }
+        self.previous = input;
+        self.frames[destination]
+    }
+}
+
 #[derive(Debug)]
 struct State {
     iir_al: f64,
     iir_bl: f64,
     steed_regen_l: f64,
     steed_regen_r: f64,
-    prev_sample_l: f64,
-    prev_sample_r: f64,
+    predelay: Predelay,
     gain_in: f64,
     gain_out_l: f64,
     gain_out_r: f64,
-    delay: f64,
     e_al: [f64; 22],
     e_bl: Box<[f64]>,
     e_cl: [f64; 48],
@@ -145,8 +191,6 @@ struct State {
     a_wr: [f64; 22],
     a_xr: Box<[f64]>,
     a_yr: [f64; 106],
-    a_zl: Box<[f64]>,
-    a_zr: Box<[f64]>,
     feedback_al: f64,
     feedback_bl: f64,
     feedback_cl: f64,
@@ -209,7 +253,6 @@ struct State {
     count_wr: i32,
     count_xr: i32,
     count_yr: i32,
-    count_z: i32,
     interpolation: crate::resample::Interpolator,
     fix_a: crate::biquad::Stereo,
     fix_c: crate::biquad::Stereo,
@@ -242,12 +285,9 @@ impl State {
             iir_bl: 0.0,
             steed_regen_l: 0.0,
             steed_regen_r: 0.0,
-            prev_sample_l: 0.0,
-            prev_sample_r: 0.0,
             gain_in: 0.0,
             gain_out_l: 0.0,
             gain_out_r: 0.0,
-            delay: 0.0,
             e_al: [0.0; 22],
             e_bl: crate::buffer(old.as_deref_mut().map(|s| &mut s.e_bl), 0.0, 508),
             e_cl: [0.0; 48],
@@ -334,8 +374,7 @@ impl State {
             a_wr: [0.0; 22],
             a_xr: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_xr), 0.0, 238),
             a_yr: [0.0; 106],
-            a_zl: crate::buffer(old.as_deref_mut().map(|s| &mut s.a_zl), 0.0, 48015),
-            a_zr: crate::buffer(old.map(|s| &mut s.a_zr), 0.0, 48015),
+            predelay: Predelay::new(old.map(|s| &mut s.predelay)),
             feedback_al: 0.0,
             feedback_bl: 0.0,
             feedback_cl: 0.0,
@@ -398,7 +437,6 @@ impl State {
             count_wr: 1,
             count_xr: 1,
             count_yr: 1,
-            count_z: 1,
             interpolation: crate::resample::Interpolator::default(),
             fix_a: Default::default(),
             fix_c: Default::default(),
@@ -418,8 +456,6 @@ impl State {
             noise: crate::noise::Stereo::default(),
         };
         state.steed_regen_l = state.steed_regen_r;
-        state.prev_sample_r = 0.0;
-        state.prev_sample_l = state.prev_sample_r;
         state.gain_out_r = 1.0;
         state.gain_out_l = 1.0;
         state.gain_in = 1.0;
@@ -453,7 +489,7 @@ impl Kernel<5> for State {
         wet = wet.clamp(0.0, 1.0);
         dry = dry.clamp(0.0, 1.0);
         let regen: f64 = 0.0002825;
-        let adj_predelay: i32 = down_rate as i32;
+        let predelay_length = down_rate as usize;
         self.fix_a.freq = 3059.0 / down_rate;
         self.fix_a.reso = 0.0166464;
         self.fix_d.freq = 217.0 / down_rate;
@@ -512,38 +548,11 @@ impl Kernel<5> for State {
                 input_sample_l = out_sample;
                 out_sample = self.fix_d.right(input_sample_r);
                 input_sample_r = out_sample;
-                self.count_z = f64::floor(self.delay) as i32;
-                self.delay -= speed;
-                if self.delay < 0.0 {
-                    self.delay += f64::from(adj_predelay);
-                }
-                let new_sample_l: f64 = input_sample_l;
-                let new_sample_r: f64 = input_sample_r;
-                let increment_l: f64 = (input_sample_l - self.prev_sample_l) / speed;
-                let increment_r: f64 = (input_sample_r - self.prev_sample_r) / speed;
-                self.a_zl[self.count_z as usize] = self.prev_sample_l;
-                self.a_zr[self.count_z as usize] = self.prev_sample_r;
-                while f64::from(self.count_z) != f64::floor(self.delay) {
-                    self.a_zl[self.count_z as usize] = self.prev_sample_l;
-                    self.a_zr[self.count_z as usize] = self.prev_sample_r;
-                    self.prev_sample_l += increment_l;
-                    self.prev_sample_r += increment_r;
-                    self.count_z -= 1;
-                    if self.count_z < 0 {
-                        self.count_z = i32::wrapping_add(self.count_z, adj_predelay);
-                    }
-                }
-                self.prev_sample_l = new_sample_l;
-                self.prev_sample_r = new_sample_r;
-                self.count_z = f64::floor(self.delay) as i32;
-                self.steed_regen_l = {
-                    input_sample_l = self.a_zl[self.count_z as usize];
-                    input_sample_l
-                };
-                self.steed_regen_r = {
-                    input_sample_r = self.a_zr[self.count_z as usize];
-                    input_sample_r
-                };
+                [input_sample_l, input_sample_r] =
+                    self.predelay
+                        .process([input_sample_l, input_sample_r], speed, predelay_length);
+                self.steed_regen_l = input_sample_l;
+                self.steed_regen_r = input_sample_r;
                 self.iir_bl = self.iir_bl * (1.0 - iir_amount) + input_sample_l * iir_amount;
                 input_sample_l -= self.iir_bl;
                 self.iir_br = self.iir_br * (1.0 - iir_amount) + input_sample_r * iir_amount;
@@ -1439,5 +1448,47 @@ impl Kernel<5> for State {
                 .noise
                 .output([input_sample_l, input_sample_r], precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn longest_predelay_uses_the_full_tank_rate() {
+        let mut chamber = State::default();
+        let frames = chamber.predelay.frames.as_ptr();
+        for precision in [crate::Precision::Single, crate::Precision::Double] {
+            for (rate, length, period) in [
+                (57_600.0, 57_600, 1),
+                (64_000.0, 64_000, 1),
+                (88_199.999, 88_200, 1),
+                (88_200.0, 44_100, 2),
+                (192_000.0, 48_000, 4),
+            ] {
+                chamber.reset();
+                assert_eq!(frames, chamber.predelay.frames.as_ptr());
+                let mut left = vec![0.25; 2 * period];
+                let mut right = vec![-0.25; 2 * period];
+                chamber.render(
+                    precision,
+                    rate,
+                    &[1.0, 1.0, 0.0, 0.0, 1.0],
+                    &mut left,
+                    &mut right,
+                );
+                assert_eq!(chamber.predelay.position as usize, length - 2);
+                assert_ne!(chamber.predelay.frames[length - 1], [0.0; 2]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_fraction_just_before_wrap_reaches_the_last_slot() {
+        let mut delay = Predelay::new(None);
+        delay.position = 1.0_f64.next_down();
+        delay.frames[44_099] = [0.5, -0.5];
+        assert_eq!(delay.process([0.0; 2], 1.0, 44_100), [0.5, -0.5]);
     }
 }

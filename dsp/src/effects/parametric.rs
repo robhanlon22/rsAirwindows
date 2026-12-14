@@ -18,411 +18,119 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-const BIQS_FREQ: usize = 0;
-const BIQS_RESO: usize = 1;
-const BIQS_LEVEL: usize = 2;
-const BIQS_NONLIN: usize = 3;
-const BIQS_TEMP: usize = 4;
-const BIQS_DIS: usize = 5;
-const BIQS_A0: usize = 6;
-const BIQS_B1: usize = 8;
-const BIQS_B2: usize = 9;
-const BIQS_C0: usize = 10;
-const BIQS_D1: usize = 12;
-const BIQS_D2: usize = 13;
-const BIQS_E0: usize = 14;
-const BIQS_F1: usize = 16;
-const BIQS_F2: usize = 17;
-const BIQS_A_L1: usize = 18;
-const BIQS_A_L2: usize = 19;
-const BIQS_A_R1: usize = 20;
-const BIQS_A_R2: usize = 21;
-const BIQS_C_L1: usize = 22;
-const BIQS_C_L2: usize = 23;
-const BIQS_C_R1: usize = 24;
-const BIQS_C_R2: usize = 25;
-const BIQS_E_L1: usize = 26;
-const BIQS_E_L2: usize = 27;
-const BIQS_E_R1: usize = 28;
-const BIQS_E_R2: usize = 29;
-const BIQS_OUT_L: usize = 30;
-const BIQS_OUT_R: usize = 31;
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct State {
-    high: [f64; 32],
-    hmid: [f64; 32],
-    lmid: [f64; 32],
+    bands: [Band; 3],
     noise: crate::noise::Stereo,
+}
+
+#[derive(Default)]
+struct Band {
+    sections: [Section; 3],
+}
+
+#[derive(Default)]
+struct Section {
+    feed: f64,
+    feedback: [f64; 2],
+    history: [[f64; 2]; 2],
+}
+
+impl Section {
+    fn tune(&mut self, k: f64, q: f64) {
+        let norm = 1.0 / (1.0 + k / q + k * k);
+        self.feed = k / q * norm;
+        self.feedback = [2.0 * (k * k - 1.0) * norm, (1.0 - k / q + k * k) * norm];
+    }
+
+    fn filter(&mut self, frame: [f64; 2], drive: f64) -> [f64; 2] {
+        std::array::from_fn(|ch| {
+            let x = frame[ch];
+            let feed = (self.feed * (1.0 + x * drive)).abs().min(1.0);
+            let history = &mut self.history[ch];
+            let output = x * feed + history[0];
+            history[0] = history[1] - output * self.feedback[0];
+            history[1] = x * -feed - output * self.feedback[1];
+            crate::biquad::bound_history::<16>(history, 0);
+            output
+        })
+    }
+}
+
+struct Settings {
+    drive: f64,
+    level: f64,
+}
+
+impl Band {
+    fn tune(&mut self, frequency: f64, drive: f64, resonance: f64) -> Settings {
+        let q = 0.5 + drive * 0.5 + frequency.sqrt() - (1.0 - (1.0 - resonance).powf(2.0))
+            + 0.5
+            + drive * 0.5;
+        let k = (std::f64::consts::PI * frequency).tan();
+        for (section, ratio) in self
+            .sections
+            .iter_mut()
+            .zip([1.93185165, 0.70710678, 0.51763809])
+        {
+            section.tune(k, q * ratio);
+        }
+        let level = drive * 2.0 - 1.0;
+        Settings {
+            drive,
+            level: if level > 0.0 { level * 2.0 } else { level },
+        }
+    }
+
+    fn process(&mut self, input: [f64; 2], settings: &Settings) -> [f64; 2] {
+        let level = settings.level;
+        let mut frame = input.map(|x| x * level.abs());
+        for section in &mut self.sections {
+            frame = section.filter(frame, settings.drive);
+        }
+        frame.map(|x| {
+            if level > 1.0 {
+                x * level * level
+            } else {
+                x * level
+            }
+        })
+    }
 }
 
 impl Kernel<10> for State {
     fn render(
         &mut self,
         precision: crate::Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 10],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_tr_freq, control_treble, control_tr_reso, control_hm_freq, control_high_mid, control_hm_reso, control_lm_freq, control_low_mid, control_lm_reso, control_dry_wet] =
-            params;
-        self.high[BIQS_FREQ] =
-            (f64::powf(f64::from(control_tr_freq), 3.0) * 14500.0 + 1500.0) / sample_rate;
-        if self.high[BIQS_FREQ] < 0.0001 {
-            self.high[BIQS_FREQ] = 0.0001;
-        }
-        self.high[BIQS_NONLIN] = f64::from(control_treble);
-        self.high[BIQS_LEVEL] = self.high[BIQS_NONLIN] * 2.0 - 1.0;
-        if self.high[BIQS_LEVEL] > 0.0 {
-            self.high[BIQS_LEVEL] *= 2.0;
-        }
-        self.high[BIQS_RESO] = 0.5 + self.high[BIQS_NONLIN] * 0.5 + f64::sqrt(self.high[BIQS_FREQ])
-            - (1.0 - f64::powf(1.0 - f64::from(control_tr_reso), 2.0))
-            + 0.5
-            + self.high[BIQS_NONLIN] * 0.5;
-        let mut k = f64::tan(std::f64::consts::PI * self.high[BIQS_FREQ]);
-        let mut norm: f64 = 1.0 / (1.0 + k / (self.high[BIQS_RESO] * 1.93185165) + k * k);
-        self.high[BIQS_A0] = k / (self.high[BIQS_RESO] * 1.93185165) * norm;
-        self.high[BIQS_B1] = 2.0 * (k * k - 1.0) * norm;
-        self.high[BIQS_B2] = (1.0 - k / (self.high[BIQS_RESO] * 1.93185165) + k * k) * norm;
-        norm = 1.0 / (1.0 + k / (self.high[BIQS_RESO] * 0.70710678) + k * k);
-        self.high[BIQS_C0] = k / (self.high[BIQS_RESO] * 0.70710678) * norm;
-        self.high[BIQS_D1] = 2.0 * (k * k - 1.0) * norm;
-        self.high[BIQS_D2] = (1.0 - k / (self.high[BIQS_RESO] * 0.70710678) + k * k) * norm;
-        norm = 1.0 / (1.0 + k / (self.high[BIQS_RESO] * 0.51763809) + k * k);
-        self.high[BIQS_E0] = k / (self.high[BIQS_RESO] * 0.51763809) * norm;
-        self.high[BIQS_F1] = 2.0 * (k * k - 1.0) * norm;
-        self.high[BIQS_F2] = (1.0 - k / (self.high[BIQS_RESO] * 0.51763809) + k * k) * norm;
-        self.hmid[BIQS_FREQ] =
-            (f64::powf(f64::from(control_hm_freq), 3.0) * 6400.0 + 600.0) / sample_rate;
-        if self.hmid[BIQS_FREQ] < 0.0001 {
-            self.hmid[BIQS_FREQ] = 0.0001;
-        }
-        self.hmid[BIQS_NONLIN] = f64::from(control_high_mid);
-        self.hmid[BIQS_LEVEL] = self.hmid[BIQS_NONLIN] * 2.0 - 1.0;
-        if self.hmid[BIQS_LEVEL] > 0.0 {
-            self.hmid[BIQS_LEVEL] *= 2.0;
-        }
-        self.hmid[BIQS_RESO] = 0.5 + self.hmid[BIQS_NONLIN] * 0.5 + f64::sqrt(self.hmid[BIQS_FREQ])
-            - (1.0 - f64::powf(1.0 - f64::from(control_hm_reso), 2.0))
-            + 0.5
-            + self.hmid[BIQS_NONLIN] * 0.5;
-        k = f64::tan(std::f64::consts::PI * self.hmid[BIQS_FREQ]);
-        norm = 1.0 / (1.0 + k / (self.hmid[BIQS_RESO] * 1.93185165) + k * k);
-        self.hmid[BIQS_A0] = k / (self.hmid[BIQS_RESO] * 1.93185165) * norm;
-        self.hmid[BIQS_B1] = 2.0 * (k * k - 1.0) * norm;
-        self.hmid[BIQS_B2] = (1.0 - k / (self.hmid[BIQS_RESO] * 1.93185165) + k * k) * norm;
-        norm = 1.0 / (1.0 + k / (self.hmid[BIQS_RESO] * 0.70710678) + k * k);
-        self.hmid[BIQS_C0] = k / (self.hmid[BIQS_RESO] * 0.70710678) * norm;
-        self.hmid[BIQS_D1] = 2.0 * (k * k - 1.0) * norm;
-        self.hmid[BIQS_D2] = (1.0 - k / (self.hmid[BIQS_RESO] * 0.70710678) + k * k) * norm;
-        norm = 1.0 / (1.0 + k / (self.hmid[BIQS_RESO] * 0.51763809) + k * k);
-        self.hmid[BIQS_E0] = k / (self.hmid[BIQS_RESO] * 0.51763809) * norm;
-        self.hmid[BIQS_F1] = 2.0 * (k * k - 1.0) * norm;
-        self.hmid[BIQS_F2] = (1.0 - k / (self.hmid[BIQS_RESO] * 0.51763809) + k * k) * norm;
-        self.lmid[BIQS_FREQ] =
-            (f64::powf(f64::from(control_lm_freq), 3.0) * 2200.0 + 20.0) / sample_rate;
-        if self.lmid[BIQS_FREQ] < 1e-05 {
-            self.lmid[BIQS_FREQ] = 1e-05;
-        }
-        self.lmid[BIQS_NONLIN] = f64::from(control_low_mid);
-        self.lmid[BIQS_LEVEL] = self.lmid[BIQS_NONLIN] * 2.0 - 1.0;
-        if self.lmid[BIQS_LEVEL] > 0.0 {
-            self.lmid[BIQS_LEVEL] *= 2.0;
-        }
-        self.lmid[BIQS_RESO] = 0.5 + self.lmid[BIQS_NONLIN] * 0.5 + f64::sqrt(self.lmid[BIQS_FREQ])
-            - (1.0 - f64::powf(1.0 - f64::from(control_lm_reso), 2.0))
-            + 0.5
-            + self.lmid[BIQS_NONLIN] * 0.5;
-        k = f64::tan(std::f64::consts::PI * self.lmid[BIQS_FREQ]);
-        norm = 1.0 / (1.0 + k / (self.lmid[BIQS_RESO] * 1.93185165) + k * k);
-        self.lmid[BIQS_A0] = k / (self.lmid[BIQS_RESO] * 1.93185165) * norm;
-        self.lmid[BIQS_B1] = 2.0 * (k * k - 1.0) * norm;
-        self.lmid[BIQS_B2] = (1.0 - k / (self.lmid[BIQS_RESO] * 1.93185165) + k * k) * norm;
-        norm = 1.0 / (1.0 + k / (self.lmid[BIQS_RESO] * 0.70710678) + k * k);
-        self.lmid[BIQS_C0] = k / (self.lmid[BIQS_RESO] * 0.70710678) * norm;
-        self.lmid[BIQS_D1] = 2.0 * (k * k - 1.0) * norm;
-        self.lmid[BIQS_D2] = (1.0 - k / (self.lmid[BIQS_RESO] * 0.70710678) + k * k) * norm;
-        norm = 1.0 / (1.0 + k / (self.lmid[BIQS_RESO] * 0.51763809) + k * k);
-        self.lmid[BIQS_E0] = k / (self.lmid[BIQS_RESO] * 0.51763809) * norm;
-        self.lmid[BIQS_F1] = 2.0 * (k * k - 1.0) * norm;
-        self.lmid[BIQS_F2] = (1.0 - k / (self.lmid[BIQS_RESO] * 0.51763809) + k * k) * norm;
-        let wet = f64::from(control_dry_wet);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            self.high[BIQS_OUT_L] = input_sample_l * f64::abs(self.high[BIQS_LEVEL]);
-            self.high[BIQS_DIS] = f64::abs(
-                self.high[BIQS_A0] * (1.0 + self.high[BIQS_OUT_L] * self.high[BIQS_NONLIN]),
-            );
-            if self.high[BIQS_DIS] > 1.0 {
-                self.high[BIQS_DIS] = 1.0;
-            }
-            self.high[BIQS_TEMP] =
-                self.high[BIQS_OUT_L] * self.high[BIQS_DIS] + self.high[BIQS_A_L1];
-            self.high[BIQS_A_L1] = self.high[BIQS_A_L2] - self.high[BIQS_TEMP] * self.high[BIQS_B1];
-            self.high[BIQS_A_L2] = self.high[BIQS_OUT_L] * -self.high[BIQS_DIS]
-                - self.high[BIQS_TEMP] * self.high[BIQS_B2];
-            crate::biquad::bound_history::<16>(&mut self.high, BIQS_A_L1);
-            self.high[BIQS_OUT_L] = self.high[BIQS_TEMP];
-            self.high[BIQS_DIS] = f64::abs(
-                self.high[BIQS_C0] * (1.0 + self.high[BIQS_OUT_L] * self.high[BIQS_NONLIN]),
-            );
-            if self.high[BIQS_DIS] > 1.0 {
-                self.high[BIQS_DIS] = 1.0;
-            }
-            self.high[BIQS_TEMP] =
-                self.high[BIQS_OUT_L] * self.high[BIQS_DIS] + self.high[BIQS_C_L1];
-            self.high[BIQS_C_L1] = self.high[BIQS_C_L2] - self.high[BIQS_TEMP] * self.high[BIQS_D1];
-            self.high[BIQS_C_L2] = self.high[BIQS_OUT_L] * -self.high[BIQS_DIS]
-                - self.high[BIQS_TEMP] * self.high[BIQS_D2];
-            crate::biquad::bound_history::<16>(&mut self.high, BIQS_C_L1);
-            self.high[BIQS_OUT_L] = self.high[BIQS_TEMP];
-            self.high[BIQS_DIS] = f64::abs(
-                self.high[BIQS_E0] * (1.0 + self.high[BIQS_OUT_L] * self.high[BIQS_NONLIN]),
-            );
-            if self.high[BIQS_DIS] > 1.0 {
-                self.high[BIQS_DIS] = 1.0;
-            }
-            self.high[BIQS_TEMP] =
-                self.high[BIQS_OUT_L] * self.high[BIQS_DIS] + self.high[BIQS_E_L1];
-            self.high[BIQS_E_L1] = self.high[BIQS_E_L2] - self.high[BIQS_TEMP] * self.high[BIQS_F1];
-            self.high[BIQS_E_L2] = self.high[BIQS_OUT_L] * -self.high[BIQS_DIS]
-                - self.high[BIQS_TEMP] * self.high[BIQS_F2];
-            crate::biquad::bound_history::<16>(&mut self.high, BIQS_E_L1);
-            self.high[BIQS_OUT_L] = self.high[BIQS_TEMP];
-            self.high[BIQS_OUT_L] *= self.high[BIQS_LEVEL];
-            if self.high[BIQS_LEVEL] > 1.0 {
-                self.high[BIQS_OUT_L] *= self.high[BIQS_LEVEL];
-            }
-            self.hmid[BIQS_OUT_L] = input_sample_l * f64::abs(self.hmid[BIQS_LEVEL]);
-            self.hmid[BIQS_DIS] = f64::abs(
-                self.hmid[BIQS_A0] * (1.0 + self.hmid[BIQS_OUT_L] * self.hmid[BIQS_NONLIN]),
-            );
-            if self.hmid[BIQS_DIS] > 1.0 {
-                self.hmid[BIQS_DIS] = 1.0;
-            }
-            self.hmid[BIQS_TEMP] =
-                self.hmid[BIQS_OUT_L] * self.hmid[BIQS_DIS] + self.hmid[BIQS_A_L1];
-            self.hmid[BIQS_A_L1] = self.hmid[BIQS_A_L2] - self.hmid[BIQS_TEMP] * self.hmid[BIQS_B1];
-            self.hmid[BIQS_A_L2] = self.hmid[BIQS_OUT_L] * -self.hmid[BIQS_DIS]
-                - self.hmid[BIQS_TEMP] * self.hmid[BIQS_B2];
-            crate::biquad::bound_history::<16>(&mut self.hmid, BIQS_A_L1);
-            self.hmid[BIQS_OUT_L] = self.hmid[BIQS_TEMP];
-            self.hmid[BIQS_DIS] = f64::abs(
-                self.hmid[BIQS_C0] * (1.0 + self.hmid[BIQS_OUT_L] * self.hmid[BIQS_NONLIN]),
-            );
-            if self.hmid[BIQS_DIS] > 1.0 {
-                self.hmid[BIQS_DIS] = 1.0;
-            }
-            self.hmid[BIQS_TEMP] =
-                self.hmid[BIQS_OUT_L] * self.hmid[BIQS_DIS] + self.hmid[BIQS_C_L1];
-            self.hmid[BIQS_C_L1] = self.hmid[BIQS_C_L2] - self.hmid[BIQS_TEMP] * self.hmid[BIQS_D1];
-            self.hmid[BIQS_C_L2] = self.hmid[BIQS_OUT_L] * -self.hmid[BIQS_DIS]
-                - self.hmid[BIQS_TEMP] * self.hmid[BIQS_D2];
-            crate::biquad::bound_history::<16>(&mut self.hmid, BIQS_C_L1);
-            self.hmid[BIQS_OUT_L] = self.hmid[BIQS_TEMP];
-            self.hmid[BIQS_DIS] = f64::abs(
-                self.hmid[BIQS_E0] * (1.0 + self.hmid[BIQS_OUT_L] * self.hmid[BIQS_NONLIN]),
-            );
-            if self.hmid[BIQS_DIS] > 1.0 {
-                self.hmid[BIQS_DIS] = 1.0;
-            }
-            self.hmid[BIQS_TEMP] =
-                self.hmid[BIQS_OUT_L] * self.hmid[BIQS_DIS] + self.hmid[BIQS_E_L1];
-            self.hmid[BIQS_E_L1] = self.hmid[BIQS_E_L2] - self.hmid[BIQS_TEMP] * self.hmid[BIQS_F1];
-            self.hmid[BIQS_E_L2] = self.hmid[BIQS_OUT_L] * -self.hmid[BIQS_DIS]
-                - self.hmid[BIQS_TEMP] * self.hmid[BIQS_F2];
-            crate::biquad::bound_history::<16>(&mut self.hmid, BIQS_E_L1);
-            self.hmid[BIQS_OUT_L] = self.hmid[BIQS_TEMP];
-            self.hmid[BIQS_OUT_L] *= self.hmid[BIQS_LEVEL];
-            if self.hmid[BIQS_LEVEL] > 1.0 {
-                self.hmid[BIQS_OUT_L] *= self.hmid[BIQS_LEVEL];
-            }
-            self.lmid[BIQS_OUT_L] = input_sample_l * f64::abs(self.lmid[BIQS_LEVEL]);
-            self.lmid[BIQS_DIS] = f64::abs(
-                self.lmid[BIQS_A0] * (1.0 + self.lmid[BIQS_OUT_L] * self.lmid[BIQS_NONLIN]),
-            );
-            if self.lmid[BIQS_DIS] > 1.0 {
-                self.lmid[BIQS_DIS] = 1.0;
-            }
-            self.lmid[BIQS_TEMP] =
-                self.lmid[BIQS_OUT_L] * self.lmid[BIQS_DIS] + self.lmid[BIQS_A_L1];
-            self.lmid[BIQS_A_L1] = self.lmid[BIQS_A_L2] - self.lmid[BIQS_TEMP] * self.lmid[BIQS_B1];
-            self.lmid[BIQS_A_L2] = self.lmid[BIQS_OUT_L] * -self.lmid[BIQS_DIS]
-                - self.lmid[BIQS_TEMP] * self.lmid[BIQS_B2];
-            crate::biquad::bound_history::<16>(&mut self.lmid, BIQS_A_L1);
-            self.lmid[BIQS_OUT_L] = self.lmid[BIQS_TEMP];
-            self.lmid[BIQS_DIS] = f64::abs(
-                self.lmid[BIQS_C0] * (1.0 + self.lmid[BIQS_OUT_L] * self.lmid[BIQS_NONLIN]),
-            );
-            if self.lmid[BIQS_DIS] > 1.0 {
-                self.lmid[BIQS_DIS] = 1.0;
-            }
-            self.lmid[BIQS_TEMP] =
-                self.lmid[BIQS_OUT_L] * self.lmid[BIQS_DIS] + self.lmid[BIQS_C_L1];
-            self.lmid[BIQS_C_L1] = self.lmid[BIQS_C_L2] - self.lmid[BIQS_TEMP] * self.lmid[BIQS_D1];
-            self.lmid[BIQS_C_L2] = self.lmid[BIQS_OUT_L] * -self.lmid[BIQS_DIS]
-                - self.lmid[BIQS_TEMP] * self.lmid[BIQS_D2];
-            crate::biquad::bound_history::<16>(&mut self.lmid, BIQS_C_L1);
-            self.lmid[BIQS_OUT_L] = self.lmid[BIQS_TEMP];
-            self.lmid[BIQS_DIS] = f64::abs(
-                self.lmid[BIQS_E0] * (1.0 + self.lmid[BIQS_OUT_L] * self.lmid[BIQS_NONLIN]),
-            );
-            if self.lmid[BIQS_DIS] > 1.0 {
-                self.lmid[BIQS_DIS] = 1.0;
-            }
-            self.lmid[BIQS_TEMP] =
-                self.lmid[BIQS_OUT_L] * self.lmid[BIQS_DIS] + self.lmid[BIQS_E_L1];
-            self.lmid[BIQS_E_L1] = self.lmid[BIQS_E_L2] - self.lmid[BIQS_TEMP] * self.lmid[BIQS_F1];
-            self.lmid[BIQS_E_L2] = self.lmid[BIQS_OUT_L] * -self.lmid[BIQS_DIS]
-                - self.lmid[BIQS_TEMP] * self.lmid[BIQS_F2];
-            crate::biquad::bound_history::<16>(&mut self.lmid, BIQS_E_L1);
-            self.lmid[BIQS_OUT_L] = self.lmid[BIQS_TEMP];
-            self.lmid[BIQS_OUT_L] *= self.lmid[BIQS_LEVEL];
-            if self.lmid[BIQS_LEVEL] > 1.0 {
-                self.lmid[BIQS_OUT_L] *= self.lmid[BIQS_LEVEL];
-            }
-            self.high[BIQS_OUT_R] = input_sample_r * f64::abs(self.high[BIQS_LEVEL]);
-            self.high[BIQS_DIS] = f64::abs(
-                self.high[BIQS_A0] * (1.0 + self.high[BIQS_OUT_R] * self.high[BIQS_NONLIN]),
-            );
-            if self.high[BIQS_DIS] > 1.0 {
-                self.high[BIQS_DIS] = 1.0;
-            }
-            self.high[BIQS_TEMP] =
-                self.high[BIQS_OUT_R] * self.high[BIQS_DIS] + self.high[BIQS_A_R1];
-            self.high[BIQS_A_R1] = self.high[BIQS_A_R2] - self.high[BIQS_TEMP] * self.high[BIQS_B1];
-            self.high[BIQS_A_R2] = self.high[BIQS_OUT_R] * -self.high[BIQS_DIS]
-                - self.high[BIQS_TEMP] * self.high[BIQS_B2];
-            crate::biquad::bound_history::<16>(&mut self.high, BIQS_A_R1);
-            self.high[BIQS_OUT_R] = self.high[BIQS_TEMP];
-            self.high[BIQS_DIS] = f64::abs(
-                self.high[BIQS_C0] * (1.0 + self.high[BIQS_OUT_R] * self.high[BIQS_NONLIN]),
-            );
-            if self.high[BIQS_DIS] > 1.0 {
-                self.high[BIQS_DIS] = 1.0;
-            }
-            self.high[BIQS_TEMP] =
-                self.high[BIQS_OUT_R] * self.high[BIQS_DIS] + self.high[BIQS_C_R1];
-            self.high[BIQS_C_R1] = self.high[BIQS_C_R2] - self.high[BIQS_TEMP] * self.high[BIQS_D1];
-            self.high[BIQS_C_R2] = self.high[BIQS_OUT_R] * -self.high[BIQS_DIS]
-                - self.high[BIQS_TEMP] * self.high[BIQS_D2];
-            crate::biquad::bound_history::<16>(&mut self.high, BIQS_C_R1);
-            self.high[BIQS_OUT_R] = self.high[BIQS_TEMP];
-            self.high[BIQS_DIS] = f64::abs(
-                self.high[BIQS_E0] * (1.0 + self.high[BIQS_OUT_R] * self.high[BIQS_NONLIN]),
-            );
-            if self.high[BIQS_DIS] > 1.0 {
-                self.high[BIQS_DIS] = 1.0;
-            }
-            self.high[BIQS_TEMP] =
-                self.high[BIQS_OUT_R] * self.high[BIQS_DIS] + self.high[BIQS_E_R1];
-            self.high[BIQS_E_R1] = self.high[BIQS_E_R2] - self.high[BIQS_TEMP] * self.high[BIQS_F1];
-            self.high[BIQS_E_R2] = self.high[BIQS_OUT_R] * -self.high[BIQS_DIS]
-                - self.high[BIQS_TEMP] * self.high[BIQS_F2];
-            crate::biquad::bound_history::<16>(&mut self.high, BIQS_E_R1);
-            self.high[BIQS_OUT_R] = self.high[BIQS_TEMP];
-            self.high[BIQS_OUT_R] *= self.high[BIQS_LEVEL];
-            if self.high[BIQS_LEVEL] > 1.0 {
-                self.high[BIQS_OUT_R] *= self.high[BIQS_LEVEL];
-            }
-            self.hmid[BIQS_OUT_R] = input_sample_r * f64::abs(self.hmid[BIQS_LEVEL]);
-            self.hmid[BIQS_DIS] = f64::abs(
-                self.hmid[BIQS_A0] * (1.0 + self.hmid[BIQS_OUT_R] * self.hmid[BIQS_NONLIN]),
-            );
-            if self.hmid[BIQS_DIS] > 1.0 {
-                self.hmid[BIQS_DIS] = 1.0;
-            }
-            self.hmid[BIQS_TEMP] =
-                self.hmid[BIQS_OUT_R] * self.hmid[BIQS_DIS] + self.hmid[BIQS_A_R1];
-            self.hmid[BIQS_A_R1] = self.hmid[BIQS_A_R2] - self.hmid[BIQS_TEMP] * self.hmid[BIQS_B1];
-            self.hmid[BIQS_A_R2] = self.hmid[BIQS_OUT_R] * -self.hmid[BIQS_DIS]
-                - self.hmid[BIQS_TEMP] * self.hmid[BIQS_B2];
-            crate::biquad::bound_history::<16>(&mut self.hmid, BIQS_A_R1);
-            self.hmid[BIQS_OUT_R] = self.hmid[BIQS_TEMP];
-            self.hmid[BIQS_DIS] = f64::abs(
-                self.hmid[BIQS_C0] * (1.0 + self.hmid[BIQS_OUT_R] * self.hmid[BIQS_NONLIN]),
-            );
-            if self.hmid[BIQS_DIS] > 1.0 {
-                self.hmid[BIQS_DIS] = 1.0;
-            }
-            self.hmid[BIQS_TEMP] =
-                self.hmid[BIQS_OUT_R] * self.hmid[BIQS_DIS] + self.hmid[BIQS_C_R1];
-            self.hmid[BIQS_C_R1] = self.hmid[BIQS_C_R2] - self.hmid[BIQS_TEMP] * self.hmid[BIQS_D1];
-            self.hmid[BIQS_C_R2] = self.hmid[BIQS_OUT_R] * -self.hmid[BIQS_DIS]
-                - self.hmid[BIQS_TEMP] * self.hmid[BIQS_D2];
-            crate::biquad::bound_history::<16>(&mut self.hmid, BIQS_C_R1);
-            self.hmid[BIQS_OUT_R] = self.hmid[BIQS_TEMP];
-            self.hmid[BIQS_DIS] = f64::abs(
-                self.hmid[BIQS_E0] * (1.0 + self.hmid[BIQS_OUT_R] * self.hmid[BIQS_NONLIN]),
-            );
-            if self.hmid[BIQS_DIS] > 1.0 {
-                self.hmid[BIQS_DIS] = 1.0;
-            }
-            self.hmid[BIQS_TEMP] =
-                self.hmid[BIQS_OUT_R] * self.hmid[BIQS_DIS] + self.hmid[BIQS_E_R1];
-            self.hmid[BIQS_E_R1] = self.hmid[BIQS_E_R2] - self.hmid[BIQS_TEMP] * self.hmid[BIQS_F1];
-            self.hmid[BIQS_E_R2] = self.hmid[BIQS_OUT_R] * -self.hmid[BIQS_DIS]
-                - self.hmid[BIQS_TEMP] * self.hmid[BIQS_F2];
-            crate::biquad::bound_history::<16>(&mut self.hmid, BIQS_E_R1);
-            self.hmid[BIQS_OUT_R] = self.hmid[BIQS_TEMP];
-            self.hmid[BIQS_OUT_R] *= self.hmid[BIQS_LEVEL];
-            if self.hmid[BIQS_LEVEL] > 1.0 {
-                self.hmid[BIQS_OUT_R] *= self.hmid[BIQS_LEVEL];
-            }
-            self.lmid[BIQS_OUT_R] = input_sample_r * f64::abs(self.lmid[BIQS_LEVEL]);
-            self.lmid[BIQS_DIS] = f64::abs(
-                self.lmid[BIQS_A0] * (1.0 + self.lmid[BIQS_OUT_R] * self.lmid[BIQS_NONLIN]),
-            );
-            if self.lmid[BIQS_DIS] > 1.0 {
-                self.lmid[BIQS_DIS] = 1.0;
-            }
-            self.lmid[BIQS_TEMP] =
-                self.lmid[BIQS_OUT_R] * self.lmid[BIQS_DIS] + self.lmid[BIQS_A_R1];
-            self.lmid[BIQS_A_R1] = self.lmid[BIQS_A_R2] - self.lmid[BIQS_TEMP] * self.lmid[BIQS_B1];
-            self.lmid[BIQS_A_R2] = self.lmid[BIQS_OUT_R] * -self.lmid[BIQS_DIS]
-                - self.lmid[BIQS_TEMP] * self.lmid[BIQS_B2];
-            crate::biquad::bound_history::<16>(&mut self.lmid, BIQS_A_R1);
-            self.lmid[BIQS_OUT_R] = self.lmid[BIQS_TEMP];
-            self.lmid[BIQS_DIS] = f64::abs(
-                self.lmid[BIQS_C0] * (1.0 + self.lmid[BIQS_OUT_R] * self.lmid[BIQS_NONLIN]),
-            );
-            if self.lmid[BIQS_DIS] > 1.0 {
-                self.lmid[BIQS_DIS] = 1.0;
-            }
-            self.lmid[BIQS_TEMP] =
-                self.lmid[BIQS_OUT_R] * self.lmid[BIQS_DIS] + self.lmid[BIQS_C_R1];
-            self.lmid[BIQS_C_R1] = self.lmid[BIQS_C_R2] - self.lmid[BIQS_TEMP] * self.lmid[BIQS_D1];
-            self.lmid[BIQS_C_R2] = self.lmid[BIQS_OUT_R] * -self.lmid[BIQS_DIS]
-                - self.lmid[BIQS_TEMP] * self.lmid[BIQS_D2];
-            crate::biquad::bound_history::<16>(&mut self.lmid, BIQS_C_R1);
-            self.lmid[BIQS_OUT_R] = self.lmid[BIQS_TEMP];
-            self.lmid[BIQS_DIS] = f64::abs(
-                self.lmid[BIQS_E0] * (1.0 + self.lmid[BIQS_OUT_R] * self.lmid[BIQS_NONLIN]),
-            );
-            if self.lmid[BIQS_DIS] > 1.0 {
-                self.lmid[BIQS_DIS] = 1.0;
-            }
-            self.lmid[BIQS_TEMP] =
-                self.lmid[BIQS_OUT_R] * self.lmid[BIQS_DIS] + self.lmid[BIQS_E_R1];
-            self.lmid[BIQS_E_R1] = self.lmid[BIQS_E_R2] - self.lmid[BIQS_TEMP] * self.lmid[BIQS_F1];
-            self.lmid[BIQS_E_R2] = self.lmid[BIQS_OUT_R] * -self.lmid[BIQS_DIS]
-                - self.lmid[BIQS_TEMP] * self.lmid[BIQS_F2];
-            crate::biquad::bound_history::<16>(&mut self.lmid, BIQS_E_R1);
-            self.lmid[BIQS_OUT_R] = self.lmid[BIQS_TEMP];
-            self.lmid[BIQS_OUT_R] *= self.lmid[BIQS_LEVEL];
-            if self.lmid[BIQS_LEVEL] > 1.0 {
-                self.lmid[BIQS_OUT_R] *= self.lmid[BIQS_LEVEL];
-            }
-            let mut parametric: f64 =
-                self.high[BIQS_OUT_L] + self.hmid[BIQS_OUT_L] + self.lmid[BIQS_OUT_L];
-            input_sample_l += parametric * wet;
-            parametric = self.high[BIQS_OUT_R] + self.hmid[BIQS_OUT_R] + self.lmid[BIQS_OUT_R];
-            input_sample_r += parametric * wet;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let [high, treble, hq, mid, high_mid, mq, low, low_mid, lq, wet] = params.map(f64::from);
+        let [a, b, c] = &mut self.bands;
+        let treble = a.tune(
+            ((high.powf(3.0) * 14500.0 + 1500.0) / rate).max(0.0001),
+            treble,
+            hq,
+        );
+        let upper = b.tune(
+            ((mid.powf(3.0) * 6400.0 + 600.0) / rate).max(0.0001),
+            high_mid,
+            mq,
+        );
+        let lower = c.tune(
+            ((low.powf(3.0) * 2200.0 + 20.0) / rate).max(0.00001),
+            low_mid,
+            lq,
+        );
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let high = a.process(input, &treble);
+            let mid = b.process(input, &upper);
+            let low = c.process(input, &lower);
+            let frame = std::array::from_fn(|i| input[i] + (high[i] + mid[i] + low[i]) * wet);
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

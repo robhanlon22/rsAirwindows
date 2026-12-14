@@ -357,3 +357,88 @@ fn extreme_inputs_do_not_stall_the_reducer_or_overflow_distance() {
         }
     }
 }
+
+#[test]
+fn shape_keeps_filter_history_across_host_buffers() {
+    for single in [false, true] {
+        let mut shape = (effect("Shape").create)();
+        let mut render = |split| {
+            shape.reset();
+            let mut left = [0.25; 64];
+            let mut right = [-0.125; 64];
+            let mut process = |l: &mut [f64], r: &mut [f64]| {
+                if single {
+                    shape.process_f32(96000.0, &[0.2, 0.4], l, r);
+                } else {
+                    shape.process(96000.0, &[0.2, 0.4], l, r);
+                }
+            };
+            if split {
+                process(&mut left[..23], &mut right[..23]);
+                process(&mut left[23..], &mut right[23..]);
+            } else {
+                process(&mut left, &mut right);
+            }
+            (left, right)
+        };
+        let (l, r) = render(false);
+        let (other_l, other_r) = render(true);
+        assert_ne!(l[0], l[23]);
+        assert_eq!(&l[23..], &other_l[23..]);
+        assert_eq!(&r[23..], &other_r[23..]);
+    }
+}
+
+#[test]
+fn highpass_and_lowpass_dither_the_returned_float_samples() {
+    for (name, cutoff) in [("Highpass", 0.0), ("Lowpass", 1.0)] {
+        let mut filter = (effect(name).create)();
+        let mut left = [0.25; 64];
+        let mut right = [-0.125; 64];
+        let controls = [cutoff, 0.5, 1.0];
+        filter.process(44100.0, &controls, &mut left, &mut right);
+        assert_eq!(left, [0.25; 64]);
+        assert_eq!(right, [-0.125; 64]);
+        filter.reset();
+        filter.process_f32(44100.0, &controls, &mut left, &mut right);
+        for (samples, input) in [(left, 0.25), (right, -0.125)] {
+            assert!(
+                samples.iter().any(|&x| x != input),
+                "{name} discarded dither"
+            );
+            assert!(samples
+                .iter()
+                .all(|x| (x - input).abs() <= 2.0 * input.abs() * f64::from(f32::EPSILON)));
+        }
+    }
+}
+
+#[test]
+fn bass_feedback_recovers_from_an_overloaded_transient() {
+    for (name, peak) in [("BassKit", 4096.0), ("Deckwrecka", 32.0), ("DubSub2", 64.0)] {
+        let descriptor = effect(name);
+        let params = vec![1.0; descriptor.params.len()];
+        for single in [false, true] {
+            let mut processor = (descriptor.create)();
+            let mut left = [0.0; 2048];
+            let mut right = [0.0; 2048];
+            left[0] = peak;
+            right[0] = peak;
+            for _ in 0..2 {
+                if single {
+                    processor.process_f32(44100.0, &params, &mut left, &mut right);
+                } else {
+                    processor.process(44100.0, &params, &mut left, &mut right);
+                }
+                assert!(
+                    left.iter()
+                        .chain(&right)
+                        .all(|x| x.is_finite() && x.abs() <= 8192.0),
+                    "{name} left unstable feedback in the next samples"
+                );
+                left.fill(0.0);
+                right.fill(0.0);
+            }
+        }
+    }
+}

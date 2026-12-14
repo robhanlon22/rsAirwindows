@@ -9,67 +9,40 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     &[Parameter::new("Polarity", 0.0).menu(MODES)],
 );
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct State {
     noise: crate::noise::Stereo,
+}
+
+fn warm(sample: f64) -> f64 {
+    (sample * 1.57079634).sin() / 1.57079634
 }
 
 impl Kernel<1> for State {
     fn render(
         &mut self,
         precision: crate::Precision,
-        _sample_rate: f64,
+        _rate: f64,
         params: &[f32; 1],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_polarity] = params;
-        let polarity = MODES.index(control_polarity);
-        let mut input_sample_l: f64;
-        let mut input_sample_r: f64;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            [input_sample_l, input_sample_r] = self.noise.input(*left_sample, *right_sample);
-            if polarity == 1 {
-                if input_sample_l < 0.0 {
-                    input_sample_l = -(f64::sin(-input_sample_l * 1.57079634) / 1.57079634);
-                    crate::noise::xorshift(&mut self.noise.left);
-                    crate::noise::xorshift(&mut self.noise.right);
-                    if precision.is_single() {
-                        crate::noise::dither(&mut input_sample_l, self.noise.left, 5.5e-36);
-                        crate::noise::dither(&mut input_sample_r, self.noise.right, 5.5e-36);
-                    }
-                }
-                if input_sample_r < 0.0 {
-                    input_sample_r = -(f64::sin(-input_sample_r * 1.57079634) / 1.57079634);
-                    crate::noise::xorshift(&mut self.noise.left);
-                    crate::noise::xorshift(&mut self.noise.right);
-                    if precision.is_single() {
-                        crate::noise::dither(&mut input_sample_l, self.noise.left, 5.5e-36);
-                        crate::noise::dither(&mut input_sample_r, self.noise.right, 5.5e-36);
-                    }
-                }
-            } else {
-                if input_sample_l > 0.0 {
-                    input_sample_l = f64::sin(input_sample_l * 1.57079634) / 1.57079634;
-                    crate::noise::xorshift(&mut self.noise.left);
-                    crate::noise::xorshift(&mut self.noise.right);
-                    if precision.is_single() {
-                        crate::noise::dither(&mut input_sample_l, self.noise.left, 5.5e-36);
-                        crate::noise::dither(&mut input_sample_r, self.noise.right, 5.5e-36);
-                    }
-                }
-                if input_sample_r > 0.0 {
-                    input_sample_r = f64::sin(input_sample_r * 1.57079634) / 1.57079634;
-                    crate::noise::xorshift(&mut self.noise.left);
-                    crate::noise::xorshift(&mut self.noise.right);
-                    if precision.is_single() {
-                        crate::noise::dither(&mut input_sample_l, self.noise.left, 5.5e-36);
-                        crate::noise::dither(&mut input_sample_r, self.noise.right, 5.5e-36);
-                    }
+        let sign = if MODES.index(params[0]) == 1 {
+            -1.0
+        } else {
+            1.0
+        };
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let mut output = input;
+            // Each active half-wave dithers *both* channels before the next polarity test.
+            for i in 0..2 {
+                if output[i] * sign > 0.0 {
+                    output[i] = warm(output[i] * sign) * sign;
+                    output = self.noise.output(output, precision);
                 }
             }
-            *left_sample = input_sample_l;
-            *right_sample = input_sample_r;
+            [*l, *r] = output;
         }
     }
 }

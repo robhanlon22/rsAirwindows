@@ -52,9 +52,7 @@ impl Channel {
     ) -> f64 {
         let input = crate::noise::denormal(input, self.seed);
 
-        let change = (input - self.recent) - (self.recent - self.delayed);
-        self.envelope = (self.envelope + change.abs()) * 0.9;
-        let depth = (self.envelope.min(FRAC_PI_2).sin() * amount).min(GAINS.len() as f64);
+        let depth = self.track_curvature(input, amount);
         let mut output = self.filter(position, depth);
         self.delayed = self.recent;
         self.recent = input;
@@ -64,6 +62,12 @@ impl Channel {
             crate::noise::dither(&mut output, self.seed, 5.5e-36);
         }
         output
+    }
+
+    fn track_curvature(&mut self, input: f64, amount: f64) -> f64 {
+        let change = (input - self.recent) - (self.recent - self.delayed);
+        self.envelope = (self.envelope + change.abs()) * 0.9;
+        (self.envelope.min(FRAC_PI_2).sin() * amount).min(GAINS.len() as f64)
     }
 
     fn filter(&mut self, position: usize, depth: f64) -> f64 {

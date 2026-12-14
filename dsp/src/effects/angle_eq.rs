@@ -16,217 +16,82 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
+#[derive(Default)]
 struct State {
-    iir_h_position_l: [f64; 37],
-    iir_h_angle_l: [f64; 37],
-    iir_mh_position_l: [f64; 37],
-    iir_mh_angle_l: [f64; 37],
-    iir_ml_position_l: [f64; 37],
-    iir_ml_angle_l: [f64; 37],
-    iir_l_position_l: [f64; 37],
-    iir_l_angle_l: [f64; 37],
-    iir_h_position_r: [f64; 37],
-    iir_h_angle_r: [f64; 37],
-    iir_mh_position_r: [f64; 37],
-    iir_mh_angle_r: [f64; 37],
-    iir_ml_position_r: [f64; 37],
-    iir_ml_angle_r: [f64; 37],
-    iir_l_position_r: [f64; 37],
-    iir_l_angle_r: [f64; 37],
+    channels: [Channel; 2],
     noise: crate::noise::Stereo,
 }
 
-impl Default for State {
+#[derive(Default)]
+struct Channel {
+    high: Bank,
+    mid_low: Bank,
+    mid_high: Bank,
+    low: Bank,
+}
+#[derive(Default)]
+struct Pole {
+    position: f64,
+    angle: f64,
+}
+
+struct Bank([Pole; 35]);
+impl Default for Bank {
     fn default() -> Self {
-        Self {
-            iir_h_position_l: [0.0; 37],
-            iir_h_angle_l: [0.0; 37],
-            iir_mh_position_l: [0.0; 37],
-            iir_mh_angle_l: [0.0; 37],
-            iir_ml_position_l: [0.0; 37],
-            iir_ml_angle_l: [0.0; 37],
-            iir_l_position_l: [0.0; 37],
-            iir_l_angle_l: [0.0; 37],
-            iir_h_position_r: [0.0; 37],
-            iir_h_angle_r: [0.0; 37],
-            iir_mh_position_r: [0.0; 37],
-            iir_mh_angle_r: [0.0; 37],
-            iir_ml_position_r: [0.0; 37],
-            iir_ml_angle_r: [0.0; 37],
-            iir_l_position_r: [0.0; 37],
-            iir_l_angle_r: [0.0; 37],
-            noise: crate::noise::Stereo::default(),
-        }
+        Self(std::array::from_fn(|_| Pole::default()))
     }
 }
 
+impl Bank {
+    fn split(&mut self, mut sample: f64, freq: f64) -> (f64, f64) {
+        let depth = 3.0 + freq * 32.0;
+        let mut high = sample;
+        for pole in &mut self.0[..depth.ceil() as usize] {
+            pole.angle = pole.angle * (1.0 - freq) + (sample - pole.position) * freq;
+            let prediction = (pole.position + pole.angle * freq) * (1.0 - freq);
+            sample = prediction + sample * freq;
+            pole.position = prediction + sample * freq;
+            high -= sample * (1.0 / depth);
+        }
+        (high, sample)
+    }
+}
+
+impl Channel {
+    fn equalize(&mut self, input: f64, [hi, upper, lower, lo]: [f64; 4], gains: [f64; 3]) -> f64 {
+        let (high, _) = self.high.split(input, hi);
+        let (mid, low) = self.mid_low.split(input, lower);
+        let (_, mid) = self.mid_high.split(mid, upper);
+        let (_, low) = self.low.split(low, lo);
+        high * gains[0] + mid * gains[1] + low * gains[2]
+    }
+}
 impl Kernel<8> for State {
     fn render(
         &mut self,
         precision: crate::Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 8],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_high, control_mid, control_low, control_hi_freq, control_m_hi_freq, control_m_lo_freq, control_lo_freq, control_inv_wet] =
-            params;
-        let overallscale = crate::math::scale(sample_rate);
-        let high_vol = f64::powf(f64::from(control_high) * 2.0, 2.0);
-        let mid_vol = f64::powf(f64::from(control_mid) * 2.0, 2.0);
-        let low_vol = f64::powf(f64::from(control_low) * 2.0, 2.0);
-        let h_freq = f64::powf(f64::from(control_hi_freq), overallscale);
-        let mh_freq = f64::powf(f64::from(control_m_hi_freq), overallscale);
-        let ml_freq = f64::powf(f64::from(control_m_lo_freq), overallscale + 3.0);
-        let l_freq = f64::powf(f64::from(control_lo_freq), overallscale + 3.0);
-        let mut dry: f64 = 2.0 - f64::from(control_inv_wet) * 2.0;
-        if dry > 1.0 {
-            dry = 1.0;
-        }
-        let wet = f64::from(control_inv_wet) * 2.0 - 1.0;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
-            let mut mid_sample_l: f64 = input_sample_l;
-            let mut mid_sample_r: f64 = input_sample_r;
-            let mut high_sample_l: f64 = input_sample_l;
-            let mut high_sample_r: f64 = input_sample_r;
-            {
-                let mut count: i32 = 0;
-                while f64::from(count) < 3.0 + h_freq * 32.0 {
-                    self.iir_h_angle_l[count as usize] = self.iir_h_angle_l[count as usize]
-                        * (1.0 - h_freq)
-                        + (input_sample_l - self.iir_h_position_l[count as usize]) * h_freq;
-                    input_sample_l = (self.iir_h_position_l[count as usize]
-                        + self.iir_h_angle_l[count as usize] * h_freq)
-                        * (1.0 - h_freq)
-                        + input_sample_l * h_freq;
-                    self.iir_h_position_l[count as usize] = (self.iir_h_position_l[count as usize]
-                        + self.iir_h_angle_l[count as usize] * h_freq)
-                        * (1.0 - h_freq)
-                        + input_sample_l * h_freq;
-                    high_sample_l -= input_sample_l * (1.0 / (3.0 + h_freq * 32.0));
-                    self.iir_h_angle_r[count as usize] = self.iir_h_angle_r[count as usize]
-                        * (1.0 - h_freq)
-                        + (input_sample_r - self.iir_h_position_r[count as usize]) * h_freq;
-                    input_sample_r = (self.iir_h_position_r[count as usize]
-                        + self.iir_h_angle_r[count as usize] * h_freq)
-                        * (1.0 - h_freq)
-                        + input_sample_r * h_freq;
-                    self.iir_h_position_r[count as usize] = (self.iir_h_position_r[count as usize]
-                        + self.iir_h_angle_r[count as usize] * h_freq)
-                        * (1.0 - h_freq)
-                        + input_sample_r * h_freq;
-                    high_sample_r -= input_sample_r * (1.0 / (3.0 + h_freq * 32.0));
-                    count += 1;
-                }
-            }
-            input_sample_l = mid_sample_l;
-            input_sample_r = mid_sample_r;
-            {
-                let mut count: i32 = 0;
-                while f64::from(count) < 3.0 + ml_freq * 32.0 {
-                    self.iir_mh_angle_l[count as usize] = self.iir_mh_angle_l[count as usize]
-                        * (1.0 - ml_freq)
-                        + (input_sample_l - self.iir_mh_position_l[count as usize]) * ml_freq;
-                    input_sample_l = (self.iir_mh_position_l[count as usize]
-                        + self.iir_mh_angle_l[count as usize] * ml_freq)
-                        * (1.0 - ml_freq)
-                        + input_sample_l * ml_freq;
-                    self.iir_mh_position_l[count as usize] = (self.iir_mh_position_l
-                        [count as usize]
-                        + self.iir_mh_angle_l[count as usize] * ml_freq)
-                        * (1.0 - ml_freq)
-                        + input_sample_l * ml_freq;
-                    mid_sample_l -= input_sample_l * (1.0 / (3.0 + ml_freq * 32.0));
-                    self.iir_mh_angle_r[count as usize] = self.iir_mh_angle_r[count as usize]
-                        * (1.0 - ml_freq)
-                        + (input_sample_r - self.iir_mh_position_r[count as usize]) * ml_freq;
-                    input_sample_r = (self.iir_mh_position_r[count as usize]
-                        + self.iir_mh_angle_r[count as usize] * ml_freq)
-                        * (1.0 - ml_freq)
-                        + input_sample_r * ml_freq;
-                    self.iir_mh_position_r[count as usize] = (self.iir_mh_position_r
-                        [count as usize]
-                        + self.iir_mh_angle_r[count as usize] * ml_freq)
-                        * (1.0 - ml_freq)
-                        + input_sample_r * ml_freq;
-                    mid_sample_r -= input_sample_r * (1.0 / (3.0 + ml_freq * 32.0));
-                    count += 1;
-                }
-            }
-            {
-                let mut count: i32 = 0;
-                while f64::from(count) < 3.0 + mh_freq * 32.0 {
-                    self.iir_ml_angle_l[count as usize] = self.iir_ml_angle_l[count as usize]
-                        * (1.0 - mh_freq)
-                        + (mid_sample_l - self.iir_ml_position_l[count as usize]) * mh_freq;
-                    mid_sample_l = (self.iir_ml_position_l[count as usize]
-                        + self.iir_ml_angle_l[count as usize] * mh_freq)
-                        * (1.0 - mh_freq)
-                        + mid_sample_l * mh_freq;
-                    self.iir_ml_position_l[count as usize] = (self.iir_ml_position_l
-                        [count as usize]
-                        + self.iir_ml_angle_l[count as usize] * mh_freq)
-                        * (1.0 - mh_freq)
-                        + mid_sample_l * mh_freq;
-                    self.iir_ml_angle_r[count as usize] = self.iir_ml_angle_r[count as usize]
-                        * (1.0 - mh_freq)
-                        + (mid_sample_r - self.iir_ml_position_r[count as usize]) * mh_freq;
-                    mid_sample_r = (self.iir_ml_position_r[count as usize]
-                        + self.iir_ml_angle_r[count as usize] * mh_freq)
-                        * (1.0 - mh_freq)
-                        + mid_sample_r * mh_freq;
-                    self.iir_ml_position_r[count as usize] = (self.iir_ml_position_r
-                        [count as usize]
-                        + self.iir_ml_angle_r[count as usize] * mh_freq)
-                        * (1.0 - mh_freq)
-                        + mid_sample_r * mh_freq;
-                    count += 1;
-                }
-            }
-            let mut low_sample_l: f64 = input_sample_l;
-            let mut low_sample_r: f64 = input_sample_r;
-            {
-                let mut count: i32 = 0;
-                while f64::from(count) < 3.0 + l_freq * 32.0 {
-                    self.iir_l_angle_l[count as usize] = self.iir_l_angle_l[count as usize]
-                        * (1.0 - l_freq)
-                        + (low_sample_l - self.iir_l_position_l[count as usize]) * l_freq;
-                    low_sample_l = (self.iir_l_position_l[count as usize]
-                        + self.iir_l_angle_l[count as usize] * l_freq)
-                        * (1.0 - l_freq)
-                        + low_sample_l * l_freq;
-                    self.iir_l_position_l[count as usize] = (self.iir_l_position_l[count as usize]
-                        + self.iir_l_angle_l[count as usize] * l_freq)
-                        * (1.0 - l_freq)
-                        + low_sample_l * l_freq;
-                    self.iir_l_angle_r[count as usize] = self.iir_l_angle_r[count as usize]
-                        * (1.0 - l_freq)
-                        + (low_sample_r - self.iir_l_position_r[count as usize]) * l_freq;
-                    low_sample_r = (self.iir_l_position_r[count as usize]
-                        + self.iir_l_angle_r[count as usize] * l_freq)
-                        * (1.0 - l_freq)
-                        + low_sample_r * l_freq;
-                    self.iir_l_position_r[count as usize] = (self.iir_l_position_r[count as usize]
-                        + self.iir_l_angle_r[count as usize] * l_freq)
-                        * (1.0 - l_freq)
-                        + low_sample_r * l_freq;
-                    count += 1;
-                }
-            }
-            input_sample_l = dry_sample_l * dry
-                + (high_sample_l * high_vol + mid_sample_l * mid_vol + low_sample_l * low_vol)
-                    * wet;
-            input_sample_r = dry_sample_r * dry
-                + (high_sample_r * high_vol + mid_sample_r * mid_vol + low_sample_r * low_vol)
-                    * wet;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let [high, mid, low, hi, upper, lower, lo, mix] = params.map(f64::from);
+        let scale = crate::math::scale(rate);
+        let cutoffs = [
+            hi.powf(scale),
+            upper.powf(scale),
+            lower.powf(scale + 3.0),
+            lo.powf(scale + 3.0),
+        ];
+        let gains = [high, mid, low].map(|x| (x * 2.0).powf(2.0));
+        let wet = mix * 2.0 - 1.0;
+        let dry = (2.0 - mix * 2.0).min(1.0);
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let frame = std::array::from_fn(|i| {
+                input[i] * dry + self.channels[i].equalize(input[i], cutoffs, gains) * wet
+            });
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

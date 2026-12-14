@@ -1,20 +1,13 @@
 //! kCathedral5 · Airwindows (MIT)
 use crate::{
     reverb::{Reverb, Room},
-    Descriptor, Parameter,
+    Descriptor,
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     "kCathedral5",
     "rskct5",
-    &[
-        Parameter::new("Regen", 0.5),
-        Parameter::new("Derez", 0.5),
-        Parameter::new("Filter", 0.24),
-        Parameter::new("EarlyRF", 0.5),
-        Parameter::new("Positin", 0.5),
-        Parameter::new("Dry/Wet", 0.5),
-    ],
+    &crate::reverb::positioned(0.24, 0.5),
 );
 
 type State = Reverb<Cathedral>;

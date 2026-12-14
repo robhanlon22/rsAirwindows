@@ -1,5 +1,5 @@
 //! VariMu · Airwindows (MIT)
-use crate::{math, Descriptor, Kernel, Parameter};
+use crate::{linked::pressure::Envelope, math, Descriptor, Kernel, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     "VariMu",
@@ -11,30 +11,6 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
         Parameter::new("Dry/Wet", 1.0),
     ],
 );
-
-struct Envelope {
-    speed: f64,
-    gain: f64,
-}
-
-impl Envelope {
-    fn update(&mut self, power: f64, settings: &Settings) -> f64 {
-        let speed = self.speed;
-        if power > settings.threshold {
-            let attack = speed.sqrt();
-            let target = (settings.threshold / power).max(settings.threshold);
-            self.gain = (self.gain * (attack - 1.0) + target) / attack;
-        } else {
-            let release = speed * speed;
-            self.gain = (self.gain * (release - 1.0) + 1.0) / release;
-        }
-        // At high sample rates and maximum Speed, the target can be below one
-        // sample. Negative smoothing weights then amplify previous gain errors.
-        let next = speed * (speed - 1.0) + power * settings.release + settings.fastest;
-        self.speed = (next / speed).max(1.0);
-        (self.gain + self.gain.powf(2.0)) / 2.0
-    }
-}
 
 struct Settings {
     threshold: f64,
@@ -73,10 +49,7 @@ struct Channel {
 impl Channel {
     fn new(noise: i32, seed: u32) -> Self {
         Self {
-            envelopes: std::array::from_fn(|_| Envelope {
-                speed: 10000.0,
-                gain: 1.0,
-            }),
+            envelopes: [Envelope::default(); 2],
             previous: 0.0,
             noise,
             seed,
@@ -93,7 +66,13 @@ impl Channel {
         let dry = crate::noise::residue(input, &mut self.noise);
         let level = dry.abs().min(self.previous.abs());
         self.previous = dry;
-        let gain = self.envelopes[lane].update(level * level, settings);
+        let gain = self.envelopes[lane].track(
+            level * level,
+            settings.threshold,
+            settings.release,
+            settings.fastest,
+        );
+        let gain = (gain + gain.powf(2.0)) / 2.0;
         let wet = dry * settings.makeup * gain * settings.output;
         let mut output = dry * (1.0 - settings.wet) + wet * settings.wet;
         crate::noise::xorshift(&mut self.seed);

@@ -16,8 +16,6 @@ impl Kernel<0> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            *right_sample = *left_sample;
-        }
+        right.copy_from_slice(left);
     }
 }

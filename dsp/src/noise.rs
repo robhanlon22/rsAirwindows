@@ -29,7 +29,7 @@ impl Stereo {
 
     // Both host precisions advance the generators, even when no noise is added.
     #[inline]
-    fn advance(&mut self) {
+    pub(crate) fn advance(&mut self) {
         xorshift(&mut self.left);
         xorshift(&mut self.right);
     }
@@ -110,10 +110,12 @@ pub(crate) fn dither(x: &mut f64, seed: u32, weight: f64) {
     *x += (f64::from(seed) - f64::from(i32::MAX)) * weight * (2.0_f64).powi(e + 62);
 }
 
+pub(crate) const DENORMAL_THRESHOLD: f64 = 1.18e-23;
+
 /// The original denormal guard uses the pre-shift random state.
 #[inline]
 pub(crate) fn denormal(sample: f64, seed: u32) -> f64 {
-    if sample.abs() < 1.18e-23 {
+    if sample.abs() < DENORMAL_THRESHOLD {
         f64::from(seed) * 1.18e-17
     } else {
         sample
@@ -135,6 +137,81 @@ pub(crate) fn residue(input: f64, source: &mut i32) -> f64 {
     } else {
         sample
     }
+}
+
+/// The random walks alternate direction every sample. At irregular intervals
+/// their direction is reset toward zero, using a shared quadratic sequence.
+pub(crate) struct WalkClock {
+    position: i32,
+    remaining: i32,
+}
+impl Default for WalkClock {
+    fn default() -> Self {
+        Self {
+            position: 99_999_999,
+            remaining: 0,
+        }
+    }
+}
+impl WalkClock {
+    pub(crate) fn tick(&mut self, moduli: &[i32]) -> bool {
+        self.remaining = self.remaining.wrapping_sub(1);
+        if self.remaining >= 0 {
+            return false;
+        }
+        self.position = self.position.wrapping_add(1);
+        self.remaining = self.position;
+        for &modulus in moduli {
+            self.remaining = self.remaining.wrapping_mul(self.remaining) % modulus;
+        }
+        true
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Walk {
+    level: f64,
+    positive: bool,
+    pub(crate) filters: [f64; 2],
+    history: [f64; 10],
+}
+impl Walk {
+    pub(crate) fn clear(&mut self) {
+        self.level = 0.0;
+        self.filters.fill(0.0);
+        self.history.fill(0.0);
+    }
+    pub(crate) fn reverse(&mut self) {
+        self.positive = !self.positive;
+    }
+    pub(crate) fn step(&mut self, seed: u32, turn: bool, cutoff: f64, lane: usize) -> f64 {
+        if turn {
+            self.positive = self.level < 0.0;
+        }
+        let draw = f64::from(seed) / UINT_MAX;
+        self.level += if self.positive { draw } else { -draw };
+        self.filters[lane] = self.filters[lane] * (1.0 - cutoff) + self.level * cutoff;
+        self.filters[lane]
+    }
+    pub(crate) fn smooth(&mut self, x: f64, weights: &[f64; 10]) -> f64 {
+        self.history.rotate_right(1);
+        self.history[0] = x;
+        self.history
+            .iter()
+            .zip(weights)
+            .map(|(sample, weight)| sample * weight)
+            .sum()
+    }
+}
+
+pub(crate) fn smoothing_weights(width: f64) -> [f64; 10] {
+    let length = width * 9.0 + 1.0;
+    let mut remaining = length;
+    std::array::from_fn(|_| {
+        let weight = remaining.min(1.0);
+        remaining -= weight;
+        weight / length
+    })
 }
 
 #[cfg(test)]

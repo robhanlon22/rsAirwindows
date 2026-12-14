@@ -9,63 +9,28 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     &[Parameter::new("Q", 0.5).menu(MODES)],
 );
 
-#[derive(Debug)]
+#[derive(Default)]
 struct State {
-    fix_a: crate::biquad::Stereo,
+    filter: crate::biquad::Stereo,
     noise: crate::noise::Stereo,
 }
-
-impl Default for State {
-    fn default() -> Self {
-        let mut state = Self {
-            fix_a: Default::default(),
-            noise: crate::noise::Stereo::default(),
-        };
-        state.fix_a.reso = 0.7071;
-        state
-    }
-}
-
 impl Kernel<1> for State {
     fn render(
         &mut self,
         precision: crate::Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 1],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_q] = params;
-        self.fix_a.freq = 21000.0 / sample_rate;
-        match MODES.index(control_q) {
-            0 => {
-                self.fix_a.reso = 3.19622661;
-            }
-            1 => {
-                self.fix_a.reso = 1.10134463;
-            }
-            2 => {
-                self.fix_a.reso = 0.70710678;
-            }
-            3 => {
-                self.fix_a.reso = 0.56116312;
-            }
-            4 => {
-                self.fix_a.reso = 0.50623256;
-            }
-            _ => {}
-        }
-        self.fix_a.tune_lowpass();
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let mut temp: f64 = self.fix_a.left(input_sample_l);
-            input_sample_l = temp;
-            temp = self.fix_a.right(input_sample_r);
-            input_sample_r = temp;
-            [*left_sample, *right_sample] = self
+        self.filter.freq = 21000.0 / rate;
+        self.filter.reso = crate::filters::limits::FIVE[4 - MODES.index(params[0])];
+        self.filter.tune_lowpass();
+        for (l, r) in left.iter_mut().zip(right) {
+            let [a, b] = self.noise.input(*l, *r);
+            [*l, *r] = self
                 .noise
-                .output([input_sample_l, input_sample_r], precision);
+                .output([self.filter.left(a), self.filter.right(b)], precision);
         }
     }
 }

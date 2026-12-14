@@ -11,19 +11,34 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     &[Parameter::new("Monotor", 0.0).menu(MODES)],
 );
 
-const K_BYPASS: i32 = 0;
-const K_MONO: i32 = 1;
-const K_MONOR: i32 = 2;
-const K_MONOL: i32 = 3;
-const K_SIDE: i32 = 4;
-const K_SIDEM: i32 = 5;
-const K_SIDER: i32 = 6;
-const K_SIDEL: i32 = 7;
+const K_BYPASS: usize = 0;
+const K_MONO: usize = 1;
+const K_MONOR: usize = 2;
+const K_MONOL: usize = 3;
+const K_SIDE: usize = 4;
+const K_SIDEM: usize = 5;
+const K_SIDER: usize = 6;
+const K_SIDEL: usize = 7;
 #[derive(Debug, Default)]
 struct State {
     noise: crate::noise::Stereo,
 }
 
+fn monitor(mode: usize, input: [f64; 2]) -> [f64; 2] {
+    let [mid, side] = crate::routing::sum_difference(input);
+    let mono = mid / 2.0;
+    let [a, b] = crate::routing::decode(0.0, side);
+    match mode {
+        K_MONO => [mono; 2],
+        K_MONOR => [0.0, mono],
+        K_MONOL => [mono, 0.0],
+        K_SIDE => [a, b],
+        K_SIDEM => [-a, b],
+        K_SIDER => [0.0, b],
+        K_SIDEL => [-a, 0.0],
+        _ => input,
+    }
+}
 impl Kernel<1> for State {
     fn render(
         &mut self,
@@ -33,41 +48,14 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_monotor] = params;
-        let processing = MODES.index(control_monotor) as i32;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let mut mid: f64 = input_sample_l + input_sample_r;
-            let mut side: f64 = input_sample_l - input_sample_r;
-            if processing == K_MONO || processing == K_MONOR || processing == K_MONOL {
-                side = 0.0;
-            }
-            if processing == K_SIDE
-                || processing == K_SIDEM
-                || processing == K_SIDER
-                || processing == K_SIDEL
-            {
-                mid = 0.0;
-            }
-            input_sample_l = (mid + side) / 2.0;
-            input_sample_r = (mid - side) / 2.0;
-            if processing == K_SIDEM || processing == K_SIDER || processing == K_SIDEL {
-                input_sample_l = -input_sample_l;
-            }
-            if processing == K_MONOR || processing == K_SIDER {
-                input_sample_l = 0.0;
-            }
-            if processing == K_MONOL || processing == K_SIDEL {
-                input_sample_r = 0.0;
-            }
-            if processing == K_BYPASS {
-                input_sample_l = *left_sample;
-                input_sample_r = *right_sample;
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let mode = MODES.index(params[0]);
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = if mode == K_BYPASS {
+                [*l, *r]
+            } else {
+                self.noise.input(*l, *r)
+            };
+            [*l, *r] = self.noise.output(monitor(mode, input), precision);
         }
     }
 }

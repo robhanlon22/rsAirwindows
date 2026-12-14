@@ -40,10 +40,42 @@ impl State {
     }
 }
 
+fn split(history: &mut [f64], position: usize, input: f64, length: usize) -> f64 {
+    let weight = 2.0 / length as f64;
+    let mut mid = input;
+    for offset in [0, 20, 40] {
+        let start = position + offset;
+        history[start] = mid;
+        history[start + 60] = mid;
+        let (recent, older) = history[start..start + length].split_at(length / 2);
+        mid = 0.0;
+        for &sample in recent.iter() {
+            mid += sample * weight;
+        }
+        mid += mid * 0.125;
+        for &sample in older.iter() {
+            mid -= sample * 0.125 * weight;
+        }
+    }
+    mid
+}
+
+fn bass_band(history: &mut [f64], mut input: f64, amount: f64) -> f64 {
+    for stage in &mut history[..3] {
+        *stage = *stage * (1.0 - amount) + input * amount;
+        if stage.abs() < 1.18e-37 {
+            *stage = 0.0;
+        }
+        input = *stage;
+    }
+    input
+}
+
 impl Kernel<3> for State {
     fn reset(&mut self) {
         *self = Self::initialize(Some(self));
     }
+
     fn render(
         &mut self,
         precision: crate::Precision,
@@ -52,125 +84,21 @@ impl Kernel<3> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_treble, control_mid, control_bass] = params;
-        let overallscale = crate::math::scale(sample_rate);
-        let mut cycle_end: i32 = f64::floor(overallscale) as i32;
-        cycle_end = cycle_end.clamp(1, 4);
-        let treble = f64::from(control_treble) * 2.0;
-        let mid = f64::from(control_mid) * 2.0;
-        let bass = f64::from(control_bass) * 2.0;
-        let iir_amount: f64 = 0.125 / f64::from(cycle_end);
-        let limit: i32 = i32::wrapping_mul(4, cycle_end);
-        let divisor: f64 = 2.0 / f64::from(limit);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
-            self.hullp -= 1;
-            if self.hullp < 0 {
-                self.hullp = i32::wrapping_add(self.hullp, 60);
-            }
-            self.hull_l[self.hullp as usize] = {
-                self.hull_l[(self.hullp + 60) as usize] = input_sample_l;
-                self.hull_l[(self.hullp + 60) as usize]
-            };
-            self.hull_r[self.hullp as usize] = {
-                self.hull_r[(self.hullp + 60) as usize] = input_sample_r;
-                self.hull_r[(self.hullp + 60) as usize]
-            };
-            let mut x: i32 = self.hullp;
-            let mut mid_sample_l: f64 = 0.0;
-            let mut mid_sample_r: f64 = 0.0;
-            while x < self.hullp + limit / 2 {
-                mid_sample_l += self.hull_l[x as usize] * divisor;
-                mid_sample_r += self.hull_r[x as usize] * divisor;
-                x += 1;
-            }
-            mid_sample_l += mid_sample_l * 0.125;
-            mid_sample_r += mid_sample_r * 0.125;
-            while x < self.hullp + limit {
-                mid_sample_l -= self.hull_l[x as usize] * 0.125 * divisor;
-                mid_sample_r -= self.hull_r[x as usize] * 0.125 * divisor;
-                x += 1;
-            }
-            self.hull_l[(self.hullp + 20) as usize] = {
-                self.hull_l[(self.hullp + 80) as usize] = mid_sample_l;
-                self.hull_l[(self.hullp + 80) as usize]
-            };
-            self.hull_r[(self.hullp + 20) as usize] = {
-                self.hull_r[(self.hullp + 80) as usize] = mid_sample_r;
-                self.hull_r[(self.hullp + 80) as usize]
-            };
-            x = self.hullp + 20;
-            mid_sample_l = {
-                mid_sample_r = 0.0;
-                mid_sample_r
-            };
-            while x < self.hullp + 20 + limit / 2 {
-                mid_sample_l += self.hull_l[x as usize] * divisor;
-                mid_sample_r += self.hull_r[x as usize] * divisor;
-                x += 1;
-            }
-            mid_sample_l += mid_sample_l * 0.125;
-            mid_sample_r += mid_sample_r * 0.125;
-            while x < self.hullp + 20 + limit {
-                mid_sample_l -= self.hull_l[x as usize] * 0.125 * divisor;
-                mid_sample_r -= self.hull_r[x as usize] * 0.125 * divisor;
-                x += 1;
-            }
-            self.hull_l[(self.hullp + 40) as usize] = {
-                self.hull_l[(self.hullp + 100) as usize] = mid_sample_l;
-                self.hull_l[(self.hullp + 100) as usize]
-            };
-            self.hull_r[(self.hullp + 40) as usize] = {
-                self.hull_r[(self.hullp + 100) as usize] = mid_sample_r;
-                self.hull_r[(self.hullp + 100) as usize]
-            };
-            x = self.hullp + 40;
-            mid_sample_l = {
-                mid_sample_r = 0.0;
-                mid_sample_r
-            };
-            while x < self.hullp + 40 + limit / 2 {
-                mid_sample_l += self.hull_l[x as usize] * divisor;
-                mid_sample_r += self.hull_r[x as usize] * divisor;
-                x += 1;
-            }
-            mid_sample_l += mid_sample_l * 0.125;
-            mid_sample_r += mid_sample_r * 0.125;
-            while x < self.hullp + 40 + limit {
-                mid_sample_l -= self.hull_l[x as usize] * 0.125 * divisor;
-                mid_sample_r -= self.hull_r[x as usize] * 0.125 * divisor;
-                x += 1;
-            }
-            let treble_sample_l: f64 = dry_sample_l - mid_sample_l;
-            let treble_sample_r: f64 = dry_sample_r - mid_sample_r;
-            let mut bass_sample_l: f64 = mid_sample_l;
-            let mut bass_sample_r: f64 = mid_sample_r;
-            x = 0;
-            while x < 3 {
-                self.hullb_l[x as usize] =
-                    self.hullb_l[x as usize] * (1.0 - iir_amount) + bass_sample_l * iir_amount;
-                self.hullb_r[x as usize] =
-                    self.hullb_r[x as usize] * (1.0 - iir_amount) + bass_sample_r * iir_amount;
-                if f64::abs(self.hullb_l[x as usize]) < 1.18e-37 {
-                    self.hullb_l[x as usize] = 0.0;
-                }
-                if f64::abs(self.hullb_r[x as usize]) < 1.18e-37 {
-                    self.hullb_r[x as usize] = 0.0;
-                }
-                bass_sample_l = self.hullb_l[x as usize];
-                bass_sample_r = self.hullb_r[x as usize];
-                x += 1;
-            }
-            mid_sample_l -= bass_sample_l;
-            mid_sample_r -= bass_sample_r;
-            input_sample_l = bass_sample_l * bass + mid_sample_l * mid + treble_sample_l * treble;
-            input_sample_r = bass_sample_r * bass + mid_sample_r * mid + treble_sample_r * treble;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let [treble, mid, bass] = params.map(|x| f64::from(x) * 2.0);
+        let cycle = crate::math::scale(sample_rate).floor().clamp(1.0, 4.0);
+        let amount = 0.125 / cycle;
+        let length = 4 * cycle as usize;
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            self.hullp = (self.hullp - 1).rem_euclid(60);
+            let mut lines = [&mut self.hull_l, &mut self.hull_r];
+            let mut filters = [&mut self.hullb_l, &mut self.hullb_r];
+            let frame = std::array::from_fn(|ch| {
+                let body = split(lines[ch], self.hullp as usize, dry[ch], length);
+                let low = bass_band(filters[ch], body, amount);
+                low * bass + (body - low) * mid + (dry[ch] - body) * treble
+            });
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

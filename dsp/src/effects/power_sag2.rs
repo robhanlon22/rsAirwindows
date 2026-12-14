@@ -16,7 +16,7 @@ struct State {
     d_r: Box<[f64]>,
     control_l: f64,
     control_r: f64,
-    gcount: i32,
+    cursor: usize,
     noise: crate::noise::Stereo,
 }
 
@@ -33,7 +33,7 @@ impl State {
             d_r: crate::buffer(old.map(|s| &mut s.d_r), 0.0, 16386),
             control_l: 0.0,
             control_r: 0.0,
-            gcount: 0,
+            cursor: 0,
             noise: crate::noise::Stereo::default(),
         }
     }
@@ -55,64 +55,49 @@ impl Kernel<2> for State {
         let depth = f64::powf(f64::from(control_range), 4.0);
         let offset: i32 = (depth * 16383.0) as i32 + 1;
         let wet = f64::from(control_inv_wet) * 2.0 - 1.0;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let mut dry_sample_l: f64 = input_sample_l;
-            let mut dry_sample_r: f64 = input_sample_r;
-            if self.gcount < 0 || self.gcount > 16384 {
-                self.gcount = 16384;
-            }
-            self.d_l[self.gcount as usize] = f64::abs(input_sample_l);
-            self.d_r[self.gcount as usize] = f64::abs(input_sample_r);
-            self.control_l += self.d_l[self.gcount as usize];
-            self.control_r += self.d_r[self.gcount as usize];
-            self.control_l -= self.d_l[(self.gcount + offset
-                - (if self.gcount + offset > 16384 {
-                    16384
-                } else {
-                    0
-                })) as usize];
-            self.control_r -= self.d_r[(self.gcount + offset
-                - (if self.gcount + offset > 16384 {
-                    16384
-                } else {
-                    0
-                })) as usize];
-            self.gcount -= 1;
-            if self.control_l > f64::from(offset) {
-                self.control_l = f64::from(offset);
-            }
-            if self.control_l < 0.0 {
-                self.control_l = 0.0;
-            }
-            if self.control_r > f64::from(offset) {
-                self.control_r = f64::from(offset);
-            }
-            if self.control_r < 0.0 {
-                self.control_r = 0.0;
-            }
-            let mut burst: f64 = input_sample_l * (self.control_l / f64::sqrt(f64::from(offset)));
-            let mut clamp: f64 = input_sample_l / (if burst == 0.0 { 1.0 } else { burst });
-            clamp = clamp.clamp(0.0, 1.0);
-            input_sample_l *= clamp;
-            let mut difference: f64 = dry_sample_l - input_sample_l;
-            if wet < 0.0 {
-                dry_sample_l *= wet + 1.0;
-            }
-            input_sample_l = dry_sample_l - difference * wet;
-            burst = input_sample_r * (self.control_r / f64::sqrt(f64::from(offset)));
-            clamp = input_sample_r / (if burst == 0.0 { 1.0 } else { burst });
-            clamp = clamp.clamp(0.0, 1.0);
-            input_sample_r *= clamp;
-            difference = dry_sample_r - input_sample_r;
-            if wet < 0.0 {
-                dry_sample_r *= wet + 1.0;
-            }
-            input_sample_r = dry_sample_r - difference * wet;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+
+        let delay = offset as usize;
+        for (l, r) in left.iter_mut().zip(right) {
+            let [x, y] = self.noise.input(*l, *r);
+            let a = sag(
+                x,
+                &mut self.d_l,
+                &mut self.control_l,
+                self.cursor,
+                delay,
+                wet,
+            );
+            let b = sag(
+                y,
+                &mut self.d_r,
+                &mut self.control_r,
+                self.cursor,
+                delay,
+                wet,
+            );
+            self.cursor = self.cursor.checked_sub(1).unwrap_or(SPAN);
+            [*l, *r] = self.noise.output([a, b], precision);
         }
     }
+}
+const SPAN: usize = 16384;
+fn sag(
+    x: f64,
+    history: &mut [f64],
+    control: &mut f64,
+    cursor: usize,
+    delay: usize,
+    wet: f64,
+) -> f64 {
+    let read = cursor + delay;
+    let read = if read > SPAN { read - SPAN } else { read };
+    history[cursor] = x.abs();
+    *control += history[cursor];
+    *control -= history[read];
+    *control = control.clamp(0.0, delay as f64);
+    let burst = x * (*control / (delay as f64).sqrt());
+    let gain = (x / if burst == 0.0 { 1.0 } else { burst }).clamp(0.0, 1.0);
+    let difference = x - x * gain;
+    let dry = if wet < 0.0 { x * (wet + 1.0) } else { x };
+    dry - difference * wet
 }

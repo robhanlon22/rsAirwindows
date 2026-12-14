@@ -7,177 +7,74 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     &[Parameter::new("Intense", 0.5), Parameter::new("Bias", 0.5)],
 );
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct State {
-    iir_sample_al: f64,
-    iir_sample_bl: f64,
-    iir_sample_cl: f64,
-    iir_sample_dl: f64,
-    second_sample_l: f64,
-    third_sample_l: f64,
-    fourth_sample_l: f64,
-    fifth_sample_l: f64,
-    iir_sample_ar: f64,
-    iir_sample_br: f64,
-    iir_sample_cr: f64,
-    iir_sample_dr: f64,
-    second_sample_r: f64,
-    third_sample_r: f64,
-    fourth_sample_r: f64,
-    fifth_sample_r: f64,
-    flip: bool,
     noise: crate::noise::Stereo,
+    channels: [Channel; 2],
+    bank: usize,
+}
+
+#[derive(Default)]
+struct Channel {
+    high: [f64; 2],
+    low: [f64; 2],
+    history: [f64; 5],
+}
+
+impl Channel {
+    fn split(&mut self, x: f64, bank: usize, amount: f64, glitch: f64) -> (f64, f64) {
+        let high = crate::console::channel::highpass(x, &mut self.high[bank], amount);
+        let factor = high.abs() * glitch;
+        let bass = x - high * factor * factor;
+        self.low[bank] = self.low[bank] * (1.0 - amount) + bass * amount;
+        (self.low[bank], high)
+    }
+
+    fn interpolate(&mut self, x: f64, position: f64) -> f64 {
+        self.history.rotate_right(1);
+        self.history[0] = x;
+        if position >= 4.0 {
+            return x;
+        }
+        let i = position as usize;
+        self.history[i] * (position - i as f64) + self.history[i + 1] * ((i + 1) as f64 - position)
+    }
 }
 
 impl Kernel<2> for State {
     fn render(
         &mut self,
         precision: crate::Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_intense, control_bias] = params;
-        let overallscale = crate::math::scale(sample_rate);
-        let mut bass_sample_l: f64;
-        let mut bass_sample_r: f64;
-        let mut randy: f64;
-        let mut bias = f64::from(control_bias) / 1.31578947368421;
-        let intensity: f64 = 0.9 + f64::powf(f64::from(control_intense), 2.0);
-        let iir_amount = f64::powf(1.0 - intensity / (10.0 + bias * 4.0), 2.0) / overallscale;
-        let mut bridgerectifier: f64;
-        let mut treble_gain_trim: f64 = 1.0;
-        let mut indrive: f64 = 1.0;
-        let density_a: f64 = intensity * 80.0 + 1.0;
-        let mut noise: f64 = intensity / (1.0 + bias);
-        let mut bass_gain_trim: f64 = 1.0;
-        let mut glitch: f64 = 0.0;
-        bias *= overallscale;
-        noise *= overallscale;
-        if intensity > 1.0 {
-            glitch = intensity - 1.0;
-            indrive = intensity * intensity;
-            bass_gain_trim /= intensity * intensity;
-            treble_gain_trim = (intensity + 1.0) / 2.0;
-        }
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            input_sample_l *= indrive;
-            input_sample_r *= indrive;
-            bass_sample_l = input_sample_l;
-            bass_sample_r = input_sample_r;
-            if self.flip {
-                self.iir_sample_al =
-                    self.iir_sample_al * (1.0 - iir_amount) + input_sample_l * iir_amount;
-                self.iir_sample_ar =
-                    self.iir_sample_ar * (1.0 - iir_amount) + input_sample_r * iir_amount;
-                input_sample_l -= self.iir_sample_al;
-                input_sample_r -= self.iir_sample_ar;
-            } else {
-                self.iir_sample_bl =
-                    self.iir_sample_bl * (1.0 - iir_amount) + input_sample_l * iir_amount;
-                self.iir_sample_br =
-                    self.iir_sample_br * (1.0 - iir_amount) + input_sample_r * iir_amount;
-                input_sample_l -= self.iir_sample_bl;
-                input_sample_r -= self.iir_sample_br;
-            }
-            bass_sample_l -= input_sample_l
-                * (f64::abs(input_sample_l) * glitch)
-                * (f64::abs(input_sample_l) * glitch);
-            bass_sample_r -= input_sample_r
-                * (f64::abs(input_sample_r) * glitch)
-                * (f64::abs(input_sample_r) * glitch);
-            if self.flip {
-                self.iir_sample_cl =
-                    self.iir_sample_cl * (1.0 - iir_amount) + bass_sample_l * iir_amount;
-                self.iir_sample_cr =
-                    self.iir_sample_cr * (1.0 - iir_amount) + bass_sample_r * iir_amount;
-                bass_sample_l = self.iir_sample_cl;
-                bass_sample_r = self.iir_sample_cr;
-            } else {
-                self.iir_sample_dl =
-                    self.iir_sample_dl * (1.0 - iir_amount) + bass_sample_l * iir_amount;
-                self.iir_sample_dr =
-                    self.iir_sample_dr * (1.0 - iir_amount) + bass_sample_r * iir_amount;
-                bass_sample_l = self.iir_sample_dl;
-                bass_sample_r = self.iir_sample_dr;
-            }
-            self.flip = !self.flip;
-            bridgerectifier = input_sample_l;
-            randy = bias + f64::from(self.noise.left) / crate::noise::UINT_MAX * noise;
-            if (0.0..1.0).contains(&randy) {
-                bridgerectifier = input_sample_l * randy + self.second_sample_l * (1.0 - randy);
-            }
-            if (1.0..2.0).contains(&randy) {
-                bridgerectifier =
-                    self.second_sample_l * (randy - 1.0) + self.third_sample_l * (2.0 - randy);
-            }
-            if (2.0..3.0).contains(&randy) {
-                bridgerectifier =
-                    self.third_sample_l * (randy - 2.0) + self.fourth_sample_l * (3.0 - randy);
-            }
-            if (3.0..4.0).contains(&randy) {
-                bridgerectifier =
-                    self.fourth_sample_l * (randy - 3.0) + self.fifth_sample_l * (4.0 - randy);
-            }
-            self.fifth_sample_l = self.fourth_sample_l;
-            self.fourth_sample_l = self.third_sample_l;
-            self.third_sample_l = self.second_sample_l;
-            self.second_sample_l = input_sample_l;
-            input_sample_l = bridgerectifier;
-            bridgerectifier = input_sample_r;
-            randy = bias + f64::from(self.noise.right) / crate::noise::UINT_MAX * noise;
-            if (0.0..1.0).contains(&randy) {
-                bridgerectifier = input_sample_r * randy + self.second_sample_r * (1.0 - randy);
-            }
-            if (1.0..2.0).contains(&randy) {
-                bridgerectifier =
-                    self.second_sample_r * (randy - 1.0) + self.third_sample_r * (2.0 - randy);
-            }
-            if (2.0..3.0).contains(&randy) {
-                bridgerectifier =
-                    self.third_sample_r * (randy - 2.0) + self.fourth_sample_r * (3.0 - randy);
-            }
-            if (3.0..4.0).contains(&randy) {
-                bridgerectifier =
-                    self.fourth_sample_r * (randy - 3.0) + self.fifth_sample_r * (4.0 - randy);
-            }
-            self.fifth_sample_r = self.fourth_sample_r;
-            self.fourth_sample_r = self.third_sample_r;
-            self.third_sample_r = self.second_sample_r;
-            self.second_sample_r = input_sample_r;
-            input_sample_r = bridgerectifier;
-            bridgerectifier = f64::abs(input_sample_l) * density_a;
-            if bridgerectifier > 1.57079633 {
-                bridgerectifier = 1.57079633;
-            }
-            bridgerectifier = f64::sin(bridgerectifier);
-            if input_sample_l > 0.0 {
-                input_sample_l = bridgerectifier / density_a;
-            } else {
-                input_sample_l = -bridgerectifier / density_a;
-            }
-            bridgerectifier = f64::abs(input_sample_r) * density_a;
-            if bridgerectifier > 1.57079633 {
-                bridgerectifier = 1.57079633;
-            }
-            bridgerectifier = f64::sin(bridgerectifier);
-            if input_sample_r > 0.0 {
-                input_sample_r = bridgerectifier / density_a;
-            } else {
-                input_sample_r = -bridgerectifier / density_a;
-            }
-            input_sample_l *= treble_gain_trim;
-            input_sample_r *= treble_gain_trim;
-            bass_sample_l *= bass_gain_trim;
-            bass_sample_r *= bass_gain_trim;
-            input_sample_l += bass_sample_l;
-            input_sample_r += bass_sample_r;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let [amount, bias] = params.map(f64::from);
+        let scale = crate::math::scale(rate);
+        let bias = bias / 1.31578947368421;
+        let intensity = 0.9 + amount.powf(2.0);
+        let cutoff = (1.0 - intensity / (10.0 + bias * 4.0)).powf(2.0) / scale;
+        let density = intensity * 80.0 + 1.0;
+        let spread = intensity / (1.0 + bias) * scale;
+        let bias = bias * scale;
+        let glitch = (intensity - 1.0).max(0.0);
+        let gain = (intensity * intensity).max(1.0);
+        let bass_trim = 1.0 / gain;
+        let high_trim = ((intensity + 1.0) / 2.0).max(1.0);
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let bank = self.bank;
+            self.bank ^= 1;
+            let seeds = [self.noise.left, self.noise.right];
+            let output = std::array::from_fn(|i| {
+                let channel = &mut self.channels[i];
+                let (bass, high) = channel.split(input[i] * gain, bank, cutoff, glitch);
+                let position = bias + f64::from(seeds[i]) / crate::noise::UINT_MAX * spread;
+                let delayed = channel.interpolate(high, position);
+                crate::clip::sine(delayed * density) / density * high_trim + bass * bass_trim
+            });
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

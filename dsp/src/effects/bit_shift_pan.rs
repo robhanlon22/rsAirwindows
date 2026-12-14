@@ -21,9 +21,6 @@ impl Kernel<2> for State {
     ) {
         let &[volume, pan] = params;
         let [gain_l, gain_r] = bit_shift::pan(bit_shift::volume_steps(volume), pan);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            *left_sample *= gain_l;
-            *right_sample *= gain_r;
-        }
+        crate::routing::apply_gains(left, right, [gain_l, gain_r]);
     }
 }

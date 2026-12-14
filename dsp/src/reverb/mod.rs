@@ -3,12 +3,22 @@
 //! Each row is one diffusion stage. The left channel traverses the original
 //! matrix row by row. The right channel traverses columns from right to left.
 
+pub(crate) mod four;
+pub(crate) mod hall;
 pub(crate) mod matrix;
+pub(crate) mod modulated;
 pub(crate) mod mv;
 pub(crate) mod render;
+pub(crate) mod stage;
 pub(crate) mod ultralight;
+pub(crate) mod wide;
 
 use std::array;
+
+pub(crate) const PRIME_DELAYS: [usize; 26] = [
+    7573, 7307, 7177, 6907, 6779, 6521, 5981, 5563, 5297, 4903, 4759, 4489, 4391, 4229, 4153, 3989,
+    3659, 3407, 3251, 2999, 2917, 2749, 2503, 2423, 2146, 2088,
+];
 
 /// The allocation-free default represents a zero-delay pass-through, used when
 /// moving buffers out of a larger processor during reset.
@@ -236,6 +246,13 @@ pub(crate) struct Clock {
 }
 
 impl Clock {
+    pub(crate) fn trim(&self) -> f64 {
+        self.trim
+    }
+    pub(crate) fn continuous(&self) -> bool {
+        self.mode == Sampling::Continuous
+    }
+
     pub(crate) fn fixed(control: f32, sample_rate: f64) -> Self {
         let desired = f64::from(control) / crate::math::scale(sample_rate);
         let period = (1.0 / desired) as i32;
@@ -350,6 +367,19 @@ impl Resampler {
     }
 }
 
+/// The filter and listener position defaults are part of the room's tuning.
+pub(crate) const fn positioned(filter: f32, position: f32) -> [crate::Parameter; 6] {
+    use crate::Parameter;
+    [
+        Parameter::new("Regen", 0.5),
+        Parameter::new("Derez", 0.5),
+        Parameter::new("Filter", filter),
+        Parameter::new("EarlyRF", 0.5),
+        Parameter::new("Positin", position),
+        Parameter::new("Dry/Wet", 0.5),
+    ]
+}
+
 pub(crate) trait Room: Send {
     const LENGTHS: [[usize; 6]; 6];
     const REGEN_EXPONENT: f64 = 3.0;
@@ -378,6 +408,29 @@ impl<R: Room> Default for Reverb<R> {
     }
 }
 
+impl<R: Room> Reverb<R> {
+    fn reflections(
+        &mut self,
+        input: [f64; 2],
+        clock: &Clock,
+        regen: f64,
+        early_gain: f64,
+    ) -> [f64; 2] {
+        let reflections = self.early.process(input);
+        if let Some(filtered) = self.filter.accumulate(reflections, clock) {
+            self.filter.push(filtered);
+        }
+        let filtered = self.filter.interpolate(clock, 0.0625);
+        let tail = self.tail.process(filtered, regen, 0.001953125, true);
+        let early = if R::FILTER_EARLY {
+            filtered
+        } else {
+            reflections
+        };
+        array::from_fn(|ch| tail[ch] + early[ch] * early_gain)
+    }
+}
+
 impl<R: Room> crate::Kernel<6> for Reverb<R> {
     fn reset(&mut self) {
         self.early.reset();
@@ -395,30 +448,20 @@ impl<R: Room> crate::Kernel<6> for Reverb<R> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let &[regen, rate, filter, early, position, mix] = params;
         let feedback = (0.0009765625 + 0.0009765625 + 0.001953125) * 0.3333333;
-        let regen = (1.0 - (1.0 - f64::from(params[0])).powf(R::REGEN_EXPONENT)) * feedback;
-        let room_clock = Clock::new(params[1], Some(crate::math::scale(sample_rate)));
-        let filter_clock = Clock::new(params[2], None);
-        let early_gain = f64::from(params[3]);
-        self.early.set_position(params[4]);
-        let wet = f64::from(params[5]);
+        let regen = (1.0 - (1.0 - f64::from(regen)).powf(R::REGEN_EXPONENT)) * feedback;
+        let room_clock = Clock::new(rate, Some(crate::math::scale(sample_rate)));
+        let filter_clock = Clock::new(filter, None);
+        let early_gain = f64::from(early);
+        self.early.set_position(position);
+        let wet = f64::from(mix);
 
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             if let Some(input) = self.room.accumulate(dry, &room_clock) {
-                let reflections = self.early.process(input);
-                if let Some(filtered) = self.filter.accumulate(reflections, &filter_clock) {
-                    self.filter.push(filtered);
-                }
-                let filtered = self.filter.interpolate(&filter_clock, 0.0625);
-                let tail = self.tail.process(filtered, regen, 0.001953125, true);
-                let early = if R::FILTER_EARLY {
-                    filtered
-                } else {
-                    reflections
-                };
-                self.room
-                    .push(array::from_fn(|ch| tail[ch] + early[ch] * early_gain));
+                let output = self.reflections(input, &filter_clock, regen, early_gain);
+                self.room.push(output);
             }
             let output = self.room.interpolate(&room_clock, -0.0625);
             let mixed = std::array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet));

@@ -1,4 +1,5 @@
 //! VerbSixes · Airwindows (MIT)
+use crate::reverb::four::{diffuse, reflections};
 use crate::reverb::render::Interpolator;
 use crate::reverb::{delay_banks, reset_banks, Banks, Clock, Tail};
 use crate::{Descriptor, Kernel};
@@ -39,15 +40,6 @@ impl Default for State {
     }
 }
 
-fn diffuse([a, b, c, d]: [f64; 4]) -> [f64; 4] {
-    [
-        a - (b + c + d),
-        b - (a + c + d),
-        c - (a + b + d),
-        d - (a + b + c),
-    ]
-}
-
 impl Kernel<0> for State {
     fn reset(&mut self) {
         reset_banks(&mut self.early);
@@ -76,15 +68,13 @@ impl Kernel<0> for State {
                 let previous = self.feedback;
                 let mut early = [0.0; 2];
                 for (channel, stages) in self.early.iter_mut().enumerate() {
-                    let mut values = previous[channel].map(|f| input[channel] + f * (FOUR * 0.345));
-                    for (index, taps) in stages.iter_mut().enumerate() {
-                        if index != 0 {
-                            values = diffuse(values);
-                        }
-                        for (value, delay) in values.iter_mut().zip(taps) {
-                            *value = delay.process(*value);
-                        }
-                    }
+                    let values = reflections(
+                        stages,
+                        input[channel],
+                        previous[channel],
+                        FOUR * 0.345,
+                        diffuse,
+                    );
                     let [a, b, c, d] = values;
                     early[channel] = (a + b + c + d) * (FOUR * 0.22);
                     let other = 1 - channel;

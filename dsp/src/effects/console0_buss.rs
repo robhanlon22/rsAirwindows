@@ -1,4 +1,5 @@
 //! Console0Buss · Airwindows (MIT)
+use crate::console;
 use crate::{bit_shift, Descriptor, Kernel, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -7,59 +8,30 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     &[Parameter::new("Vol", 0.5), Parameter::new("Pan", 0.5)],
 );
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct State {
     noise: crate::noise::Stereo,
-    avg_al: f64,
-    avg_ar: f64,
-    avg_bl: f64,
-    avg_br: f64,
+    pre: console::Average,
+    post: console::Average,
 }
 
 impl Kernel<2> for State {
     fn render(
         &mut self,
         precision: crate::Precision,
-        _sample_rate: f64,
+        _rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let &[volume, pan] = params;
-        let [gain_l, gain_r] = bit_shift::pan(bit_shift::volume_steps(volume), pan);
-        let mut temp: f64;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            temp = input_sample_l;
-            input_sample_l = (input_sample_l + self.avg_al) * 0.5;
-            self.avg_al = temp;
-            temp = input_sample_r;
-            input_sample_r = (input_sample_r + self.avg_ar) * 0.5;
-            self.avg_ar = temp;
-            input_sample_l *= gain_l;
-            input_sample_r *= gain_r;
-            input_sample_l = input_sample_l.clamp(-2.8, 2.8);
-            if input_sample_l > 0.0 {
-                input_sample_l = input_sample_l * 2.0 / (3.0 - input_sample_l);
-            } else {
-                input_sample_l = -(input_sample_l * -2.0) / (3.0 + input_sample_l);
-            }
-            input_sample_r = input_sample_r.clamp(-2.8, 2.8);
-            if input_sample_r > 0.0 {
-                input_sample_r = input_sample_r * 2.0 / (3.0 - input_sample_r);
-            } else {
-                input_sample_r = -(input_sample_r * -2.0) / (3.0 + input_sample_r);
-            }
-            temp = input_sample_l;
-            input_sample_l = (input_sample_l + self.avg_bl) * 0.5;
-            self.avg_bl = temp;
-            temp = input_sample_r;
-            input_sample_r = (input_sample_r + self.avg_br) * 0.5;
-            self.avg_br = temp;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let gain = bit_shift::pan(bit_shift::volume_steps(volume), pan);
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let smooth = self.pre.push(input);
+            let shaped = std::array::from_fn(|i| console::curve::zero_buss(smooth[i] * gain[i]));
+            let output = self.post.push(shaped);
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

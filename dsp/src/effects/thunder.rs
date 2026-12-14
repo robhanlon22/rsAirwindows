@@ -10,53 +10,48 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
-struct State {
-    mu_vary: f64,
-    mu_attack: f64,
-    mu_new_speed: f64,
-    mu_speed_a: f64,
-    mu_speed_b: f64,
-    mu_coefficient_a: f64,
-    mu_coefficient_b: f64,
-    gate_l: f64,
-    gate_r: f64,
-    iir_sample_al: f64,
-    iir_sample_bl: f64,
-    iir_sample_ar: f64,
-    iir_sample_br: f64,
-    iir_sample_am: f64,
-    iir_sample_bm: f64,
-    iir_sample_cm: f64,
-    noise: crate::noise::Stereo,
-    flip: bool,
+#[derive(Default)]
+struct Bass {
+    gate: f64,
+    resonator: f64,
+    low: f64,
 }
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            mu_vary: 1.0,
-            mu_attack: 0.0,
-            mu_new_speed: 0.0,
-            mu_speed_a: 10000.0,
-            mu_speed_b: 10000.0,
-            mu_coefficient_a: 1.0,
-            mu_coefficient_b: 1.0,
-            gate_l: 0.0,
-            gate_r: 0.0,
-            iir_sample_al: 0.0,
-            iir_sample_bl: 0.0,
-            iir_sample_ar: 0.0,
-            iir_sample_br: 0.0,
-            iir_sample_am: 0.0,
-            iir_sample_bm: 0.0,
-            iir_sample_cm: 0.0,
-            noise: crate::noise::Stereo::default(),
-            flip: false,
+impl Bass {
+    fn process(&mut self, x: f64, tone: &Tone, side: bool) -> f64 {
+        let block = tone.eq / 300.0;
+        self.resonator += x * tone.eq * tone.amount;
+        self.resonator -= self.resonator * self.resonator * self.resonator * tone.eq;
+        if side {
+            // Each side follows its signed sample. The center has no DC gate.
+            self.gate = if self.gate < x.abs() {
+                x
+            } else {
+                self.gate - block
+            };
+            if self.resonator > self.gate {
+                self.resonator -= block;
+            }
+            if self.resonator < -self.gate {
+                self.resonator += block;
+            }
         }
+        self.low = self.low * (1.0 - tone.eq) + self.resonator * tone.trim * tone.eq;
+        self.low
     }
 }
-
+struct Tone {
+    amount: f64,
+    eq: f64,
+    trim: f64,
+}
+#[derive(Default)]
+struct State {
+    sides: [Bass; 2],
+    center: Bass,
+    low: f64,
+    compressor: crate::linked::pressure::Envelope,
+    noise: crate::noise::Stereo,
+}
 impl Kernel<2> for State {
     fn render(
         &mut self,
@@ -78,123 +73,33 @@ impl Kernel<2> for State {
         release /= overallscale;
         let fastest = f64::sqrt(release);
         let eq: f64 = 0.0275 / sample_rate * 32000.0;
-        let dcblock: f64 = eq / 300.0;
+
         let basstrim: f64 = 0.01 / eq + 1.0;
         let output_gain = f64::from(control_output_trim);
-        let mut coefficient: f64;
-        let mut input_sense: f64;
-        let mut result_l: f64;
-        let mut result_r: f64;
-        let mut result_m: f64;
 
-        let mut input_sample_l: f64;
-        let mut input_sample_r: f64;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            [input_sample_l, input_sample_r] = self.noise.input(*left_sample, *right_sample);
-            input_sample_l *= mu_makeup_gain;
-            input_sample_r *= mu_makeup_gain;
-            if self.gate_l < f64::abs(input_sample_l) {
-                self.gate_l = input_sample_l;
-            } else {
-                self.gate_l -= dcblock;
-            }
-            if self.gate_r < f64::abs(input_sample_r) {
-                self.gate_r = input_sample_r;
-            } else {
-                self.gate_r -= dcblock;
-            }
-            self.iir_sample_al += input_sample_l * eq * thunder;
-            self.iir_sample_al -= self.iir_sample_al * self.iir_sample_al * self.iir_sample_al * eq;
-            if self.iir_sample_al > self.gate_l {
-                self.iir_sample_al -= dcblock;
-            }
-            if self.iir_sample_al < -self.gate_l {
-                self.iir_sample_al += dcblock;
-            }
-            result_l = self.iir_sample_al * basstrim;
-            self.iir_sample_bl = self.iir_sample_bl * (1.0 - eq) + result_l * eq;
-            result_l = self.iir_sample_bl;
-            self.iir_sample_ar += input_sample_r * eq * thunder;
-            self.iir_sample_ar -= self.iir_sample_ar * self.iir_sample_ar * self.iir_sample_ar * eq;
-            if self.iir_sample_ar > self.gate_r {
-                self.iir_sample_ar -= dcblock;
-            }
-            if self.iir_sample_ar < -self.gate_r {
-                self.iir_sample_ar += dcblock;
-            }
-            result_r = self.iir_sample_ar * basstrim;
-            self.iir_sample_br = self.iir_sample_br * (1.0 - eq) + result_r * eq;
-            result_r = self.iir_sample_br;
-            self.iir_sample_am += (input_sample_l + input_sample_r) * eq * thunder;
-            self.iir_sample_am -= self.iir_sample_am * self.iir_sample_am * self.iir_sample_am * eq;
-            result_m = self.iir_sample_am * basstrim;
-            self.iir_sample_bm = self.iir_sample_bm * (1.0 - eq) + result_m * eq;
-            result_m = self.iir_sample_bm;
-            self.iir_sample_cm = self.iir_sample_cm * (1.0 - eq) + result_m * eq;
-            result_m = f64::abs(self.iir_sample_cm);
-            input_sample_l -= self.iir_sample_bl * thunder;
-            input_sample_r -= self.iir_sample_br * thunder;
-            input_sense = f64::abs(input_sample_l);
-            if f64::abs(input_sample_r) > input_sense {
-                input_sense = f64::abs(input_sample_r);
-            }
-            if self.flip {
-                if input_sense > threshold {
-                    self.mu_vary = threshold / input_sense;
-                    self.mu_attack = f64::sqrt(f64::abs(self.mu_speed_a));
-                    self.mu_coefficient_a *= self.mu_attack - 1.0;
-                    if self.mu_vary < threshold {
-                        self.mu_coefficient_a += threshold;
-                    } else {
-                        self.mu_coefficient_a += self.mu_vary;
-                    }
-                    self.mu_coefficient_a /= self.mu_attack;
-                } else {
-                    self.mu_coefficient_a *= self.mu_speed_a * self.mu_speed_a - 1.0;
-                    self.mu_coefficient_a += 1.0;
-                    self.mu_coefficient_a /= self.mu_speed_a * self.mu_speed_a;
-                }
-                self.mu_new_speed = self.mu_speed_a * (self.mu_speed_a - 1.0);
-                self.mu_new_speed = self.mu_new_speed + f64::abs(input_sense * release) + fastest;
-                self.mu_speed_a = self.mu_new_speed / self.mu_speed_a;
-            } else {
-                if input_sense > threshold {
-                    self.mu_vary = threshold / input_sense;
-                    self.mu_attack = f64::sqrt(f64::abs(self.mu_speed_b));
-                    self.mu_coefficient_b *= self.mu_attack - 1.0;
-                    if self.mu_vary < threshold {
-                        self.mu_coefficient_b += threshold;
-                    } else {
-                        self.mu_coefficient_b += self.mu_vary;
-                    }
-                    self.mu_coefficient_b /= self.mu_attack;
-                } else {
-                    self.mu_coefficient_b *= self.mu_speed_b * self.mu_speed_b - 1.0;
-                    self.mu_coefficient_b += 1.0;
-                    self.mu_coefficient_b /= self.mu_speed_b * self.mu_speed_b;
-                }
-                self.mu_new_speed = self.mu_speed_b * (self.mu_speed_b - 1.0);
-                self.mu_new_speed = self.mu_new_speed + f64::abs(input_sense * release) + fastest;
-                self.mu_speed_b = self.mu_new_speed / self.mu_speed_b;
-            }
-            if self.flip {
-                coefficient = f64::powf(self.mu_coefficient_a, 2.0);
-                input_sample_l *= coefficient;
-                input_sample_r *= coefficient;
-            } else {
-                coefficient = f64::powf(self.mu_coefficient_b, 2.0);
-                input_sample_l *= coefficient;
-                input_sample_r *= coefficient;
-            }
-            input_sample_l += result_l * result_m;
-            input_sample_r += result_r * result_m;
-            if output_gain != 1.0 {
-                input_sample_l *= output_gain;
-                input_sample_r *= output_gain;
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let tone = Tone {
+            amount: thunder,
+            eq,
+            trim: basstrim,
+        };
+        for (l, r) in left.iter_mut().zip(right) {
+            let [a, b] = self.noise.input(*l, *r).map(|x| x * mu_makeup_gain);
+            let low_l = self.sides[0].process(a, &tone, true);
+            let low_r = self.sides[1].process(b, &tone, true);
+            let mid = self.center.process(a + b, &tone, false);
+            self.low = self.low * (1.0 - eq) + mid * eq;
+            let left = a - low_l * thunder;
+            let right = b - low_r * thunder;
+            let peak = left.abs().max(right.abs());
+            let gain = self
+                .compressor
+                .track(peak, threshold, release, fastest)
+                .powf(2.0);
+            let frame = [
+                (left * gain + low_l * self.low.abs()) * output_gain,
+                (right * gain + low_r * self.low.abs()) * output_gain,
+            ];
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

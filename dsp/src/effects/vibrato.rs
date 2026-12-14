@@ -20,14 +20,7 @@ struct State {
     sweep: f64,
     sweep_b: f64,
     gcount: i32,
-    air_prev_l: f64,
-    air_even_l: f64,
-    air_odd_l: f64,
-    air_factor_l: f64,
-    air_prev_r: f64,
-    air_even_r: f64,
-    air_odd_r: f64,
-    air_factor_r: f64,
+    air: [crate::propagation::Air; 2],
     flip: bool,
     noise: crate::noise::Stereo,
 }
@@ -46,14 +39,7 @@ impl State {
             sweep: 0.0,
             sweep_b: 0.0,
             gcount: 0,
-            air_prev_l: 0.0,
-            air_even_l: 0.0,
-            air_odd_l: 0.0,
-            air_factor_l: 0.0,
-            air_prev_r: 0.0,
-            air_even_r: 0.0,
-            air_odd_r: 0.0,
-            air_factor_r: 0.0,
+            air: Default::default(),
             flip: false,
             noise: crate::noise::Stereo::default(),
         };
@@ -64,10 +50,47 @@ impl State {
     }
 }
 
+impl State {
+    fn advance(&mut self, speed: f64, fm_speed: f64, fm_depth: f64) {
+        use std::f64::consts::TAU;
+        self.sweep += speed + fm_speed * self.sweep_b.sin() * fm_depth;
+        self.sweep_b += fm_speed;
+        if self.sweep > TAU {
+            self.sweep -= TAU;
+        }
+        if self.sweep < 0.0 {
+            self.sweep += TAU;
+        }
+        if self.sweep_b > TAU {
+            self.sweep_b -= TAU;
+        }
+    }
+
+    fn modulate(&mut self, dry: [f64; 2], depth: f64) -> [f64; 2] {
+        if self.gcount < 1 {
+            self.gcount = 8192;
+        }
+        let offset = depth + depth * self.sweep.sin();
+        let write = self.gcount as usize;
+        let mut lines = [&mut self.p_l, &mut self.p_r];
+        let frame = std::array::from_fn(|ch| {
+            let input = self.air[ch].process(dry[ch], self.flip);
+            let history = &mut lines[ch];
+            history[write] = input;
+            history[write + 8192] = input;
+            crate::propagation::tap(history, write, offset) * 0.5
+        });
+        self.gcount -= 1;
+        self.flip = !self.flip;
+        frame
+    }
+}
+
 impl Kernel<5> for State {
     fn reset(&mut self) {
         *self = Self::initialize(Some(self));
     }
+
     fn render(
         &mut self,
         precision: crate::Precision,
@@ -76,96 +99,22 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_speed, control_depth, control_fm_speed, control_fm_depth, control_inv_wet] =
-            params;
-        let speed = f64::powf(0.1 + f64::from(control_speed), 6.0);
-        let depth = f64::powf(f64::from(control_depth), 3.0) / f64::sqrt(speed) * 4.0;
-        let speed_b = f64::powf(0.1 + f64::from(control_fm_speed), 6.0);
-        let depth_b = f64::powf(f64::from(control_fm_depth), 3.0) / f64::sqrt(speed_b);
-        let tupi: f64 = std::f64::consts::PI * 2.0;
-        let wet = f64::from(control_inv_wet) * 2.0 - 1.0;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
-            self.air_factor_l = self.air_prev_l - input_sample_l;
-            self.air_factor_r = self.air_prev_r - input_sample_r;
-            if self.flip {
-                self.air_even_l += self.air_factor_l;
-                self.air_odd_l -= self.air_factor_l;
-                self.air_factor_l = self.air_even_l;
-                self.air_even_r += self.air_factor_r;
-                self.air_odd_r -= self.air_factor_r;
-                self.air_factor_r = self.air_even_r;
+        let [speed, depth, mod_speed, mod_depth, mix] = params.map(f64::from);
+        let speed = (0.1 + speed).powf(6.0);
+        let depth = depth.powf(3.0) / speed.sqrt() * 4.0;
+        let mod_speed = (0.1 + mod_speed).powf(6.0);
+        let mod_depth = mod_depth.powf(3.0) / mod_speed.sqrt();
+        let wet = mix * 2.0 - 1.0;
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let output = self.modulate(dry, depth);
+            self.advance(speed, mod_speed, mod_depth);
+            let frame = if wet != 1.0 {
+                std::array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet.abs()))
             } else {
-                self.air_odd_l += self.air_factor_l;
-                self.air_even_l -= self.air_factor_l;
-                self.air_factor_l = self.air_odd_l;
-                self.air_odd_r += self.air_factor_r;
-                self.air_even_r -= self.air_factor_r;
-                self.air_factor_r = self.air_odd_r;
-            }
-            self.air_odd_l = (self.air_odd_l - (self.air_odd_l - self.air_even_l) / 256.0) / 1.0001;
-            self.air_odd_r = (self.air_odd_r - (self.air_odd_r - self.air_even_r) / 256.0) / 1.0001;
-            self.air_even_l =
-                (self.air_even_l - (self.air_even_l - self.air_odd_l) / 256.0) / 1.0001;
-            self.air_even_r =
-                (self.air_even_r - (self.air_even_r - self.air_odd_r) / 256.0) / 1.0001;
-            self.air_prev_l = input_sample_l;
-            self.air_prev_r = input_sample_r;
-            input_sample_l += self.air_factor_l;
-            input_sample_r += self.air_factor_r;
-            self.flip = !self.flip;
-            if self.gcount < 1 || self.gcount > 8192 {
-                self.gcount = 8192;
-            }
-            let mut count: i32 = self.gcount;
-            self.p_l[(count + 8192) as usize] = {
-                self.p_l[count as usize] = input_sample_l;
-                self.p_l[count as usize]
+                output
             };
-            self.p_r[(count + 8192) as usize] = {
-                self.p_r[count as usize] = input_sample_r;
-                self.p_r[count as usize]
-            };
-            let offset: f64 = depth + depth * f64::sin(self.sweep);
-            count = i32::wrapping_add(count, f64::floor(offset) as i32);
-            input_sample_l = self.p_l[count as usize] * (1.0 - (offset - f64::floor(offset)));
-            input_sample_l += self.p_l[(count + 1) as usize];
-            input_sample_l += self.p_l[(count + 2) as usize] * (offset - f64::floor(offset));
-            input_sample_l -= (self.p_l[count as usize]
-                - self.p_l[(count + 1) as usize]
-                - (self.p_l[(count + 1) as usize] - self.p_l[(count + 2) as usize]))
-                / 50.0;
-            input_sample_l *= 0.5;
-            input_sample_r = self.p_r[count as usize] * (1.0 - (offset - f64::floor(offset)));
-            input_sample_r += self.p_r[(count + 1) as usize];
-            input_sample_r += self.p_r[(count + 2) as usize] * (offset - f64::floor(offset));
-            input_sample_r -= (self.p_r[count as usize]
-                - self.p_r[(count + 1) as usize]
-                - (self.p_r[(count + 1) as usize] - self.p_r[(count + 2) as usize]))
-                / 50.0;
-            input_sample_r *= 0.5;
-            self.sweep += speed + speed_b * f64::sin(self.sweep_b) * depth_b;
-            self.sweep_b += speed_b;
-            if self.sweep > tupi {
-                self.sweep -= tupi;
-            }
-            if self.sweep < 0.0 {
-                self.sweep += tupi;
-            }
-            if self.sweep_b > tupi {
-                self.sweep_b -= tupi;
-            }
-            self.gcount -= 1;
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - f64::abs(wet));
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - f64::abs(wet));
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

@@ -1,20 +1,12 @@
 //! kBeyond · Airwindows (MIT)
-use crate::reverb::render::{regeneration, Interpolator, Predelay, Reflections};
-use crate::reverb::{Clock, Early};
-use crate::{Descriptor, Kernel, Parameter};
+use crate::reverb::{
+    render::{PredelayedRoom, PREDELAY_CONTROLS},
+    Early,
+};
+use crate::{Descriptor, Kernel};
 
-pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "kBeyond",
-    "rskbey",
-    &[
-        Parameter::new("Regen", 0.5),
-        Parameter::new("Derez", 1.0),
-        Parameter::new("Filter", 0.5),
-        Parameter::new("EarlyRF", 0.5),
-        Parameter::new("Predlay", 0.0),
-        Parameter::new("Dry/Wet", 0.5),
-    ],
-);
+pub(super) const DESCRIPTOR: Descriptor =
+    Descriptor::stereo::<State, _>("kBeyond", "rskbey", PREDELAY_CONTROLS);
 
 const LATE: [[usize; 6]; 6] = [
     [2, 3, 536, 190, 504, 609],
@@ -29,9 +21,11 @@ const EARLY: [[usize; 3]; 3] = [[250, 1174, 305], [1267, 1240, 1387], [1461, 144
 // Only the previous 47 frames are read by the original 32,768-frame delay.
 const HISTORY: usize = 48;
 struct State {
-    interpolator: Interpolator,
-    room: Reflections,
-    predelay: Predelay,
+    room: PredelayedRoom,
+    filter: Sinc,
+}
+
+struct Sinc {
     history: [[f64; 2]; HISTORY],
     position: usize,
 }
@@ -39,22 +33,20 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            interpolator: Interpolator::default(),
-            room: Reflections::new(Early::fixed(EARLY, true), LATE),
-            predelay: Predelay::default(),
-            history: [[0.0; 2]; HISTORY],
-            position: 0,
+            room: PredelayedRoom::new(Early::fixed(EARLY, true), LATE),
+            filter: Sinc {
+                history: [[0.0; 2]; HISTORY],
+                position: 0,
+            },
         }
     }
 }
 
 impl Kernel<6> for State {
     fn reset(&mut self) {
-        self.interpolator = Interpolator::default();
         self.room.reset();
-        self.predelay.reset();
-        self.history.fill([0.0; 2]);
-        self.position = 0;
+        self.filter.history.fill([0.0; 2]);
+        self.filter.position = 0;
     }
 
     fn render(
@@ -65,36 +57,41 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let regen = regeneration(params[0]);
-        let rate = Clock::fixed(params[1], sample_rate);
         let frequency = (f64::from(params[2]) * std::f64::consts::FRAC_PI_2).max(0.5);
-        let early_level = f64::from(params[3]);
-        let length = Predelay::length(params[4], &rate);
-        let wet = f64::from(params[5]);
-        let coefficients: [f64; HISTORY - 1] = std::array::from_fn(|i| {
+        let taps = Sinc::coefficients(frequency);
+        let gain = frequency.sqrt();
+        self.room.render(
+            precision,
+            sample_rate,
+            params,
+            0.125,
+            [left, right],
+            |early| self.filter.process(early, &taps, gain),
+        );
+    }
+}
+
+impl Sinc {
+    fn coefficients(frequency: f64) -> [f64; HISTORY - 1] {
+        std::array::from_fn(|i| {
             let x = (i as f64 - 23.0) * frequency;
             if x == 0.0 {
                 1.0
             } else {
                 x.sin() / x
             }
-        });
-        let gain = frequency.sqrt();
-        self.interpolator
-            .render(&rate, 0.125, wet, precision, [left, right], |input| {
-                let input = self.predelay.process(input, length);
-                self.room
-                    .process(input, regen, early_level, false, |early| {
-                        self.history[self.position] = early;
-                        let mut filtered = [0.0; 2];
-                        for (i, weight) in coefficients.iter().enumerate() {
-                            let [l, r] = self.history[(self.position + i + 1) % HISTORY];
-                            filtered[0] += l * weight;
-                            filtered[1] += r * weight;
-                        }
-                        self.position = (self.position + HISTORY - 1) % HISTORY;
-                        filtered.map(|x| x * 0.25 * gain)
-                    })
-            });
+        })
+    }
+
+    fn process(&mut self, early: [f64; 2], taps: &[f64; HISTORY - 1], gain: f64) -> [f64; 2] {
+        self.history[self.position] = early;
+        let mut filtered = [0.0; 2];
+        for (i, weight) in taps.iter().enumerate() {
+            let [l, r] = self.history[(self.position + i + 1) % HISTORY];
+            filtered[0] += l * weight;
+            filtered[1] += r * weight;
+        }
+        self.position = (self.position + HISTORY - 1) % HISTORY;
+        filtered.map(|x| x * 0.25 * gain)
     }
 }

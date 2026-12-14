@@ -7,61 +7,47 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     &[Parameter::new("Freq", 0.6), Parameter::new("Excite", 0.0)],
 );
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct State {
-    biquad: [f64; 11],
     noise: crate::noise::Stereo,
+    filter: crate::biquad::Stereo,
+}
+
+fn tune(filter: &mut crate::biquad::Stereo, frequency: f64, resonance: f64) {
+    filter.tune_bandpass(frequency, resonance);
+    // The feedback follows Q, but the feedforward numerator uses fixed gain.
+    let k = (std::f64::consts::PI * frequency).tan();
+    let norm = 1.0 / (1.0 + k / resonance + k * k);
+    filter.a0 = k / 0.7071 * norm;
+    filter.a2 = -filter.a0;
+}
+
+fn excite_band(x: f64, boost: f64) -> f64 {
+    use std::f64::consts::PI;
+    let driven = (x * boost).clamp(-PI, PI);
+    ((driven - driven.sin()) * boost).clamp(-PI, PI).sin()
 }
 
 impl Kernel<2> for State {
     fn render(
         &mut self,
         precision: crate::Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_freq, control_excite] = params;
-        self.biquad[0] = (f64::from(control_freq) * 7000.0 + 8000.0) / sample_rate;
-        self.biquad[1] = f64::from(control_freq + control_excite) + 0.7071;
-        let boost = f64::powf(f64::from(control_excite), 2.0) * 16.0;
-        let k = f64::tan(std::f64::consts::PI * self.biquad[0]);
-        let norm: f64 = 1.0 / (1.0 + k / self.biquad[1] + k * k);
-        self.biquad[2] = k / 0.7071 * norm;
-        self.biquad[4] = -self.biquad[2];
-        self.biquad[5] = 2.0 * (k * k - 1.0) * norm;
-        self.biquad[6] = (1.0 - k / self.biquad[1] + k * k) * norm;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let mut out_sample_l: f64 = input_sample_l * self.biquad[2] + self.biquad[7];
-            self.biquad[7] =
-                input_sample_l * self.biquad[3] - out_sample_l * self.biquad[5] + self.biquad[8];
-            self.biquad[8] = input_sample_l * self.biquad[4] - out_sample_l * self.biquad[6];
-            let mut out_sample_r: f64 = input_sample_r * self.biquad[2] + self.biquad[9];
-            self.biquad[9] =
-                input_sample_r * self.biquad[3] - out_sample_r * self.biquad[5] + self.biquad[10];
-            self.biquad[10] = input_sample_r * self.biquad[4] - out_sample_r * self.biquad[6];
-            out_sample_l *= boost;
-            out_sample_l = out_sample_l.clamp(-std::f64::consts::PI, std::f64::consts::PI);
-            out_sample_l -= f64::sin(out_sample_l);
-            out_sample_r *= boost;
-            out_sample_r = out_sample_r.clamp(-std::f64::consts::PI, std::f64::consts::PI);
-            out_sample_r -= f64::sin(out_sample_r);
-            out_sample_l *= boost;
-            out_sample_l = out_sample_l.clamp(-std::f64::consts::PI, std::f64::consts::PI);
-            out_sample_l = f64::sin(out_sample_l);
-            out_sample_r *= boost;
-            out_sample_r = out_sample_r.clamp(-std::f64::consts::PI, std::f64::consts::PI);
-            out_sample_r = f64::sin(out_sample_r);
-            input_sample_l -= out_sample_l;
-            input_sample_r -= out_sample_r;
-            input_sample_l = input_sample_l.clamp(-1.0, 1.0);
-            input_sample_r = input_sample_r.clamp(-1.0, 1.0);
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let &[freq, excite] = params;
+        let center = (f64::from(freq) * 7000.0 + 8000.0) / rate;
+        let resonance = f64::from(freq + excite) + 0.7071;
+        tune(&mut self.filter, center, resonance);
+        let boost = f64::from(excite).powf(2.0) * 16.0;
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let band = [self.filter.left(input[0]), self.filter.right(input[1])];
+            let output =
+                std::array::from_fn(|i| (input[i] - excite_band(band[i], boost)).clamp(-1.0, 1.0));
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

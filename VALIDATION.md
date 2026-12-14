@@ -4,6 +4,32 @@ Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revis
 
 ## Shared DSP stages
 
+### Remaining 347 effects
+
+This pass covers the 347 effects outside the first group of 220. It also moves Dynamics to the same processor as DynamicsMono. Both editions retain their original channel linking. An additional rate sweep exposed a predelay failure in kChamberAR from the earlier group.
+
+An optimized comparison against the unmodified Rust revision `2ad178945` used 48 blocks per precision and sample rate. Only Highpass, Lowpass, Logical4, Meltdown, Shape and SoftClock3 differed on those signals. A second comparison applied just the [six signal corrections](validation/README.md#auditing-behavior-changes) to a temporary copy of that revision. All 567 effects then matched bit for bit across 530,158,608 stereo frames. The comparison copy omitted the new overload guards and kept the old kChamberAR buffer size.
+
+The longer run used 192 variable-length blocks per precision at 44.1, 48, 88.2, 96, 132.3, 144, 176.4 and 192 kHz. Inputs included silence, impulses, constant levels, asymmetric noise and peaks up to twice full scale. The run changed controls between blocks, exercised both endpoints and reset each instance. Catalog order, IDs, channel layouts, parameter names, defaults, units, selected display values and latency also matched.
+
+An extended run on 42 effects, including the console strips, linked compressors, pitch shifters and long reverbs, matched another 422,946,720 stereo frames over 2,048 blocks per precision and rate.
+
+A separate sweep of all 567 effects used 60 blocks per precision at 47,999.75, 48,000.25, 57,599.99, 57,600, 64,000, 88,199.99, 95,999.99, 153,600 and 191,999.75 Hz. The old kChamberAR buffer ran out of space at 57,599.99 Hz. For this sweep only, the comparison copy also expanded its two predelay buffers to 88,200 samples each. All 188,300,700 stereo frames matched.
+
+| Regression | What the test checks |
+| --- | --- |
+| [Highpass, Lowpass and Shape](dsp/tests/automation.rs) | The returned single-precision samples carry dither. Splitting a buffer at frame 23 keeps Shape's filter response continuous. |
+| [Logical4](dsp/src/effects/logical4.rs) | The positive detectors in the third compressor stage track their own inputs. |
+| [Meltdown](dsp/src/effects/meltdown.rs) | Each channel approaches its peak at a different frame. Silence around a peak of `1e-12` stays quiet, including in the next block. |
+| [SoftClock3](dsp/src/effects/soft_clock3.rs) | Changing Flavor updates swing at constant tempo. |
+| [Bass feedback](dsp/tests/automation.rs) | BassKit, Deckwrecka and DubSub2 survive a transient and the following silent buffer in both precisions. |
+| [ChannelX](dsp/src/effects/channel_x.rs) | Sustained overload leaves no runaway bass history. A 128× impulse at partial drive previously overflowed on the next single-precision sample. |
+| [kChamberAR](dsp/src/effects/k_chamber_ar.rs) | The old predelay accessed frame 57,598 in a 48,015-frame buffer. The new tests check both precisions up to the rate transition, reset storage reuse and a wrap less than one floating-point step from the end. |
+| [TapeDelay](dsp/src/effects/tape_delay.rs) | Extending the delay repeats the read position. Shortening it writes to both positions across a wrap. |
+| [GlitchShifter and TripleSpread](dsp/src/pitch.rs) | Extreme delay values wrap in the same way in debug and release. |
+
+### First 220 effects
+
 An optimized local comparison against `4eabb0546` matched all 567 effects bit for bit over 530,158,608 stereo frames. The comparison copy of the old Rust code had two corrections only. It advanced the Cabs speaker history through tap 87 and advanced the MasteringMono PaulDither seed after each draw. The same two changes are included in the [C++ reference corrections](validation/README.md#auditing-behavior-changes).
 
 A separate pass against the unmodified Rust baseline found differences only in Cabs and MasteringMono. An extended run on 19 effects matched another 102,828,000 stereo frames against the corrected baseline.
@@ -20,13 +46,17 @@ The [automation regressions](dsp/tests/automation.rs) also exercise the plate, q
 | [DeRez](dsp/src/de_rez.rs) | Extreme samples complete the quantizer with finite output. Ordinary bin boundaries retain the original repeated-subtraction rounding. |
 | [Distance](dsp/src/distance.rs) | Same-sign float peaks can be averaged and opposite-sign peaks can be interpolated without overflow. |
 
-The Apple Silicon build produced all 1,134 standalone bundles. The packager verified the signatures and single-effect compiler inputs. Each arm64 executable in the two full ZIPs matched its staged binary byte for byte. The 220 effects built first also matched their copies in the full build.
+The 220 effects built separately in the first pass matched their copies in that pass's full build.
+
+### Standalone builds after both passes
+
+The Apple Silicon build produced all 1,134 standalone bundles. The packager verified the signatures and single-effect compiler inputs. Each arm64 executable in the two full ZIPs matched its staged binary byte for byte.
 
 Both native hosts passed all 567 effects at 44.1, 48, 96 and 192 kHz. VST3 covered both precisions. The AU host registered components in its own process. No plug-ins were installed. A separate binary check looked for the first four coefficient pairs of each of the 15 cabinet and console responses, including constants loaded directly into arm64 registers. The signatures appeared only in the models that use them.
 
 | Format | Binaries | Smallest executable | Median executable | Largest executable |
 | --- | ---: | ---: | ---: | ---: |
-| AUv2 | 567 | 351,216 bytes | 351,360 bytes | 400,576 bytes |
+| AUv2 | 567 | 351,216 bytes | 351,328 bytes | 400,576 bytes |
 | VST3 | 567 | 349,808 bytes | 349,888 bytes | 382,736 bytes |
 
 ## One-sample lookahead
@@ -70,7 +100,7 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 All 3,321 cases were exact in the debug build. The optimized build allows small rounding differences. The tests cover 44.1, 48 and 96 kHz with defaults, changed controls and automation between blocks.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 31 effects in the double and AU profile and 30 in the single profile, 33 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 33 effects in the double and AU profile and 33 in the single profile, 36 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](dsp/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

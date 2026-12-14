@@ -18,27 +18,12 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_mid_side] = params;
-        let mut input_sample_l: f64;
-        let mut input_sample_r: f64;
-        let mut mid: f64;
-        let mut side: f64;
-        let sidegain = f64::from(control_mid_side) * 2.0;
-        let midgain: f64 = 2.0 - sidegain;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            [input_sample_l, input_sample_r] = self.noise.input(*left_sample, *right_sample);
-            mid = input_sample_l + input_sample_r;
-            side = input_sample_l - input_sample_r;
-            mid *= midgain;
-            side *= sidegain;
-            crate::noise::xorshift(&mut self.noise.left);
-            crate::noise::xorshift(&mut self.noise.right);
-            if precision.is_single() {
-                crate::noise::dither(&mut mid, self.noise.left, 5.5e-36);
-                crate::noise::dither(&mut side, self.noise.right, 5.5e-36);
-            }
-            *left_sample = mid;
-            *right_sample = side;
+        let amount = f64::from(params[0]) * 2.0;
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let [mid, side] = crate::routing::sum_difference(input);
+            let output = [mid * (2.0 - amount), side * amount];
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

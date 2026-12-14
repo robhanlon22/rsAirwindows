@@ -91,10 +91,12 @@ impl Reflections {
             tail: Tail::new(lengths),
         }
     }
+
     pub(crate) fn reset(&mut self) {
         self.early.reset();
         self.tail.reset();
     }
+
     pub(crate) fn process(
         &mut self,
         input: [f64; 2],
@@ -116,6 +118,58 @@ pub(crate) fn regeneration(value: f32) -> f64 {
     (1.0 - (1.0 - f64::from(value)).powf(3.0)) * limit
 }
 
+pub(crate) const PREDELAY_CONTROLS: &[crate::Parameter; 6] = &[
+    crate::Parameter::new("Regen", 0.5),
+    crate::Parameter::new("Derez", 1.0),
+    crate::Parameter::new("Filter", 0.5),
+    crate::Parameter::new("EarlyRF", 0.5),
+    crate::Parameter::new("Predlay", 0.0),
+    crate::Parameter::new("Dry/Wet", 0.5),
+];
+
+pub(crate) struct PredelayedRoom {
+    sampler: Interpolator,
+    room: Reflections,
+    predelay: Predelay,
+}
+
+impl PredelayedRoom {
+    pub(crate) fn new(early: Early, late: [[usize; 6]; 6]) -> Self {
+        Self {
+            sampler: Interpolator::default(),
+            room: Reflections::new(early, late),
+            predelay: Predelay::default(),
+        }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.sampler = Interpolator::default();
+        self.room.reset();
+        self.predelay.reset();
+    }
+
+    pub(crate) fn render(
+        &mut self,
+        precision: crate::Precision,
+        sample_rate: f64,
+        params: &[f32; 6],
+        gain: f64,
+        buffers: [&mut [f64]; 2],
+        mut filter: impl FnMut([f64; 2]) -> [f64; 2],
+    ) {
+        let &[regen, derez, _, early, predelay, mix] = params;
+        let rate = Clock::fixed(derez, sample_rate);
+        let regen = regeneration(regen);
+        let length = Predelay::length(predelay, &rate);
+        self.sampler
+            .render(&rate, gain, f64::from(mix), precision, buffers, |input| {
+                let input = self.predelay.process(input, length);
+                self.room
+                    .process(input, regen, f64::from(early), false, &mut filter)
+            })
+    }
+}
+
 const PREDELAY: usize = 15000;
 pub(crate) struct Predelay([Delay; 2]);
 
@@ -131,10 +185,74 @@ impl Predelay {
             tap.reset();
         }
     }
+
     pub(crate) fn length(control: f32, rate: &Clock) -> usize {
         (f64::from(PREDELAY as f32 * control) * rate.step) as usize
     }
+
     pub(crate) fn process(&mut self, input: [f64; 2], length: usize) -> [f64; 2] {
         std::array::from_fn(|i| self.0[i].push(input[i], length))
+    }
+}
+
+/// Reverbs whose input is a plain block sum (without trapezoid averaging).
+pub(crate) struct Accumulator {
+    phase: f64,
+    sum: [f64; 2],
+    points: [[f64; 2]; 3],
+}
+
+impl Default for Accumulator {
+    fn default() -> Self {
+        Self {
+            phase: 1.0,
+            sum: [0.0; 2],
+            points: [[0.0; 2]; 3],
+        }
+    }
+}
+
+impl Accumulator {
+    /// Keep the expanded polynomial here. Its intermediate rounding differs
+    /// from interpolation via two linear segments.
+    pub(crate) fn quadratic(&self, trim: f64, gain: f64) -> [f64; 2] {
+        let x = self.phase * trim;
+        let [a, b, c] = self.points;
+        std::array::from_fn(|ch| {
+            (b[ch] + c[ch] * (1.0 - x) * (1.0 - x) + b[ch] * 2.0 * (1.0 - x) * x + a[ch] * x * x)
+                * gain
+        })
+    }
+
+    pub(crate) fn accumulate(
+        &mut self,
+        input: [f64; 2],
+        step: f64,
+        limit: f64,
+        continuous: bool,
+    ) -> Option<[f64; 2]> {
+        self.phase += step;
+        for (sum, sample) in self.sum.iter_mut().zip(input) {
+            *sum += sample * step;
+        }
+        if self.phase <= limit {
+            return None;
+        }
+        self.phase = if continuous { self.phase - limit } else { 0.0 };
+        Some(std::mem::take(&mut self.sum))
+    }
+
+    pub(crate) fn push(&mut self, frame: [f64; 2]) {
+        self.points = [frame, self.points[0], self.points[1]];
+    }
+
+    pub(crate) fn interpolate(&self, trim: f64, gain: f64) -> [f64; 2] {
+        let x = self.phase * trim;
+        let [a, b, c] = self.points;
+        std::array::from_fn(|ch| {
+            let cb = c[ch] * (1.0 - x) + b[ch] * x;
+            let ba = b[ch] * (1.0 - x) + a[ch] * x;
+            (b[ch] + cb * (1.0 - x) + ba * x) * gain
+        })
     }
 }

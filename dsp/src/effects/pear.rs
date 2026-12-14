@@ -11,20 +11,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug, Default)]
-struct Pole {
-    previous: f64,
-    slew: f64,
-}
-
-impl Pole {
-    fn process(&mut self, input: f64, frequency: f64) -> f64 {
-        let slew = (input - self.previous + self.slew) * frequency * 0.5;
-        self.previous = frequency * input + (1.0 - frequency) * (self.previous + self.slew);
-        self.slew = slew;
-        self.previous
-    }
-}
+use crate::pear::Pole;
 
 #[derive(Debug, Default)]
 struct State {

@@ -1,4 +1,4 @@
-//! Shared tape transport and magnetic response stages for ToTape7–9.
+//! Shared tape transport, emphasis, bias and magnetic response stages.
 
 use crate::{biquad, clip, noise};
 use std::f64::consts::{PI, TAU};
@@ -132,10 +132,15 @@ impl Bias {
     }
 
     #[inline]
-    pub(crate) fn process(&self, mut input: f64, history: &mut BiasHistory) -> f64 {
+    pub(crate) fn process(&self, input: f64, history: &mut BiasHistory) -> f64 {
         if !self.enabled {
             return input;
         }
+        self.apply(input, history)
+    }
+
+    /// TapeBias keeps its slew history active through the neutral position.
+    pub(crate) fn apply(&self, mut input: f64, history: &mut BiasHistory) -> f64 {
         for (previous, &limit) in history.0.iter_mut().zip(&self.limits) {
             if self.sticking > 0.0 {
                 let held = *previous / 0.975;
@@ -235,7 +240,7 @@ fn log_magnitude(value: f64) -> f64 {
     (1.0 + 255.0 * value).ln() / 2.40823996531
 }
 
-/// ToTape8 and 9 track the logarithmic gain separately on encode and decode.
+/// Dubly3 and ToTape8–9 track the logarithmic gain separately on encode and decode.
 #[derive(Debug)]
 pub(crate) struct Emphasis {
     low: f64,
@@ -288,7 +293,7 @@ impl Emphasis {
     }
 }
 
-/// ToTape9 darkens fast transients both before and after the nonlinear curve.
+/// TapeHack2 and ToTape9 darken fast transients both before and after the nonlinear curve.
 #[derive(Debug, Default)]
 pub(crate) struct Saturation {
     hysteresis: f64,
@@ -313,26 +318,11 @@ impl Saturation {
         // Preserve the original subtraction order and the extrapolation above unity.
         let mix = 1.0 - (1.0 - slew - slew);
         self.previous = dark;
-        let saturated = soft_saturate(input * (1.0 - mix) + dark * mix);
+        let saturated = crate::clip::soft_saturate(input * (1.0 - mix) + dark * mix);
         let post = self.after.smooth(saturated, window, self.position);
         self.position = (self.position + 1) % 32;
         saturated * (1.0 - mix) + post * mix
     }
-}
-
-fn soft_saturate(mut sample: f64) -> f64 {
-    sample = sample.clamp(-2.305929007734908, 2.305929007734908);
-    let square = sample * sample;
-    let mut power = sample * square;
-    sample -= power / 6.0;
-    power *= square;
-    sample += power / 69.0;
-    power *= square;
-    sample -= power / 2530.08;
-    power *= square;
-    sample += power / 224985.6;
-    power *= square;
-    sample - power / 9979200.0
 }
 
 #[derive(Debug, Default)]
@@ -369,9 +359,126 @@ fn average<const N: usize>(history: &mut [f64; N], position: usize, sample: f64)
     history.iter().copied().fold(0.0, |sum, x| sum + x) / N as f64
 }
 
+/// TapeFat and TapeDelay sum the current sample and the selected sparse taps
+/// in wrapping 24-bit fixed point, then divide by the number of delayed taps.
+#[derive(Debug)]
+pub(crate) struct Fatness {
+    cursor: usize,
+    history: [[i32; 2]; 128],
+}
+
+impl Default for Fatness {
+    fn default() -> Self {
+        Self {
+            cursor: 0,
+            history: [[0; 2]; 128],
+        }
+    }
+}
+
+impl Fatness {
+    pub(crate) fn process(&mut self, input: [f64; 2], balance: f64, depth: usize) -> [f64; 2] {
+        const TAPS: [usize; 32] = [
+            1, 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79,
+            83, 89, 97, 101, 103, 107, 109, 113, 127,
+        ];
+        const SCALE: f64 = 8388608.0;
+        let mut sum = input.map(|x| (x * SCALE) as i32);
+        let history = &mut self.history;
+        history[self.cursor % 128] = sum;
+        for &offset in &TAPS[..depth] {
+            let pair = history[(self.cursor + offset) % 128];
+            sum = std::array::from_fn(|i| sum[i].wrapping_add(pair[i]));
+        }
+        self.cursor = if self.cursor == 0 {
+            128
+        } else {
+            self.cursor - 1
+        };
+        let wet = balance.abs();
+        std::array::from_fn(|i| {
+            let tone = f64::from(sum[i] / depth as i32 + 1) / SCALE * wet;
+            if balance < 0.0 {
+                input[i] - tone
+            } else {
+                input[i] * (1.0 - wet) + tone
+            }
+        })
+    }
+}
+
+/// The original IronOxide5 and Classic write only delay slots 0 and 131.
+/// The slow path reads 4..=130 and therefore stays silent. Keep that response
+/// without allocating two untouched delay buffers.
+#[derive(Default)]
+pub(crate) struct Oxide {
+    bank: usize,
+    bass: [[f64; 2]; 2],
+    fast: [[f64; 2]; 2],
+}
+
+pub(crate) fn inches_per_second(speed: f32) -> f64 {
+    let squared = speed * speed;
+    (f64::from(squared * squared) * 148.5 + 1.5) * 1.1
+}
+
+pub(crate) struct OxideResponse {
+    amount: f64,
+    taper: f64,
+    scale: f64,
+}
+
+impl OxideResponse {
+    pub(crate) fn new(low: f64, high: f64, scale: f64) -> Self {
+        Self {
+            amount: low / 430.0 / scale,
+            taper: 1.0 + (high / 15.0) / scale,
+            scale: 5.0 / high * scale,
+        }
+    }
+}
+
+impl Oxide {
+    // The original rectifier reapplies the sign after saturation. Both
+    // zeros take the negative branch, including a fully decayed tail.
+    fn saturate(sample: f64) -> f64 {
+        let magnitude = clip::sine(sample.abs());
+        if sample > 0.0 {
+            magnitude
+        } else {
+            -magnitude
+        }
+    }
+
+    pub(crate) fn process(
+        &mut self,
+        frame: [f64; 2],
+        gain: f64,
+        response: &OxideResponse,
+    ) -> [f64; 2] {
+        let bank = self.bank;
+        self.bank ^= 1;
+        std::array::from_fn(|i| {
+            let bass = &mut self.bass[bank][i];
+            *bass = *bass * (1.0 - response.amount) + frame[i] * response.amount;
+            let driven = Self::saturate((frame[i] - *bass) * gain);
+            let fast = &mut self.fast[bank][i];
+            *fast = *fast / response.taper + driven;
+            Self::saturate(*fast / response.taper / response.scale)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oxide_keeps_the_rectifier_sign_at_silence() {
+        let response = OxideResponse::new(15.0, 15.0, 1.0);
+        let frame = Oxide::default().process([0.0, -0.0], 1.0, &response);
+        assert_eq!(frame.map(f64::to_bits), [(-0.0_f64).to_bits(); 2]);
+    }
 
     #[test]
     fn neutral_bias_bypasses_without_changing_slew_history() {
@@ -418,5 +525,28 @@ mod tests {
         assert_eq!(averages.smooth(1.0, 4, 0), 0.125);
         assert_eq!(averages.smooth(0.0, 4, 1), 0.25);
         assert_eq!(averages.smooth(0.0, 2, 2), 0.125);
+    }
+
+    #[test]
+    fn standalone_bias_limits_even_at_neutral() {
+        let mut history = BiasHistory::default();
+        let neutral = Bias::new(0.5, 1.0);
+        assert_eq!(neutral.apply(2.0, &mut history), 1.0);
+        assert_eq!(neutral.apply(-2.0, &mut history), 0.975 - 1.0);
+    }
+
+    #[test]
+    fn sparse_taps_keep_the_original_mirrored_write_at_wrap() {
+        let mut filter = Fatness::default();
+        let lsb = 1.0 / 8388608.0;
+        let impulse = [0.75, 0.0];
+        assert_eq!(filter.process(impulse, 1.0, 3), [0.25 + lsb, lsb]);
+        // Cursor 128 immediately overwrites the mirrored slot zero.
+        assert_eq!(filter.process([0.0; 2], 1.0, 3), [lsb; 2]);
+        assert_eq!(filter.process(impulse, 1.0, 3), [0.25 + lsb, lsb]);
+        for _ in 0..3 {
+            assert_eq!(filter.process([0.0; 2], 1.0, 3), [0.25 + lsb, lsb]);
+        }
+        assert_eq!(filter.process([0.0; 2], 1.0, 3), [lsb; 2]);
     }
 }

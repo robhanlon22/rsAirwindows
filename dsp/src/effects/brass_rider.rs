@@ -10,58 +10,72 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
-struct State {
-    d: Box<[f64]>,
-    e: Box<[f64]>,
-    high_iirl: f64,
-    slew_iirl: f64,
-    high_iir2_l: f64,
-    slew_iir2_l: f64,
-    high_iirr: f64,
-    slew_iirr: f64,
-    high_iir2_r: f64,
-    slew_iir2_r: f64,
-    control: f64,
-    clamp: f64,
-    last_sample_l: f64,
-    last_sample_r: f64,
-    gcount: i32,
-    noise: crate::noise::Stereo,
+#[derive(Default)]
+struct Detector {
+    high: [f64; 2],
+    slew: [f64; 2],
+    previous: f64,
 }
-
-impl Default for State {
-    fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
-        Self {
-            d: crate::buffer(old.as_deref_mut().map(|s| &mut s.d), 0.0, 80002),
-            e: crate::buffer(old.map(|s| &mut s.e), 0.0, 80002),
-            high_iirl: 0.0,
-            slew_iirl: 0.0,
-            high_iir2_l: 0.0,
-            slew_iir2_l: 0.0,
-            high_iirr: 0.0,
-            slew_iirr: 0.0,
-            high_iir2_r: 0.0,
-            slew_iir2_r: 0.0,
-            control: 0.0,
-            clamp: 0.0,
-            last_sample_l: 0.0,
-            last_sample_r: 0.0,
-            gcount: 0,
-            noise: crate::noise::Stereo::default(),
+impl Detector {
+    fn measure(&mut self, mut x: f64) -> f64 {
+        for high in &mut self.high {
+            *high = *high * 0.5 + x * 0.5;
+            x -= *high;
+        }
+        let mut delta = (x - self.previous).abs() / ((x * x).abs() + 0.2);
+        self.previous = x;
+        for slew in &mut self.slew {
+            *slew = *slew * 0.5 + delta * 0.5;
+            delta = (delta - *slew).abs();
+        }
+        if delta > 3.1415 {
+            0.0
+        } else {
+            delta.sin()
         }
     }
 }
-
+const SPAN: usize = 40000;
+struct Average {
+    history: Box<[f64]>,
+    level: f64,
+}
+impl Default for Average {
+    fn default() -> Self {
+        Self {
+            history: crate::buffer(None, 0.0, SPAN * 2 + 1),
+            level: 0.0,
+        }
+    }
+}
+impl Average {
+    fn reset(&mut self) {
+        self.history.fill(0.0);
+        self.level = 0.0;
+    }
+    fn follow(&mut self, x: f64, cursor: usize, delay: usize) -> f64 {
+        self.history[cursor] = x;
+        self.history[cursor + SPAN] = x;
+        self.level += x / (delay + 1) as f64;
+        self.level -= self.history[cursor + delay] / delay as f64;
+        self.level
+    }
+}
+#[derive(Default)]
+struct State {
+    detectors: [Detector; 2],
+    control: Average,
+    level: Average,
+    cursor: usize,
+    noise: crate::noise::Stereo,
+}
 impl Kernel<2> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        self.detectors = Default::default();
+        self.control.reset();
+        self.level.reset();
+        self.cursor = 0;
+        self.noise = Default::default();
     }
     fn render(
         &mut self,
@@ -73,101 +87,20 @@ impl Kernel<2> for State {
     ) {
         let &[control_thresh, control_dry_wet] = params;
         let limit_out: f64 = f64::from(control_thresh * 16.0f32);
-        let offset_a: i32 = 13500;
-        let offset_b: i32 = 16700;
+
         let wet = f64::from(control_dry_wet);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
-            input_sample_l *= limit_out;
-            self.high_iirl *= 0.5;
-            self.high_iirl += input_sample_l * 0.5;
-            input_sample_l -= self.high_iirl;
-            self.high_iir2_l *= 0.5;
-            self.high_iir2_l += input_sample_l * 0.5;
-            input_sample_l -= self.high_iir2_l;
-            let mut slew_sample_l = f64::abs(input_sample_l - self.last_sample_l);
-            self.last_sample_l = input_sample_l;
-            slew_sample_l /= f64::abs(input_sample_l * self.last_sample_l) + 0.2;
-            self.slew_iirl *= 0.5;
-            self.slew_iirl += slew_sample_l * 0.5;
-            slew_sample_l = f64::abs(slew_sample_l - self.slew_iirl);
-            self.slew_iir2_l *= 0.5;
-            self.slew_iir2_l += slew_sample_l * 0.5;
-            slew_sample_l = f64::abs(slew_sample_l - self.slew_iir2_l);
-            let mut bridgerectifier: f64 = slew_sample_l;
-            if bridgerectifier > 3.1415 {
-                bridgerectifier = 0.0;
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            // Both detection passes feed the same two rolling windows in L/R order.
+            for (detector, x) in self.detectors.iter_mut().zip(dry) {
+                let slew = detector.measure(x * limit_out);
+                let gain = self.control.follow(slew, self.cursor, 13500);
+                let level = self.level.follow(gain * gain * 16.0, self.cursor, 16700);
+                self.level.level = level.min(wet * 8.0);
+                self.cursor = self.cursor.checked_sub(1).unwrap_or(SPAN);
             }
-            bridgerectifier = f64::sin(bridgerectifier);
-            if self.gcount < 0 || self.gcount > 40000 {
-                self.gcount = 40000;
-            }
-            self.d[(self.gcount + 40000) as usize] = {
-                self.d[self.gcount as usize] = bridgerectifier;
-                self.d[self.gcount as usize]
-            };
-            self.control += self.d[self.gcount as usize] / f64::from(offset_a + 1);
-            self.control -= self.d[(self.gcount + offset_a) as usize] / f64::from(offset_a);
-            let mut ramp: f64 = self.control * self.control * 16.0;
-            self.e[(self.gcount + 40000) as usize] = {
-                self.e[self.gcount as usize] = ramp;
-                self.e[self.gcount as usize]
-            };
-            self.clamp += self.e[self.gcount as usize] / f64::from(offset_b + 1);
-            self.clamp -= self.e[(self.gcount + offset_b) as usize] / f64::from(offset_b);
-            if self.clamp > wet * 8.0 {
-                self.clamp = wet * 8.0;
-            }
-            self.gcount -= 1;
-            input_sample_r *= limit_out;
-            self.high_iirr *= 0.5;
-            self.high_iirr += input_sample_r * 0.5;
-            input_sample_r -= self.high_iirr;
-            self.high_iir2_r *= 0.5;
-            self.high_iir2_r += input_sample_r * 0.5;
-            input_sample_r -= self.high_iir2_r;
-            let mut slew_sample_r = f64::abs(input_sample_r - self.last_sample_r);
-            self.last_sample_r = input_sample_r;
-            slew_sample_r /= f64::abs(input_sample_r * self.last_sample_r) + 0.2;
-            self.slew_iirr *= 0.5;
-            self.slew_iirr += slew_sample_r * 0.5;
-            slew_sample_r = f64::abs(slew_sample_r - self.slew_iirr);
-            self.slew_iir2_r *= 0.5;
-            self.slew_iir2_r += slew_sample_r * 0.5;
-            slew_sample_r = f64::abs(slew_sample_r - self.slew_iir2_r);
-            bridgerectifier = slew_sample_r;
-            if bridgerectifier > 3.1415 {
-                bridgerectifier = 0.0;
-            }
-            bridgerectifier = f64::sin(bridgerectifier);
-            if self.gcount < 0 || self.gcount > 40000 {
-                self.gcount = 40000;
-            }
-            self.d[(self.gcount + 40000) as usize] = {
-                self.d[self.gcount as usize] = bridgerectifier;
-                self.d[self.gcount as usize]
-            };
-            self.control += self.d[self.gcount as usize] / f64::from(offset_a + 1);
-            self.control -= self.d[(self.gcount + offset_a) as usize] / f64::from(offset_a);
-            ramp = self.control * self.control * 16.0;
-            self.e[(self.gcount + 40000) as usize] = {
-                self.e[self.gcount as usize] = ramp;
-                self.e[self.gcount as usize]
-            };
-            self.clamp += self.e[self.gcount as usize] / f64::from(offset_b + 1);
-            self.clamp -= self.e[(self.gcount + offset_b) as usize] / f64::from(offset_b);
-            if self.clamp > wet * 8.0 {
-                self.clamp = wet * 8.0;
-            }
-            self.gcount -= 1;
-            input_sample_l = dry_sample_l * (1.0 - wet) + dry_sample_l * self.clamp * wet * 16.0;
-            input_sample_r = dry_sample_r * (1.0 - wet) + dry_sample_r * self.clamp * wet * 16.0;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            let frame = dry.map(|x| x * (1.0 - wet) + x * self.level.level * wet * 16.0);
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

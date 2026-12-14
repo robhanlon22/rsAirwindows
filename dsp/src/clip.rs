@@ -10,6 +10,45 @@ use crate::Precision;
 )]
 pub(crate) const SINE_LIMIT: f64 = 1.57079633;
 
+/// Track four successive differences of the signal removed by a nonlinear
+/// stage. The higher orders compensate the shaped signal at sharp edges.
+#[derive(Debug, Default)]
+pub(crate) struct Compensation {
+    differences: [f64; 4],
+}
+
+impl Compensation {
+    pub(crate) fn apply(&mut self, dry: f64, shaped: f64) -> f64 {
+        self.correct(dry - shaped, shaped)
+    }
+    pub(crate) fn correct(&mut self, mut change: f64, shaped: f64) -> f64 {
+        for previous in &mut self.differences {
+            change = std::mem::replace(previous, change) - change;
+        }
+        shaped
+            * (1.0
+                + self.differences[2].abs() * 0.0618
+                + self.differences[3].abs() * -0.05982
+                + change.abs() * 0.0206)
+    }
+}
+
+/// Odd polynomial used by the later Dynamics and tape processors.
+pub(crate) fn soft_saturate(mut sample: f64) -> f64 {
+    sample = sample.clamp(-2.305929007734908, 2.305929007734908);
+    let square = sample * sample;
+    let mut power = sample * square;
+    sample -= power / 6.0;
+    power *= square;
+    sample += power / 69.0;
+    power *= square;
+    sample -= power / 2530.08;
+    power *= square;
+    sample += power / 224985.6;
+    power *= square;
+    sample - power / 9979200.0
+}
+
 #[inline]
 pub(crate) fn sine(input: f64) -> f64 {
     input.clamp(-SINE_LIMIT, SINE_LIMIT).sin()
@@ -80,6 +119,51 @@ impl Lookahead {
 
         std::mem::replace(&mut self.pending, input)
     }
+}
+
+/// Resolve a soft clipping transition in both directions. Callers choose
+/// whether to emit the corrected previous sample, the current one, or both.
+pub(crate) fn soften_pair(
+    mut previous: f64,
+    mut input: f64,
+    limit: f64,
+    softness: f64,
+    mut on_clip: impl FnMut(),
+) -> (f64, f64) {
+    let edge = limit * (1.0 - softness);
+    if previous >= limit {
+        on_clip();
+        previous = if input < limit {
+            edge + input * softness
+        } else {
+            limit
+        };
+    }
+    if previous <= -limit {
+        on_clip();
+        previous = if input > -limit {
+            -edge + input * softness
+        } else {
+            -limit
+        };
+    }
+    if input > limit {
+        on_clip();
+        input = if previous < limit {
+            edge + previous * softness
+        } else {
+            limit
+        };
+    }
+    if input < -limit {
+        on_clip();
+        input = if previous > -limit {
+            -edge + previous * softness
+        } else {
+            -limit
+        };
+    }
+    (previous, input)
 }
 
 /// The fixed output stage shared by ClipOnly2 and the embedded limiters.

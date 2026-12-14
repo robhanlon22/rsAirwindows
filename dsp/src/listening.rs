@@ -38,6 +38,11 @@ pub(crate) struct SubsOnly {
 }
 
 impl SubsOnly {
+    // The headphone crossfeed in Monitoring reuses the first pole.
+    pub(crate) fn bass_history(&mut self) -> &mut f64 {
+        &mut self.stages[0]
+    }
+
     pub(crate) fn amount(rate: f64) -> f64 {
         (2250.0 / 44100.0) / crate::math::scale(rate)
     }

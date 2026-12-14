@@ -1,0 +1,101 @@
+//! Mono and stereo editions share controls and an envelope per frame.
+//! Mono descriptors run two independent one-channel instances via Dual.
+use crate::{noise, Kernel, Precision};
+
+pub(crate) mod classic;
+pub(crate) mod curve;
+pub(crate) mod dynamics;
+pub(crate) mod orbit_kick;
+pub(crate) mod pop;
+pub(crate) mod pressure;
+pub(crate) mod pyewacket;
+pub(crate) mod soft_gate;
+pub(crate) mod surge;
+
+pub(crate) trait Dynamics<const P: usize>: Default + Send {
+    type Settings;
+    const DECORRELATE: bool = false;
+    fn begin_block<const N: usize>(&mut self, _channels: [&[f64]; N]) {}
+    fn prepare<const N: usize>(&mut self, rate: f64, params: &[f32; P]) -> Self::Settings;
+    fn process<const N: usize>(&mut self, dry: [f64; N], settings: &Self::Settings) -> [f64; N];
+}
+
+fn peak<const N: usize>(frame: [f64; N]) -> f64 {
+    frame.into_iter().map(f64::abs).fold(0.0, f64::max)
+}
+
+// A few mono plug-ins store the transformed control as a float.
+fn control<const N: usize>(value: f64) -> f64 {
+    if N == 1 {
+        f64::from(value as f32)
+    } else {
+        value
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Stereo<T> {
+    processor: T,
+    noise: noise::Stereo,
+}
+
+impl<T: Dynamics<P>, const P: usize> Kernel<P> for Stereo<T> {
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; P],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        self.processor.begin_block([&*left, &*right]);
+        let settings = self.processor.prepare::<2>(rate, params);
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let frame = self.processor.process(dry, &settings);
+            [*l, *r] = if T::DECORRELATE {
+                self.noise.output_decorrelated(frame, precision)
+            } else {
+                self.noise.output(frame, precision)
+            };
+        }
+    }
+}
+
+pub(crate) struct Mono<T> {
+    processor: T,
+    seed: u32,
+}
+impl<T: Default> Default for Mono<T> {
+    fn default() -> Self {
+        Self {
+            processor: T::default(),
+            seed: 123_456_789,
+        }
+    }
+}
+impl<T: Dynamics<P>, const P: usize> Kernel<P> for Mono<T> {
+    fn render(
+        &mut self,
+        _precision: Precision,
+        rate: f64,
+        params: &[f32; P],
+        left: &mut [f64],
+        _right: &mut [f64],
+    ) {
+        self.processor.begin_block([&*left]);
+        let settings = self.processor.prepare::<1>(rate, params);
+        for sample in left {
+            let input = noise::denormal(*sample, self.seed);
+            let [mut output] = self.processor.process([input], &settings);
+            // The original mono editions dither on both host paths.
+            noise::xorshift(&mut self.seed);
+            noise::dither(
+                &mut output,
+                self.seed,
+                if T::DECORRELATE { 3.553e-44 } else { 5.5e-36 },
+            );
+            *sample = output;
+        }
+    }
+}

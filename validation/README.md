@@ -49,16 +49,23 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | DeBess | The second phase checks its own gain ratio on each channel. |
 | Disintegrate | Preserve delay and output filter levels when Top dB changes. The offline reference converts the whole delay buffer while Rust converts only the taps it reads. |
 | EveryConsole | Scale the normalized selector before the integer conversion so all twelve consoles are audible. |
+| Highpass and Lowpass | In the single-precision path, measure the exponent of the filtered output and add dither to that same sample. |
 | Huge, Pafnuty and Pafnuty2 | Limit the Chebyshev polynomial inputs to [−1, 1] to prevent extreme harmonic gain on overload. Preserve the unclipped direct signal. Huge applies its trim before splitting the two paths. |
 | kAlienSpaceship, kCathedral5 and kStation | The right reverb accumulator combines the current and previous right samples. |
 | kAlienSpaceship, kBeyond, kCathedral4, kCathedral5, kCyberCity, kGuitarHall2, kRockstar, kRockstar2, kStation, kWoodRoom, VerbSixes and VerbSevens | Each right-channel delay advances once per reverb sample. The fifth stage advances ZA instead of advancing ZB twice. |
+| Logical4 | Update the positive right detector in the third stage before reading it. Leave the left detector alone. |
 | Mastering, Mastering2 and MasteringMono | NJAD returns each channel's selected 24-bit sample. Mastering and Mastering2 also map the six Dither menu entries to processing modes 1 through 6, from Dark to Bypass. MasteringMono advances the generator after each PaulDither draw. The original AU reused the same value, making the difference between successive draws zero after the first sample. |
+| Meltdown | Divide the current frame number by the peak position in floating point on each channel. Exclude samples below the denormal threshold from both the peak scan and the wet gain path. |
 | NotJustAnotherDither | The 32-bit path returns each channel's selected quantized value. |
 | PocketVerbs | Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. |
 | RawGlitters and RawTimbers | Use the current quantizer scale for all three samples, preventing spikes when Quant or DeRez changes. |
+| Shape | Initialize the low-pass filter history to zero on construction and carry it across block boundaries. |
 | Slew4 | Each channel interpolates using its own filter depth. |
+| SoftClock3 | Recompute swing from Flavor each block, including blocks where the tempo is unchanged. |
 | Ultralight3 | Zero damping bypasses the reverb matrix before the wet and dry signals mix. |
 | ZHighpass | The 64-bit path applies input trim once. |
+
+The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 
 All profiles use zeroed history buffers and fixed noise seeds. The host supplies the active sample rate before construction and uses independent instances for mono channels. It starts the process RNG at 1 before construction and again before processing. The left and right xorshift seeds are 123456789 and 987654321. Mono kernels use the left seed.
 

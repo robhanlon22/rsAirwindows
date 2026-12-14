@@ -12,22 +12,50 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
 struct State {
+    history: [[f64; 2]; 102],
     noise: crate::noise::Stereo,
-    b_l: [f64; 102],
-    b_r: [f64; 102],
-    f: [f64; 102],
 }
-
 impl Default for State {
     fn default() -> Self {
         Self {
-            noise: crate::noise::Stereo::default(),
-            b_l: [0.0; 102],
-            b_r: [0.0; 102],
-            f: [0.0; 102],
+            history: [[0.0; 2]; 102],
+            noise: Default::default(),
         }
+    }
+}
+
+struct Slope {
+    weights: [f64; 100],
+    length: usize,
+    shift: usize,
+}
+
+impl Slope {
+    fn new(width: f64) -> Self {
+        let mut weights = [0.0; 100];
+        let length = width.ceil() as usize;
+        weights[0] = 1.0 / width;
+        for (i, weight) in weights[..length].iter_mut().enumerate().skip(1) {
+            *weight = (1.0 - i as f64 / width) / width;
+        }
+        Self {
+            weights,
+            length,
+            shift: width as usize + 1,
+        }
+    }
+
+    fn average(&self, input: [f64; 2], history: &mut [[f64; 2]]) -> [f64; 2] {
+        history.copy_within(..self.shift, 1);
+        history[0] = input;
+        let mut sum = input.map(|x| x * self.weights[0]);
+        for (frame, &weight) in history.iter().zip(&self.weights[..self.length]).skip(1) {
+            for i in 0..2 {
+                sum[i] += frame[i] * weight;
+            }
+        }
+        sum
     }
 }
 
@@ -35,76 +63,21 @@ impl Kernel<2> for State {
     fn render(
         &mut self,
         precision: crate::Precision,
-        _sample_rate: f64,
+        _rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_voicing, control_highs] = params;
-        let mut input_sample_l: f64;
-        let mut input_sample_r: f64;
-        let mut correction_sample_l: f64;
-        let mut correction_sample_r: f64;
-        let mut accumulator_sample_l: f64;
-        let mut accumulator_sample_r: f64;
-        let mut dry_sample_l: f64;
-        let mut dry_sample_r: f64;
-        let overallscale = f64::from(control_voicing) * 99.0 + 1.0;
-        let apply_slant = f64::from(control_highs) * 2.0 - 1.0;
-        self.f[0] = 1.0 / overallscale;
-        {
-            let mut count: i32 = 1;
-            while count < 102 {
-                if f64::from(count) <= overallscale {
-                    self.f[count as usize] = (1.0 - f64::from(count) / overallscale) / overallscale;
-                } else {
-                    self.b_l[count as usize] = 0.0;
-                    self.b_r[count as usize] = 0.0;
-                }
-                count += 1;
-            }
-        }
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            {
-                let mut count: i32 = overallscale as i32;
-                while count >= 0 {
-                    self.b_l[(count + 1) as usize] = self.b_l[count as usize];
-                    self.b_r[(count + 1) as usize] = self.b_r[count as usize];
-                    count -= 1;
-                }
-            }
-            [input_sample_l, input_sample_r] = self.noise.input(*left_sample, *right_sample);
-            self.b_l[0] = {
-                accumulator_sample_l = {
-                    dry_sample_l = input_sample_l;
-                    dry_sample_l
-                };
-                accumulator_sample_l
-            };
-            self.b_r[0] = {
-                accumulator_sample_r = {
-                    dry_sample_r = input_sample_r;
-                    dry_sample_r
-                };
-                accumulator_sample_r
-            };
-            accumulator_sample_l *= self.f[0];
-            accumulator_sample_r *= self.f[0];
-            {
-                let mut count: i32 = 1;
-                while f64::from(count) < overallscale {
-                    accumulator_sample_l += self.b_l[count as usize] * self.f[count as usize];
-                    accumulator_sample_r += self.b_r[count as usize] * self.f[count as usize];
-                    count += 1;
-                }
-            }
-            correction_sample_l = input_sample_l - accumulator_sample_l * 2.0;
-            correction_sample_r = input_sample_r - accumulator_sample_r * 2.0;
-            input_sample_l += correction_sample_l * apply_slant;
-            input_sample_r += correction_sample_r * apply_slant;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let [voicing, highs] = params.map(f64::from);
+        let slope = Slope::new(voicing * 99.0 + 1.0);
+        let amount = highs * 2.0 - 1.0;
+        // A shorter window must not leave stale history for the next sweep.
+        self.history[slope.shift..].fill([0.0; 2]);
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let average = slope.average(input, &mut self.history);
+            let frame = std::array::from_fn(|i| input[i] + (input[i] - average[i] * 2.0) * amount);
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

@@ -12,104 +12,35 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
+#[derive(Default)]
 struct State {
     noise: crate::noise::Stereo,
-    iir_sample_al: f64,
-    iir_sample_bl: f64,
-    iir_sample_ar: f64,
-    iir_sample_br: f64,
-    fp_flip: bool,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            noise: crate::noise::Stereo::default(),
-            iir_sample_al: 0.0,
-            iir_sample_bl: 0.0,
-            iir_sample_ar: 0.0,
-            iir_sample_br: 0.0,
-            fp_flip: true,
-        }
-    }
+    bass: [[f64; 2]; 2],
+    bank: usize,
 }
 
 impl Kernel<4> for State {
     fn render(
         &mut self,
         precision: crate::Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_drive, control_highpass, control_out_level, control_dry_wet] = params;
-        let overallscale = crate::math::scale(sample_rate);
-        let driveone = f64::powf(f64::from(control_drive) * 2.0, 2.0);
-        let iir_amount = f64::powf(f64::from(control_highpass), 3.0) / overallscale;
-        let output = f64::from(control_out_level);
-        let wet = f64::from(control_dry_wet);
-        let dry: f64 = 1.0 - wet;
-        let glitch: f64 = 0.6;
-        let mut out: f64;
-        let mut input_sample_l: f64;
-        let mut input_sample_r: f64;
-        let mut dry_sample_l: f64;
-        let mut dry_sample_r: f64;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            [input_sample_l, input_sample_r] = self.noise.input(*left_sample, *right_sample);
-            dry_sample_l = input_sample_l;
-            dry_sample_r = input_sample_r;
-            if self.fp_flip {
-                self.iir_sample_al =
-                    self.iir_sample_al * (1.0 - iir_amount) + input_sample_l * iir_amount;
-                input_sample_l -= self.iir_sample_al;
-                self.iir_sample_ar =
-                    self.iir_sample_ar * (1.0 - iir_amount) + input_sample_r * iir_amount;
-                input_sample_r -= self.iir_sample_ar;
-            } else {
-                self.iir_sample_bl =
-                    self.iir_sample_bl * (1.0 - iir_amount) + input_sample_l * iir_amount;
-                input_sample_l -= self.iir_sample_bl;
-                self.iir_sample_br =
-                    self.iir_sample_br * (1.0 - iir_amount) + input_sample_r * iir_amount;
-                input_sample_r -= self.iir_sample_br;
-            }
-            self.fp_flip = !self.fp_flip;
-            input_sample_l = input_sample_l.clamp(-1.0, 1.0);
-            input_sample_r = input_sample_r.clamp(-1.0, 1.0);
-            out = driveone;
-            while out > glitch {
-                out -= glitch;
-                input_sample_l -= input_sample_l
-                    * (f64::abs(input_sample_l) * glitch)
-                    * (f64::abs(input_sample_l) * glitch);
-                input_sample_l *= 1.0 + glitch;
-                input_sample_r -= input_sample_r
-                    * (f64::abs(input_sample_r) * glitch)
-                    * (f64::abs(input_sample_r) * glitch);
-                input_sample_r *= 1.0 + glitch;
-            }
-            input_sample_l -= input_sample_l
-                * (f64::abs(input_sample_l) * out)
-                * (f64::abs(input_sample_l) * out);
-            input_sample_l *= 1.0 + out;
-            input_sample_r -= input_sample_r
-                * (f64::abs(input_sample_r) * out)
-                * (f64::abs(input_sample_r) * out);
-            input_sample_r *= 1.0 + out;
-            if output < 1.0 {
-                input_sample_l *= output;
-                input_sample_r *= output;
-            }
-            if wet < 1.0 {
-                input_sample_l = dry_sample_l * dry + input_sample_l * wet;
-                input_sample_r = dry_sample_r * dry + input_sample_r * wet;
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let [drive, cutoff, trim, wet] = params.map(f64::from);
+        let amount = cutoff.powf(3.0) / crate::math::scale(rate);
+        let gain = (drive * 2.0).powf(2.0);
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let bass = &mut self.bass[self.bank];
+            self.bank ^= 1;
+            let processed = std::array::from_fn(|i| {
+                let x = crate::console::channel::highpass(input[i], &mut bass[i], amount);
+                crate::console::curve::drive_curve(x, gain) * trim
+            });
+            let output = crate::math::mix(input, processed, wet);
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }
