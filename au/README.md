@@ -30,6 +30,9 @@ parameter defaults and text conversion, preset names and restoration with
 both the original and prefixed names, rejection of
 invalid state and oversized blocks, sample-offset changes, bypass latency and
 reset. Wet renders are compared to a fresh instance of the Rust processor.
+Each block is requested twice, alternating AU and host output storage. A
+48 kHz graph connects two instances and checks that a rejected bus change
+leaves the original connection intact.
 See the [reference tests](../validation/README.md) for comparisons with
 Airwindows. System discovery and `auval` require installation.
 
@@ -46,6 +49,15 @@ during bypass and delays the dry signal by the reported latency. Live
 parameters use normalized values. `AudioUnitSetParameter` accepts immediate
 changes and up to 2,048 nonzero sample offsets per render. The unit does
 not advertise ramp scheduling or a fixed tail length.
+
+An input connection adopts the upstream bus's supported format. Configure
+the output for the same sample rate before initialization. Replacing a
+source while initialized requires the current rate.
+
+For `AudioUnitRender`, the unit keeps the last successful block private.
+Requests with the same valid sample time and frame count reuse it. Host time
+is the fallback when sample time is unavailable. Resetting or changing the
+source invalidates it. `AudioUnitProcess` always consumes its supplied audio.
 
 ClassInfo stores a property list with the component identity and a data
 payload. The payload contains `rs01`, one bypass byte and a little-endian

@@ -1,0 +1,169 @@
+//! A pull counter catches duplicate work even for effects that return silence.
+use super::*;
+use objc2_core_audio_types::{SMPTETime, SMPTETimeFlags, SMPTETimeType};
+use std::cell::Cell;
+
+thread_local! {
+    static PULLS: Cell<u32> = const { Cell::new(0) };
+    static FAILURE: Cell<i32> = const { Cell::new(0) };
+}
+
+extern "C" fn input(
+    _: *mut c_void,
+    _: *mut Flags,
+    _: *const AudioTimeStamp,
+    _: u32,
+    _: u32,
+    _: *mut AudioBufferList,
+) -> i32 {
+    // The unit's own input buffers are already silent.
+    PULLS.set(PULLS.get() + 1);
+    FAILURE.replace(0)
+}
+
+const START: AudioTimeStamp = AudioTimeStamp {
+    mSampleTime: 0.0,
+    mHostTime: 0,
+    mRateScalar: 0.0,
+    mWordClockTime: 0,
+    mSMPTETime: SMPTETime {
+        mSubframes: 0,
+        mSubframeDivisor: 0,
+        mCounter: 0,
+        mType: SMPTETimeType::Type24,
+        mFlags: SMPTETimeFlags::empty(),
+        mHours: 0,
+        mMinutes: 0,
+        mSeconds: 0,
+        mFrames: 0,
+    },
+    mFlags: AudioTimeStampFlags::SampleTimeValid,
+    mReserved: 0,
+};
+
+fn setup() -> (Plugin, Kernel, Setup) {
+    let desc = crate::CATALOG
+        .iter()
+        .find(|d| d.name == "Slew4")
+        .expect("Slew4");
+    let unit = Plugin::new(desc, u32::from_be_bytes(*b"slw4"));
+    let mut setup = Setup::default();
+    setup.set_source(Source::Callback(Handler {
+        function: input,
+        context: null_mut(),
+    }));
+    PULLS.set(0);
+    FAILURE.set(0);
+    (unit, Kernel::new(desc, 8, setup.rates[1]), setup)
+}
+
+fn buffers() -> List {
+    List {
+        count: 2,
+        buffers: [AudioBuffer {
+            mNumberChannels: 1,
+            mDataByteSize: 0,
+            mData: null_mut(),
+        }; 2],
+    }
+}
+
+#[test]
+fn repeated_pull_keeps_private_audio_and_defers_new_automation() -> Status {
+    let (unit, mut kernel, setup) = setup();
+    let render = |kernel: &mut Kernel, list: &mut List, time: &AudioTimeStamp| {
+        Request {
+            time: NonNull::from(time),
+            data: NonNull::from(list).cast(),
+            frames: 8,
+            channels: 2,
+        }
+        .run(
+            &unit,
+            &setup,
+            kernel,
+            &mut Flags::empty(),
+            Operation::Render(0),
+        )
+    };
+    FAILURE.set(BUSY);
+    assert_eq!(render(&mut kernel, &mut buffers(), &START), Err(BUSY));
+    let mut first = buffers();
+    render(&mut kernel, &mut first, &START)?;
+    assert_eq!(PULLS.get(), 2);
+    let expected = kernel.output[0].to_vec();
+    // The first consumer can overwrite the AU-provided buffer in place.
+    assert_eq!(first.buffers[0].mData, kernel.input[0].as_mut_ptr().cast());
+    kernel.input[0].fill(0.75);
+    unit.controls.queue(0, 3, 0.25)?;
+
+    let mut second = buffers();
+    let mut samples = [0.0_f32; 8];
+    second.buffers[0].mData = samples.as_mut_ptr().cast();
+    assert_eq!(
+        render(&mut kernel, &mut second, &START),
+        Err(au::kAudioUnitErr_FormatNotSupported)
+    );
+    second.buffers[0].mDataByteSize = 32;
+    render(&mut kernel, &mut second, &START)?;
+    assert_eq!(samples.as_slice(), expected);
+    assert_eq!(PULLS.get(), 2);
+    let gain = || f32::from_bits(unit.controls.params[0].load(Relaxed));
+    assert_eq!(gain(), 0.5);
+
+    let next = AudioTimeStamp {
+        mSampleTime: 8.0,
+        ..START
+    };
+    render(&mut kernel, &mut first, &next)?;
+    assert_eq!(PULLS.get(), 3);
+    assert_eq!(gain(), 0.25);
+    Ok(())
+}
+
+#[test]
+fn cache_depends_on_time_length_source_and_lifecycle() -> Status {
+    let (unit, mut kernel, mut setup) = setup();
+    let run = |kernel: &mut Kernel, setup: &Setup, time: &AudioTimeStamp, frames, op| -> Status {
+        let mut list = buffers();
+        let mut flags = Flags::UnitRenderAction_OutputIsSilence;
+        let request = Request {
+            time: NonNull::from(time),
+            data: NonNull::from(&mut list).cast(),
+            frames,
+            channels: 2,
+        };
+        request.run(&unit, setup, kernel, &mut flags, op)?;
+        assert!(!flags.contains(Flags::UnitRenderAction_OutputIsSilence));
+        Ok(())
+    };
+    let render = Operation::Render(0);
+    for frames in [4, 4, 8, 8] {
+        run(&mut kernel, &setup, &START, frames, render)?;
+    }
+    assert_eq!(PULLS.get(), 2);
+    kernel.reset();
+    run(&mut kernel, &setup, &START, 8, render)?;
+    assert_eq!(PULLS.get(), 3);
+    setup.set_source(setup.source);
+    run(&mut kernel, &setup, &START, 8, render)?;
+    assert_eq!(PULLS.get(), 4);
+    run(&mut kernel, &setup, &START, 8, Operation::Process)?;
+    run(&mut kernel, &setup, &START, 8, render)?;
+    assert_eq!(PULLS.get(), 5);
+    let mut stamp = AudioTimeStamp {
+        mFlags: AudioTimeStampFlags::HostTimeValid,
+        ..START
+    };
+    for host in [0, 0, 12] {
+        stamp.mHostTime = host;
+        run(&mut kernel, &setup, &stamp, 8, render)?;
+    }
+    assert_eq!(PULLS.get(), 7);
+    stamp.mFlags = AudioTimeStampFlags::NothingValid;
+    for _ in 0..2 {
+        run(&mut kernel, &setup, &stamp, 8, render)?;
+    }
+    assert_eq!(PULLS.get(), 9);
+    Ok(())
+}

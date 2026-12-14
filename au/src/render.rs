@@ -4,7 +4,7 @@ use crate::{BUSY, Kernel, Plugin, Status, guard, properties};
 use objc2_audio_toolbox::{
     self as au, AURenderCallbackStruct, AudioUnitConnection, AudioUnitRenderActionFlags,
 };
-use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp};
+use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp, AudioTimeStampFlags};
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::ptr::null_mut;
@@ -62,7 +62,8 @@ pub(super) struct Setup {
     pub(super) rates: [f64; 2],
     pub(super) max_frames: u32,
     pub(super) allocate: [bool; 2],
-    pub(super) source: Source,
+    source: Source,
+    source_revision: u64,
     notify: Vec<Handler>,
 }
 
@@ -73,8 +74,21 @@ impl Default for Setup {
             max_frames: 4096,
             allocate: [true; 2],
             source: Source::None,
+            source_revision: 0,
             notify: Vec::new(),
         }
+    }
+}
+
+impl Setup {
+    #[cfg(test)]
+    pub(super) fn source(&self) -> Source {
+        self.source
+    }
+
+    pub(super) fn set_source(&mut self, source: Source) {
+        self.source = source;
+        self.source_revision = self.source_revision.wrapping_add(1);
     }
 }
 
@@ -130,6 +144,21 @@ enum Operation {
     Process,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum RenderTime {
+    Sample(f64),
+    Host(u64),
+}
+
+/// Only bus zero can reach the kernel. A new source can start at the
+/// previous source's time without a reset.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct RenderKey {
+    time: RenderTime,
+    frames: u32,
+    source_revision: u64,
+}
+
 // Constructed only by execute for the duration of one synchronous host call.
 // The timestamp and variable-size list are exclusive of our DSP storage.
 struct Request {
@@ -140,6 +169,33 @@ struct Request {
 }
 
 impl Request {
+    fn render_key(&self, operation: Operation, setup: &Setup) -> Option<RenderKey> {
+        // Process consumes caller-supplied samples on every call.
+        if matches!(operation, Operation::Process) || self.frames == 0 {
+            return None;
+        }
+        let stamp = self.time.as_ptr();
+        // SAFETY: The host supplies a live timestamp. Only the flag word and
+        // fields marked valid are initialized, so avoid borrowing the struct.
+        let time = unsafe {
+            let flags = (*stamp).mFlags;
+            if flags.contains(AudioTimeStampFlags::SampleTimeValid)
+                && (*stamp).mSampleTime.is_finite()
+            {
+                RenderTime::Sample((*stamp).mSampleTime)
+            } else if flags.contains(AudioTimeStampFlags::HostTimeValid) {
+                RenderTime::Host((*stamp).mHostTime)
+            } else {
+                return None;
+            }
+        };
+        Some(RenderKey {
+            time,
+            frames: self.frames,
+            source_revision: setup.source_revision,
+        })
+    }
+
     fn pull(&self, setup: &Setup, flags: &mut Flags, kernel: &mut Kernel) -> Result<List, i32> {
         let mut list = List {
             count: self.channels,
@@ -219,9 +275,12 @@ impl Request {
         let frames = self.frames as usize;
         let channels = self.channels as usize;
         let bytes = self.frames * 4;
-        let input = match operation {
-            Operation::Render(_) => Some(self.pull(setup, flags, kernel)?),
-            Operation::Process => None,
+        let key = self.render_key(operation, setup);
+        let cached = key.is_some() && key == kernel.last_render;
+        let input = if !cached && matches!(operation, Operation::Render(_)) {
+            Some(self.pull(setup, flags, kernel)?)
+        } else {
+            None
         };
         // SAFETY: AudioToolbox passes a writable list with the declared
         // number of buffers. Verify that count before accessing its tail.
@@ -238,6 +297,9 @@ impl Request {
                 || (!out.mData.is_null() && out.mDataByteSize < bytes)
             {
                 return Err(au::kAudioUnitErr_FormatNotSupported);
+            }
+            if cached {
+                continue;
             }
             let src = input.as_ref().map_or(out, |i| &i.buffers[ch]);
             let samples = &mut kernel.audio[ch][..frames];
@@ -261,22 +323,34 @@ impl Request {
                 *dst = if src.is_normal() { f64::from(src) } else { 0.0 };
             }
         }
-        if channels == 1 {
-            let [l, r] = &mut kernel.audio;
-            r[..frames].copy_from_slice(&l[..frames]);
+        if !cached {
+            if channels == 1 {
+                let [l, r] = &mut kernel.audio;
+                r[..frames].copy_from_slice(&l[..frames]);
+            }
+            kernel.last_render = None;
+            kernel.process(&unit.controls, setup.rates[1], frames)?;
+            kernel.last_render = key;
         }
-        kernel.process(&unit.controls, setup.rates[1], frames)?;
         // Reverberation or dither can turn silent input into non-silent output.
         flags.remove(Flags::UnitRenderAction_OutputIsSilence);
-        for (out, channel) in output.iter_mut().zip(&mut kernel.output) {
-            let ptr = channel.as_mut_ptr().cast::<u8>();
-            if out.mData.is_null() || out.mData == ptr.cast() {
-                out.mData = ptr.cast();
+        for (ch, out) in output.iter_mut().enumerate() {
+            // A downstream unit may process its copy in place. Keep the cached
+            // output private and reuse the finished pull buffer for AU storage.
+            let samples = &kernel.output[ch][..frames];
+            if out.mData.is_null() || out.mData == kernel.input[ch].as_mut_ptr().cast() {
+                let scratch = &mut kernel.input[ch][..frames];
+                scratch.copy_from_slice(samples);
+                out.mData = scratch.as_mut_ptr().cast();
             } else {
                 // SAFETY: Checked writable mDataByteSize above, copy bytes to
                 // support unaligned or reused memory, including our own.
                 unsafe {
-                    std::ptr::copy(ptr, out.mData.cast(), bytes as usize);
+                    std::ptr::copy(
+                        samples.as_ptr().cast::<u8>(),
+                        out.mData.cast(),
+                        bytes as usize,
+                    );
                 }
             }
             out.mDataByteSize = bytes;
@@ -366,3 +440,6 @@ pub(super) unsafe extern "C" fn process(
     // SAFETY: The process contract also guarantees initialized input samples.
     unsafe { execute(unit, action, time, frames, data, Operation::Process) }
 }
+
+#[cfg(test)]
+mod tests;

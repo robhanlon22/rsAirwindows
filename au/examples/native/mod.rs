@@ -95,6 +95,51 @@ impl Component {
         }
         Ok(Unit(unit))
     }
+
+    pub(super) fn check_connection(&self, channels: u32) -> Result<()> {
+        const RATE: f64 = 48_000.0;
+        let source = self.open()?;
+        source.initialize(RATE, channels)?;
+        // Open the destination last so it also drops first on every error path.
+        let destination = self.open()?;
+        let connect = |bus| {
+            let connection = au::AudioUnitConnection {
+                sourceAudioUnit: source.0,
+                sourceOutputNumber: bus,
+                destInputNumber: 0,
+            };
+            // SAFETY: MakeConnection copies the SDK struct. The source stays
+            // initialized and live until the destination closes.
+            unsafe {
+                destination.write(
+                    au::kAudioUnitProperty_MakeConnection,
+                    au::kAudioUnitScope_Input,
+                    &connection,
+                )
+            }
+        };
+
+        // Leave the input at 44.1 kHz. Only the connection can bring it to 48 kHz.
+        // SAFETY: The output SampleRate property takes one Float64.
+        unsafe {
+            destination.write(
+                au::kAudioUnitProperty_SampleRate,
+                au::kAudioUnitScope_Output,
+                &RATE,
+            )?;
+        }
+        connect(0)?;
+        if connect(1).is_ok() {
+            return Err("accepted a nonexistent source output bus".into());
+        }
+        // SAFETY: Both units are live and idle. Initialization requires equal
+        // rates, and a successful pull still requires the original connection.
+        let status = unsafe { au::AudioUnitInitialize(destination.0) };
+        check(status, "AudioUnitInitialize after MakeConnection")?;
+        destination.render(channels, 0, 32, false)?;
+        destination.close()?;
+        source.close()
+    }
 }
 
 pub(super) struct Unit(au::AudioUnit);
@@ -149,7 +194,7 @@ impl Unit {
 
     /// # Safety
     /// The value must match the selected property. If the unit retains a
-    /// callback, the callback and context must remain live until close.
+    /// callback or source, its context or instance must remain live until close.
     unsafe fn write<T>(&self, property: u32, scope: u32, value: &T) -> Result<()> {
         // SAFETY: The caller matches the SDK type. The pointer and byte count
         // refer to the same value and remain valid through this synchronous call.

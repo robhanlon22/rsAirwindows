@@ -79,6 +79,7 @@ pub(super) struct Kernel {
     pub(super) audio: [Box<[f64]>; 2],
     pub(super) input: [Box<[f32]>; 2],
     pub(super) output: [Box<[f32]>; 2],
+    pub(super) last_render: Option<crate::render::RenderKey>,
 }
 
 impl Kernel {
@@ -91,11 +92,13 @@ impl Kernel {
             audio: std::array::from_fn(|_| vec![0.0; frames].into_boxed_slice()),
             input: std::array::from_fn(|_| vec![0.0; frames].into_boxed_slice()),
             output: std::array::from_fn(|_| vec![0.0; frames].into_boxed_slice()),
+            last_render: None,
         }
     }
 
     /// AU reset preserves host parameters and all preallocated storage.
     pub(super) fn reset(&mut self) {
+        self.last_render = None;
         self.effect.reset();
         self.delay.reset();
         self.failed = false;

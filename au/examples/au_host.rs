@@ -125,8 +125,13 @@ fn check_render(
             unit.set_parameter(0, 0.32, 64)?;
             unit.set_parameter(0, 0.76, 13)?;
         }
-        // Request AU-owned output once per pass. Supply host buffers otherwise.
+        // Two downstream consumers can request this same block in either
+        // order. Change buffer ownership without advancing the processor.
         let output = unit.render(channels, offset, frames, frames == 53)?;
+        let repeated = unit.render(channels, offset, frames, frames != 53)?;
+        if output != repeated {
+            return Err(format!("different audio on repeated render at {offset}"));
+        }
         let mut expected: [[f64; MAX]; 2] = std::array::from_fn(|ch| {
             std::array::from_fn(|i| f64::from(sample(ch % channels as usize, i + offset)))
         });
@@ -207,7 +212,9 @@ fn verify_bundle(root: &Path, desc: &Descriptor) -> Result<()> {
     for rate in RATES {
         verify(&component, desc, rate).map_err(|e| format!("{executable} at {rate} Hz: {e}"))?;
     }
-    Ok(())
+    component
+        .check_connection(if desc.mono { 1 } else { 2 })
+        .map_err(|e| format!("{executable} in a 48 kHz graph: {e}"))
 }
 
 fn main() -> Result<()> {
@@ -233,7 +240,7 @@ fn main() -> Result<()> {
         verify_bundle(&root, desc)?;
     }
     println!(
-        "Passed {} standalone Audio Units at {:?} Hz, factory isolation, parameter/state, display, reset, direct render, sample-offset automation and delay-compensated bypass",
+        "Passed {} standalone Audio Units at {:?} Hz, graph connections, repeated renders, factory isolation, parameter/state, display, reset, direct render, sample-offset automation and delay-compensated bypass",
         selected.len(),
         RATES
     );

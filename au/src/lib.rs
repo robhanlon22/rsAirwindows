@@ -380,7 +380,7 @@ mod tests {
             // SAFETY: The observer has static lifetime and ignores its context.
             let status = unsafe { render::add_notify(unit, Some(observe), null_mut()) };
             assert_eq!(status, 0);
-            // No input source. Rendering fails before reading either argument.
+            // No input source. Rendering fails before reading the buffer list.
             let mut time = MaybeUninit::<AudioTimeStamp>::zeroed();
             let mut data = MaybeUninit::<AudioBufferList>::zeroed();
             // SAFETY: Both structs are zero initialized, with no buffers

@@ -13,7 +13,7 @@ use objc2_core_audio_types::{
 use objc2_core_foundation::{CFRetained, CFString, CFType};
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
-use std::ptr::null;
+use std::ptr::{NonNull, null};
 use std::sync::atomic::Ordering::Relaxed;
 
 const GLOBAL: u32 = au::kAudioUnitScope_Global;
@@ -370,6 +370,13 @@ pub(super) unsafe extern "C" fn get(
     })
 }
 
+fn supported_rate(rate: f64) -> Result<f64, i32> {
+    if !(44_100.0..=192_000.0).contains(&rate) {
+        return Err(au::kAudioUnitErr_FormatNotSupported);
+    }
+    Ok(rate)
+}
+
 fn stream_rate(unit: &Plugin, mut format: AudioStreamBasicDescription) -> Result<f64, i32> {
     // Mono has identical memory layout either way.
     if unit.desc.mono {
@@ -378,7 +385,50 @@ fn stream_rate(unit: &Plugin, mut format: AudioStreamBasicDescription) -> Result
     if format != stream(format.mSampleRate, unit.channels()) {
         return Err(au::kAudioUnitErr_FormatNotSupported);
     }
-    Ok(format.mSampleRate)
+    supported_rate(format.mSampleRate)
+}
+
+fn connect(
+    unit: &Plugin,
+    source: AudioUnitConnection,
+    read_format: impl FnOnce(&mut AudioStreamBasicDescription, &mut u32) -> i32,
+) -> Status {
+    if source.destInputNumber != 0 {
+        return Err(au::kAudioUnitErr_InvalidElement);
+    }
+    if source.sourceAudioUnit.is_null() {
+        unit.setup
+            .try_borrow_mut()
+            .map_err(|_| BUSY)?
+            .set_source(Source::None);
+        return Ok(());
+    }
+
+    // The upstream unit can call back into us. Query it before borrowing
+    // setup, then publish the validated input format and source together.
+    let mut format = stream(0.0, 0);
+    let expected = size_of_val(&format) as u32;
+    let mut size = expected;
+    let status = read_format(&mut format, &mut size);
+    if status != 0 {
+        return Err(status);
+    }
+    if size != expected {
+        return Err(INVALID);
+    }
+    let rate = stream_rate(unit, format)?;
+    let mut setup = unit.setup.try_borrow_mut().map_err(|_| BUSY)?;
+    let rate_changed = setup.rates[0] != rate;
+    if rate_changed && unit.kernel.try_borrow().map_err(|_| BUSY)?.is_some() {
+        return Err(au::kAudioUnitErr_Initialized);
+    }
+    setup.rates[0] = rate;
+    setup.set_source(Source::Connection(source));
+    drop(setup);
+    if rate_changed {
+        changed(unit, au::kAudioUnitProperty_StreamFormat, INPUT, 0);
+    }
+    Ok(())
 }
 
 /// # Safety
@@ -419,21 +469,29 @@ pub(super) unsafe extern "C" fn set(
                 // SAFETY: spec validated the callback layout. The registration
                 // contract keeps the callback and context alive during render.
                 let cb = unsafe { data.cast::<Callback>().read_unaligned() };
-                unit.setup.try_borrow_mut().map_err(|_| BUSY)?.source = Source::from(cb);
+                unit.setup
+                    .try_borrow_mut()
+                    .map_err(|_| BUSY)?
+                    .set_source(Source::from(cb));
             }
             au::kAudioUnitProperty_MakeConnection => {
                 // SAFETY: spec validated the SDK connection size. The host
                 // retains the source until disconnection.
                 let source = unsafe { data.cast::<AudioUnitConnection>().read_unaligned() };
-                if source.destInputNumber != 0 {
-                    return Err(au::kAudioUnitErr_InvalidElement);
-                }
-                unit.setup.try_borrow_mut().map_err(|_| BUSY)?.source =
-                    if source.sourceAudioUnit.is_null() {
-                        Source::None
-                    } else {
-                        Source::Connection(source)
-                    };
+                connect(unit, source, |format, size| {
+                    // SAFETY: The host retains the non-null source for this
+                    // query. The output and size slots match StreamFormat.
+                    unsafe {
+                        au::AudioUnitGetProperty(
+                            source.sourceAudioUnit,
+                            au::kAudioUnitProperty_StreamFormat,
+                            OUTPUT,
+                            source.sourceOutputNumber,
+                            NonNull::from(format).cast(),
+                            NonNull::from(size),
+                        )
+                    }
+                })?;
             }
             _ => {
                 let mut setup = unit.setup.try_borrow_mut().map_err(|_| BUSY)?;
@@ -449,11 +507,8 @@ pub(super) unsafe extern "C" fn set(
                             })?
                         } else {
                             // SAFETY: spec validated the Float64 input size.
-                            unsafe { data.cast::<f64>().read_unaligned() }
+                            supported_rate(unsafe { data.cast::<f64>().read_unaligned() })?
                         };
-                        if !(44_100.0..=192_000.0).contains(&rate) {
-                            return Err(au::kAudioUnitErr_FormatNotSupported);
-                        }
                         setup.rates[bus] = rate;
                     }
                     au::kAudioUnitProperty_MaximumFramesPerSlice => {
@@ -475,4 +530,86 @@ pub(super) unsafe extern "C" fn set(
         changed(unit, id, scope, elem);
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stereo() -> Plugin {
+        let desc = crate::CATALOG
+            .iter()
+            .find(|d| d.name == "Slew4")
+            .expect("test catalog must include Slew4");
+        Plugin::new(desc, u32::from_be_bytes(*b"slw4"))
+    }
+
+    fn source(output: u32) -> AudioUnitConnection {
+        AudioUnitConnection {
+            // Only the injected format query runs. No native render uses this handle.
+            sourceAudioUnit: std::ptr::dangling_mut(),
+            sourceOutputNumber: output,
+            destInputNumber: 0,
+        }
+    }
+
+    #[test]
+    fn graph_connection_negotiates_before_initialization_and_preserves_live_rate() {
+        let unit = stereo();
+        unit.setup.borrow_mut().rates[1] = 48_000.0;
+        let patch = |bus, rate| {
+            connect(&unit, source(bus), |format, size| {
+                assert!(unit.setup.try_borrow().is_ok());
+                assert_eq!(*size as usize, size_of_val(format));
+                *format = stream(rate, 2);
+                0
+            })
+        };
+        assert_eq!(patch(1, 48_000.0), Ok(()));
+        assert_eq!(unit.setup.borrow().rates, [48_000.0; 2]);
+        assert_eq!(unit.initialize(), Ok(()));
+
+        assert_eq!(patch(2, 48_000.0), Ok(()));
+        assert_eq!(patch(3, 96_000.0), Err(au::kAudioUnitErr_Initialized));
+        assert!(matches!(unit.setup.borrow().source(), Source::Connection(c) if c == source(2)));
+        let disconnect = AudioUnitConnection {
+            sourceAudioUnit: std::ptr::null_mut(),
+            ..source(2)
+        };
+        assert_eq!(
+            connect(&unit, disconnect, |_, _| panic!("null source queried")),
+            Ok(())
+        );
+        assert!(matches!(unit.setup.borrow().source(), Source::None));
+        assert_eq!(unit.setup.borrow().rates, [48_000.0; 2]);
+    }
+
+    #[test]
+    fn invalid_source_keeps_the_previous_graph_connection_and_input_format() {
+        let unit = stereo();
+        let connect_bus = |bus, format, status, short| {
+            connect(&unit, source(bus), |output, size| {
+                *output = format;
+                if short {
+                    *size -= 1;
+                }
+                status
+            })
+        };
+        assert_eq!(connect_bus(1, stream(48_000.0, 2), 0, false), Ok(()));
+        let valid = stream(96_000.0, 2);
+        let unsupported = au::kAudioUnitErr_FormatNotSupported;
+        let missing_bus = au::kAudioUnitErr_InvalidElement;
+        for (format, status, short, expected) in [
+            (valid, missing_bus, false, missing_bus),
+            (valid, 0, true, INVALID),
+            (stream(96_000.0, 1), 0, false, unsupported),
+            (stream(22_050.0, 2), 0, false, unsupported),
+        ] {
+            assert_eq!(connect_bus(2, format, status, short), Err(expected));
+            let setup = unit.setup.borrow();
+            assert!(matches!(setup.source(), Source::Connection(c) if c == source(1)));
+            assert_eq!(setup.rates, [48_000.0, 44_100.0]);
+        }
+    }
 }
