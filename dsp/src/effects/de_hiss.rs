@@ -103,10 +103,8 @@ impl Kernel<2> for State {
         let threshold = f64::powf(f64::from(control_thresh), 9.0);
         let wet = f64::from(control_dry_wet);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
             self.stored_l[1] = self.stored_l[0];
             self.stored_l[0] = input_sample_l;
             self.diff_l[5] = self.diff_l[4];
@@ -245,13 +243,8 @@ impl Kernel<2> for State {
                 input_sample_r =
                     input_sample_r * self.raw_r + self.stored_r[0] * (1.0 - self.raw_r);
             }
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            let mixed = crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
+            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }
     }
 }

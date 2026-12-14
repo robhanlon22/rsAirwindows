@@ -85,8 +85,6 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let &[control_freq, control_level, control_reso] = params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         self.biqs[BIQS_LEVEL_A] = self.biqs[BIQS_LEVEL_B];
         self.biqs[BIQS_A_A0] = self.biqs[BIQS_A_B0];
         self.biqs[BIQS_B_A1] = self.biqs[BIQS_B_B1];
@@ -133,22 +131,19 @@ impl Kernel<3> for State {
             self.biqs[BIQS_F_A1] = self.biqs[BIQS_F_B1];
             self.biqs[BIQS_F_A2] = self.biqs[BIQS_F_B2];
         }
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
-            let buf: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            self.biqs[BIQS_LEVEL] =
-                self.biqs[BIQS_LEVEL_A] * buf + self.biqs[BIQS_LEVEL_B] * (1.0 - buf);
-            self.biqs[BIQS_A0] = self.biqs[BIQS_A_A0] * buf + self.biqs[BIQS_A_B0] * (1.0 - buf);
-            self.biqs[BIQS_B1] = self.biqs[BIQS_B_A1] * buf + self.biqs[BIQS_B_B1] * (1.0 - buf);
-            self.biqs[BIQS_B2] = self.biqs[BIQS_B_A2] * buf + self.biqs[BIQS_B_B2] * (1.0 - buf);
-            self.biqs[BIQS_C0] = self.biqs[BIQS_C_A0] * buf + self.biqs[BIQS_C_B0] * (1.0 - buf);
-            self.biqs[BIQS_D1] = self.biqs[BIQS_D_A1] * buf + self.biqs[BIQS_D_B1] * (1.0 - buf);
-            self.biqs[BIQS_D2] = self.biqs[BIQS_D_A2] * buf + self.biqs[BIQS_D_B2] * (1.0 - buf);
-            self.biqs[BIQS_E0] = self.biqs[BIQS_E_A0] * buf + self.biqs[BIQS_E_B0] * (1.0 - buf);
-            self.biqs[BIQS_F1] = self.biqs[BIQS_F_A1] * buf + self.biqs[BIQS_F_B1] * (1.0 - buf);
-            self.biqs[BIQS_F2] = self.biqs[BIQS_F_A2] * buf + self.biqs[BIQS_F_B2] * (1.0 - buf);
+            self.biqs[BIQS_LEVEL] = ramp.between(self.biqs[BIQS_LEVEL_A], self.biqs[BIQS_LEVEL_B]);
+            self.biqs[BIQS_A0] = ramp.between(self.biqs[BIQS_A_A0], self.biqs[BIQS_A_B0]);
+            self.biqs[BIQS_B1] = ramp.between(self.biqs[BIQS_B_A1], self.biqs[BIQS_B_B1]);
+            self.biqs[BIQS_B2] = ramp.between(self.biqs[BIQS_B_A2], self.biqs[BIQS_B_B2]);
+            self.biqs[BIQS_C0] = ramp.between(self.biqs[BIQS_C_A0], self.biqs[BIQS_C_B0]);
+            self.biqs[BIQS_D1] = ramp.between(self.biqs[BIQS_D_A1], self.biqs[BIQS_D_B1]);
+            self.biqs[BIQS_D2] = ramp.between(self.biqs[BIQS_D_A2], self.biqs[BIQS_D_B2]);
+            self.biqs[BIQS_E0] = ramp.between(self.biqs[BIQS_E_A0], self.biqs[BIQS_E_B0]);
+            self.biqs[BIQS_F1] = ramp.between(self.biqs[BIQS_F_A1], self.biqs[BIQS_F_B1]);
+            self.biqs[BIQS_F2] = ramp.between(self.biqs[BIQS_F_A2], self.biqs[BIQS_F_B2]);
             self.biqs[BIQS_OUT_L] = input_sample_l * f64::abs(self.biqs[BIQS_LEVEL]);
             self.biqs[BIQS_DIS] = f64::abs(
                 self.biqs[BIQS_A0] * (1.0 + self.biqs[BIQS_OUT_L] * self.biqs[BIQS_NONLIN]),

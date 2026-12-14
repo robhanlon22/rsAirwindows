@@ -302,3 +302,58 @@ fn sweep_entire_catalog() {
         }
     });
 }
+
+#[test]
+fn plate_tails_survive_overload_and_maximum_predelay() {
+    for single in [false, true] {
+        for name in ["kPlateA", "kPlateB", "kPlateC", "kPlateD"] {
+            // At 64 kHz the half-second predelay needs 32,000 frames.
+            exercise(name, 64_000, Sweep::Maximum, 0.25, 140, single, 100.0);
+        }
+        for name in ["kPlate140", "kPlate240"] {
+            let mut processor = (effect(name).create)();
+            let params = [1.0, 0.5, 1.0, 0.0, 1.0];
+            let mut left = vec![2048.0; 8192];
+            let mut right = left.clone();
+            // Check recovery without resetting the tank between blocks.
+            for _ in 0..2 {
+                if single {
+                    processor.process_f32(44100.0, &params, &mut left, &mut right);
+                } else {
+                    processor.process(44100.0, &params, &mut left, &mut right);
+                }
+                assert!(left.iter().chain(&right).all(|x| x.is_finite()), "{name}");
+                left.fill(0.0);
+                right.fill(0.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn extreme_inputs_do_not_stall_the_reducer_or_overflow_distance() {
+    let peak = f64::from(f32::MAX);
+    for (name, params) in [
+        ("DeRez", &[1.0, 0.0][..]),
+        ("DeRez2", &[1.0, 0.0, 1.0, 1.0]),
+        ("FastDistance", &[0.0]),
+        ("Ultralight2", &[0.0; 6]),
+    ] {
+        assert_eq!(effect(name).params.len(), params.len());
+        for single in [false, true] {
+            let mut processor = (effect(name).create)();
+            // Hold the same peak on one side and alternate signs on the other.
+            let mut left = [peak; 256];
+            let mut right = left;
+            for sample in right.iter_mut().step_by(2) {
+                *sample = -peak;
+            }
+            if single {
+                processor.process_f32(48000.0, params, &mut left, &mut right);
+            } else {
+                processor.process(48000.0, params, &mut left, &mut right);
+            }
+            assert!(left.iter().chain(&right).all(|x| x.is_finite()), "{name}");
+        }
+    }
+}

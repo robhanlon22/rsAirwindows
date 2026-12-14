@@ -166,8 +166,6 @@ impl Kernel<8> for State {
     ) {
         let &[control_high, control_mid, control_low, control_thresh, control_lowpass, control_hipass, control_pan, control_fader] =
             params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         let overallscale = crate::math::scale(sample_rate);
         let mut spacing: i32 = f64::floor(overallscale * 2.0) as i32;
         spacing = spacing.clamp(2, 32);
@@ -317,59 +315,45 @@ impl Kernel<8> for State {
         self.pan_b = f64::from(control_pan) * 1.57079633;
         self.in_trim_a = self.in_trim_b;
         self.in_trim_b = f64::from(control_fader) * 2.0;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
-            let temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
             self.highpass[HILP_A0] =
-                self.highpass[HILP_A_A0] * temp + self.highpass[HILP_A_B0] * (1.0 - temp);
+                ramp.between(self.highpass[HILP_A_A0], self.highpass[HILP_A_B0]);
             self.highpass[HILP_A1] =
-                self.highpass[HILP_A_A1] * temp + self.highpass[HILP_A_B1] * (1.0 - temp);
+                ramp.between(self.highpass[HILP_A_A1], self.highpass[HILP_A_B1]);
             self.highpass[HILP_B1] =
-                self.highpass[HILP_B_A1] * temp + self.highpass[HILP_B_B1] * (1.0 - temp);
+                ramp.between(self.highpass[HILP_B_A1], self.highpass[HILP_B_B1]);
             self.highpass[HILP_B2] =
-                self.highpass[HILP_B_A2] * temp + self.highpass[HILP_B_B2] * (1.0 - temp);
+                ramp.between(self.highpass[HILP_B_A2], self.highpass[HILP_B_B2]);
             self.highpass[HILP_C0] =
-                self.highpass[HILP_C_A0] * temp + self.highpass[HILP_C_B0] * (1.0 - temp);
+                ramp.between(self.highpass[HILP_C_A0], self.highpass[HILP_C_B0]);
             self.highpass[HILP_C1] =
-                self.highpass[HILP_C_A1] * temp + self.highpass[HILP_C_B1] * (1.0 - temp);
+                ramp.between(self.highpass[HILP_C_A1], self.highpass[HILP_C_B1]);
             self.highpass[HILP_D1] =
-                self.highpass[HILP_D_A1] * temp + self.highpass[HILP_D_B1] * (1.0 - temp);
+                ramp.between(self.highpass[HILP_D_A1], self.highpass[HILP_D_B1]);
             self.highpass[HILP_D2] =
-                self.highpass[HILP_D_A2] * temp + self.highpass[HILP_D_B2] * (1.0 - temp);
+                ramp.between(self.highpass[HILP_D_A2], self.highpass[HILP_D_B2]);
             self.highpass[HILP_E0] =
-                self.highpass[HILP_E_A0] * temp + self.highpass[HILP_E_B0] * (1.0 - temp);
+                ramp.between(self.highpass[HILP_E_A0], self.highpass[HILP_E_B0]);
             self.highpass[HILP_E1] =
-                self.highpass[HILP_E_A1] * temp + self.highpass[HILP_E_B1] * (1.0 - temp);
+                ramp.between(self.highpass[HILP_E_A1], self.highpass[HILP_E_B1]);
             self.highpass[HILP_F1] =
-                self.highpass[HILP_F_A1] * temp + self.highpass[HILP_F_B1] * (1.0 - temp);
+                ramp.between(self.highpass[HILP_F_A1], self.highpass[HILP_F_B1]);
             self.highpass[HILP_F2] =
-                self.highpass[HILP_F_A2] * temp + self.highpass[HILP_F_B2] * (1.0 - temp);
-            self.lowpass[HILP_A0] =
-                self.lowpass[HILP_A_A0] * temp + self.lowpass[HILP_A_B0] * (1.0 - temp);
-            self.lowpass[HILP_A1] =
-                self.lowpass[HILP_A_A1] * temp + self.lowpass[HILP_A_B1] * (1.0 - temp);
-            self.lowpass[HILP_B1] =
-                self.lowpass[HILP_B_A1] * temp + self.lowpass[HILP_B_B1] * (1.0 - temp);
-            self.lowpass[HILP_B2] =
-                self.lowpass[HILP_B_A2] * temp + self.lowpass[HILP_B_B2] * (1.0 - temp);
-            self.lowpass[HILP_C0] =
-                self.lowpass[HILP_C_A0] * temp + self.lowpass[HILP_C_B0] * (1.0 - temp);
-            self.lowpass[HILP_C1] =
-                self.lowpass[HILP_C_A1] * temp + self.lowpass[HILP_C_B1] * (1.0 - temp);
-            self.lowpass[HILP_D1] =
-                self.lowpass[HILP_D_A1] * temp + self.lowpass[HILP_D_B1] * (1.0 - temp);
-            self.lowpass[HILP_D2] =
-                self.lowpass[HILP_D_A2] * temp + self.lowpass[HILP_D_B2] * (1.0 - temp);
-            self.lowpass[HILP_E0] =
-                self.lowpass[HILP_E_A0] * temp + self.lowpass[HILP_E_B0] * (1.0 - temp);
-            self.lowpass[HILP_E1] =
-                self.lowpass[HILP_E_A1] * temp + self.lowpass[HILP_E_B1] * (1.0 - temp);
-            self.lowpass[HILP_F1] =
-                self.lowpass[HILP_F_A1] * temp + self.lowpass[HILP_F_B1] * (1.0 - temp);
-            self.lowpass[HILP_F2] =
-                self.lowpass[HILP_F_A2] * temp + self.lowpass[HILP_F_B2] * (1.0 - temp);
+                ramp.between(self.highpass[HILP_F_A2], self.highpass[HILP_F_B2]);
+            self.lowpass[HILP_A0] = ramp.between(self.lowpass[HILP_A_A0], self.lowpass[HILP_A_B0]);
+            self.lowpass[HILP_A1] = ramp.between(self.lowpass[HILP_A_A1], self.lowpass[HILP_A_B1]);
+            self.lowpass[HILP_B1] = ramp.between(self.lowpass[HILP_B_A1], self.lowpass[HILP_B_B1]);
+            self.lowpass[HILP_B2] = ramp.between(self.lowpass[HILP_B_A2], self.lowpass[HILP_B_B2]);
+            self.lowpass[HILP_C0] = ramp.between(self.lowpass[HILP_C_A0], self.lowpass[HILP_C_B0]);
+            self.lowpass[HILP_C1] = ramp.between(self.lowpass[HILP_C_A1], self.lowpass[HILP_C_B1]);
+            self.lowpass[HILP_D1] = ramp.between(self.lowpass[HILP_D_A1], self.lowpass[HILP_D_B1]);
+            self.lowpass[HILP_D2] = ramp.between(self.lowpass[HILP_D_A2], self.lowpass[HILP_D_B2]);
+            self.lowpass[HILP_E0] = ramp.between(self.lowpass[HILP_E_A0], self.lowpass[HILP_E_B0]);
+            self.lowpass[HILP_E1] = ramp.between(self.lowpass[HILP_E_A1], self.lowpass[HILP_E_B1]);
+            self.lowpass[HILP_F1] = ramp.between(self.lowpass[HILP_F_A1], self.lowpass[HILP_F_B1]);
+            self.lowpass[HILP_F2] = ramp.between(self.lowpass[HILP_F_A2], self.lowpass[HILP_F_B2]);
             if highpass_engage {
                 self.highpass[HILP_TEMP] =
                     input_sample_l * self.highpass[HILP_A0] + self.highpass[HILP_A_L1];
@@ -681,11 +665,11 @@ impl Kernel<8> for State {
                     self.lowpass[HILP_E_R2]
                 };
             }
-            let mut gain_r: f64 = self.pan_a * temp + self.pan_b * (1.0 - temp);
+            let mut gain_r: f64 = ramp.between(self.pan_a, self.pan_b);
             let mut gain_l: f64 = 1.57079633 - gain_r;
             gain_r = f64::sin(gain_r);
             gain_l = f64::sin(gain_l);
-            let mut gain: f64 = self.in_trim_a * temp + self.in_trim_b * (1.0 - temp);
+            let mut gain: f64 = ramp.between(self.in_trim_a, self.in_trim_b);
             if gain > 1.0 {
                 gain *= gain;
             }

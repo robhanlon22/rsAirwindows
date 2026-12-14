@@ -59,16 +59,8 @@ struct State {
     bez_comp_f: [f64; 13],
     bez_max_f: f64,
     bez_comp_s: [f64; 13],
-    last_sample_l: f64,
-    intermediate_l: [f64; 18],
-    slew_l: [f64; 34],
-    was_pos_clip_l: bool,
-    was_neg_clip_l: bool,
-    last_sample_r: f64,
-    intermediate_r: [f64; 18],
-    slew_r: [f64; 34],
-    was_pos_clip_r: bool,
-    was_neg_clip_r: bool,
+    clip_l: crate::clip::Lookahead,
+    clip_r: crate::clip::Lookahead,
     in_trim_a: f64,
     in_trim_b: f64,
     noise: crate::noise::Stereo,
@@ -95,26 +87,14 @@ impl Default for State {
             bez_comp_f: [0.0; 13],
             bez_max_f: 0.0,
             bez_comp_s: [0.0; 13],
-            last_sample_l: 0.0,
-            intermediate_l: [0.0; 18],
-            slew_l: [0.0; 34],
-            was_pos_clip_l: false,
-            was_neg_clip_l: false,
-            last_sample_r: 0.0,
-            intermediate_r: [0.0; 18],
-            slew_r: [0.0; 34],
-            was_pos_clip_r: false,
-            was_neg_clip_r: false,
+            clip_l: Default::default(),
+            clip_r: Default::default(),
             in_trim_a: 0.5,
             in_trim_b: 0.5,
             noise: crate::noise::Stereo::default(),
         };
         state.bez_comp_f[BEZ_CYCLE] = 1.0;
         state.bez_comp_s[BEZ_CYCLE] = 1.0;
-        state.was_pos_clip_l = false;
-        state.was_neg_clip_l = false;
-        state.was_pos_clip_r = false;
-        state.was_neg_clip_r = false;
         state
     }
 }
@@ -141,11 +121,9 @@ impl Kernel<10> for State {
         let control_bass_f = params[7];
         let control_thresh = params[8];
         let control_fader = params[9];
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         let overallscale = crate::math::scale(sample_rate);
-        let mut spacing: i32 = f64::floor(overallscale * 2.0) as i32;
-        spacing = spacing.clamp(2, 32);
+        let limits =
+            crate::clip::SlewLimits::clip_only3(((overallscale * 2.0) as u32).clamp(2, 32));
         let mut treble_gain = (f64::from(control_high) - 0.5) * 2.0;
         treble_gain = 1.0 + treble_gain * f64::abs(treble_gain) * f64::abs(treble_gain);
         let mut highmid_gain = (f64::from(control_h_mid) - 0.5) * 2.0;
@@ -292,8 +270,7 @@ impl Kernel<10> for State {
         let slo_trim: f64 = 1.0 - slo_rez * (f64::from(stepped) / (f64::from(stepped) + 1.0));
         self.in_trim_a = self.in_trim_b;
         self.in_trim_b = f64::from(control_fader) * 2.0;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
             if input_sample_l > 1.0 {
@@ -571,152 +548,15 @@ impl Kernel<10> for State {
                         1.0,
                     );
             }
-            let temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let gain: f64 = self.in_trim_a * temp + self.in_trim_b * (1.0 - temp);
+            let gain: f64 = ramp.between(self.in_trim_a, self.in_trim_b);
             input_sample_l *= gain;
             input_sample_r *= gain;
-            let mut noise: f64 = 1.0 - f64::from(self.noise.left) / crate::noise::UINT_MAX * 0.076;
-            if self.was_pos_clip_l {
-                if input_sample_l < self.last_sample_l {
-                    self.last_sample_l = 0.9085097 * noise + input_sample_l * (1.0 - noise);
-                } else {
-                    self.last_sample_l = 0.94;
-                }
-            }
-            self.was_pos_clip_l = false;
-            if input_sample_l > 0.9085097 {
-                self.was_pos_clip_l = true;
-                input_sample_l = 0.9085097 * noise + self.last_sample_l * (1.0 - noise);
-            }
-            if self.was_neg_clip_l {
-                if input_sample_l > self.last_sample_l {
-                    self.last_sample_l = -0.9085097 * noise + input_sample_l * (1.0 - noise);
-                } else {
-                    self.last_sample_l = -0.94;
-                }
-            }
-            self.was_neg_clip_l = false;
-            if input_sample_l < -0.9085097 {
-                self.was_neg_clip_l = true;
-                input_sample_l = -0.9085097 * noise + self.last_sample_l * (1.0 - noise);
-            }
-            self.slew_l[i32::wrapping_mul(spacing, 2) as usize] =
-                f64::abs(self.last_sample_l - input_sample_l);
-            {
-                let mut x: i32 = i32::wrapping_mul(spacing, 2);
-                while x > 0 {
-                    self.slew_l[(x - 1) as usize] = self.slew_l[x as usize];
-                    x -= 1;
-                }
-            }
-            self.intermediate_l[spacing as usize] = input_sample_l;
-            input_sample_l = self.last_sample_l;
-            {
-                let mut x: i32 = spacing;
-                while x > 0 {
-                    self.intermediate_l[(x - 1) as usize] = self.intermediate_l[x as usize];
-                    x -= 1;
-                }
-            }
-            self.last_sample_l = self.intermediate_l[0];
-            if self.was_pos_clip_l || self.was_neg_clip_l {
-                {
-                    let mut x: i32 = spacing;
-                    while x > 0 {
-                        self.last_sample_l += self.intermediate_l[x as usize];
-                        x -= 1;
-                    }
-                }
-                self.last_sample_l /= f64::from(spacing);
-            }
-            let mut final_slew: f64 = 0.0;
-            {
-                let mut x: i32 = i32::wrapping_mul(spacing, 2);
-                while x >= 0 {
-                    if final_slew < self.slew_l[x as usize] {
-                        final_slew = self.slew_l[x as usize];
-                    }
-                    x -= 1;
-                }
-            }
-            let mut postclip: f64 = 0.94 / (1.0 + final_slew * 1.3986013);
-            if input_sample_l > postclip {
-                input_sample_l = postclip;
-            }
-            if input_sample_l < -postclip {
-                input_sample_l = -postclip;
-            }
-            noise = 1.0 - f64::from(self.noise.right) / crate::noise::UINT_MAX * 0.076;
-            if self.was_pos_clip_r {
-                if input_sample_r < self.last_sample_r {
-                    self.last_sample_r = 0.9085097 * noise + input_sample_r * (1.0 - noise);
-                } else {
-                    self.last_sample_r = 0.94;
-                }
-            }
-            self.was_pos_clip_r = false;
-            if input_sample_r > 0.9085097 {
-                self.was_pos_clip_r = true;
-                input_sample_r = 0.9085097 * noise + self.last_sample_r * (1.0 - noise);
-            }
-            if self.was_neg_clip_r {
-                if input_sample_r > self.last_sample_r {
-                    self.last_sample_r = -0.9085097 * noise + input_sample_r * (1.0 - noise);
-                } else {
-                    self.last_sample_r = -0.94;
-                }
-            }
-            self.was_neg_clip_r = false;
-            if input_sample_r < -0.9085097 {
-                self.was_neg_clip_r = true;
-                input_sample_r = -0.9085097 * noise + self.last_sample_r * (1.0 - noise);
-            }
-            self.slew_r[i32::wrapping_mul(spacing, 2) as usize] =
-                f64::abs(self.last_sample_r - input_sample_r);
-            {
-                let mut x: i32 = i32::wrapping_mul(spacing, 2);
-                while x > 0 {
-                    self.slew_r[(x - 1) as usize] = self.slew_r[x as usize];
-                    x -= 1;
-                }
-            }
-            self.intermediate_r[spacing as usize] = input_sample_r;
-            input_sample_r = self.last_sample_r;
-            {
-                let mut x: i32 = spacing;
-                while x > 0 {
-                    self.intermediate_r[(x - 1) as usize] = self.intermediate_r[x as usize];
-                    x -= 1;
-                }
-            }
-            self.last_sample_r = self.intermediate_r[0];
-            if self.was_pos_clip_r || self.was_neg_clip_r {
-                {
-                    let mut x: i32 = spacing;
-                    while x > 0 {
-                        self.last_sample_r += self.intermediate_r[x as usize];
-                        x -= 1;
-                    }
-                }
-                self.last_sample_r /= f64::from(spacing);
-            }
-            final_slew = 0.0;
-            {
-                let mut x: i32 = i32::wrapping_mul(spacing, 2);
-                while x >= 0 {
-                    if final_slew < self.slew_r[x as usize] {
-                        final_slew = self.slew_r[x as usize];
-                    }
-                    x -= 1;
-                }
-            }
-            postclip = 0.94 / (1.0 + final_slew * 1.3986013);
-            if input_sample_r > postclip {
-                input_sample_r = postclip;
-            }
-            if input_sample_r < -postclip {
-                input_sample_r = -postclip;
-            }
+            input_sample_l = self
+                .clip_l
+                .slew_clip(input_sample_l, self.noise.left, limits);
+            input_sample_r = self
+                .clip_r
+                .slew_clip(input_sample_r, self.noise.right, limits);
             crate::noise::xorshift(&mut self.noise.left);
             crate::noise::xorshift(&mut self.noise.right);
             crate::noise::decorrelate(self.noise.left, &mut self.noise.right);
@@ -744,11 +584,9 @@ impl State {
         let control_bass_f = params[7];
         let control_thresh = params[8];
         let control_fader = params[9];
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         let overallscale = crate::math::scale(sample_rate);
-        let mut spacing: i32 = f64::floor(overallscale * 2.0) as i32;
-        spacing = spacing.clamp(2, 32);
+        let limits =
+            crate::clip::SlewLimits::clip_only3(((overallscale * 2.0) as u32).clamp(2, 32));
         let mut treble_gain = (f64::from(control_high) - 0.5) * 2.0;
         treble_gain = 1.0 + treble_gain * f64::abs(treble_gain) * f64::abs(treble_gain);
         let mut highmid_gain = (f64::from(control_h_mid) - 0.5) * 2.0;
@@ -895,8 +733,7 @@ impl State {
         let slo_trim: f64 = 1.0 - slo_rez * (f64::from(stepped) / (f64::from(stepped) + 1.0));
         self.in_trim_a = self.in_trim_b;
         self.in_trim_b = f64::from(control_fader) * 2.0;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
             let mut treble_l: f64 = input_sample_l;
@@ -1154,152 +991,15 @@ impl State {
                         1.0,
                     );
             }
-            let temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let gain: f64 = self.in_trim_a * temp + self.in_trim_b * (1.0 - temp);
+            let gain: f64 = ramp.between(self.in_trim_a, self.in_trim_b);
             input_sample_l *= gain;
             input_sample_r *= gain;
-            let mut noise: f64 = 1.0 - f64::from(self.noise.left) / crate::noise::UINT_MAX * 0.076;
-            if self.was_pos_clip_l {
-                if input_sample_l < self.last_sample_l {
-                    self.last_sample_l = 0.9085097 * noise + input_sample_l * (1.0 - noise);
-                } else {
-                    self.last_sample_l = 0.94;
-                }
-            }
-            self.was_pos_clip_l = false;
-            if input_sample_l > 0.9085097 {
-                self.was_pos_clip_l = true;
-                input_sample_l = 0.9085097 * noise + self.last_sample_l * (1.0 - noise);
-            }
-            if self.was_neg_clip_l {
-                if input_sample_l > self.last_sample_l {
-                    self.last_sample_l = -0.9085097 * noise + input_sample_l * (1.0 - noise);
-                } else {
-                    self.last_sample_l = -0.94;
-                }
-            }
-            self.was_neg_clip_l = false;
-            if input_sample_l < -0.9085097 {
-                self.was_neg_clip_l = true;
-                input_sample_l = -0.9085097 * noise + self.last_sample_l * (1.0 - noise);
-            }
-            self.slew_l[i32::wrapping_mul(spacing, 2) as usize] =
-                f64::abs(self.last_sample_l - input_sample_l);
-            {
-                let mut x: i32 = i32::wrapping_mul(spacing, 2);
-                while x > 0 {
-                    self.slew_l[(x - 1) as usize] = self.slew_l[x as usize];
-                    x -= 1;
-                }
-            }
-            self.intermediate_l[spacing as usize] = input_sample_l;
-            input_sample_l = self.last_sample_l;
-            {
-                let mut x: i32 = spacing;
-                while x > 0 {
-                    self.intermediate_l[(x - 1) as usize] = self.intermediate_l[x as usize];
-                    x -= 1;
-                }
-            }
-            self.last_sample_l = self.intermediate_l[0];
-            if self.was_pos_clip_l || self.was_neg_clip_l {
-                {
-                    let mut x: i32 = spacing;
-                    while x > 0 {
-                        self.last_sample_l += self.intermediate_l[x as usize];
-                        x -= 1;
-                    }
-                }
-                self.last_sample_l /= f64::from(spacing);
-            }
-            let mut final_slew: f64 = 0.0;
-            {
-                let mut x: i32 = i32::wrapping_mul(spacing, 2);
-                while x >= 0 {
-                    if final_slew < self.slew_l[x as usize] {
-                        final_slew = self.slew_l[x as usize];
-                    }
-                    x -= 1;
-                }
-            }
-            let mut postclip: f64 = 0.94 / (1.0 + final_slew * 1.3986013);
-            if input_sample_l > postclip {
-                input_sample_l = postclip;
-            }
-            if input_sample_l < -postclip {
-                input_sample_l = -postclip;
-            }
-            noise = 1.0 - f64::from(self.noise.right) / crate::noise::UINT_MAX * 0.076;
-            if self.was_pos_clip_r {
-                if input_sample_r < self.last_sample_r {
-                    self.last_sample_r = 0.9085097 * noise + input_sample_r * (1.0 - noise);
-                } else {
-                    self.last_sample_r = 0.94;
-                }
-            }
-            self.was_pos_clip_r = false;
-            if input_sample_r > 0.9085097 {
-                self.was_pos_clip_r = true;
-                input_sample_r = 0.9085097 * noise + self.last_sample_r * (1.0 - noise);
-            }
-            if self.was_neg_clip_r {
-                if input_sample_r > self.last_sample_r {
-                    self.last_sample_r = -0.9085097 * noise + input_sample_r * (1.0 - noise);
-                } else {
-                    self.last_sample_r = -0.94;
-                }
-            }
-            self.was_neg_clip_r = false;
-            if input_sample_r < -0.9085097 {
-                self.was_neg_clip_r = true;
-                input_sample_r = -0.9085097 * noise + self.last_sample_r * (1.0 - noise);
-            }
-            self.slew_r[i32::wrapping_mul(spacing, 2) as usize] =
-                f64::abs(self.last_sample_r - input_sample_r);
-            {
-                let mut x: i32 = i32::wrapping_mul(spacing, 2);
-                while x > 0 {
-                    self.slew_r[(x - 1) as usize] = self.slew_r[x as usize];
-                    x -= 1;
-                }
-            }
-            self.intermediate_r[spacing as usize] = input_sample_r;
-            input_sample_r = self.last_sample_r;
-            {
-                let mut x: i32 = spacing;
-                while x > 0 {
-                    self.intermediate_r[(x - 1) as usize] = self.intermediate_r[x as usize];
-                    x -= 1;
-                }
-            }
-            self.last_sample_r = self.intermediate_r[0];
-            if self.was_pos_clip_r || self.was_neg_clip_r {
-                {
-                    let mut x: i32 = spacing;
-                    while x > 0 {
-                        self.last_sample_r += self.intermediate_r[x as usize];
-                        x -= 1;
-                    }
-                }
-                self.last_sample_r /= f64::from(spacing);
-            }
-            final_slew = 0.0;
-            {
-                let mut x: i32 = i32::wrapping_mul(spacing, 2);
-                while x >= 0 {
-                    if final_slew < self.slew_r[x as usize] {
-                        final_slew = self.slew_r[x as usize];
-                    }
-                    x -= 1;
-                }
-            }
-            postclip = 0.94 / (1.0 + final_slew * 1.3986013);
-            if input_sample_r > postclip {
-                input_sample_r = postclip;
-            }
-            if input_sample_r < -postclip {
-                input_sample_r = -postclip;
-            }
+            input_sample_l = self
+                .clip_l
+                .slew_clip(input_sample_l, self.noise.left, limits);
+            input_sample_r = self
+                .clip_r
+                .slew_clip(input_sample_r, self.noise.right, limits);
             let mut expon: i32;
             expon = crate::noise::exponent(f64::from(input_sample_l as f32));
             crate::noise::xorshift(&mut self.noise.left);

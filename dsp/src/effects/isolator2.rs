@@ -78,8 +78,6 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let &[control_freq, control_reso, control_high, control_low] = params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         let overallscale = crate::math::scale(sample_rate);
         self.biquad_a[BIQ_FREQ] =
             f64::powf(f64::from(control_freq), 2.0 * f64::sqrt(overallscale)) * 0.4999;
@@ -207,85 +205,48 @@ impl Kernel<4> for State {
         if self.low_b < 1.0 {
             bypass = false;
         }
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
             let dry_sample_l: f64 = input_sample_l;
             let dry_sample_r: f64 = input_sample_r;
-            let temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            self.biquad_a[BIQ_A0] =
-                self.biquad_a[BIQ_A_A0] * temp + self.biquad_a[BIQ_A_B0] * (1.0 - temp);
-            self.biquad_a[BIQ_A1] =
-                self.biquad_a[BIQ_A_A1] * temp + self.biquad_a[BIQ_A_B1] * (1.0 - temp);
-            self.biquad_a[BIQ_A2] =
-                self.biquad_a[BIQ_A_A2] * temp + self.biquad_a[BIQ_A_B2] * (1.0 - temp);
-            self.biquad_a[BIQ_B1] =
-                self.biquad_a[BIQ_B_A1] * temp + self.biquad_a[BIQ_B_B1] * (1.0 - temp);
-            self.biquad_a[BIQ_B2] =
-                self.biquad_a[BIQ_B_A2] * temp + self.biquad_a[BIQ_B_B2] * (1.0 - temp);
-            self.biquad_b[BIQ_A0] =
-                self.biquad_b[BIQ_A_A0] * temp + self.biquad_b[BIQ_A_B0] * (1.0 - temp);
-            self.biquad_b[BIQ_A1] =
-                self.biquad_b[BIQ_A_A1] * temp + self.biquad_b[BIQ_A_B1] * (1.0 - temp);
-            self.biquad_b[BIQ_A2] =
-                self.biquad_b[BIQ_A_A2] * temp + self.biquad_b[BIQ_A_B2] * (1.0 - temp);
-            self.biquad_b[BIQ_B1] =
-                self.biquad_b[BIQ_B_A1] * temp + self.biquad_b[BIQ_B_B1] * (1.0 - temp);
-            self.biquad_b[BIQ_B2] =
-                self.biquad_b[BIQ_B_A2] * temp + self.biquad_b[BIQ_B_B2] * (1.0 - temp);
-            self.biquad_c[BIQ_A0] =
-                self.biquad_c[BIQ_A_A0] * temp + self.biquad_c[BIQ_A_B0] * (1.0 - temp);
-            self.biquad_c[BIQ_A1] =
-                self.biquad_c[BIQ_A_A1] * temp + self.biquad_c[BIQ_A_B1] * (1.0 - temp);
-            self.biquad_c[BIQ_A2] =
-                self.biquad_c[BIQ_A_A2] * temp + self.biquad_c[BIQ_A_B2] * (1.0 - temp);
-            self.biquad_c[BIQ_B1] =
-                self.biquad_c[BIQ_B_A1] * temp + self.biquad_c[BIQ_B_B1] * (1.0 - temp);
-            self.biquad_c[BIQ_B2] =
-                self.biquad_c[BIQ_B_A2] * temp + self.biquad_c[BIQ_B_B2] * (1.0 - temp);
-            self.biquad_d[BIQ_A0] =
-                self.biquad_d[BIQ_A_A0] * temp + self.biquad_d[BIQ_A_B0] * (1.0 - temp);
-            self.biquad_d[BIQ_A1] =
-                self.biquad_d[BIQ_A_A1] * temp + self.biquad_d[BIQ_A_B1] * (1.0 - temp);
-            self.biquad_d[BIQ_A2] =
-                self.biquad_d[BIQ_A_A2] * temp + self.biquad_d[BIQ_A_B2] * (1.0 - temp);
-            self.biquad_d[BIQ_B1] =
-                self.biquad_d[BIQ_B_A1] * temp + self.biquad_d[BIQ_B_B1] * (1.0 - temp);
-            self.biquad_d[BIQ_B2] =
-                self.biquad_d[BIQ_B_A2] * temp + self.biquad_d[BIQ_B_B2] * (1.0 - temp);
-            self.biquad_e[BIQ_A0] =
-                self.biquad_e[BIQ_A_A0] * temp + self.biquad_e[BIQ_A_B0] * (1.0 - temp);
-            self.biquad_e[BIQ_A1] =
-                self.biquad_e[BIQ_A_A1] * temp + self.biquad_e[BIQ_A_B1] * (1.0 - temp);
-            self.biquad_e[BIQ_A2] =
-                self.biquad_e[BIQ_A_A2] * temp + self.biquad_e[BIQ_A_B2] * (1.0 - temp);
-            self.biquad_e[BIQ_B1] =
-                self.biquad_e[BIQ_B_A1] * temp + self.biquad_e[BIQ_B_B1] * (1.0 - temp);
-            self.biquad_e[BIQ_B2] =
-                self.biquad_e[BIQ_B_A2] * temp + self.biquad_e[BIQ_B_B2] * (1.0 - temp);
-            self.biquad_f[BIQ_A0] =
-                self.biquad_f[BIQ_A_A0] * temp + self.biquad_f[BIQ_A_B0] * (1.0 - temp);
-            self.biquad_f[BIQ_A1] =
-                self.biquad_f[BIQ_A_A1] * temp + self.biquad_f[BIQ_A_B1] * (1.0 - temp);
-            self.biquad_f[BIQ_A2] =
-                self.biquad_f[BIQ_A_A2] * temp + self.biquad_f[BIQ_A_B2] * (1.0 - temp);
-            self.biquad_f[BIQ_B1] =
-                self.biquad_f[BIQ_B_A1] * temp + self.biquad_f[BIQ_B_B1] * (1.0 - temp);
-            self.biquad_f[BIQ_B2] =
-                self.biquad_f[BIQ_B_A2] * temp + self.biquad_f[BIQ_B_B2] * (1.0 - temp);
-            self.biquad_g[BIQ_A0] =
-                self.biquad_g[BIQ_A_A0] * temp + self.biquad_g[BIQ_A_B0] * (1.0 - temp);
-            self.biquad_g[BIQ_A1] =
-                self.biquad_g[BIQ_A_A1] * temp + self.biquad_g[BIQ_A_B1] * (1.0 - temp);
-            self.biquad_g[BIQ_A2] =
-                self.biquad_g[BIQ_A_A2] * temp + self.biquad_g[BIQ_A_B2] * (1.0 - temp);
-            self.biquad_g[BIQ_B1] =
-                self.biquad_g[BIQ_B_A1] * temp + self.biquad_g[BIQ_B_B1] * (1.0 - temp);
-            self.biquad_g[BIQ_B2] =
-                self.biquad_g[BIQ_B_A2] * temp + self.biquad_g[BIQ_B_B2] * (1.0 - temp);
-            let high: f64 = self.high_a * temp + self.high_b * (1.0 - temp);
-            let low: f64 = self.low_a * temp + self.low_b * (1.0 - temp);
+            self.biquad_a[BIQ_A0] = ramp.between(self.biquad_a[BIQ_A_A0], self.biquad_a[BIQ_A_B0]);
+            self.biquad_a[BIQ_A1] = ramp.between(self.biquad_a[BIQ_A_A1], self.biquad_a[BIQ_A_B1]);
+            self.biquad_a[BIQ_A2] = ramp.between(self.biquad_a[BIQ_A_A2], self.biquad_a[BIQ_A_B2]);
+            self.biquad_a[BIQ_B1] = ramp.between(self.biquad_a[BIQ_B_A1], self.biquad_a[BIQ_B_B1]);
+            self.biquad_a[BIQ_B2] = ramp.between(self.biquad_a[BIQ_B_A2], self.biquad_a[BIQ_B_B2]);
+            self.biquad_b[BIQ_A0] = ramp.between(self.biquad_b[BIQ_A_A0], self.biquad_b[BIQ_A_B0]);
+            self.biquad_b[BIQ_A1] = ramp.between(self.biquad_b[BIQ_A_A1], self.biquad_b[BIQ_A_B1]);
+            self.biquad_b[BIQ_A2] = ramp.between(self.biquad_b[BIQ_A_A2], self.biquad_b[BIQ_A_B2]);
+            self.biquad_b[BIQ_B1] = ramp.between(self.biquad_b[BIQ_B_A1], self.biquad_b[BIQ_B_B1]);
+            self.biquad_b[BIQ_B2] = ramp.between(self.biquad_b[BIQ_B_A2], self.biquad_b[BIQ_B_B2]);
+            self.biquad_c[BIQ_A0] = ramp.between(self.biquad_c[BIQ_A_A0], self.biquad_c[BIQ_A_B0]);
+            self.biquad_c[BIQ_A1] = ramp.between(self.biquad_c[BIQ_A_A1], self.biquad_c[BIQ_A_B1]);
+            self.biquad_c[BIQ_A2] = ramp.between(self.biquad_c[BIQ_A_A2], self.biquad_c[BIQ_A_B2]);
+            self.biquad_c[BIQ_B1] = ramp.between(self.biquad_c[BIQ_B_A1], self.biquad_c[BIQ_B_B1]);
+            self.biquad_c[BIQ_B2] = ramp.between(self.biquad_c[BIQ_B_A2], self.biquad_c[BIQ_B_B2]);
+            self.biquad_d[BIQ_A0] = ramp.between(self.biquad_d[BIQ_A_A0], self.biquad_d[BIQ_A_B0]);
+            self.biquad_d[BIQ_A1] = ramp.between(self.biquad_d[BIQ_A_A1], self.biquad_d[BIQ_A_B1]);
+            self.biquad_d[BIQ_A2] = ramp.between(self.biquad_d[BIQ_A_A2], self.biquad_d[BIQ_A_B2]);
+            self.biquad_d[BIQ_B1] = ramp.between(self.biquad_d[BIQ_B_A1], self.biquad_d[BIQ_B_B1]);
+            self.biquad_d[BIQ_B2] = ramp.between(self.biquad_d[BIQ_B_A2], self.biquad_d[BIQ_B_B2]);
+            self.biquad_e[BIQ_A0] = ramp.between(self.biquad_e[BIQ_A_A0], self.biquad_e[BIQ_A_B0]);
+            self.biquad_e[BIQ_A1] = ramp.between(self.biquad_e[BIQ_A_A1], self.biquad_e[BIQ_A_B1]);
+            self.biquad_e[BIQ_A2] = ramp.between(self.biquad_e[BIQ_A_A2], self.biquad_e[BIQ_A_B2]);
+            self.biquad_e[BIQ_B1] = ramp.between(self.biquad_e[BIQ_B_A1], self.biquad_e[BIQ_B_B1]);
+            self.biquad_e[BIQ_B2] = ramp.between(self.biquad_e[BIQ_B_A2], self.biquad_e[BIQ_B_B2]);
+            self.biquad_f[BIQ_A0] = ramp.between(self.biquad_f[BIQ_A_A0], self.biquad_f[BIQ_A_B0]);
+            self.biquad_f[BIQ_A1] = ramp.between(self.biquad_f[BIQ_A_A1], self.biquad_f[BIQ_A_B1]);
+            self.biquad_f[BIQ_A2] = ramp.between(self.biquad_f[BIQ_A_A2], self.biquad_f[BIQ_A_B2]);
+            self.biquad_f[BIQ_B1] = ramp.between(self.biquad_f[BIQ_B_A1], self.biquad_f[BIQ_B_B1]);
+            self.biquad_f[BIQ_B2] = ramp.between(self.biquad_f[BIQ_B_A2], self.biquad_f[BIQ_B_B2]);
+            self.biquad_g[BIQ_A0] = ramp.between(self.biquad_g[BIQ_A_A0], self.biquad_g[BIQ_A_B0]);
+            self.biquad_g[BIQ_A1] = ramp.between(self.biquad_g[BIQ_A_A1], self.biquad_g[BIQ_A_B1]);
+            self.biquad_g[BIQ_A2] = ramp.between(self.biquad_g[BIQ_A_A2], self.biquad_g[BIQ_A_B2]);
+            self.biquad_g[BIQ_B1] = ramp.between(self.biquad_g[BIQ_B_A1], self.biquad_g[BIQ_B_B1]);
+            self.biquad_g[BIQ_B2] = ramp.between(self.biquad_g[BIQ_B_A2], self.biquad_g[BIQ_B_B2]);
+            let high: f64 = ramp.between(self.high_a, self.high_b);
+            let low: f64 = ramp.between(self.low_a, self.low_b);
             let mut out_sample: f64 =
                 input_sample_l * self.biquad_a[BIQ_A0] + self.biquad_a[BIQ_S_L1];
             self.biquad_a[BIQ_S_L1] = input_sample_l * self.biquad_a[BIQ_A1]

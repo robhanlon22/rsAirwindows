@@ -57,8 +57,6 @@ impl Kernel<5> for State {
         if sample_rate as f32 > 64000.0f32 {
             high_sample = true;
         }
-        let mut dry_sample_l: f64;
-        let mut dry_sample_r: f64;
         let mut temp_sample_l: f64;
         let mut temp_sample_r: f64;
         let mut input_sample_l: f64;
@@ -109,8 +107,7 @@ impl Kernel<5> for State {
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
             input_sample_l = *left_sample;
             input_sample_r = *right_sample;
-            dry_sample_l = input_sample_l;
-            dry_sample_r = input_sample_r;
+            let dry = [input_sample_l, input_sample_r];
             input_sample_l = f64::abs(input_sample_l) * outputlevel;
             input_sample_r = f64::abs(input_sample_r) * outputlevel;
             if self.flip {
@@ -188,13 +185,8 @@ impl Kernel<5> for State {
             temp_sample_r = input_sample_r;
             input_sample_r += self.stored_sample_r;
             self.stored_sample_r = temp_sample_r;
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            let mixed = crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
+            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }
     }
 }

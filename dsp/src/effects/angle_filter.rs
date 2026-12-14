@@ -61,8 +61,6 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let &[control_freq, control_hard, control_reso, control_poles] = params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         let overallscale = crate::math::scale(sample_rate);
         self.primary_a = self.primary_b;
         self.primary_b = f64::powf(f64::from(control_freq), overallscale + 2.0);
@@ -71,14 +69,12 @@ impl Kernel<4> for State {
         self.tertiary_a = self.tertiary_b;
         self.tertiary_b = f64::min(self.primary_b + f64::from(control_reso), 1.0);
         let poles = f64::from(control_poles);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
-            let temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let primary: f64 = self.primary_a * temp + self.primary_b * (1.0 - temp);
-            let secondary: f64 = self.secondary_a * temp + self.secondary_b * (1.0 - temp);
-            let tertiary: f64 = self.tertiary_a * temp + self.tertiary_b * (1.0 - temp);
+            let primary: f64 = ramp.between(self.primary_a, self.primary_b);
+            let secondary: f64 = ramp.between(self.secondary_a, self.secondary_b);
+            let tertiary: f64 = ramp.between(self.tertiary_a, self.tertiary_b);
             // Keep the pole coefficient within its full-scale modulation
             // range, allowing the original overshoot up to 1.5. Beyond
             // that range the angle and position can amplify each other.

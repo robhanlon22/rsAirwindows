@@ -31,16 +31,12 @@ impl Kernel<1> for State {
         right: &mut [f64],
     ) {
         let &[control_input] = params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         self.in_trim_a = self.in_trim_b;
         self.in_trim_b = f64::from(control_input);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
-            let temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let in_trim: f64 = self.in_trim_a * temp + self.in_trim_b * (1.0 - temp);
+            let in_trim: f64 = ramp.between(self.in_trim_a, self.in_trim_b);
             if in_trim != 1.0 {
                 input_sample_l *= in_trim;
                 input_sample_r *= in_trim;

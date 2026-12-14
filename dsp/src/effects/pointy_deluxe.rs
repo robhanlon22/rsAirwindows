@@ -26,14 +26,8 @@ struct State {
     ang_sr: Box<[[f64; 16]]>,
     ang_ar: Box<[[f64; 16]]>,
     ang_g: [f64; 16],
-    last_sample_l: f64,
-    intermediate_l: [f64; 16],
-    was_pos_clip_l: bool,
-    was_neg_clip_l: bool,
-    last_sample_r: f64,
-    intermediate_r: [f64; 16],
-    was_pos_clip_r: bool,
-    was_neg_clip_r: bool,
+    clip_l: crate::clip::ClipOnly2,
+    clip_r: crate::clip::ClipOnly2,
     noise: crate::noise::Stereo,
 }
 
@@ -51,14 +45,8 @@ impl State {
             ang_sr: crate::buffer(old.as_deref_mut().map(|s| &mut s.ang_sr), [0.0; 16], 18),
             ang_ar: crate::buffer(old.map(|s| &mut s.ang_ar), [0.0; 16], 18),
             ang_g: [0.0; 16],
-            last_sample_l: 0.0,
-            intermediate_l: [0.0; 16],
-            was_pos_clip_l: false,
-            was_neg_clip_l: false,
-            last_sample_r: 0.0,
-            intermediate_r: [0.0; 16],
-            was_pos_clip_r: false,
-            was_neg_clip_r: false,
+            clip_l: Default::default(),
+            clip_r: Default::default(),
             noise: crate::noise::Stereo::default(),
         }
     }
@@ -160,8 +148,6 @@ impl Kernel<10> for State {
         pad = f64::sqrt(pad);
         let poles: i32 = (drive * 11.0) as i32;
         let tune: f64 = 0.618 + overallscale * 0.0055;
-        let mut spacing: i32 = f64::floor(overallscale) as i32;
-        spacing = spacing.clamp(1, 16);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
@@ -225,76 +211,8 @@ impl Kernel<10> for State {
                 input_sample_l *= pad;
                 input_sample_r *= pad;
             }
-            input_sample_l = input_sample_l.clamp(-4.0, 4.0);
-            if self.was_pos_clip_l {
-                if input_sample_l < self.last_sample_l {
-                    self.last_sample_l = 0.7058208 + input_sample_l * 0.2609148;
-                } else {
-                    self.last_sample_l = 0.2491717 + self.last_sample_l * 0.7390851;
-                }
-            }
-            self.was_pos_clip_l = false;
-            if input_sample_l > 0.9549925859 {
-                self.was_pos_clip_l = true;
-                input_sample_l = 0.7058208 + self.last_sample_l * 0.2609148;
-            }
-            if self.was_neg_clip_l {
-                if input_sample_l > self.last_sample_l {
-                    self.last_sample_l = -0.7058208 + input_sample_l * 0.2609148;
-                } else {
-                    self.last_sample_l = -0.2491717 + self.last_sample_l * 0.7390851;
-                }
-            }
-            self.was_neg_clip_l = false;
-            if input_sample_l < -0.9549925859 {
-                self.was_neg_clip_l = true;
-                input_sample_l = -0.7058208 + self.last_sample_l * 0.2609148;
-            }
-            self.intermediate_l[spacing as usize] = input_sample_l;
-            input_sample_l = self.last_sample_l;
-            {
-                let mut x: i32 = spacing;
-                while x > 0 {
-                    self.intermediate_l[(x - 1) as usize] = self.intermediate_l[x as usize];
-                    x -= 1;
-                }
-            }
-            self.last_sample_l = self.intermediate_l[0];
-            input_sample_r = input_sample_r.clamp(-4.0, 4.0);
-            if self.was_pos_clip_r {
-                if input_sample_r < self.last_sample_r {
-                    self.last_sample_r = 0.7058208 + input_sample_r * 0.2609148;
-                } else {
-                    self.last_sample_r = 0.2491717 + self.last_sample_r * 0.7390851;
-                }
-            }
-            self.was_pos_clip_r = false;
-            if input_sample_r > 0.9549925859 {
-                self.was_pos_clip_r = true;
-                input_sample_r = 0.7058208 + self.last_sample_r * 0.2609148;
-            }
-            if self.was_neg_clip_r {
-                if input_sample_r > self.last_sample_r {
-                    self.last_sample_r = -0.7058208 + input_sample_r * 0.2609148;
-                } else {
-                    self.last_sample_r = -0.2491717 + self.last_sample_r * 0.7390851;
-                }
-            }
-            self.was_neg_clip_r = false;
-            if input_sample_r < -0.9549925859 {
-                self.was_neg_clip_r = true;
-                input_sample_r = -0.7058208 + self.last_sample_r * 0.2609148;
-            }
-            self.intermediate_r[spacing as usize] = input_sample_r;
-            input_sample_r = self.last_sample_r;
-            {
-                let mut x: i32 = spacing;
-                while x > 0 {
-                    self.intermediate_r[(x - 1) as usize] = self.intermediate_r[x as usize];
-                    x -= 1;
-                }
-            }
-            self.last_sample_r = self.intermediate_r[0];
+            input_sample_l = self.clip_l.process(input_sample_l);
+            input_sample_r = self.clip_r.process(input_sample_r);
             [*left_sample, *right_sample] = self
                 .noise
                 .output([input_sample_l, input_sample_r], precision);

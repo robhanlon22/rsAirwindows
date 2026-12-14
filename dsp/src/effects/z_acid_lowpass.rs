@@ -85,8 +85,6 @@ impl Kernel<6> for State {
     ) {
         let &[control_cutoff, control_over, control_under, control_meltdwn, control_drive, control_output] =
             params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         let overallscale = crate::math::scale(sample_rate);
         self.cutoff_a = self.cutoff_b;
         self.cutoff_b = f64::powf(f64::from(control_cutoff), 3.0) / overallscale;
@@ -123,17 +121,15 @@ impl Kernel<6> for State {
         for x in 0i32..7 {
             self.biquad_f[x as usize] = self.biquad_e[x as usize];
         }
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
-            let temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let cutoff: f64 = self.cutoff_a * temp + self.cutoff_b * (1.0 - temp);
-            let over: f64 = self.over_a * temp + self.over_b * (1.0 - temp);
-            let under: f64 = self.under_a * temp + self.under_b * (1.0 - temp);
-            let meltdown: f64 = self.meltdown_a * temp + self.meltdown_b * (1.0 - temp);
-            let in_trim: f64 = self.in_trim_a * temp + self.in_trim_b * (1.0 - temp);
-            let out_trim: f64 = self.out_trim_a * temp + self.out_trim_b * (1.0 - temp);
+            let cutoff: f64 = ramp.between(self.cutoff_a, self.cutoff_b);
+            let over: f64 = ramp.between(self.over_a, self.over_b);
+            let under: f64 = ramp.between(self.under_a, self.under_b);
+            let meltdown: f64 = ramp.between(self.meltdown_a, self.meltdown_b);
+            let in_trim: f64 = ramp.between(self.in_trim_a, self.in_trim_b);
+            let out_trim: f64 = ramp.between(self.out_trim_a, self.out_trim_b);
             let acid_trim: f64 = 1.0 - f64::powf(cutoff * 0.5, 1.0 / (cutoff * 0.5));
             self.bez_a[BEZ_CYCLE] += cutoff;
             self.bez_a[BEZ_SAMP_L] += input_sample_l * cutoff;

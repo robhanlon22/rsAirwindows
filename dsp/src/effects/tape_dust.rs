@@ -42,10 +42,6 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let &[control_dust, control_dry_wet] = params;
-        let mut input_sample_l: f64;
-        let mut input_sample_r: f64;
-        let mut dry_sample_l: f64;
-        let mut dry_sample_r: f64;
         let r_range = f64::powf(f64::from(control_dust), 2.0) * 5.0;
         let xfuzz: f64 = r_range * 0.002;
         let r_offset: f64 = r_range * 0.4 + 1.0;
@@ -55,9 +51,8 @@ impl Kernel<2> for State {
         let mut gain_r: f64;
         let wet = f64::from(control_dry_wet);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            [input_sample_l, input_sample_r] = self.noise.input(*left_sample, *right_sample);
-            dry_sample_l = input_sample_l;
-            dry_sample_r = input_sample_r;
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
             {
                 let mut count: i32 = 9;
                 while count < 0 {
@@ -109,13 +104,8 @@ impl Kernel<2> for State {
                     count += 1;
                 }
             }
-            if wet < 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            let mixed = crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
+            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }
     }
 }

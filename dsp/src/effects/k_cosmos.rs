@@ -454,8 +454,6 @@ impl Kernel<6> for State {
     ) {
         let &[control_regen, control_derez, control_filter, control_early_rf, control_predlay, control_dry_wet] =
             params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         let overallscale = crate::math::scale(sample_rate);
         let regen_max: f64 = (1.0 - f64::powf(1.0 - f64::from(control_regen), 3.0)) * 0.000321;
         let mut feedback_sum: f64 = 0.0;
@@ -492,14 +490,12 @@ impl Kernel<6> for State {
                 fip += 1;
             }
         }
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
             let dry_sample_l: f64 = input_sample_l;
             let dry_sample_r: f64 = input_sample_r;
-            let temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let derez: f64 = self.derez_a * temp + self.derez_b * (1.0 - temp);
+            let derez: f64 = ramp.between(self.derez_a, self.derez_b);
             self.bez[BEZ_CYCLE] += derez;
             self.bez[BEZ_SAMP_L] += (input_sample_l + self.bez[BEZ_IN_L]) * derez;
             self.bez[BEZ_SAMP_R] += (input_sample_r + self.bez[BEZ_IN_R]) * derez;

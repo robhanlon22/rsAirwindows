@@ -20,9 +20,9 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 #[derive(Debug)]
 struct State {
     noise: crate::noise::Stereo,
-    last_ref_l: [f64; 10],
-    last_ref_r: [f64; 10],
-    cycle: i32,
+    smooth_l: [f64; 3],
+    smooth_r: [f64; 3],
+    interpolation: crate::resample::Interpolator,
     duo_even_l: f64,
     duo_odd_l: f64,
     duo_factor_l: f64,
@@ -157,9 +157,9 @@ impl Default for State {
     fn default() -> Self {
         Self {
             noise: crate::noise::Stereo::default(),
-            last_ref_l: [0.0; 10],
-            last_ref_r: [0.0; 10],
-            cycle: 0,
+            smooth_l: [0.0; 3],
+            smooth_r: [0.0; 3],
+            interpolation: crate::resample::Interpolator::default(),
             duo_even_l: 0.0,
             duo_odd_l: 0.0,
             duo_factor_l: 0.0,
@@ -304,11 +304,7 @@ impl Kernel<9> for State {
         let &[control_hiss, control_glitter, control_rat, control_fizz, control_scrape, control_chug, control_yowr, control_snarl, control_i_dr_wt] =
             params;
         let overallscale = crate::math::scale(sample_rate);
-        let mut cycle_end: i32 = f64::floor(overallscale) as i32;
-        cycle_end = cycle_end.clamp(1, 4);
-        if self.cycle > cycle_end - 1 {
-            self.cycle = cycle_end - 1;
-        }
+        self.interpolation.configure(overallscale);
         let duo_intensity: f64 = -f64::powf(f64::from(control_hiss) * 2.0 - 1.0, 3.0);
         let triplet_intensity: f64 = -f64::powf(f64::from(control_glitter) * 2.0 - 1.0, 3.0);
         let quad_intensity: f64 = -f64::powf(f64::from(control_rat) * 2.0 - 1.0, 3.0);
@@ -323,8 +319,7 @@ impl Kernel<9> for State {
                 self.noise.input(*left_sample, *right_sample);
             let dry_sample_l: f64 = input_sample_l;
             let dry_sample_r: f64 = input_sample_r;
-            self.cycle += 1;
-            if self.cycle == cycle_end {
+            if self.interpolation.advance() {
                 let mut correction_l: f64 = 0.0;
                 let mut correction_r: f64 = 0.0;
                 if f64::abs(duo_intensity) > 0.0001 {
@@ -956,82 +951,15 @@ impl Kernel<9> for State {
                 self.prev_ar = input_sample_r;
                 input_sample_l = correction_l * mix;
                 input_sample_r = correction_r * mix;
-                if cycle_end == 4 {
-                    self.last_ref_l[0] = self.last_ref_l[4];
-                    self.last_ref_l[2] = (self.last_ref_l[0] + input_sample_l) / 2.0;
-                    self.last_ref_l[1] = (self.last_ref_l[0] + self.last_ref_l[2]) / 2.0;
-                    self.last_ref_l[3] = (self.last_ref_l[2] + input_sample_l) / 2.0;
-                    self.last_ref_l[4] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[4];
-                    self.last_ref_r[2] = (self.last_ref_r[0] + input_sample_r) / 2.0;
-                    self.last_ref_r[1] = (self.last_ref_r[0] + self.last_ref_r[2]) / 2.0;
-                    self.last_ref_r[3] = (self.last_ref_r[2] + input_sample_r) / 2.0;
-                    self.last_ref_r[4] = input_sample_r;
-                }
-                if cycle_end == 3 {
-                    self.last_ref_l[0] = self.last_ref_l[3];
-                    self.last_ref_l[2] =
-                        (self.last_ref_l[0] + self.last_ref_l[0] + input_sample_l) / 3.0;
-                    self.last_ref_l[1] =
-                        (self.last_ref_l[0] + input_sample_l + input_sample_l) / 3.0;
-                    self.last_ref_l[3] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[3];
-                    self.last_ref_r[2] =
-                        (self.last_ref_r[0] + self.last_ref_r[0] + input_sample_r) / 3.0;
-                    self.last_ref_r[1] =
-                        (self.last_ref_r[0] + input_sample_r + input_sample_r) / 3.0;
-                    self.last_ref_r[3] = input_sample_r;
-                }
-                if cycle_end == 2 {
-                    self.last_ref_l[0] = self.last_ref_l[2];
-                    self.last_ref_l[1] = (self.last_ref_l[0] + input_sample_l) / 2.0;
-                    self.last_ref_l[2] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[2];
-                    self.last_ref_r[1] = (self.last_ref_r[0] + input_sample_r) / 2.0;
-                    self.last_ref_r[2] = input_sample_r;
-                }
-                if cycle_end == 1 {
-                    self.last_ref_l[0] = input_sample_l;
-                    self.last_ref_r[0] = input_sample_r;
-                }
-                self.cycle = 0;
-                input_sample_l = self.last_ref_l[self.cycle as usize];
-                input_sample_r = self.last_ref_r[self.cycle as usize];
-            } else {
-                input_sample_l = self.last_ref_l[self.cycle as usize];
-                input_sample_r = self.last_ref_r[self.cycle as usize];
+                self.interpolation.push([input_sample_l, input_sample_r]);
             }
-            {
-                let selector = cycle_end;
-                let mut active = false;
-                active |= selector == 4;
-                if active {
-                    self.last_ref_l[8] = input_sample_l;
-                    input_sample_l = (input_sample_l + self.last_ref_l[7]) * 0.5;
-                    self.last_ref_l[7] = self.last_ref_l[8];
-                    self.last_ref_r[8] = input_sample_r;
-                    input_sample_r = (input_sample_r + self.last_ref_r[7]) * 0.5;
-                    self.last_ref_r[7] = self.last_ref_r[8];
-                }
-                active |= selector == 3;
-                if active {
-                    self.last_ref_l[8] = input_sample_l;
-                    input_sample_l = (input_sample_l + self.last_ref_l[6]) * 0.5;
-                    self.last_ref_l[6] = self.last_ref_l[8];
-                    self.last_ref_r[8] = input_sample_r;
-                    input_sample_r = (input_sample_r + self.last_ref_r[6]) * 0.5;
-                    self.last_ref_r[6] = self.last_ref_r[8];
-                }
-                active |= selector == 2;
-                if active {
-                    self.last_ref_l[8] = input_sample_l;
-                    input_sample_l = (input_sample_l + self.last_ref_l[5]) * 0.5;
-                    self.last_ref_l[5] = self.last_ref_l[8];
-                    self.last_ref_r[8] = input_sample_r;
-                    input_sample_r = (input_sample_r + self.last_ref_r[5]) * 0.5;
-                    self.last_ref_r[5] = self.last_ref_r[8];
-                }
-            }
+            [input_sample_l, input_sample_r] = self.interpolation.frame();
+            input_sample_l = self
+                .interpolation
+                .smooth(input_sample_l, &mut self.smooth_l);
+            input_sample_r = self
+                .interpolation
+                .smooth(input_sample_r, &mut self.smooth_r);
             input_sample_l += dry_sample_l;
             input_sample_r += dry_sample_r;
             [*left_sample, *right_sample] = self

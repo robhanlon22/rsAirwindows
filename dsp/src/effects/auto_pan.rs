@@ -45,10 +45,8 @@ impl Kernel<4> for State {
         let panlaw: f64 = 1.0 - f64::powf(f64::from(control_wide), 2.0);
         let wet = f64::from(control_dry_wet);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
             self.rate_val += self.oldfpd * drift;
             if self.rate_val > 6.283185307179586 {
                 self.rate_val = 0.0;
@@ -63,13 +61,8 @@ impl Kernel<4> for State {
             let side: f64 = input_sample_l - input_sample_r;
             input_sample_l = (mid + side) / 4.0;
             input_sample_r = (mid - side) / 4.0;
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            let mixed = crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
+            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }
     }
 }

@@ -60,14 +60,9 @@ impl Kernel<2> for State {
         let mut total_l: f64;
         let mut total_r: f64;
         let mut count: i32;
-        let mut input_sample_l: f64;
-        let mut input_sample_r: f64;
-        let mut dry_sample_l: f64;
-        let mut dry_sample_r: f64;
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            [input_sample_l, input_sample_r] = self.noise.input(*left_sample, *right_sample);
-            dry_sample_l = input_sample_l;
-            dry_sample_r = input_sample_r;
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
             self.slide = self.slide * 0.9997 + target * 0.0003;
             offset_a = f64::powf(self.slide, 2.0) * 77.0 + 3.2;
             offset_b = 3.85 * offset_a + 41.0;
@@ -106,13 +101,8 @@ impl Kernel<2> for State {
             input_sample_l /= 4.0;
             input_sample_r /= 4.0;
             self.gcount -= 1;
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            let mixed = crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
+            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }
     }
 }

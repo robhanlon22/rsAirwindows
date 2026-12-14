@@ -75,8 +75,6 @@ impl Kernel<6> for State {
     ) {
         let &[control_treble, control_mid_freq, control_mid_peak, control_bass, control_pan, control_fader] =
             params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         let overallscale = crate::math::scale(sample_rate);
         let mut cycle_end: i32 = f64::floor(overallscale) as i32;
         cycle_end = cycle_end.clamp(1, 3);
@@ -134,13 +132,11 @@ impl Kernel<6> for State {
         let [gain_l, gain_r] = bit_shift::pan(0, control_pan);
         self.gain_a = self.gain_b;
         self.gain_b = f64::from(control_fader) * 2.0;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
-            let temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let gain: f64 = self.gain_a * temp + self.gain_b * (1.0 - temp);
-            let bass: f64 = self.bass_a * temp + self.bass_b * (1.0 - temp);
+            let gain: f64 = ramp.between(self.gain_a, self.gain_b);
+            let bass: f64 = ramp.between(self.bass_a, self.bass_b);
             input_sample_l *= gain;
             input_sample_r *= gain;
             let mut bass_l: f64 = input_sample_l;

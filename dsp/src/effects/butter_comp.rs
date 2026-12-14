@@ -57,8 +57,6 @@ impl Kernel<2> for State {
         let mut outputpos_l: f64;
         let mut outputneg_l: f64;
         let mut totalmultiplier_l: f64;
-        let mut input_sample_l: f64;
-        let mut dry_sample_l: f64;
         let mut inputpos_r: f64;
         let mut inputneg_r: f64;
         let mut calcpos_r: f64;
@@ -66,8 +64,6 @@ impl Kernel<2> for State {
         let mut outputpos_r: f64;
         let mut outputneg_r: f64;
         let mut totalmultiplier_r: f64;
-        let mut input_sample_r: f64;
-        let mut dry_sample_r: f64;
         let inputgain = f64::powf(10.0, f64::from(control_compress) * 14.0 / 20.0);
         let wet = f64::from(control_dry_wet);
         let mut outputgain: f64 = inputgain;
@@ -79,9 +75,8 @@ impl Kernel<2> for State {
         let remainder: f64 = divisor;
         divisor = 1.0 - divisor;
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            [input_sample_l, input_sample_r] = self.noise.input(*left_sample, *right_sample);
-            dry_sample_l = input_sample_l;
-            dry_sample_r = input_sample_r;
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
             input_sample_l *= inputgain;
             input_sample_r *= inputgain;
             inputpos_l = input_sample_l + 1.0;
@@ -154,13 +149,8 @@ impl Kernel<2> for State {
             input_sample_l /= outputgain;
             input_sample_r *= totalmultiplier_r;
             input_sample_r /= outputgain;
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            let mixed = crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
+            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }
     }
 }

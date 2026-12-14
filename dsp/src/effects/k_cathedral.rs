@@ -144,8 +144,6 @@ struct State {
     feedback_or: f64,
     feedback_tr: f64,
     feedback_yr: f64,
-    last_ref_l: [f64; 7],
-    last_ref_r: [f64; 7],
     count_al: i32,
     count_bl: i32,
     count_cl: i32,
@@ -198,7 +196,7 @@ struct State {
     count_yr: i32,
     count_z: i32,
     count_vlf: i32,
-    cycle: i32,
+    interpolation: crate::resample::Interpolator,
     pear_a: [f64; 40],
     pear_b: [f64; 40],
     pear_c: [f64; 40],
@@ -336,8 +334,6 @@ impl State {
             feedback_or: 0.0,
             feedback_tr: 0.0,
             feedback_yr: 0.0,
-            last_ref_l: [0.0; 7],
-            last_ref_r: [0.0; 7],
             count_al: 1,
             count_bl: 1,
             count_cl: 1,
@@ -390,7 +386,7 @@ impl State {
             count_yr: 1,
             count_z: 1,
             count_vlf: 1,
-            cycle: 0,
+            interpolation: crate::resample::Interpolator::default(),
             pear_a: [0.0; 40],
             pear_b: [0.0; 40],
             pear_c: [0.0; 40],
@@ -441,11 +437,7 @@ impl Kernel<1> for State {
     ) {
         let &[control_wetness] = params;
         let overallscale = crate::math::scale(sample_rate);
-        let mut cycle_end: i32 = f64::floor(overallscale) as i32;
-        cycle_end = cycle_end.clamp(1, 4);
-        if self.cycle > cycle_end - 1 {
-            self.cycle = cycle_end - 1;
-        }
+        let cycle_end = self.interpolation.configure(overallscale);
         let adj_predelay: i32 = PREDELAY;
         let adj_sub_delay: i32 = VLFPREDELAY;
         let mut wet = f64::from(control_wetness) * 2.0;
@@ -457,8 +449,7 @@ impl Kernel<1> for State {
                 self.noise.input(*left_sample, *right_sample);
             let mut dry_sample_l: f64 = input_sample_l;
             let mut dry_sample_r: f64 = input_sample_r;
-            self.cycle += 1;
-            if self.cycle == cycle_end {
+            if self.interpolation.advance() {
                 let mut out_sample: f64 = (input_sample_l + self.prev_in_el) * 0.5;
                 self.prev_in_el = input_sample_l;
                 input_sample_l = out_sample;
@@ -1472,51 +1463,9 @@ impl Kernel<1> for State {
                 out_sample = (input_sample_r + self.prev_out_er) * 0.5;
                 self.prev_out_er = input_sample_r;
                 input_sample_r = out_sample;
-                if cycle_end == 4 {
-                    self.last_ref_l[0] = self.last_ref_l[4];
-                    self.last_ref_l[2] = (self.last_ref_l[0] + input_sample_l) / 2.0;
-                    self.last_ref_l[1] = (self.last_ref_l[0] + self.last_ref_l[2]) / 2.0;
-                    self.last_ref_l[3] = (self.last_ref_l[2] + input_sample_l) / 2.0;
-                    self.last_ref_l[4] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[4];
-                    self.last_ref_r[2] = (self.last_ref_r[0] + input_sample_r) / 2.0;
-                    self.last_ref_r[1] = (self.last_ref_r[0] + self.last_ref_r[2]) / 2.0;
-                    self.last_ref_r[3] = (self.last_ref_r[2] + input_sample_r) / 2.0;
-                    self.last_ref_r[4] = input_sample_r;
-                }
-                if cycle_end == 3 {
-                    self.last_ref_l[0] = self.last_ref_l[3];
-                    self.last_ref_l[2] =
-                        (self.last_ref_l[0] + self.last_ref_l[0] + input_sample_l) / 3.0;
-                    self.last_ref_l[1] =
-                        (self.last_ref_l[0] + input_sample_l + input_sample_l) / 3.0;
-                    self.last_ref_l[3] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[3];
-                    self.last_ref_r[2] =
-                        (self.last_ref_r[0] + self.last_ref_r[0] + input_sample_r) / 3.0;
-                    self.last_ref_r[1] =
-                        (self.last_ref_r[0] + input_sample_r + input_sample_r) / 3.0;
-                    self.last_ref_r[3] = input_sample_r;
-                }
-                if cycle_end == 2 {
-                    self.last_ref_l[0] = self.last_ref_l[2];
-                    self.last_ref_l[1] = (self.last_ref_l[0] + input_sample_l) / 2.0;
-                    self.last_ref_l[2] = input_sample_l;
-                    self.last_ref_r[0] = self.last_ref_r[2];
-                    self.last_ref_r[1] = (self.last_ref_r[0] + input_sample_r) / 2.0;
-                    self.last_ref_r[2] = input_sample_r;
-                }
-                if cycle_end == 1 {
-                    self.last_ref_l[0] = input_sample_l;
-                    self.last_ref_r[0] = input_sample_r;
-                }
-                self.cycle = 0;
-                input_sample_l = self.last_ref_l[self.cycle as usize];
-                input_sample_r = self.last_ref_r[self.cycle as usize];
-            } else {
-                input_sample_l = self.last_ref_l[self.cycle as usize];
-                input_sample_r = self.last_ref_r[self.cycle as usize];
+                self.interpolation.push([input_sample_l, input_sample_r]);
             }
+            [input_sample_l, input_sample_r] = self.interpolation.frame();
             input_sample_l *= 0.25;
             input_sample_r *= 0.25;
             input_sample_l = input_sample_l.clamp(-2.8, 2.8);

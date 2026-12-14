@@ -130,10 +130,8 @@ impl Kernel<5> for State {
         let level = f64::from(control_level);
         let wet = f64::from(control_dry_wet);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
             input_sample_l = f64::sin(input_sample_l);
             input_sample_r = f64::sin(input_sample_r);
             let mut mid: f64 = input_sample_l + input_sample_r;
@@ -201,13 +199,8 @@ impl Kernel<5> for State {
             input_sample_r = input_sample_r.clamp(-1.0, 1.0);
             input_sample_l = f64::asin(input_sample_l);
             input_sample_r = f64::asin(input_sample_r);
-            if wet < 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            let mixed = crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
+            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }
     }
 }

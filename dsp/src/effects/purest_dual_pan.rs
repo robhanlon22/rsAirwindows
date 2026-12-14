@@ -59,8 +59,6 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let &[control_l_vol, control_l_pan, control_r_vol, control_r_pan] = params;
-        let mut sample_frames = left.len() as i32;
-        let in_frames_to_process: i32 = sample_frames;
         self.gain_la = self.gain_lb;
         self.gain_lb = f64::from(control_l_vol);
         self.pan_la = self.pan_lb;
@@ -69,22 +67,20 @@ impl Kernel<4> for State {
         self.gain_rb = f64::from(control_r_vol);
         self.pan_ra = self.pan_rb;
         self.pan_rb = f64::from(control_r_pan);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            sample_frames -= 1;
+        for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
-            let temp: f64 = f64::from(sample_frames) / f64::from(in_frames_to_process);
-            let mut lpan_r: f64 = (self.pan_la * temp + self.pan_lb * (1.0 - temp)) * 1.57079633;
+            let mut lpan_r: f64 = (ramp.between(self.pan_la, self.pan_lb)) * 1.57079633;
             let mut lpan_l: f64 = 1.57079633 - lpan_r;
             lpan_r = f64::sin(lpan_r);
             lpan_l = f64::sin(lpan_l);
-            let mut gain_l: f64 = (self.gain_la * temp + self.gain_lb * (1.0 - temp)) * 2.0;
+            let mut gain_l: f64 = (ramp.between(self.gain_la, self.gain_lb)) * 2.0;
             gain_l = f64::powf(gain_l, gain_l + 0.6180339887498949);
-            let mut rpan_r: f64 = (self.pan_ra * temp + self.pan_rb * (1.0 - temp)) * 1.57079633;
+            let mut rpan_r: f64 = (ramp.between(self.pan_ra, self.pan_rb)) * 1.57079633;
             let mut rpan_l: f64 = 1.57079633 - rpan_r;
             rpan_r = f64::sin(rpan_r);
             rpan_l = f64::sin(rpan_l);
-            let mut gain_r: f64 = (self.gain_ra * temp + self.gain_rb * (1.0 - temp)) * 2.0;
+            let mut gain_r: f64 = (ramp.between(self.gain_ra, self.gain_rb)) * 2.0;
             gain_r = f64::powf(gain_r, gain_r + 0.6180339887498949);
             let lout_l: f64 = lpan_l * gain_l * input_sample_l;
             let lout_r: f64 = lpan_r * gain_l * input_sample_l;

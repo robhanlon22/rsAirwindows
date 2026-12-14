@@ -84,18 +84,13 @@ impl Kernel<3> for State {
         let tupi: f64 = std::f64::consts::PI * 2.0;
         let mut offset: f64;
         let mut start: [f64; 4] = [0.0; 4];
-        let mut input_sample_l: f64;
-        let mut input_sample_r: f64;
-        let mut dry_sample_l: f64;
-        let mut dry_sample_r: f64;
         start[0] = range;
         start[1] = range * 2.0;
         start[2] = range * 3.0;
         start[3] = range * 4.0;
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            [input_sample_l, input_sample_r] = self.noise.input(*left_sample, *right_sample);
-            dry_sample_l = input_sample_l;
-            dry_sample_r = input_sample_r;
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
             self.air_factor_l = self.air_prev_l - input_sample_l;
             if self.fp_flip {
                 self.air_even_l += self.air_factor_l;
@@ -241,14 +236,9 @@ impl Kernel<3> for State {
             if self.sweep > tupi {
                 self.sweep -= tupi;
             }
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
+            let mixed = crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
             self.fp_flip = !self.fp_flip;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }
     }
 }

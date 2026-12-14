@@ -100,10 +100,8 @@ impl Kernel<5> for State {
         self.biquad_d[5] = 2.0 * (k * k - 1.0) * norm;
         self.biquad_d[6] = (1.0 - k / self.biquad_d[1] + k * k) * norm;
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
             if f64::abs(self.iir_sample_al) < 1.18e-37 {
                 self.iir_sample_al = 0.0;
             }
@@ -296,13 +294,8 @@ impl Kernel<5> for State {
                 input_sample_l *= out_pad;
                 input_sample_r *= out_pad;
             }
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            let mixed = crate::math::mix(dry, [input_sample_l, input_sample_r], wet);
+            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }
     }
 }

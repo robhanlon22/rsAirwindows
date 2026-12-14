@@ -4,7 +4,9 @@
 //! matrix row by row. The right channel traverses columns from right to left.
 
 pub(crate) mod matrix;
+pub(crate) mod mv;
 pub(crate) mod render;
+pub(crate) mod ultralight;
 
 use std::array;
 

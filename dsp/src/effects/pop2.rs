@@ -31,14 +31,8 @@ struct State {
     mu_coefficient_ar: f64,
     mu_coefficient_br: f64,
     flip: bool,
-    last_sample_l: f64,
-    intermediate_l: [f64; 16],
-    was_pos_clip_l: bool,
-    was_neg_clip_l: bool,
-    last_sample_r: f64,
-    intermediate_r: [f64; 16],
-    was_pos_clip_r: bool,
-    was_neg_clip_r: bool,
+    clip_l: crate::clip::ClipOnly2,
+    clip_r: crate::clip::ClipOnly2,
 }
 
 impl Default for State {
@@ -60,14 +54,8 @@ impl Default for State {
             mu_coefficient_ar: 1.0,
             mu_coefficient_br: 1.0,
             flip: false,
-            last_sample_l: 0.0,
-            intermediate_l: [0.0; 16],
-            was_pos_clip_l: false,
-            was_neg_clip_l: false,
-            last_sample_r: 0.0,
-            intermediate_r: [0.0; 16],
-            was_pos_clip_r: false,
-            was_neg_clip_r: false,
+            clip_l: Default::default(),
+            clip_r: Default::default(),
         }
     }
 }
@@ -84,8 +72,6 @@ impl Kernel<5> for State {
         let &[control_compres, control_attack, control_release, control_drive, control_dry_wet] =
             params;
         let overallscale = crate::math::scale(sample_rate);
-        let mut spacing: i32 = f64::floor(overallscale) as i32;
-        spacing = spacing.clamp(1, 16);
         let threshold: f64 = 1.0 - (1.0 - f64::powf(1.0 - f64::from(control_compres), 2.0)) * 0.9;
         let attack: f64 =
             (f64::powf(f64::from(control_attack), 4.0) * 100000.0 + 10.0) * overallscale;
@@ -210,76 +196,8 @@ impl Kernel<5> for State {
             input_sample_l *= mu_makeup_gain;
             input_sample_r *= mu_makeup_gain;
             self.flip = !self.flip;
-            input_sample_l = input_sample_l.clamp(-4.0, 4.0);
-            if self.was_pos_clip_l {
-                if input_sample_l < self.last_sample_l {
-                    self.last_sample_l = 0.7058208 + input_sample_l * 0.2609148;
-                } else {
-                    self.last_sample_l = 0.2491717 + self.last_sample_l * 0.7390851;
-                }
-            }
-            self.was_pos_clip_l = false;
-            if input_sample_l > 0.9549925859 {
-                self.was_pos_clip_l = true;
-                input_sample_l = 0.7058208 + self.last_sample_l * 0.2609148;
-            }
-            if self.was_neg_clip_l {
-                if input_sample_l > self.last_sample_l {
-                    self.last_sample_l = -0.7058208 + input_sample_l * 0.2609148;
-                } else {
-                    self.last_sample_l = -0.2491717 + self.last_sample_l * 0.7390851;
-                }
-            }
-            self.was_neg_clip_l = false;
-            if input_sample_l < -0.9549925859 {
-                self.was_neg_clip_l = true;
-                input_sample_l = -0.7058208 + self.last_sample_l * 0.2609148;
-            }
-            self.intermediate_l[spacing as usize] = input_sample_l;
-            input_sample_l = self.last_sample_l;
-            {
-                let mut x: i32 = spacing;
-                while x > 0 {
-                    self.intermediate_l[(x - 1) as usize] = self.intermediate_l[x as usize];
-                    x -= 1;
-                }
-            }
-            self.last_sample_l = self.intermediate_l[0];
-            input_sample_r = input_sample_r.clamp(-4.0, 4.0);
-            if self.was_pos_clip_r {
-                if input_sample_r < self.last_sample_r {
-                    self.last_sample_r = 0.7058208 + input_sample_r * 0.2609148;
-                } else {
-                    self.last_sample_r = 0.2491717 + self.last_sample_r * 0.7390851;
-                }
-            }
-            self.was_pos_clip_r = false;
-            if input_sample_r > 0.9549925859 {
-                self.was_pos_clip_r = true;
-                input_sample_r = 0.7058208 + self.last_sample_r * 0.2609148;
-            }
-            if self.was_neg_clip_r {
-                if input_sample_r > self.last_sample_r {
-                    self.last_sample_r = -0.7058208 + input_sample_r * 0.2609148;
-                } else {
-                    self.last_sample_r = -0.2491717 + self.last_sample_r * 0.7390851;
-                }
-            }
-            self.was_neg_clip_r = false;
-            if input_sample_r < -0.9549925859 {
-                self.was_neg_clip_r = true;
-                input_sample_r = -0.7058208 + self.last_sample_r * 0.2609148;
-            }
-            self.intermediate_r[spacing as usize] = input_sample_r;
-            input_sample_r = self.last_sample_r;
-            {
-                let mut x: i32 = spacing;
-                while x > 0 {
-                    self.intermediate_r[(x - 1) as usize] = self.intermediate_r[x as usize];
-                    x -= 1;
-                }
-            }
-            self.last_sample_r = self.intermediate_r[0];
+            input_sample_l = self.clip_l.process(input_sample_l);
+            input_sample_r = self.clip_r.process(input_sample_r);
             if wet < 1.0 {
                 input_sample_l = dry_sample_l * (1.0 - wet) + input_sample_l * wet;
                 input_sample_r = dry_sample_r * (1.0 - wet) + input_sample_r * wet;
