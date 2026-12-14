@@ -1,0 +1,3 @@
+interface:
+  display_name: "Airwindows Upstream Sync"
+  short_description: "Port upstream Airwindows changes to rsAirwindows"

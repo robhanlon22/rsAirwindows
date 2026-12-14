@@ -1,0 +1,73 @@
+---
+name: airwindows-sync
+description: Compare upstream Airwindows revisions, port new or changed C++ effects into rsAirwindows, and verify macOS AUv2 and VST3 compatibility. Use for upstream syncs, single-effect backports and audits of what remains to port.
+---
+
+# Sync Airwindows into the Rust fork
+
+Follow Morgan Linton’s [BeautifulRust `rust-port`](https://github.com/morganlinton/BeautifulRust/blob/355776404b0a115df476401f86e3cbe2bc9cd15d/skills/rust-port/SKILL.md) workflow. Capture observable behavior in tests first, implement it with owned Rust state, then compare both versions on identical inputs. Run commands from the fork root. No global skill installation is needed.
+
+## Find the upstream changes
+
+Compare **two upstream commits**. Use any explicit historical range the user supplied. For a normal sync, take the last fully ported SHA from the Airwindows tree link in [README.md](../../../README.md). Cross-check [the reference instructions](../../../validation/README.md) and [validation record](../../../VALIDATION.md). Resolve conflicting pins from sync history. The fork’s `main` includes the Rust rewrite and would obscure the upstream changes.
+
+Set `base` and `candidate` to the full upstream SHAs. For the latest candidate, fetch the public source and capture the commit immediately.
+
+```sh
+git fetch --no-tags https://github.com/airwindows/airwindows.git HEAD &&
+candidate=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
+```
+
+Run the [read-only inventory](scripts/upstream_delta.py) with both revisions available locally. Inspect file changes too, including shared headers and documentation.
+
+```sh
+python3 .agents/skills/airwindows-sync/scripts/upstream_delta.py "$base" "$candidate"
+git diff --no-renames --name-status "$base" "$candidate" -- plugins Airwindopedia.txt what.txt
+```
+
+- The helper compares directory trees, including project metadata. Classify actual DSP, control, identity and documentation changes separately. For example, `6d87013e` added eight effects despite its single-effect title. A removed build target can still have a supported processor.
+- The [reference generator](../../../validation/src/reference.rs) uses `plugins/LinuxVST/src/<Name>` for both VST precision paths and falls back to `plugins/MacAU/<Name>` for AU-only kernels. Cross-check `plugins/MacSignedAU` independently. Investigate missing names, source switches, renames and removals before changing the catalog. If a VST source appears for an existing AU name, compare the two implementations and preserve saved sessions.
+- For an audit, report the SHAs, affected effects, source paths, discrepancies and proposed tests, then stop. For a port, transfer the scoped changes onto the fork branch. Keep the upstream platform projects out of the Rust tree.
+
+## Port a processor
+
+- Read the old and new headers, constructors, parameter displays and render paths (including both VST paths in `*Proc.cpp`) alongside the Rust module and [prior corrections](../../../CHANGELOG.md). Map defaults, scales, menu boundaries, channel layout, startup state, latency and precision-specific behavior. Add a failing regression or characterization test in [dsp/tests](../../../dsp/tests) before implementing the change.
+- Follow [CONTRIBUTING.md](../../../CONTRIBUTING.md). Register each new module once in [`catalog!`](../../../dsp/src/effects/mod.rs). Keep its descriptor, `Parameter` declarations, menu selectors and `Kernel<N>` together. Update the total and mono assertions in [`catalog_is_complete`](../../../dsp/tests/catalog.rs) from the verified catalog. AU-only and mono are separate properties. Check `write_au` when a new AU needs a stereo reference adapter.
+- Preserve canonical case, existing IDs, control order, defaults and saved state. For new effects use a unique `rs` plus four printable ASCII bytes. Check collisions against both name spellings and IDs, including the existing `rsbze4` and `rsbiqs` exceptions. `plugin_name()` adds the display prefix. Preserve the `rsAw` AU manufacturer and the `rs`-prefixed VST3 class IDs.
+- Keep mutable state per instance and allocate buffers at setup. Reuse them on reset. Preserve sample order, rounding, noise draws and independent channel history. Keep unsafe code out of DSP and packaging. Keep allocations and locks out of rendering. Confine unavoidable unsafe operations to documented host boundaries. Put shared algorithms outside `effects/` and expose them through [shared.rs](../../../dsp/src/shared.rs) so a bundle imports one processor.
+- Exercise automation across a block boundary. Measure fixed lookahead with an impulse in both precisions at several rates. Check `latency_at` and bypass against the measured delay, separating intentional modulation and dry/wet behavior from processing latency.
+
+## Verify and record
+
+Use a clean, separate checkout of the reviewed upstream candidate. Set `src` to its path and `name` to the canonical effect name without the host prefix. The generator compiles and executes C++ from that checkout. It takes a path and renders a whole profile. The comparator takes optional effect names. Regenerate when the revision changes because caches are keyed only by profile.
+
+```sh
+test "$(git -C "$src" rev-parse HEAD)" = "$candidate" &&
+test -z "$(git -C "$src" status --porcelain)" &&
+cargo run --locked -p airwindows-validation --bin make-reference -- "$src" &&
+cargo run --locked --release -p airwindows-validation -- "$name"
+```
+
+For VST sources, also run the single-precision comparison. AU-only effects use their native float path in the default comparison. For example, compare `PurestConsole4 ConsoleRMono` together by default and only `PurestConsole4` with `--f32`.
+
+```sh
+cargo run --locked -p airwindows-validation --bin make-reference -- --f32 "$src" &&
+cargo run --locked --release -p airwindows-validation -- --f32 "$name"
+```
+
+For a full sync run both comparators without effect names. Only the full default run checks the Rust catalog size.
+
+Use [the correction table](../../../validation/README.md#auditing-behavior-changes) to distinguish intentional differences. Compare with matching `--upstream` flags on generator and comparator when auditing a fix. If a correction marker stops matching, check whether upstream fixed the bug. Retire redundant patches with a regression test. Keep the safety guards, occurrence checks and `1e-7` error threshold intact.
+
+```sh
+./check.sh
+cargo test --locked --workspace --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
+./package.sh both "$name"
+cargo run --locked --release -p airwindows-au --example au_host -- dist/au "$name"
+cargo run --locked --release -p airwindows-vst3 --example check_vst3 -- dist/vst3 "$name"
+```
+
+The packager and both native hosts accept multiple names. For shared DSP or adapter changes, include all affected consumers. For a release, build the full catalog and run the [stress and native checks](../../../README.md#verify). Report which checks ran, any differences and what remains unverified.
+
+Record the source-to-Rust mapping, regression cases, preserved quirks and deliberate fixes in the PR and existing validation notes. Update the changelog for session or sound changes. Advance the README and validation pins and current counts only after accounting for the whole upstream range. For partial backports record the selected commits and outstanding effects while keeping the full-sync baseline. Preserve historical results.
