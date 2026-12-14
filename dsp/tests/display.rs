@@ -11,6 +11,43 @@ fn lookup(name: &str) -> &'static Descriptor {
 }
 
 #[test]
+fn mastering_dither_quantizes_both_channels_except_in_bypass() {
+    for name in ["Mastering", "Mastering2", "MasteringMono"] {
+        let d = lookup(name);
+        let mut params: Vec<_> = d.params.iter().map(|p| p.default).collect();
+        let dither = d
+            .params
+            .iter()
+            .position(|p| p.name == "Dither")
+            .expect("Dither control");
+        assert_eq!(d.display(dither, f64::from(params[dither])), "Bypass");
+        for mode in 0..=5 {
+            let value = f64::from(mode) / 5.0;
+            let label = d.display(dither, value);
+            params[dither] = value as f32;
+            for single in [false, true] {
+                let mut left = [0.123456; 32];
+                let mut right = [-0.04321; 32];
+                let mut processor = (d.create)();
+                if single {
+                    processor.process_f32(48000.0, &params, &mut left, &mut right);
+                } else {
+                    processor.process(48000.0, &params, &mut left, &mut right);
+                }
+                for samples in [left, right] {
+                    let quantized = samples.iter().all(|x| (x * 8388608.0).fract() == 0.0);
+                    assert_eq!(
+                        quantized,
+                        label != "Bypass",
+                        "{name} {label} single={single}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn units_curves_and_menus() {
     let gain = lookup("PurestGain");
     assert_eq!(gain.display(0, 0.5), "0");

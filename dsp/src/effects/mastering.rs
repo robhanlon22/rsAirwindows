@@ -239,7 +239,7 @@ impl Kernel<6> for State {
             -(f64::from(control_drive) - 0.5) * f64::abs(f64::from(control_drive) - 0.5) + 1.0;
         let mut spacing: i32 = f64::floor(overallscale) as i32;
         spacing = spacing.clamp(1, 16);
-        let dither = MODES.index(control_dither);
+        let dither = MODES.index(control_dither) + 1;
         let mut depth: i32 = (17.0 * overallscale) as i32;
         depth = depth.clamp(3, 98);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
@@ -965,8 +965,7 @@ impl Kernel<6> for State {
                     if self.noise_shaping_l < -f64::abs(input_sample_l) {
                         self.noise_shaping_l = -f64::abs(input_sample_l);
                     }
-                    input_sample_l /= 8388608.0;
-                    input_sample_l = input_sample_l.clamp(-1.0, 1.0);
+                    input_sample_l = (self.output_sample / 8388608.0).clamp(-1.0, 1.0);
                     dry_sample_r = input_sample_r;
                     input_sample_r -= self.noise_shaping_r;
                     self.benfordize = f64::floor(input_sample_r);
@@ -1049,8 +1048,7 @@ impl Kernel<6> for State {
                     if self.noise_shaping_r < -f64::abs(input_sample_r) {
                         self.noise_shaping_r = -f64::abs(input_sample_r);
                     }
-                    input_sample_r /= 8388608.0;
-                    input_sample_r = input_sample_r.clamp(-1.0, 1.0);
+                    input_sample_r = (self.output_sample / 8388608.0).clamp(-1.0, 1.0);
                 }
                 6 => {
                     self.expon = crate::noise::exponent(if precision.is_single() {

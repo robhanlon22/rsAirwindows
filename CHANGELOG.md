@@ -10,6 +10,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 - Original Airwindows plug-ins have separate IDs and can stay installed. If you used the combined Rust builds, move those bundles out of the host's search path before installing the standalone equivalents. They share IDs.
 - Recheck timing on tracks using **ResEQ**, **RawGlitters**, **RawTimbers** or the [processors with one sample of lookahead](#one-sample-lookahead). ResEQ now reports zero samples of latency. RawGlitters and RawTimbers now report one sample each.
 - Audition **EveryConsole** presets and heavily automated or overdriven passages at a conservative level. Previously unreachable models now work. The stability fixes below can change the sound, and some effects still provide very high gain.
+- Check the **Dither** setting on **Mastering** and **Mastering2** before exporting. Saved values now select the displayed mode. In particular, the default **Bypass** setting skips 24-bit quantization.
 
 ### Plug-ins and controls
 
@@ -33,6 +34,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 | ConsoleX3, ConsoleX3Mono | The compressor waits for a positive threshold before dividing, removing a startup pulse. |
 | ZHighpass | The 64-bit input trim applies once. |
 | NotJustAnotherDither | The 32-bit path returns each channel's selected quantized sample. |
+| Mastering, Mastering2, MasteringMono | NJAD now outputs the selected 24-bit sample on each channel. Mastering and Mastering2 also correct a one-position offset between the Dither menu and the processor. |
 | RawGlitters, RawTimbers | Keep delayed samples unscaled and quantize the three-sample window at the current setting. Changing Quant or DeRez no longer produces scale-change spikes. |
 | Disintegrate | Preserve the levels of delayed taps and output filter history as Top dB changes. |
 | PocketVerbs | Room mode applies each channel's gate only at the final mix. The right channel no longer gates the left channel's internal taps. |

@@ -76,6 +76,11 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
 
 // Deliberate behavioral deviations. The --upstream profile skips these edits.
 fn corrections(name: &str) -> &'static [(&'static str, &'static str)] {
+    // Only NJAD rescales the sample immediately after bounding noise shaping.
+    const NJAD_LEFT: (&str, &str) = (
+        "noiseShapingL = -fabs(inputSampleL);\n\t\t\t\tinputSampleL /= 8388608.0;",
+        "noiseShapingL = -fabs(inputSampleL);\n\t\t\t\tinputSampleL = outputSample / 8388608.0;",
+    );
     match name {
         "AverMatrix" => &[
             ("if (xLimit > 9) xLimit = 9;", "if (xLimit > 10) xLimit = 10;"),
@@ -100,6 +105,15 @@ fn corrections(name: &str) -> &'static [(&'static str, &'static str)] {
                 "(inputSampleL*(1.0-leftDepth))+(remainderSampleL*leftDepth)",
             ),
         ],
+        "Mastering" | "Mastering2" => &[
+            ("switch (dither)", "switch (dither + 1)"),
+            NJAD_LEFT,
+            (
+                "noiseShapingR = -fabs(inputSampleR);\n\t\t\t\tinputSampleR /= 8388608.0;",
+                "noiseShapingR = -fabs(inputSampleR);\n\t\t\t\tinputSampleR = outputSample / 8388608.0;",
+            ),
+        ],
+        "MasteringMono" => &[NJAD_LEFT],
         "NotJustAnotherDither" => &[
             (
                 "noiseShapingL += outputSample - drySampleL;",
@@ -279,7 +293,7 @@ fn apply_corrections(name: &str, source: &mut String) -> io::Result<()> {
         }
     }
     let count = match name {
-        "ConsoleX3Mono" | "NotJustAnotherDither" | "ZHighpass" => 1,
+        "ConsoleX3Mono" | "MasteringMono" | "NotJustAnotherDither" | "ZHighpass" => 1,
         _ => 2, // both precision paths
     };
     for &(old, new) in corrections(name) {

@@ -32,7 +32,7 @@ A local comparison against the preceding Rust release checked 780,643 displays a
 
 The unmodified previous release and the updated processors produced identical sample bits across 47,808,576 stereo frames in 168,192 blocks. The comparison covered all 567 effects, both precisions, changing control values and resets at 44.1, 48, 96 and 192 kHz. It also checked IDs, control order, names, defaults, channel layouts and latency.
 
-## Earlier C++ audio comparison
+## C++ audio comparison
 
 The [reference harness](validation/README.md) uses deterministic seeds and initialized histories. It builds the original C++ in temporary test hosts with the documented corrections. Peak error is the largest absolute difference in sample value across both channels. An exact effect matched every sample in every tested case.
 
@@ -43,7 +43,9 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 All 3,321 cases were exact in the debug build. The optimized build allows small rounding differences. The tests cover 44.1, 48 and 96 kHz with defaults, changed controls and automation between blocks.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 27 effects in each profile, 29 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 30 effects in the double and AU profile and 29 in the single profile, 32 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+
+The [Mastering regression](dsp/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 
 ## Rust cleanup
 
@@ -82,7 +84,7 @@ The catalog comparison also checked effect order, IDs, names, mono flags, parame
 
 ## Regression coverage
 
-- The workspace passed 76 regular tests in both debug and release. The release stress test ran 512 successive blocks per rate and precision for each effect at 44.1, 48, 88.2, 96, 176.4 and 192 kHz. It changes controls between blocks and checks for nonfinite audio.
+- The workspace passed 78 regular tests in both debug and release. The release stress test ran 512 successive blocks per rate and precision for each effect at 44.1, 48, 88.2, 96, 176.4 and 192 kHz. It changes controls between blocks and checks for nonfinite audio.
 - New regressions check stereo delay advancement, quiet retuning of reflections, PocketVerbs gate independence and noise sequence order. Both hosts exercise bypass changes with pending audio in the delay line.
 - Focused tests cover independent channel detection in Slew4 and Compresaturator, Slew4 latency, AverMatrix DC gain, ConsoleX3 startup, SubTight, VariMu, both Infinity versions and kCathedral3 under sustained automation and fractional delays at maximum range. At 192 kHz SampleDelay and SampleUndelay now reach 100 ms plus the full fine control and one interpolation sample.
 - The DSP has no external crates. The workspace passed formatting checks and Clippy with warnings denied.

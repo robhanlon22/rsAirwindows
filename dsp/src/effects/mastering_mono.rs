@@ -568,8 +568,7 @@ impl Kernel<6> for State {
                     if self.noise_shaping_l < -f64::abs(input_sample_l) {
                         self.noise_shaping_l = -f64::abs(input_sample_l);
                     }
-                    input_sample_l /= 8388608.0;
-                    input_sample_l = input_sample_l.clamp(-1.0, 1.0);
+                    input_sample_l = (self.output_sample / 8388608.0).clamp(-1.0, 1.0);
                 }
                 6 => {
                     self.expon = crate::noise::exponent(f64::from(input_sample_l as f32));

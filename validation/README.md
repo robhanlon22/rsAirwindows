@@ -51,6 +51,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Huge, Pafnuty and Pafnuty2 | Limit the Chebyshev polynomial inputs to [−1, 1] to prevent extreme harmonic gain on overload. Preserve the unclipped direct signal. Huge applies its trim before splitting the two paths. |
 | kAlienSpaceship, kCathedral5 and kStation | The right reverb accumulator combines the current and previous right samples. |
 | kAlienSpaceship, kBeyond, kCathedral4, kCathedral5, kCyberCity, kGuitarHall2, kRockstar, kRockstar2, kStation, kWoodRoom, VerbSixes and VerbSevens | Each right-channel delay advances once per reverb sample. The fifth stage advances ZA instead of advancing ZB twice. |
+| Mastering, Mastering2 and MasteringMono | NJAD returns each channel's selected 24-bit sample. Mastering and Mastering2 also map the six Dither menu entries to processing modes 1 through 6, from Dark to Bypass. |
 | NotJustAnotherDither | The 32-bit path returns each channel's selected quantized value. |
 | PocketVerbs | Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. |
 | RawGlitters and RawTimbers | Use the current quantizer scale for all three samples, preventing spikes when Quant or DeRez changes. |
