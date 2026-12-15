@@ -2,6 +2,23 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Window automation in PrimeFIR and Silken
+
+The optimized [Rust comparison](validation/README.md#comparing-rust-revisions) against `275d9a210` matched all 570 processors bit for bit, including latency and reset replay. It covered 5,700 renders of 32,400 frames. All 3,321 corrected C++ cases passed at the existing `1e-7` tolerance. The [filter tests](dsp/src/sinc.rs) also check every window sample against its direct sine calculation, independent audio histories, the longest delay through wraparound and reset after retuning.
+
+The table shows DSP time as a percentage of the available audio time at 192 kHz. Each pair gives the previous and revised medians on this Mac. The input was +0.25 on the left and −0.125 on the right in double precision, with Prime or Silken at maximum.
+
+| Processor and controls | One frame | 32 frames |
+| --- | --- | --- |
+| PrimeFIR, moving Freq and Window | 128.6% → 79.1% | 16.0% → 13.6% |
+| Silken, moving Freq and Window | 90.5% → 47.3% | 13.0% → 11.9% |
+| PrimeFIR, all controls at maximum | 12.5% → 13.6% | 13.0% → 12.2% |
+| Silken, all controls at maximum | 12.6% → 13.6% | 12.7% → 13.0% |
+
+For block index `i` starting at zero, Freq was `(i % 991) / 990` and Window was `0.82 + 0.07 * ((977 * i) % 991) / 990` with floating-point division. Each build ran three times in alternation. Each run used the median of nine timed batches after one warmup batch, with 2,048 calls per batch for single frames and 512 for 32-frame blocks. These measurements exclude host overhead and do not establish a worst-case deadline. A frequency sweep with a wide window still takes substantial time.
+
+The first instance builds a 3.8 MiB table in about 1.2 to 1.5 ms at setup. Other instances of the same loaded plug-in share it. The last instance releases the table. Render and reset reuse the table without locking, allocation or reference counting. Silken's stereo delay now occupies 32 KiB per instance, down from 128 KiB.
+
 ## Audio safety after the architecture changes
 
 The optimized [Rust comparison](validation/README.md#comparing-rust-revisions) used `0bdaed344` as its baseline. At 44.1, 48, 96, 132.3 and 192 kHz, each precision processed 64 blocks (32,400 frames) and repeated them after reset. All 570 processors reproduced their own output after reset. Every reported latency matched the previous build. Of 5,700 renders, 593 changed across 61 effects. The remaining 509 effects matched bit for bit, including the new FIR and delay implementations.

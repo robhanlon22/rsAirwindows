@@ -17,7 +17,7 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-const UNPRIME: [u16; 1000] = [
+const UNPRIME: [u16; 998] = [
     1, 2, 4, 6, 8, 9, 10, 12, 14, 15, 16, 18, 20, 21, 22, 24, 25, 26, 27, 28, 30, 32, 33, 34, 35,
     36, 38, 39, 40, 42, 44, 45, 46, 48, 49, 50, 51, 52, 54, 55, 56, 57, 58, 60, 62, 63, 64, 65, 66,
     68, 69, 70, 72, 74, 75, 76, 77, 78, 80, 81, 82, 84, 85, 86, 87, 88, 90, 91, 92, 93, 94, 95, 96,
@@ -71,7 +71,7 @@ const UNPRIME: [u16; 1000] = [
     1134, 1135, 1136, 1137, 1138, 1139, 1140, 1141, 1142, 1143, 1144, 1145, 1146, 1147, 1148, 1149,
     1150, 1152, 1154, 1155, 1156, 1157, 1158, 1159, 1160, 1161, 1162, 1164, 1165, 1166, 1167, 1168,
     1169, 1170, 1172, 1173, 1174, 1175, 1176, 1177, 1178, 1179, 1180, 1182, 1183, 1184, 1185, 1186,
-    1188, 1189, 1190, 1191, 1192, 1194, 1195,
+    1188, 1189, 1190, 1191, 1192,
 ];
 
 #[derive(Debug)]
@@ -118,11 +118,11 @@ impl Kernel<3> for State {
         let wet = f64::from(silken);
         let scale = math::scale(sample_rate);
         let length = (f64::from(window * window) * 256.0 * scale + 2.0) as usize;
-        let frequency = self.filter.tune(length, control, scale, Spacing::Sparse);
-        let gain = (frequency * 0.6180339887498949).sqrt();
+        let mut response = self.filter.tune(length, control, scale, Spacing::Sparse);
+        let gain = (response.frequency() * 0.6180339887498949).sqrt();
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let (sum, aligned) = self.filter.process(dry);
+            let (sum, aligned) = response.process(dry);
             let frame = std::array::from_fn(|i| {
                 aligned[i] * (wet + 1.0) - soften(&mut self.previous[i], sum[i] * gain) * wet
             });

@@ -17,7 +17,7 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-const PRIME: [u16; 999] = [
+const PRIME: [u16; 998] = [
     3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97,
     101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193,
     197, 199, 211, 223, 227, 229, 233, 239, 241, 251, 257, 263, 269, 271, 277, 281, 283, 293, 307,
@@ -78,7 +78,7 @@ const PRIME: [u16; 999] = [
     7457, 7459, 7477, 7481, 7487, 7489, 7499, 7507, 7517, 7523, 7529, 7537, 7541, 7547, 7549, 7559,
     7561, 7573, 7577, 7583, 7589, 7591, 7603, 7607, 7621, 7639, 7643, 7649, 7669, 7673, 7681, 7687,
     7691, 7699, 7703, 7717, 7723, 7727, 7741, 7753, 7757, 7759, 7789, 7793, 7817, 7823, 7829, 7841,
-    7853, 7867, 7873, 7877, 7879, 7883, 7901, 7907, 7919,
+    7853, 7867, 7873, 7877, 7879, 7883, 7901, 7907,
 ];
 
 #[derive(Debug)]
@@ -118,10 +118,11 @@ impl Kernel<3> for State {
         } else {
             (Spacing::Uniform, 0.25)
         };
-        let gain = self.filter.tune(length, freq, scale, mode).sqrt();
+        let mut response = self.filter.tune(length, freq, scale, mode);
+        let gain = response.frequency().sqrt();
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let (sum, _) = self.filter.process(dry);
+            let (sum, _) = response.process(dry);
             let frame = sum.map(|x| x * trim * gain);
             [*l, *r] = self.noise.output(frame, precision);
         }
