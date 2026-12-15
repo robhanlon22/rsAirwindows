@@ -1,0 +1,26 @@
+import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+
+const catalog = JSON.parse(readFileSync('.cache/catalog.json', 'utf8'));
+for (const { slug, plugin } of catalog) {
+  const html = readFileSync('dist/plugins/' + slug + '/index.html', 'utf8');
+  assert(html.includes(plugin), 'Missing ' + plugin);
+  assert(
+    html.includes('data-pagefind-body') && html.includes('data-slug="' + slug + '"'),
+    'Missing search metadata for ' + plugin
+  );
+}
+assert(existsSync('dist/pagefind/pagefind.js'));
+assert(
+  existsSync('../target/doc/airwindows_dsp/index.html'),
+  'Run cargo doc first, as described in site/README.md'
+);
+cpSync('../target/doc', 'dist/api', { recursive: true });
+cpSync('../LICENSE', 'dist/LICENSE.txt');
+cpSync('node_modules/@fontsource-variable/inter/LICENSE', 'dist/Inter-LICENSE.txt');
+cpSync('node_modules/@lucide/astro/LICENSE', 'dist/Lucide-LICENSE.txt');
+writeFileSync(
+  'dist/api/index.html',
+  '<!doctype html><html lang="en"><meta charset="utf-8"><title>Rust API</title><meta http-equiv="refresh" content="0;url=airwindows_dsp/"><a href="airwindows_dsp/">rsAirwindows DSP library</a></html>'
+);
+console.log('Verified', catalog.length, 'plug-in pages and bundled the Rust API reference.');

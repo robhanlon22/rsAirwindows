@@ -1,0 +1,35 @@
+# Build the rsAirwindows manual
+
+The [plug-in directory](https://robhanlon22.github.io/rsAirwindows/) and guides are static Astro pages. Pagefind indexes the effect pages for **Search notes**. The developer guide links to the workspace’s Rust API reference.
+
+## Preview a complete build
+
+Use the [project toolchain](../README.md#try-one-effect), Node.js 26 and npm. From the repository root, run the following commands.
+
+```sh
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
+cd site
+npm ci --ignore-scripts
+npm run build
+npm run preview
+```
+
+Open `/rsAirwindows/` on the local server. Search for `Madoggy`, save it and open **Saved**. The command should build just that plug-in in both formats. Try a word from the guide, such as `schematic`, with **Search notes** enabled. Follow the Rust API link from **Developers**.
+
+For layout work, run `npm run dev` in this directory. Restart it after changing the catalog or editorial data. Use the full build for the search index, license files and Rust API. If rustdoc files are missing, check that Cargo writes to the workspace’s default `target/` directory.
+
+## Update a plug-in page
+
+1. Check the [Rust processor](../dsp/src/effects/) and its shared helpers. Use the [Airwindopedia](../Airwindopedia.txt) and [Chris Johnson’s articles](https://www.airwindows.com/) for context. Resolve conflicting descriptions against the port. Distinguish measurable behavior from listening suggestions.
+2. Use the exact catalog name without the `rs` prefix as the key in [descriptions.json](src/data/descriptions.json) and [guides.json](src/data/guides.json). Write one sentence describing the effect, then a short procedure using the host’s control names. Mention any non-obvious routing or surprising default. Mono entries inherit the corresponding guide unless you supply a separate one.
+3. Add a verified title and canonical article URL to [posts.json](src/data/posts.json) when one exists. Several related processors can share a post. Leave the link out if you cannot confirm a match.
+4. Check the category in the Airwindopedia index. For missing entries use the supplemental assignments in [catalog.mjs](scripts/catalog.mjs). Mono versions and fork variants can inherit the base effect’s category. The Recommended filter reads [what.txt](../what.txt).
+5. Run `npm run catalog` here to check coverage. Inspect the page in a full preview, including its control order, defaults, latency and related effects.
+
+The [Rust exporter](../dsp/examples/export_catalog.rs) reads the same descriptors as the host adapters. Correct inaccurate control metadata in its defining module and test the display round trip. The [changelog](../CHANGELOG.md) supplies the release notes directly.
+
+## Publish
+
+[CI](../.github/workflows/rust.yml) builds the manual in the required `verify` job. A successful push to `main` also publishes the verified `site/dist/` artifact through GitHub Pages. Only the deploy job has Pages write permission. Keep the Pages source set to **GitHub Actions**.
+
+The npm override selects the patched CSS selector parser used by the SVG optimizer. Recheck [the advisory](https://github.com/advisories/GHSA-4x64-245j-54h4) and `npm audit` when upstream dependencies allow removing it.

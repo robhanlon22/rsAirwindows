@@ -1,0 +1,103 @@
+---
+import Copy from '../components/Copy.astro';
+import Manual from '../layouts/Manual.astro';
+import { build, repo, url } from '../lib/manual';
+
+const source = (path: string) => repo + '/blob/main/' + path;
+const api = url('api/airwindows_dsp/');
+const checks = ['./check.sh', 'cargo test --locked --workspace --all-features'];
+const bundles = [
+  build(['rsPurestGain']),
+  'cargo run --locked --release -p airwindows-au --example au_host -- dist/au rsPurestGain',
+  'cargo run --locked --release -p airwindows-vst3 --example check_vst3 -- dist/vst3 rsPurestGain',
+];
+---
+
+<Manual
+  title="Developers"
+  section="Developers"
+  description="Trace a control through the Rust DSP library, test a plug-in in both Mac formats and compare renders with Airwindows."
+>
+  <article class="guide">
+    <h1>Developers</h1>
+    <p class="lead">
+      The <a href={api}>Rust API reference</a> covers the processing library shared by Audio Units
+      and VST3. To see how a host control changes the sound, follow one gain adjustment through the
+      code.
+    </p>
+
+    <h2 id="signal-path">Follow the gain control</h2>
+    <ol>
+      <li>
+        Find <code>PurestGain</code> in the <a href={api + 'static.CATALOG.html'}>effect catalog</a>
+        . Its <a href={api + 'struct.Descriptor.html'}>descriptor</a> holds the plug-in ID, ordered
+        controls and processor constructor.
+      </li>
+      <li>
+        In <a href={source('dsp/src/effects/purest_gain.rs')}>purest_gain.rs</a>, Gain spans −40 to
+        +40 dB. The host sends a normalized value from 0 to 1. At the default of 0.5,{' '}
+        <code>GAIN.plain</code> returns 0 dB.
+      </li>
+      <li>
+        The <a href={source('dsp/src/purest.rs')}>gain processor</a> converts decibels to a
+        multiplier and smooths it separately from Slow Fade. Keep one{' '}
+        <a href={api + 'trait.Effect.html'}>Effect</a>
+        instance per plug-in so those ramps continue across audio buffers.
+      </li>
+    </ol>
+
+    <h2 id="local-checks">Test a change</h2>
+    <p>
+      Follow <a href={url('start/')}>Get started</a> to set up your Mac. From the repository root,
+      run rustfmt, Clippy and the workspace tests. The
+      <a href={source('dsp/tests/display.rs')}>display tests</a> check whether typing a value back
+      into a control preserves the setting.
+    </p>
+    <Copy command={checks.join('\n')} />
+    <p>
+      Build just rsPurestGain and load both bundles in the native test hosts. They read directly
+      from <code>dist/</code>, so your installed plug-ins stay untouched.
+    </p>
+    <Copy command={bundles.join('\n')} />
+    <p>
+      For audio changes, add a regression test and compare both precisions with the
+      <a href={source('validation/README.md')}>C++ comparison harness</a>. The{' '}
+      <a href={source('VALIDATION.md')}>validation record</a> lists the signals, sample rates, known
+      differences and limits of each comparison.
+    </p>
+
+    <h2 id="contributing">Contribute</h2>
+    <ul>
+      <li>
+        Follow the <a href={source('CONTRIBUTING.md')}>contributing guide</a> to add a processor or
+        change controls while preserving existing sessions.
+      </li>
+      <li>
+        Use the <a href={source('.agents/skills/airwindows-sync/SKILL.md')}>upstream sync guide</a>{' '}
+        to check what changed in Airwindows and which fork variants need review.
+      </li>
+      <li>
+        See the <a href={source('site/README.md')}>manual build instructions</a> to update a page or
+        preview the site locally.
+      </li>
+    </ul>
+
+    <h2 id="credits">Sources and credits</h2>
+    <p>
+      Chris Johnson wrote <a href="https://github.com/airwindows/airwindows">Airwindows</a>, the{' '}
+      <a href={source('Airwindopedia.txt')}>Airwindopedia</a> and the original
+      <a href="https://www.airwindows.com/">plug-in articles</a>. The directory follows the
+      Airwindopedia categories and uses
+      <a href={source('what.txt')}>Chris’s recommendations</a> for the Recommended filter. Each
+      guide pairs a listening suggestion with the behavior of the Rust port. The manual draws
+      control names, defaults and latency from the
+      <a href={source('dsp/examples/export_catalog.rs')}>Rust catalog exporter</a>.
+    </p>
+    <p>
+      See the <a href={url('LICENSE.txt')}>MIT license</a> and
+      <a href={source('THIRD_PARTY.txt')}>third-party notices</a> for the plug-ins. The site uses{' '}
+      <a href={url('Inter-LICENSE.txt')}>Inter</a> and
+      <a href={url('Lucide-LICENSE.txt')}>Lucide icons</a>.
+    </p>
+  </article>
+</Manual>
