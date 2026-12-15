@@ -1,7 +1,8 @@
 //! Interleaved treble and bass shelves.
 use super::{Coefficients, Lowpass, Section};
 
-pub(crate) struct Shelves {
+#[derive(Debug)]
+pub struct Shelves {
     treble: Coefficients,
     bass: Coefficients,
     high: f64,
@@ -9,7 +10,7 @@ pub(crate) struct Shelves {
 }
 
 impl Shelves {
-    pub(crate) fn new(treble: [f64; 3], bass: [f64; 3]) -> Self {
+    pub fn new(treble: [f64; 3], bass: [f64; 3]) -> Self {
         let [high, treble_freq, treble_q] = treble;
         let [low, bass_freq, bass_q] = bass;
         Self {
@@ -20,7 +21,7 @@ impl Shelves {
         }
     }
 
-    pub(crate) fn quadratic(rate: f64, treble: f64, bass: f64) -> Self {
+    pub fn quadratic(rate: f64, treble: f64, bass: f64) -> Self {
         let level = |x: f64| (x * 2.0).powf(2.0);
         let frequency = |x: f64| (2000.0 * level(x) + 200.0) / rate;
         Self::new(
@@ -29,7 +30,7 @@ impl Shelves {
         )
     }
 
-    pub(crate) fn decibels(rate: f64, treble: f64, bass: f64, range: f64) -> Self {
+    pub fn decibels(rate: f64, treble: f64, bass: f64, range: f64) -> Self {
         let gain = |control: f64| (control * range - range * 0.5) / 20.0;
         let high = 10.0f64.powf(gain(treble));
         let low = 10.0f64.powf(gain(bass));
@@ -40,19 +41,15 @@ impl Shelves {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Tone {
+#[derive(Debug, Default)]
+pub struct Tone {
     high: [Section; 2],
     low: [Section; 2],
     bank: usize,
 }
 
 impl Tone {
-    pub(crate) fn process<const BOUND: bool>(
-        &mut self,
-        input: [f64; 2],
-        settings: &Shelves,
-    ) -> [f64; 2] {
+    pub fn process<const BOUND: bool>(&mut self, input: [f64; 2], settings: &Shelves) -> [f64; 2] {
         let high = &mut self.high[self.bank];
         let low = &mut self.low[self.bank];
         self.bank ^= 1;

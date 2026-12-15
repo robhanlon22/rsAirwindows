@@ -274,7 +274,7 @@ impl IEditControllerTrait for Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airwindows_dsp::CATALOG;
+    use airwindows_catalog::CATALOG;
     use vst3::Steinberg::Vst::{IComponentHandlerTrait, RestartFlags_::kLatencyChanged};
 
     #[derive(Default)]

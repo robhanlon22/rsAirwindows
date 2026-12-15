@@ -3,20 +3,20 @@
 
 // The original four filter types are one-based with a small offset
 // before rounding up. Preserve the exact boundaries for host and DSP.
-pub(crate) fn filter_type(x: f64) -> f64 {
+pub fn filter_type(x: f64) -> f64 {
     (x * 3.999 + 1e-05).ceil()
 }
 
-pub(crate) fn frequency(x: f64) -> f64 {
+pub fn frequency(x: f64) -> f64 {
     x * x * x * 0.9999 + 0.0001
 }
 
-pub(crate) fn resonance(x: f64) -> f64 {
+pub fn resonance(x: f64) -> f64 {
     x * x * x * 29.99 + 0.01
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Stereo {
+pub struct Stereo {
     pub freq: f64,
     pub reso: f64,
     pub a0: f64,
@@ -31,7 +31,7 @@ pub(crate) struct Stereo {
 }
 
 impl Stereo {
-    pub(crate) fn tune_bandpass(&mut self, frequency: f64, resonance: f64) {
+    pub fn tune_bandpass(&mut self, frequency: f64, resonance: f64) {
         self.freq = frequency;
         self.reso = resonance;
         let k = (std::f64::consts::PI * self.freq).tan();
@@ -43,7 +43,7 @@ impl Stereo {
         self.b2 = (1.0 - k / self.reso + k * k) * norm;
     }
 
-    pub(crate) fn tune_lowpass(&mut self) {
+    pub fn tune_lowpass(&mut self) {
         let k = (std::f64::consts::PI * self.freq).tan();
         let norm = 1.0 / (1.0 + k / self.reso + k * k);
         self.a0 = k * k * norm;
@@ -54,7 +54,7 @@ impl Stereo {
     }
 
     #[inline]
-    pub(crate) fn left(&mut self, x: f64) -> f64 {
+    pub fn left(&mut self, x: f64) -> f64 {
         let y = x * self.a0 + self.s_l1;
         self.s_l1 = x * self.a1 - y * self.b1 + self.s_l2;
         self.s_l2 = x * self.a2 - y * self.b2;
@@ -62,7 +62,7 @@ impl Stereo {
     }
 
     #[inline]
-    pub(crate) fn right(&mut self, x: f64) -> f64 {
+    pub fn right(&mut self, x: f64) -> f64 {
         let y = x * self.a0 + self.s_r1;
         self.s_r1 = x * self.a1 - y * self.b1 + self.s_r2;
         self.s_r2 = x * self.a2 - y * self.b2;
@@ -72,7 +72,7 @@ impl Stereo {
 
 /// Retune the seven low-pass sections in Dirt and Edge. Keep steady
 /// coefficients and their filter state untouched across block boundaries.
-pub(crate) fn retune_drive(filters: &mut [Stereo; 7], cutoff: f64) {
+pub fn retune_drive(filters: &mut [Stereo; 7], cutoff: f64) {
     if filters[0].freq == cutoff {
         return;
     }
@@ -98,7 +98,7 @@ pub(crate) fn retune_drive(filters: &mut [Stereo; 7], cutoff: f64) {
 /// When the new poles approach DC or Nyquist, a mismatch between the
 /// previous integrators can ring for hundreds of samples even if both are
 /// small. Scale the pair together, only when coefficients change.
-pub(crate) fn bound_retune<const LIMIT: u16, const TARGET: u16>(
+pub fn bound_retune<const LIMIT: u16, const TARGET: u16>(
     b1: f64,
     b2: f64,
     channels: [(&mut f64, &mut f64); 2],
@@ -131,7 +131,7 @@ fn bound_pair<const LIMIT: u16>(first: &mut f64, second: &mut f64) {
 #[inline]
 // The seven-stage resonant Isolator and three-stage Console boosts need
 // more internal headroom than the single filters and feedback paths.
-pub(crate) fn bound_history<const LIMIT: u16>(bank: &mut [f64], first: usize) {
+pub fn bound_history<const LIMIT: u16>(bank: &mut [f64], first: usize) {
     let (head, tail) = bank.split_at_mut(first + 1);
     bound_pair::<LIMIT>(&mut head[first], &mut tail[0]);
 }

@@ -11,16 +11,17 @@ const DELAYS: [usize; 26] = [
     3659, 3407, 3251, 2999, 2917, 2749, 2503, 2423, 2146, 2088,
 ];
 
-pub(crate) struct Settings {
+#[derive(Debug)]
+pub struct Settings {
     first_active: usize,
     first_damped: usize,
     feedback: f64,
     gain: f64,
-    pub(crate) wet: f64,
+    pub wet: f64,
 }
 
 impl Settings {
-    pub(crate) fn new(&[depth, bright, regen, output, wet]: &[f32; 5]) -> Self {
+    pub fn new(&[depth, bright, regen, output, wet]: &[f32; 5]) -> Self {
         // Depth adds stages from the short end. Both 26 and 27 run the
         // entire cascade, but only 27 can damp the longest delay.
         let depth = (f64::from(depth) * 27.0) as usize;
@@ -52,7 +53,7 @@ fn feedback_level(regen: f64) -> f64 {
 }
 
 #[derive(Debug)]
-pub(crate) struct Cascade {
+pub struct Cascade {
     stages: [Stage; DELAYS.len()],
     feedback: Frame,
 }
@@ -67,14 +68,14 @@ impl Default for Cascade {
 }
 
 impl Cascade {
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         for stage in &mut self.stages {
             stage.reset();
         }
         self.feedback = [0.0; 2];
     }
 
-    pub(crate) fn process(&mut self, input: Frame, settings: &Settings) -> Frame {
+    pub fn process(&mut self, input: Frame, settings: &Settings) -> Frame {
         let mut frame = array::from_fn(|ch| (input[ch] + self.feedback[ch]).sin());
         // Skipped all-passes and bypassed dampers retain their history.
         for (index, stage) in self

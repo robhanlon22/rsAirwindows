@@ -1,21 +1,21 @@
 //! Timing controls shared by the three clock processors.
 use crate::Menu;
 
-pub(crate) fn tempo(x: f64) -> f64 {
+pub fn tempo(x: f64) -> f64 {
     (x * 200.99).trunc() + 40.0
 }
 
-pub(crate) fn subdivision(x: f64) -> f64 {
+pub fn subdivision(x: f64) -> f64 {
     (x * 16.99).trunc()
 }
 
-pub(crate) fn count(x: f64) -> f64 {
+pub fn count(x: f64) -> f64 {
     (x * 32.99).trunc()
 }
 
 // The original clock shows just the code. Later versions display the
 // actual pattern length alongside it when several codes share a length.
-pub(crate) const COUNTS: Menu = Menu::with_selector(
+pub const COUNTS: Menu = Menu::with_selector(
     &[
         "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12 (11)", "13 (11)",
         "14 (11)", "15 (13)", "16", "17 (13)", "18 (13)", "19 (17)", "20 (17)", "21 (17)",
@@ -25,7 +25,7 @@ pub(crate) const COUNTS: Menu = Menu::with_selector(
     |x, _| count(x) as usize,
 );
 
-pub(crate) const BEATS: [i32; COUNTS.labels.len()] = [
+pub const BEATS: [i32; COUNTS.labels.len()] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 11, 11, 11, 13, 16, 13, 13, 17, 17, 17, 17, 19, 24, 19,
     19, 19, 23, 23, 23, 23, 32,
 ];
@@ -68,13 +68,14 @@ const ACCENTS: [&[(usize, f64)]; BEATS.len()] = [
     &[(9, 0.9), (17, 0.8), (25, 0.7)],
 ];
 
-#[derive(Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 struct Beat {
     accent: f64,
     offset: f64,
 }
 
-pub(crate) struct Clock {
+#[derive(Debug)]
+pub struct Clock {
     phase: f64,
     position: f64,
     increment: f64,
@@ -95,22 +96,24 @@ impl Default for Clock {
     }
 }
 
-pub(crate) struct Pattern {
-    pub(crate) first: f64,
-    pub(crate) first_offset: f64,
-    pub(crate) accent_offset: f64,
-    pub(crate) swing: f64,
-    pub(crate) swagger: f64,
+#[derive(Debug)]
+pub struct Pattern {
+    pub first: f64,
+    pub first_offset: f64,
+    pub accent_offset: f64,
+    pub swing: f64,
+    pub swagger: f64,
 }
-pub(crate) struct Pulse {
-    pub(crate) accent: f64,
-    pub(crate) chase: f64,
-    pub(crate) decay: f64,
-    pub(crate) width: f64,
+#[derive(Debug)]
+pub struct Pulse {
+    pub accent: f64,
+    pub chase: f64,
+    pub decay: f64,
+    pub width: f64,
 }
 
 impl Pulse {
-    pub(crate) fn new(rate: f64, accent: f32, boost: f32, speed: f32) -> Self {
+    pub fn new(rate: f64, accent: f32, boost: f32, speed: f32) -> Self {
         let speed = f64::from(speed);
         let chase = (speed * 0.00016 + 1.6e-05) / crate::math::scale(rate);
         Self {
@@ -122,14 +125,15 @@ impl Pulse {
     }
 }
 
-pub(crate) struct Timing {
-    pub(crate) bpm: f64,
-    pub(crate) samples: f64,
+#[derive(Debug)]
+pub struct Timing {
+    pub bpm: f64,
+    pub samples: f64,
     code: usize,
     length: usize,
 }
 impl Timing {
-    pub(crate) fn new(rate: f64, tempo_control: f32, count: f32, tuple: f32) -> Self {
+    pub fn new(rate: f64, tempo_control: f32, count: f32, tuple: f32) -> Self {
         let bpm = tempo(f64::from(tempo_control));
         let notes = (subdivision(f64::from(tuple)) / 4.0).max(0.125);
         let code = COUNTS.index(count);
@@ -143,7 +147,7 @@ impl Timing {
 }
 
 impl Clock {
-    pub(crate) fn pattern(&mut self, t: &Timing, p: Pattern) {
+    pub fn pattern(&mut self, t: &Timing, p: Pattern) {
         let length = t.length as f64;
         // When the count changes mid-bar, leave the active beat in the old tail intact.
         for (i, beat) in self.beats[..=t.length].iter_mut().enumerate() {
@@ -187,7 +191,7 @@ impl Clock {
         }
         self.phase.sin() * self.increment
     }
-    pub(crate) fn render(
+    pub fn render(
         &mut self,
         t: &Timing,
         pulse: Pulse,
@@ -200,7 +204,7 @@ impl Clock {
             [*l, *r] = self.noise.output([sample; 2], precision);
         }
     }
-    pub(crate) fn render_triplet(
+    pub fn render_triplet(
         &mut self,
         t: &Timing,
         pulse: Pulse,

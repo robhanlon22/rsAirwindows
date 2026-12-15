@@ -2,20 +2,20 @@
 //! The first sample takes one step and the last reaches the target.
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Ramp {
+pub struct Ramp {
     remaining: f64,
 }
 
 impl Ramp {
     #[inline]
-    pub(crate) fn between(self, previous: f64, target: f64) -> f64 {
+    pub fn between(self, previous: f64, target: f64) -> f64 {
         // Keep this form to preserve rounding in automated filter coefficients.
         previous * self.remaining + target * (1.0 - self.remaining)
     }
 }
 
 #[inline]
-pub(crate) fn frames<'a>(
+pub fn frames<'a>(
     left: &'a mut [f64],
     right: &'a mut [f64],
 ) -> impl Iterator<Item = (&'a mut f64, &'a mut f64, Ramp)> {
@@ -30,8 +30,8 @@ pub(crate) fn frames<'a>(
 }
 
 /// Ramps span block boundaries. Repeated values must not restart them.
-#[derive(Default)]
-pub(crate) struct Smoother {
+#[derive(Debug, Default)]
+pub struct Smoother {
     current: f64,
     target: f64,
     step: f64,
@@ -39,7 +39,7 @@ pub(crate) struct Smoother {
 }
 
 impl Smoother {
-    pub(crate) fn set(&mut self, target: f64, frames: usize) {
+    pub fn set(&mut self, target: f64, frames: usize) {
         if frames == 0 {
             self.current = target;
             self.target = target;
@@ -51,7 +51,7 @@ impl Smoother {
         }
     }
 
-    pub(crate) fn next(&mut self) -> f64 {
+    pub fn advance(&mut self) -> f64 {
         if self.remaining > 0 {
             self.remaining -= 1;
             if self.remaining == 0 {
@@ -72,14 +72,14 @@ mod tests {
     fn fixed_duration_fades_continue_across_blocks_and_reverse_from_the_current_value() {
         let mut gain = Smoother::default();
         gain.set(1.0, 0);
-        assert_eq!(gain.next(), 1.0);
+        assert_eq!(gain.advance(), 1.0);
         gain.set(0.0, 4);
-        assert_eq!(gain.next(), 0.75);
+        assert_eq!(gain.advance(), 0.75);
         gain.set(0.0, 4);
-        assert_eq!(gain.next(), 0.5);
+        assert_eq!(gain.advance(), 0.5);
         gain.set(1.0, 2);
-        assert_eq!(gain.next(), 0.75);
-        assert_eq!(gain.next(), 1.0);
+        assert_eq!(gain.advance(), 0.75);
+        assert_eq!(gain.advance(), 1.0);
     }
 
     #[test]

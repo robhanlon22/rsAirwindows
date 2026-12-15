@@ -1,7 +1,7 @@
 //! Gatelope and its always-dithered Gatelinked edition.
 use crate::{Kernel, Precision, noise};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 struct Band {
     low: f64,
     high: f64,
@@ -25,9 +25,10 @@ impl Band {
         }
     }
 }
-pub(crate) type Gatelope = Gate<false>;
-pub(crate) type Linked = Gate<true>;
-pub(crate) struct Gate<const ALWAYS_DITHER: bool> {
+pub type Gatelope = Gate<false>;
+pub type Linked = Gate<true>;
+#[derive(Debug)]
+pub struct Gate<const ALWAYS_DITHER: bool> {
     filters: [[Band; 2]; 2],
     lane: usize,
     treble: f64,
@@ -45,6 +46,7 @@ impl<const ALWAYS_DITHER: bool> Default for Gate<ALWAYS_DITHER> {
         }
     }
 }
+#[derive(Debug)]
 struct Settings {
     threshold: f64,
     attack: f64,

@@ -3,7 +3,7 @@
 use super::{Coefficients, Response, Section, lowpass, tune_pair};
 use crate::{Kernel, Precision, biquad::Stereo, math, noise, ramp};
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct Settings {
     input: f64,
     output: f64,
@@ -59,8 +59,8 @@ fn shape(sample: f64, power: f64) -> f64 {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Filter<R, const SMOOTH: bool> {
+#[derive(Debug, Default)]
+pub struct Filter<R, const SMOOTH: bool> {
     previous: Settings,
     ultrasonic: [Stereo; 2],
     resonant: Section,

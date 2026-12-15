@@ -1,7 +1,7 @@
 //! Reconstruct the host-rate signal for processors that run once every 1–4 frames.
 
 #[derive(Debug, Default)]
-pub(crate) struct Interpolator {
+pub struct Interpolator {
     frames: [[f64; 2]; 5],
     position: usize,
     period: usize,
@@ -9,7 +9,7 @@ pub(crate) struct Interpolator {
 
 impl Interpolator {
     /// A shorter period can start while the old cycle is still in progress.
-    pub(crate) fn configure(&mut self, scale: f64) -> i32 {
+    pub fn configure(&mut self, scale: f64) -> i32 {
         self.period = (scale.floor() as usize).clamp(1, 4);
         self.position = self.position.min(self.period - 1);
         self.period as i32
@@ -17,7 +17,7 @@ impl Interpolator {
 
     /// Advance once per host frame. Supply one fresh frame on each wrap.
     #[inline]
-    pub(crate) fn advance(&mut self) -> bool {
+    pub fn advance(&mut self) -> bool {
         self.position += 1;
         if self.position == self.period {
             self.position = 0;
@@ -28,7 +28,7 @@ impl Interpolator {
     }
 
     #[inline]
-    pub(crate) fn push(&mut self, next: [f64; 2]) {
+    pub fn push(&mut self, next: [f64; 2]) {
         if self.period == 1 {
             self.frames[0] = next;
             return;
@@ -55,13 +55,13 @@ impl Interpolator {
     }
 
     #[inline]
-    pub(crate) fn frame(&self) -> [f64; 2] {
+    pub fn frame(&self) -> [f64; 2] {
         self.frames[self.position]
     }
 
     /// Optional cascaded pair averages, one for every extra frame of spacing.
     #[inline]
-    pub(crate) fn smooth(&self, mut sample: f64, history: &mut [f64; 3]) -> f64 {
+    pub fn smooth(&self, mut sample: f64, history: &mut [f64; 3]) -> f64 {
         for previous in history[..self.period - 1].iter_mut().rev() {
             sample = (sample + std::mem::replace(previous, sample)) * 0.5;
         }

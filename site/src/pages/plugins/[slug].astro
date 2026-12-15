@@ -25,7 +25,7 @@ interface Props {
 }
 const { effect: e } = Astro.props;
 const related = moreLike(e);
-const source = repo + '/blob/main/dsp/src/effects/' + e.module + '.rs';
+const source = repo + '/blob/main/plugins/' + e.module + '/src/lib.rs';
 const changing = e.latency.some((l) => l.samples !== e.latency[0].samples);
 const setup = e.params.find((p) => p.setup);
 const delays = changing

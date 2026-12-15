@@ -1,7 +1,8 @@
 //! Desk-family slew saturation and optional level-dependent drive.
 use crate::clip::SINE_LIMIT;
 
-pub(crate) struct Response {
+#[derive(Debug)]
+pub struct Response {
     gain: f64,
     slew: f64,
     comb: f64,
@@ -9,7 +10,7 @@ pub(crate) struct Response {
 }
 
 impl Response {
-    pub(crate) fn new(scale: f64, gain: f64, slew: f64, comb: f64) -> Self {
+    pub fn new(scale: f64, gain: f64, slew: f64, comb: f64) -> Self {
         Self {
             gain,
             slew: slew * scale,
@@ -19,8 +20,8 @@ impl Response {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Desk {
+#[derive(Debug, Default)]
+pub struct Desk {
     last: f64,
     output: f64,
     slew: f64,
@@ -36,7 +37,7 @@ fn saturate(x: f64) -> f64 {
 }
 
 impl Desk {
-    pub(crate) fn process(&mut self, dry: f64, sample: f64, response: &Response) -> f64 {
+    pub fn process(&mut self, dry: f64, sample: f64, response: &Response) -> f64 {
         let slew = saturate((sample - self.last) * response.slew) / response.slew;
         self.last = sample;
         self.output = self.output * (1.0 - response.balance) + sample * response.balance + slew;
@@ -47,7 +48,8 @@ impl Desk {
     }
 }
 
-pub(crate) struct Envelope<const SIZE: usize> {
+#[derive(Debug)]
+pub struct Envelope<const SIZE: usize> {
     history: Box<[[f64; 2]]>,
     cursor: usize,
     level: [f64; 2],
@@ -64,13 +66,13 @@ impl<const SIZE: usize> Default for Envelope<SIZE> {
 }
 
 impl<const SIZE: usize> Envelope<SIZE> {
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.history.fill([0.0; 2]);
         self.cursor = 0;
         self.level = [0.0; 2];
     }
 
-    pub(crate) fn apply(&mut self, frame: [f64; 2], offset: usize, intensity: f64) -> [f64; 2] {
+    pub fn apply(&mut self, frame: [f64; 2], offset: usize, intensity: f64) -> [f64; 2] {
         let incoming = frame.map(|x| x.abs() * intensity);
         self.history[self.cursor % SIZE] = incoming;
         let leaving = self.history[(self.cursor + offset) % SIZE];

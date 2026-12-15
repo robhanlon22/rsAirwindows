@@ -13,7 +13,8 @@ use std::mem::MaybeUninit;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
-use airwindows_dsp::{CATALOG, Descriptor};
+use airwindows_catalog::CATALOG;
+use airwindows_dsp::Descriptor;
 use clap::Parser;
 use libloading::{Library, Symbol};
 use vst3::Steinberg::Vst::{

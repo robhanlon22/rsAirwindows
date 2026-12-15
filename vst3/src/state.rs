@@ -223,11 +223,11 @@ fn transfer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airwindows_dsp::CATALOG;
+    use airwindows_catalog::CATALOG;
 
     #[test]
     fn madoggy_restores_circuit_and_compensation_together() {
-        let desc = airwindows_dsp::CATALOG
+        let desc = airwindows_catalog::CATALOG
             .iter()
             .find(|d| d.name == "Madoggy")
             .unwrap();

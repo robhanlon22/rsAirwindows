@@ -6,7 +6,8 @@ use crate::noise;
 // points even at the upper limit. The old 16,380-sample cap clipped the dial.
 const CAPACITY: usize = 19_200 + 100 + 2;
 
-pub(crate) struct Tap {
+#[derive(Debug)]
+pub struct Tap {
     offset: usize,
     fraction: f64,
     wet: f64,
@@ -14,7 +15,7 @@ pub(crate) struct Tap {
 }
 
 impl Tap {
-    pub(crate) fn new(samples: f64, fraction: f64, wet: f64) -> Self {
+    pub fn new(samples: f64, fraction: f64, wet: f64) -> Self {
         Self {
             offset: (samples.floor() as usize).min(CAPACITY - 2),
             fraction,
@@ -24,14 +25,15 @@ impl Tap {
     }
 }
 
-pub(crate) struct Line {
+#[derive(Debug)]
+pub struct Line {
     history: Box<[f64]>,
     write: usize,
     seed: u32,
 }
 
 impl Line {
-    pub(crate) fn new(seed: u32) -> Self {
+    pub fn new(seed: u32) -> Self {
         Self {
             history: vec![0.0; CAPACITY].into_boxed_slice(),
             write: 0,
@@ -39,13 +41,13 @@ impl Line {
         }
     }
 
-    pub(crate) fn reset(&mut self, seed: u32) {
+    pub fn reset(&mut self, seed: u32) {
         self.history.fill(0.0);
         self.write = 0;
         self.seed = seed;
     }
 
-    pub(crate) fn process(&mut self, sample: f64, tap: &Tap, precision: crate::Precision) -> f64 {
+    pub fn process(&mut self, sample: f64, tap: &Tap, precision: crate::Precision) -> f64 {
         let input = noise::denormal(sample, self.seed);
         self.history[self.write] = input;
         let index = (self.write + CAPACITY - tap.offset) % CAPACITY;

@@ -77,9 +77,9 @@ a low monitoring level when adding drive.
 
 | Plug-in | Based on | What to try |
 | --- | --- | --- |
-| [rsClipOnly3Mod](dsp/src/effects/clip_only3_mod.rs) | ClipOnly3 | Play a drum loop and turn on **Moving Ceiling** to lower the clipping threshold on fast transitions. |
-| [rsMadoggy](dsp/src/effects/madoggy.rs) | Mackity | Raise **In Trim** and lower **Out Pad** to match levels. Switch from **1202** (default) to **Original** to compare the bass response. |
-| [rsSlew4Mod](dsp/src/effects/slew4_mod.rs) | Slew4 | Try this oversampled version on hi-hats. Set **Compres** to 0.5, then to zero to hear the dry signal with the same delay. |
+| [rsClipOnly3Mod](plugins/clip_only3_mod/src/lib.rs) | ClipOnly3 | Play a drum loop and turn on **Moving Ceiling** to lower the clipping threshold on fast transitions. |
+| [rsMadoggy](plugins/madoggy/src/lib.rs) | Mackity | Raise **In Trim** and lower **Out Pad** to match levels. Switch from **1202** (default) to **Original** to compare the bass response. |
+| [rsSlew4Mod](plugins/slew4_mod/src/lib.rs) | Slew4 | Try this oversampled version on hi-hats. Set **Compres** to 0.5, then to zero to hear the dry signal with the same delay. |
 
 rsMadoggy’s **1202** input approximates the MS1202’s bass response from
 the circuit schematic. It hasn’t been measured against hardware. Stop
@@ -109,8 +109,10 @@ also cover long renders, automation and the packaged plug-ins.
 
 ## Contributing
 
-Start with the [effect catalog](dsp/src/effects/mod.rs) and the
-[contributing guide](CONTRIBUTING.md) to change an effect or add a new one.
+Each [plug-in](plugins/) is a Cargo package. To check one processor, run
+`cargo check --locked -p rs-purest-gain --lib` from the repository root.
+See the [catalog](catalog/src/lib.rs) and the [contributing guide](CONTRIBUTING.md)
+to change an effect or add a new one.
 
 [Report an issue](https://github.com/robhanlon22/rsAirwindows/issues) with
 the effect name, format, host, macOS version, sample rate and steps to reproduce.

@@ -2,7 +2,8 @@
 //! BezEQ4 shortens the cycle instead and trims the reconstructed signal.
 use crate::{Precision, noise};
 
-pub(crate) struct Crossover {
+#[derive(Debug)]
+pub struct Crossover {
     increment: f64,
     end: f64,
     phase_scale: f64,
@@ -18,7 +19,7 @@ fn steps(speed: f64) -> f64 {
 }
 
 impl Crossover {
-    pub(crate) fn scaled_phase(speed: f64) -> Self {
+    pub fn scaled_phase(speed: f64) -> Self {
         let count = steps(speed);
         let increment = 1.0 / count;
         Self {
@@ -28,7 +29,7 @@ impl Crossover {
             level: 1.0,
         }
     }
-    pub(crate) fn short_cycle(speed: f64, level: f64) -> Self {
+    pub fn short_cycle(speed: f64, level: f64) -> Self {
         let count = steps(speed);
         let increment = 0.99999999 / count;
         Self {
@@ -40,7 +41,7 @@ impl Crossover {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Lowpass {
     phase: f64,
     sum: [f64; 2],
@@ -71,14 +72,14 @@ impl Lowpass {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Equalizer {
+#[derive(Debug, Default)]
+pub struct Equalizer {
     passes: [[Lowpass; 3]; 3],
     noise: noise::Stereo,
 }
 
 impl Equalizer {
-    pub(crate) fn process(
+    pub fn process(
         &mut self,
         precision: Precision,
         crossovers: [Crossover; 3],
@@ -107,7 +108,8 @@ impl Equalizer {
 /// BezEQ samples each crossover directly. BezEQ2 accumulates a whole
 /// interval before committing the next point. Both use de Casteljau
 /// interpolation, including the middle point in the final blend.
-pub(crate) struct Interpolator {
+#[derive(Debug)]
+pub struct Interpolator {
     phase: f64,
     sum: [f64; 2],
     points: [[f64; 2]; 3],
@@ -123,7 +125,7 @@ impl Default for Interpolator {
     }
 }
 impl Interpolator {
-    pub(crate) fn sample<const ACCUMULATE: bool>(
+    pub fn sample<const ACCUMULATE: bool>(
         &mut self,
         input: [f64; 2],
         step: f64,

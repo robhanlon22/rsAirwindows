@@ -5,7 +5,7 @@ use super::{Banks, Early, delay_banks, diffuse_six, diffuse_three, reset_banks, 
 use std::array;
 
 #[derive(Debug)]
-pub(crate) struct EarlyMatrix {
+pub struct EarlyMatrix {
     delays: Banks<3>,
     positions: [usize; 36],
     lengths: [[[usize; 3]; 3]; 2],
@@ -13,7 +13,7 @@ pub(crate) struct EarlyMatrix {
 }
 
 impl EarlyMatrix {
-    pub(crate) fn initialize(lengths: [[usize; 6]; 6], old: Option<&mut Self>) -> Self {
+    pub fn initialize(lengths: [[usize; 6]; 6], old: Option<&mut Self>) -> Self {
         let (positions, delays) = match old {
             Some(old) => {
                 reset_banks(&mut old.delays);
@@ -34,19 +34,19 @@ impl EarlyMatrix {
         }
     }
 
-    pub(crate) fn lengths_for(&self, position: f32) -> [[usize; 3]; 3] {
+    pub fn lengths_for(&self, position: f32) -> [[usize; 3]; 3] {
         let start = (f64::from(position) * 27.0) as usize;
         Early::at_position(&self.positions, start)
     }
 
     /// kWoodRoom adjusts every tap at the start of each block.
-    pub(crate) fn set_position(&mut self, position: f32) {
+    pub fn set_position(&mut self, position: f32) {
         self.lengths = stereo_layout(self.lengths_for(position));
     }
 
     /// Other rooms check one tap per tick and retune only quiet pairs.
     /// Left rows correspond to right columns in reverse stage order.
-    pub(crate) fn retune_if_quiet(&mut self, target: &[[usize; 3]; 3], input: [f64; 2]) {
+    pub fn retune_if_quiet(&mut self, target: &[[usize; 3]; 3], input: [f64; 2]) {
         let row = self.next / 3;
         let column = self.next % 3;
         self.next = (self.next + 1) % 9;
@@ -66,7 +66,7 @@ impl EarlyMatrix {
         }
     }
 
-    pub(crate) fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
+    pub fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
         let mut output = [0.0; 2];
         for (ch, stages) in self.delays.iter_mut().enumerate() {
             let mut values = [input[ch]; 3];
@@ -83,15 +83,16 @@ impl EarlyMatrix {
 }
 
 #[derive(Debug)]
-pub(crate) struct LateMatrix {
+pub struct LateMatrix {
     delays: Banks<6>,
     feedback: [[f64; 6]; 2],
     previous_first: [f64; 2],
     high_pass: [[f64; 3]; 2],
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum Topology {
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub enum Topology {
     Householder,
     AveragedHouseholder { noise: f64 },
     Conference,
@@ -123,7 +124,7 @@ impl Topology {
 impl LateMatrix {
     /// Only the initial construction allocates delay storage. A host reset
     /// reuses all 72 buffers and clears both feedback paths.
-    pub(crate) fn initialize(lengths: [[usize; 6]; 6], old: Option<&mut Self>) -> Self {
+    pub fn initialize(lengths: [[usize; 6]; 6], old: Option<&mut Self>) -> Self {
         let delays = match old {
             Some(old) => {
                 reset_banks(&mut old.delays);
@@ -139,7 +140,7 @@ impl LateMatrix {
         }
     }
 
-    pub(crate) fn process(
+    pub fn process(
         &mut self,
         input: [f64; 2],
         regen: f64,

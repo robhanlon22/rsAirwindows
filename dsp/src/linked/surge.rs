@@ -1,5 +1,6 @@
 use super::{Dynamics, peak};
-pub(crate) struct Settings {
+#[derive(Debug)]
+pub struct Settings {
     intensity: f64,
     attack: f64,
     decay: f64,
@@ -26,7 +27,7 @@ impl Settings {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Chase {
     acceleration: f64,
     velocity: f64,
@@ -45,8 +46,8 @@ impl Chase {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Tide {
+#[derive(Debug, Default)]
+pub struct Tide {
     chase: Chase,
     level: f64,
 }
@@ -62,8 +63,8 @@ impl Dynamics<3> for Tide {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Surge {
+#[derive(Debug, Default)]
+pub struct Surge {
     chase: Chase,
     slope: f64,
     level: f64,

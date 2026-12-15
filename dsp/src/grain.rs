@@ -115,7 +115,7 @@ impl Sweep {
 }
 
 #[derive(Debug)]
-pub(crate) struct Reflections<const INTERPOLATE: bool> {
+pub struct Reflections<const INTERPOLATE: bool> {
     noise: noise::Stereo,
     delay: Box<[f64]>,
     cursor: usize,

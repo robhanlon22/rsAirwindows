@@ -2,17 +2,17 @@
 //! Mono descriptors run two independent one-channel instances via Dual.
 use crate::{Kernel, Precision, noise};
 
-pub(crate) mod classic;
-pub(crate) mod curve;
-pub(crate) mod dynamics;
-pub(crate) mod orbit_kick;
-pub(crate) mod pop;
-pub(crate) mod pressure;
-pub(crate) mod pyewacket;
-pub(crate) mod soft_gate;
-pub(crate) mod surge;
+pub mod classic;
+pub mod curve;
+pub mod dynamics;
+pub mod orbit_kick;
+pub mod pop;
+pub mod pressure;
+pub mod pyewacket;
+pub mod soft_gate;
+pub mod surge;
 
-pub(crate) trait Dynamics<const P: usize>: Default + Send {
+pub trait Dynamics<const P: usize>: Default + Send {
     type Settings;
     const DECORRELATE: bool = false;
     fn begin_block<const N: usize>(&mut self, _channels: [&[f64]; N]) {}
@@ -33,8 +33,8 @@ fn control<const N: usize>(value: f64) -> f64 {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Stereo<T> {
+#[derive(Debug, Default)]
+pub struct Stereo<T> {
     processor: T,
     noise: noise::Stereo,
 }
@@ -62,7 +62,8 @@ impl<T: Dynamics<P>, const P: usize> Kernel<P> for Stereo<T> {
     }
 }
 
-pub(crate) struct Mono<T> {
+#[derive(Debug)]
+pub struct Mono<T> {
     processor: T,
     seed: u32,
 }

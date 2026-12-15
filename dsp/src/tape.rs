@@ -6,7 +6,7 @@ use std::f64::consts::{PI, TAU};
 /// Variable-delay read head. The mono processor uses just the current seed.
 /// Stereo chooses between two speeds using the other channel's sweep.
 #[derive(Debug)]
-pub(crate) struct Transport {
+pub struct Transport {
     delay: Box<[f64]>,
     cursor: usize,
     phase: f64,
@@ -16,7 +16,7 @@ pub(crate) struct Transport {
 impl Transport {
     const LENGTH: usize = 1000;
 
-    pub(crate) fn initialize(old: Option<&mut Self>) -> Self {
+    pub fn initialize(old: Option<&mut Self>) -> Self {
         Self {
             delay: crate::buffer(old.map(|s| &mut s.delay), 0.0, Self::LENGTH),
             cursor: 0,
@@ -65,24 +65,25 @@ fn flutter_speed(seed: u32) -> f64 {
     0.24 + f64::from(seed) / noise::UINT_MAX * 0.74
 }
 
-pub(crate) struct Flutter {
+#[derive(Debug)]
+pub struct Flutter {
     depth: f64,
     frequency: f64,
 }
 
 impl Flutter {
-    pub(crate) fn new(depth: f32, speed: f32, scale: f64) -> Self {
+    pub fn new(depth: f32, speed: f32, scale: f64) -> Self {
         Self {
             depth: (f64::from(depth).powf(6.0) * scale * 50.0).min(498.0),
             frequency: 0.02 * f64::from(speed).powf(3.0) / scale,
         }
     }
 
-    pub(crate) fn mono(&self, head: &mut Transport, input: f64, seed: u32) -> f64 {
+    pub fn mono(&self, head: &mut Transport, input: f64, seed: u32) -> f64 {
         head.read(input, self, || flutter_speed(seed))
     }
 
-    pub(crate) fn stereo(
+    pub fn stereo(
         &self,
         [left, right]: &mut [Transport; 2],
         input: [f64; 2],
@@ -97,17 +98,18 @@ impl Flutter {
 
 /// Nine progressively tighter slew limits, with low-level sticking below
 /// neutral bias. Bypassing the stage freezes its previous samples.
-pub(crate) struct Bias {
+#[derive(Debug)]
+pub struct Bias {
     enabled: bool,
     sticking: f64,
     limits: [f64; 9],
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct BiasHistory([f64; 9]);
+pub struct BiasHistory([f64; 9]);
 
 impl Bias {
-    pub(crate) fn new(control: f32, scale: f64) -> Self {
+    pub fn new(control: f32, scale: f64) -> Self {
         let bias = f64::from(control) * 2.0 - 1.0;
         let sticking = if bias > 0.0 {
             0.0
@@ -132,7 +134,7 @@ impl Bias {
     }
 
     #[inline]
-    pub(crate) fn process(&self, input: f64, history: &mut BiasHistory) -> f64 {
+    pub fn process(&self, input: f64, history: &mut BiasHistory) -> f64 {
         if !self.enabled {
             return input;
         }
@@ -140,7 +142,7 @@ impl Bias {
     }
 
     /// TapeBias keeps its slew history active through the neutral position.
-    pub(crate) fn apply(&self, mut input: f64, history: &mut BiasHistory) -> f64 {
+    pub fn apply(&self, mut input: f64, history: &mut BiasHistory) -> f64 {
         for (previous, &limit) in history.0.iter_mut().zip(&self.limits) {
             if self.sticking > 0.0 {
                 let held = *previous / 0.975;
@@ -163,7 +165,7 @@ impl Bias {
 
 /// The head resonance is a nonlinear integrator feeding two detuned bandpasses.
 #[derive(Debug, Default)]
-pub(crate) struct HeadBump {
+pub struct HeadBump {
     left: f64,
     right: f64,
     first: biquad::Stereo,
@@ -174,7 +176,7 @@ pub(crate) struct HeadBump {
 }
 
 impl HeadBump {
-    pub(crate) fn tune(&mut self, amount: f32, frequency: f64, scale: f64) {
+    pub fn tune(&mut self, amount: f32, frequency: f64, scale: f64) {
         self.drive = f64::from(amount) * 0.1 / scale;
         self.mix = f64::from(amount) * 0.5;
         self.damping = 0.0618 / scale.sqrt();
@@ -184,7 +186,7 @@ impl HeadBump {
     }
 
     #[inline]
-    pub(crate) fn left(&mut self, sample: f64) -> f64 {
+    pub fn left(&mut self, sample: f64) -> f64 {
         if self.mix == 0.0 {
             return 0.0;
         }
@@ -194,7 +196,7 @@ impl HeadBump {
     }
 
     #[inline]
-    pub(crate) fn right(&mut self, sample: f64) -> f64 {
+    pub fn right(&mut self, sample: f64) -> f64 {
         if self.mix == 0.0 {
             return 0.0;
         }
@@ -207,13 +209,13 @@ impl HeadBump {
 /// ToTape7 and 8 split the signal before saturation. Only the low band
 /// drives the head resonance.
 #[derive(Debug, Default)]
-pub(crate) struct SplitBand {
+pub struct SplitBand {
     mid: f64,
     sub: f64,
 }
 
 impl SplitBand {
-    pub(crate) fn saturate(&mut self, input: f64, crossover: f64, cutoff: f64) -> [f64; 2] {
+    pub fn saturate(&mut self, input: f64, crossover: f64, cutoff: f64) -> [f64; 2] {
         self.mid = self.mid * (1.0 - crossover) + input * crossover;
         let mut highs = input - self.mid;
         let mut lows = self.mid;
@@ -230,7 +232,7 @@ impl SplitBand {
 }
 
 /// ToTape7 uses a static logarithmic curve on the isolated high band.
-pub(crate) fn log_highs(input: f64, low: &mut f64, frequency: f64) -> f64 {
+pub fn log_highs(input: f64, low: &mut f64, frequency: f64) -> f64 {
     *low = *low * (1.0 - frequency) + input * frequency;
     let high = (input - *low).clamp(-1.0, 1.0);
     log_magnitude(high.abs()).copysign(high)
@@ -242,7 +244,7 @@ fn log_magnitude(value: f64) -> f64 {
 
 /// Dubly3 and ToTape8–9 track the logarithmic gain separately on encode and decode.
 #[derive(Debug)]
-pub(crate) struct Emphasis {
+pub struct Emphasis {
     low: f64,
     previous: f64,
     gain: f64,
@@ -259,11 +261,11 @@ impl Default for Emphasis {
 }
 
 impl Emphasis {
-    pub(crate) fn encode(&mut self, input: f64, frequency: f64, amount: f64) -> f64 {
+    pub fn encode(&mut self, input: f64, frequency: f64, amount: f64) -> f64 {
         self.process(input, frequency, amount, 2.848, 1.152)
     }
 
-    pub(crate) fn decode(&mut self, input: f64, frequency: f64, amount: f64) -> f64 {
+    pub fn decode(&mut self, input: f64, frequency: f64, amount: f64) -> f64 {
         self.process(input, frequency, amount, 2.628, 1.372)
     }
 
@@ -295,7 +297,7 @@ impl Emphasis {
 
 /// TapeHack2 and ToTape9 darken fast transients both before and after the nonlinear curve.
 #[derive(Debug, Default)]
-pub(crate) struct Saturation {
+pub struct Saturation {
     hysteresis: f64,
     previous: f64,
     position: usize,
@@ -304,14 +306,14 @@ pub(crate) struct Saturation {
 }
 
 impl Saturation {
-    pub(crate) fn hysteresis(&mut self, input: f64) -> f64 {
+    pub fn hysteresis(&mut self, input: f64) -> f64 {
         let weight = (1.0 - input.abs()) * (1.0 - input.abs()) * 0.012;
         self.hysteresis =
             (self.hysteresis + input * input.abs()).clamp(-0.011449, 0.011449) * 0.999;
         input + self.hysteresis * weight
     }
 
-    pub(crate) fn saturate(&mut self, input: f64, scale: f64) -> f64 {
+    pub fn saturate(&mut self, input: f64, scale: f64) -> f64 {
         let window = ((scale * 2.0) as usize).clamp(2, 32);
         let dark = self.before.smooth(input, window, self.position);
         let slew = ((self.previous - input).abs() * 0.12 * scale).min(1.0);
@@ -362,7 +364,7 @@ fn average<const N: usize>(history: &mut [f64; N], position: usize, sample: f64)
 /// TapeFat and TapeDelay sum the current sample and the selected sparse taps
 /// in wrapping 24-bit fixed point, then divide by the number of delayed taps.
 #[derive(Debug)]
-pub(crate) struct Fatness {
+pub struct Fatness {
     cursor: usize,
     history: [[i32; 2]; 128],
 }
@@ -377,7 +379,7 @@ impl Default for Fatness {
 }
 
 impl Fatness {
-    pub(crate) fn process(&mut self, input: [f64; 2], balance: f64, depth: usize) -> [f64; 2] {
+    pub fn process(&mut self, input: [f64; 2], balance: f64, depth: usize) -> [f64; 2] {
         const TAPS: [usize; 32] = [
             1, 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79,
             83, 89, 97, 101, 103, 107, 109, 113, 127,
@@ -410,26 +412,27 @@ impl Fatness {
 /// The original IronOxide5 and Classic write only delay slots 0 and 131.
 /// The slow path reads 4..=130 and therefore stays silent. Keep that response
 /// without allocating two untouched delay buffers.
-#[derive(Default)]
-pub(crate) struct Oxide {
+#[derive(Debug, Default)]
+pub struct Oxide {
     bank: usize,
     bass: [[f64; 2]; 2],
     fast: [[f64; 2]; 2],
 }
 
-pub(crate) fn inches_per_second(speed: f32) -> f64 {
+pub fn inches_per_second(speed: f32) -> f64 {
     let squared = speed * speed;
     (f64::from(squared * squared) * 148.5 + 1.5) * 1.1
 }
 
-pub(crate) struct OxideResponse {
+#[derive(Debug)]
+pub struct OxideResponse {
     amount: f64,
     taper: f64,
     scale: f64,
 }
 
 impl OxideResponse {
-    pub(crate) fn new(low: f64, high: f64, scale: f64) -> Self {
+    pub fn new(low: f64, high: f64, scale: f64) -> Self {
         Self {
             amount: low / 430.0 / scale,
             taper: 1.0 + (high / 15.0) / scale,
@@ -446,12 +449,7 @@ impl Oxide {
         if sample > 0.0 { magnitude } else { -magnitude }
     }
 
-    pub(crate) fn process(
-        &mut self,
-        frame: [f64; 2],
-        gain: f64,
-        response: &OxideResponse,
-    ) -> [f64; 2] {
+    pub fn process(&mut self, frame: [f64; 2], gain: f64, response: &OxideResponse) -> [f64; 2] {
         let bank = self.bank;
         self.bank ^= 1;
         std::array::from_fn(|i| {

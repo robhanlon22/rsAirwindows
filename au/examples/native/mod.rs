@@ -3,7 +3,8 @@
 //! exactly one AudioUnit handle and closes it even if a check fails.
 
 use super::{MAX, Result, sample};
-use airwindows_dsp::{CATALOG, Descriptor, VENDOR};
+use airwindows_catalog::CATALOG;
+use airwindows_dsp::{Descriptor, VENDOR};
 use libloading::Library;
 use objc2_audio_toolbox::{self as au, AudioComponentDescription, AudioUnitRenderActionFlags};
 use objc2_core_audio_types::{

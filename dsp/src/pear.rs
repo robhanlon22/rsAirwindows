@@ -1,11 +1,11 @@
 #[derive(Debug, Default)]
-pub(crate) struct Pole {
+pub struct Pole {
     previous: f64,
     slew: f64,
 }
 
 impl Pole {
-    pub(crate) fn process(&mut self, input: f64, frequency: f64) -> f64 {
+    pub fn process(&mut self, input: f64, frequency: f64) -> f64 {
         let slew = (input - self.previous + self.slew) * frequency * 0.5;
         self.previous = frequency * input + (1.0 - frequency) * (self.previous + self.slew);
         self.slew = slew;
@@ -13,7 +13,7 @@ impl Pole {
     }
 }
 
-pub(crate) fn frequencies<const N: usize>(rate: f64, offsets: [f64; N]) -> [f64; N] {
+pub fn frequencies<const N: usize>(rate: f64, offsets: [f64; N]) -> [f64; N] {
     let scale = crate::math::scale(rate);
     let factor = scale.sqrt() + scale * 0.5;
     offsets.map(|offset| 0.564_f64.powf(factor + offset))
@@ -21,7 +21,7 @@ pub(crate) fn frequencies<const N: usize>(rate: f64, offsets: [f64; N]) -> [f64;
 
 /// Each pole extracts the low side of a crossover. Recombine from the
 /// top down so each pass retains the original summation order.
-pub(crate) fn equalize<const N: usize>(
+pub fn equalize<const N: usize>(
     mut input: f64,
     stages: &mut [[Pole; N]],
     frequencies: [f64; N],

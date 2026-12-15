@@ -1,11 +1,11 @@
 //! Discrete gains used in the bit-shift, console and waveshaper controls.
 //! Each step halves the signal. The last step mutes it completely.
 
-pub(crate) fn volume_steps(volume: f32) -> i32 {
+pub fn volume_steps(volume: f32) -> i32 {
     (1.0 / (f64::from(volume) * 0.5 + 0.05)).floor() as i32 - 3
 }
 
-pub(crate) fn gain(steps: i32) -> f64 {
+pub fn gain(steps: i32) -> f64 {
     if steps >= 17 {
         0.0
     } else {
@@ -14,7 +14,7 @@ pub(crate) fn gain(steps: i32) -> f64 {
 }
 
 /// Pan attenuates only the opposite side outside the center dead band.
-pub(crate) fn pan(steps: i32, position: f32) -> [f64; 2] {
+pub fn pan(steps: i32, position: f32) -> [f64; 2] {
     let balance = f64::from(position) * 2.0 - 1.0;
     let direct = gain(steps);
     if balance.abs() <= 0.25 {

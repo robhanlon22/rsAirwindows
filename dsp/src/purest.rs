@@ -2,7 +2,8 @@
 //! leaves both samples and noise seeds untouched.
 use crate::{Precision, noise};
 
-pub(crate) struct Gain {
+#[derive(Debug)]
+pub struct Gain {
     decibels: f64,
     gain: f64,
     fade: f64,
@@ -45,7 +46,7 @@ impl Gain {
         self.gain * self.fade
     }
 
-    pub(crate) fn apply(
+    pub fn apply(
         &mut self,
         precision: Precision,
         db: f64,

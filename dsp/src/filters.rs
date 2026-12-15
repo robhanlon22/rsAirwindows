@@ -2,16 +2,16 @@
 //! X, Y, Z, Region, crossover and tone control families.
 use crate::{biquad::Stereo, ramp::Ramp};
 
-pub(crate) mod baxandall;
-pub(crate) mod classic;
-pub(crate) mod crossover;
-pub(crate) mod drive;
-pub(crate) mod kalman;
-pub(crate) mod limits;
-pub(crate) mod regions;
-pub(crate) mod sections;
-pub(crate) mod y;
-pub(crate) mod z;
+pub mod baxandall;
+pub mod classic;
+pub mod crossover;
+pub mod drive;
+pub mod kalman;
+pub mod limits;
+pub mod regions;
+pub mod sections;
+pub mod y;
+pub mod z;
 
 #[expect(
     clippy::approx_constant,
@@ -19,20 +19,20 @@ pub(crate) mod z;
 )]
 const REGION_Q: f64 = 0.7071;
 
-pub(crate) trait Response: Default + Send {
+pub trait Response: Default + Send {
     const Y_RESONANCE_FLOOR: f64 = 0.5571;
 
     fn numerator(k: f64, norm: f64, resonance: f64) -> [f64; 3];
 }
 
-#[derive(Default)]
-pub(crate) struct Lowpass;
-#[derive(Default)]
-pub(crate) struct Highpass;
-#[derive(Default)]
-pub(crate) struct Bandpass;
-#[derive(Default)]
-pub(crate) struct Notch;
+#[derive(Debug, Default)]
+pub struct Lowpass;
+#[derive(Debug, Default)]
+pub struct Highpass;
+#[derive(Debug, Default)]
+pub struct Bandpass;
+#[derive(Debug, Default)]
+pub struct Notch;
 
 impl Response for Lowpass {
     fn numerator(k: f64, norm: f64, _: f64) -> [f64; 3] {

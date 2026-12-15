@@ -3,17 +3,18 @@ use super::{Bandpass, Coefficients, Highpass, Lowpass, Notch, Response, Section,
 
 type Frame = [f64; 2];
 
-pub(crate) struct Tuning<const N: usize>([Coefficients; N]);
+#[derive(Debug)]
+pub struct Tuning<const N: usize>([Coefficients; N]);
 impl<const N: usize> Tuning<N> {
-    pub(crate) fn new<R: Response>(frequency: f64, resonance: [f64; N]) -> Self {
+    pub fn new<R: Response>(frequency: f64, resonance: [f64; N]) -> Self {
         Self(resonance.map(|q| Coefficients::tune::<R>(frequency, q)))
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Cut([Section; 3]);
+#[derive(Debug, Default)]
+pub struct Cut([Section; 3]);
 impl Cut {
-    pub(crate) fn process(&mut self, mut input: Frame, tuning: &Tuning<3>, enabled: bool) -> Frame {
+    pub fn process(&mut self, mut input: Frame, tuning: &Tuning<3>, enabled: bool) -> Frame {
         if !enabled {
             // The bypass in BiquadHiLo clears only the first section.
             self.0[0] = Section::default();
@@ -26,19 +27,14 @@ impl Cut {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Slew {
+#[derive(Debug, Default)]
+pub struct Slew {
     sections: [Direct; 4],
     previous: [Frame; 3],
 }
 
 impl Slew {
-    pub(crate) fn process(
-        &mut self,
-        mut frame: Frame,
-        tuning: &Tuning<4>,
-        levels: [f64; 3],
-    ) -> Frame {
+    pub fn process(&mut self, mut frame: Frame, tuning: &Tuning<4>, levels: [f64; 3]) -> Frame {
         for (i, level) in levels.into_iter().enumerate() {
             if level <= 0.0 {
                 break;
@@ -58,10 +54,10 @@ impl Slew {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct MovingFilter(Direct);
+#[derive(Debug, Default)]
+pub struct MovingFilter(Direct);
 impl MovingFilter {
-    pub(crate) fn process(&mut self, input: Frame, mode: i32, k: f64, q: f64, norm: f64) -> Frame {
+    pub fn process(&mut self, input: Frame, mode: i32, k: f64, q: f64, norm: f64) -> Frame {
         let feedforward = match mode {
             1 => Lowpass::numerator(k, norm, q),
             2 => Highpass::numerator(k, norm, q),

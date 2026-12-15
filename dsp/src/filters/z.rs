@@ -3,13 +3,15 @@
 use super::{Coefficients, Response, Section, lowpass, tune_pair};
 use crate::{Kernel, Precision, biquad::Stereo, math, noise, ramp};
 
-pub(crate) trait Tuning: Response {
+pub trait Tuning: Default + Send {
+    type Response: Response;
+
     fn frequency(control: f64, rate: f64) -> f64;
     fn clip_factor(control: f64) -> f64;
     const RESONANCE: f64;
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct Settings {
     input: f64,
     output: f64,
@@ -37,7 +39,7 @@ impl Settings {
             input: squared * squared,
             output: output * 10.0,
             depth: poles.powf(2.0),
-            coefficients: Coefficients::tune::<R>(frequency, R::RESONANCE),
+            coefficients: Coefficients::tune::<R::Response>(frequency, R::RESONANCE),
         }
     }
 
@@ -51,8 +53,8 @@ impl Settings {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Filter<R> {
+#[derive(Debug, Default)]
+pub struct Filter<R> {
     stages: [Section; 4],
     previous: Settings,
     dc: [f64; 2],

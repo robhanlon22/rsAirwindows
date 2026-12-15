@@ -3,7 +3,7 @@
 use super::{Dynamics, peak};
 use crate::{clip, math};
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct History {
     newest: f64,
     middle: f64,
@@ -29,6 +29,7 @@ impl History {
     }
 }
 
+#[derive(Debug)]
 struct Window {
     phase: f64,
     sums: [f64; 2],
@@ -75,7 +76,8 @@ impl Window {
     }
 }
 
-pub(crate) struct Dynamics2 {
+#[derive(Debug)]
+pub struct Dynamics2 {
     fast: Window,
     slow: Window,
     gate: f64,
@@ -92,7 +94,8 @@ impl Default for Dynamics2 {
     }
 }
 
-pub(crate) struct GateSettings {
+#[derive(Debug)]
+pub struct GateSettings {
     scale: f64,
     threshold: f64,
     fast: f64,
@@ -160,6 +163,7 @@ impl Dynamics<4> for Dynamics2 {
 const GOLDEN: f64 = 0.6180339887498949;
 const PHI: f64 = 1.618033988749895;
 
+#[derive(Debug)]
 struct Timing {
     step: f64,
     trim: f64,
@@ -187,7 +191,7 @@ impl Timing {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Detector {
     history: History,
     phase: f64,
@@ -210,9 +214,10 @@ impl Detector {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Dynamics3(Detector);
-pub(crate) struct Blend {
+#[derive(Debug, Default)]
+pub struct Dynamics3(Detector);
+#[derive(Debug)]
+pub struct Blend {
     timing: Timing,
     dry: f64,
     compress: bool,
@@ -260,13 +265,14 @@ impl Dynamics<4> for Dynamics3 {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Dynamics4 {
+#[derive(Debug, Default)]
+pub struct Dynamics4 {
     detector: Detector,
     shapers: [clip::Compensation; 2],
     peak: f64,
 }
-pub(crate) struct Drive {
+#[derive(Debug)]
+pub struct Drive {
     timing: Timing,
     ratio: f64,
     drive: f64,

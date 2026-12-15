@@ -8,7 +8,8 @@ default-run = "airwindows-validation"
 
 [dependencies]
 clap.workspace = true
-airwindows-dsp = { path = "../dsp" }
+airwindows-dsp.workspace = true
+airwindows-catalog.workspace = true
 
 [[bin]]
 name = "make-reference"

@@ -1,12 +1,13 @@
 //! Hermepass and Elliptical share an alternating input filter followed
 //! by six weighted poles. Even inaudible poles keep tracking the input.
-pub(crate) struct Settings {
+#[derive(Debug)]
+pub struct Settings {
     cutoff: [f64; 6],
     weights: [f64; 6],
 }
 
 impl Settings {
-    pub(crate) fn new(rate: f64, [frequency, slope]: [f32; 2]) -> Self {
+    pub fn new(rate: f64, [frequency, slope]: [f32; 2]) -> Self {
         let scale = 0.1 / crate::math::scale(rate);
         let mut frequency = f64::from(frequency).powf(3.0);
         let cutoff = std::array::from_fn(|_| {
@@ -22,15 +23,15 @@ impl Settings {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Highpass {
+#[derive(Debug, Default)]
+pub struct Highpass {
     first: [f64; 2],
     bank: usize,
     stages: [f64; 6],
 }
 
 impl Highpass {
-    pub(crate) fn process(&mut self, input: f64, settings: &Settings) -> f64 {
+    pub fn process(&mut self, input: f64, settings: &Settings) -> f64 {
         let first = &mut self.first[self.bank];
         let cutoff = settings.cutoff[0];
         *first = *first * (1.0 - cutoff) + input * cutoff;

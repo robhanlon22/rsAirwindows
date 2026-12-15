@@ -3,19 +3,19 @@
 //! Each row is one diffusion stage. The left channel traverses the original
 //! matrix row by row. The right channel traverses columns from right to left.
 
-pub(crate) mod four;
-pub(crate) mod hall;
-pub(crate) mod matrix;
-pub(crate) mod modulated;
-pub(crate) mod mv;
-pub(crate) mod render;
-pub(crate) mod stage;
-pub(crate) mod ultralight;
-pub(crate) mod wide;
+pub mod four;
+pub mod hall;
+pub mod matrix;
+pub mod modulated;
+pub mod mv;
+pub mod render;
+pub mod stage;
+pub mod ultralight;
+pub mod wide;
 
 use std::array;
 
-pub(crate) const PRIME_DELAYS: [usize; 26] = [
+pub const PRIME_DELAYS: [usize; 26] = [
     7573, 7307, 7177, 6907, 6779, 6521, 5981, 5563, 5297, 4903, 4759, 4489, 4391, 4229, 4153, 3989,
     3659, 3407, 3251, 2999, 2917, 2749, 2503, 2423, 2146, 2088,
 ];
@@ -23,36 +23,36 @@ pub(crate) const PRIME_DELAYS: [usize; 26] = [
 /// The allocation-free default represents a zero-delay pass-through, used when
 /// moving buffers out of a larger processor during reset.
 #[derive(Debug, Default)]
-pub(crate) struct Delay {
+pub struct Delay {
     samples: Box<[f64]>,
     write: usize,
 }
 
 impl Delay {
-    pub(crate) fn new(max_delay: usize) -> Self {
+    pub fn new(max_delay: usize) -> Self {
         Self {
             samples: vec![0.0; max_delay + 1].into_boxed_slice(),
             write: usize::from(max_delay > 0),
         }
     }
 
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.clear_history();
         self.write = usize::from(self.samples.len() > 1);
     }
 
-    pub(crate) fn clear_history(&mut self) {
+    pub fn clear_history(&mut self) {
         self.samples.fill(0.0);
     }
 
-    pub(crate) fn current(&self) -> f64 {
+    pub fn current(&self) -> f64 {
         self.samples.get(self.write).copied().unwrap_or(0.0)
     }
 
     /// Write before wrapping. A position change can shorten the active ring
     /// past the previous cursor, without changing the storage or its history.
     #[inline]
-    pub(crate) fn push(&mut self, input: f64, delay: usize) -> f64 {
+    pub fn push(&mut self, input: f64, delay: usize) -> f64 {
         let Some(destination) = self.samples.get_mut(self.write) else {
             return input;
         };
@@ -67,23 +67,23 @@ impl Delay {
     }
 
     #[inline]
-    pub(crate) fn process(&mut self, input: f64) -> f64 {
+    pub fn process(&mut self, input: f64) -> f64 {
         self.push(input, self.samples.len().saturating_sub(1))
     }
 }
 
-pub(crate) type Banks<const N: usize> = [[[Delay; N]; N]; 2];
+pub type Banks<const N: usize> = [[[Delay; N]; N]; 2];
 
-pub(crate) fn stereo_layout<const N: usize>(lengths: [[usize; N]; N]) -> [[[usize; N]; N]; 2] {
+pub fn stereo_layout<const N: usize>(lengths: [[usize; N]; N]) -> [[[usize; N]; N]; 2] {
     let right = array::from_fn(|stage| array::from_fn(|tap| lengths[tap][N - 1 - stage]));
     [lengths, right]
 }
 
-pub(crate) fn delay_banks<const N: usize>(lengths: [[usize; N]; N]) -> Banks<N> {
+pub fn delay_banks<const N: usize>(lengths: [[usize; N]; N]) -> Banks<N> {
     stereo_layout(lengths).map(|bank| bank.map(|row| row.map(Delay::new)))
 }
 
-pub(crate) fn reset_banks<const N: usize>(banks: &mut Banks<N>) {
+pub fn reset_banks<const N: usize>(banks: &mut Banks<N>) {
     for delay in banks.iter_mut().flatten().flatten() {
         delay.reset();
     }
@@ -92,12 +92,12 @@ pub(crate) fn reset_banks<const N: usize>(banks: &mut Banks<N>) {
 // Keep the original order of additions. Subtracting each tap from one shared
 // sum would change rounding on every pass through the feedback network.
 #[inline]
-pub(crate) fn diffuse_three([a, b, c]: [f64; 3]) -> [f64; 3] {
+pub fn diffuse_three([a, b, c]: [f64; 3]) -> [f64; 3] {
     [(b + c) * -2.0 + a, (a + c) * -2.0 + b, (a + b) * -2.0 + c]
 }
 
 #[inline]
-pub(crate) fn diffuse_six([a, b, c, d, e, f]: [f64; 6]) -> [f64; 6] {
+pub fn diffuse_six([a, b, c, d, e, f]: [f64; 6]) -> [f64; 6] {
     [
         a * 2.0 - (b + c + d + e + f),
         b * 2.0 - (a + c + d + e + f),
@@ -111,31 +111,25 @@ pub(crate) fn diffuse_six([a, b, c, d, e, f]: [f64; 6]) -> [f64; 6] {
 /// Six diffusion stages with cross-channel feedback. Each tap owns a cursor,
 /// so the two right-channel delays ZA and ZB advance independently.
 #[derive(Debug)]
-pub(crate) struct Tail {
+pub struct Tail {
     delays: Banks<6>,
     feedback: [[f64; 6]; 2],
 }
 
 impl Tail {
-    pub(crate) fn new(lengths: [[usize; 6]; 6]) -> Self {
+    pub fn new(lengths: [[usize; 6]; 6]) -> Self {
         Self {
             delays: delay_banks(lengths),
             feedback: [[0.0; 6]; 2],
         }
     }
 
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         reset_banks(&mut self.delays);
         self.feedback = [[0.0; 6]; 2];
     }
 
-    pub(crate) fn process(
-        &mut self,
-        input: [f64; 2],
-        regen: f64,
-        gain: f64,
-        rectify: bool,
-    ) -> [f64; 2] {
+    pub fn process(&mut self, input: [f64; 2], regen: f64, gain: f64, rectify: bool) -> [f64; 2] {
         let previous = self.feedback;
         let mut output = [0.0; 2];
         for (ch, stages) in self.delays.iter_mut().enumerate() {
@@ -166,7 +160,7 @@ impl Tail {
 /// Three diffusion stages for early reflections. Rooms with a position
 /// control take nine consecutive lengths from the sorted late-delay matrix.
 #[derive(Debug)]
-pub(crate) struct Early {
+pub struct Early {
     delays: Banks<3>,
     lengths: [[[usize; 3]; 3]; 2],
     positions: Option<[usize; 36]>,
@@ -174,7 +168,7 @@ pub(crate) struct Early {
 }
 
 impl Early {
-    pub(crate) fn fixed(lengths: [[usize; 3]; 3], difference: bool) -> Self {
+    pub fn fixed(lengths: [[usize; 3]; 3], difference: bool) -> Self {
         Self {
             delays: delay_banks(lengths),
             lengths: stereo_layout(lengths),
@@ -183,7 +177,7 @@ impl Early {
         }
     }
 
-    pub(crate) fn variable(lengths: [[usize; 6]; 6]) -> Self {
+    pub fn variable(lengths: [[usize; 6]; 6]) -> Self {
         let mut positions = array::from_fn(|i| lengths[i / 6][i % 6]);
         positions.sort_unstable();
         // Allocate once for each tap's longest possible position.
@@ -192,23 +186,23 @@ impl Early {
         early
     }
 
-    pub(crate) fn at_position(positions: &[usize; 36], start: usize) -> [[usize; 3]; 3] {
+    pub fn at_position(positions: &[usize; 36], start: usize) -> [[usize; 3]; 3] {
         let [g, h, d, a, e, i, f, b, c] = array::from_fn(|j| positions[start + j]);
         [[a, b, c], [d, e, f], [g, h, i]]
     }
 
-    pub(crate) fn set_position(&mut self, position: f32) {
+    pub fn set_position(&mut self, position: f32) {
         if let Some(positions) = &self.positions {
             let start = (f64::from(position) * 27.0) as usize;
             self.lengths = stereo_layout(Self::at_position(positions, start));
         }
     }
 
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         reset_banks(&mut self.delays);
     }
 
-    pub(crate) fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
+    pub fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
         let mut output = [0.0; 2];
         for (ch, stages) in self.delays.iter_mut().enumerate() {
             let mut samples = [input[ch]; 3];
@@ -232,35 +226,36 @@ impl Early {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Sampling {
     Continuous,
     Stepped,
     Legacy,
 }
 
-pub(crate) struct Clock {
-    pub(crate) step: f64,
+#[derive(Debug)]
+pub struct Clock {
+    pub step: f64,
     trim: f64,
     mode: Sampling,
 }
 
 impl Clock {
-    pub(crate) fn trim(&self) -> f64 {
+    pub fn trim(&self) -> f64 {
         self.trim
     }
-    pub(crate) fn continuous(&self) -> bool {
+    pub fn continuous(&self) -> bool {
         self.mode == Sampling::Continuous
     }
 
-    pub(crate) fn fixed(control: f32, sample_rate: f64) -> Self {
+    pub fn fixed(control: f32, sample_rate: f64) -> Self {
         let desired = f64::from(control) / crate::math::scale(sample_rate);
         let period = (1.0 / desired) as i32;
         Self::legacy((1.0 / f64::from(period)).clamp(0.0005, 1.0))
     }
 
     /// Earlier reverbs use a fixed step without input or output averaging.
-    pub(crate) fn legacy(step: f64) -> Self {
+    pub fn legacy(step: f64) -> Self {
         Self {
             step,
             trim: 1.0,
@@ -270,7 +265,7 @@ impl Clock {
 
     /// The left half of a rate control snaps to integer subdivisions. Its right
     /// half is continuous. Only the outer clock runs at the host sample rate.
-    pub(crate) fn new(control: f32, host_scale: Option<f64>) -> Self {
+    pub fn new(control: f32, host_scale: Option<f64>) -> Self {
         let mut step = f64::from(control) * 2.0;
         let stepped = step <= 1.0;
         if !stepped {
@@ -301,7 +296,8 @@ impl Clock {
 
 /// Stereo input accumulation and quadratic Bézier interpolation. The two
 /// clocks use independent histories, one for the room and one for its filter.
-pub(crate) struct Resampler {
+#[derive(Debug)]
+pub struct Resampler {
     phase: f64,
     previous_input: [f64; 2],
     sum: [f64; 2],
@@ -324,7 +320,7 @@ impl Default for Resampler {
 }
 
 impl Resampler {
-    pub(crate) fn accumulate(&mut self, input: [f64; 2], clock: &Clock) -> Option<[f64; 2]> {
+    pub fn accumulate(&mut self, input: [f64; 2], clock: &Clock) -> Option<[f64; 2]> {
         self.phase += clock.step;
         for (channel, sample) in input.iter().enumerate() {
             self.sum[channel] += (sample + self.previous_input[channel]) * clock.step;
@@ -346,11 +342,11 @@ impl Resampler {
         Some(averaged)
     }
 
-    pub(crate) fn push(&mut self, value: [f64; 2]) {
+    pub fn push(&mut self, value: [f64; 2]) {
         self.points = [value, self.points[0], self.points[1]];
     }
 
-    pub(crate) fn interpolate(&mut self, clock: &Clock, gain: f64) -> [f64; 2] {
+    pub fn interpolate(&mut self, clock: &Clock, gain: f64) -> [f64; 2] {
         let x = self.phase * clock.trim;
         let [a, b, c] = self.points;
         array::from_fn(|ch| {
@@ -368,7 +364,7 @@ impl Resampler {
 }
 
 /// The filter and listener position defaults are part of the room's tuning.
-pub(crate) const fn positioned(filter: f32, position: f32) -> [crate::Parameter; 6] {
+pub const fn positioned(filter: f32, position: f32) -> [crate::Parameter; 6] {
     use crate::Parameter;
     [
         Parameter::new("Regen", 0.5),
@@ -380,13 +376,14 @@ pub(crate) const fn positioned(filter: f32, position: f32) -> [crate::Parameter;
     ]
 }
 
-pub(crate) trait Room: Send {
+pub trait Room: Send {
     const LENGTHS: [[usize; 6]; 6];
     const REGEN_EXPONENT: f64 = 3.0;
     const FILTER_EARLY: bool = false;
 }
 
-pub(crate) struct Reverb<R> {
+#[derive(Debug)]
+pub struct Reverb<R> {
     early: Early,
     tail: Tail,
     room: Resampler,

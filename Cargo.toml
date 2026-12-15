@@ -1,18 +1,29 @@
 [workspace]
-members = ["dsp", "vst3", "au", "validation", "macos", "xtask"]
+members = ["dsp", "plugins/*", "catalog", "vst3", "au", "validation", "macos", "xtask"]
 resolver = "3"
 
 [workspace.package]
 edition = "2024"
+license = "MIT"
+version = "0.1.0"
 
 [profile.release]
 codegen-units = 64
 
+[profile.plugin]
+inherits = "release"
+codegen-units = 1
+lto = "fat"
+
 [profile.dev]
 debug = 0
 
-# Only the SDK entries in this table are copied into standalone plug-in crates.
 [workspace.dependencies]
+airwindows-dsp = { path = "dsp" }
+airwindows-catalog = { path = "catalog" }
+airwindows-au = { path = "au" }
+airwindows-vst3 = { path = "vst3" }
+clap = { version = "4.6", features = ["derive"] }
 atomic_refcell = "0.1"
 objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = [
     "std", "AUComponent", "AudioComponent", "AudioUnitProperties",
@@ -23,11 +34,6 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
     "std", "CFString", "CFDictionary", "CFNumber", "CFData"
 ] }
 vst3 = "0.3"
-
-[workspace.dependencies.clap]
-# Command-line tools and native test hosts only.
-version = "4.6"
-features = ["derive"]
 
 # BeautifulRust checks shared by the DSP library, host adapters and tools.
 # Keep the intentional sample conversions, coefficient precision and explicit

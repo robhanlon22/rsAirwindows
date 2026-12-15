@@ -3,7 +3,8 @@
 
 mod profile;
 
-use airwindows_dsp::{CATALOG, Descriptor};
+use airwindows_catalog::CATALOG;
+use airwindows_dsp::Descriptor;
 use clap::Parser;
 use profile::{Profile, path_error};
 use std::collections::{BTreeMap, BTreeSet};

@@ -2,7 +2,7 @@
 use super::{History, Tap};
 use crate::{Kernel, Precision, noise};
 
-pub(crate) trait Model: Default + Send {
+pub trait Model: Default + Send {
     const RESPONSE: &'static [Tap];
     const SMEAR: f64;
     const SATURATE_FIRST: bool = false;
@@ -21,12 +21,13 @@ struct Channel {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Preamp<M> {
+pub struct Preamp<M> {
     channels: [Channel; 2],
     noise: noise::Stereo,
     model: std::marker::PhantomData<M>,
 }
 
+#[derive(Debug)]
 struct Settings {
     threshold: f64,
     hardness: f64,

@@ -8,7 +8,7 @@ use crate::{Menu, Precision, clip::ClipOnly2, math, noise};
 use dither::{Dither, Mode};
 
 #[derive(Debug)]
-pub(crate) struct Settings {
+pub struct Settings {
     drive_in: f64,
     drive_out: f64,
     air_limit: f64,
@@ -25,7 +25,7 @@ pub(crate) struct Settings {
 }
 
 impl Settings {
-    pub(crate) fn new(
+    pub fn new(
         rate: f64,
         [glue, scope, skronk, girth, drive, dither]: [f32; 6],
         menu: Menu,
@@ -64,14 +64,14 @@ impl Settings {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Stereo {
+pub struct Stereo {
     left: Channel,
     right: Channel,
     noise: noise::Stereo,
 }
 
 impl Stereo {
-    pub(crate) fn process_block(
+    pub fn process_block(
         &mut self,
         left: &mut [f64],
         right: &mut [f64],
@@ -96,7 +96,7 @@ impl Stereo {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Channel {
+pub struct Channel {
     air: Air,
     bass: Kalman,
     sub: Kalman,
@@ -106,7 +106,7 @@ pub(crate) struct Channel {
 }
 
 impl Channel {
-    pub(crate) fn mono(&mut self, sample: f64, settings: &Settings, seed: &mut u32) -> f64 {
+    pub fn mono(&mut self, sample: f64, settings: &Settings, seed: &mut u32) -> f64 {
         let input = noise::denormal(sample, *seed) * settings.drive_in;
         let output = self.process(input, settings);
         self.dither.mono(output, settings.dither, seed)

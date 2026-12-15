@@ -1,13 +1,14 @@
 //! Interleaved one-pole filters with an input-dependent cutoff.
 use crate::{Precision, math, noise};
 
-pub(crate) struct Settings {
+#[derive(Debug)]
+pub struct Settings {
     cutoff: f64,
     tightness: f64,
     wet: f64,
 }
 impl Settings {
-    pub(crate) fn new(cutoff: f64, control: f32, wet: f32) -> Self {
+    pub fn new(cutoff: f64, control: f32, wet: f32) -> Self {
         let tight = f64::from(control) * 2.0 - 1.0;
         Self {
             cutoff: (cutoff + cutoff * tight * tight).clamp(0.0, 1.0),
@@ -30,14 +31,14 @@ impl Settings {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Filter {
+#[derive(Debug, Default)]
+pub struct Filter {
     history: [[f64; 2]; 2],
     bank: usize,
     noise: noise::Stereo,
 }
 impl Filter {
-    pub(crate) fn process(
+    pub fn process(
         &mut self,
         precision: Precision,
         settings: Settings,

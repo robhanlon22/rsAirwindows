@@ -2,13 +2,14 @@
 use super::{Bandpass, Coefficients, Highpass, Lowpass, Notch, Section};
 use crate::{Kernel, Precision, biquad, noise};
 
-pub(crate) struct Settings {
+#[derive(Debug)]
+pub struct Settings {
     coefficients: Coefficients,
     wet: f64,
 }
 
 impl Settings {
-    pub(crate) fn new(mode: usize, frequency: f64, resonance: f64, wet: f64) -> Self {
+    pub fn new(mode: usize, frequency: f64, resonance: f64, wet: f64) -> Self {
         let f = (frequency * 0.499).max(0.0001);
         let q = resonance.max(0.0001);
         let coefficients = match mode {
@@ -39,7 +40,8 @@ impl Settings {
     }
 }
 
-pub(crate) struct Cascade<const STAGES: usize> {
+#[derive(Debug)]
+pub struct Cascade<const STAGES: usize> {
     stages: [Section; STAGES],
     noise: noise::Stereo,
 }
@@ -54,7 +56,7 @@ impl<const N: usize> Default for Cascade<N> {
 }
 
 impl<const N: usize> Cascade<N> {
-    pub(crate) fn process(
+    pub fn process(
         &mut self,
         precision: Precision,
         settings: Settings,
@@ -86,8 +88,8 @@ impl<const N: usize> Kernel<4> for Cascade<N> {
 }
 
 /// Two independent histories, each updated every other sample.
-#[derive(Default)]
-pub(crate) struct Interleaved {
+#[derive(Debug, Default)]
+pub struct Interleaved {
     phases: [Section; 2],
     phase: usize,
     noise: noise::Stereo,

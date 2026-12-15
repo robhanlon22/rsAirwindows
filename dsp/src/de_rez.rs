@@ -2,14 +2,15 @@
 
 use std::array;
 
-pub(crate) struct Settings {
+#[derive(Debug)]
+pub struct Settings {
     rate: f64,
     step: f64,
     soften: f64,
 }
 
 impl Settings {
-    pub(crate) fn new(rate: f32, resolution: f32, sample_rate: f64) -> Self {
+    pub fn new(rate: f32, resolution: f32, sample_rate: f64) -> Self {
         let rate = (f64::from(rate).powf(3.0) + 0.0005).min(1.0);
         Self {
             rate: rate / crate::math::scale(sample_rate),
@@ -20,7 +21,7 @@ impl Settings {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Reducer {
+pub struct Reducer {
     previous_input: [f64; 2],
     held: [f64; 2],
     position: f64,
@@ -29,11 +30,11 @@ pub(crate) struct Reducer {
 }
 
 impl Reducer {
-    pub(crate) fn previous_input(&self) -> [f64; 2] {
+    pub fn previous_input(&self) -> [f64; 2] {
         self.previous_input
     }
 
-    pub(crate) fn sample_and_hold(&mut self, input: [f64; 2], target: &Settings) -> [f64; 2] {
+    pub fn sample_and_hold(&mut self, input: [f64; 2], target: &Settings) -> [f64; 2] {
         self.rate = (self.rate * 999.0 + target.rate) / 1000.0;
         self.step = (self.step * 999.0 + target.step) / 1000.0;
         // At full resolution the smoother can settle on a subnormal
@@ -55,7 +56,7 @@ impl Reducer {
         array::from_fn(|ch| held[ch] * (1.0 - target.soften) + self.held[ch] * target.soften)
     }
 
-    pub(crate) fn quantize(&self, frame: [f64; 2]) -> [f64; 2] {
+    pub fn quantize(&self, frame: [f64; 2]) -> [f64; 2] {
         if self.step <= 0.0005 {
             return frame;
         }
@@ -63,13 +64,13 @@ impl Reducer {
     }
 }
 
-pub(crate) fn round_away(sample: f64, step: f64) -> f64 {
+pub fn round_away(sample: f64, step: f64) -> f64 {
     // Keep the original subtraction rounding through at least ±2.048 at
     // every active DeRez resolution, including on overloaded signals.
     round_away_with_limit::<4096>(sample, step)
 }
 
-pub(crate) fn round_away_with_limit<const MAX_BINS: u32>(sample: f64, step: f64) -> f64 {
+pub fn round_away_with_limit<const MAX_BINS: u32>(sample: f64, step: f64) -> f64 {
     let magnitude = sample.abs();
     // At extreme levels a direct subtraction can round back to its input.
     let mut offset = if magnitude > step * f64::from(MAX_BINS) {
@@ -108,9 +109,10 @@ pub(crate) fn round_away_with_limit<const MAX_BINS: u32>(sample: f64, step: f64)
 
 // DeRez4 and DeRez5 bracket their interpolators with two independent
 // quadratic filter stages. Bright halves the input only on the first pass.
-pub(crate) struct Clock {
-    pub(crate) step: f64,
-    pub(crate) trim: f64,
+#[derive(Debug)]
+pub struct Clock {
+    pub step: f64,
+    pub trim: f64,
 }
 impl Clock {
     fn from_period(period: f64) -> Self {
@@ -120,7 +122,7 @@ impl Clock {
             trim: 1.0 - step * (period / (period + 1.0)),
         }
     }
-    pub(crate) fn new(rate: f64) -> Self {
+    pub fn new(rate: f64) -> Self {
         if rate == 0.0 {
             return Self {
                 step: 0.0,
@@ -135,12 +137,13 @@ impl Clock {
     }
 }
 
-pub(crate) struct Tone {
+#[derive(Debug)]
+pub struct Tone {
     bright: Option<Clock>,
     bass: Clock,
 }
 impl Tone {
-    pub(crate) fn new(bright: f32, bass: f32, scale: f64) -> Self {
+    pub fn new(bright: f32, bass: f32, scale: f64) -> Self {
         let period = (1.0 - f64::from(bright).powf(2.0)) * 4.0 * scale;
         let bright = (period > 1.0).then(|| Clock::from_period(period.trunc()));
         let bass = Clock::new(f64::from(bass).powf(4.0) * 0.25 / scale);
@@ -148,7 +151,7 @@ impl Tone {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Quadratic {
     phase: f64,
     sum: f64,
@@ -175,7 +178,7 @@ impl Quadratic {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Filter {
     bright: Quadratic,
     bass: Quadratic,
@@ -194,8 +197,8 @@ impl Filter {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Interpolator {
+#[derive(Debug, Default)]
+pub struct Interpolator {
     pre: Filter,
     post: Filter,
     phase: f64,
@@ -203,7 +206,7 @@ pub(crate) struct Interpolator {
     current: f64,
 }
 impl Interpolator {
-    pub(crate) fn process(
+    pub fn process(
         &mut self,
         x: f64,
         tone: &Tone,
@@ -213,7 +216,7 @@ impl Interpolator {
         let reduced = reduce(self, input);
         self.post.process(reduced, tone, 1.0)
     }
-    pub(crate) fn advance(&mut self, x: f64, step: f64) -> bool {
+    pub fn advance(&mut self, x: f64, step: f64) -> bool {
         self.phase += step;
         if self.phase <= 0.9999999 {
             return false;
@@ -223,7 +226,7 @@ impl Interpolator {
         self.phase = 0.0;
         true
     }
-    pub(crate) fn interpolate(&self, width: f64) -> f64 {
+    pub fn interpolate(&self, width: f64) -> f64 {
         self.previous + (self.current - self.previous) * (self.phase * width)
     }
 }

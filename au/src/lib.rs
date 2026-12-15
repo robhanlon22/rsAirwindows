@@ -10,12 +10,14 @@ mod render;
 mod schedule;
 mod state;
 
-use airwindows_dsp::{CATALOG, Descriptor};
+#[cfg(test)]
+use airwindows_catalog::CATALOG;
+use airwindows_dsp::Descriptor;
 use atomic_refcell::AtomicRefCell;
 use kernel::{Controls, Kernel};
-use objc2_audio_toolbox::{
-    self as au, AudioComponentDescription, AudioComponentPlugInInterface, AudioUnit,
-};
+use objc2_audio_toolbox::{self as au, AudioUnit};
+#[doc(hidden)]
+pub use objc2_audio_toolbox::{AudioComponentDescription, AudioComponentPlugInInterface};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{null, null_mut};
@@ -56,23 +58,39 @@ struct Plugin {
     last_error: AtomicI32,
 }
 
-// SAFETY: Unique export referenced by factoryFunction in our bundle manifest.
-// AudioComponent supplies a valid description. C owns the returned allocation
-// exclusively until Close consumes it as a Box (same ABI as Plugin *).
-#[unsafe(export_name = "rsAirwindowsFactory")]
-extern "C" fn factory(desc: Option<&AudioComponentDescription>) -> *mut Plugin {
-    let Some(desc) = desc else { return null_mut() };
-    if desc.componentType != TYPE || desc.componentManufacturer != MANUFACTURER {
-        return null_mut();
-    }
-    let subtype = desc.componentSubType;
-    let Some(desc) = CATALOG
-        .iter()
-        .find(|d| d.id.as_bytes().get(2..) == Some(&subtype.to_be_bytes()))
-    else {
+/// Export the Audio Unit factory for one effect in a standalone bundle.
+#[macro_export]
+macro_rules! export {
+    ($descriptor:path) => {
+        // SAFETY: This is the sole factory symbol named by the bundle manifest.
+        // Core Audio supplies a live description for the duration of the call.
+        #[unsafe(export_name = "rsAirwindowsFactory")]
+        extern "C" fn rs_airwindows_factory(
+            request: ::core::option::Option<&$crate::AudioComponentDescription>,
+        ) -> *mut $crate::AudioComponentPlugInInterface {
+            $crate::factory(&$descriptor, request)
+        }
+    };
+}
+
+#[doc(hidden)]
+pub fn factory(
+    desc: &'static Descriptor,
+    request: Option<&AudioComponentDescription>,
+) -> *mut AudioComponentPlugInInterface {
+    let Some(request) = request else {
         return null_mut();
     };
-    Box::into_raw(Box::new(Plugin::new(desc, subtype)))
+    let subtype = request.componentSubType;
+    if request.componentType != TYPE
+        || request.componentManufacturer != MANUFACTURER
+        || desc.id.as_bytes().get(2..) != Some(&subtype.to_be_bytes())
+    {
+        return null_mut();
+    }
+    // The interface is the first field of the repr(C) allocation. Core Audio
+    // owns the returned instance until Close consumes it as a Box.
+    Box::into_raw(Box::new(Plugin::new(desc, subtype))).cast()
 }
 
 impl Plugin {
@@ -385,7 +403,8 @@ mod tests {
 
     #[test]
     fn factory_rejects_missing_or_foreign_descriptions() {
-        assert!(factory(None).is_null());
+        let effect = slew().desc;
+        assert!(factory(effect, None).is_null());
         let mut desc = AudioComponentDescription {
             componentType: TYPE,
             componentSubType: 0,
@@ -393,10 +412,12 @@ mod tests {
             componentFlags: 0,
             componentFlagsMask: 0,
         };
-        assert!(factory(Some(&desc)).is_null());
+        assert!(factory(effect, Some(&desc)).is_null());
+        desc.componentSubType = madoggy().subtype;
+        assert!(factory(effect, Some(&desc)).is_null());
         desc.componentSubType = slew().subtype;
         desc.componentManufacturer = 0;
-        assert!(factory(Some(&desc)).is_null());
+        assert!(factory(effect, Some(&desc)).is_null());
         assert!(lookup(-1).is_null());
     }
 

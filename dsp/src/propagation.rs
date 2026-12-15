@@ -1,6 +1,7 @@
 //! Shared nonlinear delay and distance stages.
 const LENGTH: usize = 90;
-pub(crate) struct Discontinuity {
+#[derive(Debug)]
+pub struct Discontinuity {
     history: [f64; LENGTH],
     write: usize,
     position: f64,
@@ -17,12 +18,12 @@ impl Default for Discontinuity {
 }
 
 impl Discontinuity {
-    pub(crate) fn gain(control: f32, sample_rate: f64) -> f64 {
+    pub fn gain(control: f32, sample_rate: f64) -> f64 {
         let reference = f64::from(control) * 70.0 + 70.0;
         7.5e-08 * 10.0f64.powf(reference / 20.0) * crate::math::scale(sample_rate)
     }
 
-    pub(crate) fn process(&mut self, input: f64) -> f64 {
+    pub fn process(&mut self, input: f64) -> f64 {
         self.history[self.write] = input;
         self.position = self.position * 0.5 + (input * (input * 0.25 - 0.5) * 0.5).abs();
         let offset = self.position * LENGTH as f64;
@@ -35,13 +36,13 @@ impl Discontinuity {
 }
 
 #[derive(Default, Debug)]
-pub(crate) struct FastDistance {
+pub struct FastDistance {
     position: [f32; 4],
     velocity: [f32; 4],
 }
 
 impl FastDistance {
-    pub(crate) fn process(&mut self, input: f64, distance: f32, single: bool) -> f64 {
+    pub fn process(&mut self, input: f64, distance: f32, single: bool) -> f64 {
         let rate = distance * 0.875;
         let first = self.position[0];
         let old = self.velocity[0];
@@ -64,7 +65,7 @@ impl FastDistance {
 
 /// A three-point fractional tap with the original curvature correction.
 /// ADT scales the result by the voice level. Vibrato halves it.
-pub(crate) fn tap(history: &[f64], write: usize, delay: f64) -> f64 {
+pub fn tap(history: &[f64], write: usize, delay: f64) -> f64 {
     let start = write + delay.floor() as usize;
     let fraction = delay - delay.floor();
     let a = history[start];
@@ -74,14 +75,14 @@ pub(crate) fn tap(history: &[f64], write: usize, delay: f64) -> f64 {
 }
 
 #[derive(Default, Debug)]
-pub(crate) struct Air {
+pub struct Air {
     previous: f64,
     odd: f64,
     even: f64,
 }
 
 impl Air {
-    pub(crate) fn process(&mut self, input: f64, flip: bool) -> f64 {
+    pub fn process(&mut self, input: f64, flip: bool) -> f64 {
         let change = self.previous - input;
         let correction = if flip {
             self.even += change;

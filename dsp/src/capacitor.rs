@@ -1,7 +1,7 @@
 //! Three pairs of one-pole filters per sample. The first pair runs at
 //! full rate, the next two alternate, and the last three rotate.
 #[derive(Debug, Default)]
-pub(crate) struct Bank {
+pub struct Bank {
     rotation: Rotation,
     channels: [[Pair; 6]; 2],
 }
@@ -22,7 +22,7 @@ impl Pair {
 }
 
 impl Bank {
-    pub(crate) fn process(&mut self, input: [f64; 2], low: [f64; 2], high: [f64; 2]) -> [f64; 2] {
+    pub fn process(&mut self, input: [f64; 2], low: [f64; 2], high: [f64; 2]) -> [f64; 2] {
         let stages = self.rotation.advance();
         std::array::from_fn(|ch| {
             let mut sample = input[ch];
@@ -35,7 +35,8 @@ impl Bank {
 }
 
 /// The larger a control change, the faster we move toward its new value.
-pub(crate) struct Controls {
+#[derive(Debug)]
+pub struct Controls {
     last: [f64; 3],
     current: [f64; 3],
 }
@@ -50,13 +51,13 @@ impl Default for Controls {
 }
 
 impl Controls {
-    pub(crate) fn chase(&mut self, low: f64, high: f64, wet: f64) -> [f64; 3] {
+    pub fn chase(&mut self, low: f64, high: f64, wet: f64) -> [f64; 3] {
         let target = [low.powf(2.0), high.powf(2.0), wet];
         let speeds = std::array::from_fn(|i| 300.0 / ((self.last[i] - target[i]).abs() + 1.0));
         self.last = target;
         speeds
     }
-    pub(crate) fn advance(&mut self, speeds: [f64; 3]) -> [f64; 3] {
+    pub fn advance(&mut self, speeds: [f64; 3]) -> [f64; 3] {
         self.current = std::array::from_fn(|i| {
             (self.current[i] * speeds[i] + self.last[i]) / (speeds[i] + 1.0)
         });
@@ -65,9 +66,9 @@ impl Controls {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Rotation(usize);
+pub struct Rotation(usize);
 impl Rotation {
-    pub(crate) fn advance(&mut self) -> [usize; 3] {
+    pub fn advance(&mut self) -> [usize; 3] {
         self.0 = (self.0 + 1) % 6;
         [0, 1 + self.0 % 2, 3 + self.0 % 3]
     }

@@ -5,7 +5,8 @@
 
 mod native;
 
-use airwindows_dsp::{CATALOG, Descriptor};
+use airwindows_catalog::CATALOG;
+use airwindows_dsp::Descriptor;
 use clap::Parser;
 use native::{Component, Unit};
 use std::collections::HashSet;

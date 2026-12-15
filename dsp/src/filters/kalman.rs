@@ -1,6 +1,6 @@
 //! Airwindows' predictor used by Kalman and both edges of Wolfbot.
-#[derive(Default)]
-pub(crate) struct Predictor {
+#[derive(Debug, Default)]
+pub struct Predictor {
     samples: [f64; 3],
     slopes: [f64; 3],
     accelerations: [f64; 3],
@@ -22,7 +22,7 @@ impl Predictor {
         (self.estimate + (a + *second + *change)) * 0.5
     }
 
-    pub(crate) fn process(&mut self, input: f64, amount: f64) -> f64 {
+    pub fn process(&mut self, input: f64, amount: f64) -> f64 {
         let dry = input * (1.0 - amount) * 0.777;
         self.estimate = self.predict(dry * (1.0 - amount));
         let error = (dry - self.estimate).abs();

@@ -2,14 +2,14 @@
 use super::purest::{self, Compensation};
 
 // Each smoother holds [target, previous, oldest, output].
-pub(crate) fn latch(controls: &mut [f64]) {
+pub fn latch(controls: &mut [f64]) {
     for slot in controls.chunks_exact_mut(4) {
         slot[2] = slot[1];
         slot[1] = slot[0];
     }
 }
 
-pub(crate) fn interpolate(controls: &mut [f64], phase: f64, hold: bool) {
+pub fn interpolate(controls: &mut [f64], phase: f64, hold: bool) {
     let a = (1.0 - phase) * (1.0 - phase);
     let b = 2.0 * (1.0 - phase) * phase;
     let c = phase * phase;
@@ -21,7 +21,7 @@ pub(crate) fn interpolate(controls: &mut [f64], phase: f64, hold: bool) {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Transfer {
+pub struct Transfer {
     // Buss decoding and channel encoding share a history when switching modes.
     console: Compensation,
     saturation: Compensation,
@@ -47,7 +47,7 @@ impl Transfer {
         self.console.correct(change, shaped)
     }
 
-    pub(crate) fn decode(&mut self, dry: f64, mode: f64, bounded: bool) -> f64 {
+    pub fn decode(&mut self, dry: f64, mode: f64, bounded: bool) -> f64 {
         let shaped = self.shape(dry, 0.6180339887498949, bounded);
         let wet = (mode - 0.5) * 2.0;
         if mode < 1.0 {
@@ -57,7 +57,7 @@ impl Transfer {
         }
     }
 
-    pub(crate) fn encode(&mut self, dry: f64, mode: f64, bounded: bool) -> f64 {
+    pub fn encode(&mut self, dry: f64, mode: f64, bounded: bool) -> f64 {
         let shaped = self.shape(dry, 1.618033988749895, bounded);
         if mode > 0.0 {
             shaped * (1.0 - mode * 2.0) + dry * (mode * 2.0)
@@ -66,7 +66,7 @@ impl Transfer {
         }
     }
 
-    pub(crate) fn tape(&mut self, dry: f64) -> f64 {
+    pub fn tape(&mut self, dry: f64) -> f64 {
         let shaped = if dry == 0.0 {
             dry
         } else {
@@ -77,19 +77,19 @@ impl Transfer {
         self.saturation.apply(dry, shaped)
     }
 
-    pub(crate) fn drive(&mut self, dry: f64) -> f64 {
+    pub fn drive(&mut self, dry: f64) -> f64 {
         self.saturation.apply(dry, crate::clip::soft_saturate(dry))
     }
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct RetroBass {
+pub struct RetroBass {
     bass: f64,
     compensation: Compensation,
 }
 
 impl RetroBass {
-    pub(crate) fn process(&mut self, x: f64, amount: f64) -> f64 {
+    pub fn process(&mut self, x: f64, amount: f64) -> f64 {
         self.bass = self.bass * (1.0 - amount) + x * amount;
         let mut sample = x;
         if self.bass.abs() > 1.18e-37 {

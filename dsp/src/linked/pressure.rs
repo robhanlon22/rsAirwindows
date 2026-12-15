@@ -2,13 +2,13 @@ use super::{Dynamics, control, peak};
 use std::f64::consts::FRAC_PI_2;
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Envelope {
+pub struct Envelope {
     speed: f64,
     gain: f64,
 }
 
 impl Envelope {
-    pub(crate) fn track(&mut self, power: f64, threshold: f64, release: f64, fastest: f64) -> f64 {
+    pub fn track(&mut self, power: f64, threshold: f64, release: f64, fastest: f64) -> f64 {
         let speed = self.speed;
         if power > threshold {
             let attack = speed.sqrt();
@@ -35,12 +35,13 @@ impl Default for Envelope {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Pressure4 {
+#[derive(Debug, Default)]
+pub struct Pressure4 {
     detectors: [Envelope; 2],
     lane: usize,
 }
-pub(crate) struct PressureSettings {
+#[derive(Debug)]
+pub struct PressureSettings {
     threshold: f64,
     makeup: f64,
     release: f64,
@@ -101,7 +102,8 @@ impl Dynamics<4> for Pressure4 {
     }
 }
 
-pub(crate) struct Pressure6 {
+#[derive(Debug)]
+pub struct Pressure6 {
     compression: f64,
     speed: f64,
 }
@@ -113,7 +115,8 @@ impl Default for Pressure6 {
         }
     }
 }
-pub(crate) struct Settings {
+#[derive(Debug)]
+pub struct Settings {
     threshold: f64,
     adj_spd: f64,
     wet: f64,

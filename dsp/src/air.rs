@@ -1,6 +1,7 @@
 //! Predict the ground component from four previous samples and
 //! successive differences, then independently mix the residual air.
-pub(crate) struct Gains {
+#[derive(Debug)]
+pub struct Gains {
     air: f64,
     ground: f64,
     ceiling: f64,
@@ -8,7 +9,7 @@ pub(crate) struct Gains {
 }
 
 impl Gains {
-    pub(crate) fn new(air: f32, ground: f32, scale: f64) -> Self {
+    pub fn new(air: f32, ground: f32, scale: f64) -> Self {
         let mut air = f64::from(air) * 2.0;
         if air > 1.0 {
             air = air.powf(3.0 + scale.sqrt());
@@ -22,15 +23,15 @@ impl Gains {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Predictor {
+#[derive(Debug, Default)]
+pub struct Predictor {
     history: [f64; 4],
     gain: f64,
     ground: f64,
 }
 
 impl Predictor {
-    pub(crate) fn process(&mut self, x: f64, gains: &Gains) -> f64 {
+    pub fn process(&mut self, x: f64, gains: &Gains) -> f64 {
         let [a, b, c, d] = self.history;
         let deltas = [a - x, b - a, c - b, d - c];
         let [first, second, third] = std::array::from_fn(|i| deltas[i + 1] - deltas[i]);

@@ -1,48 +1,113 @@
-//! Process stereo audio in place with the Airwindows effects in [`CATALOG`].
+//! Shared DSP primitives, kernel contracts and host-facing effect metadata.
 //!
-//! Each [`Descriptor`] lists the controls in processing order. Start with their
-//! [defaults](Parameter::default) and use [`Descriptor::parse_display`] to
-//! convert host text into normalized values.
-//!
-//! Create one [`Effect`] per instance before entering the audio callback.
-//! Reuse it across blocks so filter histories, delays and gain ramps continue
-//! where the previous block ended.
-//!
-//! # Examples
-//!
-//! Apply −20 dB of gain with rsPurestGain. This reduces both channels to
-//! one tenth of their original amplitude.
-//!
-//! ```
-//! use airwindows_dsp::CATALOG;
-//!
-//! let desc = CATALOG.iter()
-//!     .find(|d| d.matches_name("rsPurestGain"))
-//!     .ok_or("PurestGain missing from catalog")?;
-//! let mut params: Vec<_> = desc.params.iter().map(|p| p.default).collect();
-//! params[0] = desc.parse_display(0, "-20 dB").ok_or("invalid gain")? as f32;
-//! let mut effect = (desc.create)();
-//!
-//! let mut left = [0.5; 64];
-//! let mut right = [-0.5; 64];
-//! effect.process(48_000.0, &params, &mut left, &mut right);
-//! assert!((left[0] - 0.05).abs() < 1e-6);
-//! assert!((right[0] + 0.05).abs() < 1e-6);
-//! # Ok::<(), &'static str>(())
-//! ```
-//!
-//! For a latency-compensated bypass, use [`Descriptor::configured_latency`]
-//! to set the delay on [`bypass::DryDelay`]. Feed it the original audio
-//! before each call to [`Effect::process`] or [`Effect::process_f32`].
+//! Each plug-in crate implements [`Kernel`] and exports a [`Descriptor`]. Use
+//! `airwindows_catalog::CATALOG` to enumerate all the processors in a host.
 #![forbid(unsafe_code)]
 
-#[path = "shared.rs"]
-mod shared;
-pub use shared::*;
+#[doc(hidden)]
+pub mod adaptive_cut;
+#[doc(hidden)]
+pub mod air;
+#[doc(hidden)]
+pub mod alignment;
+#[doc(hidden)]
+pub mod antialias;
+#[doc(hidden)]
+pub mod bez_eq;
+#[doc(hidden)]
+pub mod bezi;
+#[doc(hidden)]
+pub mod biquad;
+#[doc(hidden)]
+pub mod bit_shift;
+pub mod bypass;
+#[doc(hidden)]
+pub mod capacitor;
+#[doc(hidden)]
+pub mod clip;
+#[doc(hidden)]
+pub mod clock;
+#[doc(hidden)]
+pub mod console;
+#[doc(hidden)]
+pub mod console8;
+#[doc(hidden)]
+pub mod convolution;
+#[doc(hidden)]
+pub mod de_rez;
+#[doc(hidden)]
+pub mod delay;
+mod descriptor;
+mod display;
+#[doc(hidden)]
+pub mod distance;
+#[doc(hidden)]
+pub mod dither;
+#[doc(hidden)]
+pub mod filters;
+#[doc(hidden)]
+pub mod gate;
+#[doc(hidden)]
+pub mod grain;
+#[doc(hidden)]
+pub mod groove;
+#[doc(hidden)]
+pub mod guitar;
+#[doc(hidden)]
+pub mod harmonics;
+#[doc(hidden)]
+pub mod linked;
+#[doc(hidden)]
+pub mod listening;
+#[doc(hidden)]
+pub mod mastering;
+#[doc(hidden)]
+pub mod math;
+#[doc(hidden)]
+pub mod mid_bump;
+#[doc(hidden)]
+pub mod monitor;
+#[doc(hidden)]
+pub mod noise;
+#[doc(hidden)]
+pub mod oversampling;
+#[doc(hidden)]
+pub mod pear;
+#[doc(hidden)]
+pub mod pitch;
+#[doc(hidden)]
+pub mod plate;
+mod processor;
+#[doc(hidden)]
+pub mod propagation;
+#[doc(hidden)]
+pub mod purest;
+#[doc(hidden)]
+pub mod quantize;
+#[doc(hidden)]
+pub mod ramp;
+#[doc(hidden)]
+pub mod raw_quantizer;
+#[doc(hidden)]
+pub mod resample;
+#[doc(hidden)]
+pub mod reverb;
+#[doc(hidden)]
+pub mod routing;
+#[doc(hidden)]
+pub mod sag;
+#[doc(hidden)]
+pub mod slew;
+#[doc(hidden)]
+pub mod strip;
+#[doc(hidden)]
+pub mod tape;
+#[doc(hidden)]
+pub mod texture;
+#[doc(hidden)]
+pub mod variable_highpass;
+#[doc(hidden)]
+pub mod vinyl;
 
-#[expect(
-    clippy::approx_constant,
-    reason = "Airwindows' rounded DSP coefficients are part of the reference sound"
-)]
-mod effects;
-pub use effects::{CATALOG, MODULES};
+pub use descriptor::{Descriptor, Menu, Parameter, VENDOR};
+pub use processor::{Dual, Effect, Kernel, Precision, buffer};

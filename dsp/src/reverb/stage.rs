@@ -8,9 +8,9 @@ use crate::noise;
 use std::array;
 
 type Frame = [f64; 2];
-pub(crate) type Lengths = [[usize; 6]; 6];
+pub type Lengths = [[usize; 6]; 6];
 
-pub(crate) const ROCKSTAR_DELAYS: Lengths = [
+pub const ROCKSTAR_DELAYS: Lengths = [
     [17, 204, 173, 29, 151, 372],
     [1090, 132, 71, 215, 1558, 61],
     [32, 71, 938, 1695, 129, 11],
@@ -19,7 +19,7 @@ pub(crate) const ROCKSTAR_DELAYS: Lengths = [
     [157, 1645, 28, 6, 179, 600],
 ];
 
-pub(crate) trait Venue: Send {
+pub trait Venue: Send {
     const LENGTHS: Lengths;
     const COLOR_PERIOD: u8;
     const COLOR_STEP: f64;
@@ -32,14 +32,15 @@ pub(crate) trait Venue: Send {
     fn topology(noise: f64) -> Topology;
 }
 
-pub(crate) struct Rate {
+#[derive(Debug)]
+pub struct Rate {
     pub step: f64,
     pub limit: f64,
     trim: f64,
 }
 
 impl Rate {
-    pub(crate) fn rockstar(control: f32, scale: f64) -> Self {
+    pub fn rockstar(control: f32, scale: f64) -> Self {
         let requested = f64::from(control) * (scale / (scale + 0.99999)) / scale;
         let period = (1.0 / requested.max(0.0005).min(1.0 / scale)).floor();
         let step = 0.99999999 / period;
@@ -50,7 +51,7 @@ impl Rate {
         }
     }
 
-    pub(crate) fn city(scale: f64) -> Self {
+    pub fn city(scale: f64) -> Self {
         let period = (1.0 / (1.0 / scale).clamp(0.0005, 1.0)).floor();
         let step = 1.0 / period;
         Self {
@@ -61,7 +62,7 @@ impl Rate {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Drift {
     value: f64,
     timer: u8,
@@ -85,7 +86,8 @@ impl Drift {
     }
 }
 
-pub(crate) struct Stage<V> {
+#[derive(Debug)]
+pub struct Stage<V> {
     early: EarlyMatrix,
     late: LateMatrix,
     rate: Accumulator,
@@ -94,7 +96,8 @@ pub(crate) struct Stage<V> {
     venue: std::marker::PhantomData<V>,
 }
 
-pub(crate) struct Tuning {
+#[derive(Debug)]
+pub struct Tuning {
     target: [[usize; 3]; 3],
     regen: f64,
 
@@ -102,7 +105,7 @@ pub(crate) struct Tuning {
 }
 
 impl<V: Venue> Stage<V> {
-    pub(crate) fn new(mut old: Option<&mut Self>) -> Self {
+    pub fn new(mut old: Option<&mut Self>) -> Self {
         Self {
             early: EarlyMatrix::initialize(V::LENGTHS, old.as_deref_mut().map(|s| &mut s.early)),
             late: LateMatrix::initialize(V::LENGTHS, old.map(|s| &mut s.late)),
@@ -116,7 +119,7 @@ impl<V: Venue> Stage<V> {
         }
     }
 
-    pub(crate) fn tune(&self, position: f32, regen: f32, rate: Rate) -> Tuning {
+    pub fn tune(&self, position: f32, regen: f32, rate: Rate) -> Tuning {
         Tuning {
             target: self.early.lengths_for(position),
             regen: (1.0 - (1.0 - f64::from(regen)).powf(3.0)) * V::MAX_FEEDBACK,
@@ -145,7 +148,7 @@ impl<V: Venue> Stage<V> {
             .process(residual, feedback, V::VOLUME, V::topology(color))
     }
 
-    pub(crate) fn process(
+    pub fn process(
         &mut self,
         dry: Frame,
         tuning: &Tuning,
@@ -165,10 +168,10 @@ impl<V: Venue> Stage<V> {
 
 /// The upstream averaging cursor stays on slot zero. Every other slot
 /// remains silent, so each stage only divides the current frame by its length.
-#[derive(Default)]
-pub(crate) struct Darken(Frame);
+#[derive(Debug, Default)]
+pub struct Darken(Frame);
 impl Darken {
-    pub(crate) fn process(&mut self, input: Frame, scale: f64, sensitivity: f64) -> Frame {
+    pub fn process(&mut self, input: Frame, scale: f64, sensitivity: f64) -> Frame {
         let length = (scale * 2.0).floor().clamp(2.0, 32.0);
         let mut dark = input;
         for divisor in [32.0, 16.0, 8.0, 4.0, 2.0] {

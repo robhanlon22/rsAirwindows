@@ -1,5 +1,6 @@
 use super::{Dynamics, peak};
-pub(crate) struct SoftGate {
+#[derive(Debug)]
+pub struct SoftGate {
     previous: [f64; 2],
     gate: f64,
 }
@@ -11,7 +12,8 @@ impl Default for SoftGate {
         }
     }
 }
-pub(crate) struct Settings {
+#[derive(Debug)]
+pub struct Settings {
     threshold: f64,
     recovery: f64,
     baseline: f64,

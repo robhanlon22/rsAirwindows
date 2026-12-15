@@ -96,12 +96,21 @@ fn test() -> io::Result<()> {
         "target/host_test",
     ]))?;
     run(&mut Command::new("target/host_test"))?;
-    cargo(&["test", "--locked", "--workspace", "--all-features"])?;
+    // The two cdylib examples per effect are plug-in entry points. Clippy
+    // checks them, but linking every debug bundle adds no test coverage.
+    cargo(&[
+        "test",
+        "--locked",
+        "--workspace",
+        "--all-features",
+        "--tests",
+    ])?;
+    cargo(&["test", "--locked", "--workspace", "--all-features", "--doc"])?;
     cargo(&[
         "test",
         "--locked",
         "-p",
-        "airwindows-dsp",
+        "airwindows-catalog",
         "--example",
         "export_catalog",
     ])

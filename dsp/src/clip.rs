@@ -8,20 +8,20 @@ use crate::Precision;
     clippy::approx_constant,
     reason = "Airwindows uses this rounded peak angle in its sine shapers"
 )]
-pub(crate) const SINE_LIMIT: f64 = 1.57079633;
+pub const SINE_LIMIT: f64 = 1.57079633;
 
 /// Track four successive differences of the signal removed by a nonlinear
 /// stage. The higher orders compensate the shaped signal at sharp edges.
 #[derive(Debug, Default)]
-pub(crate) struct Compensation {
+pub struct Compensation {
     differences: [f64; 4],
 }
 
 impl Compensation {
-    pub(crate) fn apply(&mut self, dry: f64, shaped: f64) -> f64 {
+    pub fn apply(&mut self, dry: f64, shaped: f64) -> f64 {
         self.correct(dry - shaped, shaped)
     }
-    pub(crate) fn correct(&mut self, mut change: f64, shaped: f64) -> f64 {
+    pub fn correct(&mut self, mut change: f64, shaped: f64) -> f64 {
         for previous in &mut self.differences {
             change = std::mem::replace(previous, change) - change;
         }
@@ -34,7 +34,7 @@ impl Compensation {
 }
 
 /// Odd polynomial used by the later Dynamics and tape processors.
-pub(crate) fn soft_saturate(mut sample: f64) -> f64 {
+pub fn soft_saturate(mut sample: f64) -> f64 {
     sample = sample.clamp(-2.305929007734908, 2.305929007734908);
     let square = sample * sample;
     let mut power = sample * square;
@@ -50,14 +50,14 @@ pub(crate) fn soft_saturate(mut sample: f64) -> f64 {
 }
 
 #[inline]
-pub(crate) fn sine(input: f64) -> f64 {
+pub fn sine(input: f64) -> f64 {
     input.clamp(-SINE_LIMIT, SINE_LIMIT).sin()
 }
 
 /// The VST float processors round the working sample after each assignment.
 /// Their lookahead and the embedded clippers use double precision.
 #[inline]
-pub(crate) fn working_sample(sample: f64, precision: Precision) -> f64 {
+pub fn working_sample(sample: f64, precision: Precision) -> f64 {
     if precision.is_single() {
         f64::from(sample as f32)
     } else {
@@ -68,23 +68,23 @@ pub(crate) fn working_sample(sample: f64, precision: Precision) -> f64 {
 /// Keep the original coefficients independent. Some processors round the
 /// products differently from multiplying threshold by hardness at runtime.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Curve {
-    pub(crate) threshold: f64,
-    pub(crate) edge: f64,
-    pub(crate) sustain: f64,
-    pub(crate) hardness: f64,
-    pub(crate) softness: f64,
+pub struct Curve {
+    pub threshold: f64,
+    pub edge: f64,
+    pub sustain: f64,
+    pub hardness: f64,
+    pub softness: f64,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
-pub(crate) struct Lookahead {
+pub struct Lookahead {
     pending: f64,
     clipped_high: bool,
     clipped_low: bool,
 }
 
 impl Lookahead {
-    pub(crate) fn previous(&self) -> f64 {
+    pub fn previous(&self) -> f64 {
         self.pending
     }
 
@@ -92,7 +92,7 @@ impl Lookahead {
     /// The positive pass can change the input to the negative pass during
     /// a sudden polarity reversal. Keep that order even in the float path.
     #[inline]
-    pub(crate) fn soft_clip(&mut self, mut input: f64, curve: Curve, precision: Precision) -> f64 {
+    pub fn soft_clip(&mut self, mut input: f64, curve: Curve, precision: Precision) -> f64 {
         if self.clipped_high {
             self.pending = if input < self.pending {
                 curve.edge + input * curve.softness
@@ -123,7 +123,7 @@ impl Lookahead {
 
 /// Resolve a soft clipping transition in both directions. Callers choose
 /// whether to emit the corrected previous sample, the current one, or both.
-pub(crate) fn soften_pair(
+pub fn soften_pair(
     mut previous: f64,
     mut input: f64,
     limit: f64,
@@ -168,7 +168,7 @@ pub(crate) fn soften_pair(
 
 /// The fixed output stage shared by ClipOnly2 and the embedded limiters.
 #[derive(Debug, Default, Clone, Copy)]
-pub(crate) struct ClipOnly2(Lookahead);
+pub struct ClipOnly2(Lookahead);
 
 impl ClipOnly2 {
     const CURVE: Curve = Curve {
@@ -179,17 +179,17 @@ impl ClipOnly2 {
         softness: 0.2609148,
     };
 
-    pub(crate) fn previous(&self) -> f64 {
+    pub fn previous(&self) -> f64 {
         self.0.previous()
     }
 
     #[inline]
-    pub(crate) fn process(&mut self, input: f64) -> f64 {
+    pub fn process(&mut self, input: f64) -> f64 {
         self.process_at_precision(input, Precision::Double)
     }
 
     #[inline]
-    pub(crate) fn process_at_precision(&mut self, input: f64, precision: Precision) -> f64 {
+    pub fn process_at_precision(&mut self, input: f64, precision: Precision) -> f64 {
         self.0
             .soft_clip(input.clamp(-4.0, 4.0), Self::CURVE, precision)
     }
@@ -198,15 +198,15 @@ impl ClipOnly2 {
 /// ClipOnly3 uses the current random seed to vary the edge softness. Its
 /// callers own the generator and choose when to advance it or add dither.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct SlewLimits {
-    pub(crate) threshold: f64,
-    pub(crate) ceiling: f64,
-    pub(crate) variation: f64,
-    pub(crate) spacing: u32,
+pub struct SlewLimits {
+    pub threshold: f64,
+    pub ceiling: f64,
+    pub variation: f64,
+    pub spacing: u32,
 }
 
 impl SlewLimits {
-    pub(crate) fn clip_only3(spacing: u32) -> Self {
+    pub fn clip_only3(spacing: u32) -> Self {
         Self {
             threshold: 0.9085097,
             ceiling: 0.94,
@@ -218,7 +218,7 @@ impl SlewLimits {
 
 impl Lookahead {
     #[inline]
-    pub(crate) fn slew_clip(&mut self, mut input: f64, seed: u32, limits: SlewLimits) -> f64 {
+    pub fn slew_clip(&mut self, mut input: f64, seed: u32, limits: SlewLimits) -> f64 {
         let noise = 1.0 - f64::from(seed) / crate::noise::UINT_MAX * limits.variation;
         if self.clipped_high {
             self.pending = if input < self.pending {

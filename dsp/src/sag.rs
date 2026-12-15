@@ -1,5 +1,5 @@
 //! Supply sag and thickness shaping shared by PowerSag and Logical4.
-pub(crate) fn apply<const SPAN: usize>(
+pub fn apply<const SPAN: usize>(
     x: f64,
     history: &mut [f64],
     control: &mut f64,
