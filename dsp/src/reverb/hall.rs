@@ -21,16 +21,9 @@ pub trait Profile: Send {
 #[derive(Debug, Default)]
 struct Bass([f64; 3]);
 impl Bass {
-    fn extract(&mut self, mut sample: f64, bounded: bool) -> f64 {
+    fn extract(&mut self, mut sample: f64) -> f64 {
         for state in &mut self.0 {
-            sample = if bounded {
-                crate::math::bass_stage(state, sample)
-            } else {
-                let gain = 0.5 + (sample * 0.5).abs();
-                let output = *state + (*state - sample).sin() * gain;
-                *state = output * gain;
-                output
-            };
+            sample = crate::math::bass_stage(state, sample);
         }
         (-sample).clamp(-0.25, 0.25)
     }
@@ -135,7 +128,7 @@ impl Channel {
 
     fn excite<P: Profile>(&mut self, input: f64, tuning: &Tuning) -> Row {
         let signal = self.predelay.push(input, tuning.predelay);
-        let bass = self.bass_in.extract(signal * P::INPUT_BASS, P::BOOST_BASS) * 16.0;
+        let bass = self.bass_in.extract(signal * P::INPUT_BASS) * 16.0;
         let send = signal - bass + self.bass_delay.push(bass, tuning.bass_delay) * 2.0;
         self.feedback.map(|sample| send + sample * tuning.regen)
     }
@@ -211,7 +204,7 @@ impl<P: Profile> Hall<P> {
             let [a, b, c, d, e] = taps[ch];
             let output = (a + b + c + d + e) * 0.0008;
             if P::BOOST_BASS {
-                output + self.channels[ch].bass_out.extract(output * 0.00186, true) * 32.0
+                output + self.channels[ch].bass_out.extract(output * 0.00186) * 32.0
             } else {
                 output
             }

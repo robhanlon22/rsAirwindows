@@ -6,7 +6,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Reverb overload
 
-- **kCathedral and kCathedral2** now limit gain in their sub-bass histories. Previously, a sustained extreme overload could make the reverb return nonfinite even after the input fell silent. The [regression test](catalog/tests/cathedral.rs) exercises both precisions without resetting the tail.
+- **kCathedral, kCathedral2 and kGuitarHall** now limit gain in their sub-bass histories. Previously, a sustained extreme overload could make the reverb return nonfinite even after the input fell silent. The [regression test](catalog/tests/cathedral.rs) exercises both precisions without resetting the tail.
 
 ### Three new fork variants
 
