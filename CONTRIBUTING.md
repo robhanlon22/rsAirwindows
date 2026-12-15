@@ -57,6 +57,9 @@ the [macOS workflow](.github/workflows/rust.yml).
 ```sh
 ./check.sh
 python3 -B -m unittest discover -s .agents/skills/airwindows-sync/scripts
+mkdir -p target
+clang++ -std=c++20 validation/host_test.cpp -o target/host_test
+./target/host_test
 cargo test --locked --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
 ```
