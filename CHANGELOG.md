@@ -4,6 +4,10 @@
 
 The first Rust release covers all 567 effects in the [upstream Mac catalog](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e). These notes include fixes to the original processors and to earlier Rust builds. Upstream ports are listed under their original names.
 
+### Reverb overload
+
+- **kCathedral and kCathedral2** now limit gain in their sub-bass histories. Previously, a sustained extreme overload could make the reverb return nonfinite even after the input fell silent. The [regression test](catalog/tests/cathedral.rs) exercises both precisions without resetting the tail.
+
 ### Three new fork variants
 
 The [three variants](README.md#fork-variants) bring the catalog to 570 standalone plug-ins in each format. They have their own IDs and session state.
