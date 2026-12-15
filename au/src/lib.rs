@@ -271,7 +271,7 @@ extern "C" fn set_parameter(
     if offset > 0 {
         return guard(|| {
             let setup = unit.setup.try_borrow().map_err(|_| BUSY)?;
-            if offset >= setup.max_frames {
+            if offset >= unit.controls.schedule_limit(setup.max_frames) {
                 return Err(au::kAudioUnitErr_InvalidParameterValue);
             }
             unit.controls.queue(id as usize, offset as usize, value)
@@ -441,6 +441,25 @@ mod tests {
             .process(&unit.controls, 44_100.0, 8)
             .expect("valid automation should survive a rejected offset");
         assert_eq!(f32::from_bits(unit.controls.params[0].load(Relaxed)), 0.25);
+    }
+
+    #[test]
+    fn direct_offsets_must_fit_the_current_short_block() -> Status {
+        let unit = slew();
+        unit.initialize()?;
+        let _scope = unit.controls.render_scope(4);
+        assert_eq!(set_parameter(&unit, 0, 0, 0, 0.25, 3), 0);
+        assert_eq!(
+            set_parameter(&unit, 0, 0, 0, 0.75, 4),
+            au::kAudioUnitErr_InvalidParameterValue
+        );
+        unit.kernel
+            .borrow_mut()
+            .as_mut()
+            .expect("initialized")
+            .process(&unit.controls, 44_100.0, 4)?;
+        assert_eq!(f32::from_bits(unit.controls.params[0].load(Relaxed)), 0.25);
+        Ok(())
     }
 
     #[test]

@@ -68,6 +68,71 @@ fn buffers() -> List {
     }
 }
 
+fn render_at(unit: &Plugin, sample_time: f64, frames: u32) -> i32 {
+    render_bus(unit, 0, sample_time, frames)
+}
+
+fn render_bus(unit: &Plugin, bus: u32, sample_time: f64, frames: u32) -> i32 {
+    let stamp = AudioTimeStamp {
+        mSampleTime: sample_time,
+        ..START
+    };
+    let mut list = buffers();
+    // SAFETY: The timestamp and two-channel buffer list survive the call.
+    unsafe {
+        render(
+            unit,
+            None,
+            Some(NonNull::from(&stamp)),
+            bus,
+            frames,
+            Some(NonNull::from(&mut list).cast()),
+        )
+    }
+}
+
+#[test]
+fn a_new_pull_starts_without_the_previous_output_silence_hint() -> Status {
+    let (_, mut kernel, config) = setup();
+    let mut list = buffers();
+    let request = Request {
+        time: NonNull::from(&START),
+        data: NonNull::from(&mut list).cast(),
+        frames: 8,
+        channels: 2,
+    };
+    let mut flags =
+        Flags::UnitRenderAction_OutputIsSilence | Flags::UnitRenderAction_DoNotCheckRenderArgs;
+    request.pull(&config, &mut flags, &mut kernel)?;
+    assert_eq!(flags, Flags::UnitRenderAction_DoNotCheckRenderArgs);
+    Ok(())
+}
+
+#[test]
+fn rejected_pulls_retire_only_their_own_schedule() -> Status {
+    let (unit, _, mut config) = setup();
+    config.max_frames = 8;
+    *unit.setup.borrow_mut() = config;
+    unit.initialize()?;
+    unit.controls.queue(0, 1, 0.25)?;
+    unit.controls.schedule(std::iter::once((0, 7, 0.75)))?;
+    assert_eq!(
+        render_at(&unit, 0.0, 9),
+        au::kAudioUnitErr_TooManyFramesToProcess
+    );
+    assert_eq!(PULLS.get(), 0);
+    assert_eq!(render_at(&unit, 0.0, 4), 0);
+    assert_eq!(f32::from_bits(unit.controls.params[0].load(Relaxed)), 0.25);
+    unit.controls.schedule(std::iter::once((0, 7, 0.75)))?;
+    assert_eq!(
+        render_bus(&unit, 1, 4.0, 8),
+        au::kAudioUnitErr_InvalidElement
+    );
+    assert_eq!(render_at(&unit, 4.0, 4), 0);
+    assert_eq!(f32::from_bits(unit.controls.params[0].load(Relaxed)), 0.25);
+    Ok(())
+}
+
 #[test]
 fn repeated_pull_keeps_private_audio_and_defers_new_automation() -> Status {
     let (unit, mut kernel, setup) = setup();
@@ -206,24 +271,7 @@ fn scheduled_batch_belongs_only_to_the_notified_render() -> Status {
         });
         *unit.setup.borrow_mut() = config;
         unit.initialize()?;
-        let pull = |sample_time, frames| {
-            let stamp = AudioTimeStamp {
-                mSampleTime: sample_time,
-                ..START
-            };
-            let mut list = buffers();
-            // SAFETY: The timestamp and two-channel buffer list survive the call.
-            unsafe {
-                render(
-                    unit,
-                    None,
-                    Some(NonNull::from(&stamp)),
-                    0,
-                    frames,
-                    Some(NonNull::from(&mut list).cast()),
-                )
-            }
-        };
+        let pull = |sample_time, frames| render_at(unit, sample_time, frames);
         let gain = || f32::from_bits(unit.controls.params[0].load(Relaxed));
         EVENTS.set(Some(0.75));
         assert_eq!(pull(0.0, 8), 0);

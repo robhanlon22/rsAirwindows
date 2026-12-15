@@ -214,6 +214,9 @@ impl Request {
             }),
         };
         let data = NonNull::from(&mut list).cast();
+        // A host can reuse its action flags. Only this pull's source knows
+        // whether the new input is silent. Process uses the caller's hint.
+        flags.remove(Flags::UnitRenderAction_OutputIsSilence);
         // SAFETY: The host installed a live source for this render. The local
         // list has space for both channels and its storage outlives the pull.
         let status = unsafe {
@@ -373,12 +376,15 @@ unsafe fn execute(
 ) -> i32 {
     let mut published = false;
     let result = guard(|| {
-        if matches!(operation, Operation::Render(bus) if bus != 0) {
-            return Err(au::kAudioUnitErr_InvalidElement);
-        }
         let setup = unit.setup.try_borrow().map_err(|_| BUSY)?;
         let mut state = unit.kernel.try_borrow_mut().map_err(|_| BUSY)?;
         let kernel = state.as_mut().ok_or(au::kAudioUnitErr_Uninitialized)?;
+        // A rejected slice must not leave scheduled changes for a later
+        // render. Enter only after acquiring exclusive access to this unit.
+        let scope = unit.controls.render_scope(frames);
+        if matches!(operation, Operation::Render(bus) if bus != 0) {
+            return Err(au::kAudioUnitErr_InvalidElement);
+        }
         if frames > setup.max_frames {
             return Err(au::kAudioUnitErr_TooManyFramesToProcess);
         }
@@ -390,11 +396,9 @@ unsafe fn execute(
         };
         let mut empty = Flags::empty();
         let flags = action.unwrap_or(&mut empty);
-        let result = {
-            let _scope = unit.controls.render_scope(frames);
-            request.notify(&setup, *flags | Flags::UnitRenderAction_PreRender);
-            request.run(unit, &setup, kernel, flags, operation)
-        };
+        request.notify(&setup, *flags | Flags::UnitRenderAction_PreRender);
+        let result = request.run(unit, &setup, kernel, flags, operation);
+        drop(scope);
         let mut post = *flags | Flags::UnitRenderAction_PostRender;
         if let Err(error) = result {
             // A PostRenderError callback can synchronously read and clear

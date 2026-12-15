@@ -50,7 +50,9 @@ parameters use normalized values. `AudioUnitSetParameter` and
 `AudioUnitScheduleParameters` share storage for up to 2,048 pending
 sample-offset changes per render. The latter accepts batches of immediate
 events for real-time controls. It validates the batch before applying any
-changes. Events scheduled in a pre-render callback must fit that block.
+changes. Both APIs check offsets against the actual block length during
+pre-render. Out-of-order changes are sorted once in place before processing.
+Queued changes at the same offset keep their submission order.
 A cached or failed pull discards its schedule, including frame-zero events.
 Direct parameter writes survive a cached pull. The unit does not advertise
 ramps or a fixed tail length.
