@@ -3,6 +3,7 @@
 //! phase uses symmetric pairs with unity DC gain.
 const HISTORY: usize = 64;
 
+#[derive(Debug)]
 struct HalfBand {
     center: usize,
     weights: &'static [f64],
@@ -82,14 +83,15 @@ const fn latency(filters: &[HalfBand], stages: usize) -> usize {
     total
 }
 
-pub(crate) const fn slew_latency(stages: usize) -> usize {
+pub const fn slew_latency(stages: usize) -> usize {
     latency(SLEW, stages)
 }
 
-pub(crate) const fn drive_latency(stages: usize) -> usize {
+pub const fn drive_latency(stages: usize) -> usize {
     latency(DRIVE, stages)
 }
 
+#[derive(Debug)]
 struct History {
     samples: [f64; HISTORY],
     start: usize,
@@ -124,7 +126,7 @@ impl History {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Stage {
     input: History,
     even: History,
@@ -158,7 +160,8 @@ impl Stage {
     }
 }
 
-pub(crate) struct Oversampler {
+#[derive(Debug)]
+pub struct Oversampler {
     filters: &'static [HalfBand],
     stages: [Stage; 3],
 }
@@ -173,14 +176,14 @@ impl Default for Oversampler {
 }
 
 impl Oversampler {
-    pub(crate) fn slew() -> Self {
+    pub fn slew() -> Self {
         Self {
             filters: SLEW,
             stages: Default::default(),
         }
     }
 
-    pub(crate) fn process(
+    pub fn process(
         &mut self,
         stages: usize,
         x: f64,

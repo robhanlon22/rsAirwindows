@@ -2,6 +2,7 @@
 use super::{Bandpass, Coefficients, Lowpass, limits::Direct};
 use crate::{Precision, clip, math, noise};
 
+#[derive(Debug)]
 struct Band {
     tuning: Coefficients,
     compensation: f64,
@@ -9,9 +10,10 @@ struct Band {
     mix: f64,
 }
 
-pub(crate) struct Bands([Band; 5]);
+#[derive(Debug)]
+pub struct Bands([Band; 5]);
 impl Bands {
-    pub(crate) fn new(rate: f64, first: f64, last: f64, poles: f64) -> Self {
+    pub fn new(rate: f64, first: f64, last: f64, poles: f64) -> Self {
         let middle = (first + last) * 0.5;
         let points = [
             first,
@@ -35,10 +37,10 @@ impl Bands {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Region([Direct; 5]);
+#[derive(Debug, Default)]
+pub struct Region([Direct; 5]);
 impl Region {
-    pub(crate) fn process(&mut self, mut frame: [f64; 2], bands: &Bands) -> [f64; 2] {
+    pub fn process(&mut self, mut frame: [f64; 2], bands: &Bands) -> [f64; 2] {
         for (stage, band) in self.0.iter_mut().zip(&bands.0) {
             if band.mix <= 0.0 {
                 break;
@@ -53,14 +55,14 @@ impl Region {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Isolator {
+#[derive(Debug, Default)]
+pub struct Isolator {
     stages: [Direct; 3],
     noise: noise::Stereo,
 }
 
 impl Isolator {
-    pub(crate) fn render(
+    pub fn render(
         &mut self,
         precision: Precision,
         frequency: f64,

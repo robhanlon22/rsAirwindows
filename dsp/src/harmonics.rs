@@ -1,5 +1,6 @@
 //! Pafnuty controls and Chebyshev polynomials, with DC terms omitted.
-pub(crate) struct Harmonics<const N: usize> {
+#[derive(Debug)]
+pub struct Harmonics<const N: usize> {
     levels: [f64; N],
     amount: f64,
 }
@@ -10,7 +11,7 @@ fn weight(control: f32, scale: f64) -> f64 {
 }
 
 impl<const N: usize> Harmonics<N> {
-    pub(crate) fn new(params: &[f32]) -> Self {
+    pub fn new(params: &[f32]) -> Self {
         const SCALE: [f64; 12] = [
             1.0, -0.6, -0.6, 0.45, 0.45, -0.38, -0.38, 0.35, 0.35, -0.32, -0.32, 0.3,
         ];
@@ -21,7 +22,7 @@ impl<const N: usize> Harmonics<N> {
         }
     }
 
-    pub(crate) fn process(&self, dry: f64) -> f64 {
+    pub fn process(&self, dry: f64) -> f64 {
         // Only the harmonic generator is bounded. The dry path retains overloads.
         let x = dry.clamp(-1.0, 1.0);
         let mut powers = [0.0; 14];

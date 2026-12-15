@@ -2,15 +2,15 @@
 //! until the decoder so each gain stage retains its original headroom.
 use crate::{Kernel, Precision, noise::Stereo};
 
-pub(crate) fn sum_difference([left, right]: [f64; 2]) -> [f64; 2] {
+pub fn sum_difference([left, right]: [f64; 2]) -> [f64; 2] {
     [left + right, left - right]
 }
 
-pub(crate) fn decode(mid: f64, side: f64) -> [f64; 2] {
+pub fn decode(mid: f64, side: f64) -> [f64; 2] {
     [(mid + side) / 2.0, (mid - side) / 2.0]
 }
 
-pub(crate) fn apply_gains(left: &mut [f64], right: &mut [f64], gains: [f64; 2]) {
+pub fn apply_gains(left: &mut [f64], right: &mut [f64], gains: [f64; 2]) {
     for (channel, gain) in [left, right].into_iter().zip(gains) {
         for sample in channel {
             *sample *= gain;
@@ -18,8 +18,8 @@ pub(crate) fn apply_gains(left: &mut [f64], right: &mut [f64], gains: [f64; 2]) 
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Trim<const RANGE_DB: u8>(Stereo);
+#[derive(Debug, Default)]
+pub struct Trim<const RANGE_DB: u8>(Stereo);
 
 impl<const RANGE_DB: u8> Trim<RANGE_DB> {
     fn gain(control: f32) -> f64 {
@@ -47,14 +47,14 @@ impl<const RANGE_DB: u8> Kernel<5> for Trim<RANGE_DB> {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct SideFilter {
+#[derive(Debug, Default)]
+pub struct SideFilter {
     low: f64,
     noise: Stereo,
 }
 
 impl SideFilter {
-    pub(crate) fn render(
+    pub fn render(
         &mut self,
         precision: Precision,
         rate: f64,
@@ -73,13 +73,13 @@ impl SideFilter {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct FlipTimer {
+#[derive(Debug, Default)]
+pub struct FlipTimer {
     tick: u32,
 }
 
 impl FlipTimer {
-    pub(crate) fn render(
+    pub fn render(
         &mut self,
         rate: f64,
         minutes: f32,

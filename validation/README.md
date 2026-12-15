@@ -18,7 +18,7 @@ The C++ test hosts run as separate processes. Neither their code nor the origina
 
 The full double/AU comparison requires one reference for each of the 567 Rust descriptors without a parent. The single-precision run covers the VST subset. Both profiles reject duplicate reference names and reject fork variants as comparison targets, including with `--upstream`. Use canonical upstream names for focused comparisons, for example `cargo run --locked --release -p airwindows-validation -- ClipOnly3 Mackity Slew4`.
 
-The three additional processors have independent sound and timing requirements. When a parent changes, run `cargo test --locked -p airwindows-dsp` and the [native host checks](../README.md#verify) for the parent and its variant. Compare variant renders to their own baselines at matching controls and sample rates. Record any deliberate differences separately from the C++ pass counts.
+The three additional processors have independent sound and timing requirements. When a parent changes, run `cargo xtask test` and the [native host checks](../README.md#verify) for the parent and its variant. Compare variant renders to their own baselines at matching controls and sample rates. Record any deliberate differences separately from the C++ pass counts.
 
 | Upstream parent | Fork variant | Check when the parent changes |
 | --- | --- | --- |

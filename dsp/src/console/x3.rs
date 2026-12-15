@@ -4,6 +4,7 @@
 use super::Timing;
 use super::strip::{self, Transfer};
 
+#[derive(Debug)]
 struct Compression {
     attack: Timing,
     release: f64,
@@ -30,6 +31,7 @@ impl Compression {
     }
 }
 
+#[derive(Debug)]
 struct Levels {
     gain: [f64; 4],
     width: [f64; 3],
@@ -91,7 +93,8 @@ impl Levels {
     }
 }
 
-pub(crate) struct Settings {
+#[derive(Debug)]
+pub struct Settings {
     targets: Levels,
     smoothing: Timing,
     crossovers: [Timing; 3],
@@ -103,7 +106,7 @@ pub(crate) struct Settings {
     high_poles: usize,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Smoother {
     slots: [[f64; 4]; 14],
     phase: f64,
@@ -126,7 +129,7 @@ impl Smoother {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Crossover {
     phase: f64,
     sum: f64,
@@ -148,7 +151,7 @@ impl Crossover {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Equalizer([Crossover; 3]);
 impl Equalizer {
     fn process(&mut self, input: f64, timing: [Timing; 3], levels: &Levels) -> f64 {
@@ -160,7 +163,7 @@ impl Equalizer {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Compressor {
     phase: f64,
     points: [f64; 3],
@@ -214,7 +217,7 @@ impl Compressor {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Pole {
     angle: f64,
     position: f64,
@@ -229,7 +232,7 @@ impl Pole {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Filter {
     poles: [Pole; 28],
     active: bool,
@@ -268,7 +271,7 @@ impl Filter {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Channel {
     transfer: Transfer,
     eq: [Equalizer; 3],
@@ -301,7 +304,8 @@ impl Channel {
     }
 }
 
-pub(crate) struct Strip<const N: usize> {
+#[derive(Debug)]
+pub struct Strip<const N: usize> {
     smoother: Smoother,
     compressor: Compressor,
     channels: [Channel; N],
@@ -318,7 +322,7 @@ impl<const N: usize> Default for Strip<N> {
 }
 
 impl<const N: usize> Strip<N> {
-    pub(crate) fn settings(&self, rate: f64, controls: &[f32; 20], output: [f64; 2]) -> Settings {
+    pub fn settings(&self, rate: f64, controls: &[f32; 20], output: [f64; 2]) -> Settings {
         let [
             high,
             upper,
@@ -382,7 +386,7 @@ impl<const N: usize> Strip<N> {
         }
     }
 
-    pub(crate) fn process(&mut self, frame: [f64; N], settings: &mut Settings) -> [f64; N] {
+    pub fn process(&mut self, frame: [f64; N], settings: &mut Settings) -> [f64; N] {
         let levels = self.smoother.advance(settings);
         let input = std::array::from_fn(|i| self.channels[i].input(frame[i], &levels, settings));
         let processed: [f64; N] = self.compressor.process(input, &settings.compression);

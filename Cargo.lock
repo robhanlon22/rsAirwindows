@@ -6,6 +6,7 @@ version = 4
 name = "airwindows-au"
 version = "0.1.0"
 dependencies = [
+ "airwindows-catalog",
  "airwindows-dsp",
  "atomic_refcell",
  "clap",
@@ -16,16 +17,592 @@ dependencies = [
 ]
 
 [[package]]
-name = "airwindows-dsp"
+name = "airwindows-catalog"
 version = "0.1.0"
 dependencies = [
+ "airwindows-dsp",
  "allocation-counter",
+ "rs-a-quick-voice-clip",
+ "rs-acceleration",
+ "rs-acceleration2",
+ "rs-ad-clip7",
+ "rs-ad-clip8",
+ "rs-ad-clip9",
+ "rs-adt",
+ "rs-air",
+ "rs-air2",
+ "rs-air3",
+ "rs-air4",
+ "rs-angle-eq",
+ "rs-angle-filter",
+ "rs-apicolypse",
+ "rs-atmosphere-buss",
+ "rs-atmosphere-channel",
+ "rs-aura",
+ "rs-auto-pan",
+ "rs-aver-matrix",
+ "rs-average",
+ "rs-balanced",
+ "rs-bass-amp",
+ "rs-bass-drive",
+ "rs-bass-kit",
+ "rs-baxandall",
+ "rs-baxandall2",
+ "rs-baxandall3",
+ "rs-beam",
+ "rs-bez-eq",
+ "rs-bez-eq2",
+ "rs-bez-eq3",
+ "rs-bez-eq4",
+ "rs-bezi-comp",
+ "rs-bezi-comp-mono",
+ "rs-big-amp",
+ "rs-biquad",
+ "rs-biquad-double",
+ "rs-biquad-hi-lo",
+ "rs-biquad-non-lin",
+ "rs-biquad-one-half",
+ "rs-biquad-plus",
+ "rs-biquad-stack",
+ "rs-biquad-stereo",
+ "rs-biquad-triple",
+ "rs-biquad2",
+ "rs-bit-dual-pan",
+ "rs-bit-glitter",
+ "rs-bit-shift-gain",
+ "rs-bit-shift-pan",
+ "rs-bite",
+ "rs-block-party",
+ "rs-brass-rider",
+ "rs-bright-ambience",
+ "rs-bright-ambience2",
+ "rs-bright-ambience3",
+ "rs-build-atpdf",
+ "rs-buss-colors4",
+ "rs-butter-comp",
+ "rs-butter-comp2",
+ "rs-c-strip",
+ "rs-c-strip2",
+ "rs-c5-raw-buss",
+ "rs-c5-raw-channel",
+ "rs-cabs",
+ "rs-cabs2",
+ "rs-calibre",
+ "rs-cans",
+ "rs-cans-aw",
+ "rs-capacitor",
+ "rs-capacitor2",
+ "rs-chamber",
+ "rs-chamber2",
+ "rs-channel-x",
+ "rs-channel4",
+ "rs-channel5",
+ "rs-channel6",
+ "rs-channel7",
+ "rs-channel8",
+ "rs-channel9",
+ "rs-chimey-deluxe",
+ "rs-chimey-guitar",
+ "rs-chimey-guitar2",
+ "rs-chorus",
+ "rs-chorus-ensemble",
+ "rs-chrome-oxide",
+ "rs-cider",
+ "rs-clear-coat",
+ "rs-clip-only",
+ "rs-clip-only2",
+ "rs-clip-only3",
+ "rs-clip-only3-mod",
+ "rs-clip-softly",
+ "rs-cloud-coat",
+ "rs-coils",
+ "rs-coils2",
+ "rs-cojones",
+ "rs-compresaturator",
+ "rs-console-h-buss",
+ "rs-console-h-channel",
+ "rs-console-h-pre",
+ "rs-console-la-buss",
+ "rs-console-la-channel",
+ "rs-console-mc-buss",
+ "rs-console-mc-channel",
+ "rs-console-md-buss",
+ "rs-console-md-channel",
+ "rs-console-r",
+ "rs-console-r-mono",
+ "rs-console-x-buss",
+ "rs-console-x-channel",
+ "rs-console-x-pre",
+ "rs-console-x2-buss",
+ "rs-console-x2-channel",
+ "rs-console-x2-pre",
+ "rs-console-x3",
+ "rs-console-x3-mono",
+ "rs-console0-buss",
+ "rs-console0-channel",
+ "rs-console4-buss",
+ "rs-console4-channel",
+ "rs-console5-buss",
+ "rs-console5-channel",
+ "rs-console5-dark-ch",
+ "rs-console6-buss",
+ "rs-console6-channel",
+ "rs-console7-buss",
+ "rs-console7-cascade",
+ "rs-console7-channel",
+ "rs-console7-crunch",
+ "rs-console8-buss-hype",
+ "rs-console8-buss-in",
+ "rs-console8-buss-out",
+ "rs-console8-channel-hype",
+ "rs-console8-channel-in",
+ "rs-console8-channel-out",
+ "rs-console8-lite-buss",
+ "rs-console8-lite-channel",
+ "rs-console8-sub-hype",
+ "rs-console8-sub-in",
+ "rs-console8-sub-out",
+ "rs-console9-buss",
+ "rs-console9-buss-mono",
+ "rs-console9-channel",
+ "rs-console9-channel-mono",
+ "rs-content-hide-d",
+ "rs-cream-coat",
+ "rs-creature",
+ "rs-crick-bass",
+ "rs-crunch-coat",
+ "rs-crunchy-groove-wear",
+ "rs-crystal",
+ "rs-curve",
+ "rs-curvemono",
+ "rs-dark",
+ "rs-dark-noise",
+ "rs-dattorro",
+ "rs-dc-voltage",
+ "rs-de-bess",
+ "rs-de-bez",
+ "rs-de-crackle",
+ "rs-de-ess",
+ "rs-de-hiss",
+ "rs-de-noise",
+ "rs-de-rez",
+ "rs-de-rez2",
+ "rs-de-rez3",
+ "rs-de-rez4",
+ "rs-de-rez5",
+ "rs-deckwrecka",
+ "rs-density",
+ "rs-density2",
+ "rs-density3",
+ "rs-desk",
+ "rs-desk4",
+ "rs-digital-black",
+ "rs-dirt",
+ "rs-discontapeity",
+ "rs-discontinuity",
+ "rs-disintegrate",
+ "rs-distance",
+ "rs-distance2",
+ "rs-distance3",
+ "rs-distortion",
+ "rs-dither-float",
+ "rs-dither-me-diskers",
+ "rs-dither-me-timbers",
+ "rs-ditherbox",
+ "rs-donut",
+ "rs-double-paul",
+ "rs-doublelay",
+ "rs-drive",
+ "rs-drum-slam",
+ "rs-dub-center",
+ "rs-dub-plate",
+ "rs-dub-plate2",
+ "rs-dub-sub",
+ "rs-dub-sub2",
+ "rs-dubly",
+ "rs-dubly2",
+ "rs-dubly3",
+ "rs-dust-bunny",
+ "rs-dynamics",
+ "rs-dynamics-mono",
+ "rs-dynamics2",
+ "rs-dynamics2-mono",
+ "rs-dynamics3",
+ "rs-dynamics3-mono",
+ "rs-dynamics4",
+ "rs-dynamics4-mono",
+ "rs-dyno",
+ "rs-echojam",
+ "rs-ed-is-dim",
+ "rs-edge",
+ "rs-elation",
+ "rs-electro-hat",
+ "rs-elliptical",
+ "rs-energy",
+ "rs-energy2",
+ "rs-ensemble",
+ "rs-eq",
+ "rs-every-console",
+ "rs-every-slew",
+ "rs-every-trim",
+ "rs-exciter",
+ "rs-facet",
+ "rs-fast-distance",
+ "rs-fast-distance2",
+ "rs-fat-eq",
+ "rs-fathom-five",
+ "rs-final-clip",
+ "rs-fire-amp",
+ "rs-flipity",
+ "rs-floor",
+ "rs-flutter",
+ "rs-flutter2",
+ "rs-focus",
+ "rs-fracture",
+ "rs-fracture2",
+ "rs-from-tape",
+ "rs-galactic",
+ "rs-galactic-vibe",
+ "rs-galactic2",
+ "rs-galactic3",
+ "rs-gatelinked",
+ "rs-gatelope",
+ "rs-glitch-shifter",
+ "rs-golden-slew",
+ "rs-golem",
+ "rs-grind-amp",
+ "rs-gringer",
+ "rs-groove-wear",
+ "rs-guitar-conditioner",
+ "rs-hard-vacuum",
+ "rs-herme-trim",
+ "rs-hermepass",
+ "rs-high-gloss-dither",
+ "rs-high-impact",
+ "rs-highpass",
+ "rs-highpass2",
+ "rs-hip-crush",
+ "rs-holt",
+ "rs-holt2",
+ "rs-hombre",
+ "rs-huge",
+ "rs-hull",
+ "rs-hull2",
+ "rs-hype",
+ "rs-hypersoft",
+ "rs-hyperson-x",
+ "rs-hypersonic",
+ "rs-infinity",
+ "rs-infinity2",
+ "rs-inflamer",
+ "rs-infrasonic",
+ "rs-interstage",
+ "rs-iron-oxide-classic",
+ "rs-iron-oxide-classic2",
+ "rs-iron-oxide5",
+ "rs-isolator",
+ "rs-isolator2",
+ "rs-isolator3",
+ "rs-k-alien-spaceship",
+ "rs-k-beyond",
+ "rs-k-cathedral",
+ "rs-k-cathedral2",
+ "rs-k-cathedral3",
+ "rs-k-cathedral4",
+ "rs-k-cathedral5",
+ "rs-k-chamber-ar",
+ "rs-k-cosmos",
+ "rs-k-cyber-city",
+ "rs-k-guitar-hall",
+ "rs-k-guitar-hall2",
+ "rs-k-plate-a",
+ "rs-k-plate-b",
+ "rs-k-plate-c",
+ "rs-k-plate-d",
+ "rs-k-plate140",
+ "rs-k-plate240",
+ "rs-k-rockstar",
+ "rs-k-rockstar2",
+ "rs-k-station",
+ "rs-k-wood-room",
+ "rs-kalman",
+ "rs-lead-amp",
+ "rs-lefto-mono",
+ "rs-lil-amp",
+ "rs-logical4",
+ "rs-longhand",
+ "rs-loud",
+ "rs-lowpass",
+ "rs-lowpass2",
+ "rs-lr-convolve",
+ "rs-lr-convolve2",
+ "rs-lr-convolve3",
+ "rs-lr-flip-timer",
+ "rs-luxor",
+ "rs-mack-eq",
+ "rs-mackity",
+ "rs-madoggy",
+ "rs-mastering",
+ "rs-mastering-mono",
+ "rs-mastering2",
+ "rs-matrix-verb",
+ "rs-melt",
+ "rs-meltdown",
+ "rs-mid-amp",
+ "rs-mid-bump",
+ "rs-mid-side",
+ "rs-mo-noam",
+ "rs-mojo",
+ "rs-monitoring",
+ "rs-monitoring2",
+ "rs-monitoring3",
+ "rs-ms-flip-timer",
+ "rs-multi-band-distortion",
+ "rs-mv",
+ "rs-mv2",
+ "rs-naturalize-dither",
+ "rs-nc-seventeen",
+ "rs-neverland",
+ "rs-nikola",
+ "rs-node-dither",
+ "rs-noise",
+ "rs-nonlinear-space",
+ "rs-not-just-another-cd",
+ "rs-not-just-another-dither",
+ "rs-one-corner-clip",
+ "rs-orbit-kick",
+ "rs-orbit-kick-mono",
+ "rs-overheads",
+ "rs-pafnuty",
+ "rs-pafnuty2",
+ "rs-parametric",
+ "rs-paul-dither",
+ "rs-paul-wide",
+ "rs-pd-buss",
+ "rs-pd-channel",
+ "rs-peaks-only",
+ "rs-pear",
+ "rs-pear-eq",
+ "rs-pear-lite-eq",
+ "rs-pear2",
+ "rs-phase-nudge",
+ "rs-pitch-delay",
+ "rs-pitch-nasty",
+ "rs-platinum-slew",
+ "rs-pocket-verbs",
+ "rs-pockey",
+ "rs-pockey2",
+ "rs-podcast",
+ "rs-podcast-deluxe",
+ "rs-point",
+ "rs-pointy-deluxe",
+ "rs-pointy-deluxe2",
+ "rs-pointy-guitar",
+ "rs-pop",
+ "rs-pop2",
+ "rs-pop3",
+ "rs-pop3-mono",
+ "rs-power-sag",
+ "rs-power-sag2",
+ "rs-precious",
+ "rs-preponderant",
+ "rs-pressure4",
+ "rs-pressure4-mono",
+ "rs-pressure5",
+ "rs-pressure6",
+ "rs-pressure6-mono",
+ "rs-prime-fir",
+ "rs-punchy-deluxe",
+ "rs-punchy-deluxe2",
+ "rs-punchy-guitar",
+ "rs-purest-air",
+ "rs-purest-console-buss",
+ "rs-purest-console-channel",
+ "rs-purest-console2-buss",
+ "rs-purest-console2-channel",
+ "rs-purest-console3-buss",
+ "rs-purest-console3-channel",
+ "rs-purest-console4",
+ "rs-purest-console4-buss",
+ "rs-purest-console4-channel",
+ "rs-purest-console4-mono",
+ "rs-purest-drive",
+ "rs-purest-dual-pan",
+ "rs-purest-echo",
+ "rs-purest-fade",
+ "rs-purest-gain",
+ "rs-purest-saturation",
+ "rs-purest-squish",
+ "rs-purest-warm",
+ "rs-purest-warm2",
+ "rs-purest-warm3",
+ "rs-pyewacket",
+ "rs-pyewacket-mono",
+ "rs-raw-glitters",
+ "rs-raw-timbers",
+ "rs-recurve",
+ "rs-remap",
+ "rs-res-eq",
+ "rs-res-eq2",
+ "rs-retro-bass",
+ "rs-reverb",
+ "rs-righteous4",
+ "rs-righto-mono",
+ "rs-ring-modulator",
+ "rs-ring-modulator-mono",
+ "rs-sample-delay",
+ "rs-sample-undelay",
+ "rs-shape",
+ "rs-short-buss",
+ "rs-side-dull",
+ "rs-sidepass",
+ "rs-silhouette",
+ "rs-silken",
+ "rs-sinew",
+ "rs-single-ended-triode",
+ "rs-slew",
+ "rs-slew-only",
+ "rs-slew-sonic",
+ "rs-slew2",
+ "rs-slew3",
+ "rs-slew4",
+ "rs-slew4-mod",
+ "rs-smooth",
+ "rs-smooth-eq",
+ "rs-smooth-eq2",
+ "rs-smooth-eq3",
+ "rs-soft-clock",
+ "rs-soft-clock2",
+ "rs-soft-clock3",
+ "rs-soft-gate",
+ "rs-soft-gate-mono",
+ "rs-spatialize-dither",
+ "rs-spiral",
+ "rs-spiral2",
+ "rs-spiral3",
+ "rs-square-root",
+ "rs-srsly",
+ "rs-srsly2",
+ "rs-srsly3",
+ "rs-star-child",
+ "rs-star-child2",
+ "rs-stereo-chorus",
+ "rs-stereo-doubler",
+ "rs-stereo-ensemble",
+ "rs-stereo-fx",
+ "rs-stone-fire-comp",
+ "rs-stonefire",
+ "rs-studio-tan",
+ "rs-sub-tight",
+ "rs-subs-only",
+ "rs-surge",
+ "rs-surge-mono",
+ "rs-surge-tide",
+ "rs-surge-tide-mono",
+ "rs-suzan",
+ "rs-sweet-wide",
+ "rs-sweeten",
+ "rs-swell",
+ "rs-take-care",
+ "rs-tape",
+ "rs-tape-bias",
+ "rs-tape-delay",
+ "rs-tape-delay2",
+ "rs-tape-dither",
+ "rs-tape-dust",
+ "rs-tape-dust-fix",
+ "rs-tape-fat",
+ "rs-tape-hack",
+ "rs-tape-hack2",
+ "rs-tape-hack3",
+ "rs-texturize",
+ "rs-texturize-ms",
+ "rs-thunder",
+ "rs-to-tape5",
+ "rs-to-tape6",
+ "rs-to-tape7",
+ "rs-to-tape7-mono",
+ "rs-to-tape8",
+ "rs-to-tape8-mono",
+ "rs-to-tape9",
+ "rs-to-tape9-mono",
+ "rs-to-vinyl4",
+ "rs-tone-slant",
+ "rs-tpdf-dither",
+ "rs-tpdf-wide",
+ "rs-trans-desk",
+ "rs-tremo-square",
+ "rs-tremolo",
+ "rs-trianglizer",
+ "rs-triple-spread",
+ "rs-tube",
+ "rs-tube-desk",
+ "rs-tube2",
+ "rs-u-law-decode",
+ "rs-u-law-encode",
+ "rs-ultralight",
+ "rs-ultralight2",
+ "rs-ultralight3",
+ "rs-ultrason-x",
+ "rs-ultrasonic",
+ "rs-ultrasonic-lite",
+ "rs-ultrasonic-med",
+ "rs-un-box",
+ "rs-vari-mu",
+ "rs-verb-sevens",
+ "rs-verb-sixes",
+ "rs-verb-thic",
+ "rs-verb-tiny",
+ "rs-verbity",
+ "rs-verbity2",
+ "rs-vibrato",
+ "rs-vinyl-dither",
+ "rs-voice-of-the-starship",
+ "rs-voice-trick",
+ "rs-weave",
+ "rs-weight",
+ "rs-wider",
+ "rs-wolfbot",
+ "rs-wooden-box",
+ "rs-wooden-chest",
+ "rs-x-bandpass",
+ "rs-x-highpass",
+ "rs-x-lowpass",
+ "rs-x-notch",
+ "rs-x-region",
+ "rs-x2-buss",
+ "rs-y-bandpass",
+ "rs-y-highpass",
+ "rs-y-lowpass",
+ "rs-y-not-bandpass",
+ "rs-y-not-highpass",
+ "rs-y-not-lowpass",
+ "rs-y-not-notch",
+ "rs-y-notch",
+ "rs-z-acid-lowpass",
+ "rs-z-bandpass",
+ "rs-z-bandpass2",
+ "rs-z-highpass",
+ "rs-z-highpass2",
+ "rs-z-lowpass",
+ "rs-z-lowpass2",
+ "rs-z-notch",
+ "rs-z-notch2",
+ "rs-z-output-stage",
+ "rs-z-region",
+ "rs-z-region2",
+ "rs-zoom",
 ]
+
+[[package]]
+name = "airwindows-dsp"
+version = "0.1.0"
 
 [[package]]
 name = "airwindows-package"
 version = "0.1.0"
 dependencies = [
+ "airwindows-catalog",
  "airwindows-dsp",
  "clap",
  "xtask",
@@ -35,6 +612,7 @@ dependencies = [
 name = "airwindows-validation"
 version = "0.1.0"
 dependencies = [
+ "airwindows-catalog",
  "airwindows-dsp",
  "clap",
 ]
@@ -43,6 +621,7 @@ dependencies = [
 name = "airwindows-vst3"
 version = "0.1.0"
 dependencies = [
+ "airwindows-catalog",
  "airwindows-dsp",
  "atomic_refcell",
  "clap",
@@ -288,6 +867,5136 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
+]
+
+[[package]]
+name = "rs-a-quick-voice-clip"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-acceleration"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-acceleration2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-ad-clip7"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-ad-clip8"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-ad-clip9"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-adt"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-air"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-air2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-air3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-air4"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-angle-eq"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-angle-filter"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-apicolypse"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-atmosphere-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-atmosphere-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-aura"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-auto-pan"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-aver-matrix"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-average"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-balanced"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-bass-amp"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-bass-drive"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-bass-kit"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-baxandall"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-baxandall2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-baxandall3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-beam"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-bez-eq"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-bez-eq2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-bez-eq3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-bez-eq4"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-bezi-comp"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-bezi-comp-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-big-amp"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-biquad"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-biquad-double"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-biquad-hi-lo"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-biquad-non-lin"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-biquad-one-half"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-biquad-plus"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-biquad-stack"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-biquad-stereo"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-biquad-triple"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-biquad2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-bit-dual-pan"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-bit-glitter"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-bit-shift-gain"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-bit-shift-pan"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-bite"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-block-party"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-brass-rider"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-bright-ambience"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-bright-ambience2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-bright-ambience3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-build-atpdf"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-buss-colors4"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-butter-comp"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-butter-comp2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-c-strip"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-c-strip2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-c5-raw-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-c5-raw-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-cabs"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-cabs2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-calibre"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-cans"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-cans-aw"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-capacitor"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-capacitor2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-chamber"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-chamber2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-channel-x"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-channel4"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-channel5"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-channel6"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-channel7"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-channel8"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-channel9"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-chimey-deluxe"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-chimey-guitar"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-chimey-guitar2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-chorus"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-chorus-ensemble"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-chrome-oxide"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-cider"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-clear-coat"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-clip-only"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-clip-only2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-clip-only3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-clip-only3-mod"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-clip-softly"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-cloud-coat"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-coils"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-coils2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-cojones"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-compresaturator"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-h-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-h-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-h-pre"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-la-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-la-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-mc-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-mc-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-md-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-md-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-r"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-r-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-x-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-x-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-x-pre"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-x2-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-x2-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-x2-pre"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-x3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console-x3-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console0-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console0-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console4-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console4-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console5-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console5-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console5-dark-ch"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console6-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console6-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console7-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console7-cascade"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console7-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console7-crunch"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console8-buss-hype"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console8-buss-in"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console8-buss-out"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console8-channel-hype"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console8-channel-in"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console8-channel-out"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console8-lite-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console8-lite-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console8-sub-hype"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console8-sub-in"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console8-sub-out"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console9-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console9-buss-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console9-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-console9-channel-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-content-hide-d"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-cream-coat"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-creature"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-crick-bass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-crunch-coat"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-crunchy-groove-wear"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-crystal"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-curve"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-curvemono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dark"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dark-noise"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dattorro"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dc-voltage"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-de-bess"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-de-bez"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-de-crackle"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-de-ess"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-de-hiss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-de-noise"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-de-rez"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-de-rez2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-de-rez3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-de-rez4"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-de-rez5"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-deckwrecka"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-density"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-density2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-density3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-desk"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-desk4"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-digital-black"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dirt"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-discontapeity"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-discontinuity"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-disintegrate"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-distance"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-distance2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-distance3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-distortion"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dither-float"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dither-me-diskers"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dither-me-timbers"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-ditherbox"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-donut"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-double-paul"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-doublelay"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-drive"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-drum-slam"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dub-center"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dub-plate"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dub-plate2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dub-sub"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dub-sub2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dubly"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dubly2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dubly3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dust-bunny"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dynamics"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dynamics-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dynamics2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dynamics2-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dynamics3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dynamics3-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dynamics4"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dynamics4-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-dyno"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-echojam"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-ed-is-dim"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-edge"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-elation"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-electro-hat"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-elliptical"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-energy"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-energy2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-ensemble"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-eq"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-every-console"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-every-slew"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-every-trim"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-exciter"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-facet"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-fast-distance"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-fast-distance2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-fat-eq"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-fathom-five"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-final-clip"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-fire-amp"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-flipity"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-floor"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-flutter"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-flutter2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-focus"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-fracture"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-fracture2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-from-tape"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-galactic"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-galactic-vibe"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-galactic2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-galactic3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-gatelinked"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-gatelope"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-glitch-shifter"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-golden-slew"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-golem"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-grind-amp"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-gringer"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-groove-wear"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-guitar-conditioner"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-hard-vacuum"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-herme-trim"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-hermepass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-high-gloss-dither"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-high-impact"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-highpass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-highpass2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-hip-crush"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-holt"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-holt2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-hombre"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-huge"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-hull"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-hull2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-hype"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-hypersoft"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-hyperson-x"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-hypersonic"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-infinity"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-infinity2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-inflamer"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-infrasonic"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-interstage"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-iron-oxide-classic"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-iron-oxide-classic2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-iron-oxide5"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-isolator"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-isolator2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-isolator3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-alien-spaceship"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-beyond"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-cathedral"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-cathedral2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-cathedral3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-cathedral4"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-cathedral5"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-chamber-ar"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-cosmos"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-cyber-city"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-guitar-hall"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-guitar-hall2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-plate-a"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-plate-b"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-plate-c"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-plate-d"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-plate140"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-plate240"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-rockstar"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-rockstar2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-station"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-k-wood-room"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-kalman"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-lead-amp"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-lefto-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-lil-amp"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-logical4"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-longhand"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-loud"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-lowpass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-lowpass2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-lr-convolve"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-lr-convolve2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-lr-convolve3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-lr-flip-timer"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-luxor"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-mack-eq"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-mackity"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-madoggy"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-mastering"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-mastering-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-mastering2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-matrix-verb"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-melt"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-meltdown"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-mid-amp"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-mid-bump"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-mid-side"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-mo-noam"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-mojo"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-monitoring"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-monitoring2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-monitoring3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-ms-flip-timer"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-multi-band-distortion"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-mv"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-mv2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-naturalize-dither"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-nc-seventeen"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-neverland"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-nikola"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-node-dither"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-noise"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-nonlinear-space"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-not-just-another-cd"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-not-just-another-dither"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-one-corner-clip"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-orbit-kick"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-orbit-kick-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-overheads"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pafnuty"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pafnuty2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-parametric"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-paul-dither"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-paul-wide"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pd-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pd-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-peaks-only"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pear"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pear-eq"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pear-lite-eq"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pear2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-phase-nudge"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pitch-delay"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pitch-nasty"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-platinum-slew"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pocket-verbs"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pockey"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pockey2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-podcast"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-podcast-deluxe"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-point"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pointy-deluxe"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pointy-deluxe2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pointy-guitar"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pop"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pop2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pop3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pop3-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-power-sag"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-power-sag2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-precious"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-preponderant"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pressure4"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pressure4-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pressure5"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pressure6"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pressure6-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-prime-fir"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-punchy-deluxe"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-punchy-deluxe2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-punchy-guitar"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-air"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-console-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-console-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-console2-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-console2-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-console3-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-console3-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-console4"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-console4-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-console4-channel"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-console4-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-drive"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-dual-pan"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-echo"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-fade"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-gain"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-saturation"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-squish"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-warm"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-warm2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-purest-warm3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pyewacket"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-pyewacket-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-raw-glitters"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-raw-timbers"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-recurve"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-remap"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-res-eq"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-res-eq2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-retro-bass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-reverb"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-righteous4"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-righto-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-ring-modulator"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-ring-modulator-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-sample-delay"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-sample-undelay"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-shape"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-short-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-side-dull"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-sidepass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-silhouette"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-silken"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-sinew"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-single-ended-triode"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-slew"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-slew-only"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-slew-sonic"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-slew2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-slew3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-slew4"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-slew4-mod"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-smooth"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-smooth-eq"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-smooth-eq2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-smooth-eq3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-soft-clock"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-soft-clock2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-soft-clock3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-soft-gate"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-soft-gate-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-spatialize-dither"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-spiral"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-spiral2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-spiral3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-square-root"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-srsly"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-srsly2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-srsly3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-star-child"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-star-child2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-stereo-chorus"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-stereo-doubler"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-stereo-ensemble"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-stereo-fx"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-stone-fire-comp"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-stonefire"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-studio-tan"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-sub-tight"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-subs-only"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-surge"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-surge-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-surge-tide"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-surge-tide-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-suzan"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-sweet-wide"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-sweeten"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-swell"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-take-care"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tape"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tape-bias"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tape-delay"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tape-delay2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tape-dither"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tape-dust"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tape-dust-fix"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tape-fat"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tape-hack"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tape-hack2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tape-hack3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-texturize"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-texturize-ms"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-thunder"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-to-tape5"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-to-tape6"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-to-tape7"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-to-tape7-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-to-tape8"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-to-tape8-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-to-tape9"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-to-tape9-mono"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-to-vinyl4"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tone-slant"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tpdf-dither"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tpdf-wide"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-trans-desk"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tremo-square"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tremolo"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-trianglizer"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-triple-spread"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tube"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tube-desk"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-tube2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-u-law-decode"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-u-law-encode"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-ultralight"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-ultralight2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-ultralight3"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-ultrason-x"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-ultrasonic"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-ultrasonic-lite"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-ultrasonic-med"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-un-box"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-vari-mu"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-verb-sevens"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-verb-sixes"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-verb-thic"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-verb-tiny"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-verbity"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-verbity2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-vibrato"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-vinyl-dither"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-voice-of-the-starship"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-voice-trick"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-weave"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-weight"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-wider"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-wolfbot"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-wooden-box"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-wooden-chest"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-x-bandpass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-x-highpass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-x-lowpass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-x-notch"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-x-region"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-x2-buss"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-y-bandpass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-y-highpass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-y-lowpass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-y-not-bandpass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-y-not-highpass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-y-not-lowpass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-y-not-notch"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-y-notch"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-z-acid-lowpass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-z-bandpass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-z-bandpass2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-z-highpass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-z-highpass2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-z-lowpass"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-z-lowpass2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-z-notch"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-z-notch2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-z-output-stage"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-z-region"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-z-region2"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
+]
+
+[[package]]
+name = "rs-zoom"
+version = "0.1.0"
+dependencies = [
+ "airwindows-au",
+ "airwindows-dsp",
+ "airwindows-vst3",
 ]
 
 [[package]]

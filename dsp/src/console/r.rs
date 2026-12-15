@@ -4,7 +4,8 @@ use super::Timing;
 use super::strip::{self, RetroBass, Transfer};
 use crate::mid_bump::{Equalizer, Tuning};
 
-pub(crate) struct Block<const N: usize> {
+#[derive(Debug)]
+pub struct Block<const N: usize> {
     mode: f64,
     peak: f64,
     oversample: bool,
@@ -20,7 +21,7 @@ pub(crate) struct Block<const N: usize> {
 }
 
 impl<const N: usize> Block<N> {
-    pub(crate) fn new(rate: f64, params: &[f32; 16], gain: [f64; N], peak: f64) -> Self {
+    pub fn new(rate: f64, params: &[f32; 16], gain: [f64; N], peak: f64) -> Self {
         let [
             mode,
             smooth,
@@ -146,7 +147,7 @@ struct Channel {
 }
 
 #[derive(Debug)]
-pub(crate) struct Processor<const N: usize> {
+pub struct Processor<const N: usize> {
     channels: [Channel; N],
     phase: f64,
     highpass: Control,
@@ -172,7 +173,7 @@ impl<const N: usize> Default for Processor<N> {
 }
 
 impl<const N: usize> Processor<N> {
-    pub(crate) fn process(&mut self, frame: [f64; N], block: &Block<N>) -> [f64; N] {
+    pub fn process(&mut self, frame: [f64; N], block: &Block<N>) -> [f64; N] {
         block.smoothing.tick(&mut self.phase);
         let highpass = self.highpass.next(block.highpass, self.phase);
         let drive = self.drive.next(block.drive, self.phase);

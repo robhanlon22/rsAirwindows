@@ -4,7 +4,7 @@ use crate::{Precision, noise, propagation::Air};
 const SCALE: f64 = 8388352.0;
 const CROSSINGS: usize = 256;
 
-#[derive(Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy)]
 struct Crossing {
     position: i32,
     samples: [i32; 3],
@@ -14,6 +14,7 @@ fn crossed(a: i32, b: i32) -> bool {
     a > 0 && b < 0 || a < 0 && b > 0
 }
 
+#[derive(Debug)]
 struct Channel {
     air: Air,
     line: Box<[i32]>,
@@ -159,8 +160,8 @@ impl Channel {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Shifter {
+#[derive(Debug, Default)]
+pub struct Shifter {
     channels: [Channel; 2],
     noise: noise::Stereo,
     width: i32,
@@ -168,7 +169,8 @@ pub(crate) struct Shifter {
     flip: bool,
 }
 
-pub(crate) struct Tuning {
+#[derive(Debug)]
+pub struct Tuning {
     pub speeds: [f64; 2],
     pub tightness: f32,
     pub feedback: f64,
@@ -176,7 +178,7 @@ pub(crate) struct Tuning {
 }
 
 impl Shifter {
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.channels.iter_mut().for_each(Channel::reset);
         self.noise = Default::default();
         self.width = 0;
@@ -184,7 +186,7 @@ impl Shifter {
         self.flip = false;
     }
 
-    pub(crate) fn render(
+    pub fn render(
         &mut self,
         precision: Precision,
         tuning: Tuning,

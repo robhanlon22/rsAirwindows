@@ -14,6 +14,7 @@ type Taps = [[f64; 5]; 2];
 
 /// A fixed-length tap reads the oldest sample immediately before replacing it.
 /// This also supplies the input to an all-pass section without an extra read.
+#[derive(Debug)]
 struct Tap {
     start: usize,
     end: usize,
@@ -39,6 +40,7 @@ impl Tap {
 
 /// One allocation for the whole stereo matrix. As in the other Airwindows
 /// reverbs, the right channel traverses columns from right to left.
+#[derive(Debug)]
 struct Matrix<const N: usize> {
     storage: Box<[f64]>,
     taps: [[[Tap; N]; N]; 2],
@@ -107,6 +109,7 @@ fn diffuse([a, b, c, d, e]: [f64; 5]) -> [f64; 5] {
     ]
 }
 
+#[derive(Debug)]
 struct Tank {
     delays: Matrix<5>,
     feedback: Taps,
@@ -143,6 +146,7 @@ fn average(current: f64, previous: &mut f64) -> f64 {
     (current + std::mem::replace(previous, current)) * 0.5
 }
 
+#[derive(Debug)]
 struct Mix {
     wet: f64,
     dry: f64,
@@ -163,13 +167,15 @@ impl Mix {
     }
 }
 
-pub(crate) enum Drive {
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Drive {
     Parabolic,
     HalfLevel,
     Sine,
 }
 
-pub(crate) trait ClassicTuning: Send {
+pub trait ClassicTuning: Send {
     const EARLY: [[usize; 3]; 3];
     const TAIL: [[usize; 5]; 5];
     const DAMPING_SCALE: f64;
@@ -221,6 +227,7 @@ impl Drive {
     }
 }
 
+#[derive(Debug)]
 struct Input {
     smoothing: [Frame; 2],
     low_cut: [Frame; 2],
@@ -267,6 +274,7 @@ impl Input {
     }
 }
 
+#[derive(Debug)]
 struct Output {
     gain: Frame,
     smoothing: [Frame; 3],
@@ -297,7 +305,7 @@ impl Output {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Damping {
     filters: [biquad::Stereo; 4],
     smoothing: [Frame; 5],
@@ -331,7 +339,8 @@ impl Damping {
 // subdivision, the internal rate rounds to 88200 Hz. Store half a second.
 const MAX_PREDELAY: usize = 44100;
 
-pub(crate) struct Classic<T> {
+#[derive(Debug)]
+pub struct Classic<T> {
     input: Input,
     early: Matrix<3>,
     predelay: [Delay; 2],
@@ -419,7 +428,7 @@ impl<T: ClassicTuning> Kernel<5> for Classic<T> {
     }
 }
 
-pub(crate) trait ModulatedTuning: Send {
+pub trait ModulatedTuning: Send {
     const TAIL: [[usize; 5]; 5];
     const BASS_DELAY: usize;
     fn regen(curve: f64) -> f64;
@@ -428,6 +437,7 @@ pub(crate) trait ModulatedTuning: Send {
 
 const MODULATED_PREDELAY: usize = 16000;
 
+#[derive(Debug)]
 struct BassDelay {
     predelay: Delay,
     previous: f64,
@@ -467,6 +477,7 @@ impl BassDelay {
     }
 }
 
+#[derive(Debug)]
 struct Vibrato {
     phase: Frame,
     previous: Frame,
@@ -500,6 +511,7 @@ impl Vibrato {
     }
 }
 
+#[derive(Debug)]
 struct Decay {
     regen: f64,
     blur: f64,
@@ -518,7 +530,7 @@ impl Decay {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Feedback {
     bias: f64,
     previous: f64,
@@ -535,7 +547,8 @@ impl Feedback {
     }
 }
 
-pub(crate) struct Modulated<T> {
+#[derive(Debug)]
+pub struct Modulated<T> {
     sampler: Resampler,
     input: [BassDelay; 2],
     tank: Tank,

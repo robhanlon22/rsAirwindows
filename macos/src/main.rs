@@ -4,7 +4,8 @@
 mod build;
 mod bundle;
 
-use airwindows_dsp::{CATALOG, Descriptor, MODULES};
+use airwindows_catalog::{CATALOG, MODULES};
+use airwindows_dsp::Descriptor;
 use clap::Parser;
 use std::collections::HashSet;
 use std::fs;
@@ -68,7 +69,7 @@ impl Selection {
                         for &(desc, module) in chunk {
                             for &format in self.formats {
                                 let binary = binaries.join(format!("lib{module}_{format}.dylib"));
-                                build::audit(&binary, module)?;
+                                build::audit(root, &binary, module, format)?;
                                 bundle::package(
                                     root,
                                     &binary,

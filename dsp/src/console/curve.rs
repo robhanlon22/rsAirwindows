@@ -1,33 +1,33 @@
 //! Memoryless transfer curves used in the individual and selectable console models.
-pub(crate) fn cubic(x: f64) -> f64 {
+pub fn cubic(x: f64) -> f64 {
     x * x.abs() * x.abs()
 }
 
-pub(crate) fn arcsine(x: f64) -> f64 {
+pub fn arcsine(x: f64) -> f64 {
     x.clamp(-1.0, 1.0).asin()
 }
 
-pub(crate) fn zero_channel(x: f64) -> f64 {
+pub fn zero_channel(x: f64) -> f64 {
     let x = x.clamp(-1.4137166941154, 1.4137166941154);
     x / 2.0 * (2.8274333882308 - x.abs())
 }
 
-pub(crate) fn zero_buss(x: f64) -> f64 {
+pub fn zero_buss(x: f64) -> f64 {
     let x = x.clamp(-2.8, 2.8);
     x * 2.0 / (3.0 - x.abs())
 }
 
-pub(crate) fn seven_channel(x: f64) -> f64 {
+pub fn seven_channel(x: f64) -> f64 {
     let x = x.clamp(-1.097, 1.097);
     spiral(x) * 0.8 + x.sin() * 0.2
 }
 
-pub(crate) fn spiral(x: f64) -> f64 {
+pub fn spiral(x: f64) -> f64 {
     let magnitude = if x == 0.0 { 1.0 } else { x.abs() };
     (x * x.abs()).sin() / magnitude
 }
 
-pub(crate) fn seven_buss(x: f64) -> f64 {
+pub fn seven_buss(x: f64) -> f64 {
     let x = x.clamp(-1.0, 1.0);
     let magnitude = if x == 0.0 { 1.0 } else { x.abs() };
     (x * x.abs()).asin() / magnitude * 0.6180339887498949 + x.asin() * 0.381966011250105
@@ -36,31 +36,32 @@ pub(crate) fn seven_buss(x: f64) -> f64 {
 /// The asymmetric fourth-power transfer used before transient compensation.
 /// Keep 12 dB of headroom in the biased signal, as in ChannelX. The caller
 /// handles zero gain before applying the inverse scale.
-pub(crate) fn bias(sample: f64, gain: f64) -> f64 {
+pub fn bias(sample: f64, gain: f64) -> f64 {
     let x = (sample * gain).clamp(-4.0, 4.0);
     (x * x * -0.166666666666666 * (x * x) + x) / gain
 }
 
 // The ninth-order expansion diverges under overload. Keep the channel's
 // useful range and the bus's extra 6 dB of summing headroom.
-pub(crate) fn bit_shift_channel(x: f64) -> f64 {
+pub fn bit_shift_channel(x: f64) -> f64 {
     let x = x.clamp(-4.0, 4.0);
     x + (x.powf(5.0) / 128.0 + x.powf(9.0) / 262144.0 - (x.powf(3.0) / 8.0 + x.powf(7.0) / 4096.0))
 }
 
-pub(crate) fn bit_shift_buss(x: f64) -> f64 {
+pub fn bit_shift_buss(x: f64) -> f64 {
     let x = x.clamp(-2.0, 2.0);
     x + (x.powf(3.0) / 4.0 + x.powf(5.0) / 8.0 + x.powf(7.0) / 16.0 + x.powf(9.0) / 32.0)
 }
 
-pub(crate) struct Tube {
-    pub(crate) order: i32,
-    pub(crate) attenuation: f64,
+#[derive(Debug)]
+pub struct Tube {
+    pub order: i32,
+    pub attenuation: f64,
     gain: f64,
 }
 
 impl Tube {
-    pub(crate) fn new(control: f32, steps: f64) -> Self {
+    pub fn new(control: f32, steps: f64) -> Self {
         let order = (steps * (1.0 - f64::from(control)) + 1.0) as i32;
         Self {
             order,
@@ -69,7 +70,7 @@ impl Tube {
         }
     }
 
-    pub(crate) fn saturate(&self, x: f64) -> f64 {
+    pub fn saturate(&self, x: f64) -> f64 {
         let mut power = x;
         for _ in 0..self.order {
             power *= x;
@@ -81,13 +82,14 @@ impl Tube {
     }
 }
 
-pub(crate) struct Density {
+#[derive(Debug)]
+pub struct Density {
     drive: f64,
     blend: f64,
 }
 
 impl Density {
-    pub(crate) fn new(control: f64) -> Self {
+    pub fn new(control: f64) -> Self {
         let amount = control * 5.0 - 1.0;
         let mut blend = amount.abs();
         while blend > 1.0 {
@@ -99,7 +101,7 @@ impl Density {
         }
     }
 
-    pub(crate) fn process(&self, mut x: f64) -> f64 {
+    pub fn process(&self, mut x: f64) -> f64 {
         use crate::clip::SINE_LIMIT;
         let mut count = self.drive;
         while count > 1.0 {
@@ -127,7 +129,7 @@ fn stage(x: f64, amount: f64) -> f64 {
     (x - x * factor * factor) * (1.0 + amount)
 }
 
-pub(crate) fn drive_curve(mut x: f64, mut drive: f64) -> f64 {
+pub fn drive_curve(mut x: f64, mut drive: f64) -> f64 {
     x = x.clamp(-1.0, 1.0);
     while drive > 0.6 {
         drive -= 0.6;

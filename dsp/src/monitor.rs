@@ -9,11 +9,12 @@ use crate::{
 
 type Frame = [f64; 2];
 
-pub(crate) const MODES: Menu = Menu::new(&[
+pub const MODES: Menu = Menu::new(&[
     "Out24", "Out16", "Peaks", "Slew", "Subs", "Mono", "Side", "Vinyl", "Aurat", "MonoRat",
     "MonoLat", "Phone", "Cans A", "Cans B", "Cans C", "Cans D", "V Trick",
 ]);
 
+#[derive(Debug)]
 struct Allpass {
     history: Box<[Frame]>,
     position: usize,
@@ -61,7 +62,7 @@ impl Allpass {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Listening {
     band: biquad::Stereo,
     subs: [SubsOnly; 2],
@@ -145,8 +146,8 @@ impl Listening {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Monitor<Q> {
+#[derive(Debug, Default)]
+pub struct Monitor<Q> {
     modes: Listening,
     quantizers: [Q; 2],
     noise: noise::Stereo,

@@ -9,7 +9,8 @@ const RATES: [f64; 8] = [
     0.003251, 0.002999, 0.002917, 0.002749, 0.002503, 0.002423, 0.002146, 0.002088,
 ];
 
-pub(crate) struct Settings {
+#[derive(Debug)]
+pub struct Settings {
     pub cutoff: f64,
     pub size: f64,
     pub damping: f64,
@@ -19,6 +20,7 @@ pub(crate) struct Settings {
     pub wet: f64,
 }
 
+#[derive(Debug)]
 struct Tuning {
     lengths: [usize; 13],
     blend: f64,
@@ -39,6 +41,7 @@ impl Settings {
     }
 }
 
+#[derive(Debug)]
 struct Channel {
     delays: [Delay; 13],
     phase: [f64; 8],
@@ -99,7 +102,8 @@ impl Channel {
     }
 }
 
-pub(crate) struct Tank {
+#[derive(Debug)]
+pub struct Tank {
     filters: [biquad::Stereo; 3],
     channels: [Channel; 2],
     noise: noise::Stereo,
@@ -125,7 +129,7 @@ impl Tank {
         }
     }
 
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.seed_phases();
         self.noise = Default::default();
         self.filters = Default::default();
@@ -135,7 +139,7 @@ impl Tank {
         }
     }
 
-    pub(crate) fn render(
+    pub fn render(
         &mut self,
         precision: Precision,
         s: Settings,

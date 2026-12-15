@@ -1,6 +1,6 @@
 //! The guitar models split each stage into successive residual bands.
 //! Keep the second position update, which uses the newly filtered sample.
-#[derive(Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 struct Pole {
     position: f64,
     angle: f64,
@@ -16,7 +16,8 @@ impl Pole {
     }
 }
 
-pub(crate) struct Stack<const N: usize> {
+#[derive(Debug)]
+pub struct Stack<const N: usize> {
     poles: Box<[[Pole; N]]>,
 }
 
@@ -29,11 +30,11 @@ impl<const N: usize> Default for Stack<N> {
 }
 
 impl<const N: usize> Stack<N> {
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.poles.fill([Pole::default(); N]);
     }
 
-    pub(crate) fn equalize(
+    pub fn equalize(
         &mut self,
         i: usize,
         stage: usize,
@@ -53,7 +54,7 @@ impl<const N: usize> Stack<N> {
     }
 }
 
-pub(crate) fn voicing(params: &[f32; 10]) -> [f64; 10] {
+pub fn voicing(params: &[f32; 10]) -> [f64; 10] {
     let mut gains = [0.0; 10];
     for (pair, &control) in gains.chunks_exact_mut(2).zip(&params[1..6]) {
         pair[0] = (f64::from(control) * 2.0).sqrt();
@@ -65,7 +66,8 @@ pub(crate) fn voicing(params: &[f32; 10]) -> [f64; 10] {
     gains
 }
 
-pub(crate) struct Speaker {
+#[derive(Debug)]
+pub struct Speaker {
     low: [Pole; 35],
     high: [Pole; 35],
 }
@@ -80,7 +82,7 @@ impl Default for Speaker {
 }
 
 impl Speaker {
-    pub(crate) fn process(&mut self, mut x: f64, low: f64, high: f64) -> f64 {
+    pub fn process(&mut self, mut x: f64, low: f64, high: f64) -> f64 {
         let mut bass = x;
         let depth = 3.0 + low * 32.0;
         for pole in &mut self.low[..depth.ceil() as usize] {
@@ -94,8 +96,8 @@ impl Speaker {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Gate {
+#[derive(Debug, Default)]
+pub struct Gate {
     negative: bool,
     crossing: i32,
     release: f64,
@@ -103,7 +105,7 @@ pub(crate) struct Gate {
 }
 
 impl Gate {
-    pub(crate) fn track(&mut self, x: f64, threshold: f64) {
+    pub fn track(&mut self, x: f64, threshold: f64) {
         if x > 0.0 {
             if self.negative {
                 self.crossing = 66;
@@ -125,7 +127,7 @@ impl Gate {
         };
     }
 
-    pub(crate) fn apply(&mut self, x: f64) -> f64 {
+    pub fn apply(&mut self, x: f64) -> f64 {
         self.level = self.release.min(1.0);
         if self.level == 0.0 {
             0.0

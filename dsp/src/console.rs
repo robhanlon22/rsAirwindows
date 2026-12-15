@@ -1,28 +1,28 @@
 //! Shared console stages. Transfer curves stay independent of the host,
 //! so a processor can put a fader or an ultrasonic filter on either side.
-pub(crate) mod channel;
-pub(crate) mod curve;
-pub(crate) mod desk;
-pub(crate) mod purest;
-pub(crate) mod r;
-pub(crate) mod strip;
-pub(crate) mod x3;
+pub mod channel;
+pub mod curve;
+pub mod desk;
+pub mod purest;
+pub mod r;
+pub mod strip;
+pub mod x3;
 
 /// The clean and oversampled driver share Mackity's input law and curve.
-pub(crate) fn mackity_gain(drive: f64) -> f64 {
+pub fn mackity_gain(drive: f64) -> f64 {
     let gain = drive * 10.0;
     gain * gain
 }
 
-pub(crate) fn mackity_saturate(sample: f64) -> f64 {
+pub fn mackity_saturate(sample: f64) -> f64 {
     let x = sample.clamp(-1.0, 1.0);
     x - x.powf(5.0) * 0.1768
 }
 
 /// Snap each interpolation cycle to a whole number of samples. The
 /// control and detector clocks share this rule but advance independently.
-#[derive(Clone, Copy)]
-pub(crate) struct Timing {
+#[derive(Debug, Clone, Copy)]
+pub struct Timing {
     step: f64,
     end: f64,
 }
@@ -64,7 +64,7 @@ impl Timing {
 /// Console4, Console5 and PD ramp toward a new gain more slowly when
 /// controls keep moving. Console7 uses a shorter, block-limited ramp.
 #[derive(Debug)]
-pub(crate) struct Chase<const MINIMUM: u16 = 350> {
+pub struct Chase<const MINIMUM: u16 = 350> {
     target: f64,
     current: f64,
     speed: f64,
@@ -81,13 +81,13 @@ impl<const MINIMUM: u16> Default for Chase<MINIMUM> {
 }
 
 impl Chase {
-    pub(crate) fn set(&mut self, target: f64) {
+    pub fn set(&mut self, target: f64) {
         self.retarget(target, self.target != target, 2500.0);
     }
 }
 
 impl Chase<64> {
-    pub(crate) fn set_fader(&mut self, target: f64, frames: usize) {
+    pub fn set_fader(&mut self, target: f64, frames: usize) {
         self.retarget(target, self.current != target, frames as f64);
     }
 }
@@ -104,7 +104,7 @@ impl<const MINIMUM: u16> Chase<MINIMUM> {
         self.target = target;
     }
 
-    pub(crate) fn advance(&mut self) -> f64 {
+    pub fn advance(&mut self) -> f64 {
         self.speed = (self.speed * 0.9999 - 0.01).max(f64::from(MINIMUM));
         self.current = (self.current * self.speed + self.target) / (self.speed + 1.0);
         self.current
@@ -114,13 +114,13 @@ impl<const MINIMUM: u16> Chase<MINIMUM> {
 /// Direct form I, retaining the exact input and output delays through
 /// coefficient changes. Transposed form II has different rounding.
 #[derive(Debug, Default)]
-pub(crate) struct Lowpass {
+pub struct Lowpass {
     coefficients: [f64; 5],
     history: [[f64; 4]; 2],
 }
 
 impl Lowpass {
-    pub(crate) fn tune(&mut self, cutoff: f64, resonance: f64) {
+    pub fn tune(&mut self, cutoff: f64, resonance: f64) {
         let k = (std::f64::consts::PI * cutoff).tan();
         let norm = 1.0 / (1.0 + k / resonance + k * k);
         let a0 = k * k * norm;
@@ -133,11 +133,11 @@ impl Lowpass {
         ];
     }
 
-    pub(crate) fn filter(&mut self, frame: [f64; 2]) -> [f64; 2] {
+    pub fn filter(&mut self, frame: [f64; 2]) -> [f64; 2] {
         self.process(frame, false)
     }
 
-    pub(crate) fn filter_flushed(&mut self, frame: [f64; 2]) -> [f64; 2] {
+    pub fn filter_flushed(&mut self, frame: [f64; 2]) -> [f64; 2] {
         self.process(frame, true)
     }
 
@@ -155,29 +155,30 @@ impl Lowpass {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Average([f64; 2]);
+pub struct Average([f64; 2]);
 
 impl Average {
-    pub(crate) fn push(&mut self, frame: [f64; 2]) -> [f64; 2] {
+    pub fn push(&mut self, frame: [f64; 2]) -> [f64; 2] {
         let previous = std::mem::replace(&mut self.0, frame);
         std::array::from_fn(|i| (frame[i] + previous[i]) * 0.5)
     }
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Difference {
+pub struct Difference {
     previous: f64,
     feedback: f64,
     correction: f64,
 }
 
-pub(crate) struct Servo {
+#[derive(Debug)]
+pub struct Servo {
     trim: f64,
     bass: f64,
 }
 
 impl Servo {
-    pub(crate) fn new(rate: f64) -> Self {
+    pub fn new(rate: f64) -> Self {
         let scale = crate::math::scale(rate);
         Self {
             trim: 1e-7 / scale,
@@ -193,13 +194,13 @@ impl Difference {
         self.feedback + transfer(delta)
     }
 
-    pub(crate) fn raw(&mut self, input: f64, centering: f64, transfer: fn(f64) -> f64) -> f64 {
+    pub fn raw(&mut self, input: f64, centering: f64, transfer: fn(f64) -> f64) -> f64 {
         let output = self.integrate(input, transfer);
         self.feedback = (output * centering).clamp(-1.0, 1.0);
         output
     }
 
-    pub(crate) fn corrected(&mut self, input: f64, servo: &Servo, transfer: fn(f64) -> f64) -> f64 {
+    pub fn corrected(&mut self, input: f64, servo: &Servo, transfer: fn(f64) -> f64) -> f64 {
         let output = self.integrate(input, transfer);
         self.correction += input - output;
         self.feedback = output.clamp(-1.0, 1.0);
@@ -219,12 +220,12 @@ impl Difference {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Drive {
+pub struct Drive {
     previous: f64,
 }
 
 impl Drive {
-    pub(crate) fn blend(&mut self, dry: f64, intensity: f64) -> f64 {
+    pub fn blend(&mut self, dry: f64, intensity: f64) -> f64 {
         let shaped = dry.sin();
         let weight = (self.previous + shaped).abs() / 2.0 * intensity;
         self.previous = shaped;
@@ -232,14 +233,14 @@ impl Drive {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Cascade {
+#[derive(Debug, Default)]
+pub struct Cascade {
     filters: [Lowpass; 5],
     chase: Chase<64>,
 }
 
 impl Cascade {
-    pub(crate) fn tune(&mut self, rate: f64, frames: usize, control: f32, resonance: [f64; 5]) {
+    pub fn tune(&mut self, rate: f64, frames: usize, control: f32, resonance: [f64; 5]) {
         self.chase
             .set_fader(1.0 - (1.0 - f64::from(control)).powf(2.0), frames);
         for (filter, q) in self.filters.iter_mut().zip(resonance) {
@@ -247,7 +248,7 @@ impl Cascade {
         }
     }
 
-    pub(crate) fn process(&mut self, mut frame: [f64; 2]) -> [f64; 2] {
+    pub fn process(&mut self, mut frame: [f64; 2]) -> [f64; 2] {
         let gain = self.chase.advance();
         let drive = gain + gain * 0.62;
         for filter in &mut self.filters {

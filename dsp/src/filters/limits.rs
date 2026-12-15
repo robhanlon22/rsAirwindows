@@ -7,12 +7,12 @@ use crate::{Precision, noise};
     clippy::approx_constant,
     reason = "Use the original rounded Butterworth resonances"
 )]
-pub(crate) const FIVE: [f64; 5] = [0.50623256, 0.56116312, 0.70710678, 1.10134463, 3.19622661];
+pub const FIVE: [f64; 5] = [0.50623256, 0.56116312, 0.70710678, 1.10134463, 3.19622661];
 #[expect(
     clippy::approx_constant,
     reason = "Use the original rounded Butterworth resonances"
 )]
-pub(crate) const SEVEN: [f64; 7] = [
+pub const SEVEN: [f64; 7] = [
     4.46570214, 1.51387132, 0.93979296, 0.70710678, 0.59051105, 0.52972649, 0.50316379,
 ];
 
@@ -56,13 +56,14 @@ impl Direct {
     }
 }
 
-pub(crate) struct Cut<const N: usize, const HIGH_PASS: bool = false> {
+#[derive(Debug)]
+pub struct Cut<const N: usize, const HIGH_PASS: bool = false> {
     stages: [Direct; N],
     noise: noise::Stereo,
 }
 
 impl<const N: usize, const HIGH_PASS: bool> Cut<N, HIGH_PASS> {
-    pub(crate) fn process(
+    pub fn process(
         &mut self,
         precision: Precision,
         rate: f64,
@@ -90,13 +91,14 @@ impl<const N: usize, const HIGH_PASS: bool> Cut<N, HIGH_PASS> {
     }
 }
 
-pub(crate) struct LowpassBank<const N: usize> {
+#[derive(Debug)]
+pub struct LowpassBank<const N: usize> {
     stages: [Section; N],
     noise: noise::Stereo,
 }
 
 impl<const N: usize> LowpassBank<N> {
-    pub(crate) fn process(
+    pub fn process(
         &mut self,
         precision: Precision,
         frequency: f64,

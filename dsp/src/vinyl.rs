@@ -1,5 +1,5 @@
 //! Fractional moving averages of sample-to-sample velocity.
-pub(crate) fn weights<const N: usize>(width: f64) -> [f64; N] {
+pub fn weights<const N: usize>(width: f64) -> [f64; N] {
     let mut remaining = width;
     std::array::from_fn(|_| {
         let tap = remaining.min(1.0);
@@ -8,8 +8,8 @@ pub(crate) fn weights<const N: usize>(width: f64) -> [f64; N] {
     })
 }
 
-#[derive(Default)]
-pub(crate) struct Groove<const N: usize>
+#[derive(Debug, Default)]
+pub struct Groove<const N: usize>
 where
     [f64; N]: Default,
 {
@@ -21,7 +21,7 @@ impl<const N: usize> Groove<N>
 where
     [f64; N]: Default,
 {
-    pub(crate) fn correction(&mut self, sample: f64, weights: &[f64; N]) -> f64 {
+    pub fn correction(&mut self, sample: f64, weights: &[f64; N]) -> f64 {
         let delta = sample - self.previous;
         self.previous = sample;
         self.velocity.rotate_right(1);
@@ -34,15 +34,10 @@ where
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Wear([[Groove<20>; 2]; 4]);
+#[derive(Debug, Default)]
+pub struct Wear([[Groove<20>; 2]; 4]);
 impl Wear {
-    pub(crate) fn process(
-        &mut self,
-        mut frame: [f64; 2],
-        weights: &[f64; 20],
-        mix: [f64; 4],
-    ) -> [f64; 2] {
+    pub fn process(&mut self, mut frame: [f64; 2], weights: &[f64; 20], mix: [f64; 4]) -> [f64; 2] {
         for (stage, wet) in self.0.iter_mut().zip(mix) {
             if wet > 0.0 {
                 frame = std::array::from_fn(|i| {

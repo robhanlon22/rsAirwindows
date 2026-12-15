@@ -5,7 +5,7 @@ use std::array;
 type Frame = [f64; 2];
 type Lines = [[f64; 4]; 2];
 
-pub(crate) fn diffuse([a, b, c, d]: [f64; 4]) -> [f64; 4] {
+pub fn diffuse([a, b, c, d]: [f64; 4]) -> [f64; 4] {
     [
         a - (b + c + d),
         b - (a + c + d),
@@ -14,6 +14,7 @@ pub(crate) fn diffuse([a, b, c, d]: [f64; 4]) -> [f64; 4] {
     ]
 }
 
+#[derive(Debug)]
 struct Tank {
     delays: [[Delay; 16]; 2],
     active: &'static [usize; 16],
@@ -165,7 +166,8 @@ const STUDIOS: [[usize; 16]; 5] = [
     ],
 ];
 
-pub(crate) struct Coat {
+#[derive(Debug)]
+pub struct Coat {
     tank: Tank,
     feedback: Lines,
     gain: f64,
@@ -182,18 +184,18 @@ impl Default for Coat {
 }
 
 impl Coat {
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.tank.reset();
         self.feedback = Lines::default();
     }
 
-    pub(crate) fn tune(&mut self, select: f32, regen: f32) {
+    pub fn tune(&mut self, select: f32, regen: f32) {
         self.tank
             .select(&COATS[(f64::from(select) * 16.999) as usize]);
         self.gain = (1.0 - (1.0 - f64::from(regen)).powf(2.0)) * 0.0625;
     }
 
-    pub(crate) fn process(&mut self, input: Frame) -> Frame {
+    pub fn process(&mut self, input: Frame) -> Frame {
         let lines = self
             .tank
             .process(input, self.feedback, self.gain, None, diffuse);
@@ -202,12 +204,13 @@ impl Coat {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Headphones {
+#[derive(Debug, Default)]
+pub struct Headphones {
     room: Studio,
     noise: crate::noise::Stereo,
 }
 
+#[derive(Debug)]
 struct Studio {
     tank: Tank,
     feedback: Lines,
@@ -257,7 +260,7 @@ impl Studio {
 }
 
 impl Headphones {
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         let room = &mut self.room;
         room.tank.reset();
         room.feedback = Lines::default();
@@ -268,7 +271,7 @@ impl Headphones {
         self.noise = crate::noise::Stereo::default();
     }
 
-    pub(crate) fn render(
+    pub fn render(
         &mut self,
         precision: crate::Precision,
         rate: f64,
@@ -306,13 +309,14 @@ impl Headphones {
 
 // WoodenChest and Echojam use a summed reflection. Algebraically it is
 // the same matrix as diffuse, but the two forms round differently inside the loop.
-pub(crate) fn cross_diffusion(frame: [f64; 4]) -> [f64; 4] {
+pub fn cross_diffusion(frame: [f64; 4]) -> [f64; 4] {
     let [a, b, c, d] = frame;
     let sum = -(a + b + c + d);
     frame.map(|sample| sample * 2.0 + sum)
 }
 
-pub(crate) struct Resonator {
+#[derive(Debug)]
+pub struct Resonator {
     tank: Tank,
     feedback: Lines,
     sampler: super::render::Accumulator,
@@ -320,7 +324,8 @@ pub(crate) struct Resonator {
     presets: &'static [[usize; 16]; 17],
 }
 
-pub(crate) struct Resonance {
+#[derive(Debug)]
+pub struct Resonance {
     pub preset: f32,
     pub regen: f64,
     pub rate: f64,
@@ -329,7 +334,7 @@ pub(crate) struct Resonance {
 }
 
 impl Resonator {
-    pub(crate) fn new(presets: &'static [[usize; 16]; 17]) -> Self {
+    pub fn new(presets: &'static [[usize; 16]; 17]) -> Self {
         Self {
             tank: Tank::new(presets),
             feedback: Lines::default(),
@@ -339,7 +344,7 @@ impl Resonator {
         }
     }
 
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.tank.reset();
         self.feedback = Lines::default();
         self.sampler = Default::default();
@@ -363,7 +368,7 @@ impl Resonator {
         [b, a].map(|[a, b, c, d]| (a + b + c + d) * 0.125)
     }
 
-    pub(crate) fn render<const CROSS: bool>(
+    pub fn render<const CROSS: bool>(
         &mut self,
         precision: crate::Precision,
         settings: Resonance,
@@ -397,7 +402,7 @@ impl Resonator {
     }
 }
 
-pub(crate) fn reflections(
+pub fn reflections(
     stages: &mut [[Delay; 4]; 4],
     input: f64,
     feedback: [f64; 4],

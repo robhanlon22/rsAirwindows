@@ -1,18 +1,18 @@
 //! Shared quantization steps, noise shaping and rounding decisions.
 use crate::{Kernel, Precision, noise};
 
-pub(crate) const CD: f64 = 32768.0;
-pub(crate) const HD: f64 = 8388608.0;
+pub const CD: f64 = 32768.0;
+pub const HD: f64 = 8388608.0;
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Scale {
-    pub(crate) input: f64,
-    pub(crate) output: f64,
+pub struct Scale {
+    pub input: f64,
+    pub output: f64,
 }
 
 impl Scale {
     // The controls and the final multiplier are rounded to float in both paths.
-    pub(crate) fn new(resolution: f32, derez: f32) -> Self {
+    pub fn new(resolution: f32, derez: f32) -> Self {
         let base = if noise::RESOLUTIONS.index(resolution) == 1 {
             HD
         } else {
@@ -26,11 +26,11 @@ impl Scale {
     }
 }
 
-pub(crate) fn depth(rate: f64) -> usize {
+pub fn depth(rate: f64) -> usize {
     ((17.0 * crate::math::scale(rate)) as usize).clamp(3, 98)
 }
 
-pub(crate) trait Rounding: Default + Send {
+pub trait Rounding: Default + Send {
     const CLIP: bool = false;
     const ADVANCE_MONITOR_SEEDS: bool = true;
     fn output(&mut self, x: f64, scale: Scale, depth: usize) -> f64 {
@@ -44,8 +44,8 @@ pub(crate) trait Rounding: Default + Send {
     fn round(&mut self, scaled: f64, depth: usize) -> f64;
 }
 
-#[derive(Default)]
-pub(crate) struct Quantized<R> {
+#[derive(Debug, Default)]
+pub struct Quantized<R> {
     channels: [R; 2],
     noise: noise::Stereo,
 }
@@ -82,7 +82,7 @@ impl Rounding for Benford {
 // Monitoring2 and Dark use single precision for both storage and slope
 // accumulation. Monitoring3 and Mastering have double precision histories.
 #[derive(Debug)]
-pub(crate) struct Dark32([f32; 100]);
+pub struct Dark32([f32; 100]);
 
 impl Default for Dark32 {
     fn default() -> Self {
@@ -111,8 +111,8 @@ impl Rounding for Dark32 {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct ShapedDark {
+#[derive(Debug, Default)]
+pub struct ShapedDark {
     history: Dark,
     feedback: TenNines,
 }
@@ -128,7 +128,7 @@ impl Rounding for ShapedDark {
 // Dark chooses the integer step whose slope best matches recent history.
 // The sum and distance tests round to f32 even in the double-precision path.
 #[derive(Debug)]
-pub(crate) struct Dark {
+pub struct Dark {
     history: [f64; 100],
 }
 
@@ -141,7 +141,7 @@ impl Default for Dark {
 }
 
 impl Dark {
-    pub(crate) fn quantize(&mut self, input: f64, depth: usize) -> f64 {
+    pub fn quantize(&mut self, input: f64, depth: usize) -> f64 {
         let mut slew = 0.0_f32;
         for pair in self.history[..=depth].windows(2) {
             slew = (f64::from(slew) + (pair[1] - pair[0])) as f32;
@@ -164,7 +164,7 @@ impl Dark {
 
 // Ten Nines alternates the sign of the previous error in two leaky integrators.
 #[derive(Debug, Default)]
-pub(crate) struct TenNines {
+pub struct TenNines {
     odd: f64,
     even: f64,
     previous: f64,
@@ -174,7 +174,7 @@ pub(crate) struct TenNines {
 impl TenNines {
     const DECAY: f64 = 0.9999999999;
 
-    pub(crate) fn correction(&mut self) -> f64 {
+    pub fn correction(&mut self) -> f64 {
         let (active, other) = if self.even_phase {
             (&mut self.even, &mut self.odd)
         } else {
@@ -186,15 +186,15 @@ impl TenNines {
         *active
     }
 
-    pub(crate) fn feed_back(&mut self, shaped: f64, quantized: f64) {
+    pub fn feed_back(&mut self, shaped: f64, quantized: f64) {
         self.previous = (shaped.floor() - quantized) * Self::DECAY;
     }
 }
 
 #[derive(Debug)]
-pub(crate) struct Benford {
+pub struct Benford {
     bins: [f64; 11],
-    pub(crate) shaping: f64,
+    pub shaping: f64,
 }
 
 impl Default for Benford {
@@ -211,7 +211,7 @@ impl Benford {
         1000.0, 301.0, 176.0, 125.0, 97.0, 79.0, 67.0, 58.0, 51.0, 46.0, 1000.0,
     ];
 
-    pub(crate) fn quantize(&mut self, dry: f64) -> f64 {
+    pub fn quantize(&mut self, dry: f64) -> f64 {
         let shaped = dry - self.shaping;
         let mut decay = false;
         let (lower, lower_score) = self.score(shaped.floor(), &mut decay);
@@ -234,7 +234,7 @@ impl Benford {
 
     // The earlier CD and Naturalize algorithms round up with ceil, including
     // on exact integers. Only their unscored catch-all bin decays.
-    pub(crate) fn round_legacy(&mut self, x: f64) -> f64 {
+    pub fn round_legacy(&mut self, x: f64) -> f64 {
         let mut ignored = false;
         let (a, lower) = self.score(x.floor(), &mut ignored);
         let (b, upper) = self.score(x.ceil(), &mut ignored);
@@ -247,7 +247,7 @@ impl Benford {
         self.bins[10] /= 2.0;
         result
     }
-    pub(crate) fn shape_legacy(&mut self, x: f64, dry: f64, scale: f64) -> f64 {
+    pub fn shape_legacy(&mut self, x: f64, dry: f64, scale: f64) -> f64 {
         let output = self.round_legacy((x - self.shaping) * scale) / scale;
         self.shaping += output - dry;
         output

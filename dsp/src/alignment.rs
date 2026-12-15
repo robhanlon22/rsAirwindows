@@ -2,7 +2,8 @@
 //! automation and both directions use the same delay history.
 const LENGTH: usize = 2048;
 
-pub(crate) struct Delay<const N: usize> {
+#[derive(Debug)]
+pub struct Delay<const N: usize> {
     history: Box<[[f64; N]]>,
     cursor: usize,
 }
@@ -17,7 +18,7 @@ impl<const N: usize> Default for Delay<N> {
 }
 
 impl<const N: usize> Delay<N> {
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.history.fill([0.0; N]);
         self.cursor = 0;
     }
@@ -26,7 +27,7 @@ impl<const N: usize> Delay<N> {
         self.cursor = (self.cursor + LENGTH - 1) % LENGTH;
     }
 
-    pub(crate) fn delay(&mut self, input: [f64; N], offset: f64) -> [f64; N] {
+    pub fn delay(&mut self, input: [f64; N], offset: f64) -> [f64; N] {
         self.history[self.cursor] = input;
         let near = (self.cursor + offset as usize) % LENGTH;
         let far = (near + 1) % LENGTH;
@@ -39,7 +40,7 @@ impl<const N: usize> Delay<N> {
 }
 
 impl Delay<1> {
-    pub(crate) fn align(&mut self, mut pair: [f64; 2], offset: f64) -> [f64; 2] {
+    pub fn align(&mut self, mut pair: [f64; 2], offset: f64) -> [f64; 2] {
         if offset == 0.0 {
             // The original cursor advances without recording at zero offset.
             self.advance();

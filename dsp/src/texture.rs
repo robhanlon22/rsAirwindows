@@ -1,13 +1,14 @@
 //! Signal-controlled noise synthesis for Texturize and its mid/side variant.
 
-pub(crate) struct Settings {
+#[derive(Debug)]
+pub struct Settings {
     brightness: f64,
     dynamics: f64,
     wet: f64,
 }
 
 impl Settings {
-    pub(crate) fn new([brightness, dynamics, wet]: [f32; 3], rate: f64) -> Self {
+    pub fn new([brightness, dynamics, wet]: [f32; 3], rate: f64) -> Self {
         Self {
             brightness: (f64::from(brightness).powf(2.0) * 4.0 + 0.71) / crate::math::scale(rate),
             dynamics: f64::from(dynamics).powf(2.0),
@@ -28,7 +29,8 @@ impl Settings {
     }
 }
 
-pub(crate) struct Channel {
+#[derive(Debug)]
+pub struct Channel {
     positive: bool,
     add: bool,
     walk: f64,
@@ -66,7 +68,7 @@ impl Channel {
         self.add = !self.add;
     }
 
-    pub(crate) fn process(&mut self, dry: f64, seed: u32, settings: &Settings) -> f64 {
+    pub fn process(&mut self, dry: f64, seed: u32, settings: &Settings) -> f64 {
         self.advance(dry, seed);
         let sample = settings.shape(dry);
         let noise = (self.walk * (0.2 - settings.dynamics * 0.125) * sample.abs()).sin();

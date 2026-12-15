@@ -1,9 +1,10 @@
 use super::Dynamics;
 
-pub(crate) type Curve = Follower<1>;
-pub(crate) type Recurve = Follower<2>;
+pub type Curve = Follower<1>;
+pub type Recurve = Follower<2>;
 
-pub(crate) struct Follower<const MAX_GAIN: u8>(f64);
+#[derive(Debug)]
+pub struct Follower<const MAX_GAIN: u8>(f64);
 impl<const MAX_GAIN: u8> Default for Follower<MAX_GAIN> {
     fn default() -> Self {
         Self(f64::from(MAX_GAIN))

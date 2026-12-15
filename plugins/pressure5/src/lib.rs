@@ -1,0 +1,245 @@
+//! Pressure5 · Airwindows (MIT)
+#![forbid(unsafe_code)]
+#![expect(
+    clippy::approx_constant,
+    reason = "Keep the rounded coefficients used by the original processor"
+)]
+
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clip, math, noise};
+
+/// Host metadata and constructor for this processor.
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
+    "Pressure5",
+    "rsprs5",
+    &[
+        Parameter::new("Pressre", 0.0),
+        Parameter::new("Speed", 0.25),
+        Parameter::new("Mewines", 1.0),
+        Parameter::new("PawClaw", 0.5),
+        Parameter::new("Output", 0.5),
+        Parameter::new("Dry/Wet", 1.0),
+    ],
+)
+.with_latency(1);
+
+const FIX_FREQ: usize = 0;
+const FIX_RESO: usize = 1;
+const FIX_A0: usize = 2;
+const FIX_A1: usize = 3;
+const FIX_A2: usize = 4;
+const FIX_B1: usize = 5;
+const FIX_B2: usize = 6;
+const FIX_S_L1: i32 = 7;
+const FIX_S_L2: usize = 8;
+const FIX_S_R1: usize = 9;
+const FIX_S_R2: usize = 10;
+#[derive(Debug)]
+struct State {
+    mu_vary: f64,
+    mu_attack: f64,
+    mu_new_speed: f64,
+    mu_speed_a: f64,
+    mu_speed_b: f64,
+    mu_coefficient_a: f64,
+    mu_coefficient_b: f64,
+    flip: bool,
+    fix_a: [f64; 13],
+    fix_b: [f64; 13],
+    clip_l: clip::ClipOnly2,
+    clip_r: clip::ClipOnly2,
+    slew_max: f64,
+    noise: noise::Stereo,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            mu_vary: 1.0,
+            mu_attack: 0.0,
+            mu_new_speed: 0.0,
+            mu_speed_a: 10000.0,
+            mu_speed_b: 10000.0,
+            mu_coefficient_a: 1.0,
+            mu_coefficient_b: 1.0,
+            flip: false,
+            fix_a: [0.0; 13],
+            fix_b: [0.0; 13],
+            clip_l: Default::default(),
+            clip_r: Default::default(),
+            slew_max: 0.0,
+            noise: noise::Stereo::default(),
+        }
+    }
+}
+
+impl Kernel<6> for State {
+    fn render(
+        &mut self,
+        precision: Precision,
+        sample_rate: f64,
+        params: &[f32; 6],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let &[
+            control_pressre,
+            control_speed,
+            control_mewines,
+            control_paw_claw,
+            control_output,
+            control_dry_wet,
+        ] = params;
+        let overallscale = math::scale(sample_rate);
+        let threshold: f64 = 1.0 - f64::from(control_pressre) * 0.95;
+        let mu_makeup_gain: f64 = 1.0 / threshold;
+        let mut release = f64::powf(1.28 - f64::from(control_speed), 5.0) * 32768.0;
+        let mut fastest = f64::sqrt(release);
+        release /= overallscale;
+        fastest /= overallscale;
+        let mewiness_ref = f64::from(control_mewines);
+        let paws_claws: f64 = -(f64::from(control_paw_claw) - 0.5) * 1.618033988749895;
+        let output_gain = f64::powf(f64::from(control_output) * 2.0, 2.0);
+        let wet = f64::from(control_dry_wet);
+        self.fix_a[FIX_FREQ] = 24000.0 / sample_rate;
+        self.fix_a[FIX_RESO] = 0.7071;
+        let k = f64::tan(std::f64::consts::PI * self.fix_a[FIX_FREQ]);
+        let norm: f64 = 1.0 / (1.0 + k / self.fix_a[FIX_RESO] + k * k);
+        self.fix_a[FIX_A0] = k * k * norm;
+        self.fix_a[FIX_A1] = 2.0 * self.fix_a[FIX_A0];
+        self.fix_a[FIX_A2] = self.fix_a[FIX_A0];
+        self.fix_a[FIX_B1] = 2.0 * (k * k - 1.0) * norm;
+        self.fix_a[FIX_B2] = (1.0 - k / self.fix_a[FIX_RESO] + k * k) * norm;
+        {
+            let mut x: i32 = 0;
+            while x < FIX_S_L1 {
+                self.fix_b[x as usize] = self.fix_a[x as usize];
+                x += 1;
+            }
+        }
+        for (left_sample, right_sample) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
+            input_sample_l *= mu_makeup_gain;
+            input_sample_r *= mu_makeup_gain;
+            if self.fix_a[FIX_FREQ] < 0.4999 {
+                let mut temp: f64 =
+                    input_sample_l * self.fix_a[FIX_A0] + self.fix_a[FIX_S_L1 as usize];
+                self.fix_a[FIX_S_L1 as usize] = input_sample_l * self.fix_a[FIX_A1]
+                    - temp * self.fix_a[FIX_B1]
+                    + self.fix_a[FIX_S_L2];
+                self.fix_a[FIX_S_L2] =
+                    input_sample_l * self.fix_a[FIX_A2] - temp * self.fix_a[FIX_B2];
+                input_sample_l = temp;
+                temp = input_sample_r * self.fix_a[FIX_A0] + self.fix_a[FIX_S_R1];
+                self.fix_a[FIX_S_R1] = input_sample_r * self.fix_a[FIX_A1]
+                    - temp * self.fix_a[FIX_B1]
+                    + self.fix_a[FIX_S_R2];
+                self.fix_a[FIX_S_R2] =
+                    input_sample_r * self.fix_a[FIX_A2] - temp * self.fix_a[FIX_B2];
+                input_sample_r = temp;
+            }
+            let mut input_sense = f64::abs(input_sample_l);
+            if f64::abs(input_sample_r) > input_sense {
+                input_sense = f64::abs(input_sample_r);
+            }
+            let mut mewiness = f64::sin(mewiness_ref + self.slew_max * paws_claws);
+            let mut positivemu: bool = true;
+            if mewiness < 0.0 {
+                positivemu = false;
+                mewiness = -mewiness;
+            }
+            if self.flip {
+                if input_sense > threshold {
+                    self.mu_vary = threshold / input_sense;
+                    self.mu_attack = f64::sqrt(f64::abs(self.mu_speed_a));
+                    self.mu_coefficient_a *= self.mu_attack - 1.0;
+                    if self.mu_vary < threshold {
+                        self.mu_coefficient_a += threshold;
+                    } else {
+                        self.mu_coefficient_a += self.mu_vary;
+                    }
+                    self.mu_coefficient_a /= self.mu_attack;
+                } else {
+                    self.mu_coefficient_a *= self.mu_speed_a * self.mu_speed_a - 1.0;
+                    self.mu_coefficient_a += 1.0;
+                    self.mu_coefficient_a /= self.mu_speed_a * self.mu_speed_a;
+                }
+                self.mu_new_speed = self.mu_speed_a * (self.mu_speed_a - 1.0);
+                self.mu_new_speed = self.mu_new_speed + f64::abs(input_sense * release) + fastest;
+                self.mu_speed_a = self.mu_new_speed / self.mu_speed_a;
+            } else {
+                if input_sense > threshold {
+                    self.mu_vary = threshold / input_sense;
+                    self.mu_attack = f64::sqrt(f64::abs(self.mu_speed_b));
+                    self.mu_coefficient_b *= self.mu_attack - 1.0;
+                    if self.mu_vary < threshold {
+                        self.mu_coefficient_b += threshold;
+                    } else {
+                        self.mu_coefficient_b += self.mu_vary;
+                    }
+                    self.mu_coefficient_b /= self.mu_attack;
+                } else {
+                    self.mu_coefficient_b *= self.mu_speed_b * self.mu_speed_b - 1.0;
+                    self.mu_coefficient_b += 1.0;
+                    self.mu_coefficient_b /= self.mu_speed_b * self.mu_speed_b;
+                }
+                self.mu_new_speed = self.mu_speed_b * (self.mu_speed_b - 1.0);
+                self.mu_new_speed = self.mu_new_speed + f64::abs(input_sense * release) + fastest;
+                self.mu_speed_b = self.mu_new_speed / self.mu_speed_b;
+            }
+            let mut coefficient: f64;
+            if self.flip {
+                if positivemu {
+                    coefficient = f64::powf(self.mu_coefficient_a, 2.0);
+                } else {
+                    coefficient = f64::sqrt(self.mu_coefficient_a);
+                }
+                coefficient = coefficient * mewiness + self.mu_coefficient_a * (1.0 - mewiness);
+                input_sample_l *= coefficient;
+                input_sample_r *= coefficient;
+            } else {
+                if positivemu {
+                    coefficient = f64::powf(self.mu_coefficient_b, 2.0);
+                } else {
+                    coefficient = f64::sqrt(self.mu_coefficient_b);
+                }
+                coefficient = coefficient * mewiness + self.mu_coefficient_b * (1.0 - mewiness);
+                input_sample_l *= coefficient;
+                input_sample_r *= coefficient;
+            }
+            if output_gain != 1.0 {
+                input_sample_l *= output_gain;
+                input_sample_r *= output_gain;
+            }
+            self.flip = !self.flip;
+            if self.fix_b[FIX_FREQ] < 0.49999 {
+                let mut temp: f64 =
+                    input_sample_l * self.fix_b[FIX_A0] + self.fix_b[FIX_S_L1 as usize];
+                self.fix_b[FIX_S_L1 as usize] = input_sample_l * self.fix_b[FIX_A1]
+                    - temp * self.fix_b[FIX_B1]
+                    + self.fix_b[FIX_S_L2];
+                self.fix_b[FIX_S_L2] =
+                    input_sample_l * self.fix_b[FIX_A2] - temp * self.fix_b[FIX_B2];
+                input_sample_l = temp;
+                temp = input_sample_r * self.fix_b[FIX_A0] + self.fix_b[FIX_S_R1];
+                self.fix_b[FIX_S_R1] = input_sample_r * self.fix_b[FIX_A1]
+                    - temp * self.fix_b[FIX_B1]
+                    + self.fix_b[FIX_S_R2];
+                self.fix_b[FIX_S_R2] =
+                    input_sample_r * self.fix_b[FIX_A2] - temp * self.fix_b[FIX_B2];
+                input_sample_r = temp;
+            }
+            [input_sample_l, input_sample_r] =
+                math::mix(dry, [input_sample_l, input_sample_r], wet);
+            self.slew_max = f64::abs(input_sample_l - self.clip_l.previous());
+            if self.slew_max < f64::abs(input_sample_r - self.clip_r.previous()) {
+                self.slew_max = f64::abs(input_sample_r - self.clip_r.previous());
+            }
+            input_sample_l = self.clip_l.process(input_sample_l);
+            input_sample_r = self.clip_r.process(input_sample_r);
+            [*left_sample, *right_sample] = self
+                .noise
+                .output([input_sample_l, input_sample_r], precision);
+        }
+    }
+}

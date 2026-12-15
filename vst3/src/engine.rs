@@ -171,7 +171,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airwindows_dsp::CATALOG;
+    use airwindows_catalog::CATALOG;
 
     #[test]
     fn reactivation_starts_with_a_fresh_instance_and_preserves_parameters() {

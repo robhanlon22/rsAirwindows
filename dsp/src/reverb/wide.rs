@@ -8,7 +8,7 @@ use super::{
 use crate::{Kernel, Precision};
 use std::array;
 
-pub(crate) trait Profile: Send {
+pub trait Profile: Send {
     const LENGTHS: [[usize; 4]; 4];
 
     fn gain(_precision: Precision) -> f64 {
@@ -20,6 +20,7 @@ pub(crate) trait Profile: Send {
     }
 }
 
+#[derive(Debug)]
 struct Tank {
     banks: Banks<4>,
     feedback: [[f64; 4]; 2],
@@ -56,7 +57,8 @@ impl Tank {
     }
 }
 
-pub(crate) struct Room<P> {
+#[derive(Debug)]
+pub struct Room<P> {
     stereo: Tank,
     mono: Tank,
     room: Accumulator,

@@ -2,14 +2,15 @@
 //! a signal-dependent high-pass and a three-sample slew detector.
 use super::curve;
 
-pub(crate) struct Model {
-    pub(crate) bass: f64,
-    pub(crate) slew: f64,
-    pub(crate) cutoff: f64,
+#[derive(Debug)]
+pub struct Model {
+    pub bass: f64,
+    pub slew: f64,
+    pub cutoff: f64,
 }
 
 impl Model {
-    pub(crate) fn new(index: usize, scale: f64) -> Self {
+    pub fn new(index: usize, scale: f64) -> Self {
         let (bass, slew, cutoff) = match index {
             1 => (0.004096, 0.59969536, 27216.0), // API
             2 => (0.004913, 0.84934656, 23011.0), // SSL
@@ -25,7 +26,7 @@ impl Model {
     }
 }
 
-pub(crate) fn limit(sample: f64, previous: f64, threshold: f64) -> f64 {
+pub fn limit(sample: f64, previous: f64, threshold: f64) -> f64 {
     constrain(sample, previous, sample - previous, threshold)
 }
 
@@ -39,10 +40,10 @@ fn constrain(sample: f64, previous: f64, delta: f64, limit: f64) -> f64 {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Slew([f64; 3]);
+#[derive(Debug, Default)]
+pub struct Slew([f64; 3]);
 impl Slew {
-    pub(crate) fn limit(&mut self, x: f64, threshold: f64) -> f64 {
+    pub fn limit(&mut self, x: f64, threshold: f64) -> f64 {
         let [a, b, c] = self.0;
         let delta = (b - c) * 0.381966011250105 - (a - b) * 0.6180339887498949 + (x - a);
         let y = constrain(x, a, delta, threshold);
@@ -51,12 +52,12 @@ impl Slew {
     }
 }
 
-pub(crate) fn highpass(sample: f64, bass: &mut f64, amount: f64) -> f64 {
+pub fn highpass(sample: f64, bass: &mut f64, amount: f64) -> f64 {
     *bass = *bass * (1.0 - amount) + sample * amount;
     sample - *bass
 }
 
-pub(crate) fn rectifier(x: f64, density: f64) -> f64 {
+pub fn rectifier(x: f64, density: f64) -> f64 {
     let phase = x.abs() * crate::clip::SINE_LIMIT;
     let shaped = if phase > crate::clip::SINE_LIMIT {
         1.0
@@ -71,17 +72,18 @@ pub(crate) fn rectifier(x: f64, density: f64) -> f64 {
     }
 }
 
-pub(crate) fn spiral(x: f64) -> f64 {
+pub fn spiral(x: f64) -> f64 {
     curve::spiral(x.clamp(-1.0, 1.0) * 1.2533141373155)
 }
 
-pub(crate) struct Drive {
+#[derive(Debug)]
+pub struct Drive {
     density: f64,
     thickness: f64,
 }
 
 impl Drive {
-    pub(crate) fn new(control: f32) -> Self {
+    pub fn new(control: f32) -> Self {
         let amount = f64::from(control) * 2.0;
         Self {
             density: amount.min(1.0),
@@ -89,7 +91,7 @@ impl Drive {
         }
     }
 
-    pub(crate) fn track_bass(&self, x: f64, bass: &mut f64, amount: f64) -> f64 {
+    pub fn track_bass(&self, x: f64, bass: &mut f64, amount: f64) -> f64 {
         let nonlinearity = 5.0 - self.density;
         let scale = (2.0 - (x + nonlinearity) / nonlinearity).abs();
         let feedback = 1.0 - amount * scale;
@@ -103,7 +105,7 @@ impl Drive {
         *bass
     }
 
-    pub(crate) fn saturate(&self, sample: f64) -> f64 {
+    pub fn saturate(&self, sample: f64) -> f64 {
         self.blend(
             sample,
             spiral(sample),
@@ -111,7 +113,7 @@ impl Drive {
         )
     }
 
-    pub(crate) fn blend(&self, dry: f64, distorted: f64, thick: f64) -> f64 {
+    pub fn blend(&self, dry: f64, distorted: f64, thick: f64) -> f64 {
         if self.density < 1.0 {
             dry * (1.0 - self.density) + distorted * self.density
         } else if self.thickness > 0.0 {
@@ -122,10 +124,10 @@ impl Drive {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Atmosphere([f64; 13]);
+#[derive(Debug, Default)]
+pub struct Atmosphere([f64; 13]);
 impl Atmosphere {
-    pub(crate) fn thresholds(rate: f64) -> [f64; 13] {
+    pub fn thresholds(rate: f64) -> [f64; 13] {
         let scale = crate::math::scale(rate);
         [
             0.618033988749894,
@@ -145,7 +147,7 @@ impl Atmosphere {
         .map(|x| x / scale)
     }
 
-    pub(crate) fn constrain(&mut self, dry: f64, mut shaped: f64, thresholds: &[f64; 13]) -> f64 {
+    pub fn constrain(&mut self, dry: f64, mut shaped: f64, thresholds: &[f64; 13]) -> f64 {
         for (&previous, &threshold) in self.0.iter().zip(thresholds) {
             shaped = limit(shaped, previous, threshold);
         }

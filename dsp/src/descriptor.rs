@@ -60,26 +60,38 @@ pub(crate) enum Scale {
 
 /// A menu and its exact bin boundaries, shared by the kernel and host.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Menu {
-    pub(crate) labels: &'static [&'static str],
+pub struct Menu {
+    /// Host-visible choices in zero-based selector order.
+    pub labels: &'static [&'static str],
     select: fn(f64, f64) -> usize,
 }
 
 impl Menu {
-    /// Original VST selectors keep the upper endpoint in the last bin.
-    pub(crate) const fn new(labels: &'static [&'static str]) -> Self {
+    /// Use the original VST bin boundaries, including the upper endpoint.
+    ///
+    /// # Panics
+    /// Panics if fewer than two labels are supplied or any label is empty.
+    pub const fn new(labels: &'static [&'static str]) -> Self {
         Self::with_selector(labels, |x, count| (x * (count - 0.001)) as usize)
     }
 
-    /// Original AU selectors round a one-based Float32 index to the nearest integer.
-    pub(crate) const fn indexed(labels: &'static [&'static str]) -> Self {
+    /// Round a one-based `f32` index to the nearest integer as in the original AU.
+    ///
+    /// # Panics
+    /// Panics if fewer than two labels are supplied or any label is empty.
+    pub const fn indexed(labels: &'static [&'static str]) -> Self {
         Self::with_selector(labels, |x, count| {
             let raw = (1.0 + x * (count - 1.0)) as f32;
             (f64::from(raw) + 0.5).floor() as usize - 1
         })
     }
 
-    pub(crate) const fn with_selector(
+    /// Supply custom bin boundaries. The selector receives the normalized
+    /// value and label count and must return a zero-based index into `labels`.
+    ///
+    /// # Panics
+    /// Panics if fewer than two labels are supplied or any label is empty.
+    pub const fn with_selector(
         labels: &'static [&'static str],
         select: fn(f64, f64) -> usize,
     ) -> Self {
@@ -92,14 +104,18 @@ impl Menu {
         Self { labels, select }
     }
 
-    /// Both callers supply a finite, normalized control at kernel precision.
-    pub(crate) fn index(self, value: f32) -> usize {
+    /// Return the zero-based label index for a finite value in `0.0..=1.0`.
+    pub fn index(self, value: f32) -> usize {
         (self.select)(f64::from(value), self.labels.len() as f64)
     }
 }
 
 impl Parameter {
-    pub(crate) const fn new(name: &'static str, default: f32) -> Self {
+    /// Create a continuous control with a normalized default and readout.
+    ///
+    /// # Panics
+    /// Panics if `name` is empty or `default` is nonfinite or outside `0.0..=1.0`.
+    pub const fn new(name: &'static str, default: f32) -> Self {
         assert!(!name.is_empty());
         assert!(default >= 0.0 && default <= 1.0);
         Self {
@@ -110,11 +126,16 @@ impl Parameter {
         }
     }
 
-    pub(crate) const fn unit(self, unit: &'static str) -> Self {
+    /// Set the suffix shown next to the value and accepted in text edits.
+    pub const fn unit(self, unit: &'static str) -> Self {
         Self { unit, ..self }
     }
 
-    pub(crate) const fn linear(self, min: f64, max: f64) -> Self {
+    /// Map the normalized endpoints to `min` and `max` with linear interpolation.
+    ///
+    /// # Panics
+    /// Panics unless `max - min` is finite and positive.
+    pub const fn linear(self, min: f64, max: f64) -> Self {
         let span = max - min;
         assert!(span.is_finite() && span > 0.0);
         Self {
@@ -125,25 +146,24 @@ impl Parameter {
 
     /// Monotonically increasing, possibly quantized. The host inverts the
     /// same function for text edits.
-    pub(crate) const fn curve(self, curve: fn(f64) -> f64) -> Self {
+    pub const fn curve(self, curve: fn(f64) -> f64) -> Self {
         Self {
             scale: Scale::Curve(curve),
             ..self
         }
     }
 
-    pub(crate) const fn custom(
-        self,
-        display: fn(f64) -> f64,
-        parse: fn(&str) -> Option<f64>,
-    ) -> Self {
+    /// Pair a normalized-to-display mapping with a parser for the unitless text.
+    /// Return a normalized value for valid edits and `None` for invalid edits.
+    pub const fn custom(self, display: fn(f64) -> f64, parse: fn(&str) -> Option<f64>) -> Self {
         Self {
             scale: Scale::Custom(display, parse),
             ..self
         }
     }
 
-    pub(crate) const fn menu(self, menu: Menu) -> Self {
+    /// Display a named choice using the same selector as the kernel.
+    pub const fn menu(self, menu: Menu) -> Self {
         Self {
             scale: Scale::Menu(menu),
             ..self
@@ -152,7 +172,7 @@ impl Parameter {
 
     /// Linear amplitude in [0, 1], including silence. Only parameters opting
     /// into this scale reference the logarithmic conversion functions.
-    pub(crate) const fn decibels(self) -> Self {
+    pub const fn decibels(self) -> Self {
         Self {
             unit: "dB",
             scale: Scale::Custom(
@@ -170,7 +190,7 @@ impl Parameter {
     }
 
     /// Convert a normalized control to its physical value or zero-based menu index.
-    pub(crate) fn plain(&self, x: f64) -> f64 {
+    pub fn plain(&self, x: f64) -> f64 {
         match self.scale {
             Scale::Normalized => x,
             Scale::Linear { min, span } => x * span + min,
@@ -191,7 +211,12 @@ impl Descriptor {
         name == self.name || name.strip_prefix(NAME_PREFIX) == Some(self.name)
     }
 
-    pub(crate) const fn stereo<K: Kernel<N> + 'static, const N: usize>(
+    /// Bind a stereo kernel to its controls in automation order. Supply the
+    /// unprefixed name and a stable ID of `rs` followed by four printable ASCII bytes.
+    ///
+    /// # Panics
+    /// Panics if `name` is empty or `id` has the wrong prefix, length or characters.
+    pub const fn stereo<K: Kernel<N> + 'static, const N: usize>(
         name: &'static str,
         id: &'static str,
         params: &'static [Parameter; N],
@@ -216,9 +241,12 @@ impl Descriptor {
         }
     }
 
-    /// A mono AU can also be loaded by a stereo host. Never share its state
-    /// between the two channels.
-    pub(crate) const fn mono<K: Kernel<N> + 'static, const N: usize>(
+    /// Bind a mono kernel with independent state for each channel in a stereo host.
+    /// The kernel must process only its first channel.
+    ///
+    /// # Panics
+    /// Panics on an empty name or an invalid ID, as in [`Self::stereo`].
+    pub const fn mono<K: Kernel<N> + 'static, const N: usize>(
         name: &'static str,
         id: &'static str,
         params: &'static [Parameter; N],
@@ -229,13 +257,23 @@ impl Descriptor {
         }
     }
 
-    pub(crate) const fn variant_of(mut self, parent: &'static str) -> Self {
+    /// Identify the upstream effect by its unprefixed catalog name.
+    ///
+    /// # Panics
+    /// Panics if `parent` is empty.
+    pub const fn variant_of(mut self, parent: &'static str) -> Self {
         assert!(!parent.is_empty());
         self.parent = Some(parent);
         self
     }
 
-    pub(crate) const fn with_setup_latency(
+    /// Set latency from a non-automatable menu at `index`. The callback takes
+    /// its normalized value. Supply the delay in samples at the default setting
+    /// as `nominal`.
+    ///
+    /// # Panics
+    /// Panics if `index` is out of bounds or the selected control has no menu.
+    pub const fn with_setup_latency(
         mut self,
         index: usize,
         samples: fn(f32) -> u32,
@@ -293,12 +331,15 @@ impl Descriptor {
         self.latency_at(rate)
     }
 
-    pub(crate) const fn with_latency(mut self, samples: u32) -> Self {
+    /// Set the fixed processing delay in samples.
+    pub const fn with_latency(mut self, samples: u32) -> Self {
         self.latency = samples;
         self
     }
 
-    pub(crate) const fn with_rate_dependent_latency(
+    /// Calculate delay in samples from the sample rate in Hz. Supply the
+    /// delay at 44.1 kHz as `nominal`.
+    pub const fn with_rate_dependent_latency(
         mut self,
         samples: fn(f64) -> u32,
         nominal: u32,

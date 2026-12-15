@@ -5,7 +5,7 @@
 use crate::noise;
 
 #[derive(Debug)]
-pub(crate) struct HighGloss(i32);
+pub struct HighGloss(i32);
 
 impl Default for HighGloss {
     fn default() -> Self {
@@ -16,7 +16,7 @@ impl Default for HighGloss {
 impl HighGloss {
     /// A single offset for both channels. Keep the signed 32-bit wrap at
     /// each squaring step and truncate before applying the alternating sign.
-    pub(crate) fn offset(&mut self, flip: bool) -> f64 {
+    pub fn offset(&mut self, flip: bool) -> f64 {
         self.0 = self.0.wrapping_add(1);
         let mut residue = self.0;
         for modulus in [170_003, 17_011, 1_709, 173, 17] {
@@ -27,27 +27,27 @@ impl HighGloss {
     }
 }
 
-pub(crate) fn slew_only(sample: f64, previous: &mut f64) -> f64 {
+pub fn slew_only(sample: f64, previous: &mut f64) -> f64 {
     let delta = sample - std::mem::replace(previous, sample);
     (delta * std::f64::consts::LN_10).clamp(-1.0, 1.0)
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct SubsOnly {
+pub struct SubsOnly {
     stages: [f64; 26],
 }
 
 impl SubsOnly {
     // The headphone crossfeed in Monitoring reuses the first pole.
-    pub(crate) fn bass_history(&mut self) -> &mut f64 {
+    pub fn bass_history(&mut self) -> &mut f64 {
         &mut self.stages[0]
     }
 
-    pub(crate) fn amount(rate: f64) -> f64 {
+    pub fn amount(rate: f64) -> f64 {
         (2250.0 / 44100.0) / crate::math::scale(rate)
     }
 
-    pub(crate) fn process(&mut self, sample: f64, amount: f64) -> f64 {
+    pub fn process(&mut self, sample: f64, amount: f64) -> f64 {
         let retain = 1.0 - amount;
         let mut gain = 1.42;
         // Only the first low pass sees the full, unclipped input. Back off
@@ -66,7 +66,7 @@ impl SubsOnly {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Silhouette {
+pub struct Silhouette {
     previous_output: f64,
 }
 
@@ -76,7 +76,7 @@ impl Silhouette {
         (sample.abs() * HALF_PI).min(HALF_PI)
     }
 
-    pub(crate) fn process(&mut self, sample: f64, previous: &mut f64, seed: &mut u32) -> f64 {
+    pub fn process(&mut self, sample: f64, previous: &mut f64, seed: &mut u32) -> f64 {
         // Two independent noise draws follow the current and previous envelopes.
         let envelope = 1.0 - Self::angle(sample).cos();
         let draw = |seed: u32| (f64::from(seed) / noise::UINT_MAX - 0.5) * 2.0;

@@ -259,7 +259,7 @@ mod tests {
     use super::*;
 
     fn slew() -> (Controls, Kernel) {
-        let desc = airwindows_dsp::CATALOG
+        let desc = airwindows_catalog::CATALOG
             .iter()
             .find(|d| d.name == "Slew4")
             .expect("test catalog must include Slew4");

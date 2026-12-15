@@ -20,13 +20,13 @@ For layout work, run `npm run dev` in this directory. Restart it after changing 
 
 ## Update a plug-in page
 
-1. Check the [Rust processor](../dsp/src/effects/) and its shared helpers. Use the [Airwindopedia](../Airwindopedia.txt) and [Chris Johnson’s articles](https://www.airwindows.com/) for context. Resolve conflicting descriptions against the port. Distinguish measurable behavior from listening suggestions.
+1. Check the effect’s `src/lib.rs` under [plugins/](../plugins/) and the [shared DSP helpers](../dsp/src/). Use the [Airwindopedia](../Airwindopedia.txt) and [Chris Johnson’s articles](https://www.airwindows.com/) for context. Resolve conflicting descriptions against the port. Distinguish measurable behavior from listening suggestions.
 2. Use the exact catalog name without the `rs` prefix as the key in [descriptions.json](src/data/descriptions.json) and [guides.json](src/data/guides.json). Write one sentence describing the effect, then a short procedure using the host’s control names. Mention any non-obvious routing or surprising default. Mono entries inherit the corresponding guide unless you supply a separate one.
 3. Add a verified title and canonical article URL to [posts.json](src/data/posts.json) when one exists. Several related processors can share a post. Leave the link out if you cannot confirm a match.
 4. Check the category in the Airwindopedia index. For missing entries use the supplemental assignments in [catalog.mjs](scripts/catalog.mjs). Mono versions and fork variants can inherit the base effect’s category. The Recommended filter reads [what.txt](../what.txt).
-5. Run `npm run catalog` here to check coverage. Inspect the page in a full preview, including its control order, defaults, latency and related effects.
+5. Run `npm run catalog` here to check coverage. Inspect the page in a full preview, including its control order, defaults, latency and related effects. Follow **Rust source** to confirm the link opens the right effect crate.
 
-The [Rust exporter](../dsp/examples/export_catalog.rs) reads the same descriptors as the host adapters. Correct inaccurate control metadata in its defining module and test the display round trip. The [changelog](../CHANGELOG.md) supplies the release notes directly.
+The [Rust exporter](../catalog/examples/export_catalog.rs) reads the same descriptors as the host adapters. Correct inaccurate control metadata in the effect crate and test the display round trip. The [changelog](../CHANGELOG.md) supplies the release notes directly.
 
 ## Publish
 

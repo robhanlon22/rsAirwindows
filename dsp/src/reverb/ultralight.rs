@@ -6,25 +6,26 @@ use std::{array, ops::Range};
 type Frame = [f32; 2];
 type Lanes = [Frame; 4];
 
-pub(crate) struct Delay {
+#[derive(Debug)]
+pub struct Delay {
     samples: Box<[Frame]>,
     write: usize,
 }
 
 impl Delay {
-    pub(crate) fn new(maximum: usize) -> Self {
+    pub fn new(maximum: usize) -> Self {
         Self {
             samples: vec![[0.0; 2]; maximum + 1].into_boxed_slice(),
             write: 1,
         }
     }
 
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.samples.fill([0.0; 2]);
         self.write = 1;
     }
 
-    pub(crate) fn push(&mut self, frame: Frame, length: usize) -> Frame {
+    pub fn push(&mut self, frame: Frame, length: usize) -> Frame {
         self.samples[self.write] = frame;
         self.write = if self.write >= length {
             0
@@ -45,7 +46,7 @@ impl Delay {
         self.samples[next]
     }
 
-    pub(crate) fn allpass(&mut self, input: Frame, length: usize) -> Frame {
+    pub fn allpass(&mut self, input: Frame, length: usize) -> Frame {
         let delayed = self.read_ahead(length);
         let write = array::from_fn(|ch| input[ch] - delayed[ch] * 0.5);
         let output = self.push(write, length);
@@ -77,7 +78,8 @@ fn diffuse(lanes: Lanes) -> Lanes {
     lanes.map(|frame| array::from_fn(|ch| frame[ch] * 2.0 + (-total[ch])))
 }
 
-pub(crate) struct Room {
+#[derive(Debug)]
+pub struct Room {
     delays: [[Delay; 4]; 4],
     feedback: Lanes,
     low_pass: Lanes,
@@ -85,7 +87,7 @@ pub(crate) struct Room {
 }
 
 impl Room {
-    pub(crate) fn new(lengths: [[usize; 4]; 4]) -> Self {
+    pub fn new(lengths: [[usize; 4]; 4]) -> Self {
         Self {
             delays: lengths.map(|row| row.map(Delay::new)),
             feedback: [[0.0; 2]; 4],
@@ -94,7 +96,7 @@ impl Room {
         }
     }
 
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         for line in self.delays.iter_mut().flatten() {
             line.reset();
         }
@@ -104,7 +106,7 @@ impl Room {
     }
 
     /// Return the unscaled sum so each output path can keep its precision.
-    pub(crate) fn process(&mut self, input: Frame, decay: f32, furnished: usize) -> Frame {
+    pub fn process(&mut self, input: Frame, decay: f32, furnished: usize) -> Frame {
         let mut taps = array::from_fn(|lane| {
             let feedback = self.feedback[lane].map(|x| x * decay);
             self.delays[0][lane].excite(input, feedback, lane < furnished)
@@ -121,7 +123,7 @@ impl Room {
 
     // Each version uses different lane ranges and applies the two filters
     // in a different order. Inactive histories retain their last values.
-    pub(crate) fn damp_highs(&mut self, lanes: Range<usize>) {
+    pub fn damp_highs(&mut self, lanes: Range<usize>) {
         for lane in lanes {
             for ch in 0..2 {
                 let sample = &mut self.feedback[lane][ch];
@@ -131,7 +133,7 @@ impl Room {
         }
     }
 
-    pub(crate) fn damp_lows(&mut self, lanes: Range<usize>, memory: f32, amount: f32) {
+    pub fn damp_lows(&mut self, lanes: Range<usize>, memory: f32, amount: f32) {
         for lane in lanes {
             for ch in 0..2 {
                 let history = &mut self.high_pass[lane][ch];

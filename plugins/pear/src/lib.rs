@@ -1,0 +1,54 @@
+//! Pear · Airwindows (MIT)
+#![forbid(unsafe_code)]
+
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+
+/// Host metadata and constructor for this processor.
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
+    "Pear",
+    "rspear",
+    &[
+        Parameter::new("bitFreq", 1.0),
+        Parameter::new("Poles", 0.5),
+        Parameter::new("Inv/Wet", 1.0),
+    ],
+);
+
+use airwindows_dsp::pear::Pole;
+
+#[derive(Debug, Default)]
+struct State {
+    poles: [[Pole; 2]; 10],
+    noise: noise::Stereo,
+}
+
+impl Kernel<3> for State {
+    fn render(
+        &mut self,
+        precision: Precision,
+        sample_rate: f64,
+        params: &[f32; 3],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let &[bit_frequency, poles, mix] = params;
+        let octave = (math::scale(sample_rate).floor() as i32).clamp(1, 3) - 1;
+        let shift = (10.0 - f64::from(bit_frequency) * 10.0 + f64::from(octave)) as i32;
+        let frequency = 2.0_f64.powi(-shift);
+        // The original loop runs one more stage for any fractional remainder.
+        let count = (poles * 10.0).ceil() as usize;
+        let wet = f64::from(mix) * 2.0 - 1.0;
+        let dry = (2.0 - f64::from(mix) * 2.0).min(1.0);
+        for (l, r) in left.iter_mut().zip(right) {
+            let [dry_l, dry_r] = self.noise.input(*l, *r);
+            let (mut a, mut b) = (dry_l, dry_r);
+            for [left_pole, right_pole] in &mut self.poles[..count] {
+                a = left_pole.process(a, frequency);
+                b = right_pole.process(b, frequency);
+            }
+            [*l, *r] = self
+                .noise
+                .output([a * wet + dry_l * dry, b * wet + dry_r * dry], precision);
+        }
+    }
+}

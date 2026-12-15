@@ -2,8 +2,8 @@
 //! DubPlate and DubPlate2.
 use crate::routing::{decode, sum_difference};
 
-#[derive(Default)]
-pub(crate) struct Cutter {
+#[derive(Debug, Default)]
+pub struct Cutter {
     side: [f64; 2],
     bank: usize,
     side_tail: f64,
@@ -11,14 +11,15 @@ pub(crate) struct Cutter {
     edges: [Edge; 2],
 }
 
-pub(crate) struct Settings {
-    pub(crate) side: f64,
-    pub(crate) mid: f64,
-    pub(crate) slew: [f64; 2],
-    pub(crate) blend: [f64; 2],
+#[derive(Debug)]
+pub struct Settings {
+    pub side: f64,
+    pub mid: f64,
+    pub slew: [f64; 2],
+    pub blend: [f64; 2],
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Edge {
     first: f64,
     second: f64,
@@ -48,7 +49,7 @@ impl Cutter {
         decode(mid - self.mid.sin(), side)
     }
 
-    pub(crate) fn process(&mut self, input: [f64; 2], settings: &Settings) -> [f64; 2] {
+    pub fn process(&mut self, input: [f64; 2], settings: &Settings) -> [f64; 2] {
         let frame = self.filter_bass(input, settings);
         std::array::from_fn(|i| self.edges[i].limit(frame[i], settings))
     }

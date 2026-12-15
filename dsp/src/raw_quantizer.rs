@@ -1,8 +1,8 @@
 //! Three-sample rounding for RawGlitters and RawTimbers.
 use crate::{Kernel, noise::Stereo, quantize::Scale};
 
-#[derive(Default)]
-pub(crate) struct Quantizer<R> {
+#[derive(Debug, Default)]
+pub struct Quantizer<R> {
     // Keep the two preceding inputs unscaled across automation boundaries.
     // Empty taps start at zero without the rounding offset.
     previous: Option<[f64; 2]>,
@@ -11,20 +11,20 @@ pub(crate) struct Quantizer<R> {
     rounding: R,
 }
 
-pub(crate) trait Rounding: Default + Send {
+pub trait Rounding: Default + Send {
     fn round_down(&self, middle: f64, neighbors: f64) -> bool;
 }
 
-#[derive(Default)]
-pub(crate) struct Glitters;
+#[derive(Debug, Default)]
+pub struct Glitters;
 impl Rounding for Glitters {
     fn round_down(&self, middle: f64, neighbors: f64) -> bool {
         middle <= neighbors
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Timbers;
+#[derive(Debug, Default)]
+pub struct Timbers;
 impl Rounding for Timbers {
     fn round_down(&self, middle: f64, neighbors: f64) -> bool {
         middle >= neighbors
@@ -67,7 +67,7 @@ impl<R: Rounding> Kernel<2> for Quantizer<R> {
 
 // DitherMeDiskers and DitherMeTimbers keep the middle tap in quantizer units.
 // Offset it by one eighth of the accumulated error before the Timbers decision.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct ShapedChannel {
     previous: f64,
     older: f64,
@@ -94,8 +94,8 @@ impl ShapedChannel {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Shaped<const BITS: u32>([ShapedChannel; 2]);
+#[derive(Debug, Default)]
+pub struct Shaped<const BITS: u32>([ShapedChannel; 2]);
 impl<const BITS: u32> Kernel<0> for Shaped<BITS> {
     fn render(
         &mut self,

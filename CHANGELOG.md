@@ -113,10 +113,11 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 ### Build and verification
 
+- Each effect now has its own [Cargo package](plugins/purest_gain/Cargo.toml) with a processor library and AU and VST3 targets. The packager builds these targets directly. Rust callers now import [`airwindows_catalog::CATALOG`](catalog/src/lib.rs) in place of `airwindows_dsp::CATALOG`. Use `cargo check --locked -p rs-purest-gain --lib` to check a single processor.
 - Added command-specific `--help` and argument validation to the runner, packager, reference tools and native test hosts. Packaging rejects missing or repeated `--out` values before starting a build.
 - Replaced the shell scripts with `cargo xtask check`, `cargo xtask test` and `cargo xtask package`. The packager reads binaries from the selected target’s build directory so a Cargo target override cannot select a stale build.
 
-- Added a [catalog-wide allocation test](dsp/tests/realtime.rs) for rendering and resetting processors. The counting allocator is confined to the test binary.
+- Added a [catalog-wide allocation test](catalog/tests/realtime.rs) for rendering and resetting processors. The counting allocator is confined to the test binary.
 - Replaced combined binaries with one optimized processor per bundle. The packager uses full link-time optimization and dead stripping, checks each compiler input list, strips local build paths, signs each bundle ad hoc and verifies the archives.
 - Added selective builds and native tests accepting either spelling of each effect name. Fixed standalone module-name collisions with Biquad, Noise and Reverb. Each selection ZIP contains only the selected effects and notices.
 - Check all requested outputs for symlinks, unrelated files, conflicting bundle IDs and incompatible ZIPs before replacing any bundle. Retry temporary-directory cleanup once if Finder creates a file during removal.

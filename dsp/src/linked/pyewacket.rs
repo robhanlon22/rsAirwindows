@@ -3,7 +3,8 @@ use super::{Dynamics, control, peak};
 const GOLDEN: f64 = 0.6180339887498949;
 const LIMIT: f64 = crate::clip::SINE_LIMIT;
 
-pub(crate) struct Pyewacket {
+#[derive(Debug)]
+pub struct Pyewacket {
     level: f64,
     previous: [f64; 2],
 }
@@ -15,7 +16,8 @@ impl Default for Pyewacket {
         }
     }
 }
-pub(crate) struct Settings {
+#[derive(Debug)]
+pub struct Settings {
     input: f64,
     output: f64,
     attack: f64,

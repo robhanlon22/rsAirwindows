@@ -9,7 +9,7 @@ type Row = [f64; 5];
 const PREDELAY: usize = 15000;
 const BASS_DELAY: usize = 11000;
 
-pub(crate) trait Profile: Send {
+pub trait Profile: Send {
     const LENGTHS: [[usize; 5]; 5];
     const INPUT_BASS: f64;
     const FEEDBACK_FILTER: f64;
@@ -18,7 +18,7 @@ pub(crate) trait Profile: Send {
     const BOOST_BASS: bool;
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Bass([f64; 3]);
 impl Bass {
     fn extract(&mut self, mut sample: f64, bounded: bool) -> f64 {
@@ -36,7 +36,7 @@ impl Bass {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Pear {
     sample: f64,
     slew: f64,
@@ -51,6 +51,7 @@ impl Pear {
     }
 }
 
+#[derive(Debug)]
 struct Vibrato {
     phase: f64,
     previous: f64,
@@ -86,6 +87,7 @@ fn diffuse([a, b, c, d, e]: Row) -> Row {
     ]
 }
 
+#[derive(Debug)]
 struct Channel {
     predelay: Delay,
     bass_delay: Delay,
@@ -150,6 +152,7 @@ impl Channel {
     }
 }
 
+#[derive(Debug)]
 struct Tuning {
     predelay: usize,
     bass_delay: usize,
@@ -158,7 +161,8 @@ struct Tuning {
     regen: f64,
 }
 
-pub(crate) struct Hall<P> {
+#[derive(Debug)]
+pub struct Hall<P> {
     banks: Banks<5>,
     channels: [Channel; 2],
     sampler: Resampler,

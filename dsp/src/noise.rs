@@ -2,12 +2,12 @@
 //! The sequence of random draws is part of each processor's sound.
 
 /// The same two quantization settings are used by the dither processors.
-pub(crate) const RESOLUTIONS: crate::Menu = crate::Menu::new(&["CD 16", "HD 24"]);
+pub const RESOLUTIONS: crate::Menu = crate::Menu::new(&["CD 16", "HD 24"]);
 
 /// Stereo state shared by the standard paths. Specialized effects also draw
 /// from the individual channels for modulation or noise shaping.
 #[derive(Debug)]
-pub(crate) struct Stereo {
+pub struct Stereo {
     pub left: u32,
     pub right: u32,
 }
@@ -23,25 +23,25 @@ impl Default for Stereo {
 
 impl Stereo {
     #[inline]
-    pub(crate) fn input(&self, left: f64, right: f64) -> [f64; 2] {
+    pub fn input(&self, left: f64, right: f64) -> [f64; 2] {
         [denormal(left, self.left), denormal(right, self.right)]
     }
 
     // Both host precisions advance the generators, even when no noise is added.
     #[inline]
-    pub(crate) fn advance(&mut self) {
+    pub fn advance(&mut self) {
         xorshift(&mut self.left);
         xorshift(&mut self.right);
     }
 
     #[inline]
-    pub(crate) fn output(&mut self, frame: [f64; 2], precision: crate::Precision) -> [f64; 2] {
+    pub fn output(&mut self, frame: [f64; 2], precision: crate::Precision) -> [f64; 2] {
         self.advance();
         self.finish(frame, precision, 5.5e-36)
     }
 
     #[inline]
-    pub(crate) fn output_decorrelated(
+    pub fn output_decorrelated(
         &mut self,
         frame: [f64; 2],
         precision: crate::Precision,
@@ -62,7 +62,7 @@ impl Stereo {
 }
 
 /// Base-two exponent as in frexp, including subnormal numbers.
-pub(crate) fn exponent(sample: f64) -> i32 {
+pub fn exponent(sample: f64) -> i32 {
     let bits = sample.abs().to_bits();
     match (bits >> 52) as i32 {
         0 if bits == 0 => 0,
@@ -73,22 +73,28 @@ pub(crate) fn exponent(sample: f64) -> i32 {
 
 /// Park–Miller unit state. No locks or shared process-wide PRNG.
 #[derive(Debug)]
-pub(crate) struct Random(u64);
+pub struct Random(u64);
+
+impl Default for Random {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl Random {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self(1)
     }
-    pub(crate) fn next_int(&mut self) -> i32 {
+    pub fn next_int(&mut self) -> i32 {
         self.0 = (self.0 * 16807) % 2147483647;
         self.0 as i32
     }
 }
 
-pub(crate) const UINT_MAX: f64 = u32::MAX as f64;
+pub const UINT_MAX: f64 = u32::MAX as f64;
 
 #[inline]
-pub(crate) fn xorshift(state: &mut u32) {
+pub fn xorshift(state: &mut u32) {
     *state ^= *state << 13;
     *state ^= *state >> 17;
     *state ^= *state << 5;
@@ -96,7 +102,7 @@ pub(crate) fn xorshift(state: &mut u32) {
 
 /// Compare unsigned seeds on a ring. Subtraction wraps across the origin.
 #[inline]
-pub(crate) fn decorrelate(left: u32, right: &mut u32) {
+pub fn decorrelate(left: u32, right: &mut u32) {
     if left.wrapping_sub(*right) < (1 << 30) || right.wrapping_sub(left) < (1 << 30) {
         xorshift(right);
     }
@@ -105,16 +111,16 @@ pub(crate) fn decorrelate(left: u32, right: &mut u32) {
 /// Noise at the exponent of the value about to be rounded to a 32-bit host
 /// sample. The two dither weights come from different Airwindows generations.
 #[inline]
-pub(crate) fn dither(x: &mut f64, seed: u32, weight: f64) {
+pub fn dither(x: &mut f64, seed: u32, weight: f64) {
     let e = exponent(f64::from(*x as f32));
     *x += (f64::from(seed) - f64::from(i32::MAX)) * weight * (2.0_f64).powi(e + 62);
 }
 
-pub(crate) const DENORMAL_THRESHOLD: f64 = 1.18e-23;
+pub const DENORMAL_THRESHOLD: f64 = 1.18e-23;
 
 /// The original denormal guard uses the pre-shift random state.
 #[inline]
-pub(crate) fn denormal(sample: f64, seed: u32) -> f64 {
+pub fn denormal(sample: f64, seed: u32) -> f64 {
     if sample.abs() < DENORMAL_THRESHOLD {
         f64::from(seed) * 1.18e-17
     } else {
@@ -124,7 +130,7 @@ pub(crate) fn denormal(sample: f64, seed: u32) -> f64 {
 
 /// The earlier Airwindows residue sequence. Keep the two scale operations
 /// separate and preserve the signed 32-bit wrap at each squaring step.
-pub(crate) fn residue(input: f64, source: &mut i32) -> f64 {
+pub fn residue(input: f64, source: &mut i32) -> f64 {
     *source = *source % 1_700_021 + 1;
     let mut residue = *source;
     for modulus in [170_003, 17_011, 1_709, 173, 17] {
@@ -141,7 +147,8 @@ pub(crate) fn residue(input: f64, source: &mut i32) -> f64 {
 
 /// The random walks alternate direction every sample. At irregular intervals
 /// their direction is reset toward zero, using a shared quadratic sequence.
-pub(crate) struct WalkClock {
+#[derive(Debug)]
+pub struct WalkClock {
     position: i32,
     remaining: i32,
 }
@@ -154,7 +161,7 @@ impl Default for WalkClock {
     }
 }
 impl WalkClock {
-    pub(crate) fn tick(&mut self, moduli: &[i32]) -> bool {
+    pub fn tick(&mut self, moduli: &[i32]) -> bool {
         self.remaining = self.remaining.wrapping_sub(1);
         if self.remaining >= 0 {
             return false;
@@ -168,23 +175,23 @@ impl WalkClock {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Walk {
+#[derive(Debug, Default)]
+pub struct Walk {
     level: f64,
     positive: bool,
-    pub(crate) filters: [f64; 2],
+    pub filters: [f64; 2],
     history: [f64; 10],
 }
 impl Walk {
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.level = 0.0;
         self.filters.fill(0.0);
         self.history.fill(0.0);
     }
-    pub(crate) fn reverse(&mut self) {
+    pub fn reverse(&mut self) {
         self.positive = !self.positive;
     }
-    pub(crate) fn step(&mut self, seed: u32, turn: bool, cutoff: f64, lane: usize) -> f64 {
+    pub fn step(&mut self, seed: u32, turn: bool, cutoff: f64, lane: usize) -> f64 {
         if turn {
             self.positive = self.level < 0.0;
         }
@@ -193,7 +200,7 @@ impl Walk {
         self.filters[lane] = self.filters[lane] * (1.0 - cutoff) + self.level * cutoff;
         self.filters[lane]
     }
-    pub(crate) fn smooth(&mut self, x: f64, weights: &[f64; 10]) -> f64 {
+    pub fn smooth(&mut self, x: f64, weights: &[f64; 10]) -> f64 {
         self.history.rotate_right(1);
         self.history[0] = x;
         self.history
@@ -204,7 +211,7 @@ impl Walk {
     }
 }
 
-pub(crate) fn smoothing_weights(width: f64) -> [f64; 10] {
+pub fn smoothing_weights(width: f64) -> [f64; 10] {
     let length = width * 9.0 + 1.0;
     let mut remaining = length;
     std::array::from_fn(|_| {

@@ -7,7 +7,8 @@ fn integrate(state: &mut f64, input: f64, amount: f64) -> f64 {
     *state
 }
 
-pub(crate) struct Tone {
+#[derive(Debug)]
+pub struct Tone {
     density: [f64; 3],
     treble: f64,
     bass: f64,
@@ -21,7 +22,7 @@ fn bass_hz(control: f32) -> f64 {
 }
 
 impl Tone {
-    pub(crate) fn new(rate: f64, levels: [f32; 3], high: f32, low: f32) -> Self {
+    pub fn new(rate: f64, levels: [f32; 3], high: f32, low: f32) -> Self {
         Self {
             density: levels
                 .map(|level| 10.0_f64.powf((f64::from(level) * 12.0 - 6.0) / 20.0) - 1.0),
@@ -29,13 +30,13 @@ impl Tone {
             bass: bass_hz(low) * 10.0 / rate,
         }
     }
-    pub(crate) fn active(&self) -> bool {
+    pub fn active(&self) -> bool {
         self.density != [0.0; 3]
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Equalizer {
+#[derive(Debug, Default)]
+pub struct Equalizer {
     last: f64,
     phase: usize,
     triplet: [f64; 3],
@@ -44,7 +45,7 @@ pub(crate) struct Equalizer {
 }
 
 impl Equalizer {
-    pub(crate) fn advance(&mut self, input: f64) -> f64 {
+    pub fn advance(&mut self, input: f64) -> f64 {
         self.phase = (self.phase + 1) % 3;
         std::mem::replace(&mut self.last, input)
     }
@@ -75,7 +76,7 @@ impl Equalizer {
         }
     }
 
-    pub(crate) fn process(&mut self, signal: f64, previous: f64, bank: usize, tone: &Tone) -> f64 {
+    pub fn process(&mut self, signal: f64, previous: f64, bank: usize, tone: &Tone) -> f64 {
         let [treble, mid, bass] = tone.density;
         let mut high = signal - integrate(&mut self.high[self.phase], signal, tone.treble);
         let mut low = integrate(&mut self.low[self.phase], signal, tone.bass);
@@ -92,14 +93,15 @@ impl Equalizer {
     }
 }
 
-pub(crate) struct Cuts {
+#[derive(Debug)]
+pub struct Cuts {
     high: Option<f64>,
     low: Option<f64>,
-    pub(crate) output: f64,
+    pub output: f64,
 }
 
 impl Cuts {
-    pub(crate) fn new(rate: f64, lowpass: f32, highpass: f32, output: f32) -> Self {
+    pub fn new(rate: f64, lowpass: f32, highpass: f32, output: f32) -> Self {
         let high = bass_hz(highpass);
         let low = treble_khz(lowpass);
         Self {
@@ -110,9 +112,9 @@ impl Cuts {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Filters {
-    pub(crate) eq: Equalizer,
+#[derive(Debug, Default)]
+pub struct Filters {
+    pub eq: Equalizer,
     highpass: [[f64; 4]; 2],
     high_tail: [f64; 2],
     lowpass: [[f64; 5]; 2],
@@ -120,7 +122,7 @@ pub(crate) struct Filters {
 }
 
 impl Filters {
-    pub(crate) fn highpass(&mut self, mut sample: f64, bank: usize, cuts: &Cuts) -> f64 {
+    pub fn highpass(&mut self, mut sample: f64, bank: usize, cuts: &Cuts) -> f64 {
         if let Some(amount) = cuts.high {
             for stage in self.highpass[bank].iter_mut().chain(&mut self.high_tail) {
                 sample -= integrate(stage, sample, amount);
@@ -129,7 +131,7 @@ impl Filters {
         sample
     }
 
-    pub(crate) fn lowpass(&mut self, mut sample: f64, bank: usize, cuts: &Cuts) -> f64 {
+    pub fn lowpass(&mut self, mut sample: f64, bank: usize, cuts: &Cuts) -> f64 {
         if let Some(amount) = cuts.low {
             for stage in &mut self.lowpass[bank] {
                 sample = integrate(stage, sample, amount);
@@ -142,14 +144,15 @@ impl Filters {
     }
 }
 
-pub(crate) struct Compression {
+#[derive(Debug)]
+pub struct Compression {
     gain: f64,
     makeup: f64,
     speed: f64,
 }
 
 impl Compression {
-    pub(crate) fn new(rate: f64, amount: f32, speed: f32) -> Self {
+    pub fn new(rate: f64, amount: f32, speed: f32) -> Self {
         let gain = f64::from(amount).powf(4.0) * 35.0 + 1.0;
         Self {
             gain,
@@ -157,11 +160,12 @@ impl Compression {
             speed: (0.008 * f64::from(speed).powf(2.0) + 0.0004) / math::scale(rate),
         }
     }
-    pub(crate) fn active(&self) -> bool {
+    pub fn active(&self) -> bool {
         self.gain > 1.0
     }
 }
 
+#[derive(Debug)]
 struct Detector {
     last: f64,
     target: f64,
@@ -191,13 +195,13 @@ impl Detector {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Compressor {
+#[derive(Debug, Default)]
+pub struct Compressor {
     positive: Detector,
     negative: Detector,
 }
 impl Compressor {
-    pub(crate) fn compress(&mut self, input: f64, bank: usize, settings: &Compression) -> f64 {
+    pub fn compress(&mut self, input: f64, bank: usize, settings: &Compression) -> f64 {
         let x = input * settings.gain;
         let positive = self.positive.track(x, bank, x > 0.0, settings.speed);
         let negative = self.negative.track(-x, bank, x <= 0.0, settings.speed);

@@ -3,15 +3,15 @@
 //! at the host rate, retaining the fractional phase across block boundaries.
 use super::{Clock, Delay, Early, Resampler, Tail};
 
-#[derive(Default)]
-pub(crate) struct Interpolator {
+#[derive(Debug, Default)]
+pub struct Interpolator {
     sampler: Resampler,
     noise: crate::noise::Stereo,
 }
 
 impl Interpolator {
     /// The callback consumes and produces one frame at the network rate.
-    pub(crate) fn render(
+    pub fn render(
         &mut self,
         rate: &Clock,
         gain: f64,
@@ -34,7 +34,7 @@ impl Interpolator {
 }
 
 /// A level-dependent low-pass stage with a first-difference predictor.
-#[derive(Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy)]
 struct Pear {
     sample: f64,
     slew: f64,
@@ -51,7 +51,8 @@ impl Pear {
 }
 
 /// A chain of Pear filters per channel. Each stage has its own sensitivity.
-pub(crate) struct PearChain<const N: usize>([[Pear; N]; 2]);
+#[derive(Debug)]
+pub struct PearChain<const N: usize>([[Pear; N]; 2]);
 
 impl<const N: usize> Default for PearChain<N> {
     fn default() -> Self {
@@ -60,7 +61,7 @@ impl<const N: usize> Default for PearChain<N> {
 }
 
 impl<const N: usize> PearChain<N> {
-    pub(crate) fn process(
+    pub fn process(
         &mut self,
         mut frame: [f64; 2],
         frequency: f64,
@@ -79,25 +80,26 @@ impl<const N: usize> PearChain<N> {
 
 /// Common early-reflection and decay path. Each processor supplies its own
 /// filter between the two networks and controls how much early sound is mixed in.
-pub(crate) struct Reflections {
+#[derive(Debug)]
+pub struct Reflections {
     pub early: Early,
     tail: Tail,
 }
 
 impl Reflections {
-    pub(crate) fn new(early: Early, lengths: [[usize; 6]; 6]) -> Self {
+    pub fn new(early: Early, lengths: [[usize; 6]; 6]) -> Self {
         Self {
             early,
             tail: Tail::new(lengths),
         }
     }
 
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.early.reset();
         self.tail.reset();
     }
 
-    pub(crate) fn process(
+    pub fn process(
         &mut self,
         input: [f64; 2],
         regen: f64,
@@ -113,12 +115,12 @@ impl Reflections {
     }
 }
 
-pub(crate) fn regeneration(value: f32) -> f64 {
+pub fn regeneration(value: f32) -> f64 {
     let limit = (0.0009765625 + 0.0009765625 + 0.001953125) * 0.3333333;
     (1.0 - (1.0 - f64::from(value)).powf(3.0)) * limit
 }
 
-pub(crate) const PREDELAY_CONTROLS: &[crate::Parameter; 6] = &[
+pub const PREDELAY_CONTROLS: &[crate::Parameter; 6] = &[
     crate::Parameter::new("Regen", 0.5),
     crate::Parameter::new("Derez", 1.0),
     crate::Parameter::new("Filter", 0.5),
@@ -127,14 +129,15 @@ pub(crate) const PREDELAY_CONTROLS: &[crate::Parameter; 6] = &[
     crate::Parameter::new("Dry/Wet", 0.5),
 ];
 
-pub(crate) struct PredelayedRoom {
+#[derive(Debug)]
+pub struct PredelayedRoom {
     sampler: Interpolator,
     room: Reflections,
     predelay: Predelay,
 }
 
 impl PredelayedRoom {
-    pub(crate) fn new(early: Early, late: [[usize; 6]; 6]) -> Self {
+    pub fn new(early: Early, late: [[usize; 6]; 6]) -> Self {
         Self {
             sampler: Interpolator::default(),
             room: Reflections::new(early, late),
@@ -142,13 +145,13 @@ impl PredelayedRoom {
         }
     }
 
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.sampler = Interpolator::default();
         self.room.reset();
         self.predelay.reset();
     }
 
-    pub(crate) fn render(
+    pub fn render(
         &mut self,
         precision: crate::Precision,
         sample_rate: f64,
@@ -171,7 +174,8 @@ impl PredelayedRoom {
 }
 
 const PREDELAY: usize = 15000;
-pub(crate) struct Predelay([Delay; 2]);
+#[derive(Debug)]
+pub struct Predelay([Delay; 2]);
 
 impl Default for Predelay {
     fn default() -> Self {
@@ -180,23 +184,24 @@ impl Default for Predelay {
 }
 
 impl Predelay {
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         for tap in &mut self.0 {
             tap.reset();
         }
     }
 
-    pub(crate) fn length(control: f32, rate: &Clock) -> usize {
+    pub fn length(control: f32, rate: &Clock) -> usize {
         (f64::from(PREDELAY as f32 * control) * rate.step) as usize
     }
 
-    pub(crate) fn process(&mut self, input: [f64; 2], length: usize) -> [f64; 2] {
+    pub fn process(&mut self, input: [f64; 2], length: usize) -> [f64; 2] {
         std::array::from_fn(|i| self.0[i].push(input[i], length))
     }
 }
 
 /// Reverbs whose input is a plain block sum (without trapezoid averaging).
-pub(crate) struct Accumulator {
+#[derive(Debug)]
+pub struct Accumulator {
     phase: f64,
     sum: [f64; 2],
     points: [[f64; 2]; 3],
@@ -215,7 +220,7 @@ impl Default for Accumulator {
 impl Accumulator {
     /// Keep the expanded polynomial here. Its intermediate rounding differs
     /// from interpolation via two linear segments.
-    pub(crate) fn quadratic(&self, trim: f64, gain: f64) -> [f64; 2] {
+    pub fn quadratic(&self, trim: f64, gain: f64) -> [f64; 2] {
         let x = self.phase * trim;
         let [a, b, c] = self.points;
         std::array::from_fn(|ch| {
@@ -224,7 +229,7 @@ impl Accumulator {
         })
     }
 
-    pub(crate) fn accumulate(
+    pub fn accumulate(
         &mut self,
         input: [f64; 2],
         step: f64,
@@ -242,11 +247,11 @@ impl Accumulator {
         Some(std::mem::take(&mut self.sum))
     }
 
-    pub(crate) fn push(&mut self, frame: [f64; 2]) {
+    pub fn push(&mut self, frame: [f64; 2]) {
         self.points = [frame, self.points[0], self.points[1]];
     }
 
-    pub(crate) fn interpolate(&self, trim: f64, gain: f64) -> [f64; 2] {
+    pub fn interpolate(&self, trim: f64, gain: f64) -> [f64; 2] {
         let x = self.phase * trim;
         let [a, b, c] = self.points;
         std::array::from_fn(|ch| {

@@ -1,7 +1,7 @@
 //! The linked peak detector used by BeziComp and its mono counterpart.
 
 #[derive(Debug)]
-pub(crate) struct Compression {
+pub struct Compression {
     threshold: f64,
     makeup: f64,
     step: f64,
@@ -9,7 +9,7 @@ pub(crate) struct Compression {
 }
 
 impl Compression {
-    pub(crate) fn new([amount, speed, wet]: [f32; 3], sample_rate: f64) -> Self {
+    pub fn new([amount, speed, wet]: [f32; 3], sample_rate: f64) -> Self {
         let threshold = f64::from(amount).powf(2.0) * 64.0;
         let step = (f64::from(speed).powf(6.0) + 0.0001) / crate::math::scale(sample_rate);
         Self {
@@ -21,7 +21,7 @@ impl Compression {
     }
 
     #[inline]
-    pub(crate) fn apply(&self, dry: f64, gain: f64) -> f64 {
+    pub fn apply(&self, dry: f64, gain: f64) -> f64 {
         let compressed = dry * gain * self.makeup;
         if self.wet < 1.0 {
             compressed * self.wet + dry * (1.0 - self.wet)
@@ -32,7 +32,7 @@ impl Compression {
 }
 
 #[derive(Debug)]
-pub(crate) struct Envelope {
+pub struct Envelope {
     oldest: f64,
     middle: f64,
     newest: f64,
@@ -55,7 +55,7 @@ impl Default for Envelope {
 
 impl Envelope {
     #[inline]
-    pub(crate) fn gain(&mut self, peak: f64, settings: &Compression) -> f64 {
+    pub fn gain(&mut self, peak: f64, settings: &Compression) -> f64 {
         self.phase += settings.step;
         self.sum += peak * settings.step;
         if self.phase > 1.0 {

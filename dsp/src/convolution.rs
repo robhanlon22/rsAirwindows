@@ -1,24 +1,24 @@
 //! Level-dependent impulse responses. Each tap mixes a fixed gain with
 //! either the magnitude of that delayed sample or a shared envelope.
 
-pub(crate) mod cabinets;
-pub(crate) mod consoles;
-pub(crate) mod preamp;
+pub mod cabinets;
+pub mod consoles;
+pub mod preamp;
 
 /// Base gain and change in gain per unit level, including the polarity of the tap.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Tap(f64, f64);
+pub struct Tap(f64, f64);
 
 impl Tap {
     #[inline]
-    pub(crate) fn gain(self, level: f64) -> f64 {
+    pub fn gain(self, level: f64) -> f64 {
         self.0 + self.1 * level
     }
 }
 
 /// Newest first. Tap one uses the previous sample, never the input being recorded.
 #[derive(Debug)]
-pub(crate) struct History<const N: usize>([f64; N]);
+pub struct History<const N: usize>([f64; N]);
 
 impl<const N: usize> Default for History<N> {
     fn default() -> Self {
@@ -35,7 +35,7 @@ impl<const N: usize> History<N> {
 
     /// Amp and preamp models add the taps to the direct signal in delay order.
     #[inline]
-    pub(crate) fn color(&mut self, input: f64, drive: f64, response: &[Tap]) -> f64 {
+    pub fn color(&mut self, input: f64, drive: f64, response: &[Tap]) -> f64 {
         debug_assert!(response.len() <= N);
         let mut output = input;
         for (&delayed, &tap) in self.0.iter().zip(response) {
@@ -48,7 +48,7 @@ impl<const N: usize> History<N> {
     /// Cabs blends the direct signal separately. Keep the full history even
     /// when the current model is short, since the speaker can change mid-stream.
     #[inline]
-    pub(crate) fn speaker(&mut self, input: f64, level: f64, response: &[Tap]) -> f64 {
+    pub fn speaker(&mut self, input: f64, level: f64, response: &[Tap]) -> f64 {
         debug_assert!(response.len() <= N);
         let mut output = 0.0;
         for (&delayed, &tap) in self.0.iter().zip(response) {

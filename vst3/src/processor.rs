@@ -431,7 +431,7 @@ fn advance_queue(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airwindows_dsp::CATALOG;
+    use airwindows_catalog::CATALOG;
     use std::ptr::null_mut;
     use vst3::Steinberg::Vst::{
         AudioBusBuffers, AudioBusBuffers__type0, ProcessModes_, SymbolicSampleSizes_,

@@ -2,13 +2,14 @@
 
 const STAGES: usize = 52;
 
-pub(crate) struct Depth {
+#[derive(Debug)]
+pub struct Depth {
     steps: usize,
     fraction: f32,
 }
 
 impl Depth {
-    pub(crate) fn new(control: f32) -> Self {
+    pub fn new(control: f32) -> Self {
         let depth = f64::from(control * 7.28).powf(2.0) as f32;
         let steps = depth as usize;
         Self {
@@ -18,7 +19,8 @@ impl Depth {
     }
 }
 
-pub(crate) struct Distance {
+#[derive(Debug)]
+pub struct Distance {
     phase: f32,
     previous: [f32; 2],
     current: [f32; 2],
@@ -41,7 +43,7 @@ impl Default for Distance {
 }
 
 impl Distance {
-    pub(crate) fn advance(&mut self, step: f32) -> bool {
+    pub fn advance(&mut self, step: f32) -> bool {
         self.phase += step;
         if self.phase > 0.999_999_9 {
             self.phase = 0.0;
@@ -60,7 +62,7 @@ impl Distance {
         &mut self.history[ch][..steps]
     }
 
-    pub(crate) fn push(&mut self, input: [f64; 2], depth: &Depth) {
+    pub fn push(&mut self, input: [f64; 2], depth: &Depth) {
         self.previous = self.current;
         for (ch, dry) in input.into_iter().enumerate() {
             let average = (dry + f64::from(self.average[ch])) * 0.5;
@@ -83,7 +85,7 @@ impl Distance {
     // The float path rounds the fractional blend and every intermediate
     // average before feeding the next stage. midpoint also handles pairs
     // whose sum exceeds the float range.
-    pub(crate) fn push_f32(&mut self, input: [f32; 2], depth: &Depth) {
+    pub fn push_f32(&mut self, input: [f32; 2], depth: &Depth) {
         self.previous = self.current;
         for (ch, dry) in input.into_iter().enumerate() {
             self.average[ch] = dry.midpoint(self.average[ch]);
@@ -101,7 +103,7 @@ impl Distance {
         self.initialized = self.initialized.max(depth.steps);
     }
 
-    pub(crate) fn frame(&self) -> [f64; 2] {
+    pub fn frame(&self) -> [f64; 2] {
         std::array::from_fn(|ch| {
             let previous = self.previous[ch];
             let current = self.current[ch];

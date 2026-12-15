@@ -9,13 +9,14 @@ publish = false
 crate-type = ["rlib"]
 
 [dependencies]
-airwindows-dsp = { path = "../dsp" }
+airwindows-dsp.workspace = true
 atomic_refcell.workspace = true
 objc2-audio-toolbox.workspace = true
 objc2-core-audio-types.workspace = true
 objc2-core-foundation.workspace = true
 
 [dev-dependencies]
+airwindows-catalog.workspace = true
 clap.workspace = true
 libloading = "0.8"
 

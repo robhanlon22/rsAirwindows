@@ -1,0 +1,26 @@
+[package]
+name = "rs-tpdf-wide"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+airwindows-dsp.workspace = true
+
+[dev-dependencies]
+airwindows-au.workspace = true
+airwindows-vst3.workspace = true
+
+[[example]]
+name = "tpdf_wide_au"
+path = "examples/au.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "tpdf_wide_vst3"
+path = "examples/vst3.rs"
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true

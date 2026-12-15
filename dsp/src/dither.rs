@@ -9,12 +9,12 @@ fn uniform(seed: u32) -> f64 {
     f64::from(seed) / noise::UINT_MAX
 }
 
-pub(crate) trait Dither: Default + Send {
+pub trait Dither: Default + Send {
     fn add(&mut self, samples: [f64; 2], rng: &mut Stereo) -> [f64; 2];
 }
 
-#[derive(Default)]
-pub(crate) struct Dithered<D> {
+#[derive(Debug, Default)]
+pub struct Dithered<D> {
     generator: D,
     rng: Stereo,
 }
@@ -38,7 +38,8 @@ impl<D: Dither> Kernel<2> for Dithered<D> {
 }
 
 // Paul subtracts the previous draw, Tape uses the draw four samples back.
-pub(crate) struct Difference<const DELAY: usize>([[f64; 2]; DELAY]);
+#[derive(Debug)]
+pub struct Difference<const DELAY: usize>([[f64; 2]; DELAY]);
 impl<const DELAY: usize> Default for Difference<DELAY> {
     fn default() -> Self {
         Self([[0.0; 2]; DELAY])
@@ -57,8 +58,8 @@ impl<const DELAY: usize> Dither for Difference<DELAY> {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Triangular;
+#[derive(Debug, Default)]
+pub struct Triangular;
 fn add_triangular(x: f64, seed: &mut u32) -> f64 {
     let first = x - 1.0 + uniform(*seed);
     noise::xorshift(seed);
@@ -76,7 +77,7 @@ impl Dither for Triangular {
     }
 }
 
-pub(crate) trait Draw: Default + Send {
+pub trait Draw: Default + Send {
     fn draw(&mut self, seed: &mut u32) -> f64;
 }
 impl Draw for Triangular {
@@ -84,8 +85,8 @@ impl Draw for Triangular {
         add_triangular(0.0, seed)
     }
 }
-#[derive(Default)]
-pub(crate) struct HighPass(f64);
+#[derive(Debug, Default)]
+pub struct HighPass(f64);
 impl Draw for HighPass {
     fn draw(&mut self, seed: &mut u32) -> f64 {
         noise::xorshift(seed);
@@ -94,8 +95,8 @@ impl Draw for HighPass {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Wide<D>([D; 2]);
+#[derive(Debug, Default)]
+pub struct Wide<D>([D; 2]);
 impl<D: Draw> Dither for Wide<D> {
     fn add(&mut self, [l, r]: [f64; 2], rng: &mut Stereo) -> [f64; 2] {
         let [left, right] = &mut self.0;
@@ -116,13 +117,13 @@ impl<D: Draw> Dither for Wide<D> {
     }
 }
 // The two FIR dither processors read the current seeds before shifting them.
-#[derive(Default)]
-pub(crate) struct Taps {
+#[derive(Debug, Default)]
+pub struct Taps {
     histories: [[f64; 10]; 2],
     noise: Stereo,
 }
 impl Taps {
-    pub(crate) fn render(
+    pub fn render(
         &mut self,
         left: &mut [f64],
         right: &mut [f64],

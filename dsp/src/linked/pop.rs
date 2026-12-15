@@ -1,13 +1,14 @@
 use super::{Dynamics, peak};
 use std::f64::consts::FRAC_PI_2;
 
-pub(crate) struct Compression {
+#[derive(Debug)]
+pub struct Compression {
     threshold: f64,
     attack: f64,
     release: f64,
 }
 impl Compression {
-    pub(crate) fn new(threshold: f32, attack: f32, release: f32, scale: f64) -> Self {
+    pub fn new(threshold: f32, attack: f32, release: f32, scale: f64) -> Self {
         Self {
             threshold: f64::from(threshold).powf(4.0),
             attack: 1.0 / ((f64::from(attack).powf(3.0) * 5000.0 + 500.0) * scale),
@@ -15,14 +16,15 @@ impl Compression {
         }
     }
 }
-pub(crate) struct Compressor([f64; 2]);
+#[derive(Debug)]
+pub struct Compressor([f64; 2]);
 impl Default for Compressor {
     fn default() -> Self {
         Self([1.0; 2])
     }
 }
 impl Compressor {
-    pub(crate) fn gains<const N: usize>(&mut self, dry: [f64; N], s: &Compression) -> [f64; 2] {
+    pub fn gains<const N: usize>(&mut self, dry: [f64; N], s: &Compression) -> [f64; 2] {
         for (gain, x) in self.0.iter_mut().zip(dry) {
             if x.abs() > s.threshold {
                 *gain -= *gain * s.attack;
@@ -45,7 +47,8 @@ impl Compressor {
         self.0
     }
 }
-pub(crate) struct Pop {
+#[derive(Debug)]
+pub struct Pop {
     compressor: Compressor,
     gate: f64,
 }
@@ -57,7 +60,8 @@ impl Default for Pop {
         }
     }
 }
-pub(crate) struct Settings {
+#[derive(Debug)]
+pub struct Settings {
     compressor: Compression,
     comp_ratio: f64,
     gate_thresh: f64,

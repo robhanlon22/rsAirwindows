@@ -9,11 +9,12 @@ publish = false
 crate-type = ["rlib"]
 
 [dependencies]
-airwindows-dsp = { path = "../dsp" }
+airwindows-dsp.workspace = true
 atomic_refcell.workspace = true
 vst3.workspace = true
 
 [dev-dependencies]
+airwindows-catalog.workspace = true
 clap.workspace = true
 libloading = "0.8"
 

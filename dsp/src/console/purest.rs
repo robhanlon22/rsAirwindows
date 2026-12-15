@@ -3,7 +3,7 @@ use super::Timing;
 use std::f64::consts::FRAC_PI_2;
 
 /// Evaluate the odd terms in ascending order to preserve rounding.
-pub(crate) fn series<const N: usize>(input: f64, coefficients: [f64; N]) -> f64 {
+pub fn series<const N: usize>(input: f64, coefficients: [f64; N]) -> f64 {
     let square = input * input;
     let mut power = input;
     let mut output = input;
@@ -14,11 +14,11 @@ pub(crate) fn series<const N: usize>(input: f64, coefficients: [f64; N]) -> f64 
     output
 }
 
-pub(crate) fn channel(input: f64) -> f64 {
+pub fn channel(input: f64) -> f64 {
     sine_series(input.clamp(-FRAC_PI_2, FRAC_PI_2))
 }
 
-pub(crate) fn sine_series(input: f64) -> f64 {
+pub fn sine_series(input: f64) -> f64 {
     series(
         input,
         [
@@ -36,7 +36,7 @@ pub(crate) fn sine_series(input: f64) -> f64 {
     )
 }
 
-pub(crate) fn buss(input: f64) -> f64 {
+pub fn buss(input: f64) -> f64 {
     series(
         input.clamp(-1.1, 1.1),
         [
@@ -54,18 +54,18 @@ pub(crate) fn buss(input: f64) -> f64 {
     )
 }
 
-pub(crate) fn timing(rate: f64, smooth: f32) -> Timing {
+pub fn timing(rate: f64, smooth: f32) -> Timing {
     Timing::smoothing(crate::math::scale(rate), f64::from(smooth))
 }
 
-pub(crate) fn pan(gain: f64, pan: f32) -> [f64; 2] {
+pub fn pan(gain: f64, pan: f32) -> [f64; 2] {
     let level = gain * 1.414213562373094;
     let angle = f64::from(pan) * FRAC_PI_2;
     [level * (FRAC_PI_2 - angle).sin(), level * angle.sin()]
 }
 
-#[derive(Default)]
-pub(crate) struct Fader {
+#[derive(Debug, Default)]
+pub struct Fader {
     phase: f64,
     targets: [f64; 3],
     output: f64,
@@ -92,21 +92,21 @@ impl Fader {
         self.output
     }
 
-    pub(crate) fn gain(&mut self, timing: &Timing, target: f64) -> f64 {
+    pub fn gain(&mut self, timing: &Timing, target: f64) -> f64 {
         self.interpolate(timing, target, false)
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Strip {
+#[derive(Debug, Default)]
+pub struct Strip {
     fader: Fader,
     compensation: Compensation,
 }
 
-pub(crate) use crate::clip::Compensation;
+pub use crate::clip::Compensation;
 
 impl Strip {
-    pub(crate) fn process(&mut self, input: f64, mode: f64, timing: &Timing, target: f64) -> f64 {
+    pub fn process(&mut self, input: f64, mode: f64, timing: &Timing, target: f64) -> f64 {
         let gain = self.fader.interpolate(timing, target, true);
         if mode > 0.5 {
             let wet = (mode - 0.5) * 2.0;

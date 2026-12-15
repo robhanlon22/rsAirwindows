@@ -1,6 +1,6 @@
 //! Original Dynamics gain computer and zero-crossing gate.
 use super::Dynamics;
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Gate {
     negative: bool,
     count: u32,
@@ -43,6 +43,7 @@ impl Gate {
         wet * gain + signed * (1.0 - gain)
     }
 }
+#[derive(Debug)]
 struct Channel {
     target: [f64; 2],
     gain: [[f64; 2]; 2],
@@ -71,12 +72,13 @@ impl Channel {
         x * (gain[0] * positive + gain[1] * negative) / s.drive
     }
 }
-#[derive(Default)]
-pub(crate) struct Classic {
+#[derive(Debug, Default)]
+pub struct Classic {
     channels: [Channel; 2],
     lane: usize,
 }
-pub(crate) struct Settings {
+#[derive(Debug)]
+pub struct Settings {
     drive: f64,
     speed: f64,
     gate: f64,

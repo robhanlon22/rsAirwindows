@@ -1,0 +1,501 @@
+//! PurestSquish · Airwindows (MIT)
+#![forbid(unsafe_code)]
+
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+
+/// Host metadata and constructor for this processor.
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
+    "PurestSquish",
+    "rspusq",
+    &[
+        Parameter::new("Squish", 0.0),
+        Parameter::new("BassBlm", 0.0),
+        Parameter::new("Output", 1.0),
+        Parameter::new("Dry/Wet", 1.0),
+    ],
+);
+
+#[derive(Debug)]
+struct State {
+    noise: noise::Stereo,
+    mu_vary_l: f64,
+    mu_attack_l: f64,
+    mu_new_speed_l: f64,
+    mu_speed_al: f64,
+    mu_speed_bl: f64,
+    mu_speed_cl: f64,
+    mu_speed_dl: f64,
+    mu_speed_el: f64,
+    mu_coefficient_al: f64,
+    mu_coefficient_bl: f64,
+    mu_coefficient_cl: f64,
+    mu_coefficient_dl: f64,
+    mu_coefficient_el: f64,
+    iir_sample_al: f64,
+    iir_sample_bl: f64,
+    iir_sample_cl: f64,
+    iir_sample_dl: f64,
+    iir_sample_el: f64,
+    last_coefficient_al: f64,
+    last_coefficient_bl: f64,
+    last_coefficient_cl: f64,
+    last_coefficient_dl: f64,
+    merged_coefficients_l: f64,
+    mu_vary_r: f64,
+    mu_attack_r: f64,
+    mu_new_speed_r: f64,
+    mu_speed_ar: f64,
+    mu_speed_br: f64,
+    mu_speed_cr: f64,
+    mu_speed_dr: f64,
+    mu_speed_er: f64,
+    mu_coefficient_ar: f64,
+    mu_coefficient_br: f64,
+    mu_coefficient_cr: f64,
+    mu_coefficient_dr: f64,
+    mu_coefficient_er: f64,
+    iir_sample_ar: f64,
+    iir_sample_br: f64,
+    iir_sample_cr: f64,
+    iir_sample_dr: f64,
+    iir_sample_er: f64,
+    last_coefficient_ar: f64,
+    last_coefficient_br: f64,
+    last_coefficient_cr: f64,
+    last_coefficient_dr: f64,
+    merged_coefficients_r: f64,
+    count: i32,
+    fp_flip: bool,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            noise: noise::Stereo::default(),
+            mu_vary_l: 1.0,
+            mu_attack_l: 0.0,
+            mu_new_speed_l: 0.0,
+            mu_speed_al: 10000.0,
+            mu_speed_bl: 10000.0,
+            mu_speed_cl: 10000.0,
+            mu_speed_dl: 10000.0,
+            mu_speed_el: 10000.0,
+            mu_coefficient_al: 1.0,
+            mu_coefficient_bl: 1.0,
+            mu_coefficient_cl: 1.0,
+            mu_coefficient_dl: 1.0,
+            mu_coefficient_el: 1.0,
+            iir_sample_al: 0.0,
+            iir_sample_bl: 0.0,
+            iir_sample_cl: 0.0,
+            iir_sample_dl: 0.0,
+            iir_sample_el: 0.0,
+            last_coefficient_al: 1.0,
+            last_coefficient_bl: 1.0,
+            last_coefficient_cl: 1.0,
+            last_coefficient_dl: 1.0,
+            merged_coefficients_l: 1.0,
+            mu_vary_r: 1.0,
+            mu_attack_r: 0.0,
+            mu_new_speed_r: 0.0,
+            mu_speed_ar: 10000.0,
+            mu_speed_br: 10000.0,
+            mu_speed_cr: 10000.0,
+            mu_speed_dr: 10000.0,
+            mu_speed_er: 10000.0,
+            mu_coefficient_ar: 1.0,
+            mu_coefficient_br: 1.0,
+            mu_coefficient_cr: 1.0,
+            mu_coefficient_dr: 1.0,
+            mu_coefficient_er: 1.0,
+            iir_sample_ar: 0.0,
+            iir_sample_br: 0.0,
+            iir_sample_cr: 0.0,
+            iir_sample_dr: 0.0,
+            iir_sample_er: 0.0,
+            last_coefficient_ar: 1.0,
+            last_coefficient_br: 1.0,
+            last_coefficient_cr: 1.0,
+            last_coefficient_dr: 1.0,
+            merged_coefficients_r: 1.0,
+            count: 1,
+            fp_flip: true,
+        }
+    }
+}
+
+impl Kernel<4> for State {
+    fn render(
+        &mut self,
+        precision: Precision,
+        sample_rate: f64,
+        params: &[f32; 4],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let &[
+            control_squish,
+            control_bass_blm,
+            control_output,
+            control_dry_wet,
+        ] = params;
+        let overallscale = math::scale(sample_rate);
+        let mut highpass_sample_l: f64;
+        let mut highpass_sample_bl: f64;
+        let mut highpass_sample_r: f64;
+        let mut highpass_sample_br: f64;
+        let threshold: f64 = 1.01 - (1.0 - f64::powf(1.0 - f64::from(control_squish) * 0.5, 4.0));
+        let iir_amount = f64::powf(f64::from(control_bass_blm), 4.0) / overallscale;
+        let output = f64::from(control_output);
+        let wet = f64::from(control_dry_wet);
+        for (left_sample, right_sample) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*left_sample, *right_sample);
+            let [mut input_sample_l, mut input_sample_r] = dry;
+            let mut mu_makeup_gain_l: f64 = 1.0 / threshold;
+            let mut out_makeup_gain_l = f64::sqrt(mu_makeup_gain_l);
+            mu_makeup_gain_l += out_makeup_gain_l;
+            mu_makeup_gain_l *= 0.5;
+            out_makeup_gain_l *= 0.5;
+            let mut release_l: f64 = self.merged_coefficients_l * 32768.0;
+            release_l /= overallscale;
+            let fastest_l = f64::sqrt(release_l);
+            let last_correction_l: f64 = self.merged_coefficients_l;
+            let mut mu_makeup_gain_r: f64 = 1.0 / threshold;
+            let mut out_makeup_gain_r = f64::sqrt(mu_makeup_gain_r);
+            mu_makeup_gain_r += out_makeup_gain_r;
+            mu_makeup_gain_r *= 0.5;
+            out_makeup_gain_r *= 0.5;
+            let mut release_r: f64 = self.merged_coefficients_r * 32768.0;
+            release_r /= overallscale;
+            let fastest_r = f64::sqrt(release_r);
+            let last_correction_r: f64 = self.merged_coefficients_r;
+            if mu_makeup_gain_l != 1.0 {
+                input_sample_l *= mu_makeup_gain_l;
+            }
+            if mu_makeup_gain_r != 1.0 {
+                input_sample_r *= mu_makeup_gain_r;
+            }
+            highpass_sample_bl = {
+                highpass_sample_l = input_sample_l;
+                highpass_sample_l
+            };
+            highpass_sample_br = {
+                highpass_sample_r = input_sample_r;
+                highpass_sample_r
+            };
+            if self.count < 1 || self.count > 3 {
+                self.count = 1;
+            }
+            match self.count {
+                1 => {
+                    self.iir_sample_al =
+                        self.iir_sample_al * (1.0 - iir_amount) + highpass_sample_l * iir_amount;
+                    highpass_sample_l -= self.iir_sample_al;
+                    if f64::abs(highpass_sample_l) > threshold {
+                        self.mu_vary_l = threshold / f64::abs(highpass_sample_l);
+                        self.mu_attack_l = f64::sqrt(f64::abs(self.mu_speed_al));
+                        self.mu_coefficient_al *= self.mu_attack_l - 1.0;
+                        if self.mu_vary_l < threshold {
+                            self.mu_coefficient_al += threshold;
+                        } else {
+                            self.mu_coefficient_al += self.mu_vary_l;
+                        }
+                        self.mu_coefficient_al /= self.mu_attack_l;
+                    } else {
+                        self.mu_coefficient_al *= self.mu_speed_al * self.mu_speed_al - 1.0;
+                        self.mu_coefficient_al += 1.0;
+                        self.mu_coefficient_al /= self.mu_speed_al * self.mu_speed_al;
+                    }
+                    self.mu_new_speed_l = self.mu_speed_al * (self.mu_speed_al - 1.0);
+                    self.mu_new_speed_l =
+                        self.mu_new_speed_l + f64::abs(highpass_sample_l * release_l) + fastest_l;
+                    self.mu_speed_al = self.mu_new_speed_l / self.mu_speed_al;
+                    self.last_coefficient_al = f64::powf(self.mu_coefficient_al, 2.0);
+                    self.merged_coefficients_l = self.last_coefficient_bl;
+                    self.merged_coefficients_l += self.last_coefficient_al;
+                    self.last_coefficient_al *= 1.0 - last_correction_l;
+                    self.last_coefficient_al += self.mu_coefficient_al * last_correction_l;
+                    self.last_coefficient_bl = self.last_coefficient_al;
+                    self.iir_sample_ar =
+                        self.iir_sample_ar * (1.0 - iir_amount) + highpass_sample_r * iir_amount;
+                    highpass_sample_r -= self.iir_sample_ar;
+                    if f64::abs(highpass_sample_r) > threshold {
+                        self.mu_vary_r = threshold / f64::abs(highpass_sample_r);
+                        self.mu_attack_r = f64::sqrt(f64::abs(self.mu_speed_ar));
+                        self.mu_coefficient_ar *= self.mu_attack_r - 1.0;
+                        if self.mu_vary_r < threshold {
+                            self.mu_coefficient_ar += threshold;
+                        } else {
+                            self.mu_coefficient_ar += self.mu_vary_r;
+                        }
+                        self.mu_coefficient_ar /= self.mu_attack_r;
+                    } else {
+                        self.mu_coefficient_ar *= self.mu_speed_ar * self.mu_speed_ar - 1.0;
+                        self.mu_coefficient_ar += 1.0;
+                        self.mu_coefficient_ar /= self.mu_speed_ar * self.mu_speed_ar;
+                    }
+                    self.mu_new_speed_r = self.mu_speed_ar * (self.mu_speed_ar - 1.0);
+                    self.mu_new_speed_r =
+                        self.mu_new_speed_r + f64::abs(highpass_sample_r * release_r) + fastest_r;
+                    self.mu_speed_ar = self.mu_new_speed_r / self.mu_speed_ar;
+                    self.last_coefficient_ar = f64::powf(self.mu_coefficient_ar, 2.0);
+                    self.merged_coefficients_r = self.last_coefficient_br;
+                    self.merged_coefficients_r += self.last_coefficient_ar;
+                    self.last_coefficient_ar *= 1.0 - last_correction_r;
+                    self.last_coefficient_ar += self.mu_coefficient_ar * last_correction_r;
+                    self.last_coefficient_br = self.last_coefficient_ar;
+                }
+                2 => {
+                    self.iir_sample_bl =
+                        self.iir_sample_bl * (1.0 - iir_amount) + highpass_sample_l * iir_amount;
+                    highpass_sample_l -= self.iir_sample_bl;
+                    if f64::abs(highpass_sample_l) > threshold {
+                        self.mu_vary_l = threshold / f64::abs(highpass_sample_l);
+                        self.mu_attack_l = f64::sqrt(f64::abs(self.mu_speed_bl));
+                        self.mu_coefficient_bl *= self.mu_attack_l - 1.0;
+                        if self.mu_vary_l < threshold {
+                            self.mu_coefficient_bl += threshold;
+                        } else {
+                            self.mu_coefficient_bl += self.mu_vary_l;
+                        }
+                        self.mu_coefficient_bl /= self.mu_attack_l;
+                    } else {
+                        self.mu_coefficient_bl *= self.mu_speed_bl * self.mu_speed_bl - 1.0;
+                        self.mu_coefficient_bl += 1.0;
+                        self.mu_coefficient_bl /= self.mu_speed_bl * self.mu_speed_bl;
+                    }
+                    self.mu_new_speed_l = self.mu_speed_bl * (self.mu_speed_bl - 1.0);
+                    self.mu_new_speed_l =
+                        self.mu_new_speed_l + f64::abs(highpass_sample_l * release_l) + fastest_l;
+                    self.mu_speed_bl = self.mu_new_speed_l / self.mu_speed_bl;
+                    self.last_coefficient_al = f64::powf(self.mu_coefficient_bl, 2.0);
+                    self.merged_coefficients_l = self.last_coefficient_bl;
+                    self.merged_coefficients_l += self.last_coefficient_al;
+                    self.last_coefficient_al *= 1.0 - last_correction_l;
+                    self.last_coefficient_al += self.mu_coefficient_bl * last_correction_l;
+                    self.last_coefficient_bl = self.last_coefficient_al;
+                    self.iir_sample_br =
+                        self.iir_sample_br * (1.0 - iir_amount) + highpass_sample_r * iir_amount;
+                    highpass_sample_r -= self.iir_sample_br;
+                    if f64::abs(highpass_sample_r) > threshold {
+                        self.mu_vary_r = threshold / f64::abs(highpass_sample_r);
+                        self.mu_attack_r = f64::sqrt(f64::abs(self.mu_speed_br));
+                        self.mu_coefficient_br *= self.mu_attack_r - 1.0;
+                        if self.mu_vary_r < threshold {
+                            self.mu_coefficient_br += threshold;
+                        } else {
+                            self.mu_coefficient_br += self.mu_vary_r;
+                        }
+                        self.mu_coefficient_br /= self.mu_attack_r;
+                    } else {
+                        self.mu_coefficient_br *= self.mu_speed_br * self.mu_speed_br - 1.0;
+                        self.mu_coefficient_br += 1.0;
+                        self.mu_coefficient_br /= self.mu_speed_br * self.mu_speed_br;
+                    }
+                    self.mu_new_speed_r = self.mu_speed_br * (self.mu_speed_br - 1.0);
+                    self.mu_new_speed_r =
+                        self.mu_new_speed_r + f64::abs(highpass_sample_r * release_r) + fastest_r;
+                    self.mu_speed_br = self.mu_new_speed_r / self.mu_speed_br;
+                    self.last_coefficient_ar = f64::powf(self.mu_coefficient_br, 2.0);
+                    self.merged_coefficients_r = self.last_coefficient_br;
+                    self.merged_coefficients_r += self.last_coefficient_ar;
+                    self.last_coefficient_ar *= 1.0 - last_correction_r;
+                    self.last_coefficient_ar += self.mu_coefficient_br * last_correction_r;
+                    self.last_coefficient_br = self.last_coefficient_ar;
+                }
+                3 => {
+                    self.iir_sample_cl =
+                        self.iir_sample_cl * (1.0 - iir_amount) + highpass_sample_l * iir_amount;
+                    highpass_sample_l -= self.iir_sample_cl;
+                    if f64::abs(highpass_sample_l) > threshold {
+                        self.mu_vary_l = threshold / f64::abs(highpass_sample_l);
+                        self.mu_attack_l = f64::sqrt(f64::abs(self.mu_speed_cl));
+                        self.mu_coefficient_cl *= self.mu_attack_l - 1.0;
+                        if self.mu_vary_l < threshold {
+                            self.mu_coefficient_cl += threshold;
+                        } else {
+                            self.mu_coefficient_cl += self.mu_vary_l;
+                        }
+                        self.mu_coefficient_cl /= self.mu_attack_l;
+                    } else {
+                        self.mu_coefficient_cl *= self.mu_speed_cl * self.mu_speed_cl - 1.0;
+                        self.mu_coefficient_cl += 1.0;
+                        self.mu_coefficient_cl /= self.mu_speed_cl * self.mu_speed_cl;
+                    }
+                    self.mu_new_speed_l = self.mu_speed_cl * (self.mu_speed_cl - 1.0);
+                    self.mu_new_speed_l =
+                        self.mu_new_speed_l + f64::abs(highpass_sample_l * release_l) + fastest_l;
+                    self.mu_speed_cl = self.mu_new_speed_l / self.mu_speed_cl;
+                    self.last_coefficient_al = f64::powf(self.mu_coefficient_cl, 2.0);
+                    self.merged_coefficients_l = self.last_coefficient_bl;
+                    self.merged_coefficients_l += self.last_coefficient_al;
+                    self.last_coefficient_al *= 1.0 - last_correction_l;
+                    self.last_coefficient_al += self.mu_coefficient_cl * last_correction_l;
+                    self.last_coefficient_bl = self.last_coefficient_al;
+                    self.iir_sample_cr =
+                        self.iir_sample_cr * (1.0 - iir_amount) + highpass_sample_r * iir_amount;
+                    highpass_sample_r -= self.iir_sample_cr;
+                    if f64::abs(highpass_sample_r) > threshold {
+                        self.mu_vary_r = threshold / f64::abs(highpass_sample_r);
+                        self.mu_attack_r = f64::sqrt(f64::abs(self.mu_speed_cr));
+                        self.mu_coefficient_cr *= self.mu_attack_r - 1.0;
+                        if self.mu_vary_r < threshold {
+                            self.mu_coefficient_cr += threshold;
+                        } else {
+                            self.mu_coefficient_cr += self.mu_vary_r;
+                        }
+                        self.mu_coefficient_cr /= self.mu_attack_r;
+                    } else {
+                        self.mu_coefficient_cr *= self.mu_speed_cr * self.mu_speed_cr - 1.0;
+                        self.mu_coefficient_cr += 1.0;
+                        self.mu_coefficient_cr /= self.mu_speed_cr * self.mu_speed_cr;
+                    }
+                    self.mu_new_speed_r = self.mu_speed_cr * (self.mu_speed_cr - 1.0);
+                    self.mu_new_speed_r =
+                        self.mu_new_speed_r + f64::abs(highpass_sample_r * release_r) + fastest_r;
+                    self.mu_speed_cr = self.mu_new_speed_r / self.mu_speed_cr;
+                    self.last_coefficient_ar = f64::powf(self.mu_coefficient_cr, 2.0);
+                    self.merged_coefficients_r = self.last_coefficient_br;
+                    self.merged_coefficients_r += self.last_coefficient_ar;
+                    self.last_coefficient_ar *= 1.0 - last_correction_r;
+                    self.last_coefficient_ar += self.mu_coefficient_cr * last_correction_r;
+                    self.last_coefficient_br = self.last_coefficient_ar;
+                }
+                _ => {}
+            }
+            self.count += 1;
+            if self.fp_flip {
+                self.iir_sample_dl =
+                    self.iir_sample_dl * (1.0 - iir_amount) + highpass_sample_bl * iir_amount;
+                highpass_sample_bl -= self.iir_sample_dl;
+                if f64::abs(highpass_sample_bl) > threshold {
+                    self.mu_vary_l = threshold / f64::abs(highpass_sample_bl);
+                    self.mu_attack_l = f64::sqrt(f64::abs(self.mu_speed_dl));
+                    self.mu_coefficient_dl *= self.mu_attack_l - 1.0;
+                    if self.mu_vary_l < threshold {
+                        self.mu_coefficient_dl += threshold;
+                    } else {
+                        self.mu_coefficient_dl += self.mu_vary_l;
+                    }
+                    self.mu_coefficient_dl /= self.mu_attack_l;
+                } else {
+                    self.mu_coefficient_dl *= self.mu_speed_dl * self.mu_speed_dl - 1.0;
+                    self.mu_coefficient_dl += 1.0;
+                    self.mu_coefficient_dl /= self.mu_speed_dl * self.mu_speed_dl;
+                }
+                self.mu_new_speed_l = self.mu_speed_dl * (self.mu_speed_dl - 1.0);
+                self.mu_new_speed_l =
+                    self.mu_new_speed_l + f64::abs(highpass_sample_bl * release_l) + fastest_l;
+                self.mu_speed_dl = self.mu_new_speed_l / self.mu_speed_dl;
+                self.last_coefficient_cl = f64::powf(self.mu_coefficient_el, 2.0);
+                self.merged_coefficients_l += self.last_coefficient_dl;
+                self.merged_coefficients_l += self.last_coefficient_cl;
+                self.last_coefficient_cl *= 1.0 - last_correction_l;
+                self.last_coefficient_cl += self.mu_coefficient_dl * last_correction_l;
+                self.last_coefficient_dl = self.last_coefficient_cl;
+                self.iir_sample_dr =
+                    self.iir_sample_dr * (1.0 - iir_amount) + highpass_sample_br * iir_amount;
+                highpass_sample_br -= self.iir_sample_dr;
+                if f64::abs(highpass_sample_br) > threshold {
+                    self.mu_vary_r = threshold / f64::abs(highpass_sample_br);
+                    self.mu_attack_r = f64::sqrt(f64::abs(self.mu_speed_dr));
+                    self.mu_coefficient_dr *= self.mu_attack_r - 1.0;
+                    if self.mu_vary_r < threshold {
+                        self.mu_coefficient_dr += threshold;
+                    } else {
+                        self.mu_coefficient_dr += self.mu_vary_r;
+                    }
+                    self.mu_coefficient_dr /= self.mu_attack_r;
+                } else {
+                    self.mu_coefficient_dr *= self.mu_speed_dr * self.mu_speed_dr - 1.0;
+                    self.mu_coefficient_dr += 1.0;
+                    self.mu_coefficient_dr /= self.mu_speed_dr * self.mu_speed_dr;
+                }
+                self.mu_new_speed_r = self.mu_speed_dr * (self.mu_speed_dr - 1.0);
+                self.mu_new_speed_r =
+                    self.mu_new_speed_r + f64::abs(highpass_sample_br * release_r) + fastest_r;
+                self.mu_speed_dr = self.mu_new_speed_r / self.mu_speed_dr;
+                self.last_coefficient_cr = f64::powf(self.mu_coefficient_er, 2.0);
+                self.merged_coefficients_r += self.last_coefficient_dr;
+                self.merged_coefficients_r += self.last_coefficient_cr;
+                self.last_coefficient_cr *= 1.0 - last_correction_r;
+                self.last_coefficient_cr += self.mu_coefficient_dr * last_correction_r;
+                self.last_coefficient_dr = self.last_coefficient_cr;
+            } else {
+                self.iir_sample_el =
+                    self.iir_sample_el * (1.0 - iir_amount) + highpass_sample_bl * iir_amount;
+                highpass_sample_bl -= self.iir_sample_el;
+                if f64::abs(highpass_sample_bl) > threshold {
+                    self.mu_vary_l = threshold / f64::abs(highpass_sample_bl);
+                    self.mu_attack_l = f64::sqrt(f64::abs(self.mu_speed_el));
+                    self.mu_coefficient_el *= self.mu_attack_l - 1.0;
+                    if self.mu_vary_l < threshold {
+                        self.mu_coefficient_el += threshold;
+                    } else {
+                        self.mu_coefficient_el += self.mu_vary_l;
+                    }
+                    self.mu_coefficient_el /= self.mu_attack_l;
+                } else {
+                    self.mu_coefficient_el *= self.mu_speed_el * self.mu_speed_el - 1.0;
+                    self.mu_coefficient_el += 1.0;
+                    self.mu_coefficient_el /= self.mu_speed_el * self.mu_speed_el;
+                }
+                self.mu_new_speed_l = self.mu_speed_el * (self.mu_speed_el - 1.0);
+                self.mu_new_speed_l =
+                    self.mu_new_speed_l + f64::abs(highpass_sample_bl * release_l) + fastest_l;
+                self.mu_speed_el = self.mu_new_speed_l / self.mu_speed_el;
+                self.last_coefficient_cl = f64::powf(self.mu_coefficient_el, 2.0);
+                self.merged_coefficients_l += self.last_coefficient_dl;
+                self.merged_coefficients_l += self.last_coefficient_cl;
+                self.last_coefficient_cl *= 1.0 - last_correction_l;
+                self.last_coefficient_cl += self.mu_coefficient_el * last_correction_l;
+                self.last_coefficient_dl = self.last_coefficient_cl;
+                self.iir_sample_er =
+                    self.iir_sample_er * (1.0 - iir_amount) + highpass_sample_br * iir_amount;
+                highpass_sample_br -= self.iir_sample_er;
+                if f64::abs(highpass_sample_br) > threshold {
+                    self.mu_vary_r = threshold / f64::abs(highpass_sample_br);
+                    self.mu_attack_r = f64::sqrt(f64::abs(self.mu_speed_er));
+                    self.mu_coefficient_er *= self.mu_attack_r - 1.0;
+                    if self.mu_vary_r < threshold {
+                        self.mu_coefficient_er += threshold;
+                    } else {
+                        self.mu_coefficient_er += self.mu_vary_r;
+                    }
+                    self.mu_coefficient_er /= self.mu_attack_r;
+                } else {
+                    self.mu_coefficient_er *= self.mu_speed_er * self.mu_speed_er - 1.0;
+                    self.mu_coefficient_er += 1.0;
+                    self.mu_coefficient_er /= self.mu_speed_er * self.mu_speed_er;
+                }
+                self.mu_new_speed_r = self.mu_speed_er * (self.mu_speed_er - 1.0);
+                self.mu_new_speed_r =
+                    self.mu_new_speed_r + f64::abs(highpass_sample_br * release_r) + fastest_r;
+                self.mu_speed_er = self.mu_new_speed_r / self.mu_speed_er;
+                self.last_coefficient_cr = f64::powf(self.mu_coefficient_er, 2.0);
+                self.merged_coefficients_r += self.last_coefficient_dr;
+                self.merged_coefficients_r += self.last_coefficient_cr;
+                self.last_coefficient_cr *= 1.0 - last_correction_r;
+                self.last_coefficient_cr += self.mu_coefficient_er * last_correction_r;
+                self.last_coefficient_dr = self.last_coefficient_cr;
+            }
+            self.merged_coefficients_l *= 0.25;
+            input_sample_l *= self.merged_coefficients_l;
+            self.merged_coefficients_r *= 0.25;
+            input_sample_r *= self.merged_coefficients_r;
+            if out_makeup_gain_l != 1.0 {
+                input_sample_l *= out_makeup_gain_l;
+            }
+            if out_makeup_gain_r != 1.0 {
+                input_sample_r *= out_makeup_gain_r;
+            }
+            self.fp_flip = !self.fp_flip;
+            if output < 1.0 {
+                input_sample_l *= output;
+                input_sample_r *= output;
+            }
+            let mixed = math::mix(dry, [input_sample_l, input_sample_r], wet);
+            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
+        }
+    }
+}

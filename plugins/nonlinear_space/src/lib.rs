@@ -1,0 +1,248 @@
+//! NonlinearSpace · Airwindows (MIT)
+#![forbid(unsafe_code)]
+
+use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, noise};
+
+const MODES: Menu = Menu::new(&["16K", "32K", "44.1K", "48K", "64K", "88.2K", "96K"]);
+
+/// Host metadata and constructor for this processor.
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
+    "NonlinearSpace",
+    "rsnspc",
+    &[
+        Parameter::new("SmpRate", 0.3).menu(MODES),
+        Parameter::new("Livenes", 0.5),
+        Parameter::new("Treble", 0.5),
+        Parameter::new("Bass", 0.5),
+        Parameter::new("Nonlin", 0.5).linear(-1.0, 1.0),
+        Parameter::new("Dry/Wet", 1.0),
+    ],
+);
+
+use airwindows_dsp::reverb::PRIME_DELAYS;
+use std::array;
+
+struct Delay {
+    line: Box<[f64]>,
+    cursor: usize,
+    end: usize,
+}
+
+impl Delay {
+    fn new(max: usize) -> Self {
+        Self {
+            line: vec![0.0; max + 1].into_boxed_slice(),
+            cursor: 1,
+            end: max,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.line.fill(0.0);
+        self.cursor = 1;
+    }
+
+    fn tune(&mut self, scale: f64) {
+        self.end = ((self.line.len() - 1) as f64 * scale) as usize;
+    }
+
+    fn push(&mut self, input: f64) -> f64 {
+        self.line[self.cursor] = input;
+        self.cursor = previous(self.cursor, self.end);
+        self.line[self.cursor]
+    }
+
+    fn allpass(&mut self, input: f64, energy: &mut f64) -> f64 {
+        const GAIN: f64 = 0.6180339887498949;
+        let send = input - self.line[previous(self.cursor, self.end)] * GAIN;
+        let delayed = self.push(send);
+        *energy += delayed.abs();
+        send * GAIN + delayed
+    }
+}
+
+fn previous(cursor: usize, end: usize) -> usize {
+    if cursor == 0 || cursor - 1 > end {
+        end
+    } else {
+        cursor - 1
+    }
+}
+
+struct Comb {
+    line: Box<[f64]>,
+    taps: [usize; 3],
+    end: usize,
+    phase: f64,
+    speed: f64,
+}
+
+impl Comb {
+    fn new(max: usize) -> Self {
+        Self {
+            line: vec![0.0; max + 1].into_boxed_slice(),
+            taps: [1, 2, 3],
+            end: max,
+            phase: 0.0,
+            speed: 1.0 / max as f64,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.line.fill(0.0);
+        self.taps = [1, 2, 3];
+        self.phase = 0.0;
+        self.speed = self.speed.abs();
+    }
+
+    fn interpolate(&self) -> f64 {
+        self.line[self.taps[0]] * self.phase + self.line[self.taps[2]] * (1.0 - self.phase)
+    }
+
+    fn process(&mut self, input: f64, feedback: f64) -> f64 {
+        self.phase += self.speed * 0.145;
+        if self.phase > 1.0 || self.phase < 0.0 {
+            self.speed = -self.speed;
+            self.phase += self.speed * 0.145;
+        }
+        let combined = self.interpolate() + self.line[self.taps[1]];
+        self.line[self.taps[2]] = combined * feedback + input;
+        self.taps = self.taps.map(|tap| previous(tap, self.end));
+        self.interpolate() * (0.875 + 0.125 * self.line[self.taps[1]].abs())
+    }
+}
+
+#[derive(Default)]
+struct Tone {
+    bass: f64,
+    treble: [[f64; 5]; 2],
+    final_low: f64,
+}
+
+impl Tone {
+    fn process(&mut self, sum: f64, bank: usize, bass: f64, treble: f64) -> f64 {
+        let mut sample = sum / 8.0;
+        self.bass = self.bass * (1.0 - bass) + sample * bass;
+        sample -= self.bass;
+        sample *= 0.875 + 0.125 * sample.abs();
+        for filter in &mut self.treble[bank] {
+            *filter = *filter * (1.0 - treble) + sample * treble;
+            sample = *filter;
+        }
+        self.final_low = self.final_low * (1.0 - treble) + sample * treble;
+        self.final_low * (1.0 - treble) + sample * treble
+    }
+}
+
+struct State {
+    predelay: [Delay; 2],
+    diffusion: [Delay; 2],
+    combs: [Comb; 26],
+    tone: [Tone; 2],
+    feedback: [f64; 2],
+    energy: f64,
+    bank: usize,
+    noise: noise::Stereo,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            predelay: array::from_fn(|_| Delay::new(7573)),
+            diffusion: [2346, 1332].map(Delay::new),
+            combs: PRIME_DELAYS.map(Comb::new),
+            tone: Default::default(),
+            feedback: [0.0; 2],
+            energy: 0.0,
+            bank: 0,
+            noise: Default::default(),
+        }
+    }
+}
+
+impl State {
+    fn tune(&mut self, scale: f64) {
+        let size = scale * 0.203;
+        for delay in &mut self.predelay {
+            delay.tune(0.222 * scale);
+        }
+        for delay in &mut self.diffusion {
+            delay.tune(size);
+        }
+        for (comb, length) in self.combs.iter_mut().zip(PRIME_DELAYS) {
+            comb.end = (length as f64 * size) as usize;
+        }
+    }
+
+    fn diffuse(&mut self, input: [f64; 2]) -> [f64; 2] {
+        let [l, r] = array::from_fn(|ch| {
+            self.predelay[ch].push(input[ch]) + self.feedback[1 - ch].clamp(-1.0, 1.0)
+        });
+        let [mid, side] = &mut self.diffusion;
+        let mid = mid.allpass(l + r, &mut self.energy);
+        let side = side.allpass(l - r, &mut self.energy);
+        // The original L/R delay lines are fed the cleared feedback buffers.
+        // Their only contribution is the direct allpass gain.
+        [
+            l * 0.6180339887498949 + (mid + side) / 2.0,
+            r * 0.6180339887498949 + (mid - side) / 2.0,
+        ]
+    }
+}
+
+impl Kernel<6> for State {
+    fn reset(&mut self) {
+        self.predelay.iter_mut().for_each(Delay::reset);
+        self.diffusion.iter_mut().for_each(Delay::reset);
+        self.combs.iter_mut().for_each(Comb::reset);
+        self.tone = Default::default();
+        self.feedback = [0.0; 2];
+        self.energy = 0.0;
+        self.bank = 0;
+        self.noise = Default::default();
+    }
+
+    fn render(
+        &mut self,
+        precision: Precision,
+        _sample_rate: f64,
+        params: &[f32; 6],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let &[mode, liveness, treble, bass, nonlinear, mix] = params;
+        let scale = [
+            16.0 / 44.1,
+            32.0 / 44.1,
+            1.0,
+            48.0 / 44.1,
+            64.0 / 44.1,
+            2.0,
+            96.0 / 44.1,
+        ][MODES.index(mode)];
+        self.tune(scale);
+        let drive = std::mem::take(&mut self.energy) * 0.001;
+        let base = 0.45 + drive * (f64::from(nonlinear) * 2.0 - 1.0).powf(3.0);
+        let feedback = (base + f64::from(liveness).powf(2.0) * 0.05).clamp(0.4, 0.5);
+        let treble = 1.0 - (1.0 - f64::from(treble)).powf(2.0);
+        let treble = ((treble + treble / scale) / 2.0).min(1.1);
+        let bass = ((1.0 - f64::from(bass).powf(2.0)) * 0.09 / scale + 0.001).clamp(0.001, 1.0);
+        let wet = f64::from(mix);
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let input = self.diffuse(dry);
+            let frame = array::from_fn(|ch| {
+                let mut sum = 0.0;
+                for comb in self.combs[ch..].iter_mut().step_by(2) {
+                    sum += comb.process(input[ch], feedback);
+                }
+                let output = self.tone[ch].process(sum, self.bank, bass, treble);
+                self.feedback[ch] = output * (0.5 - feedback);
+                self.energy += self.feedback[ch].abs();
+                output * wet + dry[ch] * (1.0 - wet)
+            });
+            self.bank ^= 1;
+            [*l, *r] = self.noise.output(frame, precision);
+        }
+    }
+}

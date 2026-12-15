@@ -8,7 +8,7 @@ const read = (file) => readFileSync(file, 'utf8').replaceAll('\r', '');
 const effects = JSON.parse(
   execFileSync(
     'cargo',
-    ['run', '--locked', '-q', '-p', 'airwindows-dsp', '--example', 'export_catalog'],
+    ['run', '--locked', '-q', '-p', 'airwindows-catalog', '--example', 'export_catalog'],
     { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }
   )
 );

@@ -7,14 +7,15 @@ type Frame = [f64; 2];
 
 /// The full-size inputs differ in resonance, transient response, and
 /// whether they decode a signal previously encoded by a console output.
-pub(crate) trait Tuning {
+pub trait Tuning {
     const RESONANCE: f64;
     const RESPONSE: Response;
     const DECODE: bool;
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum Response {
+#[non_exhaustive]
+pub enum Response {
     Channel,
     Sub,
     Buss,
@@ -22,7 +23,7 @@ pub(crate) enum Response {
 }
 
 #[derive(Debug)]
-pub(crate) struct InputPlugin<T> {
+pub struct InputPlugin<T> {
     input: Input,
     noise: noise::Stereo,
     tuning: PhantomData<T>,
@@ -60,7 +61,7 @@ impl<T: Tuning + Send> Kernel<0> for InputPlugin<T> {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Input {
+pub struct Input {
     left: Channel,
     right: Channel,
     high_pass: f64,
@@ -69,7 +70,7 @@ pub(crate) struct Input {
 }
 
 impl Input {
-    pub(crate) fn prepare(&mut self, sample_rate: f64, resonance: f64) {
+    pub fn prepare(&mut self, sample_rate: f64, resonance: f64) {
         self.left.flush_denormals();
         self.right.flush_denormals();
         self.high_pass = 12.66 / sample_rate;
@@ -78,7 +79,7 @@ impl Input {
     }
 
     #[inline]
-    pub(crate) fn process(&mut self, [l, r]: Frame, response: Response) -> Frame {
+    pub fn process(&mut self, [l, r]: Frame, response: Response) -> Frame {
         let l = self.left.high_pass(l, self.high_pass);
         let r = self.right.high_pass(r, self.high_pass);
         self.filter.process([
@@ -88,7 +89,7 @@ impl Input {
     }
 }
 
-pub(crate) fn decode(input: Frame) -> Frame {
+pub fn decode(input: Frame) -> Frame {
     input.map(|x| x.clamp(-1.0, 1.0).asin())
 }
 
@@ -119,7 +120,7 @@ impl Channel {
     }
 }
 
-pub(crate) fn stride(rate: f64) -> usize {
+pub fn stride(rate: f64) -> usize {
     // The original maps three samples per interval up to four.
     match crate::math::scale(rate) as usize {
         0 | 1 => 4,
@@ -129,13 +130,13 @@ pub(crate) fn stride(rate: f64) -> usize {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Curvature {
+pub struct Curvature {
     history: [f64; 9],
 }
 
 impl Curvature {
     #[inline]
-    pub(crate) fn shape(&mut self, input: f64, stride: usize, response: Response) -> f64 {
+    pub fn shape(&mut self, input: f64, stride: usize, response: Response) -> f64 {
         // Shift only the taps used at this rate. The intervening samples
         // remain in place if a later block switches back to a higher rate.
         match stride {
@@ -172,13 +173,13 @@ impl Curvature {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Ultrasonic {
+pub struct Ultrasonic {
     enabled: bool,
     lowpass: biquad::Stereo,
 }
 
 impl Ultrasonic {
-    pub(crate) fn prepare(&mut self, sample_rate: f64, resonance: f64) {
+    pub fn prepare(&mut self, sample_rate: f64, resonance: f64) {
         self.enabled = sample_rate > 49_000.0;
         if self.enabled {
             self.lowpass.freq = 24_000.0 / sample_rate;
@@ -197,7 +198,7 @@ impl Ultrasonic {
 
     /// The fader applies gain on both sides of the first sine and low-pass.
     /// Each output then chooses either another sine or the lookahead clipper.
-    pub(crate) fn drive(&mut self, input: Frame, gain: f64) -> Frame {
+    pub fn drive(&mut self, input: Frame, gain: f64) -> Frame {
         let driven = input.map(|x| clip::sine(x * gain));
         self.process(driven).map(|x| x * gain)
     }

@@ -6,7 +6,7 @@
 /// When a band exceeds 18 dB of headroom, attenuate the entire resonator
 /// together so it releases naturally. Leave the dry signal and other bands alone.
 #[inline]
-pub(crate) fn band(history: &mut [f64], gain: f64) -> f64 {
+pub fn band(history: &mut [f64], gain: f64) -> f64 {
     const HEADROOM: f64 = 8.0;
     let tap = history[history.len() - 1];
     let peak = tap.abs() * gain.max(1.0);
@@ -24,10 +24,11 @@ pub(crate) fn band(history: &mut [f64], gain: f64) -> f64 {
     history[history.len() - 1] * gain
 }
 
-pub(crate) struct Tuning {
-    pub(crate) gain: f64,
-    pub(crate) frequency: f64,
-    pub(crate) q: f64,
+#[derive(Debug)]
+pub struct Tuning {
+    pub gain: f64,
+    pub frequency: f64,
+    pub q: f64,
 }
 
 fn tune_band(level: f64, frequency: f64, width: f64, base: f64, slope: f64) -> Tuning {
@@ -36,7 +37,7 @@ fn tune_band(level: f64, frequency: f64, width: f64, base: f64, slope: f64) -> T
     Tuning { frequency, q, gain }
 }
 
-pub(crate) fn tune(scale: f64, controls: [f64; 9]) -> ([Tuning; 3], bool) {
+pub fn tune(scale: f64, controls: [f64; 9]) -> ([Tuning; 3], bool) {
     let [high, high_f, high_q, mid, mid_f, mid_q, low, low_f, low_q] = controls;
     let oversample = scale < 1.2;
     let mut treble = tune_band(high, (high_f + 0.618).powf(2.0) / scale, high_q, 0.51, 0.5);
@@ -63,7 +64,7 @@ pub(crate) fn tune(scale: f64, controls: [f64; 9]) -> ([Tuning; 3], bool) {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Equalizer {
+pub struct Equalizer {
     high: [f64; 5],
     mid: [f64; 6],
     low: [f64; 7],
@@ -82,12 +83,7 @@ fn smooth(history: &mut [f64]) {
 }
 
 impl Equalizer {
-    pub(crate) fn process(
-        &mut self,
-        x: f64,
-        [high, mid, low]: &[Tuning; 3],
-        oversample: bool,
-    ) -> f64 {
+    pub fn process(&mut self, x: f64, [high, mid, low]: &[Tuning; 3], oversample: bool) -> f64 {
         if oversample {
             resonate(&mut self.high, high, high.q * (self.previous + x) * 0.5);
             smooth(&mut self.high);

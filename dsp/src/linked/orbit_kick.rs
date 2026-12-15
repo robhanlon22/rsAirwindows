@@ -1,11 +1,12 @@
 use super::Dynamics;
-#[derive(Default)]
-pub(crate) struct OrbitKick {
+#[derive(Debug, Default)]
+pub struct OrbitKick {
     orbit: f64,
     position: f64,
     speed: f64,
 }
-pub(crate) struct Settings {
+#[derive(Debug)]
+pub struct Settings {
     drop: f64,
     zone: f64,
     start: f64,

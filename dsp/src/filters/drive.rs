@@ -4,7 +4,9 @@ use super::{Coefficients, Lowpass, Response, limits::Direct};
 use crate::{Kernel, Precision, clip, math, noise};
 use std::marker::PhantomData;
 
-pub(crate) enum Shape {
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Shape {
     Resonant {
         input: f64,
         drive: f64,
@@ -42,12 +44,14 @@ impl Shape {
     }
 }
 
-pub(crate) trait XTuning: Response {
+pub trait XTuning: Default + Send {
+    type Response: Response;
+
     fn tune(rate: f64, freq: f32, nuke: f32) -> (f64, Shape);
 }
 
-#[derive(Default)]
-pub(crate) struct XFilter<R> {
+#[derive(Debug, Default)]
+pub struct XFilter<R> {
     stages: [Direct; 5],
     noise: noise::Stereo,
     response: PhantomData<R>,
@@ -64,7 +68,7 @@ impl<R: XTuning> Kernel<4> for XFilter<R> {
         let &[gain, freq, nuke, wet] = params;
         let gain = (f64::from(gain) + 0.5).powf(4.0);
         let (frequency, shape) = R::tune(rate, freq, nuke);
-        let coeff = Coefficients::tune::<R>(frequency, super::REGION_Q);
+        let coeff = Coefficients::tune::<R::Response>(frequency, super::REGION_Q);
         let mixes = math::stage_mix::<4>(f64::from(nuke));
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
@@ -87,19 +91,20 @@ impl<R: XTuning> Kernel<4> for XFilter<R> {
     }
 }
 
-pub(crate) fn input_gain(input: f64) -> f64 {
+pub fn input_gain(input: f64) -> f64 {
     let gain = input * 10.0;
     let squared = gain * gain;
     squared * squared
 }
 
-pub(crate) struct OutputTuning {
+#[derive(Debug)]
+pub struct OutputTuning {
     dc_amount: f64,
     lowpass: Coefficients,
     gain: f64,
 }
 impl OutputTuning {
-    pub(crate) fn new(rate: f64, (frequency, q): (f64, f64), gain: f64) -> Self {
+    pub fn new(rate: f64, (frequency, q): (f64, f64), gain: f64) -> Self {
         Self {
             dc_amount: 0.00069 / math::scale(rate),
             lowpass: Coefficients::tune::<Lowpass>(frequency / rate, q),
@@ -108,8 +113,8 @@ impl OutputTuning {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct OutputStage {
+#[derive(Debug, Default)]
+pub struct OutputStage {
     dc: [f64; 2],
     before: Direct,
     after: Direct,
@@ -126,7 +131,7 @@ impl OutputStage {
         })
     }
 
-    pub(crate) fn process(
+    pub fn process(
         &mut self,
         frame: [f64; 2],
         settings: &OutputTuning,
@@ -146,11 +151,13 @@ impl OutputStage {
     }
 }
 
-pub(crate) fn quintic(x: f64) -> f64 {
+pub fn quintic(x: f64) -> f64 {
     x - x * x * x * x * x * 0.1768
 }
 
-pub(crate) trait ZTuning: Response {
+pub trait ZTuning: Default + Send {
+    type Response: Response;
+
     fn saturate(x: f64) -> f64 {
         quintic(x)
     }
@@ -160,8 +167,8 @@ pub(crate) trait ZTuning: Response {
     fn cutoff_and_clip(rate: f64, freq: f64) -> (f64, f64);
 }
 
-#[derive(Default)]
-pub(crate) struct ZFilter<R> {
+#[derive(Debug, Default)]
+pub struct ZFilter<R> {
     stages: [Direct; 4],
     output: OutputStage,
     noise: noise::Stereo,
@@ -179,7 +186,7 @@ impl<R: ZTuning> Kernel<4> for ZFilter<R> {
         let [input, freq, output, poles] = params.map(f64::from);
         let gain = input_gain(input);
         let (frequency, clip) = R::cutoff_and_clip(rate, freq);
-        let coeff = Coefficients::tune::<R>(frequency, R::RESONANCE);
+        let coeff = Coefficients::tune::<R::Response>(frequency, R::RESONANCE);
         let trim = 0.1 + 3.712 * frequency;
         let [wet, b, c, d] = math::stage_mix(poles.powf(2.0));
         let tuning = OutputTuning::new(rate, R::OUTPUT_FILTER, output * 10.0);
