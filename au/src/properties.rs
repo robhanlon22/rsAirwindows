@@ -2,7 +2,7 @@
 use crate::render::{Callback, Source};
 use crate::{BUSY, Plugin, Status, guard, state};
 use objc2_audio_toolbox::{
-    self as au, AUChannelInfo, AudioUnit, AudioUnitConnection, AudioUnitParameterInfo,
+    self as au, AUChannelInfo, AUPreset, AudioUnit, AudioUnitConnection, AudioUnitParameterInfo,
     AudioUnitParameterOptions, AudioUnitParameterStringFromValue, AudioUnitParameterUnit,
     AudioUnitParameterValueFromString,
 };
@@ -156,6 +156,7 @@ fn spec(unit: &Plugin, id: u32, scope: u32, elem: u32) -> Result<(u32, bool), i3
         return Err(au::kAudioUnitErr_InvalidScope);
     }
     let (size, write) = match (id, scope) {
+        (au::kAudioUnitProperty_PresentPreset, GLOBAL) => (size_of::<AUPreset>(), true),
         (au::kAudioUnitProperty_ClassInfo, GLOBAL) => (size_of::<*const CFType>(), true),
         (au::kAudioUnitProperty_MakeConnection, INPUT) => (size_of::<AudioUnitConnection>(), true),
         (au::kAudioUnitProperty_SampleRate, INPUT | OUTPUT) => (8, true),
@@ -322,7 +323,18 @@ pub(super) unsafe extern "C" fn get(
         let output =
             unsafe { std::slice::from_raw_parts_mut(data.cast::<MaybeUninit<u8>>(), len as usize) };
         match id {
-            au::kAudioUnitProperty_ClassInfo => write(output, state::save(unit)),
+            au::kAudioUnitProperty_ClassInfo => write(output, state::save(unit)?),
+            au::kAudioUnitProperty_PresentPreset => {
+                let name = unit.preset_name.try_borrow().map_err(|_| BUSY)?;
+                // PresentPreset transfers a +1 string reference to the host.
+                write(
+                    output,
+                    AUPreset {
+                        presetNumber: -1,
+                        presetName: CFRetained::into_raw(CFString::from_str(&name)).as_ptr(),
+                    },
+                )
+            }
             au::kAudioUnitProperty_SampleRate => write(output, setup.rates[bus]),
             au::kAudioUnitProperty_ParameterList => {
                 for (id, slot) in (0u32..).zip(output.chunks_exact_mut(size_of::<u32>())) {
@@ -433,8 +445,9 @@ fn connect(
 
 /// # Safety
 /// Non-null data must describe the SDK property type for the advertised
-/// size. ClassInfo must be a valid Core Foundation property list. The host
-/// keeps connections and callback contexts live until replacement or close.
+/// size. ClassInfo must be a valid Core Foundation property list and a
+/// non-null PresentPreset name must be a live CF object. The host keeps
+/// connections and callback contexts live until replacement or close.
 pub(super) unsafe extern "C" fn set(
     unit: &Plugin,
     id: u32,
@@ -453,13 +466,30 @@ pub(super) unsafe extern "C" fn set(
         }
         let bus = scope.saturating_sub(1) as usize;
         match id {
-            au::kAudioUnitProperty_ClassInfo => unit.update_setup(|| {
-                // SAFETY: ClassInfo contains one pointer to a live host property list.
-                unsafe {
-                    let object = data.cast::<*const CFType>().read_unaligned();
-                    state::load(unit, object.as_ref().ok_or(INVALID)?).ok_or(INVALID)
+            au::kAudioUnitProperty_ClassInfo => {
+                unit.update_setup(|| {
+                    // SAFETY: ClassInfo contains one pointer to a live host property list.
+                    unsafe {
+                        let object = data.cast::<*const CFType>().read_unaligned();
+                        state::load(unit, object.as_ref().ok_or(INVALID)?)
+                    }
+                })?;
+                changed(unit, au::kAudioUnitProperty_PresentPreset, GLOBAL, 0);
+            }
+            au::kAudioUnitProperty_PresentPreset => {
+                // SAFETY: spec validated the SDK layout. The host keeps a
+                // non-null name alive during this call. Copy it before returning.
+                let preset = unsafe { data.cast::<AUPreset>().read_unaligned() };
+                if preset.presetNumber >= 0 {
+                    // No factory presets. A negative number names a user preset.
+                    return Err(INVALID);
                 }
-            })?,
+                // SAFETY: Check the borrowed object's type before reading its text.
+                let name = unsafe { preset.presetName.cast::<CFType>().as_ref() }
+                    .and_then(CFType::downcast_ref::<CFString>)
+                    .ok_or(INVALID)?;
+                *unit.preset_name.try_borrow_mut().map_err(|_| BUSY)? = name.to_string();
+            }
             au::kAudioUnitProperty_BypassEffect => {
                 // SAFETY: spec validated the UInt32 input size.
                 let bypass = unsafe { data.cast::<u32>().read_unaligned() };
@@ -548,6 +578,84 @@ mod tests {
             .find(|d| d.name == "Slew4")
             .expect("test catalog must include Slew4");
         Plugin::new(desc, u32::from_be_bytes(*b"slw4"))
+    }
+
+    fn present_name(unit: &Plugin) -> CFRetained<CFString> {
+        let mut preset = AUPreset {
+            presetNumber: 0,
+            presetName: null(),
+        };
+        let mut size = size_of::<AUPreset>() as u32;
+        // SAFETY: The destination is one writable SDK preset.
+        let result = unsafe {
+            get(
+                unit,
+                au::kAudioUnitProperty_PresentPreset,
+                GLOBAL,
+                0,
+                (&raw mut preset).cast(),
+                &mut size,
+            )
+        };
+        assert_eq!(result, 0);
+        assert_eq!(preset.presetNumber, -1);
+        let name = NonNull::new(preset.presetName.cast_mut()).expect("preset name");
+        // SAFETY: PresentPreset transfers a +1 string reference to the host.
+        unsafe { CFRetained::from_raw(name) }
+    }
+
+    fn rename(unit: &Plugin, number: i32, text: Option<&str>) -> i32 {
+        let name = text.map(CFString::from_str);
+        let preset = AUPreset {
+            presetNumber: number,
+            presetName: name.as_deref().map_or(null(), std::ptr::from_ref),
+        };
+        // SAFETY: The SDK preset and its optional string live through set.
+        unsafe {
+            set(
+                unit,
+                au::kAudioUnitProperty_PresentPreset,
+                GLOBAL,
+                0,
+                (&raw const preset).cast(),
+                size_of::<AUPreset>() as u32,
+            )
+        }
+    }
+
+    #[test]
+    fn present_preset_and_class_info_share_the_user_name() -> Status {
+        let unit = stereo();
+        assert_eq!(
+            spec(&unit, au::kAudioUnitProperty_PresentPreset, GLOBAL, 0)?,
+            (size_of::<AUPreset>() as u32, true)
+        );
+        let original = present_name(&unit);
+        let custom = "Café – Drums";
+        assert_eq!(rename(&unit, -1, Some(custom)), 0);
+        assert_eq!(original.to_string(), "rsSlew4");
+        assert_eq!(present_name(&unit).to_string(), custom);
+
+        let saved = NonNull::new(state::save(&unit)?).expect("ClassInfo");
+        // SAFETY: ClassInfo returns a retained property-list dictionary.
+        let saved = unsafe { CFRetained::from_raw(saved) };
+        let other = stereo();
+        // SAFETY: The property list above has CFString keys and live CF values.
+        unsafe { state::load(&other, &saved)? };
+        assert_eq!(present_name(&other).to_string(), custom);
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_preset_names_leave_the_current_name_intact() {
+        let unit = stereo();
+        assert_eq!(rename(&unit, 0, Some("Factory")), INVALID);
+        assert_eq!(rename(&unit, -1, None), INVALID);
+        let busy = unit.preset_name.borrow_mut();
+        assert_eq!(rename(&unit, -1, Some("Busy")), BUSY);
+        assert_eq!(state::save(&unit), Err(BUSY));
+        drop(busy);
+        assert_eq!(present_name(&unit).to_string(), "rsSlew4");
     }
 
     fn source(output: u32) -> AudioUnitConnection {

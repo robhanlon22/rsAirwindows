@@ -7,6 +7,7 @@
 mod kernel;
 mod properties;
 mod render;
+mod schedule;
 mod state;
 
 use airwindows_dsp::{CATALOG, Descriptor};
@@ -48,6 +49,7 @@ struct Plugin {
     subtype: u32,
     desc: &'static Descriptor,
     controls: Controls,
+    preset_name: AtomicRefCell<String>,
     setup: AtomicRefCell<render::Setup>,
     kernel: AtomicRefCell<Option<Kernel>>,
     listeners: AtomicRefCell<Vec<properties::Listener>>,
@@ -86,6 +88,7 @@ impl Plugin {
             subtype,
             desc,
             controls: Controls::new(desc),
+            preset_name: AtomicRefCell::new(desc.plugin_name()),
             setup: AtomicRefCell::new(render::Setup::default()),
             kernel: AtomicRefCell::new(None),
             listeners: AtomicRefCell::new(Vec::new()),
@@ -113,6 +116,7 @@ extern "C" fn lookup(selector: i16) -> *const c_void {
         au::kAudioUnitResetSelect => reset as _,
         au::kAudioUnitGetParameterSelect => get_parameter as _,
         au::kAudioUnitSetParameterSelect => set_parameter as _,
+        au::kAudioUnitScheduleParametersSelect => schedule::parameters as _,
         au::kAudioUnitGetPropertyInfoSelect => properties::info as _,
         au::kAudioUnitGetPropertySelect => properties::get as _,
         au::kAudioUnitSetPropertySelect => properties::set as _,
@@ -320,7 +324,8 @@ mod tests {
             });
         }
         UNIT.with(|unit| {
-            let preset = NonNull::new(state::save(unit)).expect("ClassInfo dictionary");
+            let preset = NonNull::new(state::save(unit).expect("save ClassInfo"))
+                .expect("ClassInfo dictionary");
             // SAFETY: ClassInfo transfers a +1 reference to the host.
             let preset = unsafe { CFRetained::from_raw(preset) };
             // SAFETY: The callback has static lifetime and ignores its context.

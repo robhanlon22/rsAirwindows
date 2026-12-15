@@ -46,9 +46,14 @@ name, for example `rs.com.airwindows.audiounit.Slew4`.
 The host provides the editor. Each effect accepts noninterleaved 32-bit float
 audio in its declared mono or stereo layout. The engine keeps processing
 during bypass and delays the dry signal by the reported latency. Live
-parameters use normalized values. `AudioUnitSetParameter` accepts immediate
-changes and up to 2,048 nonzero sample offsets per render. The unit does
-not advertise ramp scheduling or a fixed tail length.
+parameters use normalized values. `AudioUnitSetParameter` and
+`AudioUnitScheduleParameters` share storage for up to 2,048 pending
+sample-offset changes per render. The latter accepts batches of immediate
+events for real-time controls. It validates the batch before applying any
+changes. Events scheduled in a pre-render callback must fit that block.
+A cached or failed pull discards its schedule, including frame-zero events.
+Direct parameter writes survive a cached pull. The unit does not advertise
+ramps or a fixed tail length.
 
 Madoggy marks Oversampling as non-real-time and rejects changes at nonzero
 sample offsets. Setting it directly or recalling a preset updates the
@@ -64,8 +69,9 @@ Requests with the same valid sample time and frame count reuse it. Host time
 is the fallback when sample time is unavailable. Resetting or changing the
 source invalidates it. `AudioUnitProcess` always consumes its supplied audio.
 
-ClassInfo stores a property list with the component identity and a data
-payload. The payload contains `rs01`, one bypass byte and a little-endian
+PresentPreset exposes the current user preset name. New instances use the
+plug-in name. ClassInfo stores that name with the component identity and a
+data payload. The payload contains `rs01`, one bypass byte and a little-endian
 normalized `f32` for each parameter in catalog order. The loader checks
 identity, length, version and every value before updating controls. Audio
 history is transient.
