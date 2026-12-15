@@ -108,7 +108,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             channels: Default::default(),
-            // Match the per-channel random sequence of Cinder Crest 1.0.1.
+            // Keep each channel’s noise sequence in sync with the reference render.
             random: noise::Stereo {
                 left: 0x868c_eb93,
                 right: 0x12a9_bd37,

@@ -6,11 +6,11 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Three new fork variants
 
-The [three variants](README.md#fork-variants) bring the catalog to 570 standalone plug-ins in each format. They have their own IDs and session state. Projects that use the earlier standalone Cinder Crest, Madoggy or Velvet Slope still need those plug-ins.
+The [three variants](README.md#fork-variants) bring the catalog to 570 standalone plug-ins in each format. They have their own IDs and session state.
 
 - **rsClipOnly3Mod** (`rsC3md`) keeps a separate clipping decision for each delayed sample and bounds the release after abrupt polarity changes. Its optional Moving Ceiling starts off. It reports one to four samples of delay depending on sample rate.
-- **rsMadoggy** (`rsMdog`) defaults to the **1202** input, a change from Madoggy 1.1.0. Original remains available. Both use Mackity’s drive curve, smoothed trim and pad, and switchable 1× to 8× oversampling with 4× selected by default. The adapters report the selected latency and align bypass when the setup changes.
-- **rsSlew4Mod** (`rsS4md`) keeps every smoothing stage current on each channel. It oversamples at 4× below 88.2 kHz and 2× from 88.2 kHz up. Filtering only the difference preserves the dry bandwidth. The new filter gives slightly different transients from Velvet Slope. See the [render comparisons](VALIDATION.md#fork-variants).
+- **rsMadoggy** (`rsMdog`) defaults to the **1202** input with **Original** available for Mackity’s bass response. Both use Mackity’s drive curve, smoothed trim and pad, and switchable 1× to 8× oversampling with 4× selected by default. The adapters report the selected latency and align bypass when the setup changes.
+- **rsSlew4Mod** (`rsS4md`) keeps every smoothing stage current on each channel. It oversamples at 4× below 88.2 kHz and 2× from 88.2 kHz up. Filtering only the difference preserves the dry bandwidth. See the [render comparisons](VALIDATION.md#fork-variants) for the effect on transients.
 - Upstream comparisons still cover the full 567-effect catalog. The sync inventory flags each variant when its parent changes.
 
 ### Upgrading a session
@@ -97,7 +97,8 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 ### Host behavior
 
-- **AUv2** now reuses a successful render when another consumer requests the same timestamp and frame count. Each consumer gets its own copy. Repeated requests leave input pulls, pending automation, filter history and bypass delay untouched.
+- **AUv2** now reuses a successful render when another consumer requests the same timestamp and frame count. Each consumer gets its own copy. Repeated requests preserve direct parameter changes without pulling new input or advancing the filters and bypass delay.
+- **AUv2** supports user preset names through `PresentPreset` and saves them in `ClassInfo`. It validates each batch of immediate `AudioUnitScheduleParameters` events before applying it. Changes scheduled in a pre-render callback apply only to that block. Cached and failed renders discard those events, including changes at frame zero.
 - **AUv2** negotiates the input format from the connected source bus. Connecting a 48 kHz source to a unit with 48 kHz output now works without separately setting the input rate. Invalid replacements preserve the working connection.
 - **AUv2** restores controls and bypass together, clears stale automation and accepts old preset names. Invalid offsets no longer affect the next block. Non-string parameter edits are rejected. Short property reads preserve the caller's buffer and the last error. Post-render observers can read the current error once. Invalid bus requests also set `LastRenderError`.
 - **VST3** resumes partial state transfers, rejects stalled streams and validates the entire state before applying it. Menu indices round-trip through plain values. Invalid automation points no longer split blocks or hide later changes. Parameter-only calls work with no audio frames.

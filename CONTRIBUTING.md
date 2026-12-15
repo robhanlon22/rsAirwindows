@@ -9,7 +9,7 @@ Run `./check.sh` before submitting changes. Use `./check.sh --format` to format 
 1. Locate the effect's module in [the catalog](dsp/src/effects/mod.rs). Keep the existing ID, parameter order and defaults stable for saved sessions. Put shared algorithms in the DSP crate and host-specific behavior in the adapter that owns it.
 2. Keep memory allocation out of rendering. Retain each effect's state across blocks and reuse its storage on reset. Avoid changing operation order or rounding without measuring both output precisions.
 3. Cover any behavior change with a regression test. For an intentional change from the pinned sources, document the failing case and compare it with the original using the [validation harness](validation/README.md).
-4. Run the [build and checks](README.md#verify). A new processor needs a unique six-character catalog ID, a module entry and an updated catalog completeness test. Both adapters derive their host entries from the catalog. Each standalone build can import the selected effect and shared DSP helpers only. Keep cross-effect code outside `dsp/src/effects/`. Build an isolated pair with `./package.sh both <Name>` and run the two test hosts with the corresponding directory and name.
+4. Run the [local checks](#local-checks). A new processor needs a unique six-character catalog ID, a module entry and an updated catalog completeness test. Both adapters derive their host entries from the catalog. Each standalone build can import the selected effect and shared DSP helpers only. Keep cross-effect code outside `dsp/src/effects/`. Build an isolated pair with `./package.sh both <Name>` and run the two test hosts with the corresponding directory and name.
 
 ## Refactoring a signal path
 
@@ -48,3 +48,39 @@ Keep the label, normalized default, unit and scale together in the effect. A pla
 - Declare a `const` menu and pass it to `.menu(...)`. Select the mode in the kernel with the same menu's `.index(control)`, as in [EveryConsole](dsp/src/effects/every_console.rs). `Menu::new` uses the original VST bins. `Menu::indexed` rounds a one-based Float32 index. `Menu::with_selector` supports other thresholds. Each entry needs a distinct, nonempty label.
 
 Run `cargo test --locked -p airwindows-dsp --test display` for catalog round trips. Cover unusual transitions at adjacent Float32 values and check that typing the displayed value preserves the audible setting.
+
+## Local checks
+
+Run these from the repository root before opening a pull request. They match
+the [macOS workflow](.github/workflows/rust.yml).
+
+```sh
+./check.sh
+python3 -B -m unittest discover -s .agents/skills/airwindows-sync/scripts
+cargo test --locked --workspace --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
+```
+
+## Release checks
+
+Build the full catalog before running the native hosts. Each host loads the
+bundles from `dist/` without installing them. To check just the effects you
+changed, see the [AU](au/README.md) and [VST3](vst3/README.md) examples.
+
+```sh
+./package.sh
+STRESS_BLOCKS=512 cargo test --locked --workspace --release
+cargo test --locked --release -p airwindows-dsp --test automation -- --ignored
+cargo run --locked --release -p airwindows-au --example au_host
+cargo run --locked --release -p airwindows-vst3 --example check_vst3
+```
+
+The [packager](macos/src/build.rs) generates a separate crate for each effect
+under `target/standalone`. Each imports one processor and the
+[shared DSP modules](dsp/src/shared.rs). The release profile uses full link-time
+optimization and one code generation unit. Before [signing](macos/src/bundle.rs),
+the packager checks the compiler’s dependency list for other effect modules.
+
+For comparisons against the pinned Airwindows sources, follow the
+[validation instructions](validation/README.md). The [validation record](VALIDATION.md)
+documents the signals, sample rates and limits of those tests.
