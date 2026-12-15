@@ -4,12 +4,14 @@ Develop against this workspace. The original Airwindows repository is maintained
 
 For an upstream sync or a single-effect backport, use [`$airwindows-sync`](.agents/skills/airwindows-sync/SKILL.md). It includes a read-only inventory of changes between two upstream commits, the Rust porting workflow and the checks for both Mac plug-in formats.
 
-Run `./check.sh` before submitting changes. Use `./check.sh --format` to format the whole tree and run Clippy. Both the packaging scripts and [macOS CI](.github/workflows/rust.yml) enforce the same checks. All five crates inherit Rust 2024 and the [workspace lints](Cargo.toml), adapted from [BeautifulRust](https://github.com/morganlinton/BeautifulRust). Keep conversions that deliberately round or quantize a signal explicit. For an intentional exception, use a narrowly scoped `#[expect(..., reason = "...")]` and explain the behavior being preserved.
+Run `cargo xtask` to list the [workspace tasks](xtask/src/main.rs). The runner uses the pinned Rust toolchain and needs no separate installation. Both packaging and [macOS CI](.github/workflows/rust.yml) run `cargo xtask check` to check formatting and run Clippy. Use `cargo xtask check --format` to apply formatting first.
+
+All crates inherit Rust 2024 and the [workspace lints](Cargo.toml), adapted from [BeautifulRust](https://github.com/morganlinton/BeautifulRust). Keep conversions that deliberately round or quantize a signal explicit. For an intentional exception, use a narrowly scoped `#[expect(..., reason = "...")]` and explain the behavior being preserved.
 
 1. Locate the effect's module in [the catalog](dsp/src/effects/mod.rs). Keep the existing ID, parameter order and defaults stable for saved sessions. Put shared algorithms in the DSP crate and host-specific behavior in the adapter that owns it.
 2. Keep memory allocation out of rendering. Retain each effect's state across blocks and reuse its storage on reset. Avoid changing operation order or rounding without measuring both output precisions.
 3. Cover any behavior change with a regression test. For an intentional change from the pinned sources, document the failing case and compare it with the original using the [validation harness](validation/README.md).
-4. Run the [local checks](#local-checks). A new processor needs a unique six-character catalog ID, a module entry and an updated catalog completeness test. Both adapters derive their host entries from the catalog. Each standalone build can import the selected effect and shared DSP helpers only. Keep cross-effect code outside `dsp/src/effects/`. Build an isolated pair with `./package.sh both <Name>` and run the two test hosts with the corresponding directory and name.
+4. Run the [local checks](#local-checks). A new processor needs a unique six-character catalog ID, a module entry and an updated catalog completeness test. Both adapters derive their host entries from the catalog. Each standalone build can import the selected effect and shared DSP helpers only. Keep cross-effect code outside `dsp/src/effects/`. Build an isolated pair with `cargo xtask package both <Name>` and run the two test hosts with the corresponding directory and name.
 
 ## Refactoring a signal path
 
@@ -67,24 +69,21 @@ pre-commit install --install-hooks --allow-missing-config
 pre-commit run --all-files
 ```
 
-On commit, [the hook](.pre-commit-config.yaml) runs rustfmt directly on staged Rust files, Prettier on the manual, Ruff on Python, and shfmt and ShellCheck on shell scripts. It also checks JSON, TOML, YAML, whitespace, merge markers and filename case. If a formatter changes a file, review the diff, stage the intended edits and commit again.
+On commit, [the hook](.pre-commit-config.yaml) runs rustfmt directly on staged Rust files, Prettier on the manual and Ruff on Python. It also checks JSON, TOML, YAML, whitespace, merge markers and filename case. If a formatter changes a file, review the diff, stage the intended edits and commit again.
 
 Use `cargo fmt` to format the whole Rust workspace. Clippy, builds and tests stay in the [local checks](#local-checks) and CI.
 
 ## Local checks
 
 Run these from the repository root before opening a pull request. They match
-the [macOS workflow](.github/workflows/rust.yml). The manual build uses
-Node.js 26 and npm in addition to the Rust toolchain.
+the [macOS workflow](.github/workflows/rust.yml). `cargo xtask test` runs
+the Python sync tests, the C++ reference host tests, the Rust workspace
+tests and the manual’s catalog exporter tests. Building the manual also
+requires Node.js 26 and npm.
 
 ```sh
-./check.sh
-python3 -B -m unittest discover -s .agents/skills/airwindows-sync/scripts
-mkdir -p target
-clang++ -std=c++20 validation/host_test.cpp -o target/host_test
-./target/host_test
-cargo test --locked --workspace --all-features
-cargo test --locked -p airwindows-dsp --example export_catalog
+cargo xtask check
+cargo xtask test
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
 npm --prefix site ci --ignore-scripts
 npm --prefix site run build
@@ -97,7 +96,7 @@ bundles from `dist/` without installing them. To check just the effects you
 changed, see the [AU](au/README.md) and [VST3](vst3/README.md) examples.
 
 ```sh
-./package.sh
+cargo xtask package
 STRESS_BLOCKS=512 cargo test --locked --workspace --release
 cargo test --locked --release -p airwindows-dsp --test automation -- --ignored
 cargo run --locked --release -p airwindows-au --example au_host

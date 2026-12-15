@@ -23,21 +23,13 @@ jobs:
         with:
           cache-workspace-crates: "true"
       - name: Check formatting and lint all targets
-        run: ./check.sh
-      - name: Check upstream variant reminders
-        run: python3 -B -m unittest discover -s .agents/skills/airwindows-sync/scripts
-      - name: Test the C++ reference host
-        run: |
-          clang++ -std=c++20 validation/host_test.cpp -o "$RUNNER_TEMP/host_test"
-          "$RUNNER_TEMP/host_test"
-      - name: Test workspace
-        run: cargo test --locked --workspace --all-features
+        run: cargo xtask check
+      - name: Test sync tools, reference host, workspace and catalog exporter
+        run: cargo xtask test
       - name: Check documentation
         run: cargo doc --locked --workspace --all-features --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
-      - name: Test the manual's catalog exporter
-        run: cargo test --locked -p airwindows-dsp --example export_catalog
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 26

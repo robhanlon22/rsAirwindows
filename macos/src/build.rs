@@ -1,9 +1,10 @@
 //! Each build unit has one DSP source module and two possible cdylib targets.
 //! The all-effects registry is used by the packager and test hosts only.
+use std::env;
 use std::fmt::Write;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn write_changed(path: &Path, contents: &str) -> io::Result<()> {
@@ -65,12 +66,42 @@ pub static CATALOG: &[Descriptor] = &[selected::DESCRIPTOR];
     write_changed(&dir.join("lib.rs"), &source)
 }
 
+// Cargo supplies CARGO_HOME to the packager. Encode each argument separately so
+// spaces in a checkout, a registry path or a caller's flags survive the build.
+fn standalone_flags(root: &Path, home: &Path, encoded: &str, plain: &str) -> String {
+    let mut flags: Vec<_> = if encoded.is_empty() {
+        plain.split_ascii_whitespace().collect()
+    } else {
+        encoded.split('\x1f').collect()
+    };
+    let registry = format!("--remap-path-prefix={}=/cargo", home.display());
+    let checkout = format!("--remap-path-prefix={}=/rsAirwindows", root.display());
+    flags.extend([
+        registry.as_str(),
+        checkout.as_str(),
+        "-Clink-arg=-Wl,-headerpad_max_install_names",
+        "-Clink-arg=-Wl,-dead_strip",
+    ]);
+    flags.join("\x1f")
+}
+
 pub(super) fn compile(
     root: &Path,
     work: &Path,
     modules: &[&str],
     formats: &[&str],
-) -> io::Result<()> {
+) -> io::Result<PathBuf> {
+    let target = format!("{}-apple-darwin", env::consts::ARCH);
+    let fetch = Command::new(env!("CARGO"))
+        .current_dir(root)
+        .args(["fetch", "--locked", "--target", &target])
+        .status()?;
+    if !fetch.success() {
+        return Err(io::Error::other(
+            "could not fetch locked plug-in dependencies",
+        ));
+    }
+
     let mut manifest = String::from("[workspace]\nresolver = \"3\"\nmembers = [\n");
     for module in modules {
         unit(work, module, formats)?;
@@ -89,14 +120,24 @@ lto = "fat"
     // Cargo replaces only the local package entries when resolving this
     // generated workspace offline. No registry updates during packaging.
     fs::copy(root.join("Cargo.lock"), work.join("Cargo.lock"))?;
+    let home = env::var_os("CARGO_HOME").ok_or_else(|| io::Error::other("missing CARGO_HOME"))?;
+    let flags = standalone_flags(
+        root,
+        Path::new(&home),
+        &env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default(),
+        &env::var("RUSTFLAGS").unwrap_or_default(),
+    );
     let status = Command::new(env!("CARGO"))
         .current_dir(work)
+        .env("CARGO_ENCODED_RUSTFLAGS", flags)
         .args([
             "build",
             "--offline",
             "--release",
             "--workspace",
             "--examples",
+            "--target",
+            &target,
             "--target-dir",
             "build",
         ])
@@ -104,7 +145,9 @@ lto = "fat"
     if !status.success() {
         return Err(io::Error::other("standalone compilation failed"));
     }
-    Ok(())
+    // Cargo nests cross-target artifacts under the target triple, even for
+    // a native build. Stage only from the directory this command populated.
+    Ok(work.join("build").join(target).join("release/examples"))
 }
 
 /// Inspect Cargo's transitive compiler inputs for the exact dylib before
@@ -132,6 +175,35 @@ fn isolated(deps: &str, module: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_flags_preserve_argument_boundaries_and_cargo_precedence() {
+        let flags = |encoded, plain| {
+            standalone_flags(
+                Path::new("/my repo"),
+                Path::new("/my cargo"),
+                encoded,
+                plain,
+            )
+        };
+        let defaults = [
+            "--remap-path-prefix=/my cargo=/cargo",
+            "--remap-path-prefix=/my repo=/rsAirwindows",
+            "-Clink-arg=-Wl,-headerpad_max_install_names",
+            "-Clink-arg=-Wl,-dead_strip",
+        ]
+        .join("\x1f");
+        assert_eq!(flags("", ""), defaults);
+        assert_eq!(
+            flags("", "  -C  opt-level=2  "),
+            format!("-C\x1fopt-level=2\x1f{defaults}")
+        );
+        let encoded = "-L\x1f/path with spaces";
+        assert_eq!(
+            flags(encoded, "-C opt-level=0"),
+            format!("{encoded}\x1f{defaults}")
+        );
+    }
 
     #[test]
     fn only_one_effect_is_allowed_in_each_compiler_dependency_list() {

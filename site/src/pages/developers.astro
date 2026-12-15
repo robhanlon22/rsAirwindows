@@ -1,11 +1,12 @@
 ---
 import Copy from '../components/Copy.astro';
 import Manual from '../layouts/Manual.astro';
-import { build, repo, url } from '../lib/manual';
+import { build } from '../lib/commands';
+import { repo, url } from '../lib/manual';
 
 const source = (path: string) => repo + '/blob/main/' + path;
 const api = url('api/airwindows_dsp/');
-const checks = ['./check.sh', 'cargo test --locked --workspace --all-features'];
+const checks = ['cargo xtask check', 'cargo xtask test'];
 const bundles = [
   build(['rsPurestGain']),
   'cargo run --locked --release -p airwindows-au --example au_host -- dist/au rsPurestGain',
@@ -49,7 +50,7 @@ const bundles = [
     <h2 id="local-checks">Test a change</h2>
     <p>
       Follow <a href={url('start/')}>Get started</a> to set up your Mac. From the repository root,
-      run rustfmt, Clippy and the workspace tests. The
+      run rustfmt, Clippy and the test suite. The
       <a href={source('dsp/tests/display.rs')}>display tests</a> check whether typing a value back
       into a control preserves the setting.
     </p>

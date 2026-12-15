@@ -8,7 +8,7 @@ Run these commands from the workspace root on macOS to build, ad hoc sign
 and verify the bundles, then exercise them with the native host.
 
 ```sh
-./au/package.sh
+cargo xtask package au
 cargo test --locked -p airwindows-au
 cargo run --release --locked -p airwindows-au --example au_host
 ```

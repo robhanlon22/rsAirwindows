@@ -147,7 +147,7 @@ A local comparison against the preceding standalone release matched bit for bit 
 
 A separate [BitShiftPan regression](dsp/tests/catalog.rs) exercises a value outside that comparison. At zero volume with pan set to `1e-12`, a right input of 0.5 previously produced 2.0 in the optimized build. The attenuation step count overflowed when combined with the volume setting. The [shared gain calculation](dsp/src/bit_shift.rs) now caps attenuation before the integer conversion. Both channels stay silent.
 
-The [workspace check](check.sh) reached 608 distinct Rust source files, including the macro-loaded DSP modules. In a temporary checkout, rustfmt caught formatting errors in an effect and a shared helper. Clippy blocked a Slew4 package build when a different effect contained `dbg!`. Declaring a three-control kernel with a two-control descriptor failed at compile time. The restored checkout passed.
+At the time of this cleanup, the workspace check reached 608 distinct Rust source files, including the macro-loaded DSP modules. In a temporary checkout, rustfmt caught formatting errors in an effect and a shared helper. Clippy blocked a Slew4 package build when a different effect contained `dbg!`. Declaring a three-control kernel with a two-control descriptor failed at compile time. The restored checkout passed.
 
 ## Bug fixes and stress tests
 
@@ -201,7 +201,7 @@ Each generated crate imports the selected processor by path. The release build u
 
 An earlier clean source checkout built Biquad, Noise, PocketVerbs, Reverb, SampleUndelay and Slew4 for both formats, using paths containing spaces. All twelve bundles passed their native tests. A second build selected only Slew4 in each format. Both selection archives contained only that bundle and the accompanying notices.
 
-To exercise mixed spellings in the current source ZIP, extract it to a clean directory and run `./package.sh both rsSlew4 PurestGain rsEveryConsole rsSampleUndelay rsSoftClock3 rskCathedral3 rsuLawEncode`. Compare the fourteen bundle manifests with the corresponding full release entries.
+To exercise mixed spellings in the current source ZIP, extract it to a clean directory and run `cargo xtask package both rsSlew4 PurestGain rsEveryConsole rsSampleUndelay rsSoftClock3 rskCathedral3 rsuLawEncode`. Compare the fourteen bundle manifests with the corresponding full release entries.
 
 The two plug-in ZIPs were unpacked and checked against the staged binaries. All 1,134 signatures verified after extraction. Each arm64 executable had exactly its own install name and only system library dependencies. Each AU exported just the factory. Each VST3 exported the three host entry points. Every AU manifest declared `rsAirwindows: rs<Name>` with its previous type, subtype and manufacturer code. All 1,134 bundle identifiers were unique and unchanged.
 

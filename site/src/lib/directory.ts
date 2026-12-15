@@ -1,3 +1,4 @@
+import { build } from './commands';
 import { getSaved } from './saved';
 
 function element<T extends HTMLElement = HTMLElement>(id: string) {
@@ -118,8 +119,7 @@ function update(writeURL = true) {
   collection.textContent = context;
   collection.hidden = !context;
   buildList.hidden = selected !== 'saved' || savedNames.length === 0;
-  if (!buildList.hidden)
-    buildList.querySelector('code')!.textContent = './package.sh both ' + savedNames.join(' ');
+  if (!buildList.hidden) buildList.querySelector('code')!.textContent = build(savedNames);
 
   function render(matches = new Set<string>()) {
     let count = 0;
