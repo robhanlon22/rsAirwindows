@@ -275,8 +275,8 @@ mod tests {
 
     #[test]
     fn rejects_foldback_and_ultrasonics_without_weakening_the_detector() {
-        // Velvet Slope 1.0.0 comparison tones. Measure a full second after
-        // warm-up so the sine, alias and third harmonic land on exact bins.
+        // Measure a full second after warm-up so the sine, alias and third
+        // harmonic land on exact bins.
         for (rate, peak, artifact, fundamental_db) in [
             (44_100, 0.02, 8_061.0, -41.96),
             (96_000, 0.06, 36_039.0, -32.84),

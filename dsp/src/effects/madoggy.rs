@@ -349,7 +349,7 @@ mod tests {
 
     #[test]
     fn bass_tracks_the_1202_trim_capacitor_only_in_desk_mode() {
-        // Madoggy 1.1.0 AU, 20 Hz relative to 1 kHz at low signal level.
+        // Low-level response at 20 Hz relative to 1 kHz in the AU reference.
         for (mode, trim, db) in [
             (0.0, 0.1, -1.584),
             (0.0, 1.0, -1.584),
