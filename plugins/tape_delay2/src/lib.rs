@@ -6,7 +6,11 @@
 )]
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, biquad, buffer, math, noise, resample,
+    Descriptor, Kernel, Parameter, Precision,
+    biquad::TransposedState,
+    buffer,
+    filters::{Bandpass, Coefficients},
+    math, noise, resample,
 };
 
 /// Host metadata and constructor for this processor.
@@ -29,14 +33,14 @@ struct State {
     prev_sample_l: f64,
     delay_l: f64,
     sweep_l: f64,
-    regen_filter_l: [f64; 9],
-    out_filter_l: [f64; 9],
+    regen_filter_l: TransposedState,
+    out_filter_l: TransposedState,
     d_r: Box<[f64]>,
     prev_sample_r: f64,
     delay_r: f64,
     sweep_r: f64,
-    regen_filter_r: [f64; 9],
-    out_filter_r: [f64; 9],
+    regen_filter_r: TransposedState,
+    out_filter_r: TransposedState,
     smooth_l: [f64; 3],
     smooth_r: [f64; 3],
     interpolation: resample::Interpolator,
@@ -56,14 +60,14 @@ impl State {
             prev_sample_l: 0.0,
             delay_l: 0.0,
             sweep_l: 0.0,
-            regen_filter_l: [0.0; 9],
-            out_filter_l: [0.0; 9],
+            regen_filter_l: TransposedState::default(),
+            out_filter_l: TransposedState::default(),
             d_r: buffer(old.map(|s| &mut s.d_r), 0.0, 88211),
             prev_sample_r: 0.0,
             delay_r: 0.0,
             sweep_r: 0.0,
-            regen_filter_r: [0.0; 9],
-            out_filter_r: [0.0; 9],
+            regen_filter_r: TransposedState::default(),
+            out_filter_r: TransposedState::default(),
             smooth_l: [0.0; 3],
             smooth_r: [0.0; 3],
             interpolation: resample::Interpolator::default(),
@@ -96,61 +100,12 @@ impl Kernel<6> for State {
         self.interpolation.configure(overallscale);
         let base_speed = f64::powf(f64::from(control_time), 4.0) * 25.0 + 1.0;
         let feedback = f64::powf(f64::from(control_regen), 2.0);
-        self.regen_filter_l[0] = {
-            self.regen_filter_r[0] = f64::powf(f64::from(control_freq), 3.0) * 0.4 + 0.0001;
-            self.regen_filter_r[0]
-        };
-        self.regen_filter_l[1] = {
-            self.regen_filter_r[1] = f64::powf(f64::from(control_reso), 2.0) + 0.01;
-            self.regen_filter_r[1]
-        };
-        let mut k = f64::tan(std::f64::consts::PI * self.regen_filter_r[0]);
-        let mut norm: f64 = 1.0 / (1.0 + k / self.regen_filter_r[1] + k * k);
-        self.regen_filter_l[2] = {
-            self.regen_filter_r[2] = k / self.regen_filter_r[1] * norm;
-            self.regen_filter_r[2]
-        };
-        self.regen_filter_l[4] = {
-            self.regen_filter_r[4] = -self.regen_filter_r[2];
-            self.regen_filter_r[4]
-        };
-        self.regen_filter_l[5] = {
-            self.regen_filter_r[5] = 2.0 * (k * k - 1.0) * norm;
-            self.regen_filter_r[5]
-        };
-        self.regen_filter_l[6] = {
-            self.regen_filter_r[6] = (1.0 - k / self.regen_filter_r[1] + k * k) * norm;
-            self.regen_filter_r[6]
-        };
-        self.out_filter_l[0] = {
-            self.out_filter_r[0] = self.regen_filter_r[0];
-            self.out_filter_r[0]
-        };
-        self.out_filter_l[1] = {
-            self.out_filter_r[1] = self.regen_filter_r[1] * 1.618033988749895;
-            self.out_filter_r[1]
-        };
-        k = f64::tan(std::f64::consts::PI * self.out_filter_r[0]);
-        norm = 1.0 / (1.0 + k / self.out_filter_r[1] + k * k);
-        self.out_filter_l[2] = {
-            self.out_filter_r[2] = k / self.out_filter_r[1] * norm;
-            self.out_filter_r[2]
-        };
-        self.out_filter_l[4] = {
-            self.out_filter_r[4] = -self.out_filter_r[2];
-            self.out_filter_r[4]
-        };
-        self.out_filter_l[5] = {
-            self.out_filter_r[5] = 2.0 * (k * k - 1.0) * norm;
-            self.out_filter_r[5]
-        };
-        self.out_filter_l[6] = {
-            self.out_filter_r[6] = (1.0 - k / self.out_filter_r[1] + k * k) * norm;
-            self.out_filter_r[6]
-        };
-        let vib_speed: f64 = f64::powf(f64::from(control_flutter), 5.0)
-            * base_speed
-            * (self.regen_filter_r[0] * 0.09 + 0.025);
+        let frequency = f64::from(control_freq).powf(3.0) * 0.4 + 0.0001;
+        let resonance = f64::from(control_reso).powf(2.0) + 0.01;
+        let regen_tuning = Coefficients::tune::<Bandpass>(frequency, resonance);
+        let out_tuning = Coefficients::tune::<Bandpass>(frequency, resonance * 1.618033988749895);
+        let vib_speed: f64 =
+            f64::powf(f64::from(control_flutter), 5.0) * base_speed * (frequency * 0.09 + 0.025);
         let mut wet = f64::from(control_dry_wet) * 2.0;
         let mut dry: f64 = 2.0 - wet;
         wet = wet.clamp(0.0, 1.0);
@@ -173,14 +128,8 @@ impl Kernel<6> for State {
                 }
                 let mut pos: i32 = f64::floor(self.delay_l) as i32;
                 let mut new_sample: f64 = input_sample_l + self.d_l[pos as usize] * feedback;
-                let mut temp_sample: f64 =
-                    new_sample * self.regen_filter_l[2] + self.regen_filter_l[7];
-                self.regen_filter_l[7] =
-                    -(temp_sample * self.regen_filter_l[5]) + self.regen_filter_l[8];
-                self.regen_filter_l[8] =
-                    new_sample * self.regen_filter_l[4] - temp_sample * self.regen_filter_l[6];
-                biquad::bound_history::<16>(&mut self.regen_filter_l, 7);
-                new_sample = temp_sample;
+                new_sample = self.regen_filter_l.bandpass(new_sample, regen_tuning);
+                self.regen_filter_l.bound::<16>();
                 self.delay_l -= speed_l;
                 if self.delay_l < 0.0 {
                     self.delay_l += 88200.0;
@@ -198,21 +147,12 @@ impl Kernel<6> for State {
                 self.prev_sample_l = new_sample;
                 pos = f64::floor(self.delay_l) as i32;
                 input_sample_l = self.d_l[pos as usize];
-                temp_sample = input_sample_l * self.out_filter_l[2] + self.out_filter_l[7];
-                self.out_filter_l[7] = -(temp_sample * self.out_filter_l[5]) + self.out_filter_l[8];
-                self.out_filter_l[8] =
-                    input_sample_l * self.out_filter_l[4] - temp_sample * self.out_filter_l[6];
-                biquad::bound_history::<16>(&mut self.out_filter_l, 7);
-                input_sample_l = temp_sample;
+                input_sample_l = self.out_filter_l.bandpass(input_sample_l, out_tuning);
+                self.out_filter_l.bound::<16>();
                 pos = f64::floor(self.delay_r) as i32;
                 new_sample = input_sample_r + self.d_r[pos as usize] * feedback;
-                temp_sample = new_sample * self.regen_filter_r[2] + self.regen_filter_r[7];
-                self.regen_filter_r[7] =
-                    -(temp_sample * self.regen_filter_r[5]) + self.regen_filter_r[8];
-                self.regen_filter_r[8] =
-                    new_sample * self.regen_filter_r[4] - temp_sample * self.regen_filter_r[6];
-                biquad::bound_history::<16>(&mut self.regen_filter_r, 7);
-                new_sample = temp_sample;
+                new_sample = self.regen_filter_r.bandpass(new_sample, regen_tuning);
+                self.regen_filter_r.bound::<16>();
                 self.delay_r -= speed_r;
                 if self.delay_r < 0.0 {
                     self.delay_r += 88200.0;
@@ -230,12 +170,8 @@ impl Kernel<6> for State {
                 self.prev_sample_r = new_sample;
                 pos = f64::floor(self.delay_r) as i32;
                 input_sample_r = self.d_r[pos as usize];
-                temp_sample = input_sample_r * self.out_filter_r[2] + self.out_filter_r[7];
-                self.out_filter_r[7] = -(temp_sample * self.out_filter_r[5]) + self.out_filter_r[8];
-                self.out_filter_r[8] =
-                    input_sample_r * self.out_filter_r[4] - temp_sample * self.out_filter_r[6];
-                biquad::bound_history::<16>(&mut self.out_filter_r, 7);
-                input_sample_r = temp_sample;
+                input_sample_r = self.out_filter_r.bandpass(input_sample_r, out_tuning);
+                self.out_filter_r.bound::<16>();
                 self.interpolation.push([input_sample_l, input_sample_r]);
             }
             [input_sample_l, input_sample_r] = self.interpolation.frame();

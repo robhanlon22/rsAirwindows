@@ -1,11 +1,11 @@
 //! Five-by-five rooms with a delayed bass path, vibrato on line U and
 //! level-dependent delays around the feedback matrix.
-use super::{Banks, Clock, Delay, Resampler, delay_banks, reset_banks};
-use crate::{Kernel, Precision, noise, propagation::Discontinuity};
+use super::{Banks, Clock, Delay, Resampler, StereoDelay, delay_banks, diffuse_five, reset_banks};
+use crate::{Kernel, Precision, noise, pear::Pole, propagation::Discontinuity};
 use std::array;
 
 type Frame = [f64; 2];
-type Row = [f64; 5];
+pub type Row = [f64; 5];
 const PREDELAY: usize = 15000;
 const BASS_DELAY: usize = 11000;
 
@@ -19,50 +19,67 @@ pub trait Profile: Send {
 }
 
 #[derive(Debug, Default)]
-struct Bass([f64; 3]);
+pub struct Bass([f64; 3]);
 impl Bass {
-    fn extract(&mut self, mut sample: f64, bounded: bool) -> f64 {
+    pub fn extract(&mut self, mut sample: f64) -> f64 {
         for state in &mut self.0 {
-            sample = if bounded {
-                crate::math::bass_stage(state, sample)
-            } else {
-                let gain = 0.5 + (sample * 0.5).abs();
-                let output = *state + (*state - sample).sin() * gain;
-                *state = output * gain;
-                output
-            };
+            sample = crate::math::bass_stage(state, sample);
         }
         (-sample).clamp(-0.25, 0.25)
     }
 }
 
-#[derive(Debug, Default)]
-struct Pear {
-    sample: f64,
-    slew: f64,
+/// The first two Cathedrals excite their early reflections without the
+/// sub-bass. Their late matrix receives it back after a second, longer delay.
+#[derive(Debug)]
+pub struct CathedralInput {
+    predelay: StereoDelay,
+    bass_delay: StereoDelay,
+    bass: [Bass; 2],
 }
 
-impl Pear {
-    fn process(&mut self, input: f64, frequency: f64) -> f64 {
-        let slew = (input - self.sample + self.slew) * frequency * 0.5;
-        self.sample = frequency * input + (1.0 - frequency) * (self.sample + self.slew);
-        self.slew = slew;
-        self.sample
+impl CathedralInput {
+    pub fn new(bass_delay: usize) -> Self {
+        Self {
+            predelay: StereoDelay::new(1014),
+            bass_delay: StereoDelay::new(bass_delay),
+            bass: Default::default(),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.predelay.reset();
+        self.bass_delay.reset();
+        self.bass = Default::default();
+    }
+
+    pub fn split(&mut self, input: Frame, sensitivity: f64) -> (Frame, Frame) {
+        let signal = self.predelay.process(input);
+        let bass = array::from_fn(|ch| self.bass[ch].extract(signal[ch] * sensitivity) * 16.0);
+        let early: Frame = array::from_fn(|ch| signal[ch] - bass[ch]);
+        let delayed = self.bass_delay.process(bass);
+        let late = array::from_fn(|ch| early[ch] + delayed[ch] * 2.0);
+        (early, late)
     }
 }
 
 #[derive(Debug)]
-struct Vibrato {
+pub struct Vibrato {
     phase: f64,
     previous: f64,
 }
 
 impl Vibrato {
-    fn allpass(&mut self, delay: &mut Delay, input: f64, seed: u32) -> f64 {
+    pub fn new(phase: f64) -> Self {
+        Self {
+            phase,
+            previous: 0.0,
+        }
+    }
+
+    pub fn allpass(&mut self, delay: &mut Delay, input: f64, seed: u32) -> f64 {
         const GAIN: f64 = 0.6180339887498949;
-        let next = (delay.write + 1) % delay.samples.len();
-        let send = input - delay.samples[next] * GAIN;
-        let now = send * GAIN + delay.process(send);
+        let now = delay.fixed_allpass(input, GAIN);
         let previous = std::mem::replace(&mut self.previous, now);
         self.phase += f64::from(seed) * 5e-14;
         if self.phase > std::f64::consts::TAU {
@@ -77,16 +94,6 @@ impl Vibrato {
     }
 }
 
-fn diffuse([a, b, c, d, e]: Row) -> Row {
-    [
-        a * 3.0 - (b + c + d + e) * 2.0,
-        b * 3.0 - (a + c + d + e) * 2.0,
-        c * 3.0 - (a + b + d + e) * 2.0,
-        d * 3.0 - (a + b + c + e) * 2.0,
-        e * 3.0 - (a + b + c + d) * 2.0,
-    ]
-}
-
 #[derive(Debug)]
 struct Channel {
     predelay: Delay,
@@ -95,9 +102,9 @@ struct Channel {
     bass_out: Bass,
     vibrato: Vibrato,
     feedback: Row,
-    filters: [[Pear; 2]; 5],
+    filters: [[Pole; 2]; 5],
     delays: [Discontinuity; 5],
-    output: Pear,
+    output: Pole,
 }
 
 impl Channel {
@@ -107,10 +114,7 @@ impl Channel {
             bass_delay: Delay::new(BASS_DELAY),
             bass_in: Default::default(),
             bass_out: Default::default(),
-            vibrato: Vibrato {
-                phase,
-                previous: 0.0,
-            },
+            vibrato: Vibrato::new(phase),
             feedback: [0.0; 5],
             filters: Default::default(),
             delays: Default::default(),
@@ -123,10 +127,7 @@ impl Channel {
         self.bass_delay.reset();
         self.bass_in = Default::default();
         self.bass_out = Default::default();
-        self.vibrato = Vibrato {
-            phase,
-            previous: 0.0,
-        };
+        self.vibrato = Vibrato::new(phase);
         self.feedback = [0.0; 5];
         self.filters = Default::default();
         self.delays = Default::default();
@@ -135,7 +136,7 @@ impl Channel {
 
     fn excite<P: Profile>(&mut self, input: f64, tuning: &Tuning) -> Row {
         let signal = self.predelay.push(input, tuning.predelay);
-        let bass = self.bass_in.extract(signal * P::INPUT_BASS, P::BOOST_BASS) * 16.0;
+        let bass = self.bass_in.extract(signal * P::INPUT_BASS) * 16.0;
         let send = signal - bass + self.bass_delay.push(bass, tuning.bass_delay) * 2.0;
         self.feedback.map(|sample| send + sample * tuning.regen)
     }
@@ -190,7 +191,7 @@ impl<P: Profile> Hall<P> {
             let mut row = channel.excite::<P>(input[ch], tuning);
             for (stage, lines) in self.banks[ch].iter_mut().enumerate() {
                 if stage > 0 {
-                    row = diffuse(row);
+                    row = diffuse_five(row);
                 }
                 for (i, (sample, line)) in row.iter_mut().zip(lines).enumerate() {
                     *sample = if stage == 4 && i == ch * 4 {
@@ -203,7 +204,7 @@ impl<P: Profile> Hall<P> {
             row
         });
         // Only the first feedback tap crosses to the opposite channel.
-        let [mut left, mut right] = taps.map(diffuse);
+        let [mut left, mut right] = taps.map(diffuse_five);
         std::mem::swap(&mut left[0], &mut right[0]);
         self.channels[0].feedback::<P>(left, tuning);
         self.channels[1].feedback::<P>(right, tuning);
@@ -211,7 +212,7 @@ impl<P: Profile> Hall<P> {
             let [a, b, c, d, e] = taps[ch];
             let output = (a + b + c + d + e) * 0.0008;
             if P::BOOST_BASS {
-                output + self.channels[ch].bass_out.extract(output * 0.00186, true) * 32.0
+                output + self.channels[ch].bass_out.extract(output * 0.00186) * 32.0
             } else {
                 output
             }

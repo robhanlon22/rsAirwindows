@@ -37,12 +37,8 @@ impl Kernel<2> for State {
     ) {
         let [positive, negative] = params.map(f64::from);
         // The original resets its ultrasonic filter at each block boundary.
-        let mut lowpass = biquad::Stereo {
-            freq: (25000.0 / rate).min(0.49),
-            reso: 0.70710678,
-            ..Default::default()
-        };
-        lowpass.tune_lowpass();
+        let mut lowpass = biquad::Stereo::default();
+        lowpass.tune_lowpass((25000.0 / rate).min(0.49), 0.70710678);
 
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);

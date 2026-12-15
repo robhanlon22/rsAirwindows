@@ -1,7 +1,7 @@
 //! PurestConsole4Mono · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision};
+use airwindows_dsp::{Descriptor, MonoKernel, Parameter, Precision};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(
@@ -22,19 +22,18 @@ struct State {
     noise: noise::Stereo,
 }
 
-impl Kernel<3> for State {
-    fn render(
+impl MonoKernel<3> for State {
+    fn render_mono(
         &mut self,
         _precision: Precision,
         rate: f64,
         params: &[f32; 3],
-        left: &mut [f64],
-        _right: &mut [f64],
+        samples: &mut [f64],
     ) {
         let &[mode, smooth, gain] = params;
         let timing = purest::timing(rate, smooth);
         let seed = &mut self.noise.left;
-        for sample in left {
+        for sample in samples {
             let input = noise::denormal(*sample, *seed);
             *sample = self
                 .strip

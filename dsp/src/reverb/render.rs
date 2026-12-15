@@ -261,3 +261,38 @@ impl Accumulator {
         })
     }
 }
+
+/// The center of this control plays both signals at unity. The first half
+/// fades in the room, the second half fades out the direct signal.
+#[derive(Debug)]
+pub struct WetDry {
+    wet: f64,
+    dry: f64,
+}
+
+impl WetDry {
+    pub fn new(control: f32) -> Self {
+        let wet = f64::from(control) * 2.0;
+        Self {
+            wet: wet.clamp(0.0, 1.0),
+            dry: (2.0 - wet).clamp(0.0, 1.0),
+        }
+    }
+
+    #[inline]
+    pub fn mix(&self, wet: [f64; 2], dry: [f64; 2]) -> [f64; 2] {
+        std::array::from_fn(|ch| wet[ch] * self.wet + dry[ch] * self.dry)
+    }
+}
+
+/// A two-sample average. Skipping a frame leaves the stored pair unchanged.
+#[derive(Debug, Default)]
+pub struct Average([f64; 2]);
+
+impl Average {
+    #[inline]
+    pub fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
+        let previous = std::mem::replace(&mut self.0, input);
+        std::array::from_fn(|ch| (input[ch] + previous[ch]) * 0.5)
+    }
+}

@@ -6,6 +6,8 @@ pub mod desk;
 pub mod purest;
 pub mod r;
 pub mod strip;
+pub mod x;
+pub mod x2;
 pub mod x3;
 
 /// The clean and oversampled driver share Mackity's input law and curve.

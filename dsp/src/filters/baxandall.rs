@@ -56,9 +56,8 @@ impl Tone {
         let crossover = high.filter::<false>(input, settings.treble);
         let bass = low.filter::<false>(input, settings.bass);
         if BOUND {
-            for history in high.history.iter_mut().chain(&mut low.history) {
-                crate::biquad::bound_history::<16>(history, 0);
-            }
+            high.bound::<16>();
+            low.bound::<16>();
         }
         std::array::from_fn(|ch| {
             bass[ch] * settings.low + (input[ch] - crossover[ch]) * settings.high

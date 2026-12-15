@@ -1,22 +1,142 @@
-//! Faders and nonlinear stages shared by ConsoleR and ConsoleX3.
+//! Controls, filters and transfer stages shared by the ConsoleR and ConsoleX families.
 use super::purest::{self, Compensation};
+use crate::ramp::Ramp;
 
-// Each smoother holds [target, previous, oldest, output].
-pub fn latch(controls: &mut [f64]) {
-    for slot in controls.chunks_exact_mut(4) {
-        slot[2] = slot[1];
-        slot[1] = slot[0];
+/// Control points for one quadratic smoothing cycle and its current output.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct ControlHistory {
+    target: f64,
+    previous: f64,
+    oldest: f64,
+    output: f64,
+}
+
+impl ControlHistory {
+    pub(super) fn new(initial: f64) -> Self {
+        Self {
+            target: initial,
+            previous: initial,
+            oldest: initial,
+            output: initial,
+        }
+    }
+
+    pub(super) fn output(self) -> f64 {
+        self.output
+    }
+
+    pub(super) fn latch(&mut self, target: f64) {
+        self.oldest = self.previous;
+        self.previous = self.target;
+        self.target = target;
+    }
+
+    pub(super) fn interpolate(&mut self, phase: f64) {
+        let a = (1.0 - phase) * (1.0 - phase);
+        let b = 2.0 * (1.0 - phase) * phase;
+        let c = phase * phase;
+        self.output = (self.previous + self.oldest * a + self.previous * b + self.target * c) * 0.5;
+    }
+
+    // ConsoleR holds a value that has reached its target. ConsoleX3
+    // evaluates the curve on every sample, even when the endpoints match.
+    pub(super) fn follow(&mut self, target: f64, phase: f64) -> f64 {
+        if phase == 0.0 {
+            self.latch(target);
+        }
+        if self.output != self.target {
+            self.interpolate(phase);
+        }
+        self.output
     }
 }
 
-pub fn interpolate(controls: &mut [f64], phase: f64, hold: bool) {
-    let a = (1.0 - phase) * (1.0 - phase);
-    let b = 2.0 * (1.0 - phase) * phase;
-    let c = phase * phase;
-    for slot in controls.chunks_exact_mut(4) {
-        if !hold || slot[3] != slot[0] {
-            slot[3] = (slot[1] + slot[2] * a + slot[1] * b + slot[0] * c) * 0.5;
+#[derive(Debug, Clone, Copy)]
+pub(super) struct LinearControl {
+    previous: f64,
+    target: f64,
+}
+
+impl LinearControl {
+    pub(super) fn new(initial: f64) -> Self {
+        Self {
+            previous: initial,
+            target: initial,
         }
+    }
+
+    pub(super) fn set(&mut self, target: f64) {
+        self.previous = self.target;
+        self.target = target;
+    }
+
+    pub(super) fn at(self, ramp: Ramp) -> f64 {
+        ramp.between(self.previous, self.target)
+    }
+
+    pub(super) fn gain(self, ramp: Ramp) -> f64 {
+        let gain = self.at(ramp);
+        if gain > 1.0 {
+            gain * gain
+        } else {
+            1.0 - (1.0 - gain).powf(2.0)
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Pole {
+    angle: f64,
+    position: f64,
+}
+impl Pole {
+    pub(super) fn filter(&mut self, input: f64, frequency: f64) -> f64 {
+        self.angle = self.angle * (1.0 - frequency) + (input - self.position) * frequency;
+        let prediction = (self.position + self.angle * frequency) * (1.0 - frequency);
+        let output = prediction + input * frequency;
+        self.position = prediction + output * frequency;
+        output
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Filter {
+    poles: [Pole; 28],
+    active: bool,
+}
+impl Filter {
+    fn bypass(&mut self) {
+        if self.active {
+            *self = Self::default();
+        }
+    }
+
+    #[inline]
+    pub(super) fn highpass(&mut self, mut sample: f64, frequency: f64, count: usize) -> f64 {
+        if frequency <= 0.0 {
+            self.bypass();
+            return sample;
+        }
+        self.active = true;
+        let mut low = sample;
+        for pole in &mut self.poles[..count] {
+            low = pole.filter(low, frequency);
+            sample -= low * (1.0 / count as f64);
+        }
+        sample
+    }
+
+    #[inline]
+    pub(super) fn lowpass(&mut self, mut sample: f64, frequency: f64, count: usize) -> f64 {
+        if frequency >= 1.0 {
+            self.bypass();
+            return sample;
+        }
+        self.active = true;
+        for pole in &mut self.poles[..count] {
+            sample = pole.filter(sample, frequency);
+        }
+        sample
     }
 }
 
@@ -97,5 +217,22 @@ impl RetroBass {
             sample = self.compensation.apply(x, biased);
         }
         sample - self.bass * 0.92
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ControlHistory;
+
+    #[test]
+    fn returning_to_the_held_value_preserves_the_previous_control_point() {
+        let mut control = ControlHistory::new(0.5);
+        assert_eq!(control.follow(1.0, 0.0), 0.5);
+        assert_eq!(control.follow(0.5, 0.0), 0.5);
+        // ConsoleX3 still uses the previous peak in its interpolation.
+        control.interpolate(0.0);
+        assert_eq!(control.output(), 0.75);
+        control.interpolate(0.5);
+        assert_eq!(control.output(), 0.875);
     }
 }

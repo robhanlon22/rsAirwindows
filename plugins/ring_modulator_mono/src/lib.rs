@@ -5,7 +5,7 @@
     reason = "Keep the rounded coefficients used by the original processor"
 )]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise, ramp};
+use airwindows_dsp::{Descriptor, MonoKernel, Parameter, Precision, math, noise, ramp};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(
@@ -37,14 +37,13 @@ impl Default for State {
     }
 }
 
-impl Kernel<3> for State {
-    fn render(
+impl MonoKernel<3> for State {
+    fn render_mono(
         &mut self,
         _precision: Precision,
         sample_rate: f64,
         params: &[f32; 3],
-        left: &mut [f64],
-        right: &mut [f64],
+        samples: &mut [f64],
     ) {
         let &[control_freq, control_soar, control_dry_wet] = params;
         let overallscale = math::scale(sample_rate);
@@ -52,8 +51,8 @@ impl Kernel<3> for State {
         self.inc_b = f64::powf(f64::from(control_freq), 5.0) / overallscale;
         let soar: f64 = 0.3 - f64::from(control_soar) * 0.3;
         let wet = f64::powf(f64::from(control_dry_wet), 2.0);
-        for (left_sample, _right_sample, ramp) in ramp::frames(left, right) {
-            let mut input_sample: f64 = noise::denormal(*left_sample, self.fpd);
+        for (sample, ramp) in ramp::mono_frames(samples) {
+            let mut input_sample: f64 = noise::denormal(*sample, self.fpd);
             let dry_sample: f64 = input_sample;
             let inc: f64 = ramp.between(self.inc_a, self.inc_b);
             self.sine_pos += inc;
@@ -90,7 +89,7 @@ impl Kernel<3> for State {
             input_sample += (f64::from(self.fpd) - 2147483647.0)
                 * 5.5e-36
                 * f64::powf(2.0, f64::from(expon + 62));
-            *left_sample = input_sample;
+            *sample = input_sample;
         }
     }
 }

@@ -1,0 +1,236 @@
+//! Delay storage and cursor movement for the reverb networks.
+
+type Frame = [f64; 2];
+
+/// A single-tap line with its own cursor.
+pub type Delay = Forward<f64>;
+
+/// A stereo pair sharing one position. Both channels are always written,
+/// advanced and read together, including on the first tick after retuning.
+pub type StereoDelay = Forward<Frame>;
+
+/// A forward ring of length N + 1. An impulse written on tick 0 is returned
+/// on tick N. Shortening the active delay retains the cursor and history.
+/// An allocation-free default passes through the input when moving buffers
+/// out of a larger processor during reset.
+#[derive(Debug, Default)]
+pub struct Forward<T> {
+    pub(super) samples: Box<[T]>,
+    pub(super) write: usize,
+}
+
+impl<T: Copy + Default> Forward<T> {
+    pub fn new(max_delay: usize) -> Self {
+        Self {
+            samples: vec![T::default(); max_delay + 1].into_boxed_slice(),
+            write: usize::from(max_delay > 0),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.clear_history();
+        self.write = usize::from(self.samples.len() > 1);
+    }
+
+    pub fn clear_history(&mut self) {
+        self.samples.fill(T::default());
+    }
+
+    pub fn current(&self) -> T {
+        self.samples.get(self.write).copied().unwrap_or_default()
+    }
+
+    #[inline]
+    fn next(&self, delay: usize) -> usize {
+        if self.write >= delay {
+            0
+        } else {
+            self.write + 1
+        }
+    }
+
+    /// Read the next slot without moving the cursor. At zero delay this
+    /// reads the old slot before push overwrites it with the new input.
+    #[inline]
+    pub fn read_ahead(&self, delay: usize) -> T {
+        self.samples
+            .get(self.next(delay))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Write before advancing. Shortening the active ring past the previous
+    /// cursor still writes that slot once, then wraps directly to slot zero.
+    #[inline]
+    pub fn push(&mut self, input: T, delay: usize) -> T {
+        let Some(destination) = self.samples.get_mut(self.write) else {
+            return input;
+        };
+        *destination = input;
+        debug_assert!(delay < self.samples.len());
+        self.write = self.next(delay);
+        self.samples[self.write]
+    }
+
+    #[inline]
+    pub fn process(&mut self, input: T) -> T {
+        self.push(input, self.samples.len().saturating_sub(1))
+    }
+}
+
+impl Delay {
+    #[inline]
+    pub fn allpass(&mut self, input: f64, delay: usize, coefficient: f64) -> f64 {
+        let send = input - self.read_ahead(delay) * coefficient;
+        send * coefficient + self.push(send, delay)
+    }
+
+    #[inline]
+    pub fn fixed_allpass(&mut self, input: f64, coefficient: f64) -> f64 {
+        self.allpass(input, self.samples.len().saturating_sub(1), coefficient)
+    }
+}
+
+impl StereoDelay {
+    #[inline]
+    pub fn allpass(&mut self, input: Frame, delay: usize, coefficient: f64) -> Frame {
+        let ahead = self.read_ahead(delay);
+        let send = std::array::from_fn(|ch| input[ch] - ahead[ch] * coefficient);
+        let delayed = self.push(send, delay);
+        std::array::from_fn(|ch| send[ch] * coefficient + delayed[ch])
+    }
+}
+
+/// One backward step on an inclusive ring. Both zero and a cursor left
+/// beyond a newly shortened ring resume at the active end.
+#[inline]
+pub fn reverse_index(cursor: usize, end: usize) -> usize {
+    cursor.wrapping_sub(1).min(end)
+}
+
+/// Stereo allpass that reads one slot behind the cursor, stores the new frame,
+/// then moves to the read slot. Zero wraps to the active delay, inclusive.
+/// An impulse produces the coefficient immediately and the first echo after
+/// exactly `delay` ticks. A bypassed stage stays frozen until the next call.
+#[derive(Debug)]
+pub struct ReverseAllpass {
+    pub(super) samples: Box<[Frame]>,
+    pub(super) write: usize,
+    delay: usize,
+    initial: usize,
+}
+
+impl ReverseAllpass {
+    pub fn new(maximum: usize, delay: usize) -> Self {
+        assert!(delay > 0 && delay <= maximum);
+        Self {
+            samples: vec![[0.0; 2]; maximum + 1].into_boxed_slice(),
+            write: 1,
+            delay,
+            initial: delay,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.samples.fill([0.0; 2]);
+        self.write = 1;
+        self.delay = self.initial;
+    }
+
+    /// Keep the prefix the backward read head has yet to play. A shorter ring
+    /// can leave the write slot outside it until the next sample is stored.
+    pub fn retune(&mut self, delay: usize) {
+        assert!(delay > 0 && delay < self.samples.len());
+        self.samples[self.write..].fill([0.0; 2]);
+        self.delay = delay;
+    }
+
+    #[inline]
+    pub fn process(&mut self, input: Frame, coefficient: f64) -> Frame {
+        let read = reverse_index(self.write, self.delay);
+        let delayed = self.samples[read];
+        let stored = std::array::from_fn(|ch| input[ch] - delayed[ch] * coefficient);
+        self.samples[self.write] = stored;
+        self.write = read;
+        std::array::from_fn(|ch| stored[ch] * coefficient + delayed[ch])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_forward_impulse_crosses_the_wrap_and_the_read_head_is_non_destructive() {
+        let mut line = Delay::new(2);
+        for _ in 0..2 {
+            assert_eq!(line.process(1.0), 0.0);
+            assert_eq!(line.process(0.0), 0.0);
+            assert_eq!(line.read_ahead(2), 1.0);
+            assert_eq!(line.process(0.0), 1.0);
+        }
+        line.reset();
+        assert_eq!(line.fixed_allpass(1.0, 0.5), 0.5);
+        assert_eq!(line.fixed_allpass(0.0, 0.5), 0.0);
+        assert_eq!(line.fixed_allpass(0.0, 0.5), 0.75);
+        assert_eq!(line.fixed_allpass(0.0, 0.5), 0.0);
+        assert_eq!(line.fixed_allpass(0.0, 0.5), -0.375);
+    }
+
+    #[test]
+    fn zero_delay_reads_old_history_before_passing_input_through() {
+        let mut line = Delay::new(0);
+        assert_eq!(line.process(0.75), 0.75);
+        assert_eq!(line.read_ahead(0), 0.75);
+        assert_eq!(line.process(-0.5), -0.5);
+        line.reset();
+        assert_eq!(line.read_ahead(0), 0.0);
+    }
+
+    #[test]
+    fn stereo_predelay_keeps_frames_together_across_wrap_and_reset() {
+        let mut line = StereoDelay::new(2);
+        let storage = line.samples.as_ptr();
+        for _ in 0..2 {
+            assert_eq!(line.process([1.0, -2.0]), [0.0; 2]);
+            assert_eq!(line.process([3.0, 4.0]), [0.0; 2]);
+            assert_eq!(line.process([0.0; 2]), [1.0, -2.0]);
+            line.reset();
+            assert_eq!(storage, line.samples.as_ptr());
+        }
+    }
+
+    #[test]
+    fn stereo_allpass_reads_the_wrapped_tap_when_shortened() {
+        let mut line = StereoDelay::new(4);
+        assert_eq!(line.push([1.0, -1.0], 4), [0.0; 2]);
+        assert_eq!(line.push([2.0, -2.0], 4), [0.0; 2]);
+        assert_eq!(line.read_ahead(1), [0.0; 2]);
+        assert_eq!(line.allpass([3.0, -3.0], 1, 0.5), [1.5, -1.5]);
+        assert_eq!(line.allpass([0.0; 2], 1, 0.5), [0.75, -0.75]);
+        assert_eq!(line.process([0.0; 2]), [2.0, -2.0]);
+        assert_eq!(line.process([0.0; 2]), [3.0, -3.0]);
+    }
+
+    #[test]
+    fn reverse_retuning_clears_only_the_played_suffix_and_keeps_the_write_slot() {
+        let mut line = ReverseAllpass::new(5, 2);
+        line.retune(5);
+        let storage = line.samples.as_ptr();
+        // The three inputs occupy slots 1, 0 and 5. The next write is at 4.
+        for value in [1.0, 2.0, 3.0] {
+            assert_eq!(line.process([value, -value], 0.0), [0.0; 2]);
+        }
+        line.retune(1);
+        assert_eq!(line.process([4.0, -4.0], 0.0), [1.0, -1.0]);
+        assert_eq!(line.samples[4], [4.0, -4.0]);
+        assert_eq!(line.process([5.0, -5.0], 0.0), [2.0, -2.0]);
+        line.retune(5);
+        assert_eq!(line.process([0.0; 2], 0.0), [0.0; 2]);
+        line.reset();
+        assert_eq!(line.samples.as_ptr(), storage);
+        assert_eq!(line.process([1.0, -0.5], 0.5), [0.5, -0.25]);
+        assert_eq!(line.process([0.0; 2], 0.5), [0.0; 2]);
+        assert_eq!(line.process([0.0; 2], 0.5), [0.75, -0.375]);
+    }
+}

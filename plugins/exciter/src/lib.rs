@@ -20,13 +20,14 @@ struct State {
     filter: biquad::Stereo,
 }
 
-fn tune(filter: &mut biquad::Stereo, frequency: f64, resonance: f64) {
-    filter.tune_bandpass(frequency, resonance);
-    // The feedback follows Q, but the feedforward numerator uses fixed gain.
-    let k = (std::f64::consts::PI * frequency).tan();
-    let norm = 1.0 / (1.0 + k / resonance + k * k);
-    filter.a0 = k / 0.7071 * norm;
-    filter.a2 = -filter.a0;
+// Feedback follows Q. The numerator uses a fixed gain instead.
+#[derive(Default)]
+struct ExciterBand;
+impl airwindows_dsp::filters::Response for ExciterBand {
+    fn numerator(k: f64, norm: f64, _: f64) -> [f64; 3] {
+        let gain = k / 0.7071 * norm;
+        [gain, 0.0, -gain]
+    }
 }
 
 fn excite_band(x: f64, boost: f64) -> f64 {
@@ -47,7 +48,7 @@ impl Kernel<2> for State {
         let &[freq, excite] = params;
         let center = (f64::from(freq) * 7000.0 + 8000.0) / rate;
         let resonance = f64::from(freq + excite) + 0.7071;
-        tune(&mut self.filter, center, resonance);
+        self.filter.tune::<ExciterBand>(center, resonance);
         let boost = f64::from(excite).powf(2.0) * 16.0;
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);

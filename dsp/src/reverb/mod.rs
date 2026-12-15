@@ -1,76 +1,31 @@
 //! Airwindows reverb networks with stereo delay matrices.
 //!
-//! Each row is one diffusion stage. The left channel traverses the original
-//! matrix row by row. The right channel traverses columns from right to left.
+//! In the speaker layout, the left channel traverses rows and the right
+//! channel traverses columns from right to left. Headphones use rows for both.
 
+mod delay;
 pub mod four;
+pub mod galactic;
 pub mod hall;
+pub mod infinity;
 pub mod matrix;
 pub mod modulated;
 pub mod mv;
 pub mod render;
 pub mod stage;
 pub mod ultralight;
+pub mod verbity;
 pub mod wide;
 
 use std::array;
 
-pub const PRIME_DELAYS: [usize; 26] = [
+pub use delay::{Delay, ReverseAllpass, StereoDelay, reverse_index};
+
+/// Delay lengths for stages A through Z in MV, PocketVerbs and NonlinearSpace.
+pub const STAGE_DELAYS: [usize; 26] = [
     7573, 7307, 7177, 6907, 6779, 6521, 5981, 5563, 5297, 4903, 4759, 4489, 4391, 4229, 4153, 3989,
     3659, 3407, 3251, 2999, 2917, 2749, 2503, 2423, 2146, 2088,
 ];
-
-/// The allocation-free default represents a zero-delay pass-through, used when
-/// moving buffers out of a larger processor during reset.
-#[derive(Debug, Default)]
-pub struct Delay {
-    samples: Box<[f64]>,
-    write: usize,
-}
-
-impl Delay {
-    pub fn new(max_delay: usize) -> Self {
-        Self {
-            samples: vec![0.0; max_delay + 1].into_boxed_slice(),
-            write: usize::from(max_delay > 0),
-        }
-    }
-
-    pub fn reset(&mut self) {
-        self.clear_history();
-        self.write = usize::from(self.samples.len() > 1);
-    }
-
-    pub fn clear_history(&mut self) {
-        self.samples.fill(0.0);
-    }
-
-    pub fn current(&self) -> f64 {
-        self.samples.get(self.write).copied().unwrap_or(0.0)
-    }
-
-    /// Write before wrapping. A position change can shorten the active ring
-    /// past the previous cursor, without changing the storage or its history.
-    #[inline]
-    pub fn push(&mut self, input: f64, delay: usize) -> f64 {
-        let Some(destination) = self.samples.get_mut(self.write) else {
-            return input;
-        };
-        *destination = input;
-        debug_assert!(delay < self.samples.len());
-        self.write = if self.write >= delay {
-            0
-        } else {
-            self.write + 1
-        };
-        self.samples[self.write]
-    }
-
-    #[inline]
-    pub fn process(&mut self, input: f64) -> f64 {
-        self.push(input, self.samples.len().saturating_sub(1))
-    }
-}
 
 pub type Banks<const N: usize> = [[[Delay; N]; N]; 2];
 
@@ -94,6 +49,17 @@ pub fn reset_banks<const N: usize>(banks: &mut Banks<N>) {
 #[inline]
 pub fn diffuse_three([a, b, c]: [f64; 3]) -> [f64; 3] {
     [(b + c) * -2.0 + a, (a + c) * -2.0 + b, (a + b) * -2.0 + c]
+}
+
+#[inline]
+pub fn diffuse_five([a, b, c, d, e]: [f64; 5]) -> [f64; 5] {
+    [
+        a * 3.0 - (b + c + d + e) * 2.0,
+        b * 3.0 - (a + c + d + e) * 2.0,
+        c * 3.0 - (a + b + d + e) * 2.0,
+        d * 3.0 - (a + b + c + e) * 2.0,
+        e * 3.0 - (a + b + c + d) * 2.0,
+    ]
 }
 
 #[inline]
@@ -203,6 +169,12 @@ impl Early {
     }
 
     pub fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
+        let gain = if self.difference { 0.125 } else { 0.03125 };
+        self.sum(input).map(|sample| sample * gain)
+    }
+
+    /// Sum the three final taps before room-specific output scaling.
+    pub fn sum(&mut self, input: [f64; 2]) -> [f64; 2] {
         let mut output = [0.0; 2];
         for (ch, stages) in self.delays.iter_mut().enumerate() {
             let mut samples = [input[ch]; 3];
@@ -220,7 +192,7 @@ impl Early {
                 }
             }
             let [a, b, c] = samples;
-            output[ch] = (a + b + c) * if self.difference { 0.125 } else { 0.03125 };
+            output[ch] = a + b + c;
         }
         output
     }

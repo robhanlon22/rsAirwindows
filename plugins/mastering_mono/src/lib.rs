@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Menu, Parameter,
+    Descriptor, Menu, MonoKernel, Parameter,
     mastering::{Channel, Settings},
 };
 
@@ -38,14 +38,13 @@ impl Default for State {
     }
 }
 
-impl Kernel<6> for State {
-    fn render(
+impl MonoKernel<6> for State {
+    fn render_mono(
         &mut self,
         _precision: airwindows_dsp::Precision,
         sample_rate: f64,
         params: &[f32; 6],
-        left: &mut [f64],
-        _right: &mut [f64],
+        samples: &mut [f64],
     ) {
         let settings = Settings::new(
             sample_rate,
@@ -53,7 +52,7 @@ impl Kernel<6> for State {
             MODES,
             airwindows_dsp::Precision::Single,
         );
-        for sample in left {
+        for sample in samples {
             *sample = self.channel.mono(*sample, &settings, &mut self.seed);
         }
     }

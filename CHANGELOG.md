@@ -4,6 +4,10 @@
 
 The first Rust release covers all 567 effects in the [upstream Mac catalog](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e). These notes include fixes to the original processors and to earlier Rust builds. Upstream ports are listed under their original names.
 
+### Reverb overload
+
+- **kCathedral, kCathedral2 and kGuitarHall** now limit gain in their sub-bass histories. Previously, a sustained extreme overload could make the reverb return nonfinite even after the input fell silent. The [regression test](catalog/tests/cathedral.rs) exercises both precisions without resetting the tail.
+
 ### Three new fork variants
 
 The [three variants](README.md#fork-variants) bring the catalog to 570 standalone plug-ins in each format. They have their own IDs and session state.
@@ -69,6 +73,10 @@ Twelve reverbs now advance the right ZA and ZB delays once each. The fifth stage
 
 ### DSP maintenance
 
+- The 24 mono plug-ins and SampleUndelay now use a [one-channel kernel](dsp/src/processor.rs). Independent instances cannot access each other’s input through the processing interface.
+- ConsoleXPre and ConsoleXChannel share their strip, with encoding kept in Channel. ConsoleX2 variants retain their individual detector and bypass behavior. The Isolators and amp filters now keep coefficients and signal histories separate.
+- Doublelay and StereoDoubler share pitch tracking. Reverb delays now manage their own buffers and cursors. PaulDither, TapeDither and Monitoring control when they draw random numbers. Recurve applies its own limiter.
+- Added [bit-for-bit Rust comparisons](validation/README.md#comparing-rust-revisions) for automation, latency, long histories and reset across all 570 processors.
 - **Pockey**, **DeRez**, **DeRez2** and **BitGlitter** skip repeated quantizer subtractions where the rounding step stays constant. DeRez and DeRez2 also clear subnormal values in the resolution smoother.
 - Finished splitting the long sample loops into named stages across all 567 effects. Related effects now share parameter ramps, interpolation, clipping, tape processing, response tables, filters, reverb networks and dithering. Controls, plug-in IDs and saved parameter order are unchanged.
 - ConsoleR, ConsoleX3 and several dynamics processors share their signal paths with their mono versions. In stereo, linked compressors still advance the detector once per frame. The mono versions keep independent histories.

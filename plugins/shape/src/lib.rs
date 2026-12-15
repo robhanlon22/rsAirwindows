@@ -72,9 +72,8 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let curve = Curve::new(*params);
-        self.filter.freq = (25000.0 / rate).min(0.49);
-        self.filter.reso = 0.70710678;
-        self.filter.tune_lowpass();
+        self.filter
+            .tune_lowpass((25000.0 / rate).min(0.49), 0.70710678);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let frame = [

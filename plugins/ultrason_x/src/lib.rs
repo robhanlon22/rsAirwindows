@@ -26,9 +26,10 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.filter.freq = 21000.0 / rate;
-        self.filter.reso = filters::limits::FIVE[4 - MODES.index(params[0])];
-        self.filter.tune_lowpass();
+        self.filter.tune_lowpass(
+            21000.0 / rate,
+            filters::limits::FIVE[4 - MODES.index(params[0])],
+        );
         for (l, r) in left.iter_mut().zip(right) {
             let [a, b] = self.noise.input(*l, *r);
             [*l, *r] = self

@@ -1,15 +1,10 @@
 //! MV and MV2 run the same stereo all-pass cascade. MV2 clocks it at a
 //! lower rate and interpolates before mixing with the full-rate dry signal.
 
+use super::{ReverseAllpass, STAGE_DELAYS};
 use std::array;
 
 type Frame = [f64; 2];
-
-// Longest to shortest, matching the original A through Z stages.
-const DELAYS: [usize; 26] = [
-    7573, 7307, 7177, 6907, 6779, 6521, 5981, 5563, 5297, 4903, 4759, 4489, 4391, 4229, 4153, 3989,
-    3659, 3407, 3251, 2999, 2917, 2749, 2503, 2423, 2146, 2088,
-];
 
 #[derive(Debug)]
 pub struct Settings {
@@ -27,8 +22,8 @@ impl Settings {
         let depth = (f64::from(depth) * 27.0) as usize;
         let damp = ((1.0 - f64::from(bright)) * depth as f64) as usize;
         Self {
-            first_active: DELAYS.len().saturating_sub(depth),
-            first_damped: DELAYS.len() + 1 - damp,
+            first_active: STAGE_DELAYS.len().saturating_sub(depth),
+            first_damped: STAGE_DELAYS.len() + 1 - damp,
             feedback: feedback_level(f64::from(regen)),
             gain: f64::from(output),
             wet: f64::from(wet),
@@ -54,14 +49,14 @@ fn feedback_level(regen: f64) -> f64 {
 
 #[derive(Debug)]
 pub struct Cascade {
-    stages: [Stage; DELAYS.len()],
+    stages: [Stage; STAGE_DELAYS.len()],
     feedback: Frame,
 }
 
 impl Default for Cascade {
     fn default() -> Self {
         Self {
-            stages: DELAYS.map(Stage::new),
+            stages: STAGE_DELAYS.map(Stage::new),
             feedback: [0.0; 2],
         }
     }
@@ -97,34 +92,25 @@ impl Cascade {
 
 #[derive(Debug)]
 struct Stage {
-    history: Box<[Frame]>,
-    write: usize,
+    line: ReverseAllpass,
     previous: Frame,
 }
 
 impl Stage {
     fn new(delay: usize) -> Self {
         Self {
-            // The read cursor wraps through both 0 and delay.
-            history: vec![[0.0; 2]; delay + 1].into_boxed_slice(),
-            write: 1,
+            line: ReverseAllpass::new(delay, delay),
             previous: [0.0; 2],
         }
     }
 
     fn reset(&mut self) {
-        self.history.fill([0.0; 2]);
-        self.write = 1;
+        self.line.reset();
         self.previous = [0.0; 2];
     }
 
     fn allpass(&mut self, input: Frame) -> Frame {
-        let read = self.write.checked_sub(1).unwrap_or(self.history.len() - 1);
-        let delayed = self.history[read];
-        let stored = array::from_fn(|ch| input[ch] - delayed[ch] * 0.5);
-        self.history[self.write] = stored;
-        self.write = read;
-        array::from_fn(|ch| stored[ch] * 0.5 + delayed[ch])
+        self.line.process(input, 0.5)
     }
 
     fn damp(&mut self, frame: Frame) -> Frame {
@@ -140,14 +126,35 @@ mod tests {
     #[test]
     fn allpass_reads_the_requested_delay_and_resets_in_place() {
         let mut stage = Stage::new(2);
-        let storage = stage.history.as_ptr();
+        let storage = stage.line.samples.as_ptr();
         for _ in 0..2 {
             assert_eq!(stage.allpass([1.0, -0.5]), [0.5, -0.25]);
             assert_eq!(stage.allpass([0.0; 2]), [0.0; 2]);
             assert_eq!(stage.allpass([0.0; 2]), [0.75, -0.375]);
             stage.reset();
-            assert_eq!(stage.history.as_ptr(), storage);
+            assert_eq!(stage.line.samples.as_ptr(), storage);
         }
+    }
+
+    #[test]
+    fn bypass_freezes_both_the_delay_and_the_damper() {
+        let active = Settings::new(&[0.08, 0.0, 0.0, 1.0, 1.0]);
+        let bypass = Settings::new(&[0.0, 0.0, 0.0, 1.0, 1.0]);
+        let mut uninterrupted = Cascade::default();
+        let mut paused = Cascade::default();
+        let mut heard_echo = false;
+        for tick in 0..2200 {
+            if tick == 1 {
+                for _ in 0..31 {
+                    paused.process([-0.75, 0.6], &bypass);
+                }
+            }
+            let input = if tick == 0 { [0.5, -0.25] } else { [0.0; 2] };
+            let expected = uninterrupted.process(input, &active);
+            assert_eq!(paused.process(input, &active), expected);
+            heard_echo |= tick > 2 && expected[0] != 0.0;
+        }
+        assert!(heard_echo);
     }
 
     #[test]
@@ -158,8 +165,8 @@ mod tests {
             let mut cascade = Cascade::default();
             cascade.process([0.5, -0.25], &settings);
             for (index, stage) in cascade.stages.iter().enumerate() {
-                let stage_number = DELAYS.len() - index;
-                assert_eq!(stage.write == 0, depth >= stage_number);
+                let stage_number = STAGE_DELAYS.len() - index;
+                assert_eq!(stage.line.write == 0, depth >= stage_number);
                 assert_eq!(stage.previous != [0.0; 2], depth > stage_number);
             }
         }

@@ -1,5 +1,9 @@
 //! Low- and high-pass banks, first-difference shaping and moving biquads.
-use super::{Bandpass, Coefficients, Highpass, Lowpass, Notch, Response, Section, limits::Direct};
+use super::{
+    Bandpass, CoefficientRamp, Coefficients, Highpass, Lowpass, Notch, Response, Section,
+    limits::Direct,
+};
+use crate::ramp::Ramp;
 
 type Frame = [f64; 2];
 
@@ -72,5 +76,151 @@ impl MovingFilter {
                 feedback,
             },
         )
+    }
+}
+
+/// One stage of a ramped stereo cascade. Each effect chooses whether
+/// to limit the integrators after a sample.
+#[derive(Debug, Default)]
+pub struct RampedSection {
+    pub coefficients: CoefficientRamp,
+    section: Section,
+}
+
+impl RampedSection {
+    /// Clear signal history without discarding the coefficient ramp.
+    pub fn clear(&mut self) {
+        self.section = Section::default();
+    }
+
+    #[inline]
+    pub fn filter(&mut self, frame: Frame, ramp: Ramp) -> Frame {
+        self.section
+            .filter::<false>(frame, self.coefficients.at(ramp))
+    }
+
+    #[inline]
+    pub fn bound<const LIMIT: u16>(&mut self) {
+        self.section.bound::<LIMIT>();
+    }
+}
+
+/// The seven low-pass stages in Isolator2 and Isolator3.
+#[derive(Debug, Default)]
+pub struct IsolatorBank([RampedSection; 7]);
+
+impl IsolatorBank {
+    pub fn tune(&mut self, cutoff: f64, boost: f64) {
+        for (stage, q) in self.0.iter_mut().zip(super::limits::SEVEN) {
+            stage
+                .coefficients
+                .retune(Coefficients::tune::<Lowpass>(cutoff, q * boost));
+        }
+    }
+
+    #[inline]
+    pub fn filter(&mut self, mut frame: Frame, ramp: Ramp) -> Frame {
+        for stage in &mut self.0 {
+            // Both endpoints are low-pass (or zero at startup). Only the
+            // first numerator coefficient needs to be interpolated.
+            let CoefficientRamp { start, end } = &stage.coefficients;
+            let gain = ramp.between(start.feedforward[0], end.feedforward[0]);
+            let coefficients = Coefficients {
+                feedforward: [gain, 2.0 * gain, gain],
+                feedback: std::array::from_fn(|i| ramp.between(start.feedback[i], end.feedback[i])),
+            };
+            frame = stage.section.filter::<false>(frame, coefficients);
+        }
+        frame
+    }
+
+    #[inline]
+    pub fn bound<const LIMIT: u16>(&mut self) {
+        for stage in &mut self.0 {
+            stage.bound::<LIMIT>();
+        }
+    }
+}
+
+/// The six ultrasonic filters are interleaved with each amp's own nonlinear stages.
+#[derive(Debug, Default)]
+pub struct AmpUltrasonic {
+    coefficients: [Coefficients; 6],
+    stages: [Section; 6],
+}
+
+impl AmpUltrasonic {
+    pub fn tune(&mut self, cutoff: f64) {
+        // The amps omit the fifth resonance of the seven-section bank.
+        let [a, b, c, d, _, e, f] = super::limits::SEVEN;
+        self.coefficients = [a, b, c, d, e, f].map(|q| Coefficients::tune::<Lowpass>(cutoff, q));
+    }
+
+    #[inline]
+    pub fn stage(&mut self, index: usize, input: Frame) -> Frame {
+        self.stages[index].filter::<false>(input, self.coefficients[index])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AmpUltrasonic, Coefficients, Lowpass, RampedSection};
+    use crate::ramp;
+
+    #[test]
+    fn isolator_matches_full_interpolation_from_startup_in_both_directions() {
+        let mut bank = super::IsolatorBank::default();
+        let mut reference: [RampedSection; 7] = Default::default();
+        for (cutoff, boost) in [(0.4999, 1.0), (0.00025, 2.0), (0.193, 1.25)] {
+            bank.tune(cutoff, boost);
+            for (stage, tuned) in reference.iter_mut().zip(&bank.0) {
+                stage.coefficients = tuned.coefficients;
+            }
+            for (_, _, step) in ramp::frames(&mut [0.0; 127], &mut [0.0; 127]) {
+                let input = [0.75, -0.123];
+                let expected = reference
+                    .iter_mut()
+                    .fold(input, |frame, stage| stage.filter(frame, step));
+                assert_eq!(
+                    bank.filter(input, step).map(f64::to_bits),
+                    expected.map(f64::to_bits)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn clearing_history_preserves_the_previous_coefficient_target() {
+        let mut stage = RampedSection::default();
+        let first = Coefficients::tune::<Lowpass>(0.1, 0.5);
+        let second = Coefficients::tune::<Lowpass>(0.2, 1.0);
+        stage.coefficients.retune(first);
+        for (_, _, step) in ramp::frames(&mut [0.0], &mut [0.0]) {
+            stage.filter([1.0, -1.0], step);
+        }
+        stage.clear();
+        stage.coefficients.retune(second);
+        let mut left = [0.0; 2];
+        let mut right = [0.0; 2];
+        let mut steps = ramp::frames(&mut left, &mut right);
+        let (_, _, halfway) = steps.next().expect("first frame");
+        let gain = 0.5 * first.feedforward[0] + 0.5 * second.feedforward[0];
+        assert_eq!(stage.filter([1.0, 0.0], halfway), [gain, 0.0]);
+        let (_, _, last) = steps.next().expect("second frame");
+        assert_eq!(stage.coefficients.at(last).feedback, second.feedback);
+    }
+
+    #[test]
+    fn amp_tail_uses_the_last_two_resonances_and_independent_histories() {
+        let mut filters = AmpUltrasonic::default();
+        filters.tune(0.2);
+        for (stage, q) in [(4, 0.52972649), (5, 0.50316379)] {
+            let gain = Coefficients::tune::<Lowpass>(0.2, q).feedforward[0];
+            assert_eq!(filters.stage(stage, [1.0, 0.0]), [gain, 0.0]);
+        }
+        filters.tune(0.3);
+        let [left, right] = filters.stage(4, [0.0, 0.0]);
+        assert_ne!(left, 0.0);
+        assert_eq!(right, 0.0);
     }
 }

@@ -3,7 +3,13 @@ use super::{Clock, Delay, Resampler};
 use std::array;
 
 type Frame = [f64; 2];
-type Lines = [[f64; 4]; 2];
+pub type Lines = [[f64; 4]; 2];
+type Order = [[usize; 4]; 4];
+
+const ROWS: Order = [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11], [12, 13, 14, 15]];
+const COLUMNS: Order = [[3, 7, 11, 15], [2, 6, 10, 14], [1, 5, 9, 13], [0, 4, 8, 12]];
+const SPEAKERS: [Order; 2] = [ROWS, COLUMNS];
+const HEADPHONES: [Order; 2] = [ROWS, ROWS];
 
 pub fn diffuse([a, b, c, d]: [f64; 4]) -> [f64; 4] {
     [
@@ -45,48 +51,55 @@ impl Tank {
         }
     }
 
-    /// The speaker rooms traverse rows on the left, columns on the right.
-    /// Headphone rooms use the same order on both channels and optionally
-    /// switch each delay into an allpass as diffusion increases.
-    fn process(
+    fn speakers(
         &mut self,
         input: Frame,
         feedback: Lines,
         gain: f64,
-        diffusion: Option<usize>,
         mix: impl Fn([f64; 4]) -> [f64; 4],
     ) -> Lines {
-        const ORDER: [usize; 16] = [4, 12, 10, 6, 3, 8, 5, 11, 2, 14, 13, 7, 0, 15, 1, 9];
-        let lengths = self.active;
+        let sends = feedback.map(|row| row.map(|value| value * gain));
+        self.traverse(&SPEAKERS, input, sends, mix, |_| false)
+    }
+
+    fn allpass_speakers(&mut self, input: Frame, sends: Lines) -> Lines {
+        self.traverse(&SPEAKERS, input, sends, diffuse, |_| true)
+    }
+
+    fn headphones(&mut self, input: Frame, feedback: Lines, diffusion: usize) -> Lines {
+        // The first allpass is active even at the minimum diffusion setting.
+        const THRESHOLD: [usize; 16] = [4, 12, 10, 6, 3, 8, 5, 11, 2, 14, 13, 7, 0, 15, 1, 9];
+        let sends = feedback.map(|row| row.map(|value| value * 0.03125));
+        self.traverse(&HEADPHONES, input, sends, diffuse, |i| {
+            diffusion >= THRESHOLD[i]
+        })
+    }
+
+    fn traverse(
+        &mut self,
+        layout: &[Order; 2],
+        input: Frame,
+        sends: Lines,
+        mix: impl Fn([f64; 4]) -> [f64; 4],
+        allpass: impl Fn(usize) -> bool,
+    ) -> Lines {
         array::from_fn(|ch| {
             let mut values = [input[ch]; 4];
-            for stage in 0..4 {
-                if stage > 0 {
+            for (stage, taps) in layout[ch].iter().enumerate() {
+                if stage != 0 {
                     values = mix(values);
                 }
-                for (lane, sample) in values.iter_mut().enumerate() {
-                    let i = if ch == 1 && diffusion.is_none() {
-                        lane * 4 + 3 - stage
-                    } else {
-                        stage * 4 + lane
-                    };
-                    let delay = &mut self.delays[ch][i];
-                    let incoming = if stage == 0 {
-                        feedback[ch][lane] * gain
-                    } else {
-                        0.0
-                    };
-                    *sample = if diffusion.is_some_and(|d| d >= ORDER[i]) {
-                        let next = if delay.write >= lengths[i] {
-                            0
-                        } else {
-                            delay.write + 1
-                        };
+                for (lane, &tap) in taps.iter().enumerate() {
+                    let delay = &mut self.delays[ch][tap];
+                    let length = self.active[tap];
+                    let incoming = if stage == 0 { sends[ch][lane] } else { 0.0 };
+                    values[lane] = if allpass(tap) {
+                        // Feedback enters after subtraction, before storage.
                         const GAIN: f64 = 0.6180339887498949;
-                        let send = *sample - delay.samples[next] * GAIN + incoming;
-                        send * GAIN + delay.push(send, lengths[i])
+                        let send = values[lane] - delay.read_ahead(length) * GAIN + incoming;
+                        send * GAIN + delay.push(send, length)
                     } else {
-                        delay.push(*sample + incoming, lengths[i])
+                        delay.push(values[lane] + incoming, length)
                     };
                 }
             }
@@ -196,11 +209,58 @@ impl Coat {
     }
 
     pub fn process(&mut self, input: Frame) -> Frame {
-        let lines = self
-            .tank
-            .process(input, self.feedback, self.gain, None, diffuse);
+        let lines = self.tank.speakers(input, self.feedback, self.gain, diffuse);
         self.feedback = lines.map(diffuse);
         lines.map(|[a, b, c, d]| a + b + c + d)
+    }
+}
+
+/// ClearCoat and CloudCoat smooth the first return before both the feedback
+/// matrix and output sum. A preset change resets the delays alone.
+#[derive(Debug)]
+pub struct CoatReflections {
+    tank: Tank,
+    previous: Frame,
+}
+
+impl Default for CoatReflections {
+    fn default() -> Self {
+        Self {
+            tank: Tank::new(&COATS),
+            previous: Frame::default(),
+        }
+    }
+}
+
+impl CoatReflections {
+    pub fn reset(&mut self) {
+        self.tank.reset();
+        self.previous = Frame::default();
+    }
+
+    pub fn select(&mut self, preset: f32) {
+        self.tank
+            .select(&COATS[(f64::from(preset) * 16.999) as usize]);
+    }
+
+    pub fn delays(&mut self, input: Frame, feedback: Lines, gain: f64) -> (Frame, Lines) {
+        let lines = self.tank.speakers(input, feedback, gain, diffuse);
+        self.returns(lines)
+    }
+
+    pub fn allpasses(&mut self, input: Frame, sends: Lines) -> (Frame, Lines) {
+        let lines = self.tank.allpass_speakers(input, sends);
+        self.returns(lines)
+    }
+
+    fn returns(&mut self, mut lines: Lines) -> (Frame, Lines) {
+        for (row, previous) in lines.iter_mut().zip(&mut self.previous) {
+            let first = row[0];
+            row[0] = (first + first + first + *previous) * 0.25;
+            *previous = first;
+        }
+        let output = lines.map(|[a, b, c, d]| ((a + b + c + d) / 8.0).clamp(-1.0, 1.0));
+        (output, lines.map(diffuse))
     }
 }
 
@@ -248,9 +308,7 @@ impl Studio {
         {
             smooth(*raw, damped, damping);
         }
-        let lines = self
-            .tank
-            .process(input, self.damped, 0.03125, Some(diffusion), diffuse);
+        let lines = self.tank.headphones(input, self.damped, diffusion);
         let steer = lines.map(diffuse);
         self.feedback = array::from_fn(|ch| {
             array::from_fn(|i| steer[ch][i] * (1.0 - crossfade) + steer[1 - ch][i] * crossfade)
@@ -354,7 +412,7 @@ impl Resonator {
     fn cross_feedback(&mut self, input: Frame, regen: f64) -> Frame {
         let [left, right] = self
             .tank
-            .process(input, self.feedback, regen, None, cross_diffusion);
+            .speakers(input, self.feedback, regen, cross_diffusion);
         self.feedback = [right, left].map(cross_diffusion);
         [left, right].map(|[a, b, c, d]| (a + b + c + d) * 0.0625)
     }
@@ -363,7 +421,7 @@ impl Resonator {
         // Both the input and output wiring are reversed in WoodenBox.
         let [a, b] = self
             .tank
-            .process([right, left], self.feedback, regen, None, diffuse);
+            .speakers([right, left], self.feedback, regen, diffuse);
         self.feedback = [a, b].map(diffuse);
         [b, a].map(|[a, b, c, d]| (a + b + c + d) * 0.125)
     }
@@ -426,10 +484,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn right_channel_enters_columns_for_speakers_and_rows_for_headphones() {
+        let mut tank = Tank::new(&STUDIOS);
+        tank.select(&STUDIOS[0]);
+        tank.speakers([0.0, 1.0], Lines::default(), 0.0, diffuse);
+        assert_eq!(
+            tank.delays[1].each_ref().map(|d| d.samples[1]),
+            [
+                0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.
+            ]
+        );
+
+        for diffusion in [0, 8, 16] {
+            tank.reset();
+            tank.select(&STUDIOS[0]);
+            tank.headphones([1.0; 2], Lines::default(), diffusion);
+            for (left, right) in tank.delays[0].iter().zip(&tank.delays[1]) {
+                assert_eq!(left.samples[1], right.samples[1]);
+            }
+            for delay in &tank.delays[1][..4] {
+                assert_eq!(delay.samples[1], 1.0);
+            }
+        }
+    }
+
+    #[test]
     fn selecting_the_same_room_preserves_the_tail_but_switching_clears_it() {
         let mut tank = Tank::new(&COATS);
         tank.select(&COATS[0]);
-        tank.process([0.25, -0.5], Lines::default(), 0.0, None, diffuse);
+        tank.speakers([0.25, -0.5], Lines::default(), 0.0, diffuse);
         tank.select(&COATS[0]);
         assert_eq!(tank.delays[0][0].samples[1], 0.25);
         assert_eq!(tank.delays[1][3].samples[1], -0.5);

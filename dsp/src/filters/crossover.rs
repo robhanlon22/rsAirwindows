@@ -40,9 +40,7 @@ impl<const N: usize> Crossover<N> {
             let section = &mut self.filters[i];
             let out = section.filter::<false>(signal, tuning.0[i]);
             if BOUND {
-                for channel in &mut section.history {
-                    crate::biquad::bound_history::<16>(channel, 0);
-                }
+                section.bound::<16>();
             }
             out
         })

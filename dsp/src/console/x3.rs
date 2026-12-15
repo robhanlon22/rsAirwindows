@@ -2,7 +2,7 @@
 //! Stereo links the detector across channels. Each mono instance uses
 //! its own signed detector and the original, stronger EQ curve.
 use super::Timing;
-use super::strip::{self, Transfer};
+use super::strip::{ControlHistory, Filter, Transfer};
 
 #[derive(Debug)]
 struct Compression {
@@ -108,23 +108,24 @@ pub struct Settings {
 
 #[derive(Debug, Default)]
 struct Smoother {
-    slots: [[f64; 4]; 14],
+    slots: [ControlHistory; 14],
     phase: f64,
 }
 impl Smoother {
     fn levels(&self) -> Levels {
-        Levels::from_values(self.slots.map(|slot| slot[3]))
+        Levels::from_values(self.slots.map(ControlHistory::output))
     }
 
     fn advance(&mut self, settings: &mut Settings) -> Levels {
         if settings.smoothing.tick(&mut self.phase) {
-            strip::latch(self.slots.as_flattened_mut());
             for (slot, target) in self.slots.iter_mut().zip(settings.targets.values()) {
-                slot[0] = target;
+                slot.latch(target);
             }
             settings.compression.limit = settings.targets.threshold.sqrt();
         }
-        strip::interpolate(self.slots.as_flattened_mut(), self.phase, false);
+        for slot in &mut self.slots {
+            slot.interpolate(self.phase);
+        }
         self.levels()
     }
 }
@@ -214,60 +215,6 @@ impl Compressor {
             };
             crate::clip::soft_saturate(signal) + input[i] * dry * (1.0 - self.gain * wet)
         })
-    }
-}
-
-#[derive(Debug, Default)]
-struct Pole {
-    angle: f64,
-    position: f64,
-}
-impl Pole {
-    fn filter(&mut self, input: f64, frequency: f64) -> f64 {
-        self.angle = self.angle * (1.0 - frequency) + (input - self.position) * frequency;
-        let prediction = (self.position + self.angle * frequency) * (1.0 - frequency);
-        let output = prediction + input * frequency;
-        self.position = prediction + output * frequency;
-        output
-    }
-}
-
-#[derive(Debug, Default)]
-struct Filter {
-    poles: [Pole; 28],
-    active: bool,
-}
-impl Filter {
-    fn bypass(&mut self) {
-        if self.active {
-            *self = Self::default();
-        }
-    }
-
-    fn highpass(&mut self, mut sample: f64, frequency: f64, count: usize) -> f64 {
-        if frequency <= 0.0 {
-            self.bypass();
-            return sample;
-        }
-        self.active = true;
-        let mut low = sample;
-        for pole in &mut self.poles[..count] {
-            low = pole.filter(low, frequency);
-            sample -= low * (1.0 / count as f64);
-        }
-        sample
-    }
-
-    fn lowpass(&mut self, mut sample: f64, frequency: f64, count: usize) -> f64 {
-        if frequency >= 1.0 {
-            self.bypass();
-            return sample;
-        }
-        self.active = true;
-        for pole in &mut self.poles[..count] {
-            sample = pole.filter(sample, frequency);
-        }
-        sample
     }
 }
 

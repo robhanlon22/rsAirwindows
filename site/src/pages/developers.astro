@@ -67,10 +67,11 @@ const bundles = [
     </p>
     <Copy command={bundles.join('\n')} />
     <p>
-      For audio changes, add a regression test and compare both precisions with the
-      <a href={source('validation/README.md')}>C++ comparison harness</a>. The{' '}
-      <a href={source('VALIDATION.md')}>validation record</a> lists the signals, sample rates, known
-      differences and limits of each comparison.
+      When refactoring, record a Rust baseline before editing the processor. Check both precisions
+      against it after the change. For audio fixes, add a regression test and compare with the
+      original Airwindows code. The <a href={source('validation/README.md')}>comparison guide</a>{' '}
+      covers both workflows. The <a href={source('VALIDATION.md')}>validation record</a> lists the
+      signals, sample rates, known differences and limits of each comparison.
     </p>
 
     <h2 id="contributing">Contribute</h2>

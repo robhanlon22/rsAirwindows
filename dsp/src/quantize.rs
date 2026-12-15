@@ -32,7 +32,6 @@ pub fn depth(rate: f64) -> usize {
 
 pub trait Rounding: Default + Send {
     const CLIP: bool = false;
-    const ADVANCE_MONITOR_SEEDS: bool = true;
     fn output(&mut self, x: f64, scale: Scale, depth: usize) -> f64 {
         let rounded = self.round(x * scale.input, depth) / scale.output;
         if Self::CLIP {
@@ -72,8 +71,6 @@ impl<R: Rounding> Kernel<2> for Quantized<R> {
 
 impl Rounding for Benford {
     const CLIP: bool = true;
-    // Only the first Monitoring keeps its denormal seeds fixed.
-    const ADVANCE_MONITOR_SEEDS: bool = false;
     fn round(&mut self, input: f64, _: usize) -> f64 {
         self.quantize(input)
     }

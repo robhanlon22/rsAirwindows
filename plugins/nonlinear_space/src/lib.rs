@@ -1,7 +1,9 @@
 //! NonlinearSpace · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+use airwindows_dsp::reverb::{STAGE_DELAYS, reverse_index};
 use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, noise};
+use std::array;
 
 const MODES: Menu = Menu::new(&["16K", "32K", "44.1K", "48K", "64K", "88.2K", "96K"]);
 
@@ -19,9 +21,8 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-use airwindows_dsp::reverb::PRIME_DELAYS;
-use std::array;
-
+/// Backward mono delay. Like the allpass cascade, it wraps from zero to
+/// the active end. Retuning keeps all history for later length changes.
 struct Delay {
     line: Box<[f64]>,
     cursor: usize,
@@ -48,24 +49,16 @@ impl Delay {
 
     fn push(&mut self, input: f64) -> f64 {
         self.line[self.cursor] = input;
-        self.cursor = previous(self.cursor, self.end);
+        self.cursor = reverse_index(self.cursor, self.end);
         self.line[self.cursor]
     }
 
     fn allpass(&mut self, input: f64, energy: &mut f64) -> f64 {
         const GAIN: f64 = 0.6180339887498949;
-        let send = input - self.line[previous(self.cursor, self.end)] * GAIN;
+        let send = input - self.line[reverse_index(self.cursor, self.end)] * GAIN;
         let delayed = self.push(send);
         *energy += delayed.abs();
         send * GAIN + delayed
-    }
-}
-
-fn previous(cursor: usize, end: usize) -> usize {
-    if cursor == 0 || cursor - 1 > end {
-        end
-    } else {
-        cursor - 1
     }
 }
 
@@ -107,7 +100,7 @@ impl Comb {
         }
         let combined = self.interpolate() + self.line[self.taps[1]];
         self.line[self.taps[2]] = combined * feedback + input;
-        self.taps = self.taps.map(|tap| previous(tap, self.end));
+        self.taps = self.taps.map(|tap| reverse_index(tap, self.end));
         self.interpolate() * (0.875 + 0.125 * self.line[self.taps[1]].abs())
     }
 }
@@ -137,7 +130,7 @@ impl Tone {
 struct State {
     predelay: [Delay; 2],
     diffusion: [Delay; 2],
-    combs: [Comb; 26],
+    combs: [Comb; STAGE_DELAYS.len()],
     tone: [Tone; 2],
     feedback: [f64; 2],
     energy: f64,
@@ -148,9 +141,9 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            predelay: array::from_fn(|_| Delay::new(7573)),
+            predelay: array::from_fn(|_| Delay::new(STAGE_DELAYS[0])),
             diffusion: [2346, 1332].map(Delay::new),
-            combs: PRIME_DELAYS.map(Comb::new),
+            combs: STAGE_DELAYS.map(Comb::new),
             tone: Default::default(),
             feedback: [0.0; 2],
             energy: 0.0,
@@ -169,7 +162,7 @@ impl State {
         for delay in &mut self.diffusion {
             delay.tune(size);
         }
-        for (comb, length) in self.combs.iter_mut().zip(PRIME_DELAYS) {
+        for (comb, length) in self.combs.iter_mut().zip(STAGE_DELAYS) {
             comb.end = (length as f64 * size) as usize;
         }
     }
@@ -244,5 +237,31 @@ impl Kernel<6> for State {
             self.bank ^= 1;
             [*l, *r] = self.noise.output(frame, precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Delay;
+
+    #[test]
+    fn retuning_a_reverse_delay_preserves_the_inactive_history() {
+        let mut line = Delay::new(5);
+        let storage = line.line.as_ptr();
+        assert_eq!(line.push(1.0), 0.0);
+        assert_eq!(line.push(2.0), 0.0);
+        line.tune(0.4);
+        assert_eq!(line.push(3.0), 0.0);
+        assert_eq!(line.push(4.0), 1.0);
+        line.tune(1.0);
+        assert_eq!(line.push(5.0), 2.0);
+        assert_eq!(line.push(6.0), 3.0);
+        line.reset();
+        assert_eq!(storage, line.line.as_ptr());
+        assert_eq!(line.push(1.0), 0.0);
+        for _ in 0..4 {
+            assert_eq!(line.push(0.0), 0.0);
+        }
+        assert_eq!(line.push(0.0), 1.0);
     }
 }

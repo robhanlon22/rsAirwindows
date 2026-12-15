@@ -5,7 +5,7 @@
     reason = "Keep the rounded coefficients used by the original processor"
 )]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, biquad, buffer, math, noise, ramp};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, console::x2, math, noise, ramp};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -33,182 +33,51 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-const BIQ_FREQ: usize = 0;
-const BIQ_RESO: usize = 1;
-const BIQ_A0: usize = 2;
-const BIQ_A1: usize = 3;
-const BIQ_A2: usize = 4;
-const BIQ_B1: usize = 5;
-const BIQ_B2: usize = 6;
-const BIQ_S_L1: usize = 7;
-const BIQ_S_L2: usize = 8;
-const BIQ_S_R1: usize = 9;
-const BIQ_S_R2: usize = 10;
-const BEZ_A: usize = 0;
-const BEZ_B: usize = 1;
-const BEZ_C: usize = 2;
-const BEZ_CTRL: usize = 3;
-const BEZ_CYCLE: usize = 4;
-const DSC_BUF: i32 = 256;
 #[derive(Debug)]
 struct State {
-    high_a: [f64; 11],
-    high_b: [f64; 11],
-    high_c: [f64; 11],
-    high_liir: f64,
-    high_riir: f64,
-    mid_a: [f64; 11],
-    mid_b: [f64; 11],
-    mid_c: [f64; 11],
-    mid_liir: f64,
-    mid_riir: f64,
-    low_a: [f64; 11],
-    low_b: [f64; 11],
-    low_c: [f64; 11],
-    low_liir: f64,
-    low_riir: f64,
-    bez_comp: [f64; 5],
-    bez_max: f64,
-    bez_min: f64,
-    bez_gate: f64,
-    iir_h_position_l: [f64; 23],
-    iir_h_angle_l: [f64; 23],
-    iir_h_position_r: [f64; 23],
-    iir_h_angle_r: [f64; 23],
-    h_bypass: bool,
-    iir_l_position_l: [f64; 15],
-    iir_l_angle_l: [f64; 15],
-    iir_l_position_r: [f64; 15],
-    iir_l_angle_r: [f64; 15],
-    l_bypass: bool,
-    l_freq_a: f64,
-    l_freq_b: f64,
-    h_freq_a: f64,
-    h_freq_b: f64,
-    d_ba_l: Box<[f64]>,
-    d_ba_pos_l: f64,
-    d_ba_xl: i32,
-    d_ba_r: Box<[f64]>,
-    d_ba_pos_r: f64,
-    d_ba_xr: i32,
-    avg32_l: [f64; 33],
-    avg32_r: [f64; 33],
-    avg16_l: [f64; 17],
-    avg16_r: [f64; 17],
-    avg8_l: [f64; 9],
-    avg8_r: [f64; 9],
-    avg4_l: [f64; 5],
-    avg4_r: [f64; 5],
-    avg2_l: [f64; 3],
-    avg2_r: [f64; 3],
-    post32_l: [f64; 33],
-    post32_r: [f64; 33],
-    post16_l: [f64; 17],
-    post16_r: [f64; 17],
-    post8_l: [f64; 9],
-    post8_r: [f64; 9],
-    post4_l: [f64; 5],
-    post4_r: [f64; 5],
-    post2_l: [f64; 3],
-    post2_r: [f64; 3],
-    last_dark_l: f64,
-    last_dark_r: f64,
-    avg_pos: i32,
-    pan_a: f64,
-    pan_b: f64,
-    in_trim_a: f64,
-    in_trim_b: f64,
     noise: noise::Stereo,
+    tape: x2::Tape,
+    eq: x2::Equalizer,
+    detector: x2::Detector,
+    pan: f64,
+    output: x2::Output,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self::initialize(None)
+        Self {
+            noise: noise::Stereo::default(),
+            tape: x2::Tape::default(),
+            eq: x2::Equalizer::default(),
+            detector: x2::Detector::default(),
+            pan: 0.5,
+            output: x2::Output::default(),
+        }
     }
 }
 
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
-        let mut state = Self {
-            high_a: [0.0; 11],
-            high_b: [0.0; 11],
-            high_c: [0.0; 11],
-            high_liir: 0.0,
-            high_riir: 0.0,
-            mid_a: [0.0; 11],
-            mid_b: [0.0; 11],
-            mid_c: [0.0; 11],
-            mid_liir: 0.0,
-            mid_riir: 0.0,
-            low_a: [0.0; 11],
-            low_b: [0.0; 11],
-            low_c: [0.0; 11],
-            low_liir: 0.0,
-            low_riir: 0.0,
-            bez_comp: [0.0; 5],
-            bez_max: 0.0,
-            bez_min: 0.0,
-            bez_gate: 2.0,
-            iir_h_position_l: [0.0; 23],
-            iir_h_angle_l: [0.0; 23],
-            iir_h_position_r: [0.0; 23],
-            iir_h_angle_r: [0.0; 23],
-            h_bypass: false,
-            iir_l_position_l: [0.0; 15],
-            iir_l_angle_l: [0.0; 15],
-            iir_l_position_r: [0.0; 15],
-            iir_l_angle_r: [0.0; 15],
-            l_bypass: false,
-            l_freq_a: 1.0,
-            l_freq_b: 1.0,
-            h_freq_a: 0.0,
-            h_freq_b: 0.0,
-            d_ba_l: buffer(old.as_deref_mut().map(|s| &mut s.d_ba_l), 0.0, 261),
-            d_ba_pos_l: 0.0,
-            d_ba_xl: 1,
-            d_ba_r: buffer(old.map(|s| &mut s.d_ba_r), 0.0, 261),
-            d_ba_pos_r: 0.0,
-            d_ba_xr: 1,
-            avg32_l: [0.0; 33],
-            avg32_r: [0.0; 33],
-            avg16_l: [0.0; 17],
-            avg16_r: [0.0; 17],
-            avg8_l: [0.0; 9],
-            avg8_r: [0.0; 9],
-            avg4_l: [0.0; 5],
-            avg4_r: [0.0; 5],
-            avg2_l: [0.0; 3],
-            avg2_r: [0.0; 3],
-            post32_l: [0.0; 33],
-            post32_r: [0.0; 33],
-            post16_l: [0.0; 17],
-            post16_r: [0.0; 17],
-            post8_l: [0.0; 9],
-            post8_r: [0.0; 9],
-            post4_l: [0.0; 5],
-            post4_r: [0.0; 5],
-            post2_l: [0.0; 3],
-            post2_r: [0.0; 3],
-            last_dark_l: 0.0,
-            last_dark_r: 0.0,
-            avg_pos: 0,
-            pan_a: 0.5,
-            pan_b: 0.5,
-            in_trim_a: 0.5,
-            in_trim_b: 0.5,
-            noise: noise::Stereo::default(),
-        };
-        state.bez_comp[BEZ_CYCLE] = 1.0;
-        state.h_bypass = false;
-        state.l_bypass = false;
-        state
+fn encode(x: f64) -> f64 {
+    if x.abs() > 1.0 {
+        x.signum()
+    } else if x > 0.0 {
+        -((-x).ln_1p() * 1.618033988749895).exp_m1()
+    } else if x < 0.0 {
+        (x.ln_1p() * 1.618033988749895).exp_m1()
+    } else {
+        x
     }
 }
 
 impl Kernel<18> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        self.noise = noise::Stereo::default();
+        self.tape.reset();
+        self.eq = x2::Equalizer::default();
+        self.detector = x2::Detector::default();
+        self.pan = 0.5;
+        self.output = x2::Output::default();
     }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -217,775 +86,58 @@ impl Kernel<18> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[
-            control_trim,
-            control_more,
-            control_high,
-            control_h_mid,
-            control_l_mid,
-            control_bass,
-            control_high_f,
-            control_h_mid_f,
-            control_l_mid_f,
-            control_bass_f,
-            control_thresh,
-            control_attack,
-            control_release,
-            control_gate,
-            control_lowpass,
-            control_hipass,
-            control_pan,
-            control_fader,
-        ] = params;
-        let overallscale = math::scale(sample_rate);
-        let mut spacing: i32 = f64::floor(overallscale * 2.0) as i32;
-        spacing = spacing.clamp(2, 32);
-        let mut more_tape_hack = f64::from(control_more) * 2.0 + 1.0;
-        let tapehack_off: bool = f64::from(control_more) == 0.0;
-        match (f64::from(control_trim) * 4.0) as i32 {
-            0 => {
-                more_tape_hack *= 0.5;
-            }
-            1 => {}
-            2 => {
-                more_tape_hack *= 2.0;
-            }
-            3 => {
-                more_tape_hack *= 4.0;
-            }
-            4 => {
-                more_tape_hack *= 8.0;
-            }
-            _ => {}
-        }
-        let more_discontinuity: f64 = f64::max(
-            f64::powf(f64::from(control_more) * 0.42, 3.0) * overallscale,
-            1e-05,
+        let [
+            trim,
+            more,
+            high,
+            high_mid,
+            low_mid,
+            bass,
+            high_f,
+            high_mid_f,
+            low_mid_f,
+            bass_f,
+            threshold,
+            attack,
+            release,
+            gate,
+            lowpass,
+            highpass,
+            pan,
+            fader,
+        ] = params.map(f64::from);
+        let scale = math::scale(sample_rate);
+        let tape = x2::TapeSettings::new(trim, more, scale);
+        self.eq.tune(
+            [high, high_mid, low_mid, bass],
+            [high_f, high_mid_f, low_mid_f, bass_f],
+            sample_rate,
         );
-        let mut treble_gain = (f64::from(control_high) - 0.5) * 2.0;
-        treble_gain = 1.0 + treble_gain * f64::abs(treble_gain) * f64::abs(treble_gain);
-        let mut highmid_gain = (f64::from(control_h_mid) - 0.5) * 2.0;
-        highmid_gain = 1.0 + highmid_gain * f64::abs(highmid_gain) * f64::abs(highmid_gain);
-        let mut lowmid_gain = (f64::from(control_l_mid) - 0.5) * 2.0;
-        lowmid_gain = 1.0 + lowmid_gain * f64::abs(lowmid_gain) * f64::abs(lowmid_gain);
-        let mut bass_gain = (f64::from(control_bass) - 0.5) * 2.0;
-        bass_gain = 1.0 + bass_gain * f64::abs(bass_gain) * f64::abs(bass_gain);
-        let mut high_coef: f64 = 0.0;
-        let mut mid_coef: f64 = 0.0;
-        let mut low_coef: f64 = 0.0;
-        let eq_off: bool =
-            treble_gain == 1.0 && highmid_gain == 1.0 && lowmid_gain == 1.0 && bass_gain == 1.0;
-        if !eq_off {
-            let treble_ref = f64::from(control_high_f) - 0.5;
-            let highmid_ref = f64::from(control_h_mid_f) - 0.5;
-            let lowmid_ref = f64::from(control_l_mid_f) - 0.5;
-            let bass_ref = f64::from(control_bass_f) - 0.5;
-            let high_f: f64 = 0.75 + (treble_ref + treble_ref + treble_ref + highmid_ref) * 0.125;
-            let bass_f: f64 = 0.25 + (lowmid_ref + bass_ref + bass_ref + bass_ref) * 0.125;
-            let mid_f: f64 = high_f * 0.5 + bass_f * 0.5 + (highmid_ref + lowmid_ref) * 0.125;
-            let high_q: f64 = (1.0 + (highmid_ref - treble_ref)).clamp(0.125, 4.0);
-            let mid_q: f64 = (1.0 + (lowmid_ref - highmid_ref)).clamp(0.125, 4.0);
-            let low_q: f64 = (1.0 + (bass_ref - lowmid_ref)).clamp(0.125, 4.0);
-            self.high_a[BIQ_FREQ] = f64::powf(high_f, 3.0) * 20000.0 / sample_rate;
-            self.high_c[BIQ_FREQ] = {
-                self.high_b[BIQ_FREQ] = {
-                    self.high_a[BIQ_FREQ] = self.high_a[BIQ_FREQ].clamp(0.00025, 0.4999);
-                    self.high_a[BIQ_FREQ]
-                };
-                self.high_b[BIQ_FREQ]
-            };
-            let high_freq = f64::powf(high_f, 3.0) * 20000.0;
-            let mut omega: f64 = 2.0 * std::f64::consts::PI * (high_freq / sample_rate);
-            let mut biq_k: f64 = 2.0 - f64::cos(omega);
-            high_coef = -f64::sqrt(biq_k * biq_k - 1.0) + biq_k;
-            self.high_a[BIQ_RESO] = 2.2469796 * high_q;
-            self.high_b[BIQ_RESO] = 0.80193774 * high_q;
-            self.high_c[BIQ_RESO] = 0.55495813 * high_q;
-            self.mid_a[BIQ_FREQ] = f64::powf(mid_f, 3.0) * 20000.0 / sample_rate;
-            self.mid_c[BIQ_FREQ] = {
-                self.mid_b[BIQ_FREQ] = {
-                    self.mid_a[BIQ_FREQ] = self.mid_a[BIQ_FREQ].clamp(0.00025, 0.4999);
-                    self.mid_a[BIQ_FREQ]
-                };
-                self.mid_b[BIQ_FREQ]
-            };
-            let mid_freq = f64::powf(mid_f, 3.0) * 20000.0;
-            omega = 2.0 * std::f64::consts::PI * (mid_freq / sample_rate);
-            biq_k = 2.0 - f64::cos(omega);
-            mid_coef = -f64::sqrt(biq_k * biq_k - 1.0) + biq_k;
-            self.mid_a[BIQ_RESO] = 2.2469796 * mid_q;
-            self.mid_b[BIQ_RESO] = 0.80193774 * mid_q;
-            self.mid_c[BIQ_RESO] = 0.55495813 * mid_q;
-            self.low_a[BIQ_FREQ] = f64::powf(bass_f, 3.0) * 20000.0 / sample_rate;
-            self.low_c[BIQ_FREQ] = {
-                self.low_b[BIQ_FREQ] = {
-                    self.low_a[BIQ_FREQ] = self.low_a[BIQ_FREQ].clamp(0.00025, 0.4999);
-                    self.low_a[BIQ_FREQ]
-                };
-                self.low_b[BIQ_FREQ]
-            };
-            let low_freq = f64::powf(bass_f, 3.0) * 20000.0;
-            omega = 2.0 * std::f64::consts::PI * (low_freq / sample_rate);
-            biq_k = 2.0 - f64::cos(omega);
-            low_coef = -f64::sqrt(biq_k * biq_k - 1.0) + biq_k;
-            self.low_a[BIQ_RESO] = 2.2469796 * low_q;
-            self.low_b[BIQ_RESO] = 0.80193774 * low_q;
-            self.low_c[BIQ_RESO] = 0.55495813 * low_q;
-            biq_k = f64::tan(std::f64::consts::PI * self.high_a[BIQ_FREQ]);
-            let mut norm: f64 = 1.0 / (1.0 + biq_k / self.high_a[BIQ_RESO] + biq_k * biq_k);
-            self.high_a[BIQ_A0] = biq_k * biq_k * norm;
-            self.high_a[BIQ_A1] = 2.0 * self.high_a[BIQ_A0];
-            self.high_a[BIQ_A2] = self.high_a[BIQ_A0];
-            self.high_a[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.high_a[BIQ_B2] = (1.0 - biq_k / self.high_a[BIQ_RESO] + biq_k * biq_k) * norm;
-            biq_k = f64::tan(std::f64::consts::PI * self.high_b[BIQ_FREQ]);
-            norm = 1.0 / (1.0 + biq_k / self.high_b[BIQ_RESO] + biq_k * biq_k);
-            self.high_b[BIQ_A0] = biq_k * biq_k * norm;
-            self.high_b[BIQ_A1] = 2.0 * self.high_b[BIQ_A0];
-            self.high_b[BIQ_A2] = self.high_b[BIQ_A0];
-            self.high_b[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.high_b[BIQ_B2] = (1.0 - biq_k / self.high_b[BIQ_RESO] + biq_k * biq_k) * norm;
-            biq_k = f64::tan(std::f64::consts::PI * self.high_c[BIQ_FREQ]);
-            norm = 1.0 / (1.0 + biq_k / self.high_c[BIQ_RESO] + biq_k * biq_k);
-            self.high_c[BIQ_A0] = biq_k * biq_k * norm;
-            self.high_c[BIQ_A1] = 2.0 * self.high_c[BIQ_A0];
-            self.high_c[BIQ_A2] = self.high_c[BIQ_A0];
-            self.high_c[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.high_c[BIQ_B2] = (1.0 - biq_k / self.high_c[BIQ_RESO] + biq_k * biq_k) * norm;
-            biq_k = f64::tan(std::f64::consts::PI * self.mid_a[BIQ_FREQ]);
-            norm = 1.0 / (1.0 + biq_k / self.mid_a[BIQ_RESO] + biq_k * biq_k);
-            self.mid_a[BIQ_A0] = biq_k * biq_k * norm;
-            self.mid_a[BIQ_A1] = 2.0 * self.mid_a[BIQ_A0];
-            self.mid_a[BIQ_A2] = self.mid_a[BIQ_A0];
-            self.mid_a[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.mid_a[BIQ_B2] = (1.0 - biq_k / self.mid_a[BIQ_RESO] + biq_k * biq_k) * norm;
-            biq_k = f64::tan(std::f64::consts::PI * self.mid_b[BIQ_FREQ]);
-            norm = 1.0 / (1.0 + biq_k / self.mid_b[BIQ_RESO] + biq_k * biq_k);
-            self.mid_b[BIQ_A0] = biq_k * biq_k * norm;
-            self.mid_b[BIQ_A1] = 2.0 * self.mid_b[BIQ_A0];
-            self.mid_b[BIQ_A2] = self.mid_b[BIQ_A0];
-            self.mid_b[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.mid_b[BIQ_B2] = (1.0 - biq_k / self.mid_b[BIQ_RESO] + biq_k * biq_k) * norm;
-            biq_k = f64::tan(std::f64::consts::PI * self.mid_c[BIQ_FREQ]);
-            norm = 1.0 / (1.0 + biq_k / self.mid_c[BIQ_RESO] + biq_k * biq_k);
-            self.mid_c[BIQ_A0] = biq_k * biq_k * norm;
-            self.mid_c[BIQ_A1] = 2.0 * self.mid_c[BIQ_A0];
-            self.mid_c[BIQ_A2] = self.mid_c[BIQ_A0];
-            self.mid_c[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.mid_c[BIQ_B2] = (1.0 - biq_k / self.mid_c[BIQ_RESO] + biq_k * biq_k) * norm;
-            biq_k = f64::tan(std::f64::consts::PI * self.low_a[BIQ_FREQ]);
-            norm = 1.0 / (1.0 + biq_k / self.low_a[BIQ_RESO] + biq_k * biq_k);
-            self.low_a[BIQ_A0] = biq_k * biq_k * norm;
-            self.low_a[BIQ_A1] = 2.0 * self.low_a[BIQ_A0];
-            self.low_a[BIQ_A2] = self.low_a[BIQ_A0];
-            self.low_a[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.low_a[BIQ_B2] = (1.0 - biq_k / self.low_a[BIQ_RESO] + biq_k * biq_k) * norm;
-            biq_k = f64::tan(std::f64::consts::PI * self.low_b[BIQ_FREQ]);
-            norm = 1.0 / (1.0 + biq_k / self.low_b[BIQ_RESO] + biq_k * biq_k);
-            self.low_b[BIQ_A0] = biq_k * biq_k * norm;
-            self.low_b[BIQ_A1] = 2.0 * self.low_b[BIQ_A0];
-            self.low_b[BIQ_A2] = self.low_b[BIQ_A0];
-            self.low_b[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.low_b[BIQ_B2] = (1.0 - biq_k / self.low_b[BIQ_RESO] + biq_k * biq_k) * norm;
-            biq_k = f64::tan(std::f64::consts::PI * self.low_c[BIQ_FREQ]);
-            norm = 1.0 / (1.0 + biq_k / self.low_c[BIQ_RESO] + biq_k * biq_k);
-            self.low_c[BIQ_A0] = biq_k * biq_k * norm;
-            self.low_c[BIQ_A1] = 2.0 * self.low_c[BIQ_A0];
-            self.low_c[BIQ_A2] = self.low_c[BIQ_A0];
-            self.low_c[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.low_c[BIQ_B2] = (1.0 - biq_k / self.low_c[BIQ_RESO] + biq_k * biq_k) * norm;
-        }
-        let bez_thresh = f64::powf(1.0 - f64::from(control_thresh), 4.0) * 8.0;
-        let mut bez_rez = f64::powf(1.0 - f64::from(control_attack), 4.0) / overallscale;
-        let mut slo_rez = f64::powf(1.0 - f64::from(control_release), 4.0) / overallscale;
-        let gate = f64::powf(f64::from(control_gate), 4.0);
-        bez_rez = bez_rez.clamp(0.0001, 1.0);
-        slo_rez = slo_rez.clamp(0.0001, 1.0);
-        self.l_freq_a = self.l_freq_b;
-        self.l_freq_b = f64::powf(f64::max(f64::from(control_lowpass), 0.002), overallscale);
-        self.h_freq_a = self.h_freq_b;
-        self.h_freq_b = f64::powf(f64::from(control_hipass), overallscale + 2.0);
-        self.pan_a = self.pan_b;
-        self.pan_b = f64::from(control_pan) * 1.57079633;
-        self.in_trim_a = self.in_trim_b;
-        self.in_trim_b = f64::from(control_fader) * 2.0;
-        for (left_sample, right_sample, ramp) in ramp::frames(left, right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            input_sample_l *= more_tape_hack;
-            input_sample_r *= more_tape_hack;
-            if !tapehack_off {
-                let mut dark_sample_l: f64 = input_sample_l;
-                let mut dark_sample_r: f64 = input_sample_r;
-                if self.avg_pos > 31 {
-                    self.avg_pos = 0;
-                }
-                if spacing > 31 {
-                    self.avg32_l[self.avg_pos as usize] = dark_sample_l;
-                    self.avg32_r[self.avg_pos as usize] = dark_sample_r;
-                    dark_sample_l = 0.0;
-                    dark_sample_r = 0.0;
-                    for x in 0i32..32 {
-                        dark_sample_l += self.avg32_l[x as usize];
-                        dark_sample_r += self.avg32_r[x as usize];
-                    }
-                    dark_sample_l /= 32.0;
-                    dark_sample_r /= 32.0;
-                }
-                if spacing > 15 {
-                    self.avg16_l[(self.avg_pos % 16) as usize] = dark_sample_l;
-                    self.avg16_r[(self.avg_pos % 16) as usize] = dark_sample_r;
-                    dark_sample_l = 0.0;
-                    dark_sample_r = 0.0;
-                    for x in 0i32..16 {
-                        dark_sample_l += self.avg16_l[x as usize];
-                        dark_sample_r += self.avg16_r[x as usize];
-                    }
-                    dark_sample_l /= 16.0;
-                    dark_sample_r /= 16.0;
-                }
-                if spacing > 7 {
-                    self.avg8_l[(self.avg_pos % 8) as usize] = dark_sample_l;
-                    self.avg8_r[(self.avg_pos % 8) as usize] = dark_sample_r;
-                    dark_sample_l = 0.0;
-                    dark_sample_r = 0.0;
-                    for x in 0i32..8 {
-                        dark_sample_l += self.avg8_l[x as usize];
-                        dark_sample_r += self.avg8_r[x as usize];
-                    }
-                    dark_sample_l /= 8.0;
-                    dark_sample_r /= 8.0;
-                }
-                if spacing > 3 {
-                    self.avg4_l[(self.avg_pos % 4) as usize] = dark_sample_l;
-                    self.avg4_r[(self.avg_pos % 4) as usize] = dark_sample_r;
-                    dark_sample_l = 0.0;
-                    dark_sample_r = 0.0;
-                    for x in 0i32..4 {
-                        dark_sample_l += self.avg4_l[x as usize];
-                        dark_sample_r += self.avg4_r[x as usize];
-                    }
-                    dark_sample_l /= 4.0;
-                    dark_sample_r /= 4.0;
-                }
-                if spacing > 1 {
-                    self.avg2_l[(self.avg_pos % 2) as usize] = dark_sample_l;
-                    self.avg2_r[(self.avg_pos % 2) as usize] = dark_sample_r;
-                    dark_sample_l = 0.0;
-                    dark_sample_r = 0.0;
-                    for x in 0i32..2 {
-                        dark_sample_l += self.avg2_l[x as usize];
-                        dark_sample_r += self.avg2_r[x as usize];
-                    }
-                    dark_sample_l /= 2.0;
-                    dark_sample_r /= 2.0;
-                }
-                let mut avg_slew_l: f64 = f64::min(
-                    f64::abs(self.last_dark_l - input_sample_l) * 0.12 * overallscale,
-                    1.0,
-                );
-                avg_slew_l = 1.0 - (1.0 - avg_slew_l * 1.0 - avg_slew_l);
-                input_sample_l = input_sample_l * (1.0 - avg_slew_l) + dark_sample_l * avg_slew_l;
-                self.last_dark_l = dark_sample_l;
-                let mut avg_slew_r: f64 = f64::min(
-                    f64::abs(self.last_dark_r - input_sample_r) * 0.12 * overallscale,
-                    1.0,
-                );
-                avg_slew_r = 1.0 - (1.0 - avg_slew_r * 1.0 - avg_slew_r);
-                input_sample_r = input_sample_r * (1.0 - avg_slew_r) + dark_sample_r * avg_slew_r;
-                self.last_dark_r = dark_sample_r;
-                input_sample_l *= more_discontinuity;
-                self.d_ba_l[self.d_ba_xl as usize] = input_sample_l;
-                self.d_ba_pos_l *= 0.5;
-                self.d_ba_pos_l += f64::abs(input_sample_l * (input_sample_l * 0.25 - 0.5) * 0.5);
-                self.d_ba_pos_l = f64::min(self.d_ba_pos_l, 1.0);
-                let mut d_bdly: i32 = f64::floor(self.d_ba_pos_l * f64::from(DSC_BUF)) as i32;
-                let mut d_bi: f64 = self.d_ba_pos_l * f64::from(DSC_BUF) - f64::from(d_bdly);
-                input_sample_l = self.d_ba_l[(self.d_ba_xl - d_bdly).rem_euclid(DSC_BUF) as usize]
-                    * (1.0 - d_bi);
-                d_bdly += 1;
-                input_sample_l +=
-                    self.d_ba_l[(self.d_ba_xl - d_bdly).rem_euclid(DSC_BUF) as usize] * d_bi;
-                self.d_ba_xl += 1;
-                if self.d_ba_xl < 0 || self.d_ba_xl >= DSC_BUF {
-                    self.d_ba_xl = 0;
-                }
-                input_sample_l /= more_discontinuity;
-                input_sample_l = input_sample_l.clamp(-2.305929007734908, 2.305929007734908);
-                let mut addtwo: f64 = input_sample_l * input_sample_l;
-                let mut empower: f64 = input_sample_l * addtwo;
-                input_sample_l -= empower / 6.0;
-                empower *= addtwo;
-                input_sample_l += empower / 69.0;
-                empower *= addtwo;
-                input_sample_l -= empower / 2530.08;
-                empower *= addtwo;
-                input_sample_l += empower / 224985.6;
-                empower *= addtwo;
-                input_sample_l -= empower / f64::from(9979200.0f32);
-                input_sample_r *= more_discontinuity;
-                self.d_ba_r[self.d_ba_xr as usize] = input_sample_r;
-                self.d_ba_pos_r *= 0.5;
-                self.d_ba_pos_r += f64::abs(input_sample_r * (input_sample_r * 0.25 - 0.5) * 0.5);
-                self.d_ba_pos_r = f64::min(self.d_ba_pos_r, 1.0);
-                d_bdly = f64::floor(self.d_ba_pos_r * f64::from(DSC_BUF)) as i32;
-                d_bi = self.d_ba_pos_r * f64::from(DSC_BUF) - f64::from(d_bdly);
-                input_sample_r = self.d_ba_r[(self.d_ba_xr - d_bdly).rem_euclid(DSC_BUF) as usize]
-                    * (1.0 - d_bi);
-                d_bdly += 1;
-                input_sample_r +=
-                    self.d_ba_r[(self.d_ba_xr - d_bdly).rem_euclid(DSC_BUF) as usize] * d_bi;
-                self.d_ba_xr += 1;
-                if self.d_ba_xr < 0 || self.d_ba_xr >= DSC_BUF {
-                    self.d_ba_xr = 0;
-                }
-                input_sample_r /= more_discontinuity;
-                input_sample_r = input_sample_r.clamp(-2.305929007734908, 2.305929007734908);
-                addtwo = input_sample_r * input_sample_r;
-                empower = input_sample_r * addtwo;
-                input_sample_r -= empower / 6.0;
-                empower *= addtwo;
-                input_sample_r += empower / 69.0;
-                empower *= addtwo;
-                input_sample_r -= empower / 2530.08;
-                empower *= addtwo;
-                input_sample_r += empower / 224985.6;
-                empower *= addtwo;
-                input_sample_r -= empower / f64::from(9979200.0f32);
-                dark_sample_l = input_sample_l;
-                dark_sample_r = input_sample_r;
-                if self.avg_pos > 31 {
-                    self.avg_pos = 0;
-                }
-                if spacing > 31 {
-                    self.post32_l[self.avg_pos as usize] = dark_sample_l;
-                    self.post32_r[self.avg_pos as usize] = dark_sample_r;
-                    dark_sample_l = 0.0;
-                    dark_sample_r = 0.0;
-                    for x in 0i32..32 {
-                        dark_sample_l += self.post32_l[x as usize];
-                        dark_sample_r += self.post32_r[x as usize];
-                    }
-                    dark_sample_l /= 32.0;
-                    dark_sample_r /= 32.0;
-                }
-                if spacing > 15 {
-                    self.post16_l[(self.avg_pos % 16) as usize] = dark_sample_l;
-                    self.post16_r[(self.avg_pos % 16) as usize] = dark_sample_r;
-                    dark_sample_l = 0.0;
-                    dark_sample_r = 0.0;
-                    for x in 0i32..16 {
-                        dark_sample_l += self.post16_l[x as usize];
-                        dark_sample_r += self.post16_r[x as usize];
-                    }
-                    dark_sample_l /= 16.0;
-                    dark_sample_r /= 16.0;
-                }
-                if spacing > 7 {
-                    self.post8_l[(self.avg_pos % 8) as usize] = dark_sample_l;
-                    self.post8_r[(self.avg_pos % 8) as usize] = dark_sample_r;
-                    dark_sample_l = 0.0;
-                    dark_sample_r = 0.0;
-                    for x in 0i32..8 {
-                        dark_sample_l += self.post8_l[x as usize];
-                        dark_sample_r += self.post8_r[x as usize];
-                    }
-                    dark_sample_l /= 8.0;
-                    dark_sample_r /= 8.0;
-                }
-                if spacing > 3 {
-                    self.post4_l[(self.avg_pos % 4) as usize] = dark_sample_l;
-                    self.post4_r[(self.avg_pos % 4) as usize] = dark_sample_r;
-                    dark_sample_l = 0.0;
-                    dark_sample_r = 0.0;
-                    for x in 0i32..4 {
-                        dark_sample_l += self.post4_l[x as usize];
-                        dark_sample_r += self.post4_r[x as usize];
-                    }
-                    dark_sample_l /= 4.0;
-                    dark_sample_r /= 4.0;
-                }
-                if spacing > 1 {
-                    self.post2_l[(self.avg_pos % 2) as usize] = dark_sample_l;
-                    self.post2_r[(self.avg_pos % 2) as usize] = dark_sample_r;
-                    dark_sample_l = 0.0;
-                    dark_sample_r = 0.0;
-                    for x in 0i32..2 {
-                        dark_sample_l += self.post2_l[x as usize];
-                        dark_sample_r += self.post2_r[x as usize];
-                    }
-                    dark_sample_l /= 2.0;
-                    dark_sample_r /= 2.0;
-                }
-                self.avg_pos += 1;
-                input_sample_l = input_sample_l * (1.0 - avg_slew_l) + dark_sample_l * avg_slew_l;
-                input_sample_r = input_sample_r * (1.0 - avg_slew_r) + dark_sample_r * avg_slew_r;
-            }
-            if !eq_off {
-                let mut treble_l: f64 = input_sample_l;
-                let mut out_sample: f64 = treble_l * self.high_a[BIQ_A0] + self.high_a[BIQ_S_L1];
-                self.high_a[BIQ_S_L1] = treble_l * self.high_a[BIQ_A1]
-                    - out_sample * self.high_a[BIQ_B1]
-                    + self.high_a[BIQ_S_L2];
-                self.high_a[BIQ_S_L2] =
-                    treble_l * self.high_a[BIQ_A2] - out_sample * self.high_a[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.high_a, BIQ_S_L1);
-                let mut highmid_l: f64 = out_sample;
-                treble_l -= highmid_l;
-                out_sample = highmid_l * self.mid_a[BIQ_A0] + self.mid_a[BIQ_S_L1];
-                self.mid_a[BIQ_S_L1] = highmid_l * self.mid_a[BIQ_A1]
-                    - out_sample * self.mid_a[BIQ_B1]
-                    + self.mid_a[BIQ_S_L2];
-                self.mid_a[BIQ_S_L2] =
-                    highmid_l * self.mid_a[BIQ_A2] - out_sample * self.mid_a[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.mid_a, BIQ_S_L1);
-                let mut lowmid_l: f64 = out_sample;
-                highmid_l -= lowmid_l;
-                out_sample = lowmid_l * self.low_a[BIQ_A0] + self.low_a[BIQ_S_L1];
-                self.low_a[BIQ_S_L1] = lowmid_l * self.low_a[BIQ_A1]
-                    - out_sample * self.low_a[BIQ_B1]
-                    + self.low_a[BIQ_S_L2];
-                self.low_a[BIQ_S_L2] =
-                    lowmid_l * self.low_a[BIQ_A2] - out_sample * self.low_a[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.low_a, BIQ_S_L1);
-                let mut bass_l: f64 = out_sample;
-                lowmid_l -= bass_l;
-                treble_l = bass_l * bass_gain
-                    + lowmid_l * lowmid_gain
-                    + highmid_l * highmid_gain
-                    + treble_l * treble_gain;
-                out_sample = treble_l * self.high_b[BIQ_A0] + self.high_b[BIQ_S_L1];
-                self.high_b[BIQ_S_L1] = treble_l * self.high_b[BIQ_A1]
-                    - out_sample * self.high_b[BIQ_B1]
-                    + self.high_b[BIQ_S_L2];
-                self.high_b[BIQ_S_L2] =
-                    treble_l * self.high_b[BIQ_A2] - out_sample * self.high_b[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.high_b, BIQ_S_L1);
-                highmid_l = out_sample;
-                treble_l -= highmid_l;
-                out_sample = highmid_l * self.mid_b[BIQ_A0] + self.mid_b[BIQ_S_L1];
-                self.mid_b[BIQ_S_L1] = highmid_l * self.mid_b[BIQ_A1]
-                    - out_sample * self.mid_b[BIQ_B1]
-                    + self.mid_b[BIQ_S_L2];
-                self.mid_b[BIQ_S_L2] =
-                    highmid_l * self.mid_b[BIQ_A2] - out_sample * self.mid_b[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.mid_b, BIQ_S_L1);
-                lowmid_l = out_sample;
-                highmid_l -= lowmid_l;
-                out_sample = lowmid_l * self.low_b[BIQ_A0] + self.low_b[BIQ_S_L1];
-                self.low_b[BIQ_S_L1] = lowmid_l * self.low_b[BIQ_A1]
-                    - out_sample * self.low_b[BIQ_B1]
-                    + self.low_b[BIQ_S_L2];
-                self.low_b[BIQ_S_L2] =
-                    lowmid_l * self.low_b[BIQ_A2] - out_sample * self.low_b[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.low_b, BIQ_S_L1);
-                bass_l = out_sample;
-                lowmid_l -= bass_l;
-                treble_l = bass_l * bass_gain
-                    + lowmid_l * lowmid_gain
-                    + highmid_l * highmid_gain
-                    + treble_l * treble_gain;
-                out_sample = treble_l * self.high_c[BIQ_A0] + self.high_c[BIQ_S_L1];
-                self.high_c[BIQ_S_L1] = treble_l * self.high_c[BIQ_A1]
-                    - out_sample * self.high_c[BIQ_B1]
-                    + self.high_c[BIQ_S_L2];
-                self.high_c[BIQ_S_L2] =
-                    treble_l * self.high_c[BIQ_A2] - out_sample * self.high_c[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.high_c, BIQ_S_L1);
-                highmid_l = out_sample;
-                treble_l -= highmid_l;
-                out_sample = highmid_l * self.mid_c[BIQ_A0] + self.mid_c[BIQ_S_L1];
-                self.mid_c[BIQ_S_L1] = highmid_l * self.mid_c[BIQ_A1]
-                    - out_sample * self.mid_c[BIQ_B1]
-                    + self.mid_c[BIQ_S_L2];
-                self.mid_c[BIQ_S_L2] =
-                    highmid_l * self.mid_c[BIQ_A2] - out_sample * self.mid_c[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.mid_c, BIQ_S_L1);
-                lowmid_l = out_sample;
-                highmid_l -= lowmid_l;
-                out_sample = lowmid_l * self.low_c[BIQ_A0] + self.low_c[BIQ_S_L1];
-                self.low_c[BIQ_S_L1] = lowmid_l * self.low_c[BIQ_A1]
-                    - out_sample * self.low_c[BIQ_B1]
-                    + self.low_c[BIQ_S_L2];
-                self.low_c[BIQ_S_L2] =
-                    lowmid_l * self.low_c[BIQ_A2] - out_sample * self.low_c[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.low_c, BIQ_S_L1);
-                bass_l = out_sample;
-                lowmid_l -= bass_l;
-                treble_l = bass_l * bass_gain
-                    + lowmid_l * lowmid_gain
-                    + highmid_l * highmid_gain
-                    + treble_l * treble_gain;
-                self.high_liir = self.high_liir * high_coef + treble_l * (1.0 - high_coef);
-                highmid_l = self.high_liir;
-                treble_l -= highmid_l;
-                self.mid_liir = self.mid_liir * mid_coef + highmid_l * (1.0 - mid_coef);
-                lowmid_l = self.mid_liir;
-                highmid_l -= lowmid_l;
-                self.low_liir = self.low_liir * low_coef + lowmid_l * (1.0 - low_coef);
-                bass_l = self.low_liir;
-                lowmid_l -= bass_l;
-                input_sample_l = bass_l * bass_gain
-                    + lowmid_l * lowmid_gain
-                    + highmid_l * highmid_gain
-                    + treble_l * treble_gain;
-                let mut treble_r: f64 = input_sample_r;
-                out_sample = treble_r * self.high_a[BIQ_A0] + self.high_a[BIQ_S_R1];
-                self.high_a[BIQ_S_R1] = treble_r * self.high_a[BIQ_A1]
-                    - out_sample * self.high_a[BIQ_B1]
-                    + self.high_a[BIQ_S_R2];
-                self.high_a[BIQ_S_R2] =
-                    treble_r * self.high_a[BIQ_A2] - out_sample * self.high_a[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.high_a, BIQ_S_R1);
-                let mut highmid_r: f64 = out_sample;
-                treble_r -= highmid_r;
-                out_sample = highmid_r * self.mid_a[BIQ_A0] + self.mid_a[BIQ_S_R1];
-                self.mid_a[BIQ_S_R1] = highmid_r * self.mid_a[BIQ_A1]
-                    - out_sample * self.mid_a[BIQ_B1]
-                    + self.mid_a[BIQ_S_R2];
-                self.mid_a[BIQ_S_R2] =
-                    highmid_r * self.mid_a[BIQ_A2] - out_sample * self.mid_a[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.mid_a, BIQ_S_R1);
-                let mut lowmid_r: f64 = out_sample;
-                highmid_r -= lowmid_r;
-                out_sample = lowmid_r * self.low_a[BIQ_A0] + self.low_a[BIQ_S_R1];
-                self.low_a[BIQ_S_R1] = lowmid_r * self.low_a[BIQ_A1]
-                    - out_sample * self.low_a[BIQ_B1]
-                    + self.low_a[BIQ_S_R2];
-                self.low_a[BIQ_S_R2] =
-                    lowmid_r * self.low_a[BIQ_A2] - out_sample * self.low_a[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.low_a, BIQ_S_R1);
-                let mut bass_r: f64 = out_sample;
-                lowmid_r -= bass_r;
-                treble_r = bass_r * bass_gain
-                    + lowmid_r * lowmid_gain
-                    + highmid_r * highmid_gain
-                    + treble_r * treble_gain;
-                out_sample = treble_r * self.high_b[BIQ_A0] + self.high_b[BIQ_S_R1];
-                self.high_b[BIQ_S_R1] = treble_r * self.high_b[BIQ_A1]
-                    - out_sample * self.high_b[BIQ_B1]
-                    + self.high_b[BIQ_S_R2];
-                self.high_b[BIQ_S_R2] =
-                    treble_r * self.high_b[BIQ_A2] - out_sample * self.high_b[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.high_b, BIQ_S_R1);
-                highmid_r = out_sample;
-                treble_r -= highmid_r;
-                out_sample = highmid_r * self.mid_b[BIQ_A0] + self.mid_b[BIQ_S_R1];
-                self.mid_b[BIQ_S_R1] = highmid_r * self.mid_b[BIQ_A1]
-                    - out_sample * self.mid_b[BIQ_B1]
-                    + self.mid_b[BIQ_S_R2];
-                self.mid_b[BIQ_S_R2] =
-                    highmid_r * self.mid_b[BIQ_A2] - out_sample * self.mid_b[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.mid_b, BIQ_S_R1);
-                lowmid_r = out_sample;
-                highmid_r -= lowmid_r;
-                out_sample = lowmid_r * self.low_b[BIQ_A0] + self.low_b[BIQ_S_R1];
-                self.low_b[BIQ_S_R1] = lowmid_r * self.low_b[BIQ_A1]
-                    - out_sample * self.low_b[BIQ_B1]
-                    + self.low_b[BIQ_S_R2];
-                self.low_b[BIQ_S_R2] =
-                    lowmid_r * self.low_b[BIQ_A2] - out_sample * self.low_b[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.low_b, BIQ_S_R1);
-                bass_r = out_sample;
-                lowmid_r -= bass_r;
-                treble_r = bass_r * bass_gain
-                    + lowmid_r * lowmid_gain
-                    + highmid_r * highmid_gain
-                    + treble_r * treble_gain;
-                out_sample = treble_r * self.high_c[BIQ_A0] + self.high_c[BIQ_S_R1];
-                self.high_c[BIQ_S_R1] = treble_r * self.high_c[BIQ_A1]
-                    - out_sample * self.high_c[BIQ_B1]
-                    + self.high_c[BIQ_S_R2];
-                self.high_c[BIQ_S_R2] =
-                    treble_r * self.high_c[BIQ_A2] - out_sample * self.high_c[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.high_c, BIQ_S_R1);
-                highmid_r = out_sample;
-                treble_r -= highmid_r;
-                out_sample = highmid_r * self.mid_c[BIQ_A0] + self.mid_c[BIQ_S_R1];
-                self.mid_c[BIQ_S_R1] = highmid_r * self.mid_c[BIQ_A1]
-                    - out_sample * self.mid_c[BIQ_B1]
-                    + self.mid_c[BIQ_S_R2];
-                self.mid_c[BIQ_S_R2] =
-                    highmid_r * self.mid_c[BIQ_A2] - out_sample * self.mid_c[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.mid_c, BIQ_S_R1);
-                lowmid_r = out_sample;
-                highmid_r -= lowmid_r;
-                out_sample = lowmid_r * self.low_c[BIQ_A0] + self.low_c[BIQ_S_R1];
-                self.low_c[BIQ_S_R1] = lowmid_r * self.low_c[BIQ_A1]
-                    - out_sample * self.low_c[BIQ_B1]
-                    + self.low_c[BIQ_S_R2];
-                self.low_c[BIQ_S_R2] =
-                    lowmid_r * self.low_c[BIQ_A2] - out_sample * self.low_c[BIQ_B2];
-                biquad::bound_history::<64>(&mut self.low_c, BIQ_S_R1);
-                bass_r = out_sample;
-                lowmid_r -= bass_r;
-                treble_r = bass_r * bass_gain
-                    + lowmid_r * lowmid_gain
-                    + highmid_r * highmid_gain
-                    + treble_r * treble_gain;
-                self.high_riir = self.high_riir * high_coef + treble_r * (1.0 - high_coef);
-                highmid_r = self.high_riir;
-                treble_r -= highmid_r;
-                self.mid_riir = self.mid_riir * mid_coef + highmid_r * (1.0 - mid_coef);
-                lowmid_r = self.mid_riir;
-                highmid_r -= lowmid_r;
-                self.low_riir = self.low_riir * low_coef + lowmid_r * (1.0 - low_coef);
-                bass_r = self.low_riir;
-                lowmid_r -= bass_r;
-                input_sample_r = bass_r * bass_gain
-                    + lowmid_r * lowmid_gain
-                    + highmid_r * highmid_gain
-                    + treble_r * treble_gain;
-            }
-            if bez_thresh > 0.0 {
-                if f64::max(f64::abs(input_sample_l), f64::abs(input_sample_r)) > gate {
-                    self.bez_gate = overallscale / f64::min(bez_rez, slo_rez);
-                } else {
-                    self.bez_gate = f64::max(1e-06, self.bez_gate - f64::min(bez_rez, slo_rez));
-                }
-                input_sample_l *= bez_thresh + 1.0;
-                input_sample_r *= bez_thresh + 1.0;
-                let ctrl: f64 = f64::max(f64::abs(input_sample_l), f64::abs(input_sample_r));
-                self.bez_max = f64::max(self.bez_max, ctrl);
-                self.bez_min = f64::max(self.bez_min - slo_rez, ctrl);
-                self.bez_comp[BEZ_CYCLE] += bez_rez;
-                self.bez_comp[BEZ_CTRL] += self.bez_min * bez_rez;
-                if self.bez_comp[BEZ_CYCLE] > 1.0 {
-                    if self.bez_gate < 1.0 {
-                        self.bez_comp[BEZ_CTRL] /= self.bez_gate;
-                    }
-                    self.bez_comp[BEZ_CYCLE] -= 1.0;
-                    self.bez_comp[BEZ_C] = self.bez_comp[BEZ_B];
-                    self.bez_comp[BEZ_B] = self.bez_comp[BEZ_A];
-                    self.bez_comp[BEZ_A] = self.bez_comp[BEZ_CTRL];
-                    self.bez_comp[BEZ_CTRL] = 0.0;
-                    self.bez_max = 0.0;
-                }
-                let cb: f64 = self.bez_comp[BEZ_C] * (1.0 - self.bez_comp[BEZ_CYCLE])
-                    + self.bez_comp[BEZ_B] * self.bez_comp[BEZ_CYCLE];
-                let ba: f64 = self.bez_comp[BEZ_B] * (1.0 - self.bez_comp[BEZ_CYCLE])
-                    + self.bez_comp[BEZ_A] * self.bez_comp[BEZ_CYCLE];
-                let cba: f64 = (self.bez_comp[BEZ_B]
-                    + cb * (1.0 - self.bez_comp[BEZ_CYCLE])
-                    + ba * self.bez_comp[BEZ_CYCLE])
-                    * 0.5;
-                input_sample_l *= 1.0 - f64::min(cba * bez_thresh, 1.0);
-                input_sample_r *= 1.0 - f64::min(cba * bez_thresh, 1.0);
+        let dynamics = x2::Dynamics::new(threshold, attack, release, gate, scale);
+        self.output.prepare(lowpass, highpass, fader, scale);
+        let previous_pan = std::mem::replace(&mut self.pan, pan * 1.57079633);
+
+        for (l, r, ramp) in ramp::frames(left, right) {
+            let input = self.tape.process(self.noise.input(*l, *r), &tape);
+            let mut frame = self.eq.process(input);
+
+            // Channel links the detector and pauses its clock on bypass.
+            if dynamics.enabled() {
+                let peak = frame[0].abs().max(frame[1].abs());
+                let gain = self.detector.gain(peak, &dynamics);
+                frame = frame.map(|x| dynamics.boost(x) * gain);
             } else {
-                self.bez_comp[BEZ_CTRL] = 0.0;
+                self.detector.clear_sum();
             }
-            let h_freq: f64 = ramp.between(self.h_freq_a, self.h_freq_b);
-            if h_freq > 0.0 {
-                let mut low_sample_l: f64 = input_sample_l;
-                let mut low_sample_r: f64 = input_sample_r;
-                for count in 0i32..21 {
-                    self.iir_h_angle_l[count as usize] = self.iir_h_angle_l[count as usize]
-                        * (1.0 - h_freq)
-                        + (low_sample_l - self.iir_h_position_l[count as usize]) * h_freq;
-                    low_sample_l = (self.iir_h_position_l[count as usize]
-                        + self.iir_h_angle_l[count as usize] * h_freq)
-                        * (1.0 - h_freq)
-                        + low_sample_l * h_freq;
-                    self.iir_h_position_l[count as usize] = (self.iir_h_position_l[count as usize]
-                        + self.iir_h_angle_l[count as usize] * h_freq)
-                        * (1.0 - h_freq)
-                        + low_sample_l * h_freq;
-                    input_sample_l -= low_sample_l * (1.0 / 21.0);
-                    self.iir_h_angle_r[count as usize] = self.iir_h_angle_r[count as usize]
-                        * (1.0 - h_freq)
-                        + (low_sample_r - self.iir_h_position_r[count as usize]) * h_freq;
-                    low_sample_r = (self.iir_h_position_r[count as usize]
-                        + self.iir_h_angle_r[count as usize] * h_freq)
-                        * (1.0 - h_freq)
-                        + low_sample_r * h_freq;
-                    self.iir_h_position_r[count as usize] = (self.iir_h_position_r[count as usize]
-                        + self.iir_h_angle_r[count as usize] * h_freq)
-                        * (1.0 - h_freq)
-                        + low_sample_r * h_freq;
-                    input_sample_r -= low_sample_r * (1.0 / 21.0);
-                }
-                self.h_bypass = false;
-            } else if !self.h_bypass {
-                self.h_bypass = true;
-                for count in 0i32..22 {
-                    self.iir_h_position_l[count as usize] = 0.0;
-                    self.iir_h_angle_l[count as usize] = 0.0;
-                    self.iir_h_position_r[count as usize] = 0.0;
-                    self.iir_h_angle_r[count as usize] = 0.0;
-                }
-            }
-            let l_freq: f64 = ramp.between(self.l_freq_a, self.l_freq_b);
-            if l_freq < 1.0 {
-                for count in 0i32..13 {
-                    self.iir_l_angle_l[count as usize] = self.iir_l_angle_l[count as usize]
-                        * (1.0 - l_freq)
-                        + (input_sample_l - self.iir_l_position_l[count as usize]) * l_freq;
-                    input_sample_l = (self.iir_l_position_l[count as usize]
-                        + self.iir_l_angle_l[count as usize] * l_freq)
-                        * (1.0 - l_freq)
-                        + input_sample_l * l_freq;
-                    self.iir_l_position_l[count as usize] = (self.iir_l_position_l[count as usize]
-                        + self.iir_l_angle_l[count as usize] * l_freq)
-                        * (1.0 - l_freq)
-                        + input_sample_l * l_freq;
-                    self.iir_l_angle_r[count as usize] = self.iir_l_angle_r[count as usize]
-                        * (1.0 - l_freq)
-                        + (input_sample_r - self.iir_l_position_r[count as usize]) * l_freq;
-                    input_sample_r = (self.iir_l_position_r[count as usize]
-                        + self.iir_l_angle_r[count as usize] * l_freq)
-                        * (1.0 - l_freq)
-                        + input_sample_r * l_freq;
-                    self.iir_l_position_r[count as usize] = (self.iir_l_position_r[count as usize]
-                        + self.iir_l_angle_r[count as usize] * l_freq)
-                        * (1.0 - l_freq)
-                        + input_sample_r * l_freq;
-                }
-                self.l_bypass = false;
-            } else if !self.l_bypass {
-                self.l_bypass = true;
-                for count in 0i32..14 {
-                    self.iir_l_position_l[count as usize] = 0.0;
-                    self.iir_l_angle_l[count as usize] = 0.0;
-                    self.iir_l_position_r[count as usize] = 0.0;
-                    self.iir_l_angle_r[count as usize] = 0.0;
-                }
-            }
-            let mut gain_r: f64 = ramp.between(self.pan_a, self.pan_b);
-            let mut gain_l: f64 = 1.57079633 - gain_r;
-            gain_r = f64::sin(gain_r);
-            gain_l = f64::sin(gain_l);
-            let mut gain: f64 = ramp.between(self.in_trim_a, self.in_trim_b);
-            if gain > 1.0 {
-                gain *= gain;
-            }
-            if gain < 1.0 {
-                gain = 1.0 - f64::powf(1.0 - gain, 2.0);
-            }
-            input_sample_l = input_sample_l * gain_l * gain;
-            input_sample_r = input_sample_r * gain_r * gain;
-            if input_sample_l > 1.0 {
-                input_sample_l = 1.0;
-            } else if input_sample_l > 0.0 {
-                input_sample_l = -f64::exp_m1(f64::ln_1p(-input_sample_l) * 1.618033988749895);
-            }
-            if input_sample_l < -1.0 {
-                input_sample_l = -1.0;
-            } else if input_sample_l < 0.0 {
-                input_sample_l = f64::exp_m1(f64::ln_1p(input_sample_l) * 1.618033988749895);
-            }
-            if input_sample_r > 1.0 {
-                input_sample_r = 1.0;
-            } else if input_sample_r > 0.0 {
-                input_sample_r = -f64::exp_m1(f64::ln_1p(-input_sample_r) * 1.618033988749895);
-            }
-            if input_sample_r < -1.0 {
-                input_sample_r = -1.0;
-            } else if input_sample_r < 0.0 {
-                input_sample_r = f64::exp_m1(f64::ln_1p(input_sample_r) * 1.618033988749895);
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+
+            let [left, right] = self.output.filter(frame, ramp);
+            let angle = ramp.between(previous_pan, self.pan);
+            let gain = self.output.gain(ramp);
+            let output = [
+                encode(left * (1.57079633 - angle).sin() * gain),
+                encode(right * angle.sin() * gain),
+            ];
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

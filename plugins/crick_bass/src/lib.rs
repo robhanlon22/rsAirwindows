@@ -7,7 +7,8 @@
 
 use airwindows_dsp::convolution::{History, cabinets};
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, biquad, buffer, math, noise, resample,
+    Descriptor, Kernel, Parameter, Precision, buffer, filters::sections::AmpUltrasonic, math,
+    noise, resample,
 };
 
 /// Host metadata and constructor for this processor.
@@ -57,12 +58,7 @@ struct State {
     interpolation: resample::Interpolator,
     flip: bool,
     count: i32,
-    fix_a: biquad::Stereo,
-    fix_b: biquad::Stereo,
-    fix_c: biquad::Stereo,
-    fix_d: biquad::Stereo,
-    fix_e: biquad::Stereo,
-    fix_f: biquad::Stereo,
+    ultrasonic: AmpUltrasonic,
     last_sample_r: f64,
     intermediate_r: [f64; 16],
     was_pos_clip_r: bool,
@@ -116,12 +112,7 @@ impl State {
             interpolation: resample::Interpolator::default(),
             flip: false,
             count: 0,
-            fix_a: Default::default(),
-            fix_b: Default::default(),
-            fix_c: Default::default(),
-            fix_d: Default::default(),
-            fix_e: Default::default(),
-            fix_f: Default::default(),
+            ultrasonic: AmpUltrasonic::default(),
             last_sample_r: 0.0,
             intermediate_r: [0.0; 16],
             was_pos_clip_r: false,
@@ -161,39 +152,12 @@ impl Kernel<2> for State {
         let skewlevel = f64::powf(basstrim_h, 2.0);
         let mut cutoff: f64 = (15000.0 + basstrim_h * 10000.0) / sample_rate;
         cutoff = cutoff.clamp(0.001, 0.49);
-        self.fix_f.freq = {
-            self.fix_e.freq = {
-                self.fix_d.freq = {
-                    self.fix_c.freq = {
-                        self.fix_a.freq = cutoff;
-                        self.fix_b.freq = self.fix_a.freq;
-                        self.fix_b.freq
-                    };
-                    self.fix_c.freq
-                };
-                self.fix_d.freq
-            };
-            self.fix_e.freq
-        };
-        self.fix_a.reso = 4.46570214;
-        self.fix_b.reso = 1.51387132;
-        self.fix_c.reso = 0.93979296;
-        self.fix_d.reso = 0.70710678;
-        self.fix_e.reso = 0.52972649;
-        self.fix_f.reso = 0.50316379;
-        self.fix_a.tune_lowpass();
-        self.fix_b.tune_lowpass();
-        self.fix_c.tune_lowpass();
-        self.fix_d.tune_lowpass();
-        self.fix_e.tune_lowpass();
-        self.fix_f.tune_lowpass();
+        self.ultrasonic.tune(cutoff);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
-            let mut out_sample: f64 = self.fix_a.left(input_sample_l);
-            input_sample_l = out_sample;
-            out_sample = self.fix_a.right(input_sample_r);
-            input_sample_r = out_sample;
+            [input_sample_l, input_sample_r] =
+                self.ultrasonic.stage(0, [input_sample_l, input_sample_r]);
             let mut skew_l: f64 = input_sample_l - self.last_a_sample_l;
             self.last_a_sample_l = input_sample_l;
             let mut bridgerectifier = f64::abs(skew_l);
@@ -246,10 +210,8 @@ impl Kernel<2> for State {
             self.iir_sample_cr =
                 self.iir_sample_cr * (1.0 - offset_r * eqh) + input_sample_r * (offset_r * eqh);
             input_sample_r = self.iir_sample_cr;
-            out_sample = self.fix_b.left(input_sample_l);
-            input_sample_l = out_sample;
-            out_sample = self.fix_b.right(input_sample_r);
-            input_sample_r = out_sample;
+            [input_sample_l, input_sample_r] =
+                self.ultrasonic.stage(1, [input_sample_l, input_sample_r]);
             input_sample_l *= inputlevel_l;
             let mut offset_l: f64 = 1.0 - eql + f64::abs(input_sample_l) * eql;
             offset_l = offset_l.clamp(0.0, 1.0);
@@ -308,10 +270,8 @@ impl Kernel<2> for State {
                 self.even_ar = input_sample_r;
                 input_sample_r = (self.even_ar + self.even_br + self.even_cr + self.even_dr) / 4.0;
             }
-            out_sample = self.fix_c.left(input_sample_l);
-            input_sample_l = out_sample;
-            out_sample = self.fix_c.right(input_sample_r);
-            input_sample_r = out_sample;
+            [input_sample_l, input_sample_r] =
+                self.ultrasonic.stage(2, [input_sample_l, input_sample_r]);
             input_sample_l *= inputlevel_l;
             skew_l /= 2.0;
             offset_l = (1.0 + offset_l) / 2.0;
@@ -350,10 +310,8 @@ impl Kernel<2> for State {
             }
             self.iir_sample_er = self.iir_sample_er * (1.0 - eqh) + input_sample_r * eqh;
             input_sample_r = self.iir_sample_er;
-            out_sample = self.fix_d.left(input_sample_l);
-            input_sample_l = out_sample;
-            out_sample = self.fix_d.right(input_sample_r);
-            input_sample_r = out_sample;
+            [input_sample_l, input_sample_r] =
+                self.ultrasonic.stage(3, [input_sample_l, input_sample_r]);
             input_sample_l *= inputlevel_l;
             skew_l /= 2.0;
             offset_l = (1.0 + offset_l) / 2.0;
@@ -380,10 +338,8 @@ impl Kernel<2> for State {
                 self.iir_sample_fl * (1.0 - offset_l * eql) + input_sample_l * (offset_l * eql);
             input_sample_l = self.iir_sample_fl;
             input_sample_r = f64::sin(input_sample_r);
-            out_sample = self.fix_e.left(input_sample_l);
-            input_sample_l = out_sample;
-            out_sample = self.fix_e.right(input_sample_r);
-            input_sample_r = out_sample;
+            [input_sample_l, input_sample_r] =
+                self.ultrasonic.stage(4, [input_sample_l, input_sample_r]);
             input_sample_l *= inputlevel_l;
             skew_l /= 2.0;
             offset_l = (1.0 + offset_l) / 2.0;
@@ -433,10 +389,8 @@ impl Kernel<2> for State {
                 self.iir_sample_jl * (1.0 - offset_l * beq) + input_sample_l * (offset_l * beq);
             input_sample_l += self.iir_sample_jl;
             input_sample_l = f64::sin(input_sample_l);
-            out_sample = self.fix_f.left(input_sample_l);
-            input_sample_l = out_sample;
-            out_sample = self.fix_f.right(input_sample_r);
-            input_sample_r = out_sample;
+            [input_sample_l, input_sample_r] =
+                self.ultrasonic.stage(5, [input_sample_l, input_sample_r]);
             self.flip = !self.flip;
             if self.interpolation.advance() {
                 let mut temp: f64 = (input_sample_l + self.smooth_cab_al) / 3.0;

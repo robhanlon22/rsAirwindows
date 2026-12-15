@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::console::r::{Block, Processor};
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
+use airwindows_dsp::{Descriptor, MonoKernel, Parameter, Precision, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(
@@ -44,19 +44,18 @@ impl Default for State {
     }
 }
 
-impl Kernel<17> for State {
-    fn render(
+impl MonoKernel<17> for State {
+    fn render_mono(
         &mut self,
         _precision: Precision,
         sample_rate: f64,
         params: &[f32; 17],
-        left: &mut [f64],
-        _right: &mut [f64],
+        samples: &mut [f64],
     ) {
         let [controls @ .., fader] = params;
-        let peak = left.iter().fold(0.0_f64, |peak, x| peak.max(x.abs()));
+        let peak = samples.iter().fold(0.0_f64, |peak, x| peak.max(x.abs()));
         let block = Block::new(sample_rate, controls, [f64::from(*fader).powf(2.0)], peak);
-        for sample in left {
+        for sample in samples {
             let x = noise::denormal(*sample, self.seed);
             let [mut output] = self.strip.process([x], &block);
             // The mono processor dithers at both host precisions.

@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter,
+    Descriptor, MonoKernel, Parameter,
     bezi::{Compression, Envelope},
     clip::ClipOnly2,
     noise,
@@ -37,17 +37,16 @@ impl Default for State {
     }
 }
 
-impl Kernel<3> for State {
-    fn render(
+impl MonoKernel<3> for State {
+    fn render_mono(
         &mut self,
         _precision: airwindows_dsp::Precision,
         sample_rate: f64,
         params: &[f32; 3],
-        left: &mut [f64],
-        _right: &mut [f64],
+        samples: &mut [f64],
     ) {
         let settings = Compression::new(*params, sample_rate);
-        for sample in left {
+        for sample in samples {
             let dry = noise::denormal(*sample, self.seed);
             let gain = self.envelope.gain(dry.abs(), &settings);
             let mut output = self.clip.process(settings.apply(dry, gain));

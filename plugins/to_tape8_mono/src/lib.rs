@@ -1,7 +1,7 @@
 //! ToTape8Mono · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clip, math, noise, tape};
+use airwindows_dsp::{Descriptor, MonoKernel, Parameter, Precision, clip, math, noise, tape};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(
@@ -27,7 +27,7 @@ pub const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(
 struct State {
     transport: tape::Transport,
     head: tape::HeadBump,
-    left: Channel,
+    channel: Channel,
     seed: u32,
 }
 
@@ -51,23 +51,22 @@ impl State {
         Self {
             transport: tape::Transport::initialize(old.map(|s| &mut s.transport)),
             head: Default::default(),
-            left: Default::default(),
+            channel: Default::default(),
             seed: 123_456_789,
         }
     }
 }
 
-impl Kernel<9> for State {
+impl MonoKernel<9> for State {
     fn reset(&mut self) {
         *self = Self::initialize(Some(self));
     }
-    fn render(
+    fn render_mono(
         &mut self,
         _precision: Precision,
         sample_rate: f64,
         params: &[f32; 9],
-        left: &mut [f64],
-        _right: &mut [f64],
+        samples: &mut [f64],
     ) {
         let &[
             drive,
@@ -94,21 +93,21 @@ impl Kernel<9> for State {
         let frequency = f64::from((25.0 + f64::from(head_freq) * 175.0) as f32) / sample_rate;
         self.head.tune(bump, frequency, scale);
 
-        for sample in left {
+        for sample in samples {
             let mut input = noise::denormal(*sample, self.seed);
             input = self
-                .left
+                .channel
                 .encoder
                 .encode(input * input_gain, encode_freq, encode);
 
             input = flutter.mono(&mut self.transport, input, self.seed);
-            input = bias.process(input, &mut self.left.bias);
+            input = bias.process(input, &mut self.channel.bias);
 
-            let [lows, highs] = self.left.saturation.saturate(input, crossover, cutoff);
+            let [lows, highs] = self.channel.saturation.saturate(input, crossover, cutoff);
             input = lows + highs + self.head.left(lows);
 
-            input = self.left.decoder.decode(input, decode_freq, decode) * output_gain;
-            input = self.left.clip.process(input);
+            input = self.channel.decoder.decode(input, decode_freq, decode) * output_gain;
+            input = self.channel.clip.process(input);
             noise::xorshift(&mut self.seed);
             noise::dither(&mut input, self.seed, 5.5e-36);
             *sample = input;

@@ -61,9 +61,7 @@ impl Channel {
         array::from_fn(|i| {
             let line = &mut self.delays[8 + i];
             let len = tuning.lengths[8 + i];
-            let next = if line.write >= len { 0 } else { line.write + 1 };
-            let send = input - line.samples[next] * 0.5;
-            send * 0.5 + line.push(send, len)
+            line.allpass(input, len, 0.5)
         })
     }
 
@@ -152,9 +150,7 @@ impl Tank {
                 .iter_mut()
                 .zip([1.618033988749895, 0.6180339887498949, 0.5])
         {
-            filter.freq = s.cutoff;
-            filter.reso = resonance;
-            filter.tune_lowpass();
+            filter.tune_lowpass(s.cutoff, resonance);
         }
         let [input, body, output] = &mut self.filters;
         let [a, b] = &mut self.channels;

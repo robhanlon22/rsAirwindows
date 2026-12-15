@@ -70,8 +70,7 @@ pub trait Kernel<const N: usize>: Default + Send {
     }
 
     /// Process a block in place at `rate` Hz. [`Effect`] supplies normalized
-    /// controls and nonempty channels of equal length. A mono kernel reads
-    /// and writes only `left`, once for each channel with independent state.
+    /// controls and nonempty channels of equal length.
     fn render(
         &mut self,
         precision: Precision,
@@ -82,12 +81,30 @@ pub trait Kernel<const N: usize>: Default + Send {
     );
 }
 
+/// A single channel of audio with its own history and random generator.
+/// The host supplies the same controls to both instances of a stereo pair.
+pub trait MonoKernel<const N: usize>: Default + Send {
+    /// Restore the initial state, retaining any storage allocated at setup.
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Process one nonempty channel in place at the given sample rate in Hz.
+    fn render_mono(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; N],
+        samples: &mut [f64],
+    );
+}
+
 /// Two independent instances of a mono kernel, one per stereo channel.
 /// [`Descriptor::mono`](crate::Descriptor::mono()) wraps the kernel automatically.
 #[derive(Debug, Default)]
 pub struct Dual<T>(T, T);
 
-impl<T: Kernel<N>, const N: usize> Kernel<N> for Dual<T> {
+impl<T: MonoKernel<N>, const N: usize> Kernel<N> for Dual<T> {
     fn reset(&mut self) {
         self.0.reset();
         self.1.reset();
@@ -100,8 +117,8 @@ impl<T: Kernel<N>, const N: usize> Kernel<N> for Dual<T> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.0.render(precision, rate, params, left, right);
-        self.1.render(precision, rate, params, right, left);
+        self.0.render_mono(precision, rate, params, left);
+        self.1.render_mono(precision, rate, params, right);
     }
 }
 
