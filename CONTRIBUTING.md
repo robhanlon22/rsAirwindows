@@ -102,6 +102,23 @@ npm --prefix site ci --ignore-scripts
 npm --prefix site run build
 ```
 
+## Updating GitHub Actions
+
+Use full release tags in the workflows. [Dependabot](.github/dependabot.yml)
+groups version updates weekly. For a manual change, install
+[`gh-actions-lock`](https://github.com/github/gh-actions-lock) once with
+`gh extension install github/gh-actions-lock`. After editing a workflow, run
+these commands from the repository root.
+
+```sh
+gh actions-lock
+gh actions-lock --verify
+```
+
+Review the changed commits in [actions.lock](.github/workflows/actions.lock)
+and commit the lockfile with the workflows. The required `verify` job checks
+all workflows. For a quick offline coverage check, run `gh actions-lock --verify-local`.
+
 ## Release checks
 
 Build the full catalog before running the native hosts. Each host loads the
