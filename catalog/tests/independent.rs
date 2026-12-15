@@ -1,14 +1,17 @@
-//! Check both directions of independent mono processing through the public host API.
+//! Check independent channels through the public host API.
 #![forbid(unsafe_code)]
 
 use airwindows_catalog::CATALOG;
 
 #[test]
 fn independent_channels_ignore_the_other_input_and_its_history() {
-    for d in CATALOG
-        .iter()
-        .filter(|d| d.mono || d.name == "SampleUndelay")
-    {
+    for d in CATALOG.iter().filter(|d| {
+        d.mono
+            || matches!(
+                d.name,
+                "SampleUndelay" | "XLowpass" | "Distance2" | "Creature"
+            )
+    }) {
         for single in [false, true] {
             let mut reference = (d.create)();
             let mut left_changed = (d.create)();

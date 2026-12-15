@@ -29,7 +29,20 @@ impl<T: Copy + Default> Forward<T> {
 
     pub fn reset(&mut self) {
         self.clear_history();
+        self.rewind();
+    }
+
+    pub(super) fn rewind(&mut self) {
         self.write = usize::from(self.samples.len() > 1);
+    }
+
+    /// Rewound preset lines discard old contents one slot at a time. Clear
+    /// the next read before both the allpass lookahead and the delay output.
+    pub(super) fn prime(&mut self, delay: usize, elapsed: usize) {
+        if elapsed < delay || elapsed == 0 {
+            let read = self.next(delay);
+            self.samples[read] = T::default();
+        }
     }
 
     pub fn clear_history(&mut self) {

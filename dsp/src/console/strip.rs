@@ -1,6 +1,6 @@
 //! Controls, filters and transfer stages shared by the ConsoleR and ConsoleX families.
 use super::purest::{self, Compensation};
-use crate::ramp::Ramp;
+use crate::{filters::angle::Pole, ramp::Ramp};
 
 /// A succession of large cutoff jumps can excite the same resonator
 /// over and over, even without a signal. Count relative movement, allowing
@@ -109,21 +109,6 @@ impl LinearControl {
         } else {
             1.0 - (1.0 - gain).powf(2.0)
         }
-    }
-}
-
-#[derive(Debug, Default)]
-pub(super) struct Pole {
-    angle: f64,
-    position: f64,
-}
-impl Pole {
-    pub(super) fn filter(&mut self, input: f64, frequency: f64) -> f64 {
-        self.angle = self.angle * (1.0 - frequency) + (input - self.position) * frequency;
-        let prediction = (self.position + self.angle * frequency) * (1.0 - frequency);
-        let output = prediction + input * frequency;
-        self.position = prediction + output * frequency;
-        output
     }
 }
 
@@ -244,7 +229,7 @@ pub struct RetroBass {
 
 impl RetroBass {
     pub fn process(&mut self, x: f64, amount: f64) -> f64 {
-        self.bass = self.bass * (1.0 - amount) + x * amount;
+        self.bass = crate::math::one_pole(self.bass, x, amount);
         let mut sample = x;
         if self.bass.abs() > 1.18e-37 {
             let biased = super::curve::bias(x, self.bass * 0.96);

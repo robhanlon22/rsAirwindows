@@ -82,6 +82,7 @@ impl<'call> Audio<'call> {
                     frames,
                     input.map(|bus| (bus.silenceFlags, bus.__field0.channelBuffers32)),
                     (*data.outputs).__field0.channelBuffers32,
+                    f32::is_normal,
                 )
                 .map(Outputs::F32),
                 Precision::Double => load(
@@ -89,6 +90,7 @@ impl<'call> Audio<'call> {
                     frames,
                     input.map(|bus| (bus.silenceFlags, bus.__field0.channelBuffers64)),
                     (*data.outputs).__field0.channelBuffers64,
+                    f64::is_normal,
                 )
                 .map(Outputs::F64),
             }
@@ -135,6 +137,7 @@ unsafe fn load<T: Copy + Into<f64>>(
     frames: usize,
     input: Option<(u64, *mut *mut T)>,
     outputs: *mut *mut T,
+    is_normal: impl Fn(T) -> bool,
 ) -> Option<[*mut T; 2]> {
     // SAFETY: A stereo output holds two pointers of the selected sample type.
     let outputs = unsafe { *outputs.cast::<[*mut T; 2]>().as_ref()? };
@@ -164,9 +167,14 @@ unsafe fn load<T: Copy + Into<f64>>(
         // SAFETY: This input is non-silent with a full block of samples.
         // Any aliasing output writes wait until both input borrows have ended.
         let src = unsafe { slice::from_raw_parts(inputs[i], frames) };
-        for (dst, sample) in channel.iter_mut().zip(src) {
-            let value = (*sample).into();
-            *dst = if value.is_normal() { value } else { 0.0 };
+        // Classify at the host precision. Widening first would make an f32
+        // subnormal normal in f64 and can trigger a full quantizer step.
+        for (dst, &sample) in channel.iter_mut().zip(src) {
+            *dst = if is_normal(sample) {
+                sample.into()
+            } else {
+                0.0
+            };
         }
     }
     Some(outputs)

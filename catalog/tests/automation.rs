@@ -520,3 +520,139 @@ fn extreme_levels_and_polarity_changes_cannot_poison_later_blocks() {
         }
     }
 }
+
+#[test]
+fn thunder_survives_overload_on_the_sides_and_in_the_center() {
+    for rate in [44_100.0, 192_000.0] {
+        for single in [false, true] {
+            for right in [-3072.0, 4096.0] {
+                let mut processor = (effect("Thunder").create)();
+                for block in 0..4 {
+                    let mut l = [if block == 0 { 4096.0 } else { 0.0 }; 1024];
+                    let mut r = [if block == 0 { right } else { 0.0 }; 1024];
+                    if single {
+                        processor.process_f32(rate, &[1.0, 1.0], &mut l, &mut r);
+                    } else {
+                        processor.process(rate, &[1.0, 1.0], &mut l, &mut r);
+                    }
+                    let limit = if block == 0 { 32768.0 } else { 1.0 };
+                    for x in l.into_iter().chain(r) {
+                        assert!(
+                            x.abs() < limit,
+                            "rate={rate} single={single} block={block} sample={x}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn one_corner_clip_full_voicing_cannot_latch_a_negative_sample_on_silence() {
+    for single in [false, true] {
+        let mut processor = (effect("OneCornerClip").create)();
+        for block in 0..3 {
+            let mut l = [if block == 0 { -0.03 } else { 0.0 }; 1024];
+            let mut r = l;
+            let params = [1.0, f32::from(block == 0), 1.0, 1.0, 1.0];
+            if single {
+                processor.process_f32(44_100.0, &params, &mut l, &mut r);
+            } else {
+                processor.process(44_100.0, &params, &mut l, &mut r);
+            }
+            if block == 2 {
+                assert!(
+                    l[1023].abs() < 1e-6 && r[1023].abs() < 1e-6,
+                    "single={single} last samples {}, {}",
+                    l[1023],
+                    r[1023]
+                );
+            }
+        }
+    }
+}
+
+/// Test each lane separately. Processing a live channel must not inject the
+/// denormal guard into its silent neighbour, even with every gain at maximum.
+#[test]
+fn high_gain_and_bias_do_not_excite_silent_channels() {
+    for name in [
+        "ChimeyGuitar2",
+        "Creature",
+        "XLowpass",
+        "Distance2",
+        "PointyDeluxe",
+        "PointyDeluxe2",
+        "PunchyDeluxe",
+        "PunchyDeluxe2",
+    ] {
+        let desc = effect(name);
+        let controls = if name == "ChimeyGuitar2" {
+            // Fully closing the speaker filter would mask the compressor gain.
+            let mut params: Vec<_> = desc.params.iter().map(|p| p.default).collect();
+            params[0] = 0.95;
+            params
+        } else {
+            vec![1.0; desc.params.len()]
+        };
+        for rate in [44_100.0, 192_000.0] {
+            for single in [false, true] {
+                let mut processor = (desc.create)();
+                for side in 0..2 {
+                    processor.reset();
+                    let mut peak = 0.0_f64;
+                    for block in 0..16 {
+                        let mut lanes = [[0.0; 256]; 2];
+                        // Start in silence, then drive the opposite channel.
+                        if block >= 4 {
+                            lanes[1 - side][0] = 0.5;
+                        }
+                        let [left, right] = &mut lanes;
+                        if single {
+                            processor.process_f32(rate, &controls, left, right);
+                        } else {
+                            processor.process(rate, &controls, left, right);
+                        }
+                        for sample in lanes[side] {
+                            assert!(sample.is_finite());
+                            peak = peak.max(sample.abs());
+                        }
+                    }
+                    assert!(
+                        peak < 1e-7,
+                        "{name} rate={rate} single={single} side={side} silent peak {peak}"
+                    );
+                }
+            }
+        }
+    }
+}
+#[test]
+fn changing_resolution_cannot_quantize_silence_to_a_full_step() {
+    for name in ["DeRez", "DeRez2"] {
+        let desc = effect(name);
+        for single in [false, true] {
+            for initial in [0.0, 1.0] {
+                let mut processor = (desc.create)();
+                for resolution in [initial, 0.0, 1.0] {
+                    let controls = [1.0, resolution, 1.0, 1.0];
+                    let params = &controls[..desc.params.len()];
+                    let mut left = vec![0.0; 4096];
+                    let mut right = vec![0.0; 4096];
+                    if single {
+                        processor.process_f32(44_100.0, params, &mut left, &mut right);
+                    } else {
+                        processor.process(44_100.0, params, &mut left, &mut right);
+                    }
+                    for sample in left.into_iter().chain(right) {
+                        assert!(
+                            sample.abs() < 1e-7,
+                            "{name} single={single} initial={initial} resolution={resolution} sample={sample}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

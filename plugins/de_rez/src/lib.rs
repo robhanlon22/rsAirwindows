@@ -32,13 +32,8 @@ impl Kernel<2> for State {
         let [rate, resolution] = *params;
         let settings = Settings::new(rate, resolution, sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
-            // Keep digital silence at reduced resolution. Even tiny noise
-            // would otherwise round away from zero to a full quantizer step.
-            let input = if resolution == 1.0 {
-                self.noise.input(*l, *r)
-            } else {
-                [*l, *r]
-            };
+            // The smoothed step can still quantize after Rez returns to full.
+            let input = [*l, *r];
             let held = self.reducer.sample_and_hold(input, &settings);
             [*l, *r] = self.noise.output(self.reducer.quantize(held), precision);
         }

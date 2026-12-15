@@ -66,7 +66,7 @@ impl SideFilter {
         let amount = f64::from(cutoff).powf(3.0) / crate::math::scale(rate);
         for (l, r) in left.iter_mut().zip(right) {
             let [mid, side] = sum_difference(self.noise.input(*l, *r));
-            self.low = self.low * (1.0 - amount) + side * amount;
+            self.low = crate::math::one_pole(self.low, side, amount);
             let output = decode(mid, select(side, self.low));
             [*l, *r] = self.noise.output(output, precision);
         }

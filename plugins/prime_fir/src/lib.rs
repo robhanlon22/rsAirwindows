@@ -1,7 +1,10 @@
 //! PrimeFIR · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision, math, noise,
+    sinc::{Filter, Spacing},
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -14,7 +17,7 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-const PRIME: [i32; 999] = [
+const PRIME: [u16; 999] = [
     3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97,
     101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193,
     197, 199, 211, 223, 227, 229, 233, 239, 241, 251, 257, 263, 269, 271, 277, 281, 283, 293, 307,
@@ -77,83 +80,28 @@ const PRIME: [i32; 999] = [
     7691, 7699, 7703, 7717, 7723, 7727, 7741, 7753, 7757, 7759, 7789, 7793, 7817, 7823, 7829, 7841,
     7853, 7867, 7873, 7877, 7879, 7883, 7901, 7907, 7919,
 ];
+
 #[derive(Debug)]
 struct State {
-    fir_buffer_l: Box<[f64]>,
-    fir_buffer_r: Box<[f64]>,
-    fir_position: i32,
+    filter: Filter,
     noise: noise::Stereo,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
-            fir_buffer_l: vec![0.0; 32768].into_boxed_slice(),
-            fir_buffer_r: vec![0.0; 32768].into_boxed_slice(),
-            fir_position: 0,
+            filter: Filter::new(&PRIME),
             noise: noise::Stereo::default(),
         }
     }
 }
 
-struct Window {
-    taps: [f64; 1000],
-    length: usize,
-    prime: bool,
-    gain: f64,
-}
-
-impl Window {
-    fn new(rate: f64, [freq, width, spacing]: [f32; 3]) -> Self {
-        let scale = math::scale(rate);
-        let freq = (f64::from(freq).powf(2.0) * std::f64::consts::FRAC_PI_2).max(0.0001);
-        let length = ((f64::from(width) * 256.0 * scale) as usize).clamp(2, 998);
-        let center = (length as f64 * (freq.sin() * 0.5)) as usize;
-        let freq = freq / scale;
-        let prime = spacing >= 0.5;
-        let mut taps = [0.0; 1000];
-        for (i, tap) in taps[..length].iter_mut().enumerate() {
-            let distance = i.abs_diff(center);
-            *tap = if distance == 0 {
-                1.0
-            } else {
-                let x = if prime {
-                    f64::from(PRIME[distance])
-                } else {
-                    f64::from(i as i32 - center as i32)
-                } * freq;
-                x.sin() / x * (i as f64 / length as f64 * std::f64::consts::PI).sin()
-            };
-        }
-        Self {
-            taps,
-            length,
-            prime,
-            gain: freq.sqrt(),
-        }
-    }
-
-    fn convolve(&self, left: &[f64], right: &[f64], position: usize) -> [f64; 2] {
-        let mut sum = [0.0; 2];
-        // Both spacings skip tap zero even when the sinc is centered there.
-        for (i, &tap) in self.taps[..self.length].iter().enumerate().skip(1) {
-            let delay = if self.prime { PRIME[i] as usize } else { i };
-            let index = (position + delay) % 32768;
-            sum[0] += left[index] * tap;
-            sum[1] += right[index] * tap;
-        }
-        let trim = if self.prime { 0.5 } else { 0.25 };
-        sum.map(|x| x * trim * self.gain)
-    }
-}
-
 impl Kernel<3> for State {
     fn reset(&mut self) {
-        self.fir_buffer_l.fill(0.0);
-        self.fir_buffer_r.fill(0.0);
-        self.fir_position = 0;
+        self.filter.reset();
         self.noise = noise::Stereo::default();
     }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -162,15 +110,19 @@ impl Kernel<3> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let window = Window::new(sample_rate, *params);
+        let &[freq, width, spacing] = params;
+        let scale = math::scale(sample_rate);
+        let length = (f64::from(width) * 256.0 * scale) as usize;
+        let (mode, trim) = if spacing >= 0.5 {
+            (Spacing::Sparse, 0.5)
+        } else {
+            (Spacing::Uniform, 0.25)
+        };
+        let gain = self.filter.tune(length, freq, scale, mode).sqrt();
         for (l, r) in left.iter_mut().zip(right) {
-            if self.fir_position < 0 {
-                self.fir_position = 32767;
-            }
-            let index = self.fir_position as usize;
-            [self.fir_buffer_l[index], self.fir_buffer_r[index]] = self.noise.input(*l, *r);
-            let frame = window.convolve(&self.fir_buffer_l, &self.fir_buffer_r, index);
-            self.fir_position -= 1;
+            let dry = self.noise.input(*l, *r);
+            let (sum, _) = self.filter.process(dry);
+            let frame = sum.map(|x| x * trim * gain);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

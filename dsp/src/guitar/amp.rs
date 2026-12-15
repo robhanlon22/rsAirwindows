@@ -90,7 +90,7 @@ pub fn randomize(previous: &mut f64, signal: f64, weight: f64, output: f64) -> f
 }
 
 pub fn lowpass(history: &mut f64, signal: f64, amount: f64) -> f64 {
-    *history = *history * (1.0 - amount) + signal * amount;
+    *history = math::one_pole(*history, signal, amount);
     *history
 }
 

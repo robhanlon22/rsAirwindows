@@ -57,6 +57,8 @@ pub(crate) struct Engine {
     pub(crate) right: Vec<f64>,
     delay: DryDelay,
     dry: Vec<[f64; 2]>,
+    bypassed: Vec<bool>,
+    wet_start: usize,
 }
 
 impl Engine {
@@ -72,6 +74,8 @@ impl Engine {
             right: vec![],
             delay: DryDelay::default(),
             dry: vec![],
+            bypassed: vec![],
+            wet_start: 0,
         }
     }
 
@@ -80,6 +84,7 @@ impl Engine {
         self.precision = precision;
         self.delay = DryDelay::new(latency);
         self.dry.resize(frames, [0.0; 2]);
+        self.bypassed.resize(frames, false);
         self.left.resize(frames, 0.0);
         self.right.resize(frames, 0.0);
     }
@@ -109,36 +114,58 @@ impl Engine {
         !active.failed
     }
 
-    /// Feed the dry delay on wet blocks too, so a bypass switch is aligned
-    /// with the last processed samples even at a block boundary.
-    pub(crate) fn render(&mut self, state: &State, segment: Range<usize>) -> bool {
+    /// The host calls once for each automation interval, in order.
+    /// Bypass and control echoes must not shorten block-dependent DSP ramps.
+    pub(crate) fn render(&mut self, state: &State, segment: Range<usize>, frames: usize) -> bool {
+        let setup = state.desc.setup_parameter();
+        let at = segment.start;
+        if at == 0 {
+            self.wet_start = 0;
+        }
+        for id in 0..self.params.len() {
+            // A setup edit arriving mid-block belongs to the next block.
+            if at != 0 && setup == Some(id) {
+                continue;
+            }
+            let value = state.get(id as u32);
+            if self.params[id] != value && self.wet_start != at {
+                // Flush once, before overwriting the first changed control.
+                if !self.render_wet(at) {
+                    return false;
+                }
+                self.wet_start = at;
+            }
+            self.params[id] = value;
+        }
+        if at == 0 && setup.is_some() {
+            self.delay
+                .set_latency(state.desc.configured_latency(self.rate, |i| self.params[i]));
+        }
+
+        // Keep the dry delay current even while the wet output is audible.
+        let bypass = state.get(state.bypass_id()) >= 0.5;
+        let left = &self.left[segment.clone()];
+        let right = &self.right[segment.clone()];
+        self.bypassed[segment.clone()].fill(bypass);
+        if bypass {
+            self.delay
+                .capture(left, right, |i, frame| self.dry[at + i] = frame);
+        } else {
+            self.delay.advance(left, right);
+        }
+        segment.end < frames || self.render_wet(frames)
+    }
+
+    fn render_wet(&mut self, end: usize) -> bool {
         let Some(active) = &mut self.active else {
             return false;
         };
         if active.failed {
             return false;
         }
-        // A UI update arriving between automation segments belongs to
-        // the next block. Hold the setup value and dry delay together.
-        let setup = state.desc.setup_parameter();
-        for (id, value) in self.params.iter_mut().enumerate() {
-            if segment.start == 0 || setup != Some(id) {
-                *value = state.get(id as u32);
-            }
-        }
-        if segment.start == 0 && setup.is_some() {
-            self.delay
-                .set_latency(state.desc.configured_latency(self.rate, |i| self.params[i]));
-        }
-        let bypass = state.get(state.bypass_id()) >= 0.5;
+        let segment = self.wet_start..end;
         let left = &mut self.left[segment.clone()];
-        let right = &mut self.right[segment];
-        if bypass {
-            self.delay
-                .capture(left, right, |i, frame| self.dry[i] = frame);
-        } else {
-            self.delay.advance(left, right);
-        }
+        let right = &mut self.right[segment.clone()];
         // Keep DSP history advancing even during bypass.
         // A failed render may have changed both buffers and the effect.
         // Stop it here and require a successful reset before using it again.
@@ -153,14 +180,16 @@ impl Engine {
             return false;
         }
 
-        if bypass {
-            for (&dry, (l, r)) in self.dry.iter().zip(left.iter_mut().zip(right.iter_mut())) {
-                [*l, *r] = dry;
-            }
-        } else {
-            for sample in left.iter_mut().chain(right.iter_mut()) {
-                if !sample.is_normal() {
-                    *sample = 0.0;
+        // Select delayed dry samples only after the wet history has advanced.
+        for (i, (l, r)) in segment.zip(left.iter_mut().zip(right.iter_mut())) {
+            if self.bypassed[i] {
+                [*l, *r] = self.dry[i];
+            } else {
+                if !l.is_normal() {
+                    *l = 0.0;
+                }
+                if !r.is_normal() {
+                    *r = 0.0;
                 }
             }
         }
@@ -184,11 +213,11 @@ mod tests {
         let mut engine = Engine::new(desc);
         engine.setup(48_000.0, 4, desc.latency_at(48_000.0), Precision::Double);
         let mut render = || {
-            assert!(!engine.render(&state, 0..4));
+            assert!(!engine.render(&state, 0..4, 4));
             assert!(engine.activate(desc));
             engine.left.copy_from_slice(&[0.75, -0.5, 0.125, 0.2]);
             engine.right.fill(-0.75);
-            assert!(engine.render(&state, 0..4));
+            assert!(engine.render(&state, 0..4, 4));
             engine.deactivate();
             engine.left.clone()
         };
@@ -211,18 +240,113 @@ mod tests {
         assert!(engine.activate(desc));
         engine.left.fill(0.75);
         engine.right.fill(-0.25);
-        assert!(engine.render(&state, 0..53));
+        assert!(engine.render(&state, 0..53, 128));
         state.set(2, 0.0);
-        assert!(engine.render(&state, 53..128));
+        assert!(engine.render(&state, 53..128, 128));
         assert_eq!(engine.left[..80], [0.0; 80]);
         assert_eq!(engine.left[80..], [0.75; 48]);
         engine.left.fill(0.25);
-        assert!(engine.render(&state, 0..128));
+        assert!(engine.render(&state, 0..128, 128));
         assert_eq!(engine.left, [0.25; 128]);
         state.set(2, 1.0);
-        assert!(engine.render(&state, 0..128));
+        assert!(engine.render(&state, 0..128, 128));
         assert_eq!(engine.left[..84], [0.0; 84]);
         assert_eq!(engine.left[84..], [0.25; 44]);
+    }
+
+    #[test]
+    fn bypass_and_control_echoes_leave_the_wet_ramp_intact() {
+        const FRAMES: usize = 128;
+        let desc = CATALOG.iter().find(|d| d.name == "BiquadPlus").unwrap();
+        for precision in [Precision::Single, Precision::Double] {
+            for bypass in [true, false] {
+                let state = State::new(desc);
+                let mut engine = Engine::new(desc);
+                engine.setup(48_000.0, FRAMES, 0, precision);
+                assert!(engine.activate(desc));
+                let mut reference = (desc.create)();
+                let left = std::array::from_fn::<_, FRAMES, _>(|i| (i as f64 * 0.17).sin() * 0.5);
+                let right = left.map(|x| -x * 0.25);
+                for block in 0..3 {
+                    if block == 1 {
+                        state.set(1, 0.9);
+                    }
+                    let params = std::array::from_fn::<_, 4, _>(|id| state.get(id as u32));
+                    let mut expected_l = left;
+                    let mut expected_r = right;
+                    match precision {
+                        Precision::Single => reference.process_f32(
+                            48_000.0,
+                            &params,
+                            &mut expected_l,
+                            &mut expected_r,
+                        ),
+                        Precision::Double => {
+                            reference.process(48_000.0, &params, &mut expected_l, &mut expected_r);
+                        }
+                    }
+                    engine.left.copy_from_slice(&left);
+                    engine.right.copy_from_slice(&right);
+                    if block == 1 {
+                        assert!(engine.render(&state, 0..31, FRAMES));
+                        if bypass {
+                            state.set(state.bypass_id(), 1.0);
+                            expected_l[31..97].copy_from_slice(&left[31..97]);
+                            expected_r[31..97].copy_from_slice(&right[31..97]);
+                        } else {
+                            // Two writes at one offset leave the original value.
+                            state.set(1, 0.25);
+                            state.set(1, 0.9);
+                        }
+                        assert!(engine.render(&state, 31..97, FRAMES));
+                        state.set(state.bypass_id(), 0.0);
+                        assert!(engine.render(&state, 97..FRAMES, FRAMES));
+                    } else {
+                        assert!(engine.render(&state, 0..FRAMES, FRAMES));
+                    }
+                    for i in 0..FRAMES {
+                        assert_eq!(
+                            [engine.left[i], engine.right[i]],
+                            [expected_l[i], expected_r[i]],
+                            "{precision:?} block {block} frame {i}, bypass={bypass}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn real_control_change_inside_bypass_reaches_wet_history_at_its_offset() {
+        let desc = CATALOG.iter().find(|d| d.name == "BiquadPlus").unwrap();
+        let state = State::new(desc);
+        let mut engine = Engine::new(desc);
+        engine.setup(48_000.0, 32, 0, Precision::Double);
+        assert!(engine.activate(desc));
+        let mut left = [0.25; 32];
+        let mut right = [-0.5; 32];
+        engine.left.copy_from_slice(&left);
+        engine.right.copy_from_slice(&right);
+        let mut reference = (desc.create)();
+        let mut params = std::array::from_fn::<_, 4, _>(|id| state.get(id as u32));
+        reference.process(48_000.0, &params, &mut left[..12], &mut right[..12]);
+        params[1] = 0.9;
+        reference.process(48_000.0, &params, &mut left[12..], &mut right[12..]);
+        left[5..16].fill(0.25);
+        right[5..16].fill(-0.5);
+        let activity = allocation_counter::measure(|| {
+            for (start, end, bypass) in [(0, 5, 0.0), (5, 12, 1.0), (12, 16, 1.0), (16, 32, 0.0)] {
+                if start == 12 {
+                    state.set(1, 0.9);
+                }
+                state.set(state.bypass_id(), bypass);
+                assert!(engine.render(&state, start..end, 32));
+            }
+            assert!(engine.stop());
+        });
+        assert_eq!(activity, allocation_counter::AllocationInfo::default());
+        assert_eq!(engine.left, left);
+        assert_eq!(engine.right, right);
     }
 
     #[test]
@@ -241,13 +365,13 @@ mod tests {
             engine.left.copy_from_slice(&input);
             let inverted = input.map(|x| -x);
             engine.right.copy_from_slice(&inverted);
-            assert!(engine.render(&state, 0..3));
+            assert!(engine.render(&state, 0..3, 8));
             state.set(bypass, 1.0);
-            assert!(engine.render(&state, 3..6));
+            assert!(engine.render(&state, 3..6, 8));
+            state.set(bypass, 0.0);
+            assert!(engine.render(&state, 6..8, 8));
             assert_eq!(engine.left[3..6], input[1..4]);
             assert_eq!(engine.right[3..6], inverted[1..4]);
-            state.set(bypass, 0.0);
-            assert!(engine.render(&state, 6..8));
             let mut left = input;
             let mut right = inverted;
             let mut reference = (desc.create)();
@@ -286,7 +410,7 @@ mod tests {
                     if impulse && start < latency as usize && start + BLOCK >= latency as usize {
                         engine.right[BLOCK - 1] = 1.0;
                     }
-                    assert!(engine.render(&state, 0..BLOCK));
+                    assert!(engine.render(&state, 0..BLOCK, BLOCK));
                     for i in 0..BLOCK {
                         let dry = if impulse && start + i == latency as usize {
                             1.0

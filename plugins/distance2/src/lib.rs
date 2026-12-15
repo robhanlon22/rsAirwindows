@@ -1,6 +1,7 @@
 //! Distance2 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+use airwindows_dsp::console::channel::Atmosphere;
 use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
 
 /// Host metadata and constructor for this processor.
@@ -14,8 +15,6 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-use airwindows_dsp::console::channel::Atmosphere;
-
 #[derive(Debug)]
 struct Settings {
     thresholds: [f64; 13],
@@ -26,20 +25,21 @@ struct Settings {
     third: f64,
     wet: f64,
 }
+
 #[derive(Debug, Default)]
-struct Channel {
-    atmosphere: Atmosphere,
+struct Smoother {
     previous: f64,
     older: f64,
 }
-impl Channel {
-    fn process(&mut self, dry: f64, s: &Settings) -> f64 {
+
+impl Smoother {
+    fn process(&mut self, dry: f64, s: &Settings, constrain: impl FnOnce(f64) -> f64) -> f64 {
         let offset = s.offset - (self.previous - dry);
         let driven = (dry + offset * s.offset) * s.wet * s.slew;
-        let limited = self.atmosphere.constrain(dry, driven, &s.thresholds);
+        let limited = constrain(driven);
         let corrected = limited * s.level / s.slew - offset * s.offset;
         let third = (corrected + self.older * s.third) / (s.third + 1.0);
-        let second = (third + self.previous * s.second) / (s.second + 1.0);
+        let second = noise::flush_tiny((third + self.previous * s.second) / (s.second + 1.0));
         self.older = self.previous;
         self.previous = second;
         second * s.level
@@ -47,8 +47,23 @@ impl Channel {
 }
 
 #[derive(Debug, Default)]
+struct Channel {
+    atmosphere: Atmosphere,
+    smoother: Smoother,
+}
+
+impl Channel {
+    fn process(&mut self, dry: f64, s: &Settings) -> f64 {
+        self.smoother.process(dry, s, |driven| {
+            self.atmosphere.constrain(dry, driven, &s.thresholds)
+        })
+    }
+}
+
+#[derive(Debug, Default)]
 struct State {
     channels: [Channel; 2],
+    bias: Smoother,
     noise: noise::Stereo,
 }
 
@@ -73,9 +88,17 @@ impl Kernel<3> for State {
             third: filter / 5.0,
             wet,
         };
+        // The asymmetric drive produces a control-dependent DC component.
+        // Track its zero-input response through the same smoothing, even
+        // during automation. With zero history only the tightest limit binds.
+        let limit = settings.thresholds[0];
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            let frame = std::array::from_fn(|ch| self.channels[ch].process(dry[ch], &settings));
+            let dry = [*l, *r].map(noise::flush_tiny);
+            let bias = self
+                .bias
+                .process(0.0, &settings, |x| x.clamp(-limit, limit));
+            let frame =
+                std::array::from_fn(|ch| self.channels[ch].process(dry[ch], &settings) - bias);
             [*l, *r] = self.noise.output(math::mix(dry, frame, wet), precision);
         }
     }

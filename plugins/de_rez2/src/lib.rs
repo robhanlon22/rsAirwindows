@@ -67,7 +67,7 @@ impl Kernel<4> for State {
         let hard = f64::from(hard);
         let wet = f64::from(wet);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = [*l, *r];
             let previous = self.reducer.previous_input();
             let held = self.reducer.sample_and_hold(dry, &settings);
             let softened = self.soften_transitions(held, previous, hard);

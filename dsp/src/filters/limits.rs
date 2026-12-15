@@ -65,13 +65,22 @@ impl Direct {
         coefficients: Coefficients,
         shape: impl Fn(f64) -> (f64, f64),
     ) -> [f64; 2] {
+        self.shaped_by_channel(input, coefficients, |_, sample| shape(sample))
+    }
+
+    pub(super) fn shaped_by_channel(
+        &mut self,
+        input: [f64; 2],
+        coefficients: Coefficients,
+        shape: impl Fn(usize, f64) -> (f64, f64),
+    ) -> [f64; 2] {
         let [a0, a1, a2] = coefficients.feedforward;
         let [b1, b2] = coefficients.feedback;
         let output = std::array::from_fn(|ch| {
             let sample = a0 * input[ch] + a1 * self.inputs[0][ch] + a2 * self.inputs[1][ch]
                 - b1 * self.outputs[0][ch]
                 - b2 * self.outputs[1][ch];
-            shape(sample)
+            shape(ch, sample)
         });
         self.inputs = [input, self.inputs[0]];
         self.outputs = [output.map(|pair| pair.0), self.outputs[0]];

@@ -296,7 +296,7 @@ extern "C" fn set_parameter(
             unit.controls.queue(id as usize, offset as usize, value)
         });
     }
-    param.store(value.to_bits(), Relaxed);
+    unit.controls.immediate(id as usize, value);
     0
 }
 
@@ -463,6 +463,31 @@ mod tests {
             .process(&unit.controls, 44_100.0, 8)
             .expect("valid automation should survive a rejected offset");
         assert_eq!(f32::from_bits(unit.controls.params[0].load(Relaxed)), 0.25);
+    }
+
+    #[test]
+    fn frame_zero_honors_the_last_write_across_both_parameter_apis() -> Status {
+        let unit = slew();
+        unit.initialize()?;
+        let mut state = unit.kernel.borrow_mut();
+        let kernel = state.as_mut().expect("initialized");
+        let value = || f32::from_bits(unit.controls.params[0].load(Relaxed));
+        {
+            let _scope = unit.controls.render_scope(8);
+            unit.controls.schedule(std::iter::once((0, 0, 0.25)))?;
+            assert_eq!(set_parameter(&unit, 0, 0, 0, 0.75, 0), 0);
+            assert_eq!(value(), 0.75);
+            kernel.process(&unit.controls, 44_100.0, 8)?;
+            assert_eq!(value(), 0.75);
+        }
+        {
+            let _scope = unit.controls.render_scope(8);
+            assert_eq!(set_parameter(&unit, 0, 0, 0, 0.5, 0), 0);
+            unit.controls.schedule(std::iter::once((0, 0, 0.25)))?;
+            kernel.process(&unit.controls, 44_100.0, 8)?;
+            assert_eq!(value(), 0.25);
+        }
+        Ok(())
     }
 
     #[test]

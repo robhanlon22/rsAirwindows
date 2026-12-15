@@ -4,6 +4,14 @@
 
 The first Rust release covers all 567 effects in the [upstream Mac catalog](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e). These notes include fixes to the original processors and to earlier Rust builds. Upstream ports are listed under their original names.
 
+### Audio safety and automation
+
+- AU and VST3 now ignore redundant control changes when dividing a render into blocks. A later VST3 bypass point can no longer change the sound before that point. A direct AU write supersedes an earlier queued write to the same control at frame zero.
+- **Thunder** and **Galactic2** recover from sustained overload without poisoning their feedback histories. **BassAmp** now uses the stable channel weights from its single-precision path in double precision too.
+- **Distance2** cancels its own control-dependent offset. **OneCornerClip** no longer holds a clipped sample through silence after a polarity reversal at full Voicing or a zero threshold. **Cans**, **Texturize**, **TexturizeMS**, the [tape processors](catalog/tests/tape_decay.rs) and [filters](catalog/tests/closed_filters.rs) release held samples on silence. **AngleEQ** and the guitar processors discard dormant filter history after 2,048 idle frames.
+- **Creature**, **XLowpass**, **ChimeyGuitar2**, both **PointyDeluxe** and both **PunchyDeluxe** models no longer amplify the denormal guard into audible sound on silent channels. XLowpass also reduces excess feedback on sustained silence. **DeRez** and **DeRez2** no longer round injected noise up to a quantization step. VST3 filters subnormal 32-bit inputs before widening them.
+- **PrimeFIR** and **Silken** reuse filter coefficients. Room changes in **Echojam** and **CreamCoat** clear delay slots as needed, avoiding a full buffer clear on a single audio frame.
+
 ### Automation, delay and recovery fixes
 
 - **Biquad2** now recalculates the filter coefficients when either Freq or Q changes. Previously a sweep with Q held steady could make the output nonfinite and leave the filter unable to recover on silence.
@@ -33,6 +41,7 @@ The [three variants](README.md#fork-variants) bring the catalog to 570 standalon
 - Look under **rsAirwindows** for **rsSlew4**, **rsEveryConsole** and the other prefixed names. Rescan the plug-ins if the previous names are still cached. The rename preserves the Rust IDs, filenames, parameter order and state formats.
 - Original Airwindows plug-ins have separate IDs and can stay installed. If you used the combined Rust builds, move those bundles out of the host's search path before installing the standalone equivalents. They share IDs.
 - Recheck timing on tracks using **ResEQ**, **RawGlitters**, **RawTimbers** or the [processors with one sample of lookahead](#one-sample-lookahead). ResEQ now reports zero samples of latency. RawGlitters and RawTimbers now report one sample each.
+- Recheck **BassAmp** in double precision and **Distance2** at high Atmosph. Listen through automated filter closures, muted channels, bypass changes and reverb tails. Existing plug-in IDs, saved control values and latency are unchanged.
 - Recheck **Biquad2** sweeps with a fixed Q. The corrected resonance can change the sound even when the old filter stayed finite.
 - Audition **EveryConsole** presets and heavily automated or overdriven passages at a conservative level. Previously unreachable models now work. The stability fixes below can change the sound, and some effects still provide very high gain.
 - Check the **Dither** setting on **Mastering** and **Mastering2** before exporting. Saved values now select the displayed mode. In particular, the default **Bypass** setting skips 24-bit quantization.

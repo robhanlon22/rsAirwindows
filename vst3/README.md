@@ -29,7 +29,8 @@ both class IDs of every other effect. The host opens the pair, checks
 defaults and text conversions, and renders stereo at 44.1, 48, 96 and 192 kHz.
 It tests separate 32-bit buffers and in-place 64-bit buffers with bypass
 changes at frames 53 and 221. For wet samples it compares the binary to a
-second instance of the Rust DSP. For dry samples it verifies latency
+second instance of the Rust DSP rendering uninterrupted across the bypass
+points. For dry samples it verifies latency
 compensation. See the [reference tests](../validation/README.md) for
 independent comparisons with upstream.
 
@@ -40,7 +41,9 @@ independent comparisons with upstream.
   the same across changes to the bundle layout and catalog order.
 - The host provides the parameter editor. Automation points take effect at
   their sample offsets. The final parameter controls bypass. Effects continue
-  processing during bypass to preserve their history.
+  processing during bypass to preserve their history. A bypass point switches
+  between delayed dry and processed audio without splitting the wet render.
+  A repeated control value also leaves an existing filter ramp intact.
 - Madoggy exposes Oversampling as a setup menu without the automation flag.
   A connected controller sends the selection to its own processor before
   requesting a latency update. While that edit is pending, older queued

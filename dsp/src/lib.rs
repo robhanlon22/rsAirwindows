@@ -99,6 +99,8 @@ pub mod routing;
 #[doc(hidden)]
 pub mod sag;
 #[doc(hidden)]
+pub mod sinc;
+#[doc(hidden)]
 pub mod slew;
 #[doc(hidden)]
 pub mod strip;

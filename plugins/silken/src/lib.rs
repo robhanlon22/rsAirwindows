@@ -1,7 +1,10 @@
 //! Silken · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision, math, noise,
+    sinc::{Filter, Spacing},
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -14,7 +17,7 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-const UNPRIME: [i32; 1000] = [
+const UNPRIME: [u16; 1000] = [
     1, 2, 4, 6, 8, 9, 10, 12, 14, 15, 16, 18, 20, 21, 22, 24, 25, 26, 27, 28, 30, 32, 33, 34, 35,
     36, 38, 39, 40, 42, 44, 45, 46, 48, 49, 50, 51, 52, 54, 55, 56, 57, 58, 60, 62, 63, 64, 65, 66,
     68, 69, 70, 72, 74, 75, 76, 77, 78, 80, 81, 82, 84, 85, 86, 87, 88, 90, 91, 92, 93, 94, 95, 96,
@@ -70,50 +73,22 @@ const UNPRIME: [i32; 1000] = [
     1169, 1170, 1172, 1173, 1174, 1175, 1176, 1177, 1178, 1179, 1180, 1182, 1183, 1184, 1185, 1186,
     1188, 1189, 1190, 1191, 1192, 1194, 1195,
 ];
+
 #[derive(Debug)]
 struct State {
-    fir_buffer_l: Box<[f64]>,
-    fir_buffer_r: Box<[f64]>,
-    fir: Box<[f64]>,
-    fir_position: i32,
-    firlast_sample_l: f64,
-    firlast_sample_r: f64,
+    filter: Filter,
     noise: noise::Stereo,
+    previous: [f64; 2],
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
-            fir_buffer_l: vec![0.0; 32768].into_boxed_slice(),
-            fir_buffer_r: vec![0.0; 32768].into_boxed_slice(),
-            fir: vec![0.0; 1000].into_boxed_slice(),
-            fir_position: 0,
-            firlast_sample_l: 0.0,
-            firlast_sample_r: 0.0,
+            filter: Filter::new(&UNPRIME),
             noise: noise::Stereo::default(),
+            previous: [0.0; 2],
         }
     }
-}
-
-fn windowed_sinc(taps: &mut [f64], middle: usize, frequency: f64) {
-    let length = taps.len() as f64;
-    for (i, tap) in taps.iter_mut().enumerate() {
-        if i == middle {
-            *tap = 1.0;
-            continue;
-        }
-        let phase = f64::from(UNPRIME[i.abs_diff(middle)]) * frequency;
-        let window = (i as f64 / length * std::f64::consts::PI).sin();
-        *tap = (phase.sin() / phase) * window;
-    }
-}
-
-fn convolve(line: &[f64], write: usize, taps: &[f64]) -> f64 {
-    let mut output = 0.0;
-    for (i, tap) in taps.iter().enumerate().skip(1) {
-        output += line[(write + UNPRIME[i] as usize) % line.len()] * tap;
-    }
-    output
 }
 
 fn soften(previous: &mut f64, input: f64) -> f64 {
@@ -126,13 +101,9 @@ fn soften(previous: &mut f64, input: f64) -> f64 {
 
 impl Kernel<3> for State {
     fn reset(&mut self) {
-        self.fir_buffer_l.fill(0.0);
-        self.fir_buffer_r.fill(0.0);
-        self.fir.fill(0.0);
-        self.fir_position = 0;
-        self.firlast_sample_l = 0.0;
-        self.firlast_sample_r = 0.0;
+        self.filter.reset();
         self.noise = noise::Stereo::default();
+        self.previous = [0.0; 2];
     }
 
     fn render(
@@ -146,26 +117,15 @@ impl Kernel<3> for State {
         let &[silken, control, window] = params;
         let wet = f64::from(silken);
         let scale = math::scale(sample_rate);
-        let frequency = (f64::from(control).powf(2.0) * std::f64::consts::FRAC_PI_2).max(0.0001);
-        let length = (f64::from(window * window) * 256.0 * scale + 2.0).min(998.0) as usize;
-        let middle = (length as f64 * (frequency.sin() * 0.5)) as usize;
-        let taps = &mut self.fir[..length];
-        windowed_sinc(taps, middle, frequency / scale);
-        let gain = (frequency / scale * 0.6180339887498949).sqrt();
+        let length = (f64::from(window * window) * 256.0 * scale + 2.0) as usize;
+        let frequency = self.filter.tune(length, control, scale, Spacing::Sparse);
+        let gain = (frequency * 0.6180339887498949).sqrt();
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let write = self.fir_position as usize;
-            let read = (write + UNPRIME[middle] as usize) % 32768;
-            let process = |line: &mut [f64], previous: &mut f64, input: f64| {
-                line[write] = input;
-                let filtered = convolve(line, write, taps) * gain;
-                line[read] * (wet + 1.0) - soften(previous, filtered) * wet
-            };
-            let frame = [
-                process(&mut self.fir_buffer_l, &mut self.firlast_sample_l, dry[0]),
-                process(&mut self.fir_buffer_r, &mut self.firlast_sample_r, dry[1]),
-            ];
-            self.fir_position = (self.fir_position - 1).rem_euclid(32768);
+            let (sum, aligned) = self.filter.process(dry);
+            let frame = std::array::from_fn(|i| {
+                aligned[i] * (wet + 1.0) - soften(&mut self.previous[i], sum[i] * gain) * wet
+            });
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

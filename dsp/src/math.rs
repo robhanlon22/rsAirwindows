@@ -3,6 +3,32 @@ pub fn scale(sample_rate: f64) -> f64 {
     (1.0 / 44100.0) * sample_rate
 }
 
+/// Let an inactive filter forget its last sample without a hard step.
+/// After 1,024 updates its contribution has fallen by about 70 dB.
+/// Stop below the signal floor before the stored value can go subnormal.
+#[inline]
+pub fn release(previous: f64) -> f64 {
+    if previous.abs() < 1.0e-30 {
+        0.0
+    } else {
+        previous * (127.0 / 128.0)
+    }
+}
+
+/// A low-pass stage whose zero control closes the filter. Simply setting
+/// the coefficient to zero would feed the last sample back forever.
+#[inline]
+pub fn one_pole(previous: f64, input: f64, amount: f64) -> f64 {
+    // For example, a cutoff derived from sin(π) can be nonzero while
+    // the feedback multiplier rounds to exactly one.
+    let feedback = 1.0 - amount;
+    if feedback == 1.0 {
+        release(previous)
+    } else {
+        previous * feedback + input * amount
+    }
+}
+
 /// Above the cubic's outer zero, a feedback sample can flip sign and grow
 /// without bound. Clear only the unstable excursion before it contaminates
 /// the rest of the delay network.

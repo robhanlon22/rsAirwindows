@@ -8,6 +8,7 @@ version = "0.1.0"
 dependencies = [
  "airwindows-catalog",
  "airwindows-dsp",
+ "allocation-counter",
  "atomic_refcell",
  "clap",
  "libloading",
@@ -623,6 +624,7 @@ version = "0.1.0"
 dependencies = [
  "airwindows-catalog",
  "airwindows-dsp",
+ "allocation-counter",
  "atomic_refcell",
  "clap",
  "libloading",

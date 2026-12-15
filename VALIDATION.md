@@ -2,6 +2,26 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Audio safety after the architecture changes
+
+The optimized [Rust comparison](validation/README.md#comparing-rust-revisions) used `0bdaed344` as its baseline. At 44.1, 48, 96, 132.3 and 192 kHz, each precision processed 64 blocks (32,400 frames) and repeated them after reset. All 570 processors reproduced their own output after reset. Every reported latency matched the previous build. Of 5,700 renders, 593 changed across 61 effects. The remaining 509 effects matched bit for bit, including the new FIR and delay implementations.
+
+Before refreshing the [corrected C++ fixtures](validation/README.md#auditing-behavior-changes), 27 double/AU cases and 26 single cases exceeded `1e-7`. The [comparison below](#c-audio-comparison) separates those corrections from the upstream profile. Neither profile covers every failure. The following regressions exercise the limits directly.
+
+| Probe | Observed before the fix | Required result |
+| --- | --- | --- |
+| [Close a filter](catalog/tests/closed_filters.rs) after 512 frames of a half-scale signal | Lowpass2 held 0.346 at an extreme tightness setting. XLowpass repeated an alternating 0.364 at 44.1 kHz. | The last 512 of 16,384 silent frames peak below 0.0002 on both channels at 44.1 and 192 kHz. |
+| [Reopen a stage](catalog/tests/idle_stages.rs) or [close a tape filter](catalog/tests/tape_decay.rs) | Inactive poles could replay an earlier note. Tape emphasis could keep the last low band audible. | A long pause retires dormant stages. Endpoint changes let stored samples decay. |
+| [Start in silence, then drive the other channel](catalog/tests/automation.rs) | Creature reached 0.997 on silence at maximum Drive and Depth. Distance2 produced a 0.123 offset at maximum settings. | The silent channel stays below `1e-7` in both precisions. |
+| [Overload Thunder](catalog/tests/automation.rs) and [Galactic2](plugins/galactic2/src/lib.rs) | Extreme input sent a cubic resonator or feedback filter out of range. | The internal histories stay finite and recover on silence. |
+| [Repeat an AU value](au/src/kernel.rs) or [schedule VST3 bypass](vst3/src/engine.rs) during a BiquadPlus sweep | A future event shortened the smoothing interval and changed earlier samples. | The wet signal matches an uninterrupted render until an actual control change. |
+
+The [allocation check](catalog/tests/realtime.rs) covers first use, reset, menu changes and one-frame calls at 192 kHz. The [AU](au/src/render/tests.rs) and [VST3](vst3/src/processor.rs) tests also count allocations and frees on host render paths. These checks measure Rust heap activity on the calling thread.
+
+In a local timing probe, repeated one-frame calls at maximum settings used 11% of one sample period for PrimeFIR and 12% for Silken, down from 128% and 138%. Changing both frequency and window on every sample still cost 88% and 71% respectively. Alternating extreme settings took Echojam from 133% to 2% and CreamCoat from 60% to under 1%. These are medians of batches at 192 kHz with no host overhead. They provide no worst-case deadline guarantee.
+
+The processors can exceed full scale. Noise and test generators may intentionally produce output with no input. At maximum Offset and Dither, DitherFloat produced samples of 513 on silence. Use offline renders with monitoring muted for that experiment.
+
 ## Filter tuning and host controls
 
 The optimized [Rust comparison](validation/README.md#comparing-rust-revisions) against `843e7c00f` matched all 570 processors bit for bit over 64 blocks per case. Each render covered 32,400 stereo frames at each of five rates (44.1, 48, 96, 132.3 and 192 kHz) in both precisions, followed by an identical replay after reset. Both C++ profiles passed all 3,321 cases at the existing `1e-7` tolerance.
@@ -174,7 +194,7 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 All 3,321 cases were exact in the debug build. The optimized build allows small rounding differences. The tests cover 44.1, 48 and 96 kHz with defaults, changed controls and automation between blocks.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 34 effects in the double and AU profile and 34 in the single profile, 37 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 48 effects in the double and AU profile and 49 in the single profile, 52 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

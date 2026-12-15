@@ -54,7 +54,7 @@ impl Filter {
                 let low = &mut self.history[self.bank][ch];
                 let x = input[ch];
                 let amount = settings.coefficient(x);
-                *low = *low * (1.0 - amount) + x * amount;
+                *low = math::one_pole(*low, x, amount);
                 select(x, *low)
             });
             self.bank ^= 1;
@@ -83,19 +83,30 @@ impl Cascade {
         right: &mut [f64],
         select: impl Fn(f64, f64) -> f64,
     ) {
-        let cutoff = cutoff.clamp(1e-7, 1.0);
+        let cutoff = if cutoff == 0.0 {
+            0.0
+        } else {
+            cutoff.clamp(1e-7, 1.0)
+        };
         let tight = if tight < 0.0 { tight * 0.5 } else { tight };
         let levels = math::stage_mix::<4>(poles);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let filtered = std::array::from_fn(|ch| {
                 let mut sample = dry[ch];
-                let coefficient = offset(sample, tight).clamp(1e-7, 1.0) * cutoff;
+                // At either extreme of tightness, silent input closes
+                // the filter. A 1e-7 floor here holds DC for minutes.
+                let dynamic = offset(sample, tight);
+                let coefficient = if dynamic <= 1e-7 {
+                    0.0
+                } else {
+                    dynamic.min(1.0) * cutoff
+                };
                 for (low, level) in self.banks[self.current][ch].iter_mut().zip(levels) {
                     if level == 0.0 {
                         break;
                     }
-                    *low = *low * (1.0 - coefficient) + sample * coefficient;
+                    *low = math::one_pole(*low, sample, coefficient);
                     sample = select(sample, *low) * level + sample * (1.0 - level);
                 }
                 sample

@@ -55,8 +55,9 @@ impl Kernel<10> for State {
         let poles = (drive * 11.0) as usize;
         let frequency = 0.92 / scale + scale * 0.01;
         let tuning = 0.618 + scale * 0.0055;
+        self.eq.prepare(poles, left.len(), |_| {});
         for (l, r) in left.iter_mut().zip(right) {
-            let mut frame = self.noise.input(*l, *r);
+            let mut frame = self.noise.high_gain_input(*l, *r);
             for stage in 0..poles {
                 frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
                 frame = frame.map(|x| saturate(x * drive));
