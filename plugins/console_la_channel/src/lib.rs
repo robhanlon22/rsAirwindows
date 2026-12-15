@@ -21,24 +21,24 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 );
 use std::f64::consts::FRAC_PI_2;
 
-// The longest window is 16 frames. Each pass uses only its own history.
+// A mirrored 16-frame ring keeps every supported window contiguous
+// even as the sample rate changes. All three passes use the same cursor.
 #[derive(Debug, Default)]
-struct Hull {
-    history: [f64; 16],
-}
-
+struct Hull([[f64; 2]; 32]);
 impl Hull {
-    fn process(&mut self, input: f64, length: usize, divisor: f64) -> f64 {
-        self.history.rotate_right(1);
-        self.history[0] = input;
-        let (recent, earlier) = self.history[..length].split_at(length / 2);
-        let mut sum = 0.0;
-        for &x in recent {
-            sum += x * divisor;
+    fn process(&mut self, input: [f64; 2], cursor: usize, length: usize, divisor: f64) -> [f64; 2] {
+        self.0[cursor] = input;
+        self.0[cursor + 16] = input;
+        let (recent, earlier) = self.0[cursor..cursor + length].split_at(length / 2);
+        let mut sum = [0.0; 2];
+        for &[l, r] in recent {
+            sum[0] += l * divisor;
+            sum[1] += r * divisor;
         }
-        sum += sum * 0.125;
-        for &x in earlier {
-            sum -= x * 0.125 * divisor;
+        sum = sum.map(|x| x + x * 0.125);
+        for &[l, r] in earlier {
+            sum[0] -= l * 0.125 * divisor;
+            sum[1] -= r * 0.125 * divisor;
         }
         sum
     }
@@ -93,39 +93,50 @@ fn shape(x: f64, amount: f64) -> f64 {
 }
 
 #[derive(Debug, Default)]
-struct Channel {
+struct Equalizer {
     hull: [Hull; 3],
-    bass: m::BassSplit,
-    sub: [f64; 3],
+    cursor: usize,
+    bass: [m::BassSplit; 2],
 }
 
-impl Channel {
-    fn equalize(&mut self, input: f64, mid: f64, bass: f64, settings: &Settings) -> f64 {
+impl Equalizer {
+    fn process(&mut self, input: [f64; 2], mid: f64, bass: f64, settings: &Settings) -> [f64; 2] {
+        self.cursor = (self.cursor + 15) % 16;
         let mut body = input;
         for hull in &mut self.hull {
-            body = hull.process(body, settings.length, settings.divisor);
+            body = hull.process(body, self.cursor, settings.length, settings.divisor);
         }
-        let bottom = self.bass.process(body, settings.bass_frequency);
-        let treble = shape(input - body, settings.treble);
-        let mid = shape((body - bottom).clamp(-1.0, 1.0), mid);
-        let bass = shape(bottom.clamp(-1.0, 1.0), bass);
-        bass + mid + treble
+        std::array::from_fn(|ch| {
+            let bottom = self.bass[ch].process(body[ch], settings.bass_frequency);
+            let treble = shape(input[ch] - body[ch], settings.treble);
+            let mid = shape((body[ch] - bottom).clamp(-1.0, 1.0), mid);
+            let bass = shape(bottom.clamp(-1.0, 1.0), bass);
+            bass + mid + treble
+        })
     }
+}
 
-    fn output(&mut self, input: f64, trim: f64) -> f64 {
-        let mut sub = input * trim;
-        for stage in &mut self.sub {
-            sub = math::bass_stage(stage, sub);
+#[derive(Debug, Default)]
+struct Output([[f64; 2]; 3]);
+impl Output {
+    fn process(&mut self, input: [f64; 2], trim: f64) -> [f64; 2] {
+        let mut sub = input.map(|x| x * trim);
+        for [left, right] in &mut self.0 {
+            sub[0] = math::bass_stage(left, sub[0]);
+            sub[1] = math::bass_stage(right, sub[1]);
         }
-        let x = (input + sub.clamp(-0.25, 0.25) * 16.0).clamp(-1.097, 1.097);
-        curve::spiral(x) * 0.8 + x.sin() * 0.2
+        std::array::from_fn(|ch| {
+            let x = (input[ch] + sub[ch].clamp(-0.25, 0.25) * 16.0).clamp(-1.097, 1.097);
+            curve::spiral(x) * 0.8 + x.sin() * 0.2
+        })
     }
 }
 
 #[derive(Debug)]
 struct State {
     noise: noise::Stereo,
-    channels: [Channel; 2],
+    eq: Equalizer,
+    output: Output,
     mid: f64,
     bass: f64,
     gain: f64,
@@ -135,7 +146,8 @@ impl Default for State {
     fn default() -> Self {
         Self {
             noise: Default::default(),
-            channels: Default::default(),
+            eq: Default::default(),
+            output: Default::default(),
             mid: 0.0,
             bass: 0.0,
             gain: 1.0,
@@ -163,10 +175,9 @@ impl Kernel<5> for State {
             let mid = ramp.between(old_mid, self.mid);
             let bass = ramp.between(old_bass, self.bass);
             let gain = ramp.between(old_gain, self.gain);
-            let output = std::array::from_fn(|ch| {
-                let eq = self.channels[ch].equalize(input[ch], mid, bass, &settings);
-                self.channels[ch].output(eq * pan[ch] * gain, settings.sub_trim)
-            });
+            let eq = self.eq.process(input, mid, bass, &settings);
+            let panned = std::array::from_fn(|ch| eq[ch] * pan[ch] * gain);
+            let output = self.output.process(panned, settings.sub_trim);
             [*l, *r] = self.noise.output(output, precision);
         }
     }
@@ -189,7 +200,11 @@ mod tests {
                 8..16 => -0.125 / 8.0,
                 _ => 0.0,
             };
-            assert_eq!(hull.process(x, settings.length, settings.divisor), expected);
+            let cursor = (16 - i) % 16;
+            assert_eq!(
+                hull.process([x, 0.0], cursor, settings.length, settings.divisor),
+                [expected, 0.0]
+            );
         }
     }
 }

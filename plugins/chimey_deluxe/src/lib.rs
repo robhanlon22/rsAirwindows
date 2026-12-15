@@ -102,17 +102,14 @@ impl Kernel<10> for State {
         let step = 1.0 / steps;
         let trim = 1.0 - step * (steps / (steps + 1.0));
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
-            let output = std::array::from_fn(|i| {
-                let mut sample = input[i];
-                for stage in 0..poles {
-                    sample = self
-                        .eq
-                        .equalize(i, stage, sample, &gains, frequency, tuning);
-                    sample = self.compressors[i][stage].compress(sample, step, trim, drive);
+            let mut frame = self.noise.input(*l, *r);
+            for stage in 0..poles {
+                frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
+                for (ch, x) in frame.iter_mut().enumerate() {
+                    *x = self.compressors[ch][stage].compress(*x, step, trim, drive);
                 }
-                (sample / drive * pad).clamp(-1.0, 1.0)
-            });
+            }
+            let output = frame.map(|x| (x / drive * pad).clamp(-1.0, 1.0));
             [*l, *r] = self.noise.output(output, precision);
         }
     }

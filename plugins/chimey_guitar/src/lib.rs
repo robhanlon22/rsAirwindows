@@ -27,36 +27,6 @@ struct Channel {
     speaker: guitar::Speaker,
 }
 
-impl Channel {
-    fn compress(
-        &mut self,
-        eq: &mut guitar::Stack<9>,
-        channel: usize,
-        mut sample: f64,
-        step: f64,
-        settings: &Settings,
-    ) -> f64 {
-        // The detector for a band follows every stage. The sum carries across
-        // stages but starts over for each new sample.
-        let mut level = 0.0;
-        for stage in 0..settings.poles {
-            sample = eq.stage(channel, stage).shape(
-                sample,
-                &settings.gains,
-                settings.frequency,
-                0.618033988749894,
-                |band, partial| {
-                    level += self.detectors[band].track(partial.abs(), step);
-                    partial * (1.0 - (level * 0.01).min(1.0))
-                },
-            );
-        }
-        self.speaker
-            .process(sample.sin(), settings.low, settings.high)
-            * settings.output
-    }
-}
-
 struct Settings {
     gains: [f64; 10],
     poles: usize,
@@ -87,6 +57,32 @@ impl Default for State {
     }
 }
 
+impl State {
+    fn compress(&mut self, mut frame: [f64; 2], step: f64, settings: &Settings) -> [f64; 2] {
+        // Each band detector follows every stage on its channel. Carry
+        // the total across stages and start over on each new frame.
+        let mut levels = [0.0; 2];
+        for stage in 0..settings.poles {
+            frame = self.eq.shape(
+                stage,
+                frame,
+                &settings.gains,
+                settings.frequency,
+                0.618033988749894,
+                |ch, band, partial| {
+                    levels[ch] += self.channels[ch].detectors[band].track(partial.abs(), step);
+                    partial * (1.0 - (levels[ch] * 0.01).min(1.0))
+                },
+            );
+        }
+        std::array::from_fn(|ch| {
+            self.channels[ch]
+                .speaker
+                .process(frame[ch].sin(), settings.low, settings.high)
+                * settings.output
+        })
+    }
+}
 impl Kernel<10> for State {
     fn reset(&mut self) {
         self.eq.clear();
@@ -117,9 +113,7 @@ impl Kernel<10> for State {
         for (l, r, ramp) in ramp::frames(left, right) {
             let step = ramp.between(previous, self.speed);
             let input = self.noise.input(*l, *r);
-            let output = std::array::from_fn(|ch| {
-                self.channels[ch].compress(&mut self.eq, ch, input[ch], step, &settings)
-            });
+            let output = self.compress(input, step, &settings);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

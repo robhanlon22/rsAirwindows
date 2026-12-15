@@ -56,17 +56,12 @@ impl Kernel<10> for State {
         let frequency = 0.92 / scale + scale * 0.01;
         let tuning = 0.618 + scale * 0.0055;
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
-            let output = std::array::from_fn(|ch| {
-                let mut sample = input[ch];
-                for stage in 0..poles {
-                    let voiced = self
-                        .eq
-                        .equalize(ch, stage, sample, &gains, frequency, tuning);
-                    sample = saturate(voiced * drive);
-                }
-                self.clip[ch].process(sample * pad)
-            });
+            let mut frame = self.noise.input(*l, *r);
+            for stage in 0..poles {
+                frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
+                frame = frame.map(|x| saturate(x * drive));
+            }
+            let output = std::array::from_fn(|ch| self.clip[ch].process(frame[ch] * pad));
             [*l, *r] = self.noise.output(output, precision);
         }
     }

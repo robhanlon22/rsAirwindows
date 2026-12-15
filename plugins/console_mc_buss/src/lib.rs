@@ -1,54 +1,56 @@
 //! ConsoleMCBuss · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, console::curve, math, noise, ramp};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision, console::curve, math, noise, ramp, slew,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor =
     Descriptor::stereo::<State, _>("ConsoleMCBuss", "rscmcb", &[Parameter::new("Master", 1.0)]);
 
 #[derive(Debug, Default)]
-struct Channel {
-    sub: [f64; 4],
-    previous: f64,
+struct SubFilter([[f64; 2]; 4]);
+
+impl SubFilter {
+    fn remove(&mut self, input: [f64; 2], trim: f64) -> [f64; 2] {
+        let mut bass = input.map(|x| x * trim);
+        for [left, right] in &mut self.0 {
+            bass[0] = math::bass_stage(left, bass[0]);
+            bass[1] = math::bass_stage(right, bass[1]);
+        }
+        std::array::from_fn(|i| input[i] - bass[i].clamp(-0.25, 0.25) * 16.0)
+    }
 }
 
-impl Channel {
-    fn remove_sub(&mut self, input: f64, trim: f64) -> f64 {
-        let mut bass = input * trim;
-        for stage in &mut self.sub {
-            bass = math::bass_stage(stage, bass);
-        }
-        input - bass.clamp(-0.25, 0.25) * 16.0
-    }
+#[derive(Debug, Default)]
+struct Limiter([f64; 2]);
 
-    fn limit(&mut self, input: f64, threshold: f64) -> f64 {
-        // Measure the change against the full previous output before
-        // clamping the reference used for this sample's cosine limit.
-        let difference = input - self.previous;
-        let reference = self.previous.clamp(-1.0, 1.0);
-        let limit = threshold * reference.cos();
-        self.previous = if difference > limit {
-            reference + limit
-        } else if -difference > limit {
-            reference - limit
-        } else {
-            input
-        };
-        self.previous
+impl Limiter {
+    fn process(&mut self, input: [f64; 2], threshold: f64) -> [f64; 2] {
+        // Measure against the full previous output before clamping the
+        // reference used for this sample's cosine limit.
+        self.0 = std::array::from_fn(|i| {
+            let change = input[i] - self.0[i];
+            let reference = self.0[i].clamp(-1.0, 1.0);
+            slew::limit(input[i], reference, change, threshold * reference.cos())
+        });
+        self.0
     }
 }
 
 #[derive(Debug)]
 struct State {
-    channels: [Channel; 2],
+    sub: SubFilter,
+    limiter: Limiter,
     master: f64,
     noise: noise::Stereo,
 }
 impl Default for State {
     fn default() -> Self {
         Self {
-            channels: Default::default(),
+            sub: Default::default(),
+            limiter: Default::default(),
             master: 1.0,
             noise: Default::default(),
         }
@@ -71,11 +73,9 @@ impl Kernel<1> for State {
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);
             let gain = ramp.between(previous, self.master);
-            let output = std::array::from_fn(|i| {
-                let body = self.channels[i].remove_sub(input[i], sub_trim);
-                let decoded = curve::seven_buss(body * gain);
-                self.channels[i].limit(decoded * gain, threshold) * gain
-            });
+            let body = self.sub.remove(input, sub_trim);
+            let decoded = body.map(|sample| curve::seven_buss(sample * gain) * gain);
+            let output = self.limiter.process(decoded, threshold).map(|x| x * gain);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

@@ -68,19 +68,15 @@ impl Kernel<10> for State {
         let guitar::Deluxe { gains, drive, pad } =
             guitar::Deluxe::tilted(params, f64::from(params[0]) + 0.5);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
-            let output = std::array::from_fn(|ch| {
-                let channel = &mut self.channels[ch];
-                let mut sample = input[ch];
-                for (stage, compensation) in channel.stages.iter_mut().enumerate() {
-                    let driven = sample * drive;
-                    let compensated = compensation.apply(driven, purest::channel(driven));
-                    sample = self
-                        .eq
-                        .equalize(ch, stage, compensated, &gains, frequency, tuning);
+            let mut frame = self.noise.input(*l, *r);
+            for stage in 0..STAGES {
+                for (ch, x) in frame.iter_mut().enumerate() {
+                    let driven = *x * drive;
+                    *x = self.channels[ch].stages[stage].apply(driven, purest::channel(driven));
                 }
-                channel.finish(sample, pad)
-            });
+                frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
+            }
+            let output = std::array::from_fn(|ch| self.channels[ch].finish(frame[ch], pad));
             [*l, *r] = self.noise.output_decorrelated(output, precision);
         }
     }

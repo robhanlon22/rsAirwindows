@@ -19,63 +19,59 @@ impl Pole {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct Bands<const N: usize>([Pole; N]);
-
-impl<const N: usize> Bands<N> {
-    /// Process each partial sum before adding the next residual band.
-    pub fn shape(
-        &mut self,
-        mut sample: f64,
-        gains: &[f64],
-        mut frequency: f64,
-        tuning: f64,
-        mut shape: impl FnMut(usize, f64) -> f64,
-    ) -> f64 {
-        let mut output = 0.0;
-        for (index, (pole, gain)) in self.0.iter_mut().zip(gains).enumerate() {
-            let band = pole.process(sample, frequency);
-            output = shape(index, output + (sample - band) * gain);
-            sample = band;
-            frequency *= tuning;
-        }
-        output + sample * gains[N]
-    }
-}
-
+/// Each stage splits a stereo frame into residual bands. Adjacent poles
+/// use the same tuning with independent signal history.
 #[derive(Debug)]
 pub struct Stack<const N: usize, const STAGES: usize = 20> {
-    stages: Box<[[Bands<N>; 2]]>,
+    stages: Box<[[[Pole; 2]; N]]>,
 }
 
 impl<const N: usize, const STAGES: usize> Default for Stack<N, STAGES> {
     fn default() -> Self {
         Self {
-            stages: vec![[Bands([Pole::default(); N]); 2]; STAGES].into_boxed_slice(),
+            stages: vec![[[Pole::default(); 2]; N]; STAGES].into_boxed_slice(),
         }
     }
 }
-
 impl<const N: usize, const STAGES: usize> Stack<N, STAGES> {
     pub fn clear(&mut self) {
-        self.stages.fill([Bands([Pole::default(); N]); 2]);
+        self.stages.fill([[Pole::default(); 2]; N]);
     }
 
-    pub fn stage(&mut self, channel: usize, stage: usize) -> &mut Bands<N> {
-        &mut self.stages[stage][channel]
-    }
-
+    #[inline]
     pub fn equalize(
         &mut self,
-        channel: usize,
         stage: usize,
-        sample: f64,
+        frame: [f64; 2],
         gains: &[f64],
         frequency: f64,
         tuning: f64,
-    ) -> f64 {
-        self.stage(channel, stage)
-            .shape(sample, gains, frequency, tuning, |_, x| x)
+    ) -> [f64; 2] {
+        self.shape(stage, frame, gains, frequency, tuning, |_, _, x| x)
+    }
+
+    /// Shape each partial sum before adding the next band. The final
+    /// gain applies to the low-frequency remainder after all N splits.
+    #[inline]
+    pub fn shape(
+        &mut self,
+        stage: usize,
+        mut frame: [f64; 2],
+        gains: &[f64],
+        mut frequency: f64,
+        tuning: f64,
+        mut shape: impl FnMut(usize, usize, f64) -> f64,
+    ) -> [f64; 2] {
+        let mut sum = [0.0; 2];
+        for (band, (pair, &gain)) in self.stages[stage].iter_mut().zip(gains).enumerate() {
+            for ch in 0..2 {
+                let low = pair[ch].process(frame[ch], frequency);
+                sum[ch] = shape(ch, band, sum[ch] + (frame[ch] - low) * gain);
+                frame[ch] = low;
+            }
+            frequency *= tuning;
+        }
+        std::array::from_fn(|ch| sum[ch] + frame[ch] * gains[N])
     }
 }
 
@@ -223,12 +219,15 @@ mod tests {
         let mut stack = Stack::<2, 3>::default();
         let address = stack.stages.as_ptr();
         let gains = [0.3, 0.7, 1.0];
-        let first = stack.equalize(1, 2, 1.0, &gains, 0.8, 0.65);
-        assert_eq!(stack.equalize(0, 2, 0.0, &gains, 0.8, 0.65), 0.0);
-        assert_ne!(stack.equalize(1, 2, 0.0, &gains, 0.8, 0.65), 0.0);
+
+        let impulse = [0.0, 1.0];
+        let first = stack.equalize(2, impulse, &gains, 0.8, 0.65);
+        let [left, right] = stack.equalize(2, [0.0; 2], &gains, 0.8, 0.65);
+        assert_eq!(left, 0.0);
+        assert_ne!(right, 0.0);
         stack.clear();
         assert_eq!(stack.stages.as_ptr(), address);
-        assert_eq!(stack.equalize(1, 2, 1.0, &gains, 0.8, 0.65), first);
+        assert_eq!(stack.equalize(2, impulse, &gains, 0.8, 0.65), first);
     }
 
     #[test]

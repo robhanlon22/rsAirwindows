@@ -108,19 +108,22 @@ impl Settings {
 }
 
 #[derive(Debug, Default)]
-struct Pole([f64; 11]);
+struct Pole([[f64; 2]; 11]);
 
 impl Pole {
     #[inline]
-    fn process(&mut self, input: f64, settings: &Settings) -> f64 {
-        // Carry the two extra samples that become visible when the
-        // width increases. A narrower read leaves the rest frozen.
-        self.0.copy_within(..=settings.taps, 1);
-        self.0[0] = input;
-        let mut sum = 0.0;
-        for (&x, &weight) in self.0.iter().zip(&settings.weights[..settings.taps]) {
-            sum += x * weight;
+    fn process(&mut self, input: [f64; 2], settings: &Settings) -> [f64; 2] {
+        let mut carry = input;
+        let mut sum = [0.0; 2];
+        for (slot, &weight) in self.0.iter_mut().zip(&settings.weights[..settings.taps]) {
+            sum[0] += carry[0] * weight;
+            sum[1] += carry[1] * weight;
+            std::mem::swap(slot, &mut carry);
         }
+        // A wider window can expose these next two samples. The rest
+        // of the history stays frozen until the width increases.
+        self.0[settings.taps + 1] = self.0[settings.taps];
+        self.0[settings.taps] = carry;
         sum
     }
 }
@@ -128,7 +131,7 @@ impl Pole {
 #[derive(Debug, Default)]
 struct Smoother([Pole; 11]);
 impl Smoother {
-    fn process(&mut self, input: f64, settings: &Settings) -> f64 {
+    fn process(&mut self, input: [f64; 2], settings: &Settings) -> [f64; 2] {
         let mut x = input;
         let mut previous = input;
         // Always tick the last fractional pole, even at zero contribution.
@@ -136,27 +139,29 @@ impl Smoother {
             previous = x;
             x = pole.process(x, settings);
         }
-        let dark = previous * (1.0 - settings.fraction) + x * settings.fraction;
-        let mixed = if settings.dark == 1.0 {
-            dark
-        } else {
-            dark * settings.dark + input * (1.0 - settings.dark)
-        };
-        mixed * settings.output
+        std::array::from_fn(|ch| {
+            let dark = previous[ch] * (1.0 - settings.fraction) + x[ch] * settings.fraction;
+            let mixed = if settings.dark == 1.0 {
+                dark
+            } else {
+                dark * settings.dark + input[ch] * (1.0 - settings.dark)
+            };
+            mixed * settings.output
+        })
     }
 }
 
 #[derive(Debug, Default)]
 struct State {
     reservoir: Reservoir,
-    filters: [Smoother; 2],
+    smoother: Smoother,
     noise: noise::Stereo,
 }
 
 impl Kernel<4> for State {
     fn reset(&mut self) {
         self.reservoir.reset();
-        self.filters = Default::default();
+        self.smoother = Default::default();
         self.noise = Default::default();
     }
     fn render(
@@ -173,7 +178,7 @@ impl Kernel<4> for State {
             let raw = self
                 .reservoir
                 .draw([self.noise.left, self.noise.right], &settings);
-            let filtered = std::array::from_fn(|ch| self.filters[ch].process(raw[ch], &settings));
+            let filtered = self.smoother.process(raw, &settings);
             [*l, *r] = self
                 .noise
                 .output(math::mix(dry, filtered, settings.wet), precision);
