@@ -24,6 +24,8 @@ jobs:
           cache-workspace-crates: "true"
       - name: Check formatting and lint all targets
         run: ./check.sh
+      - name: Check upstream variant reminders
+        run: python3 -B -m unittest discover -s .agents/skills/airwindows-sync/scripts
       - name: Test workspace
         run: cargo test --locked --workspace --all-features
       - name: Check documentation

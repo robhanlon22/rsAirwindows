@@ -34,6 +34,7 @@ mod math;
 mod mid_bump;
 mod monitor;
 mod noise;
+mod oversampling;
 mod pear;
 mod pitch;
 mod plate;

@@ -1,5 +1,34 @@
 //! Slew thresholds are derived from the single-precision control.
 //! Sinew converts before subtraction, so it supplies its own limit.
+//! The Slew4 family uses the second difference instead of a fixed threshold.
+
+pub(crate) const MAX_DEPTH: usize = 9;
+
+pub(crate) fn depth_scale(compres: f32, rate: f64) -> f64 {
+    (f64::from(compres) * 0.95).powi(2) * 8.0 * crate::math::scale(rate)
+}
+
+/// Measure curvature two samples ahead of the signal entering Slew4's
+/// moving averages. Each oversampling phase has its own host-rate detector.
+#[derive(Default)]
+pub(crate) struct Curvature {
+    recent: f64,
+    delayed: f64,
+    envelope: f64,
+}
+
+impl Curvature {
+    pub(crate) fn push(&mut self, input: f64, scale: f64) -> (f64, f64) {
+        let change = (input - self.recent) - (self.recent - self.delayed);
+        self.envelope = (self.envelope + change.abs()) * 0.9;
+        let depth = self.envelope.min(std::f64::consts::FRAC_PI_2).sin() * scale;
+        let sample = self.delayed;
+        self.delayed = self.recent;
+        self.recent = input;
+        (sample, depth.min(MAX_DEPTH as f64))
+    }
+}
+
 pub(crate) fn threshold(amount: f32, scale: f64) -> f64 {
     f64::from(1.0 - amount).powf(4.0) / scale
 }

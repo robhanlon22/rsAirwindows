@@ -72,6 +72,7 @@ impl Controls {
 }
 
 pub(super) struct Kernel {
+    desc: &'static Descriptor,
     effect: Box<dyn Effect>,
     failed: bool,
     params: Box<[f32]>,
@@ -83,12 +84,13 @@ pub(super) struct Kernel {
 }
 
 impl Kernel {
-    pub(super) fn new(desc: &Descriptor, frames: usize, rate: f64) -> Self {
+    pub(super) fn new(desc: &'static Descriptor, frames: usize, rate: f64) -> Self {
         Self {
+            desc,
             effect: (desc.create)(),
             failed: false,
             params: vec![0.0; desc.params.len()].into_boxed_slice(),
-            delay: DryDelay::new(desc.latency_at(rate)),
+            delay: DryDelay::new(desc.max_latency_at(rate)),
             audio: std::array::from_fn(|_| vec![0.0; frames].into_boxed_slice()),
             input: std::array::from_fn(|_| vec![0.0; frames].into_boxed_slice()),
             output: std::array::from_fn(|_| vec![0.0; frames].into_boxed_slice()),
@@ -120,7 +122,14 @@ impl Kernel {
         let (left, right) = (&mut a[..frames], &mut b[..frames]);
         // Snapshot bypass with the controls. A preset arriving while the
         // processor runs is applied to the next block as a whole.
+        for (param, value) in self.params.iter_mut().zip(&controls.params) {
+            *param = f32::from_bits(value.load(Relaxed));
+        }
         let bypass = controls.bypass.load(Relaxed);
+        // Setup parameters cannot be queued mid-block. The wet processor
+        // and dry history must use the same configuration for this render.
+        self.delay
+            .set_latency(self.desc.configured_latency(rate, |i| self.params[i]));
         if bypass {
             let [dry_l, dry_r] = &mut self.output;
             self.delay.capture(left, right, |i, [l, r]| {
@@ -129,9 +138,6 @@ impl Kernel {
             });
         } else {
             self.delay.advance(left, right);
-        }
-        for (param, value) in self.params.iter_mut().zip(&controls.params) {
-            *param = f32::from_bits(value.load(Relaxed));
         }
         // Keep the effect state current even when bypassed.
         // Retire partial state until reset if a processor panics. The outer

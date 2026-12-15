@@ -1,6 +1,29 @@
 # Local verification for 0.1.0
 
-Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The standalone release builds 567 AUv2 bundles and 567 VST3 bundles.
+Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
+
+## Fork variants
+
+The new processors use the Rust DSP library. The earlier standalone plug-ins served as audio references. No earlier plug-in or JUCE library is required at build time or runtime.
+
+| Variant | Local reference | Comparison |
+| --- | --- | --- |
+| rsClipOnly3Mod | Cinder Crest 1.0.1 VST3 | 675,600 stereo frames including abrupt polarity changes, moving-ceiling reversals, overloads and a 60 Hz tone. Float32 matched exactly. Maximum Float64 error was 3.34 × 10⁻¹⁶ or less. |
+| rsMadoggy | Madoggy 1.1.0 AU | 160 renders with both inputs, all four oversampling choices, changing trim and pad, and reversals during input fades at 44.1, 48, 96 and 192 kHz. With controls matched, 18 of 3,840,000 Float32 channel samples differed. The largest absolute error was 1.39 × 10⁻¹⁷. |
+| rsSlew4Mod | Velvet Slope 1.0.0 AU | 327,680 stereo frames across eight rates and five Compres values. Delays matched at all eight rates. The independent half-band filter changed some transients. The difference measured −74.88 dBFS RMS with a peak absolute error of 0.0181. |
+
+For a 12,013 Hz tone at Compres 0.87, the fundamental stayed within 0.01 dB of Velvet Slope. At 44.1 kHz and 0.02 peak input, the 8,061 Hz alias measured −172.52 dBFS in the Rust render and −149.23 dBFS in Velvet Slope. At 96 kHz and 0.06 peak input both produced a 36,039 Hz harmonic at −144.24 dBFS. These are synthetic signal tests. The 1202 comparison uses the software model as its reference.
+
+An optimized comparison with `83e5d4f4f` covered the 567 existing processors in their original order. Both precision paths matched bit for bit over 530,158,608 stereo frames at eight rates, including parameter changes and resets. IDs, channel layouts, control order, defaults, units, selected displays and latency matched. The [C++ checks](#c-audio-comparison) remain separate and require all upstream ports.
+
+### Host checks for the new variants
+
+Both the selection and full Apple Silicon ZIPs were extracted and tested without installation. All 570 Audio Units and 570 VST3s passed their native hosts at 44.1, 48, 96 and 192 kHz. The three new VST3s also passed pluginval at strictness 10. Ableton Live 12 Suite’s scanner enabled all 570 VST3s under `rsAirwindows` in a temporary database with distinct processor IDs. This checks discovery only. No Live project or physical mixer was used.
+
+- All 1,140 signed executables matched the staged binaries. A search for the first four coefficients of each of the five oversampling filters found the three drive filters only in Madoggy and the two slew filters only in Slew4Mod. The cabinet and console table checks also found no unrelated responses.
+- New Madoggy instances reported **1202** and **4×**. The AU host exercised both circuits at all four oversampling settings, including preset recall and bypass. At 1×, 2×, 4× and 8×, expected delays were 0, 64, 80 and 84 samples.
+- The VST3 host queried latency from inside the controller’s restart callback before sending a parameter queue. A second instance kept its original latency. A rejected message preserved the previous selection. Separate regressions cover delayed queue updates, saved state and edits between automation segments.
+- The full automation sweep covered 570 effects across seven rates, both precisions, ten parameter patterns and two input levels. All 159,600 runs passed. The release stress test also passed with 512 blocks per rate and precision.
 
 ## Shared DSP stages
 

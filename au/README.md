@@ -50,6 +50,11 @@ parameters use normalized values. `AudioUnitSetParameter` accepts immediate
 changes and up to 2,048 nonzero sample offsets per render. The unit does
 not advertise ramp scheduling or a fixed tail length.
 
+Madoggy marks Oversampling as non-real-time and rejects changes at nonzero
+sample offsets. Setting it directly or recalling a preset updates the
+latency property and notifies listeners if the delay changes. The dry
+history uses the same oversampling setting as the wet block.
+
 An input connection adopts the upstream bus's supported format. Configure
 the output for the same sample rate before initialization. Replacing a
 source while initialized requires the current rate.

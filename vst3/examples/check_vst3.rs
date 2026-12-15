@@ -1,7 +1,10 @@
 //! A tiny VST3 host. Run after vst3/package.sh, from the workspace root.
 //! Exercise each signed binary including class isolation, interop,
-//! both sample formats, in-place I/O, and sample-offset bypass automation.
+//! both sample formats, setup-only latency changes, and sample-offset bypass.
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
+
+#[path = "check_vst3/setup.rs"]
+mod setup;
 
 use std::collections::HashSet;
 use std::error::Error;
@@ -15,8 +18,9 @@ use libloading::{Library, Symbol};
 use vst3::Steinberg::Vst::{
     AudioBusBuffers, AudioBusBuffers__type0, IAudioProcessor, IAudioProcessorTrait, IComponent,
     IComponentTrait, IEditController, IEditControllerTrait, IParamValueQueue,
-    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, ProcessData, ProcessModes_,
-    ProcessSetup, SymbolicSampleSizes_,
+    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait,
+    ParameterInfo_::ParameterFlags_::{kCanAutomate, kIsList},
+    ProcessData, ProcessModes_, ProcessSetup, SymbolicSampleSizes_,
 };
 use vst3::Steinberg::{
     IPluginBaseTrait, IPluginFactory, IPluginFactory2, IPluginFactory2Trait, IPluginFactoryTrait,
@@ -54,22 +58,26 @@ impl Format {
     }
 }
 
-struct Queue(u32);
+struct Queue {
+    id: u32,
+    points: Vec<(usize, f64)>,
+}
+
 impl Class for Queue {
     type Interfaces = (IParamValueQueue,);
 }
 impl IParamValueQueueTrait for Queue {
     unsafe fn getParameterId(&self) -> u32 {
-        self.0
+        self.id
     }
     unsafe fn getPointCount(&self) -> i32 {
-        2
+        self.points.len() as i32
     }
     unsafe fn getPoint(&self, i: i32, offset: *mut i32, value: *mut f64) -> tresult {
         if offset.is_null() || value.is_null() {
             return kInvalidArgument;
         }
-        let Some((at, v)) = [(ON, 1.0), (OFF, 0.0)].get(i as usize).copied() else {
+        let Some((at, v)) = self.points.get(i as usize).copied() else {
             return kInvalidArgument;
         };
         // SAFETY: The processor supplies writable offset and value slots.
@@ -113,7 +121,30 @@ fn create<T: Interface>(factory: &ComPtr<IPluginFactory>, id: &TUID) -> ComPtr<T
     }
 }
 
-fn render(component: &ComPtr<IComponent>, desc: &Descriptor, rate: f64, format: Format) {
+fn changes(id: usize, points: Vec<(usize, f64)>) -> ComPtr<IParameterChanges> {
+    let queue = ComWrapper::new(Queue {
+        id: id as u32,
+        points,
+    })
+    .to_com_ptr()
+    .expect("test queue implements IParamValueQueue");
+    ComWrapper::new(Automation(queue))
+        .to_com_ptr()
+        .expect("test automation implements IParameterChanges")
+}
+
+fn render(
+    component: &ComPtr<IComponent>,
+    desc: &Descriptor,
+    rate: f64,
+    format: Format,
+    setting: Option<(usize, f64)>,
+) {
+    let mut params: Vec<_> = desc.params.iter().map(|p| p.default).collect();
+    if let Some((index, value)) = setting {
+        params[index] = value as f32;
+    }
+    let latency = desc.configured_latency(rate, |i| params[i]);
     let processor = component
         .cast::<IAudioProcessor>()
         .expect("effect must implement IAudioProcessor");
@@ -149,12 +180,7 @@ fn render(component: &ComPtr<IComponent>, desc: &Descriptor, rate: f64, format: 
     };
     let mut input = bus(ins.as_mut_ptr());
     let mut output = bus(outs.as_mut_ptr());
-    let queue = ComWrapper::new(Queue(desc.params.len() as u32))
-        .to_com_ptr()
-        .expect("test queue implements IParamValueQueue");
-    let changes = ComWrapper::new(Automation(queue))
-        .to_com_ptr::<IParameterChanges>()
-        .expect("test automation implements IParameterChanges");
+    let bypass = changes(desc.params.len(), vec![(ON, 1.0), (OFF, 0.0)]);
     let mut data = ProcessData {
         processMode: setup.processMode,
         symbolicSampleSize: setup.symbolicSampleSize,
@@ -163,17 +189,30 @@ fn render(component: &ComPtr<IComponent>, desc: &Descriptor, rate: f64, format: 
         numOutputs: 1,
         inputs: &raw mut input,
         outputs: &raw mut output,
-        inputParameterChanges: changes.as_ptr(),
+        inputParameterChanges: bypass.as_ptr(),
         outputParameterChanges: null_mut(),
         inputEvents: null_mut(),
         outputEvents: null_mut(),
         processContext: null_mut(),
     };
-    // SAFETY: Each channel has exactly N samples. Pointers, queues and COM
-    // interfaces live until processing is deactivated, before library unload.
+    // SAFETY: The flush advertises no audio buses. Each audio channel has N
+    // samples. All queues and buffers live through their respective calls.
     unsafe {
         assert_eq!(processor.setupProcessing(&raw mut setup), kResultOk);
-        assert_eq!(processor.getLatencySamples(), desc.latency_at(rate));
+        if let Some((index, value)) = setting {
+            let quality = changes(index, vec![(0, value)]);
+            let mut flush = ProcessData {
+                numSamples: 0,
+                numInputs: 0,
+                numOutputs: 0,
+                inputs: null_mut(),
+                outputs: null_mut(),
+                inputParameterChanges: quality.as_ptr(),
+                ..data
+            };
+            assert_eq!(processor.process(&raw mut flush), kResultOk);
+        }
+        assert_eq!(processor.getLatencySamples(), latency, "{setting:?}");
         assert_eq!(component.setActive(1), kResultOk);
         assert_eq!(processor.setProcessing(1), kResultOk);
         assert_eq!(
@@ -182,6 +221,7 @@ fn render(component: &ComPtr<IComponent>, desc: &Descriptor, rate: f64, format: 
             "{} at {rate}",
             desc.plugin_name()
         );
+        assert_eq!(processor.getLatencySamples(), latency, "{setting:?}");
         assert_eq!(processor.setProcessing(0), kResultOk);
         assert_eq!(component.setActive(0), kResultOk);
     }
@@ -189,26 +229,27 @@ fn render(component: &ComPtr<IComponent>, desc: &Descriptor, rate: f64, format: 
         Format::Separate32 => [out_l.map(f64::from), out_r.map(f64::from)],
         Format::InPlace64 => [l64, r64],
     };
-    compare(desc, rate, format, [left, right], output);
+    compare(desc, rate, format, &params, [left, right], output);
 }
 
 fn compare(
     desc: &Descriptor,
     rate: f64,
     format: Format,
+    params: &[f32],
     [left, right]: [[f32; N]; 2],
     [l64, r64]: [[f64; N]; 2],
 ) {
     let mut reference = (desc.create)();
-    let params: Vec<_> = desc.params.iter().map(|p| p.default).collect();
+    let latency = desc.configured_latency(rate, |i| params[i]) as usize;
     let mut wet_l = left.map(f64::from);
     let mut wet_r = right.map(f64::from);
     for segment in [0..ON, ON..OFF, OFF..N] {
         let l = &mut wet_l[segment.clone()];
         let r = &mut wet_r[segment];
         match format {
-            Format::InPlace64 => reference.process(rate, &params, l, r),
-            Format::Separate32 => reference.process_f32(rate, &params, l, r),
+            Format::InPlace64 => reference.process(rate, params, l, r),
+            Format::Separate32 => reference.process_f32(rate, params, l, r),
         }
     }
     for (src, dst, wet) in [(left, l64, wet_l), (right, r64, wet_r)] {
@@ -219,15 +260,14 @@ fn compare(
         );
         for (i, sample) in dst.iter().enumerate() {
             let expected = if (ON..OFF).contains(&i) {
-                i.checked_sub(desc.latency_at(rate) as usize)
-                    .map_or(0.0, |j| f64::from(src[j]))
+                i.checked_sub(latency).map_or(0.0, |j| f64::from(src[j]))
             } else {
                 format.expected_wet(wet[i])
             };
             assert_eq!(
                 *sample,
                 expected,
-                "{} at {rate} Hz {format:?} frame {i}",
+                "{} at {rate} Hz {format:?} {params:?} frame {i}",
                 desc.plugin_name()
             );
         }
@@ -308,6 +348,9 @@ fn host_string(text: &[u16]) -> String {
 
 fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor) {
     check_classes(factory, desc);
+    if let Some(index) = desc.setup_parameter() {
+        setup::check(factory, desc, index);
+    }
     let [processor_id, controller_id] = class_ids(desc);
     let component = create::<IComponent>(factory, &processor_id);
     let controller;
@@ -338,6 +381,11 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor) {
             assert_eq!(host_string(&info.units), desc.unit(j));
             assert_eq!(info.stepCount as usize, desc.menu_steps(j));
             assert_eq!(info.defaultNormalizedValue, value);
+            assert_eq!(
+                info.flags & kCanAutomate != 0,
+                desc.setup_parameter() != Some(j)
+            );
+            assert_eq!(info.flags & kIsList != 0, info.stepCount > 0);
             if info.stepCount > 0 {
                 for index in 0..=info.stepCount {
                     let plain = f64::from(index);
@@ -354,7 +402,13 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor) {
                     controller.getParamStringByValue(id, value, &raw mut text),
                     kResultOk
                 );
-                assert_eq!(host_string(&text), desc.display(j, value));
+                let label = host_string(&text);
+                assert_eq!(label, desc.display(j, value));
+                if desc.name == "Madoggy" && j == 3 && value == info.defaultNormalizedValue {
+                    assert_eq!(param.name, "Input");
+                    assert_eq!(value, 1.0);
+                    assert_eq!(label, "1202");
+                }
                 let mut normalized = 0.0;
                 assert_eq!(
                     controller.getParamValueByString(id, text.as_mut_ptr(), &raw mut normalized),
@@ -364,9 +418,21 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor) {
             }
         }
     }
-    for rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
-        render(&component, desc, rate, Format::Separate32);
-        render(&component, desc, rate, Format::InPlace64);
+    // Exercise the untouched defaults before the processor retains a setup
+    // choice. Flush each menu value, including the default, on the same instance.
+    let check_setting = |setting| {
+        for rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
+            render(&component, desc, rate, Format::Separate32, setting);
+            render(&component, desc, rate, Format::InPlace64, setting);
+        }
+    };
+    check_setting(None);
+    if let Some(index) = desc.setup_parameter() {
+        let steps = desc.menu_steps(index);
+        assert!(steps > 0);
+        for step in 0..=steps {
+            check_setting(Some((index, step as f64 / steps as f64)));
+        }
     }
     // SAFETY: Both interfaces are live and processing is inactive.
     unsafe {

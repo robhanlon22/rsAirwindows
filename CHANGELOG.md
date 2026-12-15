@@ -2,7 +2,16 @@
 
 ## Unreleased
 
-The first Rust release covers all 567 effects in the [upstream Mac catalog](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e). These notes include fixes to the original processors and to earlier Rust builds. Effect names below use their upstream spelling.
+The first Rust release covers all 567 effects in the [upstream Mac catalog](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e). These notes include fixes to the original processors and to earlier Rust builds. Upstream ports are listed under their original names.
+
+### Three new fork variants
+
+The [three variants](README.md#fork-variants) bring the catalog to 570 standalone plug-ins in each format. They have their own IDs and session state. Projects that use the earlier standalone Cinder Crest, Madoggy or Velvet Slope still need those plug-ins.
+
+- **rsClipOnly3Mod** (`rsC3md`) keeps a separate clipping decision for each delayed sample and bounds the release after abrupt polarity changes. Its optional Moving Ceiling starts off. It reports one to four samples of delay depending on sample rate.
+- **rsMadoggy** (`rsMdog`) defaults to the **1202** input, a change from Madoggy 1.1.0. Original remains available. Both use Mackity’s drive curve, smoothed trim and pad, and switchable 1× to 8× oversampling with 4× selected by default. The adapters report the selected latency and align bypass when the setup changes.
+- **rsSlew4Mod** (`rsS4md`) keeps every smoothing stage current on each channel. It oversamples at 4× below 88.2 kHz and 2× from 88.2 kHz up. Filtering only the difference preserves the dry bandwidth. The new filter gives slightly different transients from Velvet Slope. See the [render comparisons](VALIDATION.md#fork-variants).
+- Upstream comparisons still cover the full 567-effect catalog. The sync inventory flags each variant when its parent changes.
 
 ### Upgrading a session
 

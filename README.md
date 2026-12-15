@@ -1,8 +1,26 @@
 # rsAirwindows for macOS
 
-This Rust port contains **567 effects** from Chris Johnson's [Airwindows](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e). Each effect builds as an independent AUv2 and VST3 plug-in. Each binary contains one processor and uses the host's parameter editor.
+This Rust port contains **570 effects**. It includes all 567 effects from Chris Johnson's [Airwindows](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and three variants developed for this fork. Each effect builds as an independent AUv2 and VST3 plug-in. Each binary contains one processor and uses the host's parameter editor.
 
 In your host, look for **rsAirwindows** and a lowercase `rs` before each effect name. For example, the Rust port of Slew4 appears as **rsSlew4**. The original Airwindows plug-ins can stay installed.
+
+## Fork variants
+
+These are separate plug-ins. Keep the earlier builds installed for projects that use them. Their presets and automation IDs belong to those builds.
+
+| Plug-in | Based on | What to try |
+| --- | --- | --- |
+| [rsClipOnly3Mod](dsp/src/effects/clip_only3_mod.rs) | ClipOnly3 and Cinder Crest 1.0.1 | Leave **Moving Ceiling** off for the corrected clipper. Turn it on to lower the ceiling on fast transitions. The switch fades over 5 ms. |
+| [rsMadoggy](dsp/src/effects/madoggy.rs) | Mackity and Madoggy 1.1.0 | Starts with **Input = 1202** and **4×** oversampling. Increase **In Trim** and reduce **Out Pad** to compare drive at matched levels. Select **Original** for Mackity’s low-end response. |
+| [rsSlew4Mod](dsp/src/effects/slew4_mod.rs) | Slew4 and Velvet Slope 1.0.0 | Start with **Compres** at 0.5. Only the change to the signal is filtered. At zero the original signal passes through after the reported delay. |
+
+Madoggy’s 1202 setting approximates the trim-dependent bass response of the MS1202 line input from its schematic. The hardware has not been measured. Change oversampling with playback stopped so the host can update delay compensation. At 1×, 2×, 4× and 8× the delays are 0, 64, 80 and 84 samples respectively. In Trim, Out Pad and Input support automation.
+
+Build just these three in both formats with the following command.
+
+```sh
+./package.sh both rsClipOnly3Mod rsMadoggy rsSlew4Mod
+```
 
 ## Build
 
@@ -12,7 +30,7 @@ Use macOS with Xcode Command Line Tools and rustup. The [toolchain file](rust-to
 ./package.sh
 ```
 
-The full build links 1,134 native binaries. To build a smaller selection, pass the names shown by your host. The packager and native test hosts also accept the original case-sensitive names for compatibility with existing scripts.
+The full build links 1,140 native binaries. To build a smaller selection, pass the names shown by your host. The packager and native test hosts also accept the original case-sensitive names for compatibility with existing scripts.
 
 ```sh
 ./package.sh both rsSlew4 rsPocketVerbs
@@ -45,7 +63,7 @@ The standalone release profile uses optimization level 3, one code generation un
 
 Both formats use the same [plug-in name](dsp/src/descriptor.rs). For example, AUv2 registers `rsAirwindows: rsSlew4` and VST3 reports `rsSlew4` under `rsAirwindows`. If you are upgrading a standalone Rust build, replace the matching bundles and rescan to refresh cached names. The rename preserves plug-in IDs, filenames, parameter order and saved state formats.
 
-Catalog IDs add `rs` before the four-character effect code. VST3 uses `rsXXXX.audioProc` and `rsXXXX.paramCtrl`. AUv2 uses the fixed-width triplet `aufx XXXX rsAw`, with the prefix on the manufacturer so the full subtype fits. Bundle IDs use `rs.com.airwindows.audiounit.<Name>` and `rs.com.airwindows.vst3.<Name>`, where `<Name>` is the original Airwindows name. Two upstream collisions need special handling. BezEQ4 uses its Mac subtype `bze4` to distinguish it from BezEQ3, and BiquadStereo uses `biqs` to distinguish it from Biquad2.
+Catalog IDs add `rs` before the four-character effect code. VST3 uses `rsXXXX.audioProc` and `rsXXXX.paramCtrl`. AUv2 uses the fixed-width triplet `aufx XXXX rsAw`, with the prefix on the manufacturer so the full subtype fits. Bundle IDs use `rs.com.airwindows.audiounit.<Name>` and `rs.com.airwindows.vst3.<Name>`, where `<Name>` is the case-sensitive catalog name. Two upstream collisions need special handling. BezEQ4 uses its Mac subtype `bze4` to distinguish it from BezEQ3, and BiquadStereo uses `biqs` to distinguish it from Biquad2.
 
 Keep the originals if old sessions use them. Both adapters support sample rates from 44.1 through 192 kHz and changes at sample offsets. VST3 provides stereo including independent processing for mono kernels. AU exposes the declared mono or stereo layout. The adapters preserve signal history through bypass and compensate for reported latency. See the [AU](au/README.md) and [VST3](vst3/README.md) notes for state formats, scheduling and tail handling.
 
@@ -80,6 +98,7 @@ The [macOS workflow](.github/workflows/rust.yml) runs once per pull request upda
 
 ```sh
 ./check.sh
+python3 -B -m unittest discover -s .agents/skills/airwindows-sync/scripts
 cargo test --locked --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
 ```

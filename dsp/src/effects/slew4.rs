@@ -3,15 +3,14 @@
 //! The detector sees two samples ahead of the signal entering the filters.
 //! Each channel computes and applies its own fractional filter depth.
 
-use crate::{math, Descriptor, Kernel, Parameter};
-use std::f64::consts::FRAC_PI_2;
+use crate::{slew, Descriptor, Kernel, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor =
     Descriptor::stereo::<State, _>("Slew4", "rsslw4", &[Parameter::new("Compres", 0.5)])
         .with_latency(2);
 
 // Preserve Airwindows' rounded reciprocals for the 2, 4, …, 18 tap windows.
-const GAINS: [f64; 9] = [
+const GAINS: [f64; slew::MAX_DEPTH] = [
     0.5,
     0.25,
     0.1666666666,
@@ -25,9 +24,7 @@ const GAINS: [f64; 9] = [
 const TAPS: usize = GAINS.len() * (GAINS.len() + 1);
 
 struct Channel {
-    recent: f64,
-    delayed: f64,
-    envelope: f64,
+    detector: slew::Curvature,
     history: [f64; TAPS],
     seed: u32,
 }
@@ -35,9 +32,7 @@ struct Channel {
 impl Channel {
     fn new(seed: u32) -> Self {
         Self {
-            recent: 0.0,
-            delayed: 0.0,
-            envelope: 0.0,
+            detector: slew::Curvature::default(),
             history: [0.0; TAPS],
             seed,
         }
@@ -52,10 +47,8 @@ impl Channel {
     ) -> f64 {
         let input = crate::noise::denormal(input, self.seed);
 
-        let depth = self.track_curvature(input, amount);
-        let mut output = self.filter(position, depth);
-        self.delayed = self.recent;
-        self.recent = input;
+        let (sample, depth) = self.detector.push(input, amount);
+        let mut output = self.filter(sample, position, depth);
 
         crate::noise::xorshift(&mut self.seed);
         if precision.is_single() {
@@ -64,16 +57,9 @@ impl Channel {
         output
     }
 
-    fn track_curvature(&mut self, input: f64, amount: f64) -> f64 {
-        let change = (input - self.recent) - (self.recent - self.delayed);
-        self.envelope = (self.envelope + change.abs()) * 0.9;
-        (self.envelope.min(FRAC_PI_2).sin() * amount).min(GAINS.len() as f64)
-    }
-
-    fn filter(&mut self, position: usize, depth: f64) -> f64 {
+    fn filter(&mut self, mut sample: f64, position: usize, depth: f64) -> f64 {
         let full = depth.floor() as usize;
         let fraction = depth - full as f64;
-        let mut sample = self.delayed;
         let mut partial = 0.0;
         let mut remaining = self.history.as_mut_slice();
 
@@ -130,7 +116,7 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let amount = (f64::from(params[0]) * 0.95).powi(2) * 8.0 * math::scale(sample_rate);
+        let amount = slew::depth_scale(params[0], sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
             *l = self.left.process(*l, amount, self.position, precision);
             *r = self.right.process(*r, amount, self.position, precision);

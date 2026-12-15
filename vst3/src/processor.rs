@@ -2,16 +2,17 @@
 mod audio;
 
 use audio::{Audio, precision};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use airwindows_dsp::Descriptor;
 use atomic_refcell::AtomicRefCell;
 use vst3::Steinberg::Vst::{
     BusDirection, BusDirections, BusDirections_, BusInfo, BusInfo_, BusType, BusTypes_,
-    IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait, IParamValueQueueTrait,
-    IParameterChanges, IParameterChangesTrait, IProcessContextRequirements,
-    IProcessContextRequirementsTrait, IoMode, MediaType, MediaTypes_, ProcessData, ProcessSetup,
-    RoutingInfo, SpeakerArr, SpeakerArrangement, kInfiniteTail,
+    IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait, IConnectionPoint,
+    IConnectionPointTrait, IMessage, IParamValueQueueTrait, IParameterChanges,
+    IParameterChangesTrait, IProcessContextRequirements, IProcessContextRequirementsTrait, IoMode,
+    MediaType, MediaTypes_, ProcessData, ProcessSetup, RoutingInfo, SpeakerArr, SpeakerArrangement,
+    kInfiniteTail,
 };
 use vst3::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, kInvalidArgument, kNotImplemented,
@@ -26,7 +27,7 @@ const MAX_BLOCK_FRAMES: i32 = 1_048_576;
 
 pub(crate) struct Processor {
     state: State,
-    latency: AtomicU32,
+    sample_rate: AtomicU64,
     engine: AtomicRefCell<Engine>,
 }
 
@@ -34,14 +35,37 @@ impl Processor {
     pub(crate) fn new(desc: &'static Descriptor) -> Self {
         Self {
             state: State::new(desc),
-            latency: AtomicU32::new(desc.latency_at(44_100.0)),
+            sample_rate: AtomicU64::new(44_100.0_f64.to_bits()),
             engine: AtomicRefCell::new(Engine::new(desc)),
         }
     }
 }
 
 impl Class for Processor {
-    type Interfaces = (IComponent, IAudioProcessor, IProcessContextRequirements);
+    type Interfaces = (
+        IComponent,
+        IAudioProcessor,
+        IProcessContextRequirements,
+        IConnectionPoint,
+    );
+}
+
+// Communication is one-way. Retaining the controller here would form a cycle.
+impl IConnectionPointTrait for Processor {
+    unsafe fn connect(&self, _: *mut IConnectionPoint) -> tresult {
+        kResultOk
+    }
+    unsafe fn disconnect(&self, _: *mut IConnectionPoint) -> tresult {
+        self.state.disconnect();
+        kResultOk
+    }
+    unsafe fn notify(&self, message: *mut IMessage) -> tresult {
+        // SAFETY: The peer owns the message throughout this callback.
+        let Some(message) = (unsafe { ComRef::from_raw(message) }) else {
+            return kInvalidArgument;
+        };
+        crate::setup::receive(&self.state, message)
+    }
 }
 
 impl IPluginBaseTrait for Processor {
@@ -190,7 +214,8 @@ impl IAudioProcessorTrait for Processor {
     }
 
     unsafe fn getLatencySamples(&self) -> u32 {
-        self.latency.load(Ordering::Relaxed)
+        let rate = f64::from_bits(self.sample_rate.load(Ordering::Relaxed));
+        self.state.latency(rate)
     }
 
     unsafe fn setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {
@@ -207,9 +232,10 @@ impl IAudioProcessorTrait for Processor {
         let Ok(mut engine) = self.engine.try_borrow_mut() else {
             return kResultFalse;
         };
-        let latency = self.state.desc.latency_at(setup.sampleRate);
+        let latency = self.state.desc.max_latency_at(setup.sampleRate);
         engine.setup(setup.sampleRate, setup.maxSamplesPerBlock as usize, latency);
-        self.latency.store(latency, Ordering::Relaxed);
+        self.sample_rate
+            .store(setup.sampleRate.to_bits(), Ordering::Relaxed);
         kResultOk
     }
 
@@ -336,14 +362,24 @@ fn advance_queue(
     if id as usize >= state.len() {
         return n;
     }
+    // Some hosts deliver setup changes as a last-sample point. Apply
+    // the final valid choice to the whole block, never split the audio.
+    let setup = state.desc.setup_parameter() == Some(id as usize);
+    let mut choice = None;
     while let Some((offset, value)) = point(*cursor) {
         if value.is_finite() && (n == 0 || (0..n).contains(&(offset as usize))) {
-            if n > 0 && offset as usize > at {
+            if setup {
+                choice = Some(value);
+            } else if n > 0 && offset as usize > at {
                 return offset as usize;
+            } else {
+                state.set(id, value);
             }
-            state.set(id, value);
         }
         *cursor += 1;
+    }
+    if let Some(value) = choice {
+        state.queue_setup(id as usize, value);
     }
     n
 }
@@ -352,6 +388,45 @@ fn advance_queue(
 mod tests {
     use super::*;
     use airwindows_dsp::CATALOG;
+
+    #[test]
+    fn delayed_echoes_do_not_undo_a_later_latency_notification() {
+        let desc = CATALOG.iter().find(|d| d.name == "Madoggy").unwrap();
+        let state = State::new(desc);
+        let id = desc.setup_parameter().unwrap() as u32;
+        let flush = |value| {
+            advance_queue(&state, id, &mut 0, 0, 0, |i| (i == 0).then_some((0, value)));
+        };
+        assert_eq!(state.receive_setup(1.0), kResultOk);
+        assert_eq!(state.receive_setup(0.0), kResultOk);
+        flush(1.0);
+        assert_eq!(state.latency(48_000.0), 0);
+        flush(0.0);
+        flush(1.0);
+        assert_eq!(state.latency(48_000.0), 84);
+        assert_eq!(state.receive_setup(0.0), kResultOk);
+        state.disconnect();
+        flush(1.0);
+        assert_eq!(state.latency(48_000.0), 84);
+    }
+
+    #[test]
+    fn setup_changes_cannot_split_audio() {
+        let desc = CATALOG.iter().find(|d| d.name == "Madoggy").unwrap();
+        let state = State::new(desc);
+        let id = desc.setup_parameter().unwrap() as u32;
+        assert_eq!(state.latency(48_000.0), 80);
+        for n in [0, 256] {
+            let points = [(0, 0.0), (3, 1.0)];
+            let end = advance_queue(&state, id, &mut 0, 0, n, |i| {
+                points.get(i as usize).copied()
+            });
+            assert_eq!(end, n);
+            assert_eq!(state.latency(48_000.0), 84);
+            state.set(id, 0.0);
+            assert_eq!(state.latency(48_000.0), 0);
+        }
+    }
 
     #[test]
     fn invalid_automation_never_splits_a_block_or_masks_the_next_point() {

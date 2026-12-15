@@ -5,6 +5,7 @@ mod profile;
 
 use airwindows_dsp::{Descriptor, CATALOG};
 use profile::{path_error, Profile};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
@@ -146,9 +147,69 @@ fn compare(effect: &Descriptor, data: &[u8], mode: RenderMode) -> io::Result<Sta
     Ok(stats)
 }
 
+fn upstream_effects(
+    profile: Profile,
+    manifest: &str,
+    names: &[String],
+) -> io::Result<Vec<&'static Descriptor>> {
+    if manifest.is_empty() {
+        return Err(io::Error::other("reference generation incomplete"));
+    }
+    let mut available = BTreeSet::new();
+    for name in manifest.lines() {
+        if !available.insert(name) {
+            return Err(io::Error::other(format!("duplicate reference for {name}")));
+        }
+    }
+    let mut catalog = BTreeMap::new();
+    for effect in CATALOG {
+        if catalog.insert(effect.name, effect).is_some() {
+            return Err(io::Error::other(format!(
+                "duplicate Rust effect {}",
+                effect.name
+            )));
+        }
+        // Only the complete double/AU profile includes every upstream port.
+        if names.is_empty()
+            && !profile.single
+            && effect.parent.is_none()
+            && !available.contains(effect.name)
+        {
+            return Err(io::Error::other(format!(
+                "missing reference for {}",
+                effect.name
+            )));
+        }
+    }
+    let resolve = |name: &str| {
+        let Some(&effect) = catalog.get(name) else {
+            return Err(io::Error::other(format!(
+                "{name} missing from Rust catalog"
+            )));
+        };
+        if let Some(parent) = effect.parent {
+            return Err(io::Error::other(format!(
+                "{name} is a fork variant. Compare {parent} against upstream."
+            )));
+        }
+        if !available.contains(name) {
+            return Err(io::Error::other(format!(
+                "{name} absent from {}",
+                profile.dir().display()
+            )));
+        }
+        Ok(effect)
+    };
+    if names.is_empty() {
+        manifest.lines().map(resolve).collect()
+    } else {
+        names.iter().map(|name| resolve(name)).collect()
+    }
+}
+
 fn main() -> io::Result<ExitCode> {
     let (profile, args) = Profile::parse(std::env::args_os().skip(1));
-    let mut names = args
+    let names = args
         .into_iter()
         .map(|arg| {
             arg.into_string().map_err(|name| {
@@ -172,32 +233,13 @@ fn main() -> io::Result<ExitCode> {
         let path = dir.join(file);
         fs::read_to_string(&path).map_err(path_error(&path))
     };
-    let manifest = read_manifest("effects.txt")?;
-    if manifest.is_empty() {
-        return Err(io::Error::other("reference generation incomplete"));
-    }
+    let effects = upstream_effects(profile, &read_manifest("effects.txt")?, &names)?;
     let float_effects = read_manifest("float-effects.txt")?;
-    if names.is_empty() {
-        names.extend(manifest.lines().map(str::to_owned));
-        if !profile.single && names.len() != CATALOG.len() {
-            return Err(io::Error::other("reference and Rust catalog sizes differ"));
-        }
-    }
-    if let Some(name) = names.iter().find(|n| !manifest.lines().any(|s| s == *n)) {
-        return Err(io::Error::other(format!(
-            "{name} absent from {}",
-            dir.display()
-        )));
-    }
     let mut failed = 0;
     let mut exact = 0;
     let mut total = Stats::default();
-    for name in &names {
-        let Some(effect) = CATALOG.iter().find(|d| d.name == name) else {
-            eprintln!("{name} missing from Rust catalog");
-            failed += 1;
-            continue;
-        };
+    for &effect in &effects {
+        let name = effect.name;
         let path = dir.join(format!("{name}.bin"));
         let data = fs::read(&path).map_err(path_error(&path))?;
         let mode = if profile.single {
@@ -230,10 +272,10 @@ fn main() -> io::Result<ExitCode> {
             }
         }
     }
-    let passed = names.len() - failed;
+    let passed = effects.len() - failed;
     writeln!(io::stdout().lock(),
         "{passed}/{} effects within {TOLERANCE:e}, {exact} exact. Peak error among passes {:.4e}. {} of {} rendered cases differed, {} stereo frames compared.",
-        names.len(), total.peak, total.failed, total.cases, total.frames
+        effects.len(), total.peak, total.failed, total.cases, total.frames
     )?;
     Ok(if failed == 0 && passed > 0 {
         ExitCode::SUCCESS
@@ -244,8 +286,46 @@ fn main() -> io::Result<ExitCode> {
 
 #[cfg(test)]
 mod tests {
-    use super::{compare, Descriptor, RenderMode, CATALOG};
+    use super::{compare, upstream_effects, Descriptor, Profile, RenderMode, CATALOG};
     use std::io;
+
+    #[test]
+    fn full_comparison_requires_each_upstream_port_exactly_once() {
+        let profile = Profile::default();
+        let mut original: Vec<_> = CATALOG
+            .iter()
+            .filter(|d| d.parent.is_none())
+            .map(|d| d.name)
+            .collect();
+        let effects = upstream_effects(profile, &original.join("\n"), &[])
+            .expect("all upstream ports have references");
+        assert_eq!(effects.len(), original.len());
+        assert!(effects.iter().all(|d| d.parent.is_none()));
+
+        original.push("Madoggy");
+        assert!(upstream_effects(profile, &original.join("\n"), &[]).is_err());
+        original.pop();
+        let first = original[0];
+        for replacement in [first, "Madoggy", "Unknown"] {
+            original[1] = replacement;
+            assert!(upstream_effects(profile, &original.join("\n"), &[]).is_err());
+        }
+    }
+
+    #[test]
+    fn subsets_and_single_precision_still_require_upstream_processors() {
+        for single in [false, true] {
+            let profile = Profile {
+                single,
+                upstream: true,
+            };
+            let names = ["Mackity".to_owned()];
+            assert!(upstream_effects(profile, "Mackity", &names).is_ok());
+            assert!(upstream_effects(profile, "Slew4", &names).is_err());
+            assert!(upstream_effects(profile, "Madoggy", &["Madoggy".to_owned()]).is_err());
+            assert_eq!(upstream_effects(profile, "Mackity", &[]).is_ok(), single);
+        }
+    }
 
     // One one-frame block in the host's binary format.
     fn fixture(right_output: f64) -> Vec<u8> {

@@ -21,7 +21,10 @@ fn sample(channel: usize, index: usize) -> f32 {
 fn check_parameter(unit: &Unit, desc: &Descriptor, index: usize) -> Result<()> {
     let param = &desc.params[index];
     let id = index as u32;
-    let (name, default) = unit.parameter_info(id)?;
+    let (name, default, setup) = unit.parameter_info(id)?;
+    if setup != (desc.setup_parameter() == Some(index)) {
+        return Err(format!("unexpected NonRealTime flag on {name:?}"));
+    }
     if default != param.default || name != param.name {
         return Err(format!("unexpected name or default {name:?} = {default}"));
     }
@@ -64,6 +67,12 @@ fn verify(component: &Component, desc: &Descriptor, rate: f64) -> Result<()> {
         return Err("accepted a NaN parameter value".into());
     }
     unit.check_invalid_state()?;
+    if desc.name == "Madoggy"
+        && (unit.display(2, unit.parameter(2)?)?.0 != "4x"
+            || unit.display(3, unit.parameter(3)?)?.0 != "1202")
+    {
+        return Err("expected 4x oversampling and the 1202 input by default".into());
+    }
     let state = unit.preset()?;
     let expected = format!("rs{}", desc.name);
     if native::preset_name(&state).as_deref() != Some(&expected) {
@@ -85,23 +94,76 @@ fn verify(component: &Component, desc: &Descriptor, rate: f64) -> Result<()> {
     }
     let channels = if desc.mono { 1 } else { 2 };
     unit.initialize(rate, channels)?;
+    check_latency(&unit, rate, desc.latency_at(rate))?;
+    // The oversized request must fail before the unit touches any samples.
+    unit.render(channels, 0, MAX + 1, true)?;
+
+    let mut params: Vec<_> = desc.params.iter().map(|p| p.default).collect();
+    // A second wet pass after advancing the bypassed DSP catches incomplete reset.
+    for bypass in [false, true, false] {
+        unit.restore(&state)?;
+        unit.reset(bypass)?;
+        check_render(&unit, desc, rate, channels, bypass, &params)?;
+    }
+    if let Some(index) = desc.setup_parameter() {
+        if unit.set_parameter(index as u32, 0.0, 1).is_ok() {
+            return Err("accepted a setup change within a block".into());
+        }
+        check_setup_choices(&unit, desc, rate, channels, index, &mut params)?;
+        if desc.name == "Madoggy" {
+            params[3] = 0.0;
+            check_setup_choices(&unit, desc, rate, channels, index, &mut params)
+                .map_err(|e| format!("Original input: {e}"))?;
+        }
+    }
+    unit.close()
+}
+
+fn check_setup_choices(
+    unit: &Unit,
+    desc: &Descriptor,
+    rate: f64,
+    channels: u32,
+    index: usize,
+    params: &mut [f32],
+) -> Result<()> {
+    let steps = desc.menu_steps(index);
+    for step in 0..=steps {
+        params[index] = step as f32 / steps as f32;
+        for (id, &value) in params.iter().enumerate() {
+            unit.set_parameter(id as u32, value, 0)?;
+        }
+        let delay = desc.configured_latency(rate, |i| params[i]);
+        check_latency(unit, rate, delay)?;
+        let preset = unit.preset()?;
+        // Change every control, including compensation, before recalling the preset.
+        for (id, &value) in params.iter().enumerate() {
+            unit.set_parameter(id as u32, if value == 0.0 { 1.0 } else { 0.0 }, 0)?;
+        }
+        unit.restore(&preset)?;
+        for (id, &value) in params.iter().enumerate() {
+            if unit.parameter(id as u32)? != value {
+                return Err(format!("preset lost parameter {id} at setup choice {step}"));
+            }
+        }
+        check_latency(unit, rate, delay)?;
+        for bypass in [true, false] {
+            unit.reset(bypass)?;
+            check_render(unit, desc, rate, channels, bypass, params)
+                .map_err(|e| format!("setup choice {step}: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn check_latency(unit: &Unit, rate: f64, delay: u32) -> Result<()> {
     let latency = unit.latency()? * rate;
-    let delay = desc.latency_at(rate);
     if !latency.is_finite() || (latency - f64::from(delay)).abs() >= 1e-9 {
         return Err(format!(
             "reported {latency} samples of latency, expected {delay}"
         ));
     }
-    // The oversized request must fail before the unit touches any samples.
-    unit.render(channels, 0, MAX + 1, true)?;
-
-    // A second wet pass after advancing the bypassed DSP catches incomplete reset.
-    for bypass in [false, true, false] {
-        unit.restore(&state)?;
-        unit.reset(bypass)?;
-        check_render(&unit, desc, rate, channels, bypass)?;
-    }
-    unit.close()
+    Ok(())
 }
 
 fn check_render(
@@ -110,16 +172,18 @@ fn check_render(
     rate: f64,
     channels: u32,
     bypass: bool,
+    params: &[f32],
 ) -> Result<()> {
     let mut direct = (desc.create)();
-    let mut params: Vec<_> = desc.params.iter().map(|p| p.default).collect();
-    let delay = desc.latency_at(rate) as usize;
+    let mut params = params.to_vec();
+    let delay = desc.configured_latency(rate, |i| params[i]) as usize;
     let mut offset = 0;
     for frames in [1, 53, MAX, 87]
         .into_iter()
         .chain(std::iter::repeat_n(MAX, delay / MAX))
     {
-        let automate = !bypass && !params.is_empty() && frames == 87;
+        let automate =
+            !bypass && !params.is_empty() && desc.setup_parameter() != Some(0) && frames == 87;
         if automate {
             // Submit changes in reverse order to verify sample offsets.
             unit.set_parameter(0, 0.32, 64)?;

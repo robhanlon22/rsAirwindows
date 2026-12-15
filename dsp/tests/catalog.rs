@@ -19,7 +19,28 @@ fn plugin_names_are_unambiguous_with_and_without_the_prefix() {
 fn catalog_is_complete() {
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
-    assert_eq!(CATALOG.len(), 567);
+    let upstream: HashSet<_> = CATALOG
+        .iter()
+        .filter(|d| d.parent.is_none())
+        .map(|d| d.name)
+        .collect();
+    assert_eq!(upstream.len(), 567);
+    let variants: HashSet<_> = CATALOG
+        .iter()
+        .filter_map(|d| {
+            let parent = d.parent?;
+            assert!(upstream.contains(parent), "missing parent of {}", d.name);
+            Some((d.name, d.id, parent))
+        })
+        .collect();
+    assert_eq!(
+        variants,
+        HashSet::from([
+            ("ClipOnly3Mod", "rsC3md", "ClipOnly3"),
+            ("Madoggy", "rsMdog", "Mackity"),
+            ("Slew4Mod", "rsS4md", "Slew4"),
+        ])
+    );
     assert_eq!(CATALOG.iter().filter(|d| d.mono).count(), 24);
     for d in CATALOG {
         assert!(
@@ -35,6 +56,27 @@ fn catalog_is_complete() {
                 d.name,
                 p.name
             );
+        }
+    }
+}
+
+#[test]
+fn configured_latency_stays_within_the_reserved_history() {
+    for d in CATALOG {
+        for rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
+            let default = d.latency_at(rate);
+            let capacity = d.max_latency_at(rate);
+            assert!(default <= capacity);
+            if let Some(index) = d.setup_parameter() {
+                assert_eq!(d.configured_latency(rate, |_| f32::NAN), default);
+                let steps = d.menu_steps(index);
+                assert!(steps > 0);
+                let delays = (-1..=steps as i32 + 1)
+                    .map(|i| d.configured_latency(rate, |_| i as f32 / steps as f32));
+                assert_eq!(delays.max(), Some(capacity));
+            } else {
+                assert_eq!(default, d.configured_latency(rate, |_| unreachable!()));
+            }
         }
     }
 }

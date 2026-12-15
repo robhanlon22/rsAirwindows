@@ -14,6 +14,18 @@ The first comparison uses the 540 original VST double-precision processors and t
 
 The C++ test hosts run as separate processes. Neither their code nor the original processors are linked into the Rust binaries. Each profile has a separate cache under `target/`. After changes to Rust code, rerun just the comparison commands. Add effect names after `--` for a narrower comparison.
 
+## Fork variants
+
+The full double/AU comparison requires one reference for each of the 567 Rust descriptors without a parent. The single-precision run covers the VST subset. Both profiles reject duplicate reference names and reject fork variants as comparison targets, including with `--upstream`. Use canonical upstream names for focused comparisons, for example `cargo run --locked --release -p airwindows-validation -- ClipOnly3 Mackity Slew4`.
+
+The three additional processors have independent sound and timing requirements. When a parent changes, run `cargo test --locked -p airwindows-dsp` and the [native host checks](../README.md#verify) for the parent and its variant. Compare variant renders to their own baselines at matching controls and sample rates. Record any deliberate differences separately from the C++ pass counts.
+
+| Upstream parent | Fork variant | Check when the parent changes |
+| --- | --- | --- |
+| ClipOnly3 | rsClipOnly3Mod | Clipping transitions at each lookahead length, with Moving Ceiling off and on. |
+| Mackity | rsMadoggy | Both input models, gain and oversampling from 1× to 8×. Verify the reported and bypass delays after setup changes. |
+| Slew4 | rsSlew4Mod | Independent channel depths, alias suppression and impulse alignment across the 88.2 kHz oversampling switch. |
+
 ## What the test checks
 
 Each processor receives asymmetric impulses, two tones per channel and a silent tail over nine blocks of 1 to 2,048 frames. Each rate starts with a fresh instance and a fresh reference process so static noise sources start in the same state.

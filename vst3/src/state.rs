@@ -1,6 +1,6 @@
 //! Atomically published parameter values and versioned VST3 state chunks.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use airwindows_dsp::Descriptor;
 use vst3::ComRef;
@@ -15,12 +15,17 @@ const MAGIC: &[u8; 4] = b"rsV1";
 const COUNT_OFFSET: usize = MAGIC.len() + size_of::<TUID>();
 const HEADER_LEN: usize = COUNT_OFFSET + size_of::<u32>();
 
+// Keep ownership and the Float32 value in one atomic word. A queued echo
+// of an earlier edit must not race a newer UI message and undo compensation.
+// Only the low 32 bits belong to the saved state format.
+const AWAITING_ECHO: u64 = 1 << 32;
+
 /// One normalized value per parameter followed by bypass. The host may
 /// request a snapshot concurrently with processing, so neither path borrows
 /// the other's memory. The audio thread never waits for a state operation.
 pub(crate) struct State {
     pub(crate) desc: &'static Descriptor,
-    values: Box<[AtomicU32]>,
+    values: Box<[AtomicU64]>,
 }
 
 impl State {
@@ -28,10 +33,14 @@ impl State {
         let values = desc
             .params
             .iter()
-            .map(|p| AtomicU32::new(p.default.to_bits()))
-            .chain(std::iter::once(AtomicU32::new(0)))
+            .map(|p| AtomicU64::new(u64::from(p.default.to_bits())))
+            .chain(std::iter::once(AtomicU64::new(0)))
             .collect();
         Self { desc, values }
+    }
+
+    pub(crate) fn latency(&self, rate: f64) -> u32 {
+        self.desc.configured_latency(rate, |i| self.get(i as u32))
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -45,7 +54,7 @@ impl State {
     pub(crate) fn get(&self, id: u32) -> f32 {
         self.values
             .get(id as usize)
-            .map_or(0.0, |v| f32::from_bits(v.load(Ordering::Relaxed)))
+            .map_or(0.0, |v| f32::from_bits(v.load(Ordering::Relaxed) as u32))
     }
 
     pub(crate) fn set(&self, id: u32, value: f64) -> tresult {
@@ -60,8 +69,49 @@ impl State {
         } else {
             value.clamp(0.0, 1.0) as f32
         };
-        slot.store(normalized.to_bits(), Ordering::Relaxed);
+        slot.store(u64::from(normalized.to_bits()), Ordering::Relaxed);
         kResultOk
+    }
+
+    pub(crate) fn receive_setup(&self, value: f64) -> tresult {
+        let Some(index) = self.desc.setup_parameter() else {
+            return kResultFalse;
+        };
+        if !(0.0..=1.0).contains(&value) {
+            return kInvalidArgument;
+        }
+        let bits = u64::from((value as f32).to_bits());
+        self.values[index].store(AWAITING_ECHO | bits, Ordering::Relaxed);
+        kResultOk
+    }
+
+    pub(crate) fn disconnect(&self) {
+        if let Some(index) = self.desc.setup_parameter() {
+            self.values[index].fetch_and(!AWAITING_ECHO, Ordering::Relaxed);
+        }
+    }
+
+    /// Queue-only hosts can change setup directly. After a controller
+    /// message, wait for the same menu choice to reach the audio queue.
+    /// A concurrent controller edit or preset always wins the exchange.
+    pub(crate) fn queue_setup(&self, index: usize, value: f64) {
+        let slot = &self.values[index];
+        let current = slot.load(Ordering::Relaxed);
+        let incoming = value.clamp(0.0, 1.0) as f32;
+        if current & AWAITING_ECHO != 0 {
+            let selected = f32::from_bits(current as u32);
+            if self.desc.menu_index(index, f64::from(selected))
+                != self.desc.menu_index(index, f64::from(incoming))
+            {
+                return;
+            }
+        }
+        let _ = slot.compare_exchange(
+            current,
+            u64::from(incoming.to_bits()),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
     }
 
     fn chunk_len(&self) -> usize {
@@ -81,7 +131,7 @@ impl State {
         let mut bytes = Vec::with_capacity(self.chunk_len());
         bytes.extend_from_slice(&self.header());
         for value in &self.values {
-            bytes.extend_from_slice(&value.load(Ordering::Relaxed).to_le_bytes());
+            bytes.extend_from_slice(&(value.load(Ordering::Relaxed) as u32).to_le_bytes());
         }
         bytes
     }
@@ -174,6 +224,31 @@ fn transfer(
 mod tests {
     use super::*;
     use airwindows_dsp::CATALOG;
+
+    #[test]
+    fn madoggy_restores_circuit_and_compensation_together() {
+        let desc = airwindows_dsp::CATALOG
+            .iter()
+            .find(|d| d.name == "Madoggy")
+            .unwrap();
+        let state = State::new(desc);
+        let defaults = state.encode();
+        assert_eq!(state.receive_setup(2.0 / 3.0), kResultOk);
+        assert_eq!(state.encode(), defaults);
+        assert_eq!(state.restore(&defaults), kResultOk);
+        state.queue_setup(2, 1.0);
+        assert_eq!(state.latency(48_000.0), 84);
+        assert_eq!(state.get(3), 1.0);
+        state.set(2, 1.0 / 3.0);
+        state.set(3, 0.0);
+        let original = state.encode();
+        assert_eq!(state.restore(&defaults), kResultOk);
+        assert_eq!(state.get(3), 1.0);
+        assert_eq!(state.latency(96_000.0), 80);
+        assert_eq!(state.restore(&original), kResultOk);
+        assert_eq!(state.get(3), 0.0);
+        assert_eq!(state.latency(96_000.0), 64);
+    }
 
     #[test]
     fn partial_stream_transfers_resume_at_the_next_byte() {
