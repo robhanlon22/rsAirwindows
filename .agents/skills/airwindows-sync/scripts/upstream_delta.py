@@ -46,10 +46,21 @@ def main():
     before, old = snapshot(args.base)
     after, new = snapshot(args.candidate)
     print(f"{before} -> {after}")
-    report_changes(old, new)
+    manual_sources = git(
+        "diff", "--name-only", "--no-renames", before, after, "--", "Airwindopedia.txt", "what.txt"
+    ).splitlines()
+    report_changes(old, new, manual_sources)
 
 
-def report_changes(old, new):
+def manual_action(prior, current):
+    if not prior:
+        return "Add page if ported"
+    if not current:
+        return "Check retained port"
+    return "Review page"
+
+
+def report_changes(old, new, manual_sources=()):
     for tree in TREES:
         old_count = sum(tree in item for item in old.values())
         new_count = sum(tree in item for item in new.values())
@@ -60,14 +71,18 @@ def report_changes(old, new):
         if missing:
             print(f"Check {name}: missing from {', '.join(missing)}")
 
-    print("Effect\tReference source\tChanged trees\tFork review")
+    if manual_sources:
+        print("Manual sources changed: " + ", ".join(manual_sources))
+
+    print("Effect\tReference source\tChanged trees\tFork review\tManual")
     for name in sorted(old.keys() | new.keys()):
         prior, current = old.get(name, {}), new.get(name, {})
         changed = [tree for tree in TREES if prior.get(tree) != current.get(tree)]
         if changed:
             review = f"Review {VARIANTS[name]}" if name in VARIANTS else "-"
             transition = f"{source(prior)} -> {source(current)}"
-            print(name, transition, ", ".join(changed), review, sep="\t")
+            action = manual_action(prior, current)
+            print(name, transition, ", ".join(changed), review, action, sep="\t")
 
 
 if __name__ == "__main__":
