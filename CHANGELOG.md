@@ -69,6 +69,7 @@ Twelve reverbs now advance the right ZA and ZB delays once each. The fifth stage
 
 ### DSP maintenance
 
+- **Pockey**, **DeRez**, **DeRez2** and **BitGlitter** skip repeated quantizer subtractions where the rounding step stays constant. DeRez and DeRez2 also clear subnormal values in the resolution smoother.
 - Finished splitting the long sample loops into named stages across all 567 effects. Related effects now share parameter ramps, interpolation, clipping, tape processing, response tables, filters, reverb networks and dithering. Controls, plug-in IDs and saved parameter order are unchanged.
 - ConsoleR, ConsoleX3 and several dynamics processors share their signal paths with their mono versions. In stereo, linked compressors still advance the detector once per frame. The mono versions keep independent histories.
 - MV and MV2 now use one stereo delay per all-pass stage, reducing the delay samples stored per instance from 3,782,784 bytes to 1,890,976 bytes.
@@ -84,6 +85,10 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 ### Stability under automation and overload
 
+- **Dirt** and **ConsoleX2Pre** limit the energy carried into a new filter tuning. Rapid cutoff changes could produce large spikes even after input stopped. **Distance** rescales its detector history when the distance or sample rate changes.
+- **Console8** keeps the offset follower stable on sustained overload. **FatEQ** limits its cut curve before it reaches the next crossover. **ToTape5** clears unstable head bump feedback. These changes prevent nonfinite samples from persisting after a loud passage.
+- **PurestConsole3Channel**, **PurestConsole3Buss** and the corresponding **EveryConsole** modes bound their ninth-order curves. **PurestWarm3**, **RetroBass**, **ConsoleR** and **ConsoleRMono** share ChannelX’s bounded bias curve. **HardVacuum** limits the wet signal between drive stages. These guards change the sound when those stages overload.
+- **StereoChorus** uses a wider accumulator for interpolation. Adjacent delay samples with opposite polarities could wrap the correction or panic in debug builds.
 - **BassKit, Deckwrecka and DubSub2** contain runaway bass feedback after extreme transients. **Channel8, Channel9 and ChannelX** clear the affected filter history if overload would make the bass filter unstable. ChannelX also bounds the bias and drive stages to prevent infinite 32-bit output after a large impulse.
 - **GlitchShifter and TripleSpread** use explicit wrapping arithmetic for fixed-width sample calculations. This keeps the optimized result and prevents integer overflow panics in debug builds.
 - **PunchyGuitar** now allocates history for all 16 stages. The old 12-stage buffer was too short even at the default setting.
@@ -97,6 +102,8 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 ### Host behavior
 
+- **AUv2** checks direct sample offsets against the current render length, discards schedules after rejected pulls and clears stale silence flags before pulling fresh input. Out-of-order events are sorted once in place, preserving host order for ties.
+- **VST3** honors bus deactivation and the sample format chosen at setup. Hosts can flush parameter changes with zero channels. The processor reads each automation point once and still applies valid changes after a failed point read.
 - **AUv2** now reuses a successful render when another consumer requests the same timestamp and frame count. Each consumer gets its own copy. Repeated requests preserve direct parameter changes without pulling new input or advancing the filters and bypass delay.
 - **AUv2** supports user preset names through `PresentPreset` and saves them in `ClassInfo`. It validates each batch of immediate `AudioUnitScheduleParameters` events before applying it. Changes scheduled in a pre-render callback apply only to that block. Cached and failed renders discard those events, including changes at frame zero.
 - **AUv2** negotiates the input format from the connected source bus. Connecting a 48 kHz source to a unit with 48 kHz output now works without separately setting the input rate. Invalid replacements preserve the working connection.
@@ -106,6 +113,7 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 ### Build and verification
 
+- Added a [catalog-wide allocation test](dsp/tests/realtime.rs) for rendering and resetting processors. The counting allocator is confined to the test binary.
 - Replaced combined binaries with one optimized processor per bundle. The packager uses full link-time optimization and dead stripping, checks each compiler input list, strips local build paths, signs each bundle ad hoc and verifies the archives.
 - Added selective builds and native tests accepting either spelling of each effect name. Fixed standalone module-name collisions with Biquad, Noise and Reverb. Each selection ZIP contains only the selected effects and notices.
 - Check all requested outputs for symlinks, unrelated files, conflicting bundle IDs and incompatible ZIPs before replacing any bundle. Retry temporary-directory cleanup once if Finder creates a file during removal.

@@ -20,7 +20,12 @@ use vst3::Steinberg::{
 };
 use vst3::{Class, ComRef};
 
-use crate::{Role, engine::Engine, state::State, wide};
+use crate::{
+    Role,
+    engine::{Buses, Cursor, Engine},
+    state::State,
+    wide,
+};
 
 // Limit memory reserved from the host-provided maximum block length.
 const MAX_BLOCK_FRAMES: i32 = 1_048_576;
@@ -140,13 +145,21 @@ impl IComponentTrait for Processor {
         media: MediaType,
         dir: BusDirection,
         index: i32,
-        _: TBool,
+        active: TBool,
     ) -> tresult {
-        if valid_bus(media, dir, index) {
-            kResultOk
-        } else {
-            kInvalidArgument
+        if !valid_bus(media, dir, index) {
+            return kInvalidArgument;
         }
+        let Ok(mut engine) = self.engine.try_borrow_mut() else {
+            return kResultFalse;
+        };
+        let buses = engine.buses.get_or_insert_default();
+        if dir == BusDirections_::kInput as i32 {
+            buses.input = active != 0;
+        } else {
+            buses.output = active != 0;
+        }
+        kResultOk
     }
 
     unsafe fn setActive(&self, active: TBool) -> tresult {
@@ -223,9 +236,11 @@ impl IAudioProcessorTrait for Processor {
         let Some(setup) = (unsafe { setup.as_ref() }) else {
             return kInvalidArgument;
         };
+        let Some(precision) = precision(setup.symbolicSampleSize) else {
+            return kResultFalse;
+        };
         if !(44_100.0..=192_000.0).contains(&setup.sampleRate)
             || !(1..=MAX_BLOCK_FRAMES).contains(&setup.maxSamplesPerBlock)
-            || precision(setup.symbolicSampleSize).is_none()
         {
             return kResultFalse;
         }
@@ -233,7 +248,12 @@ impl IAudioProcessorTrait for Processor {
             return kResultFalse;
         };
         let latency = self.state.desc.max_latency_at(setup.sampleRate);
-        engine.setup(setup.sampleRate, setup.maxSamplesPerBlock as usize, latency);
+        engine.setup(
+            setup.sampleRate,
+            setup.maxSamplesPerBlock as usize,
+            latency,
+            precision,
+        );
         self.sample_rate
             .store(setup.sampleRate.to_bits(), Ordering::Relaxed);
         kResultOk
@@ -266,27 +286,21 @@ impl IAudioProcessorTrait for Processor {
         if n > engine.left.len() {
             return kInvalidArgument;
         }
-        // Zero-frame flushes can have no audio buses. Still consume automation.
-        let flush = n == 0 || (data.numInputs == 0 && data.numOutputs == 0);
-        let audio = if flush {
-            None
-        } else {
-            // SAFETY: VST3 supplies live bus and channel arrays for this
-            // call. The audio buffers may alias, but cannot alias our engine.
-            let Some(audio) = (unsafe { Audio::read(data, &mut engine, n) }) else {
-                return kInvalidArgument;
-            };
-            Some(audio)
+        // SAFETY: VST3 supplies live bus and channel arrays for this
+        // call. The audio buffers may alias, but cannot alias our engine.
+        let Ok(audio) = (unsafe { Audio::read(data, &mut engine, n) }) else {
+            return kInvalidArgument;
         };
         // SAFETY: The optional queue and its points belong to this process call.
         let changes = unsafe { ComRef::from_raw(data.inputParameterChanges) };
-        engine.cursors.fill(0);
+        // SAFETY: The host lends at most one queue per parameter.
+        let count = changes.map_or(0, |c| unsafe { c.getParameterCount() }.max(0) as usize);
+        let count = count.min(engine.cursors.len());
+        engine.cursors[..count].fill(Cursor::Start);
         let mut at = 0;
         loop {
-            let end = advance(&self.state, changes, &mut engine.cursors, at, n);
-            if let Some(audio) = &audio
-                && !engine.render(&self.state, at..end, audio.precision())
-            {
+            let end = advance(&self.state, changes, &mut engine.cursors[..count], at, n);
+            if audio.is_some() && !engine.render(&self.state, at..end) {
                 return kResultFalse;
             }
             if end >= n {
@@ -296,6 +310,9 @@ impl IAudioProcessorTrait for Processor {
         }
         if let Some(audio) = audio {
             audio.write(&engine);
+            // Once a host has used both defaults, a later activation call
+            // for one bus must leave the other bus running.
+            engine.buses.get_or_insert(Buses::STEREO);
         }
         kResultOk
     }
@@ -317,26 +334,32 @@ impl IProcessContextRequirementsTrait for Processor {
 fn advance(
     state: &State,
     changes: Option<ComRef<'_, IParameterChanges>>,
-    cursors: &mut [i32],
+    cursors: &mut [Cursor],
     at: usize,
     n: usize,
 ) -> usize {
     let Some(changes) = changes else { return n };
     let mut next = n;
-    // SAFETY: ComRef keeps the host's changes interface valid for this call.
-    let count = unsafe { changes.getParameterCount() };
-    for (index, cursor) in (0..count).zip(cursors) {
+    for (index, cursor) in cursors.iter_mut().enumerate() {
+        // Do not revisit a host queue when only a different control changed.
+        match *cursor {
+            Cursor::Done => continue,
+            Cursor::Pending { offset, .. } if offset > at => {
+                next = next.min(offset);
+                continue;
+            }
+            _ => {}
+        }
         // SAFETY: Each index is within the reported count. The host lends
         // the resulting queue for the duration of this process call.
-        let Some(queue) = (unsafe { ComRef::from_raw(changes.getParameterData(index)) }) else {
+        let Some(queue) = (unsafe { ComRef::from_raw(changes.getParameterData(index as i32)) })
+        else {
+            *cursor = Cursor::Done;
             continue;
         };
         // SAFETY: These accessors take only the live borrowed queue.
         let (id, points) = unsafe { (queue.getParameterId(), queue.getPointCount()) };
-        let boundary = advance_queue(state, id, cursor, at, n, |index| {
-            if !(0..points).contains(&index) {
-                return None;
-            }
+        *cursor = advance_queue(state, id, *cursor, points, at, n, |index| {
             let mut offset = 0;
             let mut value = 0.0;
             // SAFETY: The cursor is nonnegative and below the point count.
@@ -344,7 +367,9 @@ fn advance(
             let status = unsafe { queue.getPoint(index, &raw mut offset, &raw mut value) };
             (status == kResultOk).then_some((offset, value))
         });
-        next = next.min(boundary);
+        if let Cursor::Pending { offset, .. } = *cursor {
+            next = next.min(offset);
+        }
     }
     next
 }
@@ -354,40 +379,155 @@ fn advance(
 fn advance_queue(
     state: &State,
     id: u32,
-    cursor: &mut i32,
+    cursor: Cursor,
+    points: i32,
     at: usize,
     n: usize,
     mut point: impl FnMut(i32) -> Option<(i32, f64)>,
-) -> usize {
+) -> Cursor {
     if id as usize >= state.len() {
-        return n;
+        return Cursor::Done;
     }
+    let first = match cursor {
+        Cursor::Start => 0,
+        Cursor::Pending {
+            index,
+            offset,
+            value,
+        } if offset <= at => {
+            state.set(id, value);
+            index + 1
+        }
+        _ => return cursor,
+    };
     // Some hosts deliver setup changes as a last-sample point. Apply
     // the final valid choice to the whole block, never split the audio.
     let setup = state.desc.setup_parameter() == Some(id as usize);
     let mut choice = None;
-    while let Some((offset, value)) = point(*cursor) {
+    for index in first..points {
+        let Some((offset, value)) = point(index) else {
+            continue;
+        };
         if value.is_finite() && (n == 0 || (0..n).contains(&(offset as usize))) {
             if setup {
                 choice = Some(value);
             } else if n > 0 && offset as usize > at {
-                return offset as usize;
+                return Cursor::Pending {
+                    index,
+                    offset: offset as usize,
+                    value,
+                };
             } else {
                 state.set(id, value);
             }
         }
-        *cursor += 1;
     }
     if let Some(value) = choice {
         state.queue_setup(id as usize, value);
     }
-    n
+    Cursor::Done
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use airwindows_dsp::CATALOG;
+    use std::ptr::null_mut;
+    use vst3::Steinberg::Vst::{
+        AudioBusBuffers, AudioBusBuffers__type0, ProcessModes_, SymbolicSampleSizes_,
+    };
+
+    #[test]
+    fn process_respects_setup_precision_and_active_buses() {
+        for explicit in [false, true] {
+            exercise_bus_changes(explicit);
+        }
+    }
+
+    fn exercise_bus_changes(explicit: bool) {
+        let desc = CATALOG.iter().find(|d| d.name == "Slew4").expect("Slew4");
+        let processor = Processor::new(desc);
+        processor.state.set(processor.state.bypass_id(), 1.0);
+        let mut setup = ProcessSetup {
+            processMode: ProcessModes_::kRealtime as i32,
+            symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
+            maxSamplesPerBlock: 4,
+            sampleRate: 48_000.0,
+        };
+        let mut left = [0.25, 0.5, 0.75, 1.0];
+        let mut right = [-0.25, -0.5, -0.75, -1.0];
+        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut input = AudioBusBuffers {
+            numChannels: 2,
+            silenceFlags: 0,
+            __field0: AudioBusBuffers__type0 {
+                channelBuffers64: channels.as_mut_ptr(),
+            },
+        };
+        let mut output = input;
+        let mut data = ProcessData {
+            processMode: setup.processMode,
+            symbolicSampleSize: SymbolicSampleSizes_::kSample64 as i32,
+            numSamples: 4,
+            numInputs: 1,
+            numOutputs: 1,
+            inputs: &raw mut input,
+            outputs: &raw mut output,
+            inputParameterChanges: null_mut(),
+            outputParameterChanges: null_mut(),
+            inputEvents: null_mut(),
+            outputEvents: null_mut(),
+            processContext: null_mut(),
+        };
+        let audio = MediaTypes_::kAudio as i32;
+        let ins = BusDirections_::kInput as i32;
+        let outs = BusDirections_::kOutput as i32;
+        // SAFETY: Both buses share live in-place f64 storage matching ProcessData.
+        // The disabled input can be omitted, and a flush has no audio channels.
+        unsafe {
+            assert_eq!(processor.setupProcessing(&raw mut setup), kResultOk);
+            if explicit {
+                assert_eq!(processor.activateBus(audio, ins, 0, 1), kResultOk);
+                assert_eq!(processor.activateBus(audio, outs, 0, 1), kResultOk);
+            }
+            assert_eq!(processor.setActive(1), kResultOk);
+            assert_eq!(processor.process(&raw mut data), kInvalidArgument);
+            assert_eq!(left, [0.25, 0.5, 0.75, 1.0]);
+            assert_eq!(processor.setActive(0), kResultOk);
+
+            setup.symbolicSampleSize = data.symbolicSampleSize;
+            assert_eq!(processor.setupProcessing(&raw mut setup), kResultOk);
+            let mut empty_input = AudioBusBuffers {
+                numChannels: 0,
+                ..input
+            };
+            let mut empty_output = empty_input;
+            let mut flush = ProcessData {
+                inputs: &raw mut empty_input,
+                outputs: &raw mut empty_output,
+                ..data
+            };
+            assert_eq!(processor.process(&raw mut flush), kResultOk);
+            assert_eq!(processor.setActive(1), kResultOk);
+            assert_eq!(processor.process(&raw mut data), kResultOk);
+            assert_eq!(left, [0.0, 0.0, 0.25, 0.5]);
+            assert_eq!(right, [0.0, 0.0, -0.25, -0.5]);
+
+            // A disabled input feeds silence but still lets the delayed dry
+            // signal from the previous block reach the output.
+            assert_eq!(processor.activateBus(audio, ins, 0, 0), kResultOk);
+            data.numInputs = 0;
+            data.inputs = null_mut();
+            assert_eq!(processor.process(&raw mut data), kResultOk);
+            assert_eq!(left, [0.75, 1.0, 0.0, 0.0]);
+            assert_eq!(right, [-0.75, -1.0, 0.0, 0.0]);
+
+            assert_eq!(processor.activateBus(audio, outs, 0, 0), kResultOk);
+            assert_eq!(processor.process(&raw mut data), kResultOk);
+            assert_eq!(left, [0.75, 1.0, 0.0, 0.0]);
+            assert_eq!(right, [-0.75, -1.0, 0.0, 0.0]);
+        }
+    }
 
     #[test]
     fn delayed_echoes_do_not_undo_a_later_latency_notification() {
@@ -395,7 +535,7 @@ mod tests {
         let state = State::new(desc);
         let id = desc.setup_parameter().unwrap() as u32;
         let flush = |value| {
-            advance_queue(&state, id, &mut 0, 0, 0, |i| (i == 0).then_some((0, value)));
+            advance_queue(&state, id, Cursor::Start, 1, 0, 0, |_| Some((0, value)));
         };
         assert_eq!(state.receive_setup(1.0), kResultOk);
         assert_eq!(state.receive_setup(0.0), kResultOk);
@@ -418,10 +558,10 @@ mod tests {
         assert_eq!(state.latency(48_000.0), 80);
         for n in [0, 256] {
             let points = [(0, 0.0), (3, 1.0)];
-            let end = advance_queue(&state, id, &mut 0, 0, n, |i| {
-                points.get(i as usize).copied()
+            let end = advance_queue(&state, id, Cursor::Start, points.len() as i32, 0, n, |i| {
+                Some(points[i as usize])
             });
-            assert_eq!(end, n);
+            assert!(matches!(end, Cursor::Done));
             assert_eq!(state.latency(48_000.0), 84);
             state.set(id, 0.0);
             assert_eq!(state.latency(48_000.0), 0);
@@ -429,19 +569,47 @@ mod tests {
     }
 
     #[test]
+    fn future_changes_wait_for_their_offset_without_reading_a_point_twice() {
+        let state = State::new(&CATALOG[0]);
+        let bypass = state.bypass_id();
+        let mut cursor = Cursor::Start;
+        let points = [(2, 1.0), (7, 0.0)];
+        let mut reads = [0; 2];
+        for (at, expected) in [(0, 0.0), (2, 1.0), (3, 1.0), (7, 0.0)] {
+            cursor = advance_queue(&state, bypass, cursor, 2, at, 8, |i| {
+                reads[i as usize] += 1;
+                Some(points[i as usize])
+            });
+            assert_eq!(state.get(bypass), expected, "frame {at}");
+        }
+        assert!(matches!(cursor, Cursor::Done));
+        assert_eq!(reads, [1, 1]);
+    }
+
+    #[test]
     fn invalid_automation_never_splits_a_block_or_masks_the_next_point() {
         let state = State::new(&CATALOG[0]);
         let bypass = state.bypass_id();
-        let points = [(-1, 1.0), (3, f64::NAN), (6, 0.0), (6, 1.0), (8, 0.0)];
-        let point = |i: i32| points.get(i as usize).copied();
-        let mut cursor = 0;
-        assert_eq!(advance_queue(&state, u32::MAX, &mut cursor, 0, 8, point), 8);
-        assert_eq!(advance_queue(&state, bypass, &mut cursor, 0, 8, point), 6);
+        let points = [
+            Some((-1, 1.0)),
+            Some((3, f64::NAN)),
+            Some((6, 0.0)),
+            None, // Failed getPoint must not hide the next valid change.
+            Some((6, 1.0)),
+            Some((8, 0.0)),
+        ];
+        let count = points.len() as i32;
+        let point = |i: i32| points[i as usize];
+        let skip = advance_queue(&state, u32::MAX, Cursor::Start, count, 0, 8, point);
+        assert!(matches!(skip, Cursor::Done));
+        let pending = advance_queue(&state, bypass, Cursor::Start, count, 0, 8, point);
+        assert!(matches!(pending, Cursor::Pending { offset: 6, .. }));
         assert_eq!(state.get(bypass), 0.0);
-        assert_eq!(advance_queue(&state, bypass, &mut cursor, 6, 8, point), 8);
+        let end = advance_queue(&state, bypass, pending, count, 6, 8, point);
+        assert!(matches!(end, Cursor::Done));
         assert_eq!(state.get(bypass), 1.0);
-        assert_eq!(cursor as usize, points.len());
-        assert_eq!(advance_queue(&state, bypass, &mut 0, 0, 0, point), 0);
+        let flush = advance_queue(&state, bypass, Cursor::Start, count, 0, 0, point);
+        assert!(matches!(flush, Cursor::Done));
         assert_eq!(state.get(bypass), 0.0);
     }
 }

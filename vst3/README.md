@@ -61,6 +61,11 @@ The VST3 SDK uses COM interfaces, raw pointers and three fixed export names.
 The Rust bindings declare the interface methods unsafe. The controller retains COM
 references for setup changes until disconnection or termination. The adapter
 borrows the audio buffers and copies inputs into private storage before writing
-outputs, including in-place hosts. It uses a nonblocking borrow for render
+outputs, including in-place hosts. Audio blocks must match the sample format
+selected at setup. Hosts can flush controls with zero frames, no buses or
+zero channels. Disabling the input feeds silence so tails can finish.
+Disabling the output leaves its buffers untouched and still accepts controls.
+
+The adapter uses a nonblocking borrow for render
 state and keeps host-controlled parameter values atomic. Render memory is
 allocated during setup and activation. The engine and DSP forbid unsafe code.

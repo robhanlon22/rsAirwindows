@@ -10,6 +10,7 @@ use objc2_audio_toolbox::{
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 pub(super) const MAX_CHANGES: usize = 2_048;
+const _: () = assert!(MAX_CHANGES <= u16::MAX as usize);
 
 #[derive(Debug)]
 struct Change {
@@ -17,6 +18,18 @@ struct Change {
     offset: usize,
     value: f32,
     scheduled: bool,
+    host_order: u16,
+}
+
+/// The queue is in submission order, even after a cached pull has removed
+/// some events. Preserve ties without allocating a stable sort's scratch space.
+fn order_changes(changes: &mut [Change]) {
+    if !changes.is_sorted_by_key(|c| c.offset) {
+        for (index, change) in changes.iter_mut().enumerate() {
+            change.host_order = index as u16;
+        }
+        changes.sort_unstable_by_key(|c| (c.offset, c.host_order));
+    }
 }
 
 #[derive(Debug)]
@@ -59,8 +72,6 @@ impl Controls {
         Ok(pending)
     }
 
-    // Bound both memory and work per callback. Equal-offset changes retain
-    // host order. Hosts normally submit offsets in ascending order.
     pub(super) fn queue(&self, id: usize, offset: usize, value: f32) -> Status {
         self.enqueue(std::iter::once((id, offset, value)), false)
     }
@@ -89,16 +100,15 @@ impl Controls {
             if offset == 0 && !defer {
                 self.params[id].store(value.to_bits(), Relaxed);
             } else {
-                let pos = pending.partition_point(|e| e.offset <= offset);
-                pending.insert(
-                    pos,
-                    Change {
-                        id,
-                        offset,
-                        value,
-                        scheduled,
-                    },
-                );
+                // Append in constant time. Inserting each event by offset
+                // makes a reversed batch move the entire queue repeatedly.
+                pending.push(Change {
+                    id,
+                    offset,
+                    value,
+                    scheduled,
+                    host_order: 0,
+                });
             }
         }
         Ok(())
@@ -182,6 +192,7 @@ impl Kernel {
             return Ok(());
         }
         let mut pending = controls.pending()?;
+        order_changes(&mut pending);
         if pending.last().is_some_and(|e| e.offset >= frames) {
             pending.clear();
             return Err(kAudioUnitErr_InvalidParameterValue);
@@ -303,6 +314,24 @@ mod tests {
         controls.queue(0, 2, 0.75)?;
         kernel.process(&controls, 48_000.0, 8)?;
         assert_eq!(*kernel.params, [0.75]);
+        Ok(())
+    }
+
+    #[test]
+    fn full_reverse_batches_preserve_submission_order_at_every_offset() -> Status {
+        let (controls, _) = slew();
+        let frames = MAX_CHANGES / 2;
+        for value in [0.25, 0.75] {
+            controls.schedule((0..frames).rev().map(|i| (0, i + 1, value)))?;
+        }
+        assert_eq!(controls.queue(0, 1, 0.5), Err(BUSY));
+        let mut pending = controls.pending()?;
+        order_changes(&mut pending);
+        assert_eq!(pending.len(), MAX_CHANGES);
+        for (i, pair) in pending.chunks_exact(2).enumerate() {
+            assert_eq!([pair[0].offset, pair[1].offset], [i + 1; 2]);
+            assert_eq!([pair[0].value, pair[1].value], [0.25, 0.75]);
+        }
         Ok(())
     }
 }

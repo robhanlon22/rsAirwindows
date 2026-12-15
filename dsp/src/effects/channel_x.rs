@@ -30,11 +30,7 @@ fn biased_sample(sample: f64, bass: f64, compensation: &mut purest::Compensation
     if bass.abs() <= 1.18e-37 {
         return sample;
     }
-    let gain = bass * 0.96;
-    // The fourth power is unbounded. Leave 12 dB of headroom in
-    // the biased signal before it enters the compensation history.
-    let x = (sample * gain).clamp(-4.0, 4.0);
-    let shaped = (x * x * -0.166666666666666 * (x * x) + x) / gain;
+    let shaped = crate::console::curve::bias(sample, bass * 0.96);
     compensation.apply(sample, shaped)
 }
 

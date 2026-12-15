@@ -111,7 +111,9 @@ impl Channel {
 
     fn high_pass(&mut self, sample: f64, amount: f64) -> f64 {
         self.low = self.low * (1.0 - amount) + sample * amount;
-        let tracking = self.low.abs() + 1.0e-5;
+        // Keep the offset follower a weighted average. A sustained hot
+        // input could otherwise drive its feedback coefficient below -1.
+        let tracking = (self.low.abs() + 1.0e-5).min(1.0);
         self.offset = self.offset * (1.0 - tracking) + self.low * tracking;
         sample - self.offset
     }

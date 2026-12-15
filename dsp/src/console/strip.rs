@@ -93,9 +93,7 @@ impl RetroBass {
         self.bass = self.bass * (1.0 - amount) + x * amount;
         let mut sample = x;
         if self.bass.abs() > 1.18e-37 {
-            let gain = self.bass * 0.96;
-            let v = x * gain;
-            let biased = (v * v * -0.166666666666666 * (v * v) + v) / gain;
+            let biased = super::curve::bias(x, self.bass * 0.96);
             sample = self.compensation.apply(x, biased);
         }
         sample - self.bass * 0.92

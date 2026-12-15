@@ -2,6 +2,16 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Realtime and overload checks
+
+The [allocation test](dsp/tests/realtime.rs) measured no Rust heap allocations or frees on the calling thread across all 570 processors. It starts after construction and covers the first block, both precision paths, control changes and reset. It does not measure host allocations, operating system calls or deadlines in a DAW.
+
+The [signal regressions](dsp/tests/automation.rs) switch Dirt’s cutoff every 11 samples and follow a sustained level with polarity reversals and silence. At 44.1 kHz the old Dirt output exceeded 10²⁶ times full scale in this test. The new peak was below 1.5. Console8, FatEQ and ToTape5 returned finite samples throughout the overload and subsequent silence.
+
+[Distance](dsp/src/effects/distance.rs) stores the detector’s last sample and slope in units set by the Distance control. At 44.1 kHz the endpoints differ by a factor of 161. The automated 96 kHz comparison now uses the [corrected detector](validation/README.md#auditing-behavior-changes). The largest absolute difference from the unmodified upstream version was 0.107 in both precisions.
+
+An optimized comparison with `c7e4a1a20` covered [Pockey](dsp/src/effects/pockey.rs) and the [shared quantizer](dsp/src/de_rez.rs) in DeRez, DeRez2 and BitGlitter. All 3,854,112 stereo frames matched bit for bit across six rates, two precisions and blocks from 1 to 1,024 frames. The default Pockey setting skips up to 4,099 subtractions per channel. At maximum DeRez the old loop needed only a few iterations, and the new path took slightly longer in a local benchmark.
+
 ## Fork variants
 
 Each variant was compared with a local reference render of the same design at matching settings. These measurements are separate from the comparisons with the upstream Airwindows processors. The 1202 reference is a software model.
@@ -127,7 +137,7 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 All 3,321 cases were exact in the debug build. The optimized build allows small rounding differences. The tests cover 44.1, 48 and 96 kHz with defaults, changed controls and automation between blocks.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 33 effects in the double and AU profile and 33 in the single profile, 36 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 34 effects in the double and AU profile and 34 in the single profile, 37 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](dsp/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

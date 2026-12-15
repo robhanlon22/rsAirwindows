@@ -60,6 +60,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ConsoleX3 and ConsoleX3Mono | The compressor waits for a positive smoothed threshold before dividing by it, preventing a startup pulse. |
 | DeBess | The second phase checks its own gain ratio on each channel. |
 | Disintegrate | Preserve delay and output filter levels when Top dB changes. The offline reference converts the whole delay buffer while Rust converts only the taps it reads. |
+| Distance | Rescale the last sample and slope by the ratio of the new slew scale to the previous one. The two postfilters already store unscaled audio. |
 | EveryConsole | Scale the normalized selector before the integer conversion so all twelve consoles are audible. |
 | Highpass and Lowpass | In the single-precision path, measure the exponent of the filtered output and add dither to that same sample. |
 | Huge, Pafnuty and Pafnuty2 | Limit the Chebyshev polynomial inputs to [−1, 1] to prevent extreme harmonic gain on overload. Preserve the unclipped direct signal. Huge applies its trim before splitting the two paths. |

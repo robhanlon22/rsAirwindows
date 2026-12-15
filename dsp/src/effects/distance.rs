@@ -38,6 +38,7 @@ impl Channel {
 
 #[derive(Default)]
 struct State {
+    previous_slew: f64,
     channels: [Channel; 2],
     noise: crate::noise::Stereo,
 }
@@ -53,6 +54,16 @@ impl Kernel<2> for State {
     ) {
         let [distance, wet] = params.map(f64::from);
         let slew = ((distance * 2.0).powf(3.0) * 12.0 + 0.6) * crate::math::scale(sample_rate);
+        // Only the detector stores samples in slew-scaled units. Reusing the
+        // old units after a full-range jump can multiply its level by 161.
+        if self.previous_slew > 0.0 && self.previous_slew != slew {
+            let scale = slew / self.previous_slew;
+            for channel in &mut self.channels {
+                channel.last *= scale;
+                channel.slope *= scale;
+            }
+        }
+        self.previous_slew = slew;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let frame = std::array::from_fn(|ch| {
@@ -64,6 +75,30 @@ impl Kernel<2> for State {
                 }
             });
             [*l, *r] = self.noise.output(frame, precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automating_distance_cannot_amplify_history_beyond_makeup_gain() {
+        let mut state = State::default();
+        for (distance, wet, alternate) in [(1., 1., false), (0., 0., true), (1., 1., true)] {
+            let mut left: [f64; 256] =
+                std::array::from_fn(|i| if alternate && i % 2 == 1 { -2.0 } else { 2.0 });
+            let mut right = left.map(|x| -x);
+            state.render(
+                crate::Precision::Double,
+                44_100.0,
+                &[distance, wet],
+                &mut left,
+                &mut right,
+            );
+            let ceiling = 2.0 * (1.0 + 96.6 / 6.0);
+            assert!(left.iter().chain(&right).all(|x| x.abs() <= ceiling + 1e-9));
         }
     }
 }

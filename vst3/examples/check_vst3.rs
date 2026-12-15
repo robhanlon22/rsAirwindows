@@ -16,9 +16,9 @@ use std::ptr::{null, null_mut};
 use airwindows_dsp::{CATALOG, Descriptor};
 use libloading::{Library, Symbol};
 use vst3::Steinberg::Vst::{
-    AudioBusBuffers, AudioBusBuffers__type0, IAudioProcessor, IAudioProcessorTrait, IComponent,
-    IComponentTrait, IEditController, IEditControllerTrait, IParamValueQueue,
-    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait,
+    AudioBusBuffers, AudioBusBuffers__type0, BusDirections_, IAudioProcessor, IAudioProcessorTrait,
+    IComponent, IComponentTrait, IEditController, IEditControllerTrait, IParamValueQueue,
+    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, MediaTypes_,
     ParameterInfo_::ParameterFlags_::{kCanAutomate, kIsList},
     ProcessData, ProcessModes_, ProcessSetup, SymbolicSampleSizes_,
 };
@@ -199,6 +199,12 @@ fn render(
     // samples. All queues and buffers live through their respective calls.
     unsafe {
         assert_eq!(processor.setupProcessing(&raw mut setup), kResultOk);
+        for direction in [BusDirections_::kInput, BusDirections_::kOutput] {
+            assert_eq!(
+                component.activateBus(MediaTypes_::kAudio as i32, direction as i32, 0, 1),
+                kResultOk
+            );
+        }
         if let Some((index, value)) = setting {
             let quality = changes(index, vec![(0, value)]);
             let mut flush = ProcessData {
