@@ -6,6 +6,8 @@ license = "MIT"
 publish = false
 
 [dependencies]
+clap.workspace = true
+xtask = { path = "../xtask" }
 airwindows-dsp = { path = "../dsp" }
 
 [lints]

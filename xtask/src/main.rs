@@ -1,21 +1,29 @@
 //! Repository tasks. Keep this crate independent of DSP so checks can run before it builds.
 #![forbid(unsafe_code)]
 
+use clap::{CommandFactory, Parser};
 use std::env;
 use std::fs;
 use std::io::{self, Error};
 use std::path::Path;
 use std::process::{Command, ExitCode};
+use xtask::Package;
 
-const HELP: &str = "\
-Usage: cargo xtask <task>
-
-  check [--format]   Check formatting (or apply it), then run Clippy
-  test               Run the sync, reference host, workspace and exporter tests
-  package [both|au|vst3] [--out DIR] [EFFECT ...]
-                     Check and package Mac plug-ins (default: both formats, all effects)
-
-Example: cargo xtask package both rsPurestGain";
+/// Check, test and package rsAirwindows.
+#[derive(Debug, Parser)]
+#[command(bin_name = "cargo xtask")]
+enum Task {
+    /// Check Rust formatting and run Clippy on all targets.
+    Check {
+        /// Apply formatting before running Clippy.
+        #[arg(long)]
+        format: bool,
+    },
+    /// Run the sync, reference host, workspace and catalog exporter tests.
+    Test,
+    /// Build, sign and verify standalone Mac plug-ins.
+    Package(Package),
+}
 
 fn main() -> ExitCode {
     match dispatch() {
@@ -29,18 +37,13 @@ fn main() -> ExitCode {
 
 fn dispatch() -> io::Result<()> {
     env::set_current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))?;
-    let args: Vec<_> = env::args().skip(1).collect();
-    let args: Vec<_> = args.iter().map(String::as_str).collect();
-    match args.as_slice() {
-        [] | ["-h" | "--help" | "help"] | ["package" | "check" | "test", "-h" | "--help"] => {
-            println!("{HELP}");
-            Ok(())
-        }
-        ["check"] => check(false),
-        ["check", "--format"] => check(true),
-        ["test"] => test(),
-        ["package", args @ ..] => package(args),
-        _ => Err(Error::other(HELP)),
+    if env::args_os().len() == 1 {
+        return Task::command().print_help();
+    }
+    match Task::parse() {
+        Task::Check { format } => check(format),
+        Task::Test => test(),
+        Task::Package(_) => package(),
     }
 }
 
@@ -104,12 +107,67 @@ fn test() -> io::Result<()> {
     ])
 }
 
-fn package(args: &[&str]) -> io::Result<()> {
+fn package() -> io::Result<()> {
     if !cfg!(target_os = "macos") {
         return Err(Error::other("packaging requires macOS"));
     }
     check(false)?;
     run(Command::new(env!("CARGO"))
         .args(["run", "--locked", "-p", "airwindows-package", "--"])
-        .args(args))
+        // Forward the original package arguments, including non-UTF-8 paths.
+        .args(env::args_os().skip(2)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::error::ErrorKind;
+
+    #[test]
+    fn runner_parses_package_options_before_checking_the_workspace() {
+        let command = Task::try_parse_from([
+            "xtask",
+            "package",
+            "vst3",
+            "Slew4",
+            "--out",
+            "my builds",
+            "rsMadoggy",
+        ])
+        .unwrap();
+        let Task::Package(args) = command else {
+            panic!("expected package")
+        };
+        assert_eq!(args.formats(), ["vst3"]);
+        assert_eq!(args.out, Path::new("my builds"));
+        assert_eq!(args.effects, ["Slew4", "rsMadoggy"]);
+    }
+
+    #[test]
+    fn invalid_arguments_cannot_start_a_package_build() {
+        for args in [
+            &["both", "--out"][..],
+            &["au", "--out", "--help"],
+            &["au", "--out", ""],
+            &["au", "--out", "one", "--out", "two"],
+            &["vst2"],
+            &["both", "--format"],
+        ] {
+            let command = ["xtask", "package"].into_iter().chain(args.iter().copied());
+            assert!(Task::try_parse_from(command).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn each_task_has_help_and_only_check_accepts_format() {
+        for task in ["check", "test", "package"] {
+            let err = Task::try_parse_from(["xtask", task, "--help"]).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::DisplayHelp);
+        }
+        assert!(matches!(
+            Task::try_parse_from(["xtask", "check", "--format"]),
+            Ok(Task::Check { format: true })
+        ));
+        assert!(Task::try_parse_from(["xtask", "test", "--format"]).is_err());
+    }
 }

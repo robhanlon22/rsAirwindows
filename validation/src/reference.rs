@@ -1,14 +1,26 @@
 //! Build the original C++ processors in isolated, test-only host processes.
-//! This file can also be compiled directly with rustc while porting the DSP.
 #![forbid(unsafe_code)]
 
 mod profile;
+
+use clap::Parser;
 use profile::{Profile, path_error};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
+
+/// Compile and run the original C++ processors to generate reference audio.
+#[derive(Debug, Parser)]
+#[command(name = "make-reference")]
+struct MakeReference {
+    #[command(flatten)]
+    profile: Profile,
+    /// Path to a trusted Airwindows checkout.
+    #[arg(value_name = "CHECKOUT")]
+    root: PathBuf,
+}
 
 const RATES: [u32; 3] = [44_100, 48_000, 96_000];
 const MATRIX_REVERBS: &[&str] = &[
@@ -627,13 +639,8 @@ fn build_batch(
 }
 
 fn main() -> io::Result<()> {
-    let (profile, args) = Profile::parse(std::env::args_os().skip(1));
-    let [root] = args.as_slice() else {
-        return Err(io::Error::other(
-            "usage: make-reference [--f32] [--upstream] <upstream checkout path>",
-        ));
-    };
-    let plugins = Path::new(root).join("plugins");
+    let MakeReference { profile, root } = MakeReference::parse();
+    let plugins = root.join("plugins");
     let source_dir = |suffix: &str| {
         let path = plugins.join(suffix);
         path.canonicalize().map_err(path_error(&path))
@@ -737,8 +744,36 @@ fn names_in(src: &Path) -> io::Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Profile, apply_corrections, correct_compresaturator, needs_correction};
+    use super::{
+        MakeReference, Profile, apply_corrections, correct_compresaturator, needs_correction,
+    };
+    use clap::{Parser, error::ErrorKind};
     use std::io;
+
+    #[test]
+    fn reference_generator_requires_exactly_one_checkout() {
+        let err = MakeReference::try_parse_from(["make-reference", "--upstream"]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument);
+        assert!(MakeReference::try_parse_from(["make-reference", "one", "two"]).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn checkout_keeps_native_path_bytes_with_flags_on_either_side() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let path = OsStr::from_bytes(b"checkout \xff");
+        let args = MakeReference::try_parse_from([
+            OsStr::new("make-reference"),
+            OsStr::new("--f32"),
+            path,
+            OsStr::new("--upstream"),
+        ])
+        .unwrap();
+        assert_eq!(args.root.as_os_str(), path);
+        assert!(args.profile.single && args.profile.upstream);
+    }
 
     #[test]
     fn only_corrected_profiles_patch_both_precision_paths() {

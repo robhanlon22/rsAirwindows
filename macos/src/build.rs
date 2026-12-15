@@ -17,6 +17,24 @@ fn write_changed(path: &Path, contents: &str) -> io::Result<()> {
 fn unit(work: &Path, module: &str, formats: &[&str]) -> io::Result<()> {
     let dir = work.join("units").join(module);
     fs::create_dir_all(&dir)?;
+    let manifest = unit_manifest(module, formats)?;
+    write_changed(&dir.join("Cargo.toml"), &manifest)?;
+    let source = format!(
+        r#"#![forbid(unsafe_code)]
+#![allow(dead_code, unused_imports, reason = "each standalone uses a subset of the DSP helpers")]
+#[path = "../../../../dsp/src/shared.rs"]
+mod shared;
+pub use shared::*;
+
+#[path = "../../../../dsp/src/effects/{module}.rs"]
+mod selected;
+pub static CATALOG: &[Descriptor] = &[selected::DESCRIPTOR];
+"#
+    );
+    write_changed(&dir.join("lib.rs"), &source)
+}
+
+fn unit_manifest(module: &str, formats: &[&str]) -> io::Result<String> {
     let mut manifest = format!(
         r#"[package]
 name = "rs-{module}"
@@ -50,20 +68,7 @@ crate-type = ["cdylib"]
         .ok_or_else(|| io::Error::other("Cargo.toml is missing [workspace.dependencies]"))?;
     let deps = deps.split_once("\n[").map_or(deps, |(section, _)| section);
     manifest.push_str(deps);
-    write_changed(&dir.join("Cargo.toml"), &manifest)?;
-    let source = format!(
-        r#"#![forbid(unsafe_code)]
-#![allow(dead_code, unused_imports, reason = "each standalone uses a subset of the DSP helpers")]
-#[path = "../../../../dsp/src/shared.rs"]
-mod shared;
-pub use shared::*;
-
-#[path = "../../../../dsp/src/effects/{module}.rs"]
-mod selected;
-pub static CATALOG: &[Descriptor] = &[selected::DESCRIPTOR];
-"#
-    );
-    write_changed(&dir.join("lib.rs"), &source)
+    Ok(manifest)
 }
 
 // Cargo supplies CARGO_HOME to the packager. Encode each argument separately so
@@ -175,6 +180,15 @@ fn isolated(deps: &str, module: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_manifests_exclude_command_line_tools() {
+        let manifest = unit_manifest("slew4", &["au", "vst3"]).unwrap();
+        assert!(manifest.contains("objc2-audio-toolbox"));
+        assert!(manifest.contains("vst3 = "));
+        assert!(!manifest.contains("clap"));
+        assert!(!manifest.contains("xtask"));
+    }
 
     #[test]
     fn standalone_flags_preserve_argument_boundaries_and_cargo_precedence() {

@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
 use airwindows_dsp::{CATALOG, Descriptor};
+use clap::Parser;
 use libloading::{Library, Symbol};
 use vst3::Steinberg::Vst::{
     AudioBusBuffers, AudioBusBuffers__type0, BusDirections_, IAudioProcessor, IAudioProcessorTrait,
@@ -500,17 +501,25 @@ fn check_bundle(root: &Path, desc: &Descriptor) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Test trusted, locally built VST3 bundles in the native host.
+#[derive(Parser)]
+struct Args {
+    /// Directory containing the bundles.
+    #[arg(value_name = "DIR", default_value = "dist/vst3")]
+    root: PathBuf,
+
+    /// Case-sensitive effect names with or without the rs prefix. Omit to test all effects.
+    #[arg(value_name = "EFFECT")]
+    effects: Vec<String>,
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
-    let mut args = std::env::args_os().skip(1);
-    let root = args
-        .next()
-        .map_or_else(|| PathBuf::from("dist/vst3"), PathBuf::from);
+    let Args { root, effects } = Args::parse();
     let mut names = HashSet::new();
-    for arg in args {
-        let name = arg.to_string_lossy();
+    for name in &effects {
         let desc = CATALOG
             .iter()
-            .find(|d| d.matches_name(&name))
+            .find(|d| d.matches_name(name))
             .ok_or_else(|| format!("unknown effect {name}"))?;
         if !names.insert(desc.name) {
             return Err(format!("duplicate effect {}", desc.plugin_name()).into());

@@ -5,14 +5,14 @@ mod build;
 mod bundle;
 
 use airwindows_dsp::{CATALOG, Descriptor, MODULES};
+use clap::Parser;
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
-
-const USAGE: &str = "Usage: cargo xtask package [both|au|vst3] [--out DIR] [EFFECT ...]";
+use xtask::Package;
 
 struct Selection {
     formats: &'static [&'static str],
@@ -21,33 +21,22 @@ struct Selection {
 }
 
 impl Selection {
-    fn parse(args: impl IntoIterator<Item = String>) -> io::Result<Self> {
-        let mut args = args.into_iter().peekable();
-        let formats: &[&str] = match args.peek().map(String::as_str) {
-            Some("au") => &["au"],
-            Some("vst3") => &["vst3"],
-            Some("both") | None => &["au", "vst3"],
-            _ => return Err(Error::other(USAGE)),
-        };
-        args.next();
-        let mut out = PathBuf::from("dist");
+    fn resolve(args: Package) -> io::Result<Self> {
+        let formats = args.formats();
+        // A trailing slash can cause lstat to follow the final link.
+        let out = args.out.components().collect();
         let mut names = HashSet::new();
-        while let Some(value) = args.next() {
-            if value == "--out" {
-                let dir = args
-                    .next()
-                    .filter(|s| !s.is_empty())
-                    .ok_or_else(|| Error::other(USAGE))?;
-                // A trailing slash can cause lstat to follow the final link.
-                out = Path::new(&dir).components().collect();
-            } else {
-                let desc = CATALOG
-                    .iter()
-                    .find(|d| d.matches_name(&value))
-                    .ok_or_else(|| Error::other(format!("unknown effect {value:?}. {USAGE}")))?;
-                if !names.insert(desc.name) {
-                    return Err(Error::other(format!("duplicate effect {value}")));
-                }
+        for name in args.effects {
+            let desc = CATALOG
+                .iter()
+                .find(|d| d.matches_name(&name))
+                .ok_or_else(|| {
+                    Error::other(format!(
+                        "unknown effect {name:?}, use its exact catalog name"
+                    ))
+                })?;
+            if !names.insert(desc.name) {
+                return Err(Error::other(format!("duplicate effect {name}")));
             }
         }
         let all = names.is_empty();
@@ -124,7 +113,11 @@ impl Selection {
             let (extension, namespace) = match format {
                 "au" => ("component", "audiounit"),
                 "vst3" => ("vst3", "vst3"),
-                _ => return Err(Error::other(USAGE)),
+                _ => {
+                    return Err(Error::other(format!(
+                        "unsupported bundle format {format:?}"
+                    )));
+                }
             };
             let mut names = Vec::with_capacity(self.effects.len());
             for &(desc, _) in &self.effects {
@@ -289,7 +282,7 @@ fn check_archive(path: &Path, format: &str, extension: &str) -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
-    let selection = Selection::parse(std::env::args().skip(1))?;
+    let selection = Selection::resolve(Package::parse())?;
     check_directory(&selection.out)?;
     let root = std::env::current_dir()?;
     let work = root.join("target/standalone");
@@ -332,7 +325,8 @@ mod tests {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&dir)?;
-        let mut selection = Selection::parse(["both", "Slew4"].map(String::from))?;
+        let mut selection =
+            Selection::resolve(Package::try_parse_from(["package", "both", "Slew4"]).unwrap())?;
         selection.out = dir.join("output");
         fs::create_dir(&selection.out)?;
         let result = test(&dir, &selection);
@@ -426,8 +420,10 @@ mod tests {
 
     #[test]
     fn selection_matches_exact_names_and_fails_closed() {
-        let one =
-            Selection::parse(["au", "--out", "build here", "rsSlew4"].map(String::from)).unwrap();
+        let one = Selection::resolve(
+            Package::try_parse_from(["package", "au", "--out", "build here/", "rsSlew4"]).unwrap(),
+        )
+        .unwrap();
         assert_eq!(one.effects.len(), 1);
         assert_eq!(one.effects[0].1, "slew4");
         assert_eq!(one.formats, ["au"]);
@@ -437,11 +433,11 @@ mod tests {
             &["vst3", "Slew4", "Slew4"],
             &["vst3", "rsSlew4", "Slew4"],
             &["au", "rsrsSlew4"],
-            &["au", "--out"],
         ] {
-            assert!(Selection::parse(args.iter().map(ToString::to_string)).is_err());
+            let input = std::iter::once("package").chain(args.iter().copied());
+            assert!(Selection::resolve(Package::try_parse_from(input).unwrap()).is_err());
         }
-        let all = Selection::parse(Vec::new()).unwrap();
+        let all = Selection::resolve(Package::try_parse_from(["package"]).unwrap()).unwrap();
         assert_eq!(all.effects.len(), CATALOG.len());
         assert_eq!(all.formats, ["au", "vst3"]);
     }

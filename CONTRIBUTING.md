@@ -4,7 +4,7 @@ Develop against this workspace. The original Airwindows repository is maintained
 
 For an upstream sync or a single-effect backport, use [`$airwindows-sync`](.agents/skills/airwindows-sync/SKILL.md). It includes a read-only inventory of changes between two upstream commits, the Rust porting workflow and the checks for both Mac plug-in formats.
 
-Run `cargo xtask` to list the [workspace tasks](xtask/src/main.rs). The runner uses the pinned Rust toolchain and needs no separate installation. Both packaging and [macOS CI](.github/workflows/rust.yml) run `cargo xtask check` to check formatting and run Clippy. Use `cargo xtask check --format` to apply formatting first.
+Run `cargo xtask` to list the [workspace tasks](xtask/src/main.rs). The runner uses the pinned Rust toolchain and needs no separate installation. Append `--help` to a task to see its options. Both packaging and [macOS CI](.github/workflows/rust.yml) run `cargo xtask check` to check formatting and run Clippy. Use `cargo xtask check --format` to apply formatting first.
 
 All crates inherit Rust 2024 and the [workspace lints](Cargo.toml), adapted from [BeautifulRust](https://github.com/morganlinton/BeautifulRust). Keep conversions that deliberately round or quantize a signal explicit. For an intentional exception, use a narrowly scoped `#[expect(..., reason = "...")]` and explain the behavior being preserved.
 
@@ -103,6 +103,8 @@ cargo run --locked --release -p airwindows-au --example au_host
 cargo run --locked --release -p airwindows-vst3 --example check_vst3
 ```
 
+The [runner and packager](xtask/src/lib.rs) share the package arguments.
+Keep command-line dependencies in the tools or the test hosts’ dev-dependencies.
 The [packager](macos/src/build.rs) generates a separate crate for each effect
 under `target/standalone`. Each imports one processor and the
 [shared DSP modules](dsp/src/shared.rs). The release profile uses full link-time
