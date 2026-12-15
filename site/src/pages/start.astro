@@ -1,7 +1,8 @@
 ---
 import Copy from '../components/Copy.astro';
 import Manual from '../layouts/Manual.astro';
-import { build, effects, page, repo, url } from '../lib/manual';
+import { build } from '../lib/commands';
+import { effects, page, repo, url } from '../lib/manual';
 
 function plugin(name: string) {
   const effect = effects.find((e) => e.name === name);
@@ -40,7 +41,7 @@ const stages = [
     </p>
     <Copy command={`git clone ${repo}.git\ncd rsAirwindows\n${build(['rsPurestGain'])}`} />
     <p>
-      The script builds for your Mac’s architecture and signs the bundles locally without
+      The packager builds for your Mac’s architecture and signs the bundles locally without
       notarization. Run all builds from this <code>rsAirwindows</code> folder. Bookmark plug-ins in
       the
       <a href={url()}>directory</a> and open <a href={url('?category=saved')}>Saved</a> to build

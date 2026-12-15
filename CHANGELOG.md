@@ -113,10 +113,12 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 ### Build and verification
 
+- Replaced the shell scripts with `cargo xtask check`, `cargo xtask test` and `cargo xtask package`. The packager reads binaries from the selected target’s build directory so a Cargo target override cannot select a stale build.
+
 - Added a [catalog-wide allocation test](dsp/tests/realtime.rs) for rendering and resetting processors. The counting allocator is confined to the test binary.
 - Replaced combined binaries with one optimized processor per bundle. The packager uses full link-time optimization and dead stripping, checks each compiler input list, strips local build paths, signs each bundle ad hoc and verifies the archives.
 - Added selective builds and native tests accepting either spelling of each effect name. Fixed standalone module-name collisions with Biquad, Noise and Reverb. Each selection ZIP contains only the selected effects and notices.
 - Check all requested outputs for symlinks, unrelated files, conflicting bundle IDs and incompatible ZIPs before replacing any bundle. Retry temporary-directory cleanup once if Finder creates a file during removal.
 - Shared Rust modules now handle processing, noise and dither, delay storage, reverb networks, gain calculations and bypass. Resets reuse allocations. PocketVerbs shares delay storage across modes and TakeCare shares a cursor across 18 delay paths. The DSP and packaging crates forbid unsafe Rust.
-- Pinned the Rust toolchain and added rustfmt and Clippy checks to packaging and macOS CI, including Rust files reached through macros. Added native host tests, automation stress tests and a reproducible [C++ comparison harness](validation/README.md). See [validation results](VALIDATION.md) for coverage and limits.
+- Pinned the Rust toolchain and added rustfmt and Clippy checks to packaging and macOS CI, with explicit Rust modules so `cargo fmt` reaches every effect. Added native host tests, automation stress tests and a reproducible [C++ comparison harness](validation/README.md). See [validation results](VALIDATION.md) for coverage and limits.
 - Cached Cargo dependencies and compiled workspace artifacts in macOS CI. PR updates run one check and supersede older runs on the same PR. Push checks run only on `main`.

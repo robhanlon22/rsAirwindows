@@ -3,6 +3,7 @@ import { ArrowUpRight, ChevronRight, CodeXml, BookOpen } from '@lucide/astro';
 import Manual from '../../layouts/Manual.astro';
 import Save from '../../components/Save.astro';
 import Copy from '../../components/Copy.astro';
+import { build } from '../../lib/commands';
 import {
   effects,
   url,
@@ -11,7 +12,6 @@ import {
   moreLike,
   mention,
   categoryLink,
-  build,
   type Entry,
 } from '../../lib/manual';
 import '../../styles/effect.css';

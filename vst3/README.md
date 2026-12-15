@@ -6,11 +6,11 @@ ID `rs.com.airwindows.vst3.PocketVerbs`. Both its processor and controller
 report the name `rsPocketVerbs` and vendor `rsAirwindows`.
 
 Run these commands from the workspace root on a Mac to package and test the
-full catalog. The package script signs each bundle ad hoc and verifies the
+full catalog. The packager signs each bundle ad hoc and verifies the
 signature. The test host loads the binaries directly without installation.
 
 ```sh
-./vst3/package.sh
+cargo xtask package vst3
 cargo test --locked -p airwindows-vst3
 cargo run --release --locked -p airwindows-vst3 --example check_vst3
 ```

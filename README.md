@@ -25,10 +25,10 @@ Airwindows or the VST SDK.
 ```sh
 git clone https://github.com/robhanlon22/rsAirwindows.git
 cd rsAirwindows
-./package.sh both rsPurestGain
+cargo xtask package both rsPurestGain
 ```
 
-The script builds both formats for your Mac’s architecture and puts them
+The packager builds both formats for your Mac’s architecture and puts them
 in `dist/`. It signs the bundles locally without notarization. The builds
 have been tested on Apple silicon.
 
@@ -54,19 +54,20 @@ on, the output should settle 6 dB below the bypassed level.
 
 ## Build more effects
 
-Run these commands from the repository root. Names are case-sensitive.
+Run `cargo xtask` from the repository root to list tasks. Names are case-sensitive.
 For example, both `Slew4` and `rsSlew4` work.
 
 | What to build | Command |
 | --- | --- |
-| One Audio Unit | `./au/package.sh rsSlew4` |
-| One VST3 | `./vst3/package.sh rsPocketVerbs` |
-| All three variants | `./package.sh both rsClipOnly3Mod rsMadoggy rsSlew4Mod` |
-| All 570 effects | `./package.sh` |
+| One Audio Unit | `cargo xtask package au rsSlew4` |
+| One VST3 | `cargo xtask package vst3 rsPocketVerbs` |
+| All three variants | `cargo xtask package both rsClipOnly3Mod rsMadoggy rsSlew4Mod` |
+| All 570 effects | `cargo xtask package` |
 
 The last two commands build both formats. Each build creates a ZIP per
 format in `dist/` with the plug-ins, [installation notes](INSTALL.txt) and
-licenses. For ideas on what to try, browse Chris Johnson’s
+licenses. Use `--out DIR` after the format to choose a different output
+directory. For ideas on what to try, browse Chris Johnson’s
 [effect notes](what.txt) or read the [Airwindopedia](Airwindopedia.txt).
 
 ## Fork variants

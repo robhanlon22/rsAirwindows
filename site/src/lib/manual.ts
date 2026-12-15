@@ -37,7 +37,6 @@ export const categories = [...new Set(effects.map((e) => e.category))].sort((a, 
   a.localeCompare(b)
 );
 export const categoryLink = (category: string) => url('?category=' + encodeURIComponent(category));
-export const build = (names: string[]) => './package.sh both ' + names.join(' ');
 export function moreLike(effect: Entry) {
   const sameFamily = (e: Entry) =>
     e.base === effect.base ||

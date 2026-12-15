@@ -1,4 +1,4 @@
-//! A tiny VST3 host. Run after vst3/package.sh, from the workspace root.
+//! A tiny VST3 host. Run after `cargo xtask package vst3` from the workspace root.
 //! Exercise each signed binary including class isolation, interop,
 //! both sample formats, setup-only latency changes, and sample-offset bypass.
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]

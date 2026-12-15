@@ -1,5 +1,5 @@
 [workspace]
-members = ["dsp", "vst3", "au", "validation", "macos"]
+members = ["dsp", "vst3", "au", "validation", "macos", "xtask"]
 resolver = "3"
 
 [workspace.package]

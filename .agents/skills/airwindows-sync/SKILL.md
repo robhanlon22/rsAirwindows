@@ -79,13 +79,12 @@ For a full sync run both comparators without effect names. The full default comp
 Use [the correction table](../../../validation/README.md#auditing-behavior-changes) to distinguish intentional differences. Compare with matching `--upstream` flags on generator and comparator when auditing a fix. If a correction marker stops matching, check whether upstream fixed the bug. Retire redundant patches with a regression test. Keep the safety guards, occurrence checks and `1e-7` error threshold intact.
 
 ```sh
-./check.sh
-cargo test --locked --workspace --all-features
-cargo test --locked -p airwindows-dsp --example export_catalog
+cargo xtask check
+cargo xtask test
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
 npm --prefix site ci --ignore-scripts
 npm --prefix site run build
-./package.sh both "$name"
+cargo xtask package both "$name"
 cargo run --locked --release -p airwindows-au --example au_host -- dist/au "$name"
 cargo run --locked --release -p airwindows-vst3 --example check_vst3 -- dist/vst3 "$name"
 ```

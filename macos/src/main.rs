@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 
-const USAGE: &str = "Usage: ./package.sh [both|au|vst3] [--out DIR] [EFFECT ...]";
+const USAGE: &str = "Usage: cargo xtask package [both|au|vst3] [--out DIR] [EFFECT ...]";
 
 struct Selection {
     formats: &'static [&'static str],
@@ -63,8 +63,7 @@ impl Selection {
         })
     }
 
-    fn stage(&self, root: &Path, work: &Path, staging: &Path) -> io::Result<()> {
-        let binaries = work.join("build/release/examples");
+    fn stage(&self, root: &Path, binaries: &Path, staging: &Path) -> io::Result<()> {
         for name in ["LICENSE", "THIRD_PARTY.txt", "INSTALL.txt"] {
             fs::copy(root.join(name), staging.join(name))?;
         }
@@ -76,7 +75,6 @@ impl Selection {
                 .effects
                 .chunks(self.effects.len().div_ceil(workers))
                 .map(|chunk| {
-                    let binaries = &binaries;
                     scope.spawn(move || -> io::Result<()> {
                         for &(desc, module) in chunk {
                             for &format in self.formats {
@@ -304,13 +302,13 @@ fn main() -> io::Result<()> {
         .iter()
         .map(|(_, module)| *module)
         .collect();
-    build::compile(&root, &work, &modules, selection.formats)?;
+    let binaries = build::compile(&root, &work, &modules, selection.formats)?;
     fs::create_dir_all(&selection.out)?;
     let staging = selection
         .out
         .join(format!(".rs-build-{}", std::process::id()));
     fs::create_dir(&staging)?;
-    selection.stage(&root, &work, &staging)?;
+    selection.stage(&root, &binaries, &staging)?;
     selection.publish(&staging)?;
     // Finder can create a .DS_Store after the directory walk but before
     // the final rmdir. Retry that race once on our private staging tree.
