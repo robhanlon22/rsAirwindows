@@ -9,7 +9,7 @@ use objc2_audio_toolbox::{
 };
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
-const MAX_CHANGES: usize = 2_048;
+pub(super) const MAX_CHANGES: usize = 2_048;
 
 #[derive(Debug)]
 struct Change {
@@ -29,12 +29,27 @@ impl Controls {
     // Bound both memory and work per callback. Equal-offset changes retain
     // host order. Hosts normally submit offsets in ascending order.
     pub(super) fn queue(&self, id: usize, offset: usize, value: f32) -> Status {
+        self.queue_many(std::iter::once((id, offset, value)))
+    }
+
+    /// Accept an already validated batch or reject it in full. The host
+    /// can read immediate changes before the next render.
+    pub(super) fn queue_many(
+        &self,
+        changes: impl ExactSizeIterator<Item = (usize, usize, f32)>,
+    ) -> Status {
         let mut pending = self.pending.try_borrow_mut().map_err(|_| BUSY)?;
-        if pending.len() == pending.capacity() {
+        if changes.len() > pending.capacity() - pending.len() {
             return Err(BUSY);
         }
-        let pos = pending.partition_point(|e| e.offset <= offset);
-        pending.insert(pos, Change { id, offset, value });
+        for (id, offset, value) in changes {
+            if offset == 0 {
+                self.params[id].store(value.to_bits(), Relaxed);
+            } else {
+                let pos = pending.partition_point(|e| e.offset <= offset);
+                pending.insert(pos, Change { id, offset, value });
+            }
+        }
         Ok(())
     }
 
