@@ -110,4 +110,4 @@ pub mod variable_highpass;
 pub mod vinyl;
 
 pub use descriptor::{Descriptor, Menu, Parameter, VENDOR};
-pub use processor::{Dual, Effect, Kernel, Precision, buffer};
+pub use processor::{Dual, Effect, Kernel, MonoKernel, Precision, buffer};

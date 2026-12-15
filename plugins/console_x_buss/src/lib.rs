@@ -5,7 +5,16 @@
     reason = "Keep the rounded coefficients used by the original processor"
 )]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, biquad, math, noise, ramp};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision,
+    filters::{
+        Coefficients, Highpass, Lowpass, Response,
+        limits::THREE,
+        parametric::{Band, Tuning},
+        sections::RampedSection,
+    },
+    math, noise, ramp,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -52,56 +61,6 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-const HILP_FREQ: usize = 0;
-const HILP_TEMP: usize = 1;
-const HILP_A0: usize = 2;
-const HILP_A_A0: usize = 3;
-const HILP_A_B0: usize = 4;
-const HILP_A1: usize = 5;
-const HILP_A_A1: usize = 6;
-const HILP_A_B1: usize = 7;
-const HILP_B1: usize = 8;
-const HILP_B_A1: usize = 9;
-const HILP_B_B1: usize = 10;
-const HILP_B2: usize = 11;
-const HILP_B_A2: usize = 12;
-const HILP_B_B2: usize = 13;
-const HILP_C0: usize = 14;
-const HILP_C_A0: usize = 15;
-const HILP_C_B0: usize = 16;
-const HILP_C1: usize = 17;
-const HILP_C_A1: usize = 18;
-const HILP_C_B1: usize = 19;
-const HILP_D1: usize = 20;
-const HILP_D_A1: usize = 21;
-const HILP_D_B1: usize = 22;
-const HILP_D2: usize = 23;
-const HILP_D_A2: usize = 24;
-const HILP_D_B2: usize = 25;
-const HILP_E0: usize = 26;
-const HILP_E_A0: usize = 27;
-const HILP_E_B0: usize = 28;
-const HILP_E1: usize = 29;
-const HILP_E_A1: usize = 30;
-const HILP_E_B1: usize = 31;
-const HILP_F1: usize = 32;
-const HILP_F_A1: usize = 33;
-const HILP_F_B1: usize = 34;
-const HILP_F2: usize = 35;
-const HILP_F_A2: usize = 36;
-const HILP_F_B2: usize = 37;
-const HILP_A_L1: usize = 38;
-const HILP_A_L2: usize = 39;
-const HILP_A_R1: usize = 40;
-const HILP_A_R2: usize = 41;
-const HILP_C_L1: usize = 42;
-const HILP_C_L2: usize = 43;
-const HILP_C_R1: usize = 44;
-const HILP_C_R2: usize = 45;
-const HILP_E_L1: usize = 46;
-const HILP_E_L2: usize = 47;
-const HILP_E_R1: usize = 48;
-const HILP_E_R2: usize = 49;
 const PV_AL1: usize = 0;
 const PV_SL1: usize = 1;
 const ACC_SL1: usize = 2;
@@ -156,40 +115,64 @@ const PREV_SLEW_R3: usize = 18;
 const ACC_SLEW_R3: usize = 19;
 const KAL_GAIN_R: usize = 20;
 const KAL_OUT_R: usize = 21;
-const BIQS_FREQ: usize = 0;
-const BIQS_RESO: usize = 1;
-const BIQS_LEVEL: usize = 2;
-const BIQS_NONLIN: usize = 3;
-const BIQS_TEMP: usize = 4;
-const BIQS_DIS: usize = 5;
-const BIQS_A0: usize = 6;
-const BIQS_B1: usize = 8;
-const BIQS_B2: usize = 9;
-const BIQS_C0: usize = 10;
-const BIQS_D1: usize = 12;
-const BIQS_D2: usize = 13;
-const BIQS_E0: usize = 14;
-const BIQS_F1: usize = 16;
-const BIQS_F2: usize = 17;
-const BIQS_A_L1: usize = 18;
-const BIQS_A_L2: usize = 19;
-const BIQS_A_R1: usize = 20;
-const BIQS_A_R2: usize = 21;
-const BIQS_C_L1: usize = 22;
-const BIQS_C_L2: usize = 23;
-const BIQS_C_R1: usize = 24;
-const BIQS_C_R2: usize = 25;
-const BIQS_E_L1: usize = 26;
-const BIQS_E_L2: usize = 27;
-const BIQS_E_R1: usize = 28;
-const BIQS_E_R2: usize = 29;
-const BIQS_OUT_L: usize = 30;
-const BIQS_OUT_R: usize = 31;
 const DSC_BUF: i32 = 90;
+
+#[derive(Debug, Default)]
+struct Cut {
+    stages: [RampedSection; 3],
+    engaged: bool,
+}
+
+impl Cut {
+    fn tune<R: Response>(&mut self, frequency: f64, engaged: bool, first: bool) {
+        self.engaged = engaged;
+        for (stage, q) in self.stages.iter_mut().zip(THREE) {
+            let target = Coefficients::tune::<R>(frequency, q);
+            stage.coefficients.retune(target);
+            if first {
+                stage.coefficients.start = target;
+            }
+        }
+    }
+
+    fn process(&mut self, index: usize, input: [f64; 2], ramp: ramp::Ramp) -> [f64; 2] {
+        let stage = &mut self.stages[index];
+        if !self.engaged {
+            // The ramp keeps following the control even when the signal bypasses this cut.
+            stage.clear();
+            return input;
+        }
+        let filtered = stage.filter(input, ramp);
+        stage.bound::<16>();
+        filtered
+    }
+}
+
+#[derive(Debug, Default)]
+struct Cuts {
+    highpass: Cut,
+    lowpass: Cut,
+}
+
+impl Cuts {
+    fn tune(&mut self, highpass: f32, lowpass: f32, rate: f64) {
+        let cutoff = |x: f64| ((x.powf(3.0) * 24000.0 + 10.0) / rate).min(0.495);
+        let first = self.highpass.stages[0].coefficients.end.feedforward[0] == 0.0;
+        self.highpass
+            .tune::<Highpass>(cutoff(f64::from(highpass)), highpass != 0.0, first);
+        self.lowpass
+            .tune::<Lowpass>(cutoff(1.0 - f64::from(lowpass)), lowpass != 0.0, first);
+    }
+
+    fn process(&mut self, stage: usize, frame: [f64; 2], ramp: ramp::Ramp) -> [f64; 2] {
+        let frame = self.highpass.process(stage, frame, ramp);
+        self.lowpass.process(stage, frame, ramp)
+    }
+}
+
 #[derive(Debug)]
 struct State {
-    highpass: [f64; 50],
-    lowpass: [f64; 50],
+    cuts: Cuts,
     air_: [f64; 32],
     kal: [f64; 22],
     fire_comp_l: f64,
@@ -204,10 +187,10 @@ struct State {
     fire_gain_b: f64,
     stone_gain_a: f64,
     stone_gain_b: f64,
-    high: [f64; 32],
-    hmid: [f64; 32],
-    lmid: [f64; 32],
-    bass: [f64; 32],
+    high: Band,
+    hmid: Band,
+    lmid: Band,
+    bass: Band,
     d_ba_l: [f64; 95],
     d_ba_r: [f64; 95],
     d_ba_pos_l: f64,
@@ -224,8 +207,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            highpass: [0.0; 50],
-            lowpass: [0.0; 50],
+            cuts: Cuts::default(),
             air_: [0.0; 32],
             kal: [0.0; 22],
             fire_comp_l: 1.0,
@@ -240,10 +222,10 @@ impl Default for State {
             fire_gain_b: 0.5,
             stone_gain_a: 0.5,
             stone_gain_b: 0.5,
-            high: [0.0; 32],
-            hmid: [0.0; 32],
-            lmid: [0.0; 32],
-            bass: [0.0; 32],
+            high: Band::default(),
+            hmid: Band::default(),
+            lmid: Band::default(),
+            bass: Band::default(),
             d_ba_l: [0.0; 95],
             d_ba_r: [0.0; 95],
             d_ba_pos_l: 0.0,
@@ -308,106 +290,8 @@ impl Kernel<37> for State {
             control_fader,
         ] = params;
         let overallscale = math::scale(sample_rate);
-        self.highpass[HILP_FREQ] =
-            (f64::powf(f64::from(control_highpas), 3.0) * 24000.0 + 10.0) / sample_rate;
-        if self.highpass[HILP_FREQ] > 0.495 {
-            self.highpass[HILP_FREQ] = 0.495;
-        }
-        let mut highpass_engage: bool = true;
-        if f64::from(control_highpas) == 0.0 {
-            highpass_engage = false;
-        }
-        self.lowpass[HILP_FREQ] =
-            (f64::powf(1.0 - f64::from(control_lowpass), 3.0) * 24000.0 + 10.0) / sample_rate;
-        if self.lowpass[HILP_FREQ] > 0.495 {
-            self.lowpass[HILP_FREQ] = 0.495;
-        }
-        let mut lowpass_engage: bool = true;
-        if f64::from(control_lowpass) == 0.0 {
-            lowpass_engage = false;
-        }
-        self.highpass[HILP_A_A0] = self.highpass[HILP_A_B0];
-        self.highpass[HILP_A_A1] = self.highpass[HILP_A_B1];
-        self.highpass[HILP_B_A1] = self.highpass[HILP_B_B1];
-        self.highpass[HILP_B_A2] = self.highpass[HILP_B_B2];
-        self.highpass[HILP_C_A0] = self.highpass[HILP_C_B0];
-        self.highpass[HILP_C_A1] = self.highpass[HILP_C_B1];
-        self.highpass[HILP_D_A1] = self.highpass[HILP_D_B1];
-        self.highpass[HILP_D_A2] = self.highpass[HILP_D_B2];
-        self.highpass[HILP_E_A0] = self.highpass[HILP_E_B0];
-        self.highpass[HILP_E_A1] = self.highpass[HILP_E_B1];
-        self.highpass[HILP_F_A1] = self.highpass[HILP_F_B1];
-        self.highpass[HILP_F_A2] = self.highpass[HILP_F_B2];
-        self.lowpass[HILP_A_A0] = self.lowpass[HILP_A_B0];
-        self.lowpass[HILP_A_A1] = self.lowpass[HILP_A_B1];
-        self.lowpass[HILP_B_A1] = self.lowpass[HILP_B_B1];
-        self.lowpass[HILP_B_A2] = self.lowpass[HILP_B_B2];
-        self.lowpass[HILP_C_A0] = self.lowpass[HILP_C_B0];
-        self.lowpass[HILP_C_A1] = self.lowpass[HILP_C_B1];
-        self.lowpass[HILP_D_A1] = self.lowpass[HILP_D_B1];
-        self.lowpass[HILP_D_A2] = self.lowpass[HILP_D_B2];
-        self.lowpass[HILP_E_A0] = self.lowpass[HILP_E_B0];
-        self.lowpass[HILP_E_A1] = self.lowpass[HILP_E_B1];
-        self.lowpass[HILP_F_A1] = self.lowpass[HILP_F_B1];
-        self.lowpass[HILP_F_A2] = self.lowpass[HILP_F_B2];
-        let mut k = f64::tan(std::f64::consts::PI * self.highpass[HILP_FREQ]);
-        let mut norm: f64 = 1.0 / (1.0 + k / 1.93185165 + k * k);
-        self.highpass[HILP_A_B0] = norm;
-        self.highpass[HILP_A_B1] = -2.0 * self.highpass[HILP_A_B0];
-        self.highpass[HILP_B_B1] = 2.0 * (k * k - 1.0) * norm;
-        self.highpass[HILP_B_B2] = (1.0 - k / 1.93185165 + k * k) * norm;
-        norm = 1.0 / (1.0 + k / 0.70710678 + k * k);
-        self.highpass[HILP_C_B0] = norm;
-        self.highpass[HILP_C_B1] = -2.0 * self.highpass[HILP_C_B0];
-        self.highpass[HILP_D_B1] = 2.0 * (k * k - 1.0) * norm;
-        self.highpass[HILP_D_B2] = (1.0 - k / 0.70710678 + k * k) * norm;
-        norm = 1.0 / (1.0 + k / 0.51763809 + k * k);
-        self.highpass[HILP_E_B0] = norm;
-        self.highpass[HILP_E_B1] = -2.0 * self.highpass[HILP_E_B0];
-        self.highpass[HILP_F_B1] = 2.0 * (k * k - 1.0) * norm;
-        self.highpass[HILP_F_B2] = (1.0 - k / 0.51763809 + k * k) * norm;
-        k = f64::tan(std::f64::consts::PI * self.lowpass[HILP_FREQ]);
-        norm = 1.0 / (1.0 + k / 1.93185165 + k * k);
-        self.lowpass[HILP_A_B0] = k * k * norm;
-        self.lowpass[HILP_A_B1] = 2.0 * self.lowpass[HILP_A_B0];
-        self.lowpass[HILP_B_B1] = 2.0 * (k * k - 1.0) * norm;
-        self.lowpass[HILP_B_B2] = (1.0 - k / 1.93185165 + k * k) * norm;
-        norm = 1.0 / (1.0 + k / 0.70710678 + k * k);
-        self.lowpass[HILP_C_B0] = k * k * norm;
-        self.lowpass[HILP_C_B1] = 2.0 * self.lowpass[HILP_C_B0];
-        self.lowpass[HILP_D_B1] = 2.0 * (k * k - 1.0) * norm;
-        self.lowpass[HILP_D_B2] = (1.0 - k / 0.70710678 + k * k) * norm;
-        norm = 1.0 / (1.0 + k / 0.51763809 + k * k);
-        self.lowpass[HILP_E_B0] = k * k * norm;
-        self.lowpass[HILP_E_B1] = 2.0 * self.lowpass[HILP_E_B0];
-        self.lowpass[HILP_F_B1] = 2.0 * (k * k - 1.0) * norm;
-        self.lowpass[HILP_F_B2] = (1.0 - k / 0.51763809 + k * k) * norm;
-        if self.highpass[HILP_A_A0] == 0.0 {
-            self.highpass[HILP_A_A0] = self.highpass[HILP_A_B0];
-            self.highpass[HILP_A_A1] = self.highpass[HILP_A_B1];
-            self.highpass[HILP_B_A1] = self.highpass[HILP_B_B1];
-            self.highpass[HILP_B_A2] = self.highpass[HILP_B_B2];
-            self.highpass[HILP_C_A0] = self.highpass[HILP_C_B0];
-            self.highpass[HILP_C_A1] = self.highpass[HILP_C_B1];
-            self.highpass[HILP_D_A1] = self.highpass[HILP_D_B1];
-            self.highpass[HILP_D_A2] = self.highpass[HILP_D_B2];
-            self.highpass[HILP_E_A0] = self.highpass[HILP_E_B0];
-            self.highpass[HILP_E_A1] = self.highpass[HILP_E_B1];
-            self.highpass[HILP_F_A1] = self.highpass[HILP_F_B1];
-            self.highpass[HILP_F_A2] = self.highpass[HILP_F_B2];
-            self.lowpass[HILP_A_A0] = self.lowpass[HILP_A_B0];
-            self.lowpass[HILP_A_A1] = self.lowpass[HILP_A_B1];
-            self.lowpass[HILP_B_A1] = self.lowpass[HILP_B_B1];
-            self.lowpass[HILP_B_A2] = self.lowpass[HILP_B_B2];
-            self.lowpass[HILP_C_A0] = self.lowpass[HILP_C_B0];
-            self.lowpass[HILP_C_A1] = self.lowpass[HILP_C_B1];
-            self.lowpass[HILP_D_A1] = self.lowpass[HILP_D_B1];
-            self.lowpass[HILP_D_A2] = self.lowpass[HILP_D_B2];
-            self.lowpass[HILP_E_A0] = self.lowpass[HILP_E_B0];
-            self.lowpass[HILP_E_A1] = self.lowpass[HILP_E_B1];
-            self.lowpass[HILP_F_A1] = self.lowpass[HILP_F_B1];
-            self.lowpass[HILP_F_A2] = self.lowpass[HILP_F_B2];
-        }
+        self.cuts
+            .tune(control_highpas, control_lowpass, sample_rate);
         self.air_gain_a = self.air_gain_b;
         self.air_gain_b = f64::from(control_air) * 2.0;
         self.fire_gain_a = self.fire_gain_b;
@@ -439,114 +323,32 @@ impl Kernel<37> for State {
             1.0 / ((f64::powf(f64::from(control_fg_rls), 5.0) * 500000.0 + 500.0) * overallscale);
         let gate_s_release: f64 =
             1.0 / ((f64::powf(f64::from(control_sg_rls), 5.0) * 500000.0 + 500.0) * overallscale);
-        self.high[BIQS_FREQ] =
-            (f64::powf(f64::from(control_tr_freq), 3.0) * 14500.0 + 1500.0) / sample_rate;
-        if self.high[BIQS_FREQ] < 0.0001 {
-            self.high[BIQS_FREQ] = 0.0001;
-        }
-        self.high[BIQS_NONLIN] = f64::from(control_treble);
-        self.high[BIQS_LEVEL] = self.high[BIQS_NONLIN] * 2.0 - 1.0;
-        if self.high[BIQS_LEVEL] > 0.0 {
-            self.high[BIQS_LEVEL] *= 2.0;
-        }
-        self.high[BIQS_RESO] = 0.5 + self.high[BIQS_NONLIN] * 0.5 + f64::sqrt(self.high[BIQS_FREQ])
-            - (1.0 - f64::powf(1.0 - f64::from(control_tr_reso), 2.0))
-            + 0.5
-            + self.high[BIQS_NONLIN] * 0.5;
-        k = f64::tan(std::f64::consts::PI * self.high[BIQS_FREQ]);
-        norm = 1.0 / (1.0 + k / (self.high[BIQS_RESO] * 1.93185165) + k * k);
-        self.high[BIQS_A0] = k / (self.high[BIQS_RESO] * 1.93185165) * norm;
-        self.high[BIQS_B1] = 2.0 * (k * k - 1.0) * norm;
-        self.high[BIQS_B2] = (1.0 - k / (self.high[BIQS_RESO] * 1.93185165) + k * k) * norm;
-        norm = 1.0 / (1.0 + k / (self.high[BIQS_RESO] * 0.70710678) + k * k);
-        self.high[BIQS_C0] = k / (self.high[BIQS_RESO] * 0.70710678) * norm;
-        self.high[BIQS_D1] = 2.0 * (k * k - 1.0) * norm;
-        self.high[BIQS_D2] = (1.0 - k / (self.high[BIQS_RESO] * 0.70710678) + k * k) * norm;
-        norm = 1.0 / (1.0 + k / (self.high[BIQS_RESO] * 0.51763809) + k * k);
-        self.high[BIQS_E0] = k / (self.high[BIQS_RESO] * 0.51763809) * norm;
-        self.high[BIQS_F1] = 2.0 * (k * k - 1.0) * norm;
-        self.high[BIQS_F2] = (1.0 - k / (self.high[BIQS_RESO] * 0.51763809) + k * k) * norm;
-        self.hmid[BIQS_FREQ] =
-            (f64::powf(f64::from(control_hm_freq), 3.0) * 6400.0 + 600.0) / sample_rate;
-        if self.hmid[BIQS_FREQ] < 0.0001 {
-            self.hmid[BIQS_FREQ] = 0.0001;
-        }
-        self.hmid[BIQS_NONLIN] = f64::from(control_high_mid);
-        self.hmid[BIQS_LEVEL] = self.hmid[BIQS_NONLIN] * 2.0 - 1.0;
-        if self.hmid[BIQS_LEVEL] > 0.0 {
-            self.hmid[BIQS_LEVEL] *= 2.0;
-        }
-        self.hmid[BIQS_RESO] = 0.5 + self.hmid[BIQS_NONLIN] * 0.5 + f64::sqrt(self.hmid[BIQS_FREQ])
-            - (1.0 - f64::powf(1.0 - f64::from(control_hm_reso), 2.0))
-            + 0.5
-            + self.hmid[BIQS_NONLIN] * 0.5;
-        k = f64::tan(std::f64::consts::PI * self.hmid[BIQS_FREQ]);
-        norm = 1.0 / (1.0 + k / (self.hmid[BIQS_RESO] * 1.93185165) + k * k);
-        self.hmid[BIQS_A0] = k / (self.hmid[BIQS_RESO] * 1.93185165) * norm;
-        self.hmid[BIQS_B1] = 2.0 * (k * k - 1.0) * norm;
-        self.hmid[BIQS_B2] = (1.0 - k / (self.hmid[BIQS_RESO] * 1.93185165) + k * k) * norm;
-        norm = 1.0 / (1.0 + k / (self.hmid[BIQS_RESO] * 0.70710678) + k * k);
-        self.hmid[BIQS_C0] = k / (self.hmid[BIQS_RESO] * 0.70710678) * norm;
-        self.hmid[BIQS_D1] = 2.0 * (k * k - 1.0) * norm;
-        self.hmid[BIQS_D2] = (1.0 - k / (self.hmid[BIQS_RESO] * 0.70710678) + k * k) * norm;
-        norm = 1.0 / (1.0 + k / (self.hmid[BIQS_RESO] * 0.51763809) + k * k);
-        self.hmid[BIQS_E0] = k / (self.hmid[BIQS_RESO] * 0.51763809) * norm;
-        self.hmid[BIQS_F1] = 2.0 * (k * k - 1.0) * norm;
-        self.hmid[BIQS_F2] = (1.0 - k / (self.hmid[BIQS_RESO] * 0.51763809) + k * k) * norm;
-        self.lmid[BIQS_FREQ] =
-            (f64::powf(f64::from(control_lm_freq), 3.0) * 2200.0 + 200.0) / sample_rate;
-        if self.lmid[BIQS_FREQ] < 0.0001 {
-            self.lmid[BIQS_FREQ] = 0.0001;
-        }
-        self.lmid[BIQS_NONLIN] = f64::from(control_low_mid);
-        self.lmid[BIQS_LEVEL] = self.lmid[BIQS_NONLIN] * 2.0 - 1.0;
-        if self.lmid[BIQS_LEVEL] > 0.0 {
-            self.lmid[BIQS_LEVEL] *= 2.0;
-        }
-        self.lmid[BIQS_RESO] = 0.5 + self.lmid[BIQS_NONLIN] * 0.5 + f64::sqrt(self.lmid[BIQS_FREQ])
-            - (1.0 - f64::powf(1.0 - f64::from(control_lm_reso), 2.0))
-            + 0.5
-            + self.lmid[BIQS_NONLIN] * 0.5;
-        k = f64::tan(std::f64::consts::PI * self.lmid[BIQS_FREQ]);
-        norm = 1.0 / (1.0 + k / (self.lmid[BIQS_RESO] * 1.93185165) + k * k);
-        self.lmid[BIQS_A0] = k / (self.lmid[BIQS_RESO] * 1.93185165) * norm;
-        self.lmid[BIQS_B1] = 2.0 * (k * k - 1.0) * norm;
-        self.lmid[BIQS_B2] = (1.0 - k / (self.lmid[BIQS_RESO] * 1.93185165) + k * k) * norm;
-        norm = 1.0 / (1.0 + k / (self.lmid[BIQS_RESO] * 0.70710678) + k * k);
-        self.lmid[BIQS_C0] = k / (self.lmid[BIQS_RESO] * 0.70710678) * norm;
-        self.lmid[BIQS_D1] = 2.0 * (k * k - 1.0) * norm;
-        self.lmid[BIQS_D2] = (1.0 - k / (self.lmid[BIQS_RESO] * 0.70710678) + k * k) * norm;
-        norm = 1.0 / (1.0 + k / (self.lmid[BIQS_RESO] * 0.51763809) + k * k);
-        self.lmid[BIQS_E0] = k / (self.lmid[BIQS_RESO] * 0.51763809) * norm;
-        self.lmid[BIQS_F1] = 2.0 * (k * k - 1.0) * norm;
-        self.lmid[BIQS_F2] = (1.0 - k / (self.lmid[BIQS_RESO] * 0.51763809) + k * k) * norm;
-        self.bass[BIQS_FREQ] =
-            (f64::powf(f64::from(control_bs_freq), 3.0) * 570.0 + 30.0) / sample_rate;
-        if self.bass[BIQS_FREQ] < 0.0001 {
-            self.bass[BIQS_FREQ] = 0.0001;
-        }
-        self.bass[BIQS_NONLIN] = f64::from(control_bass);
-        self.bass[BIQS_LEVEL] = self.bass[BIQS_NONLIN] * 2.0 - 1.0;
-        if self.bass[BIQS_LEVEL] > 0.0 {
-            self.bass[BIQS_LEVEL] *= 2.0;
-        }
-        self.bass[BIQS_RESO] = 0.5 + self.bass[BIQS_NONLIN] * 0.5 + f64::sqrt(self.bass[BIQS_FREQ])
-            - (1.0 - f64::powf(1.0 - f64::from(control_bs_reso), 2.0))
-            + 0.5
-            + self.bass[BIQS_NONLIN] * 0.5;
-        k = f64::tan(std::f64::consts::PI * self.bass[BIQS_FREQ]);
-        norm = 1.0 / (1.0 + k / (self.bass[BIQS_RESO] * 1.93185165) + k * k);
-        self.bass[BIQS_A0] = k / (self.bass[BIQS_RESO] * 1.93185165) * norm;
-        self.bass[BIQS_B1] = 2.0 * (k * k - 1.0) * norm;
-        self.bass[BIQS_B2] = (1.0 - k / (self.bass[BIQS_RESO] * 1.93185165) + k * k) * norm;
-        norm = 1.0 / (1.0 + k / (self.bass[BIQS_RESO] * 0.70710678) + k * k);
-        self.bass[BIQS_C0] = k / (self.bass[BIQS_RESO] * 0.70710678) * norm;
-        self.bass[BIQS_D1] = 2.0 * (k * k - 1.0) * norm;
-        self.bass[BIQS_D2] = (1.0 - k / (self.bass[BIQS_RESO] * 0.70710678) + k * k) * norm;
-        norm = 1.0 / (1.0 + k / (self.bass[BIQS_RESO] * 0.51763809) + k * k);
-        self.bass[BIQS_E0] = k / (self.bass[BIQS_RESO] * 0.51763809) * norm;
-        self.bass[BIQS_F1] = 2.0 * (k * k - 1.0) * norm;
-        self.bass[BIQS_F2] = (1.0 - k / (self.bass[BIQS_RESO] * 0.51763809) + k * k) * norm;
+        let tune_band = |freq: f32, scale: f64, offset: f64, drive: f32, resonance: f32| {
+            let cutoff = (f64::from(freq).powf(3.0) * scale + offset) / sample_rate;
+            Tuning::new(cutoff.max(0.0001), f64::from(drive), f64::from(resonance))
+        };
+        let treble = tune_band(
+            control_tr_freq,
+            14500.0,
+            1500.0,
+            control_treble,
+            control_tr_reso,
+        );
+        let high_mid = tune_band(
+            control_hm_freq,
+            6400.0,
+            600.0,
+            control_high_mid,
+            control_hm_reso,
+        );
+        let low_mid = tune_band(
+            control_lm_freq,
+            2200.0,
+            200.0,
+            control_low_mid,
+            control_lm_reso,
+        );
+        let low = tune_band(control_bs_freq, 570.0, 30.0, control_bass, control_bs_reso);
         let refd_b = f64::from(control_top_d_b) * 70.0 + 70.0;
         let topd_b: f64 = 7.5e-08 * f64::powf(10.0, refd_b / 20.0) * overallscale;
         self.pan_a = self.pan_b;
@@ -556,42 +358,6 @@ impl Kernel<37> for State {
         for (left_sample, right_sample, ramp) in ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
-            self.highpass[HILP_A0] =
-                ramp.between(self.highpass[HILP_A_A0], self.highpass[HILP_A_B0]);
-            self.highpass[HILP_A1] =
-                ramp.between(self.highpass[HILP_A_A1], self.highpass[HILP_A_B1]);
-            self.highpass[HILP_B1] =
-                ramp.between(self.highpass[HILP_B_A1], self.highpass[HILP_B_B1]);
-            self.highpass[HILP_B2] =
-                ramp.between(self.highpass[HILP_B_A2], self.highpass[HILP_B_B2]);
-            self.highpass[HILP_C0] =
-                ramp.between(self.highpass[HILP_C_A0], self.highpass[HILP_C_B0]);
-            self.highpass[HILP_C1] =
-                ramp.between(self.highpass[HILP_C_A1], self.highpass[HILP_C_B1]);
-            self.highpass[HILP_D1] =
-                ramp.between(self.highpass[HILP_D_A1], self.highpass[HILP_D_B1]);
-            self.highpass[HILP_D2] =
-                ramp.between(self.highpass[HILP_D_A2], self.highpass[HILP_D_B2]);
-            self.highpass[HILP_E0] =
-                ramp.between(self.highpass[HILP_E_A0], self.highpass[HILP_E_B0]);
-            self.highpass[HILP_E1] =
-                ramp.between(self.highpass[HILP_E_A1], self.highpass[HILP_E_B1]);
-            self.highpass[HILP_F1] =
-                ramp.between(self.highpass[HILP_F_A1], self.highpass[HILP_F_B1]);
-            self.highpass[HILP_F2] =
-                ramp.between(self.highpass[HILP_F_A2], self.highpass[HILP_F_B2]);
-            self.lowpass[HILP_A0] = ramp.between(self.lowpass[HILP_A_A0], self.lowpass[HILP_A_B0]);
-            self.lowpass[HILP_A1] = ramp.between(self.lowpass[HILP_A_A1], self.lowpass[HILP_A_B1]);
-            self.lowpass[HILP_B1] = ramp.between(self.lowpass[HILP_B_A1], self.lowpass[HILP_B_B1]);
-            self.lowpass[HILP_B2] = ramp.between(self.lowpass[HILP_B_A2], self.lowpass[HILP_B_B2]);
-            self.lowpass[HILP_C0] = ramp.between(self.lowpass[HILP_C_A0], self.lowpass[HILP_C_B0]);
-            self.lowpass[HILP_C1] = ramp.between(self.lowpass[HILP_C_A1], self.lowpass[HILP_C_B1]);
-            self.lowpass[HILP_D1] = ramp.between(self.lowpass[HILP_D_A1], self.lowpass[HILP_D_B1]);
-            self.lowpass[HILP_D2] = ramp.between(self.lowpass[HILP_D_A2], self.lowpass[HILP_D_B2]);
-            self.lowpass[HILP_E0] = ramp.between(self.lowpass[HILP_E_A0], self.lowpass[HILP_E_B0]);
-            self.lowpass[HILP_E1] = ramp.between(self.lowpass[HILP_E_A1], self.lowpass[HILP_E_B1]);
-            self.lowpass[HILP_F1] = ramp.between(self.lowpass[HILP_F_A1], self.lowpass[HILP_F_B1]);
-            self.lowpass[HILP_F2] = ramp.between(self.lowpass[HILP_F_A2], self.lowpass[HILP_F_B2]);
             let mut gain_r: f64 = ramp.between(self.pan_a, self.pan_b);
             let mut gain_l: f64 = 1.57079633 - gain_r;
             gain_r = f64::sin(gain_r);
@@ -629,68 +395,8 @@ impl Kernel<37> for State {
             if stone_pad > 1.0 {
                 stone_pad = 1.0;
             }
-            if highpass_engage {
-                self.highpass[HILP_TEMP] =
-                    input_sample_l * self.highpass[HILP_A0] + self.highpass[HILP_A_L1];
-                self.highpass[HILP_A_L1] = input_sample_l * self.highpass[HILP_A1]
-                    - self.highpass[HILP_TEMP] * self.highpass[HILP_B1]
-                    + self.highpass[HILP_A_L2];
-                self.highpass[HILP_A_L2] = input_sample_l * self.highpass[HILP_A0]
-                    - self.highpass[HILP_TEMP] * self.highpass[HILP_B2];
-                biquad::bound_history::<16>(&mut self.highpass, HILP_A_L1);
-                input_sample_l = self.highpass[HILP_TEMP];
-                self.highpass[HILP_TEMP] =
-                    input_sample_r * self.highpass[HILP_A0] + self.highpass[HILP_A_R1];
-                self.highpass[HILP_A_R1] = input_sample_r * self.highpass[HILP_A1]
-                    - self.highpass[HILP_TEMP] * self.highpass[HILP_B1]
-                    + self.highpass[HILP_A_R2];
-                self.highpass[HILP_A_R2] = input_sample_r * self.highpass[HILP_A0]
-                    - self.highpass[HILP_TEMP] * self.highpass[HILP_B2];
-                biquad::bound_history::<16>(&mut self.highpass, HILP_A_R1);
-                input_sample_r = self.highpass[HILP_TEMP];
-            } else {
-                self.highpass[HILP_A_R1] = {
-                    self.highpass[HILP_A_R2] = {
-                        self.highpass[HILP_A_L1] = {
-                            self.highpass[HILP_A_L2] = 0.0;
-                            self.highpass[HILP_A_L2]
-                        };
-                        self.highpass[HILP_A_L1]
-                    };
-                    self.highpass[HILP_A_R2]
-                };
-            }
-            if lowpass_engage {
-                self.lowpass[HILP_TEMP] =
-                    input_sample_l * self.lowpass[HILP_A0] + self.lowpass[HILP_A_L1];
-                self.lowpass[HILP_A_L1] = input_sample_l * self.lowpass[HILP_A1]
-                    - self.lowpass[HILP_TEMP] * self.lowpass[HILP_B1]
-                    + self.lowpass[HILP_A_L2];
-                self.lowpass[HILP_A_L2] = input_sample_l * self.lowpass[HILP_A0]
-                    - self.lowpass[HILP_TEMP] * self.lowpass[HILP_B2];
-                biquad::bound_history::<16>(&mut self.lowpass, HILP_A_L1);
-                input_sample_l = self.lowpass[HILP_TEMP];
-                self.lowpass[HILP_TEMP] =
-                    input_sample_r * self.lowpass[HILP_A0] + self.lowpass[HILP_A_R1];
-                self.lowpass[HILP_A_R1] = input_sample_r * self.lowpass[HILP_A1]
-                    - self.lowpass[HILP_TEMP] * self.lowpass[HILP_B1]
-                    + self.lowpass[HILP_A_R2];
-                self.lowpass[HILP_A_R2] = input_sample_r * self.lowpass[HILP_A0]
-                    - self.lowpass[HILP_TEMP] * self.lowpass[HILP_B2];
-                biquad::bound_history::<16>(&mut self.lowpass, HILP_A_R1);
-                input_sample_r = self.lowpass[HILP_TEMP];
-            } else {
-                self.lowpass[HILP_A_R1] = {
-                    self.lowpass[HILP_A_R2] = {
-                        self.lowpass[HILP_A_L1] = {
-                            self.lowpass[HILP_A_L2] = 0.0;
-                            self.lowpass[HILP_A_L2]
-                        };
-                        self.lowpass[HILP_A_L1]
-                    };
-                    self.lowpass[HILP_A_R2]
-                };
-            }
+            [input_sample_l, input_sample_r] =
+                self.cuts.process(0, [input_sample_l, input_sample_r], ramp);
             if input_sample_l > 1.0 {
                 input_sample_l = 1.0;
             } else if input_sample_l > 0.0 {
@@ -713,334 +419,11 @@ impl Kernel<37> for State {
                 input_sample_r = f64::exp_m1(f64::ln_1p(input_sample_r) * 0.6180339887498949);
             }
             input_sample_r *= 1.618033988749895;
-            self.high[BIQS_OUT_L] = input_sample_l * f64::abs(self.high[BIQS_LEVEL]);
-            self.high[BIQS_DIS] = f64::abs(
-                self.high[BIQS_A0] * (1.0 + self.high[BIQS_OUT_L] * self.high[BIQS_NONLIN]),
-            );
-            if self.high[BIQS_DIS] > 1.0 {
-                self.high[BIQS_DIS] = 1.0;
-            }
-            self.high[BIQS_TEMP] =
-                self.high[BIQS_OUT_L] * self.high[BIQS_DIS] + self.high[BIQS_A_L1];
-            self.high[BIQS_A_L1] = self.high[BIQS_A_L2] - self.high[BIQS_TEMP] * self.high[BIQS_B1];
-            self.high[BIQS_A_L2] = self.high[BIQS_OUT_L] * -self.high[BIQS_DIS]
-                - self.high[BIQS_TEMP] * self.high[BIQS_B2];
-            self.high[BIQS_OUT_L] = self.high[BIQS_TEMP];
-            self.high[BIQS_DIS] = f64::abs(
-                self.high[BIQS_C0] * (1.0 + self.high[BIQS_OUT_L] * self.high[BIQS_NONLIN]),
-            );
-            if self.high[BIQS_DIS] > 1.0 {
-                self.high[BIQS_DIS] = 1.0;
-            }
-            self.high[BIQS_TEMP] =
-                self.high[BIQS_OUT_L] * self.high[BIQS_DIS] + self.high[BIQS_C_L1];
-            self.high[BIQS_C_L1] = self.high[BIQS_C_L2] - self.high[BIQS_TEMP] * self.high[BIQS_D1];
-            self.high[BIQS_C_L2] = self.high[BIQS_OUT_L] * -self.high[BIQS_DIS]
-                - self.high[BIQS_TEMP] * self.high[BIQS_D2];
-            self.high[BIQS_OUT_L] = self.high[BIQS_TEMP];
-            self.high[BIQS_DIS] = f64::abs(
-                self.high[BIQS_E0] * (1.0 + self.high[BIQS_OUT_L] * self.high[BIQS_NONLIN]),
-            );
-            if self.high[BIQS_DIS] > 1.0 {
-                self.high[BIQS_DIS] = 1.0;
-            }
-            self.high[BIQS_TEMP] =
-                self.high[BIQS_OUT_L] * self.high[BIQS_DIS] + self.high[BIQS_E_L1];
-            self.high[BIQS_E_L1] = self.high[BIQS_E_L2] - self.high[BIQS_TEMP] * self.high[BIQS_F1];
-            self.high[BIQS_E_L2] = self.high[BIQS_OUT_L] * -self.high[BIQS_DIS]
-                - self.high[BIQS_TEMP] * self.high[BIQS_F2];
-            self.high[BIQS_OUT_L] = self.high[BIQS_TEMP];
-            self.high[BIQS_OUT_L] *= self.high[BIQS_LEVEL];
-            if self.high[BIQS_LEVEL] > 1.0 {
-                self.high[BIQS_OUT_L] *= self.high[BIQS_LEVEL];
-            }
-            self.hmid[BIQS_OUT_L] = input_sample_l * f64::abs(self.hmid[BIQS_LEVEL]);
-            self.hmid[BIQS_DIS] = f64::abs(
-                self.hmid[BIQS_A0] * (1.0 + self.hmid[BIQS_OUT_L] * self.hmid[BIQS_NONLIN]),
-            );
-            if self.hmid[BIQS_DIS] > 1.0 {
-                self.hmid[BIQS_DIS] = 1.0;
-            }
-            self.hmid[BIQS_TEMP] =
-                self.hmid[BIQS_OUT_L] * self.hmid[BIQS_DIS] + self.hmid[BIQS_A_L1];
-            self.hmid[BIQS_A_L1] = self.hmid[BIQS_A_L2] - self.hmid[BIQS_TEMP] * self.hmid[BIQS_B1];
-            self.hmid[BIQS_A_L2] = self.hmid[BIQS_OUT_L] * -self.hmid[BIQS_DIS]
-                - self.hmid[BIQS_TEMP] * self.hmid[BIQS_B2];
-            self.hmid[BIQS_OUT_L] = self.hmid[BIQS_TEMP];
-            self.hmid[BIQS_DIS] = f64::abs(
-                self.hmid[BIQS_C0] * (1.0 + self.hmid[BIQS_OUT_L] * self.hmid[BIQS_NONLIN]),
-            );
-            if self.hmid[BIQS_DIS] > 1.0 {
-                self.hmid[BIQS_DIS] = 1.0;
-            }
-            self.hmid[BIQS_TEMP] =
-                self.hmid[BIQS_OUT_L] * self.hmid[BIQS_DIS] + self.hmid[BIQS_C_L1];
-            self.hmid[BIQS_C_L1] = self.hmid[BIQS_C_L2] - self.hmid[BIQS_TEMP] * self.hmid[BIQS_D1];
-            self.hmid[BIQS_C_L2] = self.hmid[BIQS_OUT_L] * -self.hmid[BIQS_DIS]
-                - self.hmid[BIQS_TEMP] * self.hmid[BIQS_D2];
-            self.hmid[BIQS_OUT_L] = self.hmid[BIQS_TEMP];
-            self.hmid[BIQS_DIS] = f64::abs(
-                self.hmid[BIQS_E0] * (1.0 + self.hmid[BIQS_OUT_L] * self.hmid[BIQS_NONLIN]),
-            );
-            if self.hmid[BIQS_DIS] > 1.0 {
-                self.hmid[BIQS_DIS] = 1.0;
-            }
-            self.hmid[BIQS_TEMP] =
-                self.hmid[BIQS_OUT_L] * self.hmid[BIQS_DIS] + self.hmid[BIQS_E_L1];
-            self.hmid[BIQS_E_L1] = self.hmid[BIQS_E_L2] - self.hmid[BIQS_TEMP] * self.hmid[BIQS_F1];
-            self.hmid[BIQS_E_L2] = self.hmid[BIQS_OUT_L] * -self.hmid[BIQS_DIS]
-                - self.hmid[BIQS_TEMP] * self.hmid[BIQS_F2];
-            self.hmid[BIQS_OUT_L] = self.hmid[BIQS_TEMP];
-            self.hmid[BIQS_OUT_L] *= self.hmid[BIQS_LEVEL];
-            if self.hmid[BIQS_LEVEL] > 1.0 {
-                self.hmid[BIQS_OUT_L] *= self.hmid[BIQS_LEVEL];
-            }
-            self.lmid[BIQS_OUT_L] = input_sample_l * f64::abs(self.lmid[BIQS_LEVEL]);
-            self.lmid[BIQS_DIS] = f64::abs(
-                self.lmid[BIQS_A0] * (1.0 + self.lmid[BIQS_OUT_L] * self.lmid[BIQS_NONLIN]),
-            );
-            if self.lmid[BIQS_DIS] > 1.0 {
-                self.lmid[BIQS_DIS] = 1.0;
-            }
-            self.lmid[BIQS_TEMP] =
-                self.lmid[BIQS_OUT_L] * self.lmid[BIQS_DIS] + self.lmid[BIQS_A_L1];
-            self.lmid[BIQS_A_L1] = self.lmid[BIQS_A_L2] - self.lmid[BIQS_TEMP] * self.lmid[BIQS_B1];
-            self.lmid[BIQS_A_L2] = self.lmid[BIQS_OUT_L] * -self.lmid[BIQS_DIS]
-                - self.lmid[BIQS_TEMP] * self.lmid[BIQS_B2];
-            self.lmid[BIQS_OUT_L] = self.lmid[BIQS_TEMP];
-            self.lmid[BIQS_DIS] = f64::abs(
-                self.lmid[BIQS_C0] * (1.0 + self.lmid[BIQS_OUT_L] * self.lmid[BIQS_NONLIN]),
-            );
-            if self.lmid[BIQS_DIS] > 1.0 {
-                self.lmid[BIQS_DIS] = 1.0;
-            }
-            self.lmid[BIQS_TEMP] =
-                self.lmid[BIQS_OUT_L] * self.lmid[BIQS_DIS] + self.lmid[BIQS_C_L1];
-            self.lmid[BIQS_C_L1] = self.lmid[BIQS_C_L2] - self.lmid[BIQS_TEMP] * self.lmid[BIQS_D1];
-            self.lmid[BIQS_C_L2] = self.lmid[BIQS_OUT_L] * -self.lmid[BIQS_DIS]
-                - self.lmid[BIQS_TEMP] * self.lmid[BIQS_D2];
-            self.lmid[BIQS_OUT_L] = self.lmid[BIQS_TEMP];
-            self.lmid[BIQS_DIS] = f64::abs(
-                self.lmid[BIQS_E0] * (1.0 + self.lmid[BIQS_OUT_L] * self.lmid[BIQS_NONLIN]),
-            );
-            if self.lmid[BIQS_DIS] > 1.0 {
-                self.lmid[BIQS_DIS] = 1.0;
-            }
-            self.lmid[BIQS_TEMP] =
-                self.lmid[BIQS_OUT_L] * self.lmid[BIQS_DIS] + self.lmid[BIQS_E_L1];
-            self.lmid[BIQS_E_L1] = self.lmid[BIQS_E_L2] - self.lmid[BIQS_TEMP] * self.lmid[BIQS_F1];
-            self.lmid[BIQS_E_L2] = self.lmid[BIQS_OUT_L] * -self.lmid[BIQS_DIS]
-                - self.lmid[BIQS_TEMP] * self.lmid[BIQS_F2];
-            self.lmid[BIQS_OUT_L] = self.lmid[BIQS_TEMP];
-            self.lmid[BIQS_OUT_L] *= self.lmid[BIQS_LEVEL];
-            if self.lmid[BIQS_LEVEL] > 1.0 {
-                self.lmid[BIQS_OUT_L] *= self.lmid[BIQS_LEVEL];
-            }
-            self.bass[BIQS_OUT_L] = input_sample_l * f64::abs(self.bass[BIQS_LEVEL]);
-            self.bass[BIQS_DIS] = f64::abs(
-                self.bass[BIQS_A0] * (1.0 + self.bass[BIQS_OUT_L] * self.bass[BIQS_NONLIN]),
-            );
-            if self.bass[BIQS_DIS] > 1.0 {
-                self.bass[BIQS_DIS] = 1.0;
-            }
-            self.bass[BIQS_TEMP] =
-                self.bass[BIQS_OUT_L] * self.bass[BIQS_DIS] + self.bass[BIQS_A_L1];
-            self.bass[BIQS_A_L1] = self.bass[BIQS_A_L2] - self.bass[BIQS_TEMP] * self.bass[BIQS_B1];
-            self.bass[BIQS_A_L2] = self.bass[BIQS_OUT_L] * -self.bass[BIQS_DIS]
-                - self.bass[BIQS_TEMP] * self.bass[BIQS_B2];
-            self.bass[BIQS_OUT_L] = self.bass[BIQS_TEMP];
-            self.bass[BIQS_DIS] = f64::abs(
-                self.bass[BIQS_C0] * (1.0 + self.bass[BIQS_OUT_L] * self.bass[BIQS_NONLIN]),
-            );
-            if self.bass[BIQS_DIS] > 1.0 {
-                self.bass[BIQS_DIS] = 1.0;
-            }
-            self.bass[BIQS_TEMP] =
-                self.bass[BIQS_OUT_L] * self.bass[BIQS_DIS] + self.bass[BIQS_C_L1];
-            self.bass[BIQS_C_L1] = self.bass[BIQS_C_L2] - self.bass[BIQS_TEMP] * self.bass[BIQS_D1];
-            self.bass[BIQS_C_L2] = self.bass[BIQS_OUT_L] * -self.bass[BIQS_DIS]
-                - self.bass[BIQS_TEMP] * self.bass[BIQS_D2];
-            self.bass[BIQS_OUT_L] = self.bass[BIQS_TEMP];
-            self.bass[BIQS_DIS] = f64::abs(
-                self.bass[BIQS_E0] * (1.0 + self.bass[BIQS_OUT_L] * self.bass[BIQS_NONLIN]),
-            );
-            if self.bass[BIQS_DIS] > 1.0 {
-                self.bass[BIQS_DIS] = 1.0;
-            }
-            self.bass[BIQS_TEMP] =
-                self.bass[BIQS_OUT_L] * self.bass[BIQS_DIS] + self.bass[BIQS_E_L1];
-            self.bass[BIQS_E_L1] = self.bass[BIQS_E_L2] - self.bass[BIQS_TEMP] * self.bass[BIQS_F1];
-            self.bass[BIQS_E_L2] = self.bass[BIQS_OUT_L] * -self.bass[BIQS_DIS]
-                - self.bass[BIQS_TEMP] * self.bass[BIQS_F2];
-            self.bass[BIQS_OUT_L] = self.bass[BIQS_TEMP];
-            self.bass[BIQS_OUT_L] *= self.bass[BIQS_LEVEL];
-            if self.bass[BIQS_LEVEL] > 1.0 {
-                self.bass[BIQS_OUT_L] *= self.bass[BIQS_LEVEL];
-            }
-            self.high[BIQS_OUT_R] = input_sample_r * f64::abs(self.high[BIQS_LEVEL]);
-            self.high[BIQS_DIS] = f64::abs(
-                self.high[BIQS_A0] * (1.0 + self.high[BIQS_OUT_R] * self.high[BIQS_NONLIN]),
-            );
-            if self.high[BIQS_DIS] > 1.0 {
-                self.high[BIQS_DIS] = 1.0;
-            }
-            self.high[BIQS_TEMP] =
-                self.high[BIQS_OUT_R] * self.high[BIQS_DIS] + self.high[BIQS_A_R1];
-            self.high[BIQS_A_R1] = self.high[BIQS_A_R2] - self.high[BIQS_TEMP] * self.high[BIQS_B1];
-            self.high[BIQS_A_R2] = self.high[BIQS_OUT_R] * -self.high[BIQS_DIS]
-                - self.high[BIQS_TEMP] * self.high[BIQS_B2];
-            self.high[BIQS_OUT_R] = self.high[BIQS_TEMP];
-            self.high[BIQS_DIS] = f64::abs(
-                self.high[BIQS_C0] * (1.0 + self.high[BIQS_OUT_R] * self.high[BIQS_NONLIN]),
-            );
-            if self.high[BIQS_DIS] > 1.0 {
-                self.high[BIQS_DIS] = 1.0;
-            }
-            self.high[BIQS_TEMP] =
-                self.high[BIQS_OUT_R] * self.high[BIQS_DIS] + self.high[BIQS_C_R1];
-            self.high[BIQS_C_R1] = self.high[BIQS_C_R2] - self.high[BIQS_TEMP] * self.high[BIQS_D1];
-            self.high[BIQS_C_R2] = self.high[BIQS_OUT_R] * -self.high[BIQS_DIS]
-                - self.high[BIQS_TEMP] * self.high[BIQS_D2];
-            self.high[BIQS_OUT_R] = self.high[BIQS_TEMP];
-            self.high[BIQS_DIS] = f64::abs(
-                self.high[BIQS_E0] * (1.0 + self.high[BIQS_OUT_R] * self.high[BIQS_NONLIN]),
-            );
-            if self.high[BIQS_DIS] > 1.0 {
-                self.high[BIQS_DIS] = 1.0;
-            }
-            self.high[BIQS_TEMP] =
-                self.high[BIQS_OUT_R] * self.high[BIQS_DIS] + self.high[BIQS_E_R1];
-            self.high[BIQS_E_R1] = self.high[BIQS_E_R2] - self.high[BIQS_TEMP] * self.high[BIQS_F1];
-            self.high[BIQS_E_R2] = self.high[BIQS_OUT_R] * -self.high[BIQS_DIS]
-                - self.high[BIQS_TEMP] * self.high[BIQS_F2];
-            self.high[BIQS_OUT_R] = self.high[BIQS_TEMP];
-            self.high[BIQS_OUT_R] *= self.high[BIQS_LEVEL];
-            if self.high[BIQS_LEVEL] > 1.0 {
-                self.high[BIQS_OUT_R] *= self.high[BIQS_LEVEL];
-            }
-            self.hmid[BIQS_OUT_R] = input_sample_r * f64::abs(self.hmid[BIQS_LEVEL]);
-            self.hmid[BIQS_DIS] = f64::abs(
-                self.hmid[BIQS_A0] * (1.0 + self.hmid[BIQS_OUT_R] * self.hmid[BIQS_NONLIN]),
-            );
-            if self.hmid[BIQS_DIS] > 1.0 {
-                self.hmid[BIQS_DIS] = 1.0;
-            }
-            self.hmid[BIQS_TEMP] =
-                self.hmid[BIQS_OUT_R] * self.hmid[BIQS_DIS] + self.hmid[BIQS_A_R1];
-            self.hmid[BIQS_A_R1] = self.hmid[BIQS_A_R2] - self.hmid[BIQS_TEMP] * self.hmid[BIQS_B1];
-            self.hmid[BIQS_A_R2] = self.hmid[BIQS_OUT_R] * -self.hmid[BIQS_DIS]
-                - self.hmid[BIQS_TEMP] * self.hmid[BIQS_B2];
-            self.hmid[BIQS_OUT_R] = self.hmid[BIQS_TEMP];
-            self.hmid[BIQS_DIS] = f64::abs(
-                self.hmid[BIQS_C0] * (1.0 + self.hmid[BIQS_OUT_R] * self.hmid[BIQS_NONLIN]),
-            );
-            if self.hmid[BIQS_DIS] > 1.0 {
-                self.hmid[BIQS_DIS] = 1.0;
-            }
-            self.hmid[BIQS_TEMP] =
-                self.hmid[BIQS_OUT_R] * self.hmid[BIQS_DIS] + self.hmid[BIQS_C_R1];
-            self.hmid[BIQS_C_R1] = self.hmid[BIQS_C_R2] - self.hmid[BIQS_TEMP] * self.hmid[BIQS_D1];
-            self.hmid[BIQS_C_R2] = self.hmid[BIQS_OUT_R] * -self.hmid[BIQS_DIS]
-                - self.hmid[BIQS_TEMP] * self.hmid[BIQS_D2];
-            self.hmid[BIQS_OUT_R] = self.hmid[BIQS_TEMP];
-            self.hmid[BIQS_DIS] = f64::abs(
-                self.hmid[BIQS_E0] * (1.0 + self.hmid[BIQS_OUT_R] * self.hmid[BIQS_NONLIN]),
-            );
-            if self.hmid[BIQS_DIS] > 1.0 {
-                self.hmid[BIQS_DIS] = 1.0;
-            }
-            self.hmid[BIQS_TEMP] =
-                self.hmid[BIQS_OUT_R] * self.hmid[BIQS_DIS] + self.hmid[BIQS_E_R1];
-            self.hmid[BIQS_E_R1] = self.hmid[BIQS_E_R2] - self.hmid[BIQS_TEMP] * self.hmid[BIQS_F1];
-            self.hmid[BIQS_E_R2] = self.hmid[BIQS_OUT_R] * -self.hmid[BIQS_DIS]
-                - self.hmid[BIQS_TEMP] * self.hmid[BIQS_F2];
-            self.hmid[BIQS_OUT_R] = self.hmid[BIQS_TEMP];
-            self.hmid[BIQS_OUT_R] *= self.hmid[BIQS_LEVEL];
-            if self.hmid[BIQS_LEVEL] > 1.0 {
-                self.hmid[BIQS_OUT_R] *= self.hmid[BIQS_LEVEL];
-            }
-            self.lmid[BIQS_OUT_R] = input_sample_r * f64::abs(self.lmid[BIQS_LEVEL]);
-            self.lmid[BIQS_DIS] = f64::abs(
-                self.lmid[BIQS_A0] * (1.0 + self.lmid[BIQS_OUT_R] * self.lmid[BIQS_NONLIN]),
-            );
-            if self.lmid[BIQS_DIS] > 1.0 {
-                self.lmid[BIQS_DIS] = 1.0;
-            }
-            self.lmid[BIQS_TEMP] =
-                self.lmid[BIQS_OUT_R] * self.lmid[BIQS_DIS] + self.lmid[BIQS_A_R1];
-            self.lmid[BIQS_A_R1] = self.lmid[BIQS_A_R2] - self.lmid[BIQS_TEMP] * self.lmid[BIQS_B1];
-            self.lmid[BIQS_A_R2] = self.lmid[BIQS_OUT_R] * -self.lmid[BIQS_DIS]
-                - self.lmid[BIQS_TEMP] * self.lmid[BIQS_B2];
-            self.lmid[BIQS_OUT_R] = self.lmid[BIQS_TEMP];
-            self.lmid[BIQS_DIS] = f64::abs(
-                self.lmid[BIQS_C0] * (1.0 + self.lmid[BIQS_OUT_R] * self.lmid[BIQS_NONLIN]),
-            );
-            if self.lmid[BIQS_DIS] > 1.0 {
-                self.lmid[BIQS_DIS] = 1.0;
-            }
-            self.lmid[BIQS_TEMP] =
-                self.lmid[BIQS_OUT_R] * self.lmid[BIQS_DIS] + self.lmid[BIQS_C_R1];
-            self.lmid[BIQS_C_R1] = self.lmid[BIQS_C_R2] - self.lmid[BIQS_TEMP] * self.lmid[BIQS_D1];
-            self.lmid[BIQS_C_R2] = self.lmid[BIQS_OUT_R] * -self.lmid[BIQS_DIS]
-                - self.lmid[BIQS_TEMP] * self.lmid[BIQS_D2];
-            self.lmid[BIQS_OUT_R] = self.lmid[BIQS_TEMP];
-            self.lmid[BIQS_DIS] = f64::abs(
-                self.lmid[BIQS_E0] * (1.0 + self.lmid[BIQS_OUT_R] * self.lmid[BIQS_NONLIN]),
-            );
-            if self.lmid[BIQS_DIS] > 1.0 {
-                self.lmid[BIQS_DIS] = 1.0;
-            }
-            self.lmid[BIQS_TEMP] =
-                self.lmid[BIQS_OUT_R] * self.lmid[BIQS_DIS] + self.lmid[BIQS_E_R1];
-            self.lmid[BIQS_E_R1] = self.lmid[BIQS_E_R2] - self.lmid[BIQS_TEMP] * self.lmid[BIQS_F1];
-            self.lmid[BIQS_E_R2] = self.lmid[BIQS_OUT_R] * -self.lmid[BIQS_DIS]
-                - self.lmid[BIQS_TEMP] * self.lmid[BIQS_F2];
-            self.lmid[BIQS_OUT_R] = self.lmid[BIQS_TEMP];
-            self.lmid[BIQS_OUT_R] *= self.lmid[BIQS_LEVEL];
-            if self.lmid[BIQS_LEVEL] > 1.0 {
-                self.lmid[BIQS_OUT_R] *= self.lmid[BIQS_LEVEL];
-            }
-            self.bass[BIQS_OUT_R] = input_sample_r * f64::abs(self.bass[BIQS_LEVEL]);
-            self.bass[BIQS_DIS] = f64::abs(
-                self.bass[BIQS_A0] * (1.0 + self.bass[BIQS_OUT_R] * self.bass[BIQS_NONLIN]),
-            );
-            if self.bass[BIQS_DIS] > 1.0 {
-                self.bass[BIQS_DIS] = 1.0;
-            }
-            self.bass[BIQS_TEMP] =
-                self.bass[BIQS_OUT_R] * self.bass[BIQS_DIS] + self.bass[BIQS_A_R1];
-            self.bass[BIQS_A_R1] = self.bass[BIQS_A_R2] - self.bass[BIQS_TEMP] * self.bass[BIQS_B1];
-            self.bass[BIQS_A_R2] = self.bass[BIQS_OUT_R] * -self.bass[BIQS_DIS]
-                - self.bass[BIQS_TEMP] * self.bass[BIQS_B2];
-            self.bass[BIQS_OUT_R] = self.bass[BIQS_TEMP];
-            self.bass[BIQS_DIS] = f64::abs(
-                self.bass[BIQS_C0] * (1.0 + self.bass[BIQS_OUT_R] * self.bass[BIQS_NONLIN]),
-            );
-            if self.bass[BIQS_DIS] > 1.0 {
-                self.bass[BIQS_DIS] = 1.0;
-            }
-            self.bass[BIQS_TEMP] =
-                self.bass[BIQS_OUT_R] * self.bass[BIQS_DIS] + self.bass[BIQS_C_R1];
-            self.bass[BIQS_C_R1] = self.bass[BIQS_C_R2] - self.bass[BIQS_TEMP] * self.bass[BIQS_D1];
-            self.bass[BIQS_C_R2] = self.bass[BIQS_OUT_R] * -self.bass[BIQS_DIS]
-                - self.bass[BIQS_TEMP] * self.bass[BIQS_D2];
-            self.bass[BIQS_OUT_R] = self.bass[BIQS_TEMP];
-            self.bass[BIQS_DIS] = f64::abs(
-                self.bass[BIQS_E0] * (1.0 + self.bass[BIQS_OUT_R] * self.bass[BIQS_NONLIN]),
-            );
-            if self.bass[BIQS_DIS] > 1.0 {
-                self.bass[BIQS_DIS] = 1.0;
-            }
-            self.bass[BIQS_TEMP] =
-                self.bass[BIQS_OUT_R] * self.bass[BIQS_DIS] + self.bass[BIQS_E_R1];
-            self.bass[BIQS_E_R1] = self.bass[BIQS_E_R2] - self.bass[BIQS_TEMP] * self.bass[BIQS_F1];
-            self.bass[BIQS_E_R2] = self.bass[BIQS_OUT_R] * -self.bass[BIQS_DIS]
-                - self.bass[BIQS_TEMP] * self.bass[BIQS_F2];
-            self.bass[BIQS_OUT_R] = self.bass[BIQS_TEMP];
-            self.bass[BIQS_OUT_R] *= self.bass[BIQS_LEVEL];
-            if self.bass[BIQS_LEVEL] > 1.0 {
-                self.bass[BIQS_OUT_R] *= self.bass[BIQS_LEVEL];
-            }
+            let input = [input_sample_l, input_sample_r];
+            let mut high = self.high.process(input, &treble);
+            let mut hmid = self.hmid.process(input, &high_mid);
+            let mut lmid = self.lmid.process(input, &low_mid);
+            let mut bass = self.bass.process(input, &low);
             let dry_sample_l: f64 = input_sample_l;
             self.air_[PV_SL4] = self.air_[PV_AL4] - self.air_[PV_AL3];
             self.air_[PV_SL3] = self.air_[PV_AL3] - self.air_[PV_AL2];
@@ -1199,10 +582,10 @@ impl Kernel<37> for State {
                 air_r *= temp;
                 fire_l *= temp;
                 fire_r *= temp;
-                self.high[BIQS_OUT_L] *= temp;
-                self.high[BIQS_OUT_R] *= temp;
-                self.hmid[BIQS_OUT_L] *= temp;
-                self.hmid[BIQS_OUT_R] *= temp;
+                high[0] *= temp;
+                high[1] *= temp;
+                hmid[0] *= temp;
+                hmid[1] *= temp;
             }
             if f64::abs(stone_l) > comp_s_thresh {
                 self.stone_comp_l -= self.stone_comp_l * comp_s_attack;
@@ -1240,83 +623,17 @@ impl Kernel<37> for State {
                 temp = 1.0 - gate_s_ratio + f64::sin(self.stone_gate) * gate_s_ratio;
                 stone_l *= temp;
                 stone_r *= temp;
-                self.lmid[BIQS_OUT_L] *= temp;
-                self.lmid[BIQS_OUT_R] *= temp;
-                self.bass[BIQS_OUT_L] *= temp;
-                self.bass[BIQS_OUT_R] *= temp;
+                lmid[0] *= temp;
+                lmid[1] *= temp;
+                bass[0] *= temp;
+                bass[1] *= temp;
             }
             input_sample_l = stone_l + fire_l + air_l;
             input_sample_r = stone_r + fire_r + air_r;
-            if highpass_engage {
-                self.highpass[HILP_TEMP] =
-                    input_sample_l * self.highpass[HILP_C0] + self.highpass[HILP_C_L1];
-                self.highpass[HILP_C_L1] = input_sample_l * self.highpass[HILP_C1]
-                    - self.highpass[HILP_TEMP] * self.highpass[HILP_D1]
-                    + self.highpass[HILP_C_L2];
-                self.highpass[HILP_C_L2] = input_sample_l * self.highpass[HILP_C0]
-                    - self.highpass[HILP_TEMP] * self.highpass[HILP_D2];
-                biquad::bound_history::<16>(&mut self.highpass, HILP_C_L1);
-                input_sample_l = self.highpass[HILP_TEMP];
-                self.highpass[HILP_TEMP] =
-                    input_sample_r * self.highpass[HILP_C0] + self.highpass[HILP_C_R1];
-                self.highpass[HILP_C_R1] = input_sample_r * self.highpass[HILP_C1]
-                    - self.highpass[HILP_TEMP] * self.highpass[HILP_D1]
-                    + self.highpass[HILP_C_R2];
-                self.highpass[HILP_C_R2] = input_sample_r * self.highpass[HILP_C0]
-                    - self.highpass[HILP_TEMP] * self.highpass[HILP_D2];
-                biquad::bound_history::<16>(&mut self.highpass, HILP_C_R1);
-                input_sample_r = self.highpass[HILP_TEMP];
-            } else {
-                self.highpass[HILP_C_R1] = {
-                    self.highpass[HILP_C_R2] = {
-                        self.highpass[HILP_C_L1] = {
-                            self.highpass[HILP_C_L2] = 0.0;
-                            self.highpass[HILP_C_L2]
-                        };
-                        self.highpass[HILP_C_L1]
-                    };
-                    self.highpass[HILP_C_R2]
-                };
-            }
-            if lowpass_engage {
-                self.lowpass[HILP_TEMP] =
-                    input_sample_l * self.lowpass[HILP_C0] + self.lowpass[HILP_C_L1];
-                self.lowpass[HILP_C_L1] = input_sample_l * self.lowpass[HILP_C1]
-                    - self.lowpass[HILP_TEMP] * self.lowpass[HILP_D1]
-                    + self.lowpass[HILP_C_L2];
-                self.lowpass[HILP_C_L2] = input_sample_l * self.lowpass[HILP_C0]
-                    - self.lowpass[HILP_TEMP] * self.lowpass[HILP_D2];
-                biquad::bound_history::<16>(&mut self.lowpass, HILP_C_L1);
-                input_sample_l = self.lowpass[HILP_TEMP];
-                self.lowpass[HILP_TEMP] =
-                    input_sample_r * self.lowpass[HILP_C0] + self.lowpass[HILP_C_R1];
-                self.lowpass[HILP_C_R1] = input_sample_r * self.lowpass[HILP_C1]
-                    - self.lowpass[HILP_TEMP] * self.lowpass[HILP_D1]
-                    + self.lowpass[HILP_C_R2];
-                self.lowpass[HILP_C_R2] = input_sample_r * self.lowpass[HILP_C0]
-                    - self.lowpass[HILP_TEMP] * self.lowpass[HILP_D2];
-                biquad::bound_history::<16>(&mut self.lowpass, HILP_C_R1);
-                input_sample_r = self.lowpass[HILP_TEMP];
-            } else {
-                self.lowpass[HILP_C_R1] = {
-                    self.lowpass[HILP_C_R2] = {
-                        self.lowpass[HILP_C_L1] = {
-                            self.lowpass[HILP_C_L2] = 0.0;
-                            self.lowpass[HILP_C_L2]
-                        };
-                        self.lowpass[HILP_C_L1]
-                    };
-                    self.lowpass[HILP_C_R2]
-                };
-            }
-            input_sample_l += self.high[BIQS_OUT_L]
-                + self.hmid[BIQS_OUT_L]
-                + self.lmid[BIQS_OUT_L]
-                + self.bass[BIQS_OUT_L];
-            input_sample_r += self.high[BIQS_OUT_R]
-                + self.hmid[BIQS_OUT_R]
-                + self.lmid[BIQS_OUT_R]
-                + self.bass[BIQS_OUT_R];
+            [input_sample_l, input_sample_r] =
+                self.cuts.process(1, [input_sample_l, input_sample_r], ramp);
+            input_sample_l += high[0] + hmid[0] + lmid[0] + bass[0];
+            input_sample_r += high[1] + hmid[1] + lmid[1] + bass[1];
             input_sample_l = input_sample_l * gain_l * gain;
             input_sample_r = input_sample_r * gain_r * gain;
             input_sample_l *= topd_b;
@@ -1353,68 +670,8 @@ impl Kernel<37> for State {
                 self.d_ba_xr = 0;
             }
             input_sample_r /= topd_b;
-            if highpass_engage {
-                self.highpass[HILP_TEMP] =
-                    input_sample_l * self.highpass[HILP_E0] + self.highpass[HILP_E_L1];
-                self.highpass[HILP_E_L1] = input_sample_l * self.highpass[HILP_E1]
-                    - self.highpass[HILP_TEMP] * self.highpass[HILP_F1]
-                    + self.highpass[HILP_E_L2];
-                self.highpass[HILP_E_L2] = input_sample_l * self.highpass[HILP_E0]
-                    - self.highpass[HILP_TEMP] * self.highpass[HILP_F2];
-                biquad::bound_history::<16>(&mut self.highpass, HILP_E_L1);
-                input_sample_l = self.highpass[HILP_TEMP];
-                self.highpass[HILP_TEMP] =
-                    input_sample_r * self.highpass[HILP_E0] + self.highpass[HILP_E_R1];
-                self.highpass[HILP_E_R1] = input_sample_r * self.highpass[HILP_E1]
-                    - self.highpass[HILP_TEMP] * self.highpass[HILP_F1]
-                    + self.highpass[HILP_E_R2];
-                self.highpass[HILP_E_R2] = input_sample_r * self.highpass[HILP_E0]
-                    - self.highpass[HILP_TEMP] * self.highpass[HILP_F2];
-                biquad::bound_history::<16>(&mut self.highpass, HILP_E_R1);
-                input_sample_r = self.highpass[HILP_TEMP];
-            } else {
-                self.highpass[HILP_E_R1] = {
-                    self.highpass[HILP_E_R2] = {
-                        self.highpass[HILP_E_L1] = {
-                            self.highpass[HILP_E_L2] = 0.0;
-                            self.highpass[HILP_E_L2]
-                        };
-                        self.highpass[HILP_E_L1]
-                    };
-                    self.highpass[HILP_E_R2]
-                };
-            }
-            if lowpass_engage {
-                self.lowpass[HILP_TEMP] =
-                    input_sample_l * self.lowpass[HILP_E0] + self.lowpass[HILP_E_L1];
-                self.lowpass[HILP_E_L1] = input_sample_l * self.lowpass[HILP_E1]
-                    - self.lowpass[HILP_TEMP] * self.lowpass[HILP_F1]
-                    + self.lowpass[HILP_E_L2];
-                self.lowpass[HILP_E_L2] = input_sample_l * self.lowpass[HILP_E0]
-                    - self.lowpass[HILP_TEMP] * self.lowpass[HILP_F2];
-                biquad::bound_history::<16>(&mut self.lowpass, HILP_E_L1);
-                input_sample_l = self.lowpass[HILP_TEMP];
-                self.lowpass[HILP_TEMP] =
-                    input_sample_r * self.lowpass[HILP_E0] + self.lowpass[HILP_E_R1];
-                self.lowpass[HILP_E_R1] = input_sample_r * self.lowpass[HILP_E1]
-                    - self.lowpass[HILP_TEMP] * self.lowpass[HILP_F1]
-                    + self.lowpass[HILP_E_R2];
-                self.lowpass[HILP_E_R2] = input_sample_r * self.lowpass[HILP_E0]
-                    - self.lowpass[HILP_TEMP] * self.lowpass[HILP_F2];
-                biquad::bound_history::<16>(&mut self.lowpass, HILP_E_R1);
-                input_sample_r = self.lowpass[HILP_TEMP];
-            } else {
-                self.lowpass[HILP_E_R1] = {
-                    self.lowpass[HILP_E_R2] = {
-                        self.lowpass[HILP_E_L1] = {
-                            self.lowpass[HILP_E_L2] = 0.0;
-                            self.lowpass[HILP_E_L2]
-                        };
-                        self.lowpass[HILP_E_L1]
-                    };
-                    self.lowpass[HILP_E_R2]
-                };
-            }
+            [input_sample_l, input_sample_r] =
+                self.cuts.process(2, [input_sample_l, input_sample_r], ramp);
             let mut expon: i32;
             expon = noise::exponent(if precision.is_single() {
                 f64::from(input_sample_l as f32)

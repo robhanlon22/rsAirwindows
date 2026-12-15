@@ -2,6 +2,14 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## DSP state and signal paths
+
+The [hall regression](catalog/tests/cathedral.rs) feeds 8,192 frames at ±4,096 into a fully wet processor at 44.1 kHz, followed by six silent blocks without reset. On `672df5072`, kCathedral, kCathedral2 and kGuitarHall produced nonfinite samples that persisted into silence. Bounding the gain in each sub-bass stage fixed all three in both precisions. This test uses an extreme overload.
+
+After isolating those fixes, the [Rust comparison](validation/README.md#comparing-rust-revisions) matched the earlier implementation bit for bit across all 570 processors. Each precision and sample rate covered 32,400 stereo frames plus a replay after reset. The run checked reported latency and both output channels at 44.1, 48, 96, 132.3 and 192 kHz. Longer runs of 324,000 frames per case matched for 38 effects, including the detuners, consoles and reverb tails.
+
+The [independence test](catalog/tests/independent.rs) changed each input separately on all 24 mono processors and SampleUndelay. The opposite channel remained bit-identical through automation and silence. SampleUndelay’s impulse matched its reported delay at all five rates. The allocation test and the seven-rate automation sweep also passed.
+
 ## Plug-in crate migration
 
 Compared all 570 processors with `8de4f87bb`, the last revision before the crate split. The exported catalog matched byte for byte. Each processor rendered three consecutive 257-frame stereo blocks at 44.1 and 96 kHz in both precisions. The first block used the defaults and the next two used different control values. Every output sample matched bit for bit. The separate [seven-rate sweep](catalog/tests/automation.rs) also passed.

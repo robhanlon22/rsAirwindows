@@ -14,6 +14,34 @@ The first comparison uses the 540 original VST double-precision processors and t
 
 The C++ test hosts run as separate processes. Neither their code nor the original processors are linked into the Rust binaries. Each profile has a separate cache under `target/`. After changes to Rust code, rerun just the comparison commands. Add effect names after `--` for a narrower comparison.
 
+## Comparing Rust revisions
+
+Use the [Rust comparator](src/bin/compare-rust.rs) when changing how a processor is organized. Before editing the DSP, record a reference on the same Mac and pinned toolchain you will use for the check. Choose a new directory outside the checkout or under `target/`. The full recording takes about 3 GB. No audio files go in Git.
+
+```sh
+cargo run --locked --release -p airwindows-validation --bin compare-rust -- record target/before --timings
+```
+
+After the change, run the same build with `check`. You can check one processor from a full recording while iterating.
+
+```sh
+cargo run --locked --release -p airwindows-validation --bin compare-rust -- check target/before ConsoleXChannel
+cargo run --locked --release -p airwindows-validation --bin compare-rust -- check target/before --timings
+```
+
+A full check compares catalog order, identity, channel layout, control count, reported latency and the exact output bits for both channels. Both host precision paths run at 44.1, 48, 96, 132.3 and 192 kHz. An asymmetric impulse and silence at default settings precede automated controls, noise and silent blocks. Each run compares the whole sequence after reset with the fresh instance. Block sizes range from 1 to 2,048 frames. Both revisions receive identical boundaries because changing the block size can itself change the sound.
+
+For slow splices and reverb tails, use the same `--blocks` and selection on each revision. In this example, blocks 64 through 511 hold the first control at its maximum with the others at their defaults. The final blocks resume automation.
+
+```sh
+cargo run --locked --release -p airwindows-validation --bin compare-rust -- record target/tails --blocks 640 Doublelay kCosmos
+cargo run --locked --release -p airwindows-validation --bin compare-rust -- check target/tails --blocks 640 Doublelay kCosmos
+```
+
+`--timings` measures the processor calls on the first pass, excluding setup, file I/O and reset replay. Alternate multiple runs of both builds with the machine otherwise idle. To measure with the bundle compiler settings, replace `--release` with `--profile plugin` on both sides. These timings don't measure host overhead or real-time deadlines. Run the [allocation test](../catalog/tests/realtime.rs) and [channel tests](../catalog/tests/independent.rs) as part of `cargo xtask test`.
+
+If a bug fix changes samples, give it a failing regression and compare with upstream. Capture a new Rust reference after that fix and before restructuring the corrected path.
+
 ## Fork variants
 
 The full double/AU comparison requires one reference for each of the 567 Rust descriptors without a parent. The single-precision run covers the VST subset. Both profiles reject duplicate reference names and reject fork variants as comparison targets, including with `--upstream`. Use canonical upstream names for focused comparisons, for example `cargo run --locked --release -p airwindows-validation -- ClipOnly3 Mackity Slew4`.

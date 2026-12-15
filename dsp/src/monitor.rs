@@ -174,6 +174,24 @@ impl<Q: Rounding> Kernel<1> for Monitor<Q> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        self.listen(rate, params, left, right, |noise, l, r| {
+            let input = noise.input(l, r);
+            noise.advance();
+            input
+        });
+    }
+}
+
+impl<Q: Rounding> Monitor<Q> {
+    /// Apply the selected listening mode and quantizer with the edition's input noise.
+    pub fn listen(
+        &mut self,
+        rate: f64,
+        params: &[f32; 1],
+        left: &mut [f64],
+        right: &mut [f64],
+        input: impl Fn(&mut noise::Stereo, f64, f64) -> Frame,
+    ) {
         let mode = MODES.index(params[0]);
         let scale = crate::math::scale(rate);
         let amount = SubsOnly::amount(rate);
@@ -189,10 +207,7 @@ impl<Q: Rounding> Kernel<1> for Monitor<Q> {
         };
         let depth = quantize::depth(rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
-            if Q::ADVANCE_MONITOR_SEEDS {
-                self.noise.advance();
-            }
+            let input = input(&mut self.noise, *l, *r);
             let frame = self.modes.process(mode, input, scale, amount);
             *l = self.quantizers[0].output(frame[0], resolution, depth);
             *r = self.quantizers[1].output(frame[1], resolution, depth);

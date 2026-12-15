@@ -19,14 +19,20 @@ pub fn frames<'a>(
     left: &'a mut [f64],
     right: &'a mut [f64],
 ) -> impl Iterator<Item = (&'a mut f64, &'a mut f64, Ramp)> {
-    let len = left.len();
-    (0..len)
-        .rev()
-        .zip(left.iter_mut().zip(right))
-        .map(move |(index, (l, r))| {
-            let remaining = index as f64 / len as f64;
-            (l, r, Ramp { remaining })
-        })
+    mono_frames(left)
+        .zip(right)
+        .map(|((l, ramp), r)| (l, r, ramp))
+}
+
+/// Interpolate over one channel, taking the first step on its first sample.
+#[inline]
+pub fn mono_frames(samples: &mut [f64]) -> impl Iterator<Item = (&mut f64, Ramp)> {
+    let len = samples.len();
+    samples
+        .iter_mut()
+        .zip((0..len).rev().map(move |index| Ramp {
+            remaining: index as f64 / len as f64,
+        }))
 }
 
 /// Ramps span block boundaries. Repeated values must not restart them.

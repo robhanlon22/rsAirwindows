@@ -1,6 +1,7 @@
 //! PocketVerbs · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+use airwindows_dsp::reverb::{ReverseAllpass, STAGE_DELAYS};
 use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, noise};
 
 const MODES: Menu = Menu::new(&["Chamber", "Spring", "Tiled", "Room", "Stretch", "Zarathu"]);
@@ -17,11 +18,10 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-// Both banks run through stages A to Z. A cursor can reach the maximum
-// delay itself, so each line needs exactly one extra slot.
-const STAGES: usize = 26;
+// Both banks run through stages A to Z. Each starts at four samples
+// until the first room-size update reaches it.
+const STAGES: usize = STAGE_DELAYS.len();
 const Z: usize = STAGES - 1;
-use airwindows_dsp::reverb::PRIME_DELAYS as MAX_DELAY;
 
 /// Avoid short common factors in the delay lengths. Preserve the original
 /// search order, including resuming at divisor 3 after an increment.
@@ -44,33 +44,21 @@ fn delay_length(limit: usize, size: f64) -> usize {
 type Frame = [f64; 2];
 
 struct Allpass {
-    line: Box<[Frame]>,
-    cursor: usize,
-    delay: usize,
+    line: ReverseAllpass,
     history: [Frame; 3],
 }
 
 impl Allpass {
     fn new(limit: usize) -> Self {
         Self {
-            line: vec![[0.0; 2]; limit + 1].into_boxed_slice(),
-            cursor: 1,
-            delay: 4,
+            line: ReverseAllpass::new(limit, 4),
             history: [[0.0; 2]; 3],
         }
     }
 
     fn reset(&mut self) {
-        self.line.fill([0.0; 2]);
-        self.cursor = 1;
-        self.delay = 4;
+        self.line.reset();
         self.history = [[0.0; 2]; 3];
-    }
-
-    fn retune(&mut self, delay: usize) {
-        self.delay = delay;
-        // Keep the portion the backward read head has yet to play.
-        self.line[self.cursor..].fill([0.0; 2]);
     }
 
     /// Run one allpass and return the two or three taps the mode uses.
@@ -78,17 +66,11 @@ impl Allpass {
     #[inline]
     fn process<const N: usize>(&mut self, input: Frame) -> [Frame; N] {
         const COEFFICIENT: f64 = 0.6180339887498949;
-        // Wrapping zero and shrinking the line both restart at its end.
-        let read = self.cursor.wrapping_sub(1).min(self.delay);
-        let delayed = self.line[read];
-        let write = std::array::from_fn(|ch| input[ch] - delayed[ch] * COEFFICIENT);
-        self.line[self.cursor] = write;
-        self.cursor = read;
         if N == 3 {
             self.history[2] = self.history[1];
         }
         self.history[1] = self.history[0];
-        self.history[0] = std::array::from_fn(|ch| write[ch] * COEFFICIENT + delayed[ch]);
+        self.history[0] = self.line.process(input, COEFFICIENT);
         std::array::from_fn(|i| self.history[i])
     }
 }
@@ -139,8 +121,8 @@ struct Network {
 impl Network {
     fn new() -> Self {
         Self {
-            first: MAX_DELAY.map(Allpass::new),
-            second: MAX_DELAY.map(Allpass::new),
+            first: STAGE_DELAYS.map(Allpass::new),
+            second: STAGE_DELAYS.map(Allpass::new),
         }
     }
 
@@ -274,9 +256,9 @@ impl State {
         if self.pending != 0 {
             self.pending -= 1;
             let i = self.pending;
-            let delay = delay_length(MAX_DELAY[i], size);
-            self.network.first[i].retune(delay);
-            self.network.second[i].retune(delay);
+            let delay = delay_length(STAGE_DELAYS[i], size);
+            self.network.first[i].line.retune(delay);
+            self.network.second[i].line.retune(delay);
         }
     }
 }
@@ -362,6 +344,19 @@ impl Kernel<4> for State {
 #[cfg(test)]
 mod tests {
     use super::{Kernel, State};
+
+    #[test]
+    fn a_two_tap_mode_leaves_the_oldest_sample_untouched() {
+        let mut stage = super::Allpass::new(9);
+        let first = stage.process::<3>([1.0, -1.0])[0];
+        stage.process::<3>([0.5, 0.25]);
+        stage.process::<3>([0.0; 2]);
+        stage.line.retune(8);
+        stage.process::<2>([0.0; 2]);
+        assert_eq!(stage.history[2], first);
+        stage.reset();
+        assert_eq!(stage.history, [[0.0; 2]; 3]);
+    }
 
     #[test]
     fn room_gate_is_channel_independent() {

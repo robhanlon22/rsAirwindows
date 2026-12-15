@@ -37,23 +37,23 @@ impl<D: Dither> Kernel<2> for Dithered<D> {
     }
 }
 
-// Paul subtracts the previous draw, Tape uses the draw four samples back.
+/// Stereo draw history. Callers choose when to advance the generators.
 #[derive(Debug)]
-pub struct Difference<const DELAY: usize>([[f64; 2]; DELAY]);
-impl<const DELAY: usize> Default for Difference<DELAY> {
+pub struct DrawHistory<const DELAY: usize>([[f64; 2]; DELAY]);
+
+impl<const DELAY: usize> Default for DrawHistory<DELAY> {
     fn default() -> Self {
+        const { assert!(DELAY > 0) };
         Self([[0.0; 2]; DELAY])
     }
 }
-impl<const DELAY: usize> Dither for Difference<DELAY> {
-    fn add(&mut self, [l, r]: [f64; 2], rng: &mut Stereo) -> [f64; 2] {
-        rng.advance();
+
+impl<const DELAY: usize> DrawHistory<DELAY> {
+    #[inline]
+    pub fn difference(&mut self, [l, r]: [f64; 2], rng: &Stereo) -> [f64; 2] {
         let draw = [uniform(rng.left), uniform(rng.right)];
         self.0.rotate_right(1);
         let [old_l, old_r] = std::mem::replace(&mut self.0[0], draw);
-        if DELAY == 4 {
-            rng.advance();
-        }
         [l + draw[0] - old_l, r + draw[1] - old_r]
     }
 }

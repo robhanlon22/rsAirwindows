@@ -20,7 +20,7 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 struct State {
     noise: noise::Stereo,
     bass: [f64; 2],
-    filters: [biquad::Stereo; 7],
+    filters: biquad::DriveBank,
 }
 
 // A cutoff jump can put the resonator outside the useful part of the polynomial.
@@ -43,22 +43,17 @@ impl Kernel<5> for State {
         let gain = 1.0 - (1.0 - gain).powf(2.0) + 1.0;
         let cutoff = (lowpass * 25000.0 / rate).clamp(0.001, 0.49);
         let amount = (highpass.powf(3.0) * 0.5).max(1e-8) / math::scale(rate);
-        biquad::retune_drive(&mut self.filters, cutoff);
+        self.filters.retune(cutoff);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let dry = [*l, *r];
-            let mut frame: [f64; 2] = std::array::from_fn(|i| {
+            let frame: [f64; 2] = std::array::from_fn(|i| {
                 if self.bass[i].abs() < 1.18e-33 {
                     self.bass[i] = 0.0;
                 }
                 console::channel::highpass(input[i], &mut self.bass[i], amount).clamp(-1.0, 1.0)
             });
-            for (index, filter) in self.filters.iter_mut().enumerate() {
-                if index != 0 {
-                    frame = frame.map(|x| shape(x, gain));
-                }
-                frame = [filter.left(frame[0]), filter.right(frame[1])];
-            }
+            let frame = self.filters.process(frame, |x| shape(x, gain));
             let output = std::array::from_fn(|i| frame[i] * wet * pad + dry[i] * (1.0 - wet));
             [*l, *r] = self.noise.output(output, precision);
         }

@@ -1,7 +1,7 @@
 //! ConsoleR channel and bus processing. All channels share the block peak,
 //! compressor envelope and control clock but keep separate filter histories.
 use super::Timing;
-use super::strip::{self, RetroBass, Transfer};
+use super::strip::{ControlHistory, RetroBass, Transfer};
 use crate::mid_bump::{Equalizer, Tuning};
 
 #[derive(Debug)]
@@ -52,49 +52,35 @@ impl<const N: usize> Block<N> {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy)]
-struct Control([f64; 4]);
-
-impl Control {
-    fn next(&mut self, target: f64, phase: f64) -> f64 {
-        if phase == 0.0 {
-            strip::latch(&mut self.0);
-            self.0[0] = target;
-        }
-        strip::interpolate(&mut self.0, phase, true);
-        self.0[3]
-    }
-}
-
 #[derive(Debug)]
 struct Band {
-    frequency: Control,
-    q: Control,
-    gain: Control,
+    frequency: ControlHistory,
+    q: ControlHistory,
+    gain: ControlHistory,
 }
 
 impl Band {
     fn new(frequency: f64) -> Self {
         Self {
-            frequency: Control([frequency; 4]),
-            q: Control([0.25; 4]),
-            gain: Control::default(),
+            frequency: ControlHistory::new(frequency),
+            q: ControlHistory::new(0.25),
+            gain: ControlHistory::default(),
         }
     }
 
     fn next(&mut self, target: &Tuning, phase: f64) -> Tuning {
         Tuning {
-            frequency: self.frequency.next(target.frequency, phase),
-            q: self.q.next(target.q, phase),
-            gain: self.gain.next(target.gain, phase),
+            frequency: self.frequency.follow(target.frequency, phase),
+            q: self.q.follow(target.q, phase),
+            gain: self.gain.follow(target.gain, phase),
         }
     }
 }
 
 #[derive(Debug, Default)]
 struct Compressor {
-    threshold: Control,
-    ratio: Control,
+    threshold: ControlHistory,
+    ratio: ControlHistory,
     envelope: f64,
     peak: f64,
     sum: f64,
@@ -125,8 +111,8 @@ impl Compressor {
         phase: f64,
         drive: f64,
     ) -> [f64; N] {
-        let threshold = self.threshold.next(block.threshold, phase);
-        let ratio = self.ratio.next(block.ratio, phase);
+        let threshold = self.threshold.follow(block.threshold, phase);
+        let ratio = self.ratio.follow(block.ratio, phase);
         // The input sees the previous envelope. Both mix terms use the new one.
         let input_gain = self.envelope / threshold;
         self.follow(block, drive, threshold);
@@ -143,15 +129,15 @@ struct Channel {
     transfer: Transfer,
     bass: RetroBass,
     eq: Equalizer,
-    gain: Control,
+    gain: ControlHistory,
 }
 
 #[derive(Debug)]
 pub struct Processor<const N: usize> {
     channels: [Channel; N],
     phase: f64,
-    highpass: Control,
-    drive: Control,
+    highpass: ControlHistory,
+    drive: ControlHistory,
     compressor: Compressor,
     bands: [Band; 3],
 }
@@ -161,10 +147,10 @@ impl<const N: usize> Default for Processor<N> {
         Self {
             channels: std::array::from_fn(|_| Channel::default()),
             phase: 0.0,
-            highpass: Control::default(),
-            drive: Control::default(),
+            highpass: ControlHistory::default(),
+            drive: ControlHistory::default(),
             compressor: Compressor {
-                threshold: Control([2.0; 4]),
+                threshold: ControlHistory::new(2.0),
                 ..Compressor::default()
             },
             bands: [0.75, 0.025, 5e-5].map(Band::new),
@@ -175,8 +161,8 @@ impl<const N: usize> Default for Processor<N> {
 impl<const N: usize> Processor<N> {
     pub fn process(&mut self, frame: [f64; N], block: &Block<N>) -> [f64; N] {
         block.smoothing.tick(&mut self.phase);
-        let highpass = self.highpass.next(block.highpass, self.phase);
-        let drive = self.drive.next(block.drive, self.phase);
+        let highpass = self.highpass.follow(block.highpass, self.phase);
+        let drive = self.drive.follow(block.drive, self.phase);
         let tuning = std::array::from_fn(|i| self.bands[i].next(&block.eq[i], self.phase));
         let bus = block.mode > 0.5;
 
@@ -194,7 +180,7 @@ impl<const N: usize> Processor<N> {
             let ch = &mut self.channels[i];
             let saturated = ch.transfer.drive(compressed[i] * drive);
             let equalized = ch.eq.process(saturated, &tuning, block.oversample);
-            let output = equalized * ch.gain.next(block.gain[i], self.phase);
+            let output = equalized * ch.gain.follow(block.gain[i], self.phase);
             if bus {
                 output
             } else {

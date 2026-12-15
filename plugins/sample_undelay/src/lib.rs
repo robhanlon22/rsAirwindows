@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter,
+    Descriptor, MonoKernel, Parameter,
     delay::{Line, Tap},
 };
 
@@ -49,22 +49,21 @@ impl Default for State {
     }
 }
 
-impl Kernel<4> for State {
+impl MonoKernel<4> for State {
     fn reset(&mut self) {
         self.0.reset(123456789);
     }
 
-    fn render(
+    fn render_mono(
         &mut self,
         _precision: airwindows_dsp::Precision,
         rate: f64,
         params: &[f32; 4],
-        left: &mut [f64],
-        _right: &mut [f64],
+        samples: &mut [f64],
     ) {
         let tap = delay_tap(params, rate);
         // This AU-only processor always uses its native output dither.
-        for x in left {
+        for x in samples {
             *x = self.0.process(*x, &tap, airwindows_dsp::Precision::Single);
         }
     }

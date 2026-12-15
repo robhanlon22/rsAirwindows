@@ -3,6 +3,17 @@
 use super::{Coefficients, Response, Section, lowpass, tune_pair};
 use crate::{Kernel, Precision, biquad::Stereo, math, noise, ramp};
 
+trait YResponse: Response {
+    const RESONANCE_FLOOR: f64 = 0.5571;
+}
+
+impl YResponse for super::Lowpass {}
+impl YResponse for super::Highpass {}
+impl YResponse for super::Bandpass {}
+impl YResponse for super::Notch {
+    const RESONANCE_FLOOR: f64 = 0.0001;
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Settings {
     input: f64,
@@ -23,7 +34,7 @@ impl Default for Settings {
 }
 
 impl Settings {
-    fn new<R: Response>(rate: f64, params: &[f32; 6]) -> Self {
+    fn new<R: YResponse>(rate: f64, params: &[f32; 6]) -> Self {
         let [gain, frequency, resonance, edge, output, _] = params.map(f64::from);
         let cutoff = (frequency.powf(3.0) * 20000.0).max(15.0) / rate;
         Self {
@@ -32,7 +43,7 @@ impl Settings {
             power: (edge + 0.9).powf(4.0),
             coefficients: Coefficients::tune::<R>(
                 cutoff,
-                resonance.powf(2.0) * 15.0 + R::Y_RESONANCE_FLOOR,
+                resonance.powf(2.0) * 15.0 + R::RESONANCE_FLOOR,
             ),
         }
     }
@@ -81,7 +92,7 @@ impl<R, const SMOOTH: bool> Filter<R, SMOOTH> {
     }
 }
 
-impl<R: Response, const SMOOTH: bool> Kernel<6> for Filter<R, SMOOTH> {
+impl<R: YResponse, const SMOOTH: bool> Kernel<6> for Filter<R, SMOOTH> {
     #[expect(
         clippy::approx_constant,
         reason = "Preserve the original rounded filter resonance"

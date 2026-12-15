@@ -6,7 +6,10 @@
 )]
 
 use airwindows_dsp::convolution::{History, cabinets};
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, biquad, math, noise, resample};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision, filters::sections::AmpUltrasonic, math, noise,
+    resample,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -119,12 +122,7 @@ struct State {
     smooth_l: [f64; 3],
     smooth_r: [f64; 3],
     interpolation: resample::Interpolator,
-    fix_a: biquad::Stereo,
-    fix_b: biquad::Stereo,
-    fix_c: biquad::Stereo,
-    fix_d: biquad::Stereo,
-    fix_e: biquad::Stereo,
-    fix_f: biquad::Stereo,
+    ultrasonic: AmpUltrasonic,
     noise: noise::Stereo,
 }
 
@@ -228,12 +226,7 @@ impl Default for State {
             smooth_l: [0.0; 3],
             smooth_r: [0.0; 3],
             interpolation: resample::Interpolator::default(),
-            fix_a: Default::default(),
-            fix_b: Default::default(),
-            fix_c: Default::default(),
-            fix_d: Default::default(),
-            fix_e: Default::default(),
-            fix_f: Default::default(),
+            ultrasonic: AmpUltrasonic::default(),
             noise: noise::Stereo::default(),
         }
     }
@@ -264,41 +257,14 @@ impl Kernel<4> for State {
         let bassdrive: f64 = 1.57079633 * (2.5 - tone_eq);
         let mut cutoff: f64 = (18000.0 + f64::from(control_tone) * 1000.0) / sample_rate;
         cutoff = cutoff.clamp(0.001, 0.49);
-        self.fix_f.freq = {
-            self.fix_e.freq = {
-                self.fix_d.freq = {
-                    self.fix_c.freq = {
-                        self.fix_a.freq = cutoff;
-                        self.fix_b.freq = self.fix_a.freq;
-                        self.fix_b.freq
-                    };
-                    self.fix_c.freq
-                };
-                self.fix_d.freq
-            };
-            self.fix_e.freq
-        };
-        self.fix_a.reso = 4.46570214;
-        self.fix_b.reso = 1.51387132;
-        self.fix_c.reso = 0.93979296;
-        self.fix_d.reso = 0.70710678;
-        self.fix_e.reso = 0.52972649;
-        self.fix_f.reso = 0.50316379;
-        self.fix_a.tune_lowpass();
-        self.fix_b.tune_lowpass();
-        self.fix_c.tune_lowpass();
-        self.fix_d.tune_lowpass();
-        self.fix_e.tune_lowpass();
-        self.fix_f.tune_lowpass();
+        self.ultrasonic.tune(cutoff);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
             let mut dry_sample_l: f64 = input_sample_l;
             let mut dry_sample_r: f64 = input_sample_r;
-            let mut out_sample: f64 = self.fix_a.left(input_sample_l);
-            input_sample_l = out_sample;
-            out_sample = self.fix_a.right(input_sample_r);
-            input_sample_r = out_sample;
+            [input_sample_l, input_sample_r] =
+                self.ultrasonic.stage(0, [input_sample_l, input_sample_r]);
             input_sample_l *= inputlevel;
             self.iir_sample_al = self.iir_sample_al * (1.0 - eq) + input_sample_l * eq;
             input_sample_l -= self.iir_sample_al * 0.92;
@@ -333,10 +299,8 @@ impl Kernel<4> for State {
                 input_sample_r = bridgerectifier;
                 input_sample_r
             };
-            out_sample = self.fix_b.left(input_sample_l);
-            input_sample_l = out_sample;
-            out_sample = self.fix_b.right(input_sample_r);
-            input_sample_r = out_sample;
+            [input_sample_l, input_sample_r] =
+                self.ultrasonic.stage(1, [input_sample_l, input_sample_r]);
             input_sample_l *= inputlevel;
             self.iir_sample_bl = self.iir_sample_bl * (1.0 - eq) + input_sample_l * eq;
             input_sample_l -= self.iir_sample_bl * 0.79;
@@ -409,10 +373,8 @@ impl Kernel<4> for State {
             self.second_cr = self.smooth_cr;
             self.smooth_cr = input_sample_r;
             input_sample_r = bridgerectifier;
-            out_sample = self.fix_c.left(input_sample_l);
-            input_sample_l = out_sample;
-            out_sample = self.fix_c.right(input_sample_r);
-            input_sample_r = out_sample;
+            [input_sample_l, input_sample_r] =
+                self.ultrasonic.stage(2, [input_sample_l, input_sample_r]);
             self.iir_sample_dl = self.iir_sample_dl * (1.0 - beq) + basscatch_l * beq;
             basscatch_l = self.iir_sample_dl * bassdrive;
             bridgerectifier = f64::abs(basscatch_l);
@@ -457,10 +419,8 @@ impl Kernel<4> for State {
             self.second_dr = self.smooth_dr;
             self.smooth_dr = input_sample_r;
             input_sample_r = bridgerectifier;
-            out_sample = self.fix_d.left(input_sample_l);
-            input_sample_l = out_sample;
-            out_sample = self.fix_d.right(input_sample_r);
-            input_sample_r = out_sample;
+            [input_sample_l, input_sample_r] =
+                self.ultrasonic.stage(3, [input_sample_l, input_sample_r]);
             self.iir_sample_el = self.iir_sample_el * (1.0 - beq) + basscatch_l * beq;
             basscatch_l = self.iir_sample_el * bassdrive;
             bridgerectifier = f64::abs(basscatch_l);
@@ -549,10 +509,8 @@ impl Kernel<4> for State {
             self.second_fr = self.smooth_fr;
             self.smooth_fr = input_sample_r;
             input_sample_r = bridgerectifier;
-            out_sample = self.fix_e.left(input_sample_l);
-            input_sample_l = out_sample;
-            out_sample = self.fix_e.right(input_sample_r);
-            input_sample_r = out_sample;
+            [input_sample_l, input_sample_r] =
+                self.ultrasonic.stage(4, [input_sample_l, input_sample_r]);
             self.iir_sample_gl = self.iir_sample_gl * (1.0 - beq) + basscatch_l * beq;
             basscatch_l = self.iir_sample_gl * bassdrive;
             bridgerectifier = f64::abs(basscatch_l);
@@ -641,10 +599,8 @@ impl Kernel<4> for State {
             self.second_hr = self.smooth_hr;
             self.smooth_hr = input_sample_r;
             input_sample_r = bridgerectifier;
-            out_sample = self.fix_f.left(input_sample_l);
-            input_sample_l = out_sample;
-            out_sample = self.fix_f.right(input_sample_r);
-            input_sample_r = out_sample;
+            [input_sample_l, input_sample_r] =
+                self.ultrasonic.stage(5, [input_sample_l, input_sample_r]);
             self.iir_sample_il = self.iir_sample_il * (1.0 - beq) + basscatch_l * beq;
             basscatch_l = self.iir_sample_il * bassdrive;
             bridgerectifier = f64::abs(basscatch_l);

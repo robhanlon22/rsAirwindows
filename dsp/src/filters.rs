@@ -1,6 +1,9 @@
 //! Shared filter responses, coefficient ramps and signal paths for the
 //! X, Y, Z, Region, crossover and tone control families.
-use crate::{biquad::Stereo, ramp::Ramp};
+use crate::{
+    biquad::{Stereo, TransposedState},
+    ramp::Ramp,
+};
 
 pub mod baxandall;
 pub mod classic;
@@ -8,6 +11,7 @@ pub mod crossover;
 pub mod drive;
 pub mod kalman;
 pub mod limits;
+pub mod parametric;
 pub mod regions;
 pub mod sections;
 pub mod y;
@@ -20,8 +24,6 @@ pub mod z;
 const REGION_Q: f64 = 0.7071;
 
 pub trait Response: Default + Send {
-    const Y_RESONANCE_FLOOR: f64 = 0.5571;
-
     fn numerator(k: f64, norm: f64, resonance: f64) -> [f64; 3];
 }
 
@@ -55,8 +57,6 @@ impl Response for Bandpass {
 }
 
 impl Response for Notch {
-    const Y_RESONANCE_FLOOR: f64 = 0.0001;
-
     fn numerator(k: f64, norm: f64, _: f64) -> [f64; 3] {
         let gain = (1.0 + k * k) * norm;
         [gain, 2.0 * (k * k - 1.0) * norm, gain]
@@ -64,13 +64,13 @@ impl Response for Notch {
 }
 
 #[derive(Debug, Default, Clone, Copy)]
-struct Coefficients {
-    feedforward: [f64; 3],
-    feedback: [f64; 2],
+pub struct Coefficients {
+    pub feedforward: [f64; 3],
+    pub feedback: [f64; 2],
 }
 
 impl Coefficients {
-    fn tune<R: Response>(frequency: f64, resonance: f64) -> Self {
+    pub fn tune<R: Response>(frequency: f64, resonance: f64) -> Self {
         let k = (std::f64::consts::PI * frequency).tan();
         let norm = 1.0 / (1.0 + k / resonance + k * k);
         Self {
@@ -82,7 +82,8 @@ impl Coefficients {
         }
     }
 
-    fn interpolate(self, target: Self, ramp: Ramp) -> Self {
+    #[inline]
+    pub fn interpolate(self, target: Self, ramp: Ramp) -> Self {
         Self {
             feedforward: std::array::from_fn(|i| {
                 ramp.between(self.feedforward[i], target.feedforward[i])
@@ -92,40 +93,59 @@ impl Coefficients {
     }
 }
 
+/// Endpoints of a host-block coefficient ramp, independent of the signal history.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CoefficientRamp {
+    pub start: Coefficients,
+    pub end: Coefficients,
+}
+
+impl CoefficientRamp {
+    pub fn retune(&mut self, target: Coefficients) {
+        self.start = self.end;
+        self.end = target;
+    }
+
+    #[inline]
+    pub fn at(&self, ramp: Ramp) -> Coefficients {
+        self.start.interpolate(self.end, ramp)
+    }
+}
+
 #[derive(Debug, Default)]
 struct Section {
-    history: [[f64; 2]; 2],
+    history: [TransposedState; 2],
 }
 
 impl Section {
     // On Z2 the clipped output must feed back into both integrators.
+    #[inline]
     fn filter<const CLIP: bool>(
         &mut self,
         input: [f64; 2],
         coefficients: Coefficients,
     ) -> [f64; 2] {
-        let [a0, a1, a2] = coefficients.feedforward;
-        let [b1, b2] = coefficients.feedback;
         std::array::from_fn(|i| {
-            let [first, second] = &mut self.history[i];
-            let output = input[i] * a0 + *first;
-            let output = if CLIP {
-                output.clamp(-1.0, 1.0)
-            } else {
-                output
-            };
-            *first = input[i] * a1 - output * b1 + *second;
-            *second = input[i] * a2 - output * b2;
-            output
+            self.history[i].filter_with(input[i], coefficients, |output| {
+                if CLIP {
+                    output.clamp(-1.0, 1.0)
+                } else {
+                    output
+                }
+            })
         })
+    }
+
+    fn bound<const LIMIT: u16>(&mut self) {
+        for channel in &mut self.history {
+            channel.bound::<LIMIT>();
+        }
     }
 }
 
 fn tune_pair(pair: &mut [Stereo; 2], frequency: f64, resonance: f64) {
     for filter in pair {
-        filter.freq = frequency;
-        filter.reso = resonance;
-        filter.tune_lowpass();
+        filter.tune_lowpass(frequency, resonance);
     }
 }
 

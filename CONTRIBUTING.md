@@ -19,6 +19,12 @@ Use `render` to show the order of processing. Compute control mappings once per 
 
 Check the single and double paths before sharing them. Preserve the order of random draws, intermediate rounding, inactive delay histories and the starting values of parameter ramps. For a table conversion, check both channels and the final tap. CrickBass deliberately uses two different cabinets. Compare the previous and revised kernels on the same inputs across block boundaries, then run the [C++ comparisons](validation/README.md). Document any intentional differences and add a regression for the failing input.
 
+A shared stage should own the history it updates and make its timing clear. For example, [ConsoleXChannel](plugins/console_x_channel/src/lib.rs) and [ConsoleXPre](plugins/console_x_pre/src/lib.rs) share a [strip](dsp/src/console/x.rs). Channel encodes the frame between the strip and its output filter. Buss keeps a separate signal path because its filters ramp differently.
+
+Keep [direct-form filters](dsp/src/filters/limits.rs) distinct from [transposed sections](dsp/src/biquad.rs). Specify whether a bypassed stage keeps running, freezes or clears its history. For a [delay](dsp/src/reverb/delay.rs), test the first impulse, wrap, retuning and reset. The processor decides when to advance noise, apply dither and interpolate controls.
+
+Record a [Rust baseline](validation/README.md#comparing-rust-revisions) before changing shared code. Include every caller in the comparison, even if its own crate is unchanged. Keep a deliberate correction in a separate commit with a regression test.
+
 ## Declaring an effect
 
 Each processor is a workspace member. Plug-ins use the shared types and algorithms in `airwindows-dsp`. The `airwindows-catalog` crate collects their descriptors for the packager, test hosts and manual. Use [PurestGain](plugins/purest_gain/) as a template.
@@ -30,7 +36,7 @@ Each processor is a workspace member. Plug-ins use the shared types and algorith
 
 Use the original, case-sensitive name in the descriptor so source lookups and bundle IDs remain stable. Use `Descriptor::plugin_name()` for host metadata and filenames. It adds `rs` once, so `Balanced` appears as `rsBalanced` under `rsAirwindows`.
 
-Choose `Descriptor::stereo` for a stereo kernel or `Descriptor::mono` for a mono AU that runs independently per channel in a stereo host. Let Rust infer the number of controls. For example, the Balanced effect uses this declaration.
+Pair `Descriptor::stereo` with `Kernel<N>` and `Descriptor::mono` with `MonoKernel<N>`. A mono kernel receives one slice in `render_mono`. The stereo host runs a separate instance per channel. [SampleUndelay](plugins/sample_undelay/src/lib.rs) keeps a stereo descriptor and wraps its one-channel kernel in `Dual`. Let Rust infer the number of controls. For example, the Balanced effect uses this declaration.
 
 ```rust
 use airwindows_dsp::{Descriptor, Parameter};

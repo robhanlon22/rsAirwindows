@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::console::x3::Strip;
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
+use airwindows_dsp::{Descriptor, MonoKernel, Parameter, Precision, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(
@@ -45,20 +45,19 @@ impl Default for State {
         }
     }
 }
-impl Kernel<21> for State {
-    fn render(
+impl MonoKernel<21> for State {
+    fn render_mono(
         &mut self,
         _precision: Precision,
         rate: f64,
         params: &[f32; 21],
-        left: &mut [f64],
-        _right: &mut [f64],
+        samples: &mut [f64],
     ) {
         let [controls @ .., fader] = *params;
         let mut settings = self
             .strip
             .settings(rate, &controls, [f64::from(fader).powf(2.0); 2]);
-        for x in left {
+        for x in samples {
             let input = noise::denormal(*x, self.seed);
             [*x] = self.strip.process([input], &mut settings);
             // The mono processor adds its tiny dither in both host formats.

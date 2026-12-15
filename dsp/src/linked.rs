@@ -1,6 +1,6 @@
 //! Mono and stereo editions share controls and an envelope per frame.
 //! Mono descriptors run two independent one-channel instances via Dual.
-use crate::{Kernel, Precision, noise};
+use crate::{Kernel, MonoKernel, Precision, noise};
 
 pub mod classic;
 pub mod curve;
@@ -75,18 +75,17 @@ impl<T: Default> Default for Mono<T> {
         }
     }
 }
-impl<T: Dynamics<P>, const P: usize> Kernel<P> for Mono<T> {
-    fn render(
+impl<T: Dynamics<P>, const P: usize> MonoKernel<P> for Mono<T> {
+    fn render_mono(
         &mut self,
         _precision: Precision,
         rate: f64,
         params: &[f32; P],
-        left: &mut [f64],
-        _right: &mut [f64],
+        samples: &mut [f64],
     ) {
-        self.processor.begin_block([&*left]);
+        self.processor.begin_block([&*samples]);
         let settings = self.processor.prepare::<1>(rate, params);
-        for sample in left {
+        for sample in samples {
             let input = noise::denormal(*sample, self.seed);
             let [mut output] = self.processor.process([input], &settings);
             // The original mono editions dither on both host paths.

@@ -150,9 +150,15 @@ mod tests {
         };
         state.cascade([1.0, -1.0], coefficients, [1.0; 4], 1.0);
         let tail = state.stages[3].history;
-        assert_eq!(tail, [[0.5, 0.0], [-0.5, 0.0]]);
+        assert_eq!(
+            tail.map(|state| [state.z1, state.z2]),
+            [[0.5, 0.0], [-0.5, 0.0]]
+        );
         state.cascade([0.0; 2], coefficients, [0.0; 4], 1.0);
         assert_eq!(state.stages[3].history, tail);
-        assert_eq!(state.stages[0].history, [[0.25, 0.0], [-0.25, 0.0]]);
+        assert_eq!(
+            state.stages[0].history.map(|state| [state.z1, state.z2]),
+            [[0.25, 0.0], [-0.25, 0.0]]
+        );
     }
 }

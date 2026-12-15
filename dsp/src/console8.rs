@@ -182,9 +182,7 @@ impl Ultrasonic {
     pub fn prepare(&mut self, sample_rate: f64, resonance: f64) {
         self.enabled = sample_rate > 49_000.0;
         if self.enabled {
-            self.lowpass.freq = 24_000.0 / sample_rate;
-            self.lowpass.reso = resonance;
-            self.lowpass.tune_lowpass();
+            self.lowpass.tune_lowpass(24_000.0 / sample_rate, resonance);
         }
     }
 

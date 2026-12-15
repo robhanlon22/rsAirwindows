@@ -4,8 +4,22 @@
 pub struct Gains {
     air: f64,
     ground: f64,
+    tuning: Tuning,
+}
+
+#[derive(Debug)]
+pub(crate) struct Tuning {
     ceiling: f64,
     balance: f64,
+}
+
+impl Tuning {
+    pub(crate) fn new(scale: f64) -> Self {
+        Self {
+            ceiling: 0.3 * scale.sqrt(),
+            balance: 0.457 - 0.017 * scale,
+        }
+    }
 }
 
 impl Gains {
@@ -17,8 +31,7 @@ impl Gains {
         Self {
             air,
             ground: f64::from(ground) * 2.0,
-            ceiling: 0.3 * scale.sqrt(),
-            balance: 0.457 - 0.017 * scale,
+            tuning: Tuning::new(scale),
         }
     }
 }
@@ -32,17 +45,24 @@ pub struct Predictor {
 
 impl Predictor {
     pub fn process(&mut self, x: f64, gains: &Gains) -> f64 {
+        let ground = self.ground(x, &gains.tuning);
+        (x - ground) * gains.air + ground * gains.ground
+    }
+
+    // ConsoleX uses the averaged ground for a second split before
+    // applying dynamics. Air3 and Air4 can remix the two bands here.
+    pub(crate) fn ground(&mut self, x: f64, tuning: &Tuning) -> f64 {
         let [a, b, c, d] = self.history;
         let deltas = [a - x, b - a, c - b, d - c];
         let [first, second, third] = std::array::from_fn(|i| deltas[i + 1] - deltas[i]);
         let recent = second - first;
         let prior = third - second;
         let predicted = -(a + deltas[2] + prior - (prior + recent) * 0.5);
-        self.gain = (self.gain * 0.5 + (x - predicted).abs() * 0.5).min(gains.ceiling);
+        self.gain = (self.gain * 0.5 + (x - predicted).abs() * 0.5).min(tuning.ceiling);
         self.history = [self.gain * predicted + x, a, b, c];
-        let next = x - (predicted * 0.5 + x * gains.balance);
+        let next = x - (predicted * 0.5 + x * tuning.balance);
         let ground = (next + self.ground) * 0.5;
         self.ground = next;
-        (x - ground) * gains.air + ground * gains.ground
+        ground
     }
 }

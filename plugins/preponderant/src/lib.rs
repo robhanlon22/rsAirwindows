@@ -1,7 +1,12 @@
 //! Preponderant · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, biquad, math, noise};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision,
+    biquad::TransposedState,
+    filters::{Bandpass, Coefficients},
+    math, noise,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -18,9 +23,7 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 
 #[derive(Debug)]
 struct State {
-    biquad_a: [f64; 15],
-    biquad_b: [f64; 15],
-    biquad_c: [f64; 15],
+    bands: [[TransposedState; 2]; 3],
     bass_balance_l: f64,
     mid_balance_l: f64,
     high_balance_l: f64,
@@ -41,9 +44,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            biquad_a: [0.0; 15],
-            biquad_b: [0.0; 15],
-            biquad_c: [0.0; 15],
+            bands: Default::default(),
             bass_balance_l: 1.0,
             mid_balance_l: 1.0,
             high_balance_l: 1.0,
@@ -81,89 +82,36 @@ impl Kernel<5> for State {
         ] = params;
         let overallscale = math::scale(sample_rate);
         let chase: f64 = 5e-05 / overallscale;
-        self.biquad_a[0] =
-            f64::powf(f64::from(control_narrow), 3.0 * f64::cbrt(overallscale)) * 0.42;
-        if self.biquad_a[0] < 0.0001 {
-            self.biquad_a[0] = 0.0001;
-        }
-        self.biquad_b[0] =
-            f64::powf(f64::from(control_medium), 3.0 * f64::cbrt(overallscale)) * 0.42;
-        if self.biquad_b[0] < 0.0001 {
-            self.biquad_b[0] = 0.0001;
-        }
-        self.biquad_c[0] = f64::powf(f64::from(control_wide), 3.0 * f64::cbrt(overallscale)) * 0.42;
-        if self.biquad_c[0] < 0.0001 {
-            self.biquad_c[0] = 0.0001;
-        }
-        self.biquad_a[1] = {
-            self.biquad_b[1] = {
-                self.biquad_c[1] = f64::powf(f64::from(control_resonan), 3.0) * 8.0 + 0.33;
-                self.biquad_c[1]
-            };
-            self.biquad_b[1]
+        let exponent = 3.0 * overallscale.cbrt();
+        let q = f64::from(control_resonan).powf(3.0) * 8.0 + 0.33;
+        let tune = |control: f32, resonance| {
+            let frequency = (f64::from(control).powf(exponent) * 0.42).max(0.0001);
+            Coefficients::tune::<Bandpass>(frequency, resonance)
         };
-        self.biquad_b[1] /= 2.0;
-        self.biquad_c[1] /= 4.0;
-        let volume_compensation = f64::sqrt(self.biquad_a[1]);
+        let tuning = [
+            tune(control_narrow, q),
+            tune(control_medium, q / 2.0),
+            tune(control_wide, q / 4.0),
+        ];
+        let volume_compensation = q.sqrt();
         let wet = f64::from(control_dry_wet);
-        let mut k = f64::tan(std::f64::consts::PI * self.biquad_a[0]);
-        let mut norm: f64 = 1.0 / (1.0 + k / self.biquad_a[1] + k * k);
-        self.biquad_a[2] = k / self.biquad_a[1] * norm;
-        self.biquad_a[3] = 0.0;
-        self.biquad_a[4] = -self.biquad_a[2];
-        self.biquad_a[5] = 2.0 * (k * k - 1.0) * norm;
-        self.biquad_a[6] = (1.0 - k / self.biquad_a[1] + k * k) * norm;
-        k = f64::tan(std::f64::consts::PI * self.biquad_b[0]);
-        norm = 1.0 / (1.0 + k / self.biquad_b[1] + k * k);
-        self.biquad_b[2] = k / self.biquad_b[1] * norm;
-        self.biquad_b[3] = 0.0;
-        self.biquad_b[4] = -self.biquad_b[2];
-        self.biquad_b[5] = 2.0 * (k * k - 1.0) * norm;
-        self.biquad_b[6] = (1.0 - k / self.biquad_b[1] + k * k) * norm;
-        k = f64::tan(std::f64::consts::PI * self.biquad_c[0]);
-        norm = 1.0 / (1.0 + k / self.biquad_c[1] + k * k);
-        self.biquad_c[2] = k / self.biquad_c[1] * norm;
-        self.biquad_c[3] = 0.0;
-        self.biquad_c[4] = -self.biquad_c[2];
-        self.biquad_c[5] = 2.0 * (k * k - 1.0) * norm;
-        self.biquad_c[6] = (1.0 - k / self.biquad_c[1] + k * k) * norm;
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
             let dry = [*left_sample, *right_sample];
-            let mut temp_sample_l: f64 = input_sample_l * self.biquad_a[2] + self.biquad_a[7];
-            self.biquad_a[7] = -(temp_sample_l * self.biquad_a[5]) + self.biquad_a[8];
-            self.biquad_a[8] = input_sample_l * self.biquad_a[4] - temp_sample_l * self.biquad_a[6];
-            biquad::bound_history::<64>(&mut self.biquad_a, 7);
-            let mut bass_sample_l: f64 = temp_sample_l;
-            let mut temp_sample_r: f64 = input_sample_r * self.biquad_a[2] + self.biquad_a[9];
-            self.biquad_a[9] = -(temp_sample_r * self.biquad_a[5]) + self.biquad_a[10];
-            self.biquad_a[10] =
-                input_sample_r * self.biquad_a[4] - temp_sample_r * self.biquad_a[6];
-            biquad::bound_history::<64>(&mut self.biquad_a, 9);
-            let mut bass_sample_r: f64 = temp_sample_r;
-            temp_sample_l = input_sample_l * self.biquad_b[2] + self.biquad_b[7];
-            self.biquad_b[7] = -(temp_sample_l * self.biquad_b[5]) + self.biquad_b[8];
-            self.biquad_b[8] = input_sample_l * self.biquad_b[4] - temp_sample_l * self.biquad_b[6];
-            biquad::bound_history::<64>(&mut self.biquad_b, 7);
-            let mut mid_sample_l: f64 = temp_sample_l;
-            temp_sample_r = input_sample_r * self.biquad_b[2] + self.biquad_b[9];
-            self.biquad_b[9] = -(temp_sample_r * self.biquad_b[5]) + self.biquad_b[10];
-            self.biquad_b[10] =
-                input_sample_r * self.biquad_b[4] - temp_sample_r * self.biquad_b[6];
-            biquad::bound_history::<64>(&mut self.biquad_b, 9);
-            let mut mid_sample_r: f64 = temp_sample_r;
-            temp_sample_l = input_sample_l * self.biquad_c[2] + self.biquad_c[7];
-            self.biquad_c[7] = -(temp_sample_l * self.biquad_c[5]) + self.biquad_c[8];
-            self.biquad_c[8] = input_sample_l * self.biquad_c[4] - temp_sample_l * self.biquad_c[6];
-            biquad::bound_history::<64>(&mut self.biquad_c, 7);
-            let mut high_sample_l: f64 = temp_sample_l;
-            temp_sample_r = input_sample_r * self.biquad_c[2] + self.biquad_c[9];
-            self.biquad_c[9] = -(temp_sample_r * self.biquad_c[5]) + self.biquad_c[10];
-            self.biquad_c[10] =
-                input_sample_r * self.biquad_c[4] - temp_sample_r * self.biquad_c[6];
-            biquad::bound_history::<64>(&mut self.biquad_c, 9);
-            let mut high_sample_r: f64 = temp_sample_r;
+            let input = [input_sample_l, input_sample_r];
+            let [
+                [mut bass_sample_l, mut bass_sample_r],
+                [mut mid_sample_l, mut mid_sample_r],
+                [mut high_sample_l, mut high_sample_r],
+            ] = std::array::from_fn(|band| {
+                std::array::from_fn(|ch| {
+                    let history = &mut self.bands[band][ch];
+                    let sample = history.bandpass(input[ch], tuning[band]);
+                    history.bound::<64>();
+                    sample
+                })
+            });
             self.bass_balance_l = self.bass_balance_l.clamp(0.00125, 1.0);
             self.bass_balance_r = self.bass_balance_r.clamp(0.00125, 1.0);
             self.mid_balance_l = self.mid_balance_l.clamp(0.00125, 1.0);

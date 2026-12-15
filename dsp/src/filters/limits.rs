@@ -7,6 +7,11 @@ use crate::{Precision, noise};
     clippy::approx_constant,
     reason = "Use the original rounded Butterworth resonances"
 )]
+pub const THREE: [f64; 3] = [1.93185165, 0.70710678, 0.51763809];
+#[expect(
+    clippy::approx_constant,
+    reason = "Use the original rounded Butterworth resonances"
+)]
 pub const FIVE: [f64; 5] = [0.50623256, 0.56116312, 0.70710678, 1.10134463, 3.19622661];
 #[expect(
     clippy::approx_constant,

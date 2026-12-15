@@ -1,4 +1,8 @@
-//! Zero-crossing splice engine shared by GlitchShifter and TripleSpread.
+//! Moving pitch taps and zero-crossing splice engines.
+
+pub mod detune;
+
+// GlitchShifter and TripleSpread use zero crossings to choose a splice.
 use crate::{Precision, noise, propagation::Air};
 
 const SCALE: f64 = 8388352.0;

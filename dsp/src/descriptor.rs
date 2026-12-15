@@ -1,6 +1,6 @@
 //! Static catalog metadata. The array length binds the processor's parameter
 //! count to its controls so a host can never supply a stale declared count.
-use crate::processor::{Dual, Effect, Kernel, make};
+use crate::processor::{Dual, Effect, Kernel, MonoKernel, make};
 
 /// Vendor shown in plug-in browsers for both macOS formats.
 pub const VENDOR: &str = "rsAirwindows";
@@ -242,11 +242,10 @@ impl Descriptor {
     }
 
     /// Bind a mono kernel with independent state for each channel in a stereo host.
-    /// The kernel must process only its first channel.
     ///
     /// # Panics
     /// Panics on an empty name or an invalid ID, as in [`Self::stereo`].
-    pub const fn mono<K: Kernel<N> + 'static, const N: usize>(
+    pub const fn mono<K: MonoKernel<N> + 'static, const N: usize>(
         name: &'static str,
         id: &'static str,
         params: &'static [Parameter; N],
