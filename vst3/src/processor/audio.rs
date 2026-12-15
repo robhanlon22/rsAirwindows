@@ -5,7 +5,7 @@ use std::{ptr, slice};
 
 use vst3::Steinberg::Vst::{ProcessData, SymbolicSampleSizes, SymbolicSampleSizes_};
 
-use crate::engine::{Engine, Precision};
+use crate::engine::{Buses, Engine, Precision};
 
 pub(super) fn precision(size: i32) -> Option<Precision> {
     match size as SymbolicSampleSizes {
@@ -29,63 +29,76 @@ pub(super) struct Audio<'call> {
 
 impl<'call> Audio<'call> {
     /// Copy both channels into the engine and retain the output addresses.
+    /// Return `Ok(None)` for parameter-only calls with no audio to render.
     ///
     /// # Safety
     /// Non-null pointers in `data` must follow the VST3 bus layout for its
     /// symbolic sample size and remain valid throughout `'call`. Each active
-    /// input must have `frames` readable samples and each output must have
+    /// input must have `frames` readable samples and each active output must have
     /// `frames` writable samples. Audio channels may overlap one another but
     /// must be disjoint from engine storage and the host's bus metadata.
     pub(super) unsafe fn read(
         data: &'call ProcessData,
         engine: &mut Engine,
         frames: usize,
-    ) -> Option<Self> {
-        if data.numInputs != 1
+    ) -> Result<Option<Self>, ()> {
+        // Some hosts rely on kDefaultActive and never call activateBus.
+        // When the host manages activation, only explicitly enabled buses run.
+        let buses = engine.buses.unwrap_or(Buses::STEREO);
+        if frames == 0 || (data.numInputs == 0 && data.numOutputs == 0) || !buses.output {
+            return Ok(None);
+        }
+        if !(0..=1).contains(&data.numInputs)
+            || (buses.input && (data.numInputs != 1 || data.inputs.is_null()))
             || data.numOutputs != 1
-            || data.inputs.is_null()
             || data.outputs.is_null()
         {
-            return None;
+            return Err(());
         }
-        // SAFETY: Both bus pointers address one live bus. Only read initialized
-        // fields of the output, whose silence flags may still be uninitialized.
-        let (input, output_count) = unsafe { (data.inputs.read(), (*data.outputs).numChannels) };
-        if input.numChannels != 2 || output_count != 2 {
-            return None;
-        }
-        // SAFETY: Both channel arrays are stereo. The symbolic sample size
-        // identifies the active union member for both buses.
-        let outputs = unsafe {
-            match precision(data.symbolicSampleSize)? {
-                Precision::Single => Outputs::F32(load(
-                    engine,
-                    frames,
-                    input.silenceFlags,
-                    input.__field0.channelBuffers32,
-                    (*data.outputs).__field0.channelBuffers32,
-                )?),
-                Precision::Double => Outputs::F64(load(
-                    engine,
-                    frames,
-                    input.silenceFlags,
-                    input.__field0.channelBuffers64,
-                    (*data.outputs).__field0.channelBuffers64,
-                )?),
-            }
+        // SAFETY: Only active bus addresses are read. For a parameter flush
+        // with zero channels there may be no other initialized fields.
+        let (input_count, output_count) = unsafe {
+            (
+                buses.input.then(|| (*data.inputs).numChannels),
+                (*data.outputs).numChannels,
+            )
         };
-        Some(Self {
+        if output_count == 0 && input_count.unwrap_or(0) == 0 {
+            return Ok(None);
+        }
+        if output_count != 2
+            || input_count.is_some_and(|count| count != 2)
+            || precision(data.symbolicSampleSize) != Some(engine.precision)
+        {
+            return Err(());
+        }
+        // SAFETY: Active channel arrays are stereo. The sample size agrees
+        // with setup and selects the correct union member for both buses.
+        let outputs = unsafe {
+            let input = buses.input.then(|| data.inputs.read());
+            match engine.precision {
+                Precision::Single => load(
+                    engine,
+                    frames,
+                    input.map(|bus| (bus.silenceFlags, bus.__field0.channelBuffers32)),
+                    (*data.outputs).__field0.channelBuffers32,
+                )
+                .map(Outputs::F32),
+                Precision::Double => load(
+                    engine,
+                    frames,
+                    input.map(|bus| (bus.silenceFlags, bus.__field0.channelBuffers64)),
+                    (*data.outputs).__field0.channelBuffers64,
+                )
+                .map(Outputs::F64),
+            }
+        }
+        .ok_or(())?;
+        Ok(Some(Self {
             data,
             frames,
             outputs,
-        })
-    }
-
-    pub(super) fn precision(&self) -> Precision {
-        match self.outputs {
-            Outputs::F32(_) => Precision::Single,
-            Outputs::F64(_) => Precision::Double,
-        }
+        }))
     }
 
     pub(super) fn write(self, engine: &Engine) {
@@ -120,17 +133,22 @@ impl<'call> Audio<'call> {
 unsafe fn load<T: Copy + Into<f64>>(
     engine: &mut Engine,
     frames: usize,
-    silence: u64,
-    inputs: *mut *mut T,
+    input: Option<(u64, *mut *mut T)>,
     outputs: *mut *mut T,
 ) -> Option<[*mut T; 2]> {
-    // SAFETY: A stereo bus holds two pointers of the selected sample type.
-    let inputs = unsafe { *inputs.cast::<[*mut T; 2]>().as_ref()? };
-    // SAFETY: The output has the same array layout. Copy only the addresses.
+    // SAFETY: A stereo output holds two pointers of the selected sample type.
     let outputs = unsafe { *outputs.cast::<[*mut T; 2]>().as_ref()? };
     if outputs.iter().any(|p| p.is_null()) {
         return None;
     }
+    let Some((silence, inputs)) = input else {
+        // Tails and generators still render when the host disables the input.
+        engine.left.get_mut(..frames)?.fill(0.0);
+        engine.right.get_mut(..frames)?.fill(0.0);
+        return Some(outputs);
+    };
+    // SAFETY: The active input has the same stereo pointer array layout.
+    let inputs = unsafe { *inputs.cast::<[*mut T; 2]>().as_ref()? };
     for (i, channel) in [&mut engine.left, &mut engine.right]
         .into_iter()
         .enumerate()

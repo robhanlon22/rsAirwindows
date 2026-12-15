@@ -14,6 +14,31 @@ pub(crate) enum Precision {
     Double,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Buses {
+    pub(crate) input: bool,
+    pub(crate) output: bool,
+}
+
+impl Buses {
+    pub(crate) const STEREO: Self = Self {
+        input: true,
+        output: true,
+    };
+}
+
+/// Cache a future automation point by value. Never retain a host queue.
+#[derive(Clone, Copy)]
+pub(crate) enum Cursor {
+    Start,
+    Pending {
+        index: i32,
+        offset: usize,
+        value: f64,
+    },
+    Done,
+}
+
 // Retain a failed instance until the host resets or deactivates it so that
 // a failure cannot free its buffers on the render thread.
 struct ActiveEffect {
@@ -24,8 +49,10 @@ struct ActiveEffect {
 pub(crate) struct Engine {
     active: Option<ActiveEffect>,
     rate: f64,
+    pub(crate) precision: Precision,
+    pub(crate) buses: Option<Buses>,
     params: Box<[f32]>,
-    pub(crate) cursors: Box<[i32]>,
+    pub(crate) cursors: Box<[Cursor]>,
     pub(crate) left: Vec<f64>,
     pub(crate) right: Vec<f64>,
     delay: DryDelay,
@@ -37,8 +64,10 @@ impl Engine {
         Self {
             active: None,
             rate: 44_100.0,
+            precision: Precision::Single,
+            buses: None,
             params: vec![0.0; desc.params.len()].into_boxed_slice(),
-            cursors: vec![0; desc.params.len() + 1].into_boxed_slice(),
+            cursors: vec![Cursor::Start; desc.params.len() + 1].into_boxed_slice(),
             left: vec![],
             right: vec![],
             delay: DryDelay::default(),
@@ -46,8 +75,9 @@ impl Engine {
         }
     }
 
-    pub(crate) fn setup(&mut self, rate: f64, frames: usize, latency: u32) {
+    pub(crate) fn setup(&mut self, rate: f64, frames: usize, latency: u32, precision: Precision) {
         self.rate = rate;
+        self.precision = precision;
         self.delay = DryDelay::new(latency);
         self.dry.resize(frames, [0.0; 2]);
         self.left.resize(frames, 0.0);
@@ -81,12 +111,7 @@ impl Engine {
 
     /// Feed the dry delay on wet blocks too, so a bypass switch is aligned
     /// with the last processed samples even at a block boundary.
-    pub(crate) fn render(
-        &mut self,
-        state: &State,
-        segment: Range<usize>,
-        precision: Precision,
-    ) -> bool {
+    pub(crate) fn render(&mut self, state: &State, segment: Range<usize>) -> bool {
         let Some(active) = &mut self.active else {
             return false;
         };
@@ -117,7 +142,7 @@ impl Engine {
         // Keep DSP history advancing even during bypass.
         // A failed render may have changed both buffers and the effect.
         // Stop it here and require a successful reset before using it again.
-        let result = catch_unwind(AssertUnwindSafe(|| match precision {
+        let result = catch_unwind(AssertUnwindSafe(|| match self.precision {
             Precision::Single => active
                 .effect
                 .process_f32(self.rate, &self.params, left, right),
@@ -157,13 +182,13 @@ mod tests {
         let state = State::new(desc);
         state.set(0, 0.875);
         let mut engine = Engine::new(desc);
-        engine.setup(48_000.0, 4, desc.latency_at(48_000.0));
+        engine.setup(48_000.0, 4, desc.latency_at(48_000.0), Precision::Double);
         let mut render = || {
-            assert!(!engine.render(&state, 0..4, Precision::Double));
+            assert!(!engine.render(&state, 0..4));
             assert!(engine.activate(desc));
             engine.left.copy_from_slice(&[0.75, -0.5, 0.125, 0.2]);
             engine.right.fill(-0.75);
-            assert!(engine.render(&state, 0..4, Precision::Double));
+            assert!(engine.render(&state, 0..4));
             engine.deactivate();
             engine.left.clone()
         };
@@ -177,20 +202,25 @@ mod tests {
         let state = State::new(desc);
         state.set(state.bypass_id(), 1.0);
         let mut engine = Engine::new(desc);
-        engine.setup(48_000.0, 128, desc.max_latency_at(48_000.0));
+        engine.setup(
+            48_000.0,
+            128,
+            desc.max_latency_at(48_000.0),
+            Precision::Double,
+        );
         assert!(engine.activate(desc));
         engine.left.fill(0.75);
         engine.right.fill(-0.25);
-        assert!(engine.render(&state, 0..53, Precision::Double));
+        assert!(engine.render(&state, 0..53));
         state.set(2, 0.0);
-        assert!(engine.render(&state, 53..128, Precision::Double));
+        assert!(engine.render(&state, 53..128));
         assert_eq!(engine.left[..80], [0.0; 80]);
         assert_eq!(engine.left[80..], [0.75; 48]);
         engine.left.fill(0.25);
-        assert!(engine.render(&state, 0..128, Precision::Double));
+        assert!(engine.render(&state, 0..128));
         assert_eq!(engine.left, [0.25; 128]);
         state.set(2, 1.0);
-        assert!(engine.render(&state, 0..128, Precision::Double));
+        assert!(engine.render(&state, 0..128));
         assert_eq!(engine.left[..84], [0.0; 84]);
         assert_eq!(engine.left[84..], [0.25; 44]);
     }
@@ -206,18 +236,18 @@ mod tests {
         for precision in [Precision::Single, Precision::Double] {
             let input = [0.5, -0.25, 0.75, 0.625, -0.125, 0.5, -0.5, 0.25];
             let mut engine = Engine::new(desc);
-            engine.setup(48_000.0, input.len(), desc.latency_at(48_000.0));
+            engine.setup(48_000.0, input.len(), desc.latency_at(48_000.0), precision);
             assert!(engine.activate(desc));
             engine.left.copy_from_slice(&input);
             let inverted = input.map(|x| -x);
             engine.right.copy_from_slice(&inverted);
-            assert!(engine.render(&state, 0..3, precision));
+            assert!(engine.render(&state, 0..3));
             state.set(bypass, 1.0);
-            assert!(engine.render(&state, 3..6, precision));
+            assert!(engine.render(&state, 3..6));
             assert_eq!(engine.left[3..6], input[1..4]);
             assert_eq!(engine.right[3..6], inverted[1..4]);
             state.set(bypass, 0.0);
-            assert!(engine.render(&state, 6..8, precision));
+            assert!(engine.render(&state, 6..8));
             let mut left = input;
             let mut right = inverted;
             let mut reference = (desc.create)();
@@ -243,7 +273,7 @@ mod tests {
         let mut engine = Engine::new(desc);
         for rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
             let latency = desc.latency_at(rate);
-            engine.setup(rate, BLOCK, latency);
+            engine.setup(rate, BLOCK, latency, Precision::Double);
             assert!(engine.activate(desc));
             for impulse in [true, false] {
                 for start in (0..latency as usize + BLOCK).step_by(BLOCK) {
@@ -256,7 +286,7 @@ mod tests {
                     if impulse && start < latency as usize && start + BLOCK >= latency as usize {
                         engine.right[BLOCK - 1] = 1.0;
                     }
-                    assert!(engine.render(&state, 0..BLOCK, Precision::Double));
+                    assert!(engine.render(&state, 0..BLOCK));
                     for i in 0..BLOCK {
                         let dry = if impulse && start + i == latency as usize {
                             1.0
