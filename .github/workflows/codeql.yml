@@ -1,11 +1,17 @@
-name: CodeQL preflight
+name: CodeQL
 
 on:
   push:
-    branches: [codex/codeql-build]
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '7 20 * * 4'
+  workflow_dispatch:
 
 permissions:
   contents: read
+  security-events: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
@@ -46,4 +52,3 @@ jobs:
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           category: /language:${{ matrix.language }}
-          upload: never
