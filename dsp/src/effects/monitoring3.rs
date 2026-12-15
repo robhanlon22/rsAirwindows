@@ -1,8 +1,8 @@
 //! Monitoring3 · Airwindows (MIT)
 use crate::{
-    monitor::{Monitor, MODES},
-    quantize::ShapedDark,
     Descriptor, Parameter,
+    monitor::{MODES, Monitor},
+    quantize::ShapedDark,
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Monitor<ShapedDark>, _>(

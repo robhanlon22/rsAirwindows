@@ -51,11 +51,7 @@ impl State {
         };
         let limited = output.map(|x| x.clamp(-1.0, 1.0));
         self.modulation = (limited[0] + limited[1]) * (step * 0.029);
-        if step == 0.0 {
-            [0.0; 2]
-        } else {
-            limited
-        }
+        if step == 0.0 { [0.0; 2] } else { limited }
     }
 }
 

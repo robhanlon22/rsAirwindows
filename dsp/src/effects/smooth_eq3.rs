@@ -11,7 +11,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-use crate::filters::crossover::{cubic_gain, pole, Crossover, OnePole, Tuning};
+use crate::filters::crossover::{Crossover, OnePole, Tuning, cubic_gain, pole};
 
 #[derive(Default)]
 struct State {

@@ -1,6 +1,6 @@
 //! Stereo routing and mid/side processing. Sum and difference are unscaled
 //! until the decoder so each gain stage retains its original headroom.
-use crate::{noise::Stereo, Kernel, Precision};
+use crate::{Kernel, Precision, noise::Stereo};
 
 pub(crate) fn sum_difference([left, right]: [f64; 2]) -> [f64; 2] {
     [left + right, left - right]

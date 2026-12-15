@@ -79,8 +79,14 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_time, control_regen, control_freq, control_reso, control_pitch, control_dry_wet] =
-            params;
+        let &[
+            control_time,
+            control_regen,
+            control_freq,
+            control_reso,
+            control_pitch,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         self.interpolation.configure(overallscale);
         let base_speed = f64::powf(f64::from(control_time), 4.0) * 20.0 + 1.0;

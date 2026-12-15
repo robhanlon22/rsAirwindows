@@ -1,5 +1,5 @@
 //! Zero-crossing splice engine shared by GlitchShifter and TripleSpread.
-use crate::{noise, propagation::Air, Precision};
+use crate::{Precision, noise, propagation::Air};
 
 const SCALE: f64 = 8388352.0;
 const CROSSINGS: usize = 256;

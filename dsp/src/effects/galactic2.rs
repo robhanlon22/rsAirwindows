@@ -317,7 +317,12 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_drive, control_sustain, control_darken, control_wetness] = params;
+        let &[
+            control_drive,
+            control_sustain,
+            control_darken,
+            control_wetness,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         self.interpolation.configure(overallscale);
         self.in_trim_a = self.in_trim_b;

@@ -1,7 +1,7 @@
 //! Pop3Mono · Airwindows (MIT)
 use crate::{
-    linked::{pop::Pop, Mono},
     Descriptor, Parameter,
+    linked::{Mono, pop::Pop},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::mono::<Mono<Pop>, _>(

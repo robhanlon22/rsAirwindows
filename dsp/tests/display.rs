@@ -1,7 +1,7 @@
 //! Host-visible control behavior, including the original quantization boundaries.
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, CATALOG};
+use airwindows_dsp::{CATALOG, Descriptor};
 
 fn lookup(name: &str) -> &'static Descriptor {
     CATALOG

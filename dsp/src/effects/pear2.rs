@@ -55,7 +55,12 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_freq, control_non_lin, control_poles, control_inv_wet] = params;
+        let &[
+            control_freq,
+            control_non_lin,
+            control_poles,
+            control_inv_wet,
+        ] = params;
         self.freq_a = self.freq_b;
         self.freq_b = f64::powf(f64::from(control_freq), 2.0);
         if self.freq_b < 0.0001 {

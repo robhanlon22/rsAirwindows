@@ -1,6 +1,6 @@
 //! PunchyDeluxe · Airwindows (MIT)
-use crate::{console::purest, guitar};
 use crate::{Descriptor, Kernel, Parameter};
+use crate::{console::purest, guitar};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     "PunchyDeluxe",

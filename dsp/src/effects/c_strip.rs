@@ -104,8 +104,20 @@ impl Kernel<12> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[treble, mid, bass, lowpass, high, low, highpass, gate, amount, speed, lag, output] =
-            params;
+        let &[
+            treble,
+            mid,
+            bass,
+            lowpass,
+            high,
+            low,
+            highpass,
+            gate,
+            amount,
+            speed,
+            lag,
+            output,
+        ] = params;
         let tone = Tone::new(rate, [treble, mid, bass], high, low);
         let cuts = Cuts::new(rate, lowpass, highpass, output);
         let compression = Compression::new(rate, amount, speed);

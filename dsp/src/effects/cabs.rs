@@ -1,5 +1,5 @@
 //! Cabs · Airwindows (MIT)
-use crate::convolution::{cabinets, History, Tap};
+use crate::convolution::{History, Tap, cabinets};
 use crate::{Descriptor, Kernel, Menu, Parameter};
 
 const MODES: Menu = Menu::new(&[

@@ -1,6 +1,6 @@
 //! Keep the dry path at host rate. Only the difference produced by Slew4
 //! passes through the anti-aliasing and ultrasonic filters.
-use crate::oversampling::{slew_latency, Oversampler};
+use crate::oversampling::{Oversampler, slew_latency};
 use crate::slew::{self, Curvature, MAX_DEPTH};
 use crate::{Descriptor, Kernel, Parameter, Precision};
 use std::f64::consts::PI;

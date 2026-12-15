@@ -1,5 +1,5 @@
 //! Silhouette · Airwindows (MIT)
-use crate::{listening::Silhouette, Descriptor, Kernel, Parameter};
+use crate::{Descriptor, Kernel, Parameter, listening::Silhouette};
 
 pub(super) const DESCRIPTOR: Descriptor =
     Descriptor::stereo::<State, _>("Silhouette", "rssilh", &[Parameter::new("Dry/Wet", 0.0)]);

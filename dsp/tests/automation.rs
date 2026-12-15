@@ -1,6 +1,6 @@
 //! Automation, overload recovery and latency regressions.
 #![forbid(unsafe_code)]
-use airwindows_dsp::{Descriptor, CATALOG};
+use airwindows_dsp::{CATALOG, Descriptor};
 
 fn effect(name: &str) -> &'static Descriptor {
     CATALOG
@@ -406,9 +406,11 @@ fn highpass_and_lowpass_dither_the_returned_float_samples() {
                 samples.iter().any(|&x| x != input),
                 "{name} discarded dither"
             );
-            assert!(samples
-                .iter()
-                .all(|x| (x - input).abs() <= 2.0 * input.abs() * f64::from(f32::EPSILON)));
+            assert!(
+                samples
+                    .iter()
+                    .all(|x| (x - input).abs() <= 2.0 * input.abs() * f64::from(f32::EPSILON))
+            );
         }
     }
 }

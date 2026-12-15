@@ -1,7 +1,7 @@
 //! kPlate140 · Airwindows (MIT)
 use crate::{
-    plate::{Modulated, ModulatedTuning},
     Descriptor, Parameter,
+    plate::{Modulated, ModulatedTuning},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Modulated<Tuning>, _>(

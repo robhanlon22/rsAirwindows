@@ -36,7 +36,9 @@
 //! before each call to [`Effect::process`] or [`Effect::process_f32`].
 #![forbid(unsafe_code)]
 
-include!("shared.rs");
+#[path = "shared.rs"]
+mod shared;
+pub use shared::*;
 
 #[expect(
     clippy::approx_constant,

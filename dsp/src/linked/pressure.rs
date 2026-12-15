@@ -1,4 +1,4 @@
-use super::{control, peak, Dynamics};
+use super::{Dynamics, control, peak};
 use std::f64::consts::FRAC_PI_2;
 
 #[derive(Debug, Clone, Copy)]
@@ -66,11 +66,7 @@ impl PressureSettings {
         } else {
             signal.abs().sin()
         };
-        if signal > 0.0 {
-            magnitude
-        } else {
-            -magnitude
-        }
+        if signal > 0.0 { magnitude } else { -magnitude }
     }
 }
 

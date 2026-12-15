@@ -99,8 +99,17 @@ impl Kernel<9> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [cutoff, high_gain, low_gain, high_hard, low_hard, high_mix, low_mix, stable, output] =
-            params.map(f64::from);
+        let [
+            cutoff,
+            high_gain,
+            low_gain,
+            high_hard,
+            low_hard,
+            high_mix,
+            low_mix,
+            stable,
+            output,
+        ] = params.map(f64::from);
         let amount = cutoff.powf(3.0) / crate::math::scale(rate);
         let dry = stable * 0.597;
         let total = high_mix + low_mix + dry;

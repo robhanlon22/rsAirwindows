@@ -1,5 +1,5 @@
 //! Low- and high-pass banks, first-difference shaping and moving biquads.
-use super::{limits::Direct, Bandpass, Coefficients, Highpass, Lowpass, Notch, Response, Section};
+use super::{Bandpass, Coefficients, Highpass, Lowpass, Notch, Response, Section, limits::Direct};
 
 type Frame = [f64; 2];
 

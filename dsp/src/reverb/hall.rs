@@ -1,7 +1,7 @@
 //! Five-by-five rooms with a delayed bass path, vibrato on line U and
 //! level-dependent delays around the feedback matrix.
-use super::{delay_banks, reset_banks, Banks, Clock, Delay, Resampler};
-use crate::{noise, propagation::Discontinuity, Kernel, Precision};
+use super::{Banks, Clock, Delay, Resampler, delay_banks, reset_banks};
+use crate::{Kernel, Precision, noise, propagation::Discontinuity};
 use std::array;
 
 type Frame = [f64; 2];

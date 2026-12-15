@@ -49,7 +49,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_type_val, control_freq, control_q, control_non_lin, control_inv_wet] = params;
+        let &[
+            control_type_val,
+            control_freq,
+            control_q,
+            control_non_lin,
+            control_inv_wet,
+        ] = params;
         let mut type_val: i32 = 0;
         if f64::from(control_type_val) > 0.5 {
             type_val = 1;

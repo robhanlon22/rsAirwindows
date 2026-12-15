@@ -1,8 +1,8 @@
 //! Monitoring · Airwindows (MIT)
 use crate::{
-    monitor::{Monitor, MODES},
-    quantize::Benford,
     Descriptor, Parameter,
+    monitor::{MODES, Monitor},
+    quantize::Benford,
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Monitor<Benford>, _>(

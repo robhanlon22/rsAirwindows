@@ -58,7 +58,7 @@ impl Wear {
 
 #[cfg(test)]
 mod tests {
-    use super::{weights, Groove};
+    use super::{Groove, weights};
     #[test]
     fn fractional_window_weights_the_oldest_velocity() {
         let taps = weights::<4>(2.5);

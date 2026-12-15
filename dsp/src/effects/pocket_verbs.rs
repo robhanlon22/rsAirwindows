@@ -300,11 +300,7 @@ impl Controls {
         dry.map(|sample| {
             let driven = sample * self.gain;
             let shaped = driven.abs().sin();
-            if driven > 0.0 {
-                shaped
-            } else {
-                -shaped
-            }
+            if driven > 0.0 { shaped } else { -shaped }
         })
     }
 

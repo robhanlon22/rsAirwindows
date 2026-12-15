@@ -127,7 +127,12 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_start, control_length, control_feedbck, control_dry_wet] = params;
+        let &[
+            control_start,
+            control_length,
+            control_feedbck,
+            control_dry_wet,
+        ] = params;
         let mut start: i32 =
             i32::wrapping_add((f64::powf(f64::from(control_start), 2.0) * 480.0) as i32, 1);
         let length: i32 = i32::wrapping_add(

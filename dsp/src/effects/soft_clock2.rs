@@ -1,5 +1,5 @@
 //! SoftClock2 · Airwindows (MIT)
-use crate::{clock, Descriptor, Kernel, Parameter};
+use crate::{Descriptor, Kernel, Parameter, clock};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     "SoftClock2",
@@ -30,7 +30,17 @@ impl Kernel<9> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[tempo, count, tuple, swing, peak, valley, accents, boost, speed] = params;
+        let &[
+            tempo,
+            count,
+            tuple,
+            swing,
+            peak,
+            valley,
+            accents,
+            boost,
+            speed,
+        ] = params;
         let t = clock::Timing::new(sample_rate, tempo, count, tuple);
         self.0.pattern(
             &t,

@@ -3,10 +3,9 @@
 //! a bass delay and modulate the final stage.
 
 use crate::{
-    biquad, math, noise,
+    Kernel, Precision, biquad, math, noise,
     resample::Interpolator,
     reverb::{self, Clock, Delay, Resampler},
-    Kernel, Precision,
 };
 use std::{array, marker::PhantomData};
 
@@ -672,11 +671,13 @@ mod tests {
         matrix.reset();
         assert_eq!(matrix.storage.as_ptr(), storage);
         assert!(matrix.storage.iter().all(|&x| x == 0.0));
-        assert!(matrix
-            .taps
-            .iter()
-            .flatten()
-            .flatten()
-            .all(|tap| tap.index == tap.start));
+        assert!(
+            matrix
+                .taps
+                .iter()
+                .flatten()
+                .flatten()
+                .all(|tap| tap.index == tap.start)
+        );
     }
 }

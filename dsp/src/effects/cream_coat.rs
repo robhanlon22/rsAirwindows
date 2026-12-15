@@ -13,7 +13,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-use crate::reverb::{four::Coat, render::Predelay, Clock, Resampler};
+use crate::reverb::{Clock, Resampler, four::Coat, render::Predelay};
 
 #[derive(Default)]
 struct State {

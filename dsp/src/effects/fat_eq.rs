@@ -14,7 +14,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 )
 .with_latency(1);
 
-use crate::pear::{frequencies, Pole};
+use crate::pear::{Pole, frequencies};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 #[derive(Debug, Default)]
@@ -60,11 +60,7 @@ fn cut(input: f64) -> f64 {
     y -= power / 40320.0;
     power *= square;
     y += power / 3628800.0;
-    if input < 0.0 {
-        -y
-    } else {
-        y
-    }
+    if input < 0.0 { -y } else { y }
 }
 
 fn shape(sample: f64, level: f64) -> f64 {
@@ -113,11 +109,7 @@ impl Kernel<5> for State {
         let [bands @ .., out] = params.map(f64::from);
         let levels = bands.map(|x| {
             let level = 2.0 * x;
-            if level < 1.0 {
-                level.sqrt()
-            } else {
-                level
-            }
+            if level < 1.0 { level.sqrt() } else { level }
         });
         let frequencies = frequencies(sample_rate, [0.85, 4.1, 7.1]);
         for (l, r) in left.iter_mut().zip(right) {

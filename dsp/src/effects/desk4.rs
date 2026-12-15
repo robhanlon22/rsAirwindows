@@ -67,8 +67,14 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_overdrive, control_hi_choke, control_power_sag, control_frequency, control_output_trim, control_dry_wet] =
-            params;
+        let &[
+            control_overdrive,
+            control_hi_choke,
+            control_power_sag,
+            control_frequency,
+            control_output_trim,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let gain = f64::powf(f64::from(control_overdrive), 2.0) * 10.0 + 0.0001;
         let gaintrim = f64::powf(f64::from(control_overdrive), 2.0) * 2.0 + 1.0;

@@ -1,7 +1,7 @@
 //! kBeyond · Airwindows (MIT)
 use crate::reverb::{
-    render::{PredelayedRoom, PREDELAY_CONTROLS},
     Early,
+    render::{PREDELAY_CONTROLS, PredelayedRoom},
 };
 use crate::{Descriptor, Kernel};
 
@@ -75,11 +75,7 @@ impl Sinc {
     fn coefficients(frequency: f64) -> [f64; HISTORY - 1] {
         std::array::from_fn(|i| {
             let x = (i as f64 - 23.0) * frequency;
-            if x == 0.0 {
-                1.0
-            } else {
-                x.sin() / x
-            }
+            if x == 0.0 { 1.0 } else { x.sin() / x }
         })
     }
 

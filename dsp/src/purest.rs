@@ -1,6 +1,6 @@
 //! Smooth the dB setting separately from the linear fade. Unity gain
 //! leaves both samples and noise seeds untouched.
-use crate::{noise, Precision};
+use crate::{Precision, noise};
 
 pub(crate) struct Gain {
     decibels: f64,

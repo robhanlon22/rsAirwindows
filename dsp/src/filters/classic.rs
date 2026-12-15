@@ -1,6 +1,6 @@
 //! Biquad, its cascaded versions, and the interleaved half-rate filter.
 use super::{Bandpass, Coefficients, Highpass, Lowpass, Notch, Section};
-use crate::{biquad, noise, Kernel, Precision};
+use crate::{Kernel, Precision, biquad, noise};
 
 pub(crate) struct Settings {
     coefficients: Coefficients,

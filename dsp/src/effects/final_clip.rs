@@ -1,7 +1,7 @@
 //! FinalClip · Airwindows (MIT)
 use crate::{
-    clip::{working_sample, Curve, Lookahead},
     Descriptor, Kernel, Precision,
+    clip::{Curve, Lookahead, working_sample},
 };
 
 pub(super) const DESCRIPTOR: Descriptor =

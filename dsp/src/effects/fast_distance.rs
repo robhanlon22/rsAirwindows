@@ -1,7 +1,8 @@
 //! FastDistance · Airwindows (MIT)
 use crate::{
+    Descriptor, Kernel, Parameter, Precision,
     distance::{Depth, Distance},
-    math, noise, Descriptor, Kernel, Parameter, Precision,
+    math, noise,
 };
 
 pub(super) const DESCRIPTOR: Descriptor =

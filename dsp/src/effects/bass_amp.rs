@@ -59,11 +59,7 @@ impl Channel {
             self.octave = !self.octave;
         }
         self.negative = bump <= 0.0;
-        if self.octave {
-            bump.abs()
-        } else {
-            -bump.abs()
-        }
+        if self.octave { bump.abs() } else { -bump.abs() }
     }
 }
 

@@ -1,5 +1,5 @@
 //! Console8SubOut · Airwindows (MIT)
-use crate::{clip, console8, Descriptor, Kernel, Parameter};
+use crate::{Descriptor, Kernel, Parameter, clip, console8};
 
 pub(super) const DESCRIPTOR: Descriptor =
     Descriptor::stereo::<State, _>("Console8SubOut", "rsc8so", &[Parameter::new("Fader", 0.5)]);

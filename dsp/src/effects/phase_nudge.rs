@@ -81,11 +81,7 @@ impl State {
 fn drive(input: f64) -> f64 {
     let sample = input / 4.0;
     let shaped = sample.abs().sin();
-    if sample > 0.0 {
-        shaped
-    } else {
-        -shaped
-    }
+    if sample > 0.0 { shaped } else { -shaped }
 }
 
 fn restore(sample: f64) -> f64 {

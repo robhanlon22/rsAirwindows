@@ -1,4 +1,4 @@
-use super::{peak, Dynamics};
+use super::{Dynamics, peak};
 pub(crate) struct Settings {
     intensity: f64,
     attack: f64,

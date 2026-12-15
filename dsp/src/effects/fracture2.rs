@@ -63,8 +63,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_drive, control_fractre, control_thresh, control_output, control_dry_wet] =
-            params;
+        let &[
+            control_drive,
+            control_fractre,
+            control_thresh,
+            control_output,
+            control_dry_wet,
+        ] = params;
         self.density_a = self.density_b;
         self.density_b = f64::from(control_drive) * 10.0;
         let stages: i32 = (f64::from(control_fractre) * 8.0) as i32;

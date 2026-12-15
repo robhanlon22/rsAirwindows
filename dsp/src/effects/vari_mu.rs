@@ -1,5 +1,5 @@
 //! VariMu · Airwindows (MIT)
-use crate::{linked::pressure::Envelope, math, Descriptor, Kernel, Parameter};
+use crate::{Descriptor, Kernel, Parameter, linked::pressure::Envelope, math};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     "VariMu",

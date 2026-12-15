@@ -36,7 +36,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_center, control_space, control_level, control_q, control_dry_wet] = params;
+        let &[
+            control_center,
+            control_space,
+            control_level,
+            control_q,
+            control_dry_wet,
+        ] = params;
         let mut sample_rate_val: f64 = sample_rate;
         if sample_rate_val < 22000.0 {
             sample_rate_val = 22000.0;

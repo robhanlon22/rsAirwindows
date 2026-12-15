@@ -33,8 +33,15 @@ impl Kernel<7> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_enc_amnt, control_enc_freq, control_tape_drv, control_dec_amnt, control_dec_freq, control_out_pad, control_dry_wet] =
-            params;
+        let &[
+            control_enc_amnt,
+            control_enc_freq,
+            control_tape_drv,
+            control_dec_amnt,
+            control_dec_freq,
+            control_out_pad,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let dubly_amount = f64::powf(f64::from(control_enc_amnt), 3.0) * 0.25;
         let iir_enc_freq = f64::from(control_enc_freq) / overallscale;

@@ -50,8 +50,17 @@ impl Kernel<9> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_reso_1, control_reso_2, control_reso_3, control_reso_4, control_reso_5, control_reso_6, control_reso_7, control_reso_8, control_dry_wet] =
-            params;
+        let &[
+            control_reso_1,
+            control_reso_2,
+            control_reso_3,
+            control_reso_4,
+            control_reso_5,
+            control_reso_6,
+            control_reso_7,
+            control_reso_8,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let mut v1 = f64::from(control_reso_1);
         let mut v2 = f64::from(control_reso_2);

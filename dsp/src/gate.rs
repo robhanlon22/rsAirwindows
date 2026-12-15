@@ -1,5 +1,5 @@
 //! Gatelope and its always-dithered Gatelinked edition.
-use crate::{noise, Kernel, Precision};
+use crate::{Kernel, Precision, noise};
 
 #[derive(Clone, Copy, Default)]
 struct Band {

@@ -1,7 +1,7 @@
 //! Dynamics · Airwindows (MIT)
 use crate::{
-    linked::{classic::Classic, Stereo},
     Descriptor, Parameter,
+    linked::{Stereo, classic::Classic},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Stereo<Classic>, _>(

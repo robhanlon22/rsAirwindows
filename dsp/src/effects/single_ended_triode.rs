@@ -38,7 +38,12 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_triode, control_clas_ab, control_clas_b, control_dry_wet] = params;
+        let &[
+            control_triode,
+            control_clas_ab,
+            control_clas_b,
+            control_dry_wet,
+        ] = params;
         let mut intensity = f64::powf(f64::from(control_triode), 2.0) * 8.0;
         let triode: f64 = intensity;
         intensity += 0.001;

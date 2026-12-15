@@ -189,8 +189,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_replace, control_brightness, control_detune, control_bigness, control_dry_wet] =
-            params;
+        let &[
+            control_replace,
+            control_brightness,
+            control_detune,
+            control_bigness,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         self.interpolation.configure(overallscale);
         let regen: f64 = 0.0625 + (1.0 - f64::from(control_replace)) * 0.0625;

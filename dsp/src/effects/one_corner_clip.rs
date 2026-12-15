@@ -29,8 +29,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_input, control_pos_thr, control_neg_thr, control_voicing, control_dry_wet] =
-            params;
+        let &[
+            control_input,
+            control_pos_thr,
+            control_neg_thr,
+            control_voicing,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let input_gain = f64::powf(10.0, (f64::from(control_input) * 36.0 - 12.0) / 20.0);
         let pos_threshold = f64::from(control_pos_thr);

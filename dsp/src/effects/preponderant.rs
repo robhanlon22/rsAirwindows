@@ -69,8 +69,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_narrow, control_medium, control_wide, control_resonan, control_dry_wet] =
-            params;
+        let &[
+            control_narrow,
+            control_medium,
+            control_wide,
+            control_resonan,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let chase: f64 = 5e-05 / overallscale;
         self.biquad_a[0] =

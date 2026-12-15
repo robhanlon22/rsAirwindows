@@ -116,8 +116,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_detune, control_delay_l, control_delay_r, control_feedbk, control_dry_wet] =
-            params;
+        let &[
+            control_detune,
+            control_delay_l,
+            control_delay_r,
+            control_feedbk,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let cycle_end = self.interpolation.configure(overallscale);
         let mut delay_trim: f64 = f64::from(sample_rate as f32 / cycle_end as f32) / 48001.0;

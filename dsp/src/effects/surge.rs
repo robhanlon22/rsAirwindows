@@ -1,7 +1,7 @@
 //! Surge · Airwindows (MIT)
 use crate::{
-    linked::{surge::Surge, Stereo},
     Descriptor, Parameter,
+    linked::{Stereo, surge::Surge},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Stereo<Surge>, _>(

@@ -96,7 +96,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_input, control_first, control_last, control_poles, control_dry_wet] = params;
+        let &[
+            control_input,
+            control_first,
+            control_last,
+            control_poles,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let high = f64::from(control_first);
         let low = f64::from(control_last);

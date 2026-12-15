@@ -74,8 +74,14 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_pressre, control_speed, control_mewines, control_paw_claw, control_output, control_dry_wet] =
-            params;
+        let &[
+            control_pressre,
+            control_speed,
+            control_mewines,
+            control_paw_claw,
+            control_output,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let threshold: f64 = 1.0 - f64::from(control_pressre) * 0.95;
         let mu_makeup_gain: f64 = 1.0 / threshold;

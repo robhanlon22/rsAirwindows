@@ -1,5 +1,5 @@
 //! SlewOnly · Airwindows (MIT)
-use crate::{listening::slew_only, Descriptor, Kernel};
+use crate::{Descriptor, Kernel, listening::slew_only};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>("SlewOnly", "rsslon", &[]);
 

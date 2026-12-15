@@ -1,7 +1,7 @@
 //! kAlienSpaceship · Airwindows (MIT)
 use crate::{
-    reverb::{Reverb, Room},
     Descriptor,
+    reverb::{Reverb, Room},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(

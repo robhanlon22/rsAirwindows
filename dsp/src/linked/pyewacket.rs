@@ -1,4 +1,4 @@
-use super::{control, peak, Dynamics};
+use super::{Dynamics, control, peak};
 
 const GOLDEN: f64 = 0.6180339887498949;
 const LIMIT: f64 = crate::clip::SINE_LIMIT;

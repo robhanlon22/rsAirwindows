@@ -204,8 +204,14 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_replace, control_brightns, control_detune, control_derez, control_bigness, control_dry_wet] =
-            params;
+        let &[
+            control_replace,
+            control_brightns,
+            control_detune,
+            control_derez,
+            control_bigness,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let regen: f64 = 0.0625 + (1.0 - f64::from(control_replace)) * 0.0625;
         let attenuate: f64 = (1.0 - regen / 0.125) * 1.333;

@@ -1,8 +1,8 @@
 //! Dither generators in quantizer units. Draw order matters even on silence.
 use crate::{
+    Kernel, Precision,
     noise::{self, Stereo},
     quantize::Scale,
-    Kernel, Precision,
 };
 
 fn uniform(seed: u32) -> f64 {

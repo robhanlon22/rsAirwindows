@@ -83,8 +83,14 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_cutoff, control_over, control_under, control_meltdwn, control_drive, control_output] =
-            params;
+        let &[
+            control_cutoff,
+            control_over,
+            control_under,
+            control_meltdwn,
+            control_drive,
+            control_output,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         self.cutoff_a = self.cutoff_b;
         self.cutoff_b = f64::powf(f64::from(control_cutoff), 3.0) / overallscale;

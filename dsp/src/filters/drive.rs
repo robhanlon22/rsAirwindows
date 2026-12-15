@@ -1,7 +1,7 @@
 //! Direct-form X and Z filter cascades. Bypassed stages keep their history
 //! until the Nuke or Poles control brings them back into the signal path.
-use super::{limits::Direct, Coefficients, Lowpass, Response};
-use crate::{clip, math, noise, Kernel, Precision};
+use super::{Coefficients, Lowpass, Response, limits::Direct};
+use crate::{Kernel, Precision, clip, math, noise};
 use std::marker::PhantomData;
 
 pub(crate) enum Shape {
@@ -187,11 +187,7 @@ impl<R: ZTuning> Kernel<4> for ZFilter<R> {
             let dry = self.noise.input(*l, *r);
             let driven = dry.map(|x| {
                 let level = (x * gain).clamp(-1.0, 1.0) * trim;
-                if R::SCALE_FIRST {
-                    level / clip
-                } else {
-                    level
-                }
+                if R::SCALE_FIRST { level / clip } else { level }
             });
             let mut frame = self.stages[0].filter::<true>(driven, coeff);
             for (stage, amount) in self.stages[1..].iter_mut().zip([b, c, d]) {

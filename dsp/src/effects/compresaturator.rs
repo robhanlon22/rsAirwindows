@@ -60,8 +60,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_drive, control_clamp, control_expand, control_output, control_dry_wet] =
-            params;
+        let &[
+            control_drive,
+            control_clamp,
+            control_expand,
+            control_output,
+            control_dry_wet,
+        ] = params;
         let inputgain = f64::powf(10.0, (f64::from(control_drive) * 24.0 - 12.0) / 20.0);
         let mut sat_comp = f64::from(control_clamp) * 2.0;
         // Keep each precision's expansion curve. The gain detector and

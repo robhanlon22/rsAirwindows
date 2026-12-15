@@ -68,7 +68,12 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_hipass, control_ls_tite, control_poles, control_dry_wet] = params;
+        let &[
+            control_hipass,
+            control_ls_tite,
+            control_poles,
+            control_dry_wet,
+        ] = params;
         let mut iir_amount = f64::from(control_hipass);
         let mut tight = f64::from(control_ls_tite) * 2.0 - 1.0;
         iir_amount = iir_amount.clamp(1e-07, 1.0);

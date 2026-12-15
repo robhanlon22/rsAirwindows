@@ -2,9 +2,8 @@
 //! All except floating-point bypass quantize to signed 24-bit steps.
 
 use crate::{
-    noise,
+    Precision, noise,
     quantize::{Benford, Dark, TenNines},
-    Precision,
 };
 
 const SCALE: f64 = 8_388_608.0;

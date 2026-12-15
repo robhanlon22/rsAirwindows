@@ -1,5 +1,5 @@
 //! Three-sample rounding for RawGlitters and RawTimbers.
-use crate::{noise::Stereo, quantize::Scale, Kernel};
+use crate::{Kernel, noise::Stereo, quantize::Scale};
 
 #[derive(Default)]
 pub(crate) struct Quantizer<R> {

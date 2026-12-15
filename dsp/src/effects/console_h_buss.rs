@@ -164,8 +164,16 @@ impl Kernel<8> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_high, control_mid, control_low, control_thresh, control_lowpass, control_hipass, control_pan, control_fader] =
-            params;
+        let &[
+            control_high,
+            control_mid,
+            control_low,
+            control_thresh,
+            control_lowpass,
+            control_hipass,
+            control_pan,
+            control_fader,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let mut spacing: i32 = f64::floor(overallscale * 2.0) as i32;
         spacing = spacing.clamp(2, 32);

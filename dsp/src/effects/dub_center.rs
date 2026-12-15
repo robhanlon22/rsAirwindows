@@ -142,8 +142,18 @@ impl Kernel<10> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_t_grind, control_grd_out, control_x_over, control_bs_drive, control_bs_voice, control_bass_out, control_sb_drive, control_sb_voice, control_sub_out, control_dry_wet] =
-            params;
+        let &[
+            control_t_grind,
+            control_grd_out,
+            control_x_over,
+            control_bs_drive,
+            control_bs_voice,
+            control_bass_out,
+            control_sb_drive,
+            control_sb_voice,
+            control_sub_out,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let driveone = f64::powf(f64::from(control_t_grind) * 3.0, 2.0);
         let driveoutput = f64::from(control_grd_out) * 2.0 - 1.0;

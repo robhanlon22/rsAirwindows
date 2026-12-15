@@ -10,7 +10,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-use crate::noise::{smoothing_weights, Walk, WalkClock};
+use crate::noise::{Walk, WalkClock, smoothing_weights};
 const ALGORITHMS: [(i32, i32); 17] = [
     (1, 11),
     (2, 23),

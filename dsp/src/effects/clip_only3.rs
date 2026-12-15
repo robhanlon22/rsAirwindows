@@ -1,7 +1,8 @@
 //! ClipOnly3 · Airwindows (MIT)
 use crate::{
+    Descriptor, Kernel, Precision,
     clip::{Lookahead, SlewLimits},
-    noise, Descriptor, Kernel, Precision,
+    noise,
 };
 
 pub(super) const DESCRIPTOR: Descriptor =

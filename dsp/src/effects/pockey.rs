@@ -138,7 +138,7 @@ impl Kernel<3> for State {
 
 #[cfg(test)]
 mod tests {
-    use super::{quantize_mu_law, MIN_STEP};
+    use super::{MIN_STEP, quantize_mu_law};
 
     #[test]
     fn default_and_automated_steps_preserve_mu_law_rounding() {

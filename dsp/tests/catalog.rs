@@ -1,6 +1,6 @@
 //! Catalog invariants, lifecycle checks and signal regressions.
 #![forbid(unsafe_code)]
-use airwindows_dsp::{Descriptor, CATALOG};
+use airwindows_dsp::{CATALOG, Descriptor, MODULES};
 use std::{collections::HashSet, panic::catch_unwind};
 
 #[test]
@@ -12,6 +12,18 @@ fn plugin_names_are_unambiguous_with_and_without_the_prefix() {
         assert!(d.matches_name(d.name) && d.matches_name(&plugin));
         assert!(names.insert(d.name.to_owned()), "{}", d.name);
         assert!(names.insert(plugin), "{}", d.name);
+    }
+}
+
+#[test]
+fn module_names_match_the_packaged_effects_in_order() {
+    assert_eq!(MODULES.len(), CATALOG.len());
+    for (module, desc) in MODULES.iter().zip(CATALOG) {
+        assert_eq!(
+            module.replace('_', ""),
+            desc.name.to_ascii_lowercase(),
+            "{module}"
+        );
     }
 }
 

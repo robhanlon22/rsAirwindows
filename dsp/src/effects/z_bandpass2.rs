@@ -1,7 +1,7 @@
 //! ZBandpass2 · Airwindows (MIT)
 use crate::filters::{
-    z::{Filter, Tuning},
     Bandpass,
+    z::{Filter, Tuning},
 };
 use crate::{Descriptor, Parameter};
 

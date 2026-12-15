@@ -1,5 +1,5 @@
 //! StarChild2 · Airwindows (MIT)
-use crate::{grain::Reflections, Descriptor, Parameter};
+use crate::{Descriptor, Parameter, grain::Reflections};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Reflections<true>, _>(
     "StarChild2",

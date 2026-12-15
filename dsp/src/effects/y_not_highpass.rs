@@ -1,5 +1,5 @@
 //! YNotHighpass · Airwindows (MIT)
-use crate::filters::{y::Filter, Highpass};
+use crate::filters::{Highpass, y::Filter};
 use crate::{Descriptor, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Filter<Highpass, false>, _>(

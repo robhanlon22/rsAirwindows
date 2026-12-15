@@ -1,7 +1,7 @@
 //! Righteous4 · Airwindows (MIT)
 use crate::{
-    quantize::{self, Benford},
     Descriptor, Kernel, Menu, Parameter,
+    quantize::{self, Benford},
 };
 
 const MODES: Menu = Menu::new(&["16", "24", "32"]);

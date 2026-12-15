@@ -1,7 +1,7 @@
 //! curvemono · Airwindows (MIT)
 use crate::{
-    linked::{curve::Curve, Mono},
     Descriptor,
+    linked::{Mono, curve::Curve},
 };
 
 pub(super) const DESCRIPTOR: Descriptor =

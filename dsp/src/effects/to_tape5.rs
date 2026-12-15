@@ -197,8 +197,14 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_louder, control_softer, control_fatter, control_flutter, control_output, control_dry_wet] =
-            params;
+        let &[
+            control_louder,
+            control_softer,
+            control_fatter,
+            control_flutter,
+            control_output,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let fp_old: f64 = 0.6180339887498949;
         let inputgain = f64::powf(f64::from(control_louder) + 1.0, 3.0);

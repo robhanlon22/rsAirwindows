@@ -1,5 +1,5 @@
 //! Tube2 · Airwindows (MIT)
-use crate::console::{curve::Tube, Average};
+use crate::console::{Average, curve::Tube};
 use crate::{Descriptor, Kernel, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(

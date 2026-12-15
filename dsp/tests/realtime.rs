@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::CATALOG;
-use allocation_counter::{measure, AllocationInfo};
+use allocation_counter::{AllocationInfo, measure};
 
 #[test]
 fn render_and_reset_reuse_their_storage() {

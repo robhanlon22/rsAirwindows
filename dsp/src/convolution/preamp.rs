@@ -1,6 +1,6 @@
 //! Shared personality, saturation and output stages of the four-control preamps.
 use super::{History, Tap};
-use crate::{noise, Kernel, Precision};
+use crate::{Kernel, Precision, noise};
 
 pub(crate) trait Model: Default + Send {
     const RESPONSE: &'static [Tap];
@@ -37,11 +37,7 @@ struct Settings {
 }
 
 fn boost(value: f64) -> f64 {
-    if value > 1.0 {
-        value * value
-    } else {
-        value
-    }
+    if value > 1.0 { value * value } else { value }
 }
 
 impl Settings {

@@ -1,7 +1,7 @@
 //! Z2 cascades four resonant sections. The first runs continuously and its
 //! mix controls the entire processed path. Unused later stages retain history.
-use super::{lowpass, tune_pair, Coefficients, Response, Section};
-use crate::{biquad::Stereo, math, noise, ramp, Kernel, Precision};
+use super::{Coefficients, Response, Section, lowpass, tune_pair};
+use crate::{Kernel, Precision, biquad::Stereo, math, noise, ramp};
 
 pub(crate) trait Tuning: Response {
     fn frequency(control: f64, rate: f64) -> f64;

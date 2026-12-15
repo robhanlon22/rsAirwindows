@@ -1,7 +1,7 @@
 //! ConsoleR channel and bus processing. All channels share the block peak,
 //! compressor envelope and control clock but keep separate filter histories.
-use super::strip::{self, RetroBass, Transfer};
 use super::Timing;
+use super::strip::{self, RetroBass, Transfer};
 use crate::mid_bump::{Equalizer, Tuning};
 
 pub(crate) struct Block<const N: usize> {
@@ -21,7 +21,16 @@ pub(crate) struct Block<const N: usize> {
 
 impl<const N: usize> Block<N> {
     pub(crate) fn new(rate: f64, params: &[f32; 16], gain: [f64; N], peak: f64) -> Self {
-        let [mode, smooth, highpass, drive, comp, attack, release, eq @ ..] = params.map(f64::from);
+        let [
+            mode,
+            smooth,
+            highpass,
+            drive,
+            comp,
+            attack,
+            release,
+            eq @ ..,
+        ] = params.map(f64::from);
         let scale = (1.0 / 48000.0) * rate;
         let (eq, oversample) = crate::mid_bump::tune(scale, eq);
         let (attack, release) = Timing::compressor(scale, attack, release);

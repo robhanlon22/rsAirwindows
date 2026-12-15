@@ -19,11 +19,7 @@ struct State {
 
 fn fold_back(x: f64, angle: f64) -> f64 {
     let folded = (x.abs() * angle).min(angle).sin();
-    if x > 0.0 {
-        folded
-    } else {
-        -folded
-    }
+    if x > 0.0 { folded } else { -folded }
 }
 
 impl Kernel<4> for State {

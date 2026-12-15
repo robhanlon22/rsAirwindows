@@ -1,7 +1,7 @@
 //! Export the host-facing effect catalog as JSON for the documentation site.
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, CATALOG, MODULES};
+use airwindows_dsp::{CATALOG, Descriptor, MODULES};
 use std::fmt::Write;
 
 const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
@@ -51,7 +51,7 @@ fn parameter(desc: &Descriptor, index: usize) -> String {
 
 // The host represents menu entries by equally spaced normalized values,
 // regardless of where the DSP switches between them.
-fn menu_values(desc: &Descriptor, index: usize) -> impl Iterator<Item = f64> {
+fn menu_values(desc: &Descriptor, index: usize) -> impl Iterator<Item = f64> + use<> {
     let steps = desc.menu_steps(index);
     let count = if steps == 0 { 0 } else { steps + 1 };
     (0..count).map(move |step| step as f64 / steps as f64)

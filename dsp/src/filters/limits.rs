@@ -1,7 +1,7 @@
 //! Fixed-frequency high and low cuts. Keep direct-form history separate
 //! from the transposed sections, especially when the sample rate changes.
 use super::{Coefficients, Highpass, Lowpass, Section};
-use crate::{noise, Precision};
+use crate::{Precision, noise};
 
 #[expect(
     clippy::approx_constant,

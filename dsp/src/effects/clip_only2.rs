@@ -1,5 +1,5 @@
 //! ClipOnly2 · Airwindows (MIT)
-use crate::{clip::ClipOnly2, Descriptor, Kernel, Precision};
+use crate::{Descriptor, Kernel, Precision, clip::ClipOnly2};
 
 pub(super) const DESCRIPTOR: Descriptor =
     Descriptor::stereo::<State, _>("ClipOnly2", "rscloz", &[]).with_latency(1);

@@ -190,8 +190,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_bigness, control_longness, control_liteness, control_darkness, control_wetness] =
-            params;
+        let &[
+            control_bigness,
+            control_longness,
+            control_liteness,
+            control_darkness,
+            control_wetness,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         self.interpolation.configure(overallscale);
         let size = f64::powf(f64::from(control_bigness), 2.0) * 0.9 + 0.1;

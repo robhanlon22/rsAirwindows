@@ -237,8 +237,45 @@ impl Kernel<37> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_highpas, control_lowpass, control_air, control_fire, control_stone, control_range, control_fc_thrs, control_sc_thrs, control_fc_rati, control_sc_rati, control_fc_atk, control_sc_atk, control_fc_rls, control_sc_rls, control_fg_thrs, control_sg_thrs, control_fg_rati, control_sg_rati, control_fg_sust, control_sg_sust, control_fg_rls, control_sg_rls, control_tr_freq, control_treble, control_tr_reso, control_hm_freq, control_high_mid, control_hm_reso, control_lm_freq, control_low_mid, control_lm_reso, control_bs_freq, control_bass, control_bs_reso, control_top_d_b, control_pan, control_fader] =
-            params;
+        let &[
+            control_highpas,
+            control_lowpass,
+            control_air,
+            control_fire,
+            control_stone,
+            control_range,
+            control_fc_thrs,
+            control_sc_thrs,
+            control_fc_rati,
+            control_sc_rati,
+            control_fc_atk,
+            control_sc_atk,
+            control_fc_rls,
+            control_sc_rls,
+            control_fg_thrs,
+            control_sg_thrs,
+            control_fg_rati,
+            control_sg_rati,
+            control_fg_sust,
+            control_sg_sust,
+            control_fg_rls,
+            control_sg_rls,
+            control_tr_freq,
+            control_treble,
+            control_tr_reso,
+            control_hm_freq,
+            control_high_mid,
+            control_hm_reso,
+            control_lm_freq,
+            control_low_mid,
+            control_lm_reso,
+            control_bs_freq,
+            control_bass,
+            control_bs_reso,
+            control_top_d_b,
+            control_pan,
+            control_fader,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         self.highpass[HILP_FREQ] = (f64::from(control_highpas) * 330.0 + 20.0) / sample_rate;
         let mut highpass_engage: bool = true;

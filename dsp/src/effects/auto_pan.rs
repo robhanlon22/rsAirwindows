@@ -38,7 +38,12 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_rate_val, control_phase, control_wide, control_dry_wet] = params;
+        let &[
+            control_rate_val,
+            control_phase,
+            control_wide,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let drift = f64::powf(f64::from(control_rate_val), 4.0) * 0.01 / overallscale;
         let offset: f64 = std::f64::consts::PI + f64::from(control_phase) * 6.283185307179586;

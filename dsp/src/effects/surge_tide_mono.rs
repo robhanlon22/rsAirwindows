@@ -1,7 +1,7 @@
 //! SurgeTideMono · Airwindows (MIT)
 use crate::{
-    linked::{surge::Tide, Mono},
     Descriptor, Parameter,
+    linked::{Mono, surge::Tide},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::mono::<Mono<Tide>, _>(

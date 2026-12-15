@@ -1,7 +1,7 @@
 //! NotJustAnotherCD · Airwindows (MIT)
 use crate::{
-    quantize::{self, Benford},
     Descriptor, Kernel,
+    quantize::{self, Benford},
 };
 
 pub(super) const DESCRIPTOR: Descriptor =

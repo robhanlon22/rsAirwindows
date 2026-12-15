@@ -1,6 +1,6 @@
 //! Static catalog metadata. The array length binds the processor's parameter
 //! count to its controls so a host can never supply a stale declared count.
-use crate::processor::{make, Dual, Effect, Kernel};
+use crate::processor::{Dual, Effect, Kernel, make};
 
 /// Vendor shown in plug-in browsers for both macOS formats.
 pub const VENDOR: &str = "rsAirwindows";

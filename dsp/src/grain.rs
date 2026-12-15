@@ -1,7 +1,7 @@
 //! StarChild's moving delay taps. The original runs at host rate, while
 //! StarChild2 interpolates the same reflections between lower-rate updates.
 
-use crate::{noise, resample::Interpolator, Kernel, Precision};
+use crate::{Kernel, Precision, noise, resample::Interpolator};
 
 const MIRROR: usize = 22050;
 const MAX_TAPS: usize = 163;

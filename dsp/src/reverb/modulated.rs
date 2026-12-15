@@ -1,7 +1,7 @@
 //! MatrixVerb and Reverb. Four allpasses excite two banks of modulated
 //! delay lines. The first taps of the banks can feed into one another.
-use super::{four::diffuse, Delay};
-use crate::{biquad, noise, Precision};
+use super::{Delay, four::diffuse};
+use crate::{Precision, biquad, noise};
 use std::array;
 
 const BASE: [usize; 13] = [79, 73, 71, 67, 61, 59, 53, 47, 43, 41, 37, 31, 29];

@@ -1,7 +1,7 @@
 //! Y filters compress the signal before the resonant section and expand
 //! it afterward. YNot switches settings immediately at a block boundary.
-use super::{lowpass, tune_pair, Coefficients, Response, Section};
-use crate::{biquad::Stereo, math, noise, ramp, Kernel, Precision};
+use super::{Coefficients, Response, Section, lowpass, tune_pair};
+use crate::{Kernel, Precision, biquad::Stereo, math, noise, ramp};
 
 #[derive(Clone, Copy)]
 struct Settings {

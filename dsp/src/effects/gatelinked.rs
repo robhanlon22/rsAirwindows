@@ -1,5 +1,5 @@
 //! Gatelinked · Airwindows (MIT)
-use crate::{gate::Linked, Descriptor, Parameter};
+use crate::{Descriptor, Parameter, gate::Linked};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Linked, _>(
     "Gatelinked",

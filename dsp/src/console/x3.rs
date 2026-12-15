@@ -1,8 +1,8 @@
 //! Three four-band EQ passes surround a compressor and a tape stage.
 //! Stereo links the detector across channels. Each mono instance uses
 //! its own signed detector and the original, stronger EQ curve.
-use super::strip::{self, Transfer};
 use super::Timing;
+use super::strip::{self, Transfer};
 
 struct Compression {
     attack: Timing,
@@ -62,8 +62,22 @@ impl Levels {
         ]
     }
     fn from_values(values: [f64; 14]) -> Self {
-        let [high, upper, lower, low, a, b, c, threshold, dry, tape, lowpass, highpass, left, right] =
-            values;
+        let [
+            high,
+            upper,
+            lower,
+            low,
+            a,
+            b,
+            c,
+            threshold,
+            dry,
+            tape,
+            lowpass,
+            highpass,
+            left,
+            right,
+        ] = values;
         Self {
             gain: [high, upper, lower, low],
             width: [a, b, c],
@@ -305,9 +319,28 @@ impl<const N: usize> Default for Strip<N> {
 
 impl<const N: usize> Strip<N> {
     pub(crate) fn settings(&self, rate: f64, controls: &[f32; 20], output: [f64; 2]) -> Settings {
-        let [high, upper, lower, low, treble, high_mid, low_mid, bass, rest @ ..] =
-            controls.map(f64::from);
-        let [threshold, attack, release, mix, input, mode, smooth, tape, filters @ ..] = rest;
+        let [
+            high,
+            upper,
+            lower,
+            low,
+            treble,
+            high_mid,
+            low_mid,
+            bass,
+            rest @ ..,
+        ] = controls.map(f64::from);
+        let [
+            threshold,
+            attack,
+            release,
+            mix,
+            input,
+            mode,
+            smooth,
+            tape,
+            filters @ ..,
+        ] = rest;
         let [lowpass, low_q, highpass, high_q] = filters;
         let scale = crate::math::scale(rate);
         let [a, b, c, d] = [treble - 0.3, high_mid - 0.5, low_mid - 0.7, bass - 0.9];

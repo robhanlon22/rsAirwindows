@@ -1,7 +1,7 @@
 //! SampleDelay · Airwindows (MIT)
 use crate::{
-    delay::{Line, Tap},
     Descriptor, Kernel, Parameter,
+    delay::{Line, Tap},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(

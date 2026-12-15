@@ -111,8 +111,18 @@ impl Kernel<10> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_compres, control_presnce, control_high, control_mid, control_low, control_sub, control_h_speakr, control_l_speakr, control_speed, control_output] =
-            params;
+        let &[
+            control_compres,
+            control_presnce,
+            control_high,
+            control_mid,
+            control_low,
+            control_sub,
+            control_h_speakr,
+            control_l_speakr,
+            control_speed,
+            control_output,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let poles: i32 = (f64::powf(f64::from(control_compres), 2.0) * 20.0) as i32;
         self.ang_g[0] = f64::sqrt(f64::from(control_presnce) * 2.0);

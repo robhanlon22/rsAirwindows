@@ -53,7 +53,9 @@ crate-type = ["cdylib"]
     let source = format!(
         r#"#![forbid(unsafe_code)]
 #![allow(dead_code, unused_imports, reason = "each standalone uses a subset of the DSP helpers")]
-include!("../../../../dsp/src/shared.rs");
+#[path = "../../../../dsp/src/shared.rs"]
+mod shared;
+pub use shared::*;
 
 #[path = "../../../../dsp/src/effects/{module}.rs"]
 mod selected;
@@ -69,7 +71,7 @@ pub(super) fn compile(
     modules: &[&str],
     formats: &[&str],
 ) -> io::Result<()> {
-    let mut manifest = String::from("[workspace]\nresolver = \"2\"\nmembers = [\n");
+    let mut manifest = String::from("[workspace]\nresolver = \"3\"\nmembers = [\n");
     for module in modules {
         unit(work, module, formats)?;
         writeln!(manifest, "    \"units/{module}\",").expect("writing to a String is infallible");

@@ -1,6 +1,6 @@
 //! kWoodRoom · Airwindows (MIT)
 use crate::reverb::matrix::{EarlyMatrix, LateMatrix, Topology};
-use crate::reverb::{render::Accumulator, Clock};
+use crate::reverb::{Clock, render::Accumulator};
 use crate::{Descriptor, Kernel};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(

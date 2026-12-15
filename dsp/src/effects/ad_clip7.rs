@@ -50,11 +50,7 @@ impl Default for Channel {
 }
 fn signed_sine(x: f64, gain: f64) -> f64 {
     let magnitude = (x.abs() * gain).sin();
-    if x > 0.0 {
-        magnitude
-    } else {
-        -magnitude
-    }
+    if x > 0.0 { magnitude } else { -magnitude }
 }
 impl Channel {
     fn reset(&mut self) {

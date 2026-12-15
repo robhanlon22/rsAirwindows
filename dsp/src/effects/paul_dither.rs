@@ -1,8 +1,8 @@
 //! PaulDither · Airwindows (MIT)
 use crate::{
+    Descriptor, Parameter,
     dither::{Difference, Dithered},
     noise::RESOLUTIONS,
-    Descriptor, Parameter,
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Dithered<Difference<1>>, _>(

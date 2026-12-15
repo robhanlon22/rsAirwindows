@@ -1,6 +1,6 @@
 //! Dynamics2 tracks two envelope rates. Dynamics3 and Dynamics4 share a
 //! stepped control signal but use different peak detectors and output shaping.
-use super::{peak, Dynamics};
+use super::{Dynamics, peak};
 use crate::{clip, math};
 
 #[derive(Default)]

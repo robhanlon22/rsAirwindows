@@ -13,8 +13,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 );
 
 use crate::filters::{
-    drive::{ZFilter, ZTuning},
     Notch,
+    drive::{ZFilter, ZTuning},
 };
 
 type State = ZFilter<Notch>;

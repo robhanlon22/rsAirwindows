@@ -70,7 +70,12 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_input, control_glitter, control_output, control_dry_wet] = params;
+        let &[
+            control_input,
+            control_glitter,
+            control_output,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let mut factor = f64::from(control_glitter) + 1.0;
         factor = f64::powf(factor, 7.0) + 2.0;

@@ -1,6 +1,6 @@
 //! Five bandpasses evenly spaced on the Region control scale.
-use super::{limits::Direct, Bandpass, Coefficients, Lowpass};
-use crate::{clip, math, noise, Precision};
+use super::{Bandpass, Coefficients, Lowpass, limits::Direct};
+use crate::{Precision, clip, math, noise};
 
 struct Band {
     tuning: Coefficients,

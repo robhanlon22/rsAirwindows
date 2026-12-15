@@ -64,8 +64,18 @@ impl Kernel<10> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_hell, control_fizz, control_pick, control_satan, control_danger, control_crtical, control_h_meat, control_l_meat, control_swing, control_rarely] =
-            params;
+        let &[
+            control_hell,
+            control_fizz,
+            control_pick,
+            control_satan,
+            control_danger,
+            control_crtical,
+            control_h_meat,
+            control_l_meat,
+            control_swing,
+            control_rarely,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let mut drive: f64 = 1.0;
         let mut pad: f64 = 1.0;

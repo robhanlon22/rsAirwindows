@@ -318,7 +318,12 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_filter, control_damping, control_size, control_dry_wet] = params;
+        let &[
+            control_filter,
+            control_damping,
+            control_size,
+            control_dry_wet,
+        ] = params;
         self.biquad_c[0] = {
             self.biquad_b[0] = {
                 self.biquad_a[0] =

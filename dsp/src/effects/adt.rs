@@ -96,11 +96,7 @@ impl Kernel<6> for State {
                     }
                 }
                 let wet = (sample + sum).clamp(-1.0, 1.0).asin() * gain;
-                if output < 1.0 {
-                    wet * output
-                } else {
-                    wet
-                }
+                if output < 1.0 { wet * output } else { wet }
             };
             let frame = [mix(&mut self.p_l, input[0]), mix(&mut self.p_r, input[1])];
             self.gcount -= 1;
