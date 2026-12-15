@@ -36,6 +36,7 @@ pub(super) unsafe extern "C" fn parameters(unit: &Plugin, events: *const Event, 
         // SAFETY: The host lends this contiguous event list for the call.
         let events = unsafe { std::slice::from_raw_parts(events, count as usize) };
         let max_frames = unit.setup.try_borrow().map_err(|_| BUSY)?.max_frames;
+        let limit = unit.controls.schedule_limit(max_frames);
         for event in events {
             let id = event.id as usize;
             if event.scope != au::kAudioUnitScope_Global
@@ -46,13 +47,13 @@ pub(super) unsafe extern "C" fn parameters(unit: &Plugin, events: *const Event, 
                 return Err(au::kAudioUnitErr_InvalidParameter);
             }
             if event.kind != au::AUParameterEventType::ParameterEvent_Immediate
-                || event.offset >= max_frames
+                || event.offset >= limit
                 || !event.value.is_finite()
             {
                 return Err(au::kAudioUnitErr_InvalidParameterValue);
             }
         }
-        unit.controls.queue_many(events.iter().map(|event| {
+        unit.controls.schedule(events.iter().map(|event| {
             (
                 event.id as usize,
                 event.offset as usize,
@@ -63,22 +64,23 @@ pub(super) unsafe extern "C" fn parameters(unit: &Plugin, events: *const Event, 
 }
 
 #[cfg(test)]
+pub(super) fn event(offset: u32, value: f32) -> Event {
+    Event {
+        scope: 0,
+        element: 0,
+        id: 0,
+        kind: au::AUParameterEventType::ParameterEvent_Immediate,
+        offset,
+        value,
+        unused: [MaybeUninit::uninit(); 2],
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::Status;
     use std::sync::atomic::Ordering::Relaxed;
-
-    fn event(offset: u32, value: f32) -> Event {
-        Event {
-            scope: 0,
-            element: 0,
-            id: 0,
-            kind: au::AUParameterEventType::ParameterEvent_Immediate,
-            offset,
-            value,
-            unused: [MaybeUninit::uninit(); 2],
-        }
-    }
 
     fn schedule(unit: &Plugin, events: &[Event]) -> i32 {
         // SAFETY: The slice owns all events and is live throughout the call.

@@ -167,3 +167,87 @@ fn cache_depends_on_time_length_source_and_lifecycle() -> Status {
     assert_eq!(PULLS.get(), 9);
     Ok(())
 }
+
+#[test]
+fn scheduled_batch_belongs_only_to_the_notified_render() -> Status {
+    use crate::schedule;
+    thread_local! {
+        static UNIT: Plugin = setup().0;
+        static EVENTS: Cell<Option<f32>> = const { Cell::new(None) };
+        static RESULT: Cell<i32> = const { Cell::new(0) };
+    }
+
+    extern "C" fn notify(
+        _: *mut c_void,
+        flags: *mut Flags,
+        _: *const AudioTimeStamp,
+        _: u32,
+        _: u32,
+        _: *mut AudioBufferList,
+    ) -> i32 {
+        // SAFETY: Request::notify supplies a live flags word for this call.
+        if unsafe { *flags }.contains(Flags::UnitRenderAction_PreRender)
+            && let Some(value) = EVENTS.take()
+        {
+            let batch = [schedule::event(0, 0.1), schedule::event(6, value)];
+            RESULT.set(UNIT.with(|unit| {
+                // SAFETY: The two events live until parameters returns.
+                unsafe { schedule::parameters(unit, batch.as_ptr(), 2) }
+            }));
+        }
+        0
+    }
+
+    UNIT.with(|unit| {
+        let (_, _, mut config) = setup();
+        config.notify.push(Handler {
+            function: notify,
+            context: null_mut(),
+        });
+        *unit.setup.borrow_mut() = config;
+        unit.initialize()?;
+        let pull = |sample_time, frames| {
+            let stamp = AudioTimeStamp {
+                mSampleTime: sample_time,
+                ..START
+            };
+            let mut list = buffers();
+            // SAFETY: The timestamp and two-channel buffer list survive the call.
+            unsafe {
+                render(
+                    unit,
+                    None,
+                    Some(NonNull::from(&stamp)),
+                    0,
+                    frames,
+                    Some(NonNull::from(&mut list).cast()),
+                )
+            }
+        };
+        let gain = || f32::from_bits(unit.controls.params[0].load(Relaxed));
+        EVENTS.set(Some(0.75));
+        assert_eq!(pull(0.0, 8), 0);
+        assert_eq!(RESULT.get(), 0);
+        assert_eq!(gain(), 0.75);
+        unit.controls.queue(0, 3, 0.375)?;
+        EVENTS.set(Some(0.5));
+        assert_eq!(pull(0.0, 8), 0);
+        assert_eq!(gain(), 0.75, "a cached pull applied frame zero");
+        assert_eq!(pull(8.0, 4), 0, "cached events reached a shorter block");
+        assert_eq!(gain(), 0.375, "a direct change was discarded");
+
+        FAILURE.set(BUSY);
+        EVENTS.set(Some(0.25));
+        assert_eq!(pull(12.0, 8), BUSY);
+        assert_eq!(pull(12.0, 4), 0);
+        assert_eq!(gain(), 0.375);
+
+        for frames in [0, 4] {
+            EVENTS.set(Some(0.5));
+            assert_eq!(pull(16.0, frames), 0);
+            assert_eq!(RESULT.get(), au::kAudioUnitErr_InvalidParameterValue);
+            assert_eq!(gain(), 0.375);
+        }
+        Ok(())
+    })
+}

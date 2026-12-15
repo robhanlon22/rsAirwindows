@@ -390,8 +390,11 @@ unsafe fn execute(
         };
         let mut empty = Flags::empty();
         let flags = action.unwrap_or(&mut empty);
-        request.notify(&setup, *flags | Flags::UnitRenderAction_PreRender);
-        let result = request.run(unit, &setup, kernel, flags, operation);
+        let result = {
+            let _scope = unit.controls.render_scope(frames);
+            request.notify(&setup, *flags | Flags::UnitRenderAction_PreRender);
+            request.run(unit, &setup, kernel, flags, operation)
+        };
         let mut post = *flags | Flags::UnitRenderAction_PostRender;
         if let Err(error) = result {
             // A PostRenderError callback can synchronously read and clear

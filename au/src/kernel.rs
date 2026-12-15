@@ -3,7 +3,7 @@
 
 use crate::{BUSY, Status};
 use airwindows_dsp::{Descriptor, Effect, bypass::DryDelay};
-use atomic_refcell::AtomicRefCell;
+use atomic_refcell::{AtomicRefCell, AtomicRefMut};
 use objc2_audio_toolbox::{
     kAudioUnitErr_FailedInitialization, kAudioUnitErr_InvalidParameterValue,
 };
@@ -16,38 +16,89 @@ struct Change {
     id: usize,
     offset: usize,
     value: f32,
+    scheduled: bool,
 }
 
 #[derive(Debug)]
 pub(super) struct Controls {
     pending: AtomicRefCell<Vec<Change>>,
+    render_frames: AtomicU32,
+    expire_scheduled: AtomicBool,
     pub(super) params: Box<[AtomicU32]>,
     pub(super) bypass: AtomicBool,
 }
 
+const OUTSIDE_RENDER: u32 = u32::MAX;
+
 impl Controls {
+    /// The kernel's exclusive borrow allows only one render at a time.
+    pub(super) fn render_scope(&self, frames: u32) -> impl Drop + '_ {
+        struct Render<'a>(&'a Controls);
+        impl Drop for Render<'_> {
+            fn drop(&mut self) {
+                self.0.render_frames.store(OUTSIDE_RENDER, Relaxed);
+                self.0.expire_scheduled.store(true, Relaxed);
+            }
+        }
+
+        self.render_frames.store(frames, Relaxed);
+        Render(self)
+    }
+
+    pub(super) fn schedule_limit(&self, max_frames: u32) -> u32 {
+        max_frames.min(self.render_frames.load(Relaxed))
+    }
+
+    fn pending(&self) -> Result<AtomicRefMut<'_, Vec<Change>>, i32> {
+        let mut pending = self.pending.try_borrow_mut().map_err(|_| BUSY)?;
+        // A cached or failed pull can skip process(). Retire its schedule
+        // on the next successful borrow, preserving direct SetParameter writes.
+        if self.expire_scheduled.swap(false, Relaxed) {
+            pending.retain(|change| !change.scheduled);
+        }
+        Ok(pending)
+    }
+
     // Bound both memory and work per callback. Equal-offset changes retain
     // host order. Hosts normally submit offsets in ascending order.
     pub(super) fn queue(&self, id: usize, offset: usize, value: f32) -> Status {
-        self.queue_many(std::iter::once((id, offset, value)))
+        self.enqueue(std::iter::once((id, offset, value)), false)
     }
 
-    /// Accept an already validated batch or reject it in full. The host
-    /// can read immediate changes before the next render.
-    pub(super) fn queue_many(
+    pub(super) fn schedule(
         &self,
         changes: impl ExactSizeIterator<Item = (usize, usize, f32)>,
     ) -> Status {
-        let mut pending = self.pending.try_borrow_mut().map_err(|_| BUSY)?;
+        self.enqueue(changes, true)
+    }
+
+    /// Accept an already validated batch or reject it in full.
+    fn enqueue(
+        &self,
+        changes: impl ExactSizeIterator<Item = (usize, usize, f32)>,
+        scheduled: bool,
+    ) -> Status {
+        let mut pending = self.pending()?;
         if changes.len() > pending.capacity() - pending.len() {
             return Err(BUSY);
         }
+        // During pre-render even frame zero belongs to this pull. Outside
+        // a render the host can read back immediate changes right away.
+        let defer = scheduled && self.render_frames.load(Relaxed) != OUTSIDE_RENDER;
         for (id, offset, value) in changes {
-            if offset == 0 {
+            if offset == 0 && !defer {
                 self.params[id].store(value.to_bits(), Relaxed);
             } else {
                 let pos = pending.partition_point(|e| e.offset <= offset);
-                pending.insert(pos, Change { id, offset, value });
+                pending.insert(
+                    pos,
+                    Change {
+                        id,
+                        offset,
+                        value,
+                        scheduled,
+                    },
+                );
             }
         }
         Ok(())
@@ -76,6 +127,8 @@ impl Controls {
             } else {
                 MAX_CHANGES
             })),
+            render_frames: AtomicU32::new(OUTSIDE_RENDER),
+            expire_scheduled: AtomicBool::new(false),
             params: desc
                 .params
                 .iter()
@@ -128,7 +181,7 @@ impl Kernel {
         if frames == 0 {
             return Ok(());
         }
-        let mut pending = controls.pending.try_borrow_mut().map_err(|_| BUSY)?;
+        let mut pending = controls.pending()?;
         if pending.last().is_some_and(|e| e.offset >= frames) {
             pending.clear();
             return Err(kAudioUnitErr_InvalidParameterValue);

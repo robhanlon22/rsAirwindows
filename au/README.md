@@ -50,7 +50,10 @@ parameters use normalized values. `AudioUnitSetParameter` and
 `AudioUnitScheduleParameters` share storage for up to 2,048 pending
 sample-offset changes per render. The latter accepts batches of immediate
 events for real-time controls. It validates the batch before applying any
-changes. The unit does not advertise ramps or a fixed tail length.
+changes. Events scheduled in a pre-render callback must fit that block.
+A cached or failed pull discards its schedule, including frame-zero events.
+Direct parameter writes survive a cached pull. The unit does not advertise
+ramps or a fixed tail length.
 
 Madoggy marks Oversampling as non-real-time and rejects changes at nonzero
 sample offsets. Setting it directly or recalling a preset updates the
