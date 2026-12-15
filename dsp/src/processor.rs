@@ -1,14 +1,27 @@
 //! Host-independent lifecycle and in-place block processing.
 
-/// In-place processing on two slices. Mono kernels process each side independently.
-/// Both paths accept 44.1 through 192 kHz and normalized parameters in catalog order.
-/// Mismatched buffers, invalid rates and malformed parameter lists leave audio untouched.
+/// A stateful processor that replaces both channels of a stereo block in place.
+///
+/// Pass equal-length slices and a sample rate in Hz from 44,100 through 192,000.
+/// Mono effects keep independent histories for the two channels.
+///
+/// Supply one normalized value per control in [`crate::Descriptor::params`] order.
+/// Values outside `0.0..=1.0` are clamped. To change a control partway through
+/// a block, split both channels at that frame and process each part in turn.
+///
+/// Empty or mismatched buffers, an invalid rate, a wrong control count or a
+/// nonfinite control value leave the buffers and processor state unchanged.
+/// In valid blocks, both paths replace any input sample that converts to a
+/// nonfinite `f32` with silence.
 pub trait Effect: Send {
     /// Clear all histories in place, retaining the allocated delay storage.
     fn reset(&mut self);
     /// Render a stereo block in place using the double-precision signal path.
     fn process(&mut self, rate: f64, params: &[f32], left: &mut [f64], right: &mut [f64]);
-    /// Host single-precision path, with f64 scratch buffers for intermediate processing.
+    /// Render in place with single-precision input and output rounding.
+    ///
+    /// Supply `f64` buffers as for [`Self::process`]. Samples are rounded to
+    /// `f32` on the way in and out of the processor.
     fn process_f32(&mut self, rate: f64, params: &[f32], left: &mut [f64], right: &mut [f64]);
 }
 
