@@ -58,6 +58,11 @@ impl Kernel<10> for State {
         let threshold = f64::from(params[8]).powf(3.0) / 3.0 + 0.00018;
         let frequency = 0.9 / scale;
         let tuning = 0.618033988749894;
+        self.eq.prepare(poles, left.len(), |stage| {
+            for channel in &mut self.stages {
+                channel[stage] = Default::default();
+            }
+        });
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.input(*l, *r);
             for (gate, x) in self.gate.iter_mut().zip(frame) {

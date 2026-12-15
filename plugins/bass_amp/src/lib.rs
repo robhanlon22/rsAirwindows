@@ -129,12 +129,9 @@ impl Kernel<4> for State {
             let input = [*l, *r];
             let seeds = [self.noise.left, self.noise.right];
             let random = f64::from(seeds[0]) / noise::UINT_MAX * 0.0555;
-            let weight = if precision.is_single() {
-                random * 0.5
-            } else {
-                random
-            };
-            let mut weights = [weight; 3];
+            // Split the crossfeed between the two other phases. Giving both
+            // the full weight turns even the denormal floor into audible bass.
+            let mut weights = [random * 0.5; 3];
             if self.resonator != 0 {
                 weights[self.resonator - 1] = 1.0 - random;
             }
@@ -155,6 +152,32 @@ impl Kernel<4> for State {
             self.bank ^= 1;
             self.resonator = self.resonator % 3 + 1;
             [*l, *r] = self.noise.output(output, precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resonators_do_not_amplify_silence() {
+        let defaults = std::array::from_fn(|i| DESCRIPTOR.params[i].default);
+        for precision in [Precision::Double, Precision::Single] {
+            for params in [defaults, [1.0; 4]] {
+                let mut state = State::default();
+                let mut peak = 0.0_f64;
+                for _ in 0..192 {
+                    let mut left = [0.0; 1024];
+                    let mut right = [0.0; 1024];
+                    state.render(precision, 44_100.0, &params, &mut left, &mut right);
+                    for x in left.iter().chain(&right) {
+                        assert!(x.is_finite());
+                        peak = peak.max(x.abs());
+                    }
+                }
+                assert!(peak < 1e-12, "{precision:?} {params:?} peak {peak}");
+            }
         }
     }
 }

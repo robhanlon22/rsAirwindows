@@ -93,7 +93,131 @@ fn corrections(name: &str) -> &'static [(&'static str, &'static str)] {
         "noiseShapingL = -fabs(inputSampleL);\n\t\t\t\tinputSampleL /= 8388608.0;",
         "noiseShapingL = -fabs(inputSampleL);\n\t\t\t\tinputSampleL = outputSample / 8388608.0;",
     );
+    // A reference process renders a single instance at a single precision.
+    // Keep the raw signal separate from the upstream denormal protection.
+    const TEXTURE_RELEASE: (&str, &str) = (
+        "double inputSampleR = *in2;",
+        r"double inputSampleR = *in2;
+        const auto release = [](int channel, double signal, double& filtered, double& previous) {
+            static bool silent[2] = {};
+            const bool quiet = fabs(signal) < 1.18e-23;
+            const bool decay = silent[channel] && quiet;
+            silent[channel] = quiet;
+            if (decay) {
+                filtered = fabs(filtered) < 1e-30 ? 0.0 : filtered * (127.0 / 128.0);
+                previous = fabs(previous) < 1e-30 ? 0.0 : previous * (127.0 / 128.0);
+            }
+            return decay;
+        };",
+    );
+    const QUIET_LEFT: (&str, &str) = ("inputSampleL = fpdL * 1.18e-17;", "inputSampleL = 0.0;");
+    const QUIET_RIGHT: (&str, &str) = ("inputSampleR = fpdR * 1.18e-17;", "inputSampleR = 0.0;");
     match name {
+        "Dirt" | "Edge" => &[(
+            "if (iirAmount < 0.00000001)",
+            "if (iirAmount > 0.0 && iirAmount < 0.00000001)",
+        )],
+        "Highpass2" | "Lowpass2" => &[(
+            "if (iirAmount < 0.0000001)",
+            "if (iirAmount > 0.0 && iirAmount < 0.0000001)",
+        )],
+        "DeRez" | "DeRez2" => &[
+            ("inputSampleL = fpdL * 1.18e-17;", "inputSampleL = *in1;"),
+            ("inputSampleR = fpdR * 1.18e-17;", "inputSampleR = *in2;"),
+        ],
+        "XLowpass" => &[
+            QUIET_LEFT,
+            QUIET_RIGHT,
+            (
+                "double drySampleR = inputSampleR;",
+                r"double drySampleR = inputSampleR;
+        // This test process has one instance and one precision.
+        static unsigned silent[2]{};
+        auto feedback = [&](int channel, double input) {
+            unsigned& frames = silent[channel];
+            frames = input == 0.0 ? std::min(frames + 1, 2304u) : 0;
+            const double fade = std::max(0.0, (double(frames) - 2048.0) / 256.0);
+            return 1.0 - fade * (1.0 - 1.0 / clipFactor);
+        };
+        const double feedbackL = feedback(0, drySampleL);
+        const double feedbackR = feedback(1, drySampleR);",
+            ),
+        ],
+        "Creature" => &[
+            QUIET_LEFT,
+            QUIET_RIGHT,
+            (
+                "slewL[x] = inputSampleL*0.5;",
+                "slewL[x] = fabs(inputSampleL*0.5) < 1.18e-23 ? 0.0 : inputSampleL*0.5;",
+            ),
+            (
+                "slewR[x] = inputSampleR*0.5;",
+                "slewR[x] = fabs(inputSampleR*0.5) < 1.18e-23 ? 0.0 : inputSampleR*0.5;",
+            ),
+        ],
+        "ChimeyGuitar2" | "PointyDeluxe" | "PointyDeluxe2" | "PunchyDeluxe" | "PunchyDeluxe2" => &[
+            (
+                "inputSampleL = fpdL * 1.18e-17;",
+                "inputSampleL = fpdL * 1.18e-37;",
+            ),
+            (
+                "inputSampleR = fpdR * 1.18e-17;",
+                "inputSampleR = fpdR * 1.18e-37;",
+            ),
+        ],
+        "Distance2" => &[
+            QUIET_LEFT,
+            QUIET_RIGHT,
+            (
+                "lastSampleL = inputSampleL;",
+                "if (fabs(inputSampleL) < 1.18e-23) inputSampleL = 0.0; lastSampleL = inputSampleL;",
+            ),
+            (
+                "lastSampleR = inputSampleR;",
+                "if (fabs(inputSampleR) < 1.18e-23) inputSampleR = 0.0; lastSampleR = inputSampleR;",
+            ),
+            (
+                "if (wet !=1.0) {",
+                r"static double zeroOlder = 0.0, zeroPrevious = 0.0;
+                const double bias = (offsetScale - zeroPrevious) * offsetScale;
+                const double driven = bias * wet * softslew;
+                const double limited = std::clamp(driven, -thresholdA, thresholdA);
+                const double corrected = limited * levelcorrect / softslew - bias;
+                const double third = (corrected + zeroOlder * thirdfilter) / (thirdfilter + 1.0);
+                zeroOlder = zeroPrevious;
+                zeroPrevious = (third + zeroPrevious * secondfilter) / (secondfilter + 1.0);
+                if (fabs(zeroPrevious) < 1.18e-23) zeroPrevious = 0.0;
+                inputSampleL -= zeroPrevious * levelcorrect;
+                inputSampleR -= zeroPrevious * levelcorrect;
+                if (wet !=1.0) {",
+            ),
+        ],
+        "Texturize" => &[
+            TEXTURE_RELEASE,
+            (
+                "iirSampleL = (iirSampleL",
+                "if (!release(0, *in1, iirSampleL, noiseCL)) { iirSampleL = (iirSampleL",
+            ),
+            ("noiseCL = noiseBL;", "noiseCL = noiseBL; }"),
+            (
+                "iirSampleR = (iirSampleR",
+                "if (!release(1, *in2, iirSampleR, noiseCR)) { iirSampleR = (iirSampleR",
+            ),
+            ("noiseCR = noiseBR;", "noiseCR = noiseBR; }"),
+        ],
+        "TexturizeMS" => &[
+            TEXTURE_RELEASE,
+            (
+                "iirSampleM = (iirSampleM",
+                "if (!release(0, double(*in1)+*in2, iirSampleM, noiseCM)) { iirSampleM = (iirSampleM",
+            ),
+            ("noiseCM = noiseBM;", "noiseCM = noiseBM; }"),
+            (
+                "iirSampleS = (iirSampleS",
+                "if (!release(1, double(*in1)-*in2, iirSampleS, noiseCS)) { iirSampleS = (iirSampleS",
+            ),
+            ("noiseCS = noiseBS;", "noiseCS = noiseBS; }"),
+        ],
         "AverMatrix" => &[
             (
                 "if (xLimit > 9) xLimit = 9;",
@@ -396,6 +520,55 @@ fn precision_offsets(name: &str, source: &str, marker: &str) -> io::Result<[usiz
 }
 
 fn apply_corrections(name: &str, source: &mut String) -> io::Result<()> {
+    // Retain the small positive cutoff floor, but discharge stored energy
+    // when the control is exactly zero. The cascades use alternating banks.
+    let poles: &[&str] = match name {
+        "Dirt" | "Edge" => &[""],
+        "Highpass2" | "Lowpass2" => &["A", "B", "C", "D", "E", "F", "G", "H"],
+        _ => &[],
+    };
+    for pole in poles {
+        for channel in ['L', 'R'] {
+            let state = format!("iirSample{pole}{channel}");
+            let marker = format!("{state} = ({state} *");
+            check_occurrences(name, source, &marker, 2)?;
+            let closed = if pole.is_empty() {
+                "iirAmount == 0.0".to_owned()
+            } else {
+                format!("iirAmount == 0.0 || offset{channel} <= 0.0000001")
+            };
+            let correction = format!(
+                "{state} = {closed} ? (fabs({state}) < 1e-30 ? 0.0 : {state} * (127.0 / 128.0)) : ({state} *"
+            );
+            *source = source.replace(&marker, &correction);
+        }
+    }
+    if name == "XLowpass" {
+        // Five sections on each channel in both precision paths.
+        let drive = "outSample *= clipFactor;";
+        check_occurrences(name, source, drive, 20)?;
+        *source = source.replace(
+            drive,
+            "outSample *= clipFactor; if (fabs(outSample) < 1.18e-23) outSample = 0.0;",
+        );
+        for (lane, slot) in [('L', 9), ('R', 13)] {
+            let write = format!("[{slot}] = sin(outSample);");
+            check_occurrences(name, source, &write, 10)?;
+            *source = source.replace(
+                &write,
+                &format!("[{slot}] = sin(outSample) * feedback{lane};"),
+            );
+        }
+    }
+    if name == "BassAmp" {
+        // Only the double path omits the half-weight for both neighbours
+        // of each of the three phases of the head and sub resonators.
+        for channel in ["Liir", "Riir"] {
+            let marker = format!("(randy * {channel}");
+            check_occurrences(name, source, &marker, 12)?;
+            *source = source.replace(&marker, &format!("(randy * 0.5 * {channel}"));
+        }
+    }
     if MATRIX_REVERBS.contains(&name) {
         // The fifth right-channel stage advanced the preceding stage's ZB
         // cursor twice, leaving ZA stationary. Limit edits to ZA's write/read

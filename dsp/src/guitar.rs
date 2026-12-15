@@ -1,41 +1,38 @@
 //! The guitar models split each stage into successive residual bands.
-//! Keep the second position update, which uses the newly filtered sample.
+use crate::filters::angle::{Bank, Depth, Pole};
 
 pub mod amp;
-
-#[derive(Debug, Clone, Copy, Default)]
-struct Pole {
-    position: f64,
-    angle: f64,
-}
-
-impl Pole {
-    fn process(&mut self, input: f64, f: f64) -> f64 {
-        self.angle = self.angle * (1.0 - f) + (input - self.position) * f;
-        let base = (self.position + self.angle * f) * (1.0 - f);
-        let filtered = base + input * f;
-        self.position = base + filtered * f;
-        filtered
-    }
-}
 
 /// Each stage splits a stereo frame into residual bands. Adjacent poles
 /// use the same tuning with independent signal history.
 #[derive(Debug)]
 pub struct Stack<const N: usize, const STAGES: usize = 20> {
     stages: Box<[[[Pole; 2]; N]]>,
+    depth: Depth<STAGES>,
 }
 
 impl<const N: usize, const STAGES: usize> Default for Stack<N, STAGES> {
     fn default() -> Self {
         Self {
             stages: vec![[[Pole::default(); 2]; N]; STAGES].into_boxed_slice(),
+            depth: Depth::default(),
         }
     }
 }
 impl<const N: usize, const STAGES: usize> Stack<N, STAGES> {
     pub fn clear(&mut self) {
         self.stages.fill([[Pole::default(); 2]; N]);
+        self.depth = Depth::default();
+    }
+
+    /// Models with variable depth call this once per block,
+    /// including blocks with zero stages. Retire any associated shaper state
+    /// at the same time as the band histories.
+    pub fn prepare(&mut self, count: usize, frames: usize, mut retire: impl FnMut(usize)) {
+        self.depth.advance(count, frames, |stage| {
+            self.stages[stage] = [[Pole::default(); 2]; N];
+            retire(stage);
+        });
     }
 
     #[inline]
@@ -65,7 +62,7 @@ impl<const N: usize, const STAGES: usize> Stack<N, STAGES> {
         let mut sum = [0.0; 2];
         for (band, (pair, &gain)) in self.stages[stage].iter_mut().zip(gains).enumerate() {
             for ch in 0..2 {
-                let low = pair[ch].process(frame[ch], frequency);
+                let low = pair[ch].filter(frame[ch], frequency);
                 sum[ch] = shape(ch, band, sum[ch] + (frame[ch] - low) * gain);
                 frame[ch] = low;
             }
@@ -137,33 +134,16 @@ pub fn voicing(params: &[f32; 10]) -> [f64; 10] {
     gains
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Speaker {
-    low: [Pole; 35],
-    high: [Pole; 35],
-}
-
-impl Default for Speaker {
-    fn default() -> Self {
-        Self {
-            low: [Pole::default(); 35],
-            high: [Pole::default(); 35],
-        }
-    }
+    low: Bank,
+    high: Bank,
 }
 
 impl Speaker {
-    pub fn process(&mut self, mut x: f64, low: f64, high: f64) -> f64 {
-        let mut bass = x;
-        let depth = 3.0 + low * 32.0;
-        for pole in &mut self.low[..depth.ceil() as usize] {
-            bass = pole.process(bass, low);
-            x -= bass * (1.0 / depth);
-        }
-        for pole in &mut self.high[..(3.0 + high * 32.0).ceil() as usize] {
-            x = pole.process(x, high);
-        }
-        x
+    pub fn process(&mut self, x: f64, low: f64, high: f64) -> f64 {
+        let (treble, _) = self.low.split(x, low);
+        self.high.split(treble, high).1
     }
 }
 
@@ -213,6 +193,35 @@ impl Gate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closed_gate_lets_speaker_tails_reach_zero_without_subnormals() {
+        let mut speaker = Speaker::default();
+        speaker.process(0.5, 0.0625, 0.8);
+        let mut sample = 0.0;
+        for _ in 0..32_768 {
+            sample = speaker.process(0.0, 0.0625, 0.8);
+            assert!(!sample.is_subnormal());
+        }
+        assert_eq!(sample, 0.0);
+    }
+
+    #[test]
+    fn dormant_speaker_poles_do_not_replay_old_audio_on_silence() {
+        for reduced in [0.25, 0.0] {
+            let mut speaker = Speaker::default();
+            for _ in 0..256 {
+                speaker.process(0.25, 0.0, 0.75);
+            }
+            for _ in 0..16_384 {
+                speaker.process(0.0, 0.0, reduced);
+            }
+            let peak = (0..128)
+                .map(|_| speaker.process(0.0, 0.0, 0.75).abs())
+                .fold(0.0_f64, f64::max);
+            assert!(peak < 1e-8, "reopened at {reduced}: {peak}");
+        }
+    }
 
     #[test]
     fn stack_clear_keeps_storage_and_erases_channel_history() {

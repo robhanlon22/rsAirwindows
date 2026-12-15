@@ -37,6 +37,7 @@ pub(super) struct Controls {
     pending: AtomicRefCell<Vec<Change>>,
     render_frames: AtomicU32,
     expire_scheduled: AtomicBool,
+    scheduled_at_zero: Box<[AtomicBool]>,
     pub(super) params: Box<[AtomicU32]>,
     pub(super) bypass: AtomicBool,
 }
@@ -70,6 +71,13 @@ impl Controls {
             pending.retain(|change| !change.scheduled);
         }
         Ok(pending)
+    }
+
+    /// A direct write supersedes earlier pre-render events at frame zero.
+    /// Keep it visible to readers immediately, even on a cached pull.
+    pub(super) fn immediate(&self, id: usize, value: f32) {
+        self.params[id].store(value.to_bits(), Relaxed);
+        self.scheduled_at_zero[id].store(false, Relaxed);
     }
 
     pub(super) fn queue(&self, id: usize, offset: usize, value: f32) -> Status {
@@ -107,8 +115,11 @@ impl Controls {
         }
         for (id, offset, value) in changes {
             if offset == 0 && !defer {
-                self.params[id].store(value.to_bits(), Relaxed);
+                self.immediate(id, value);
             } else {
+                if offset == 0 {
+                    self.scheduled_at_zero[id].store(true, Relaxed);
+                }
                 // Append in constant time. Inserting each event by offset
                 // makes a reversed batch move the entire queue repeatedly.
                 pending.push(Change {
@@ -148,6 +159,7 @@ impl Controls {
             })),
             render_frames: AtomicU32::new(OUTSIDE_RENDER),
             expire_scheduled: AtomicBool::new(false),
+            scheduled_at_zero: desc.params.iter().map(|_| AtomicBool::new(false)).collect(),
             params: desc
                 .params
                 .iter()
@@ -163,6 +175,7 @@ pub(super) struct Kernel {
     effect: Box<dyn Effect>,
     failed: bool,
     params: Box<[f32]>,
+    next_params: Box<[f32]>,
     delay: DryDelay,
     pub(super) audio: [Box<[f64]>; 2],
     pub(super) input: [Box<[f32]>; 2],
@@ -177,6 +190,7 @@ impl Kernel {
             effect: (desc.create)(),
             failed: false,
             params: vec![0.0; desc.params.len()].into_boxed_slice(),
+            next_params: vec![0.0; desc.params.len()].into_boxed_slice(),
             delay: DryDelay::new(desc.max_latency_at(rate)),
             audio: std::array::from_fn(|_| vec![0.0; frames].into_boxed_slice()),
             input: std::array::from_fn(|_| vec![0.0; frames].into_boxed_slice()),
@@ -232,19 +246,44 @@ impl Kernel {
         // AU entry point converts the unwind to a failed render.
         self.failed = true;
         let mut start = 0;
-        for change in pending.drain(..) {
-            if start < change.offset {
+        // Several effects smooth a change over exactly one process call.
+        // A redundant event must not shorten that ramp. Coalesce each offset
+        // before splitting, using only the last write to each touched control.
+        for group in pending.chunk_by(|a, b| a.offset == b.offset) {
+            let offset = group[0].offset;
+            for change in group {
+                let id = change.id;
+                self.next_params[id] =
+                    if offset == 0 && !controls.scheduled_at_zero[id].load(Relaxed) {
+                        self.params[id]
+                    } else {
+                        change.value
+                    };
+            }
+            if group
+                .iter()
+                .all(|c| self.params[c.id] == self.next_params[c.id])
+            {
+                continue;
+            }
+            if start < offset {
                 self.effect.process_f32(
                     rate,
                     &self.params,
-                    &mut left[start..change.offset],
-                    &mut right[start..change.offset],
+                    &mut left[start..offset],
+                    &mut right[start..offset],
                 );
-                start = change.offset;
+                start = offset;
             }
-            self.params[change.id] = change.value;
-            controls.params[change.id].store(change.value.to_bits(), Relaxed);
+            for change in group {
+                let id = change.id;
+                if self.next_params[id] != self.params[id] {
+                    self.params[id] = self.next_params[id];
+                    controls.params[id].store(self.params[id].to_bits(), Relaxed);
+                }
+            }
         }
+        pending.clear();
         // Release the automation queue before processing the rest of the
         // block. A host restoring state can then clear it during rendering.
         drop(pending);
@@ -305,6 +344,41 @@ mod tests {
         kernel.process(&controls, 48_000.0, 8)?;
         assert_eq!(*kernel.params, [0.75]);
         assert!(controls.bypass.load(Relaxed));
+        Ok(())
+    }
+
+    #[test]
+    fn redundant_automation_does_not_shorten_a_filter_sweep() -> Status {
+        let desc = airwindows_catalog::CATALOG
+            .iter()
+            .find(|d| d.name == "BiquadPlus")
+            .expect("BiquadPlus");
+        let render = |events: &[(usize, usize, f32)]| -> Result<_, i32> {
+            let controls = Controls::new(desc);
+            let mut kernel = Kernel::new(desc, 32, 48_000.0);
+            for freq in [0.25, 0.75] {
+                controls.queue(1, 0, freq)?;
+                if freq == 0.75 {
+                    controls.schedule(events.iter().copied())?;
+                }
+                kernel.audio[0].fill(0.25);
+                kernel.audio[1].fill(-0.25);
+                kernel.process(&controls, 48_000.0, 32)?;
+            }
+            Ok(kernel.output)
+        };
+        let expected = render(&[])?;
+        assert_eq!(render(&[(1, 12, 0.75)])?, expected);
+        // Only the last write to a control at a given frame takes effect.
+        assert_eq!(
+            render(&[(1, 12, 0.0), (2, 12, 0.5), (1, 12, 0.75)])?,
+            expected
+        );
+        assert_eq!(
+            render(&[(1, 12, 0.0), (2, 12, 0.75), (1, 12, 0.75)])?,
+            render(&[(2, 12, 0.75)])?
+        );
+        assert_ne!(render(&[(2, 12, 0.75)])?, expected);
         Ok(())
     }
 

@@ -194,6 +194,10 @@ fn check_render(
         if automate {
             // Submit changes in reverse order to verify sample offsets.
             unit.set_parameter(0, 0.32, 64)?;
+            // The final value at frame 38 is already active. Neither write
+            // should cut the processors' frame 13–63 ramps short.
+            unit.set_parameter(0, 0.0, 38)?;
+            unit.set_parameter(0, 0.76, 38)?;
             unit.set_parameter(0, 0.76, 13)?;
         }
         // Two downstream consumers can request this same block in either

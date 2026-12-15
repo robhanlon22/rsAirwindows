@@ -1,7 +1,7 @@
 //! Cabs2 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, filters::angle::Pole, math, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -12,22 +12,6 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
         Parameter::new("Hipass", 0.0),
     ],
 );
-
-#[derive(Default, Clone, Copy)]
-struct Pole {
-    angle: f64,
-    position: f64,
-}
-
-impl Pole {
-    fn lowpass(&mut self, input: f64, rate: f64) -> f64 {
-        self.angle = self.angle * (1.0 - rate) + (input - self.position) * rate;
-        let predicted = (self.position + self.angle * rate) * (1.0 - rate);
-        let output = predicted + input * rate;
-        self.position = predicted + output * rate;
-        output
-    }
-}
 
 #[derive(Default)]
 struct Channel {
@@ -42,7 +26,7 @@ impl Channel {
         if high > 0.0 {
             let mut bass = input;
             for stage in &mut self.high {
-                bass = stage.lowpass(bass, high);
+                bass = stage.filter(bass, high);
                 input -= bass * (1.0 / 21.0);
             }
         } else if self.high_active {
@@ -51,7 +35,7 @@ impl Channel {
         self.high_active = high > 0.0;
         if low < 1.0 {
             for stage in &mut self.low {
-                input = stage.lowpass(input, low);
+                input = stage.filter(input, low);
             }
         } else if self.low_active {
             self.low.fill(Pole::default());

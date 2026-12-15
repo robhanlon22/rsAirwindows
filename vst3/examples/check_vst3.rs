@@ -252,13 +252,11 @@ fn compare(
     let latency = desc.configured_latency(rate, |i| params[i]) as usize;
     let mut wet_l = left.map(f64::from);
     let mut wet_r = right.map(f64::from);
-    for segment in [0..ON, ON..OFF, OFF..N] {
-        let l = &mut wet_l[segment.clone()];
-        let r = &mut wet_r[segment];
-        match format {
-            Format::InPlace64 => reference.process(rate, params, l, r),
-            Format::Separate32 => reference.process_f32(rate, params, l, r),
-        }
+    // Bypass selects the dry output without changing the wet processor's
+    // block length. In particular its ramps must still run for all N frames.
+    match format {
+        Format::InPlace64 => reference.process(rate, params, &mut wet_l, &mut wet_r),
+        Format::Separate32 => reference.process_f32(rate, params, &mut wet_l, &mut wet_r),
     }
     for (src, dst, wet) in [(left, l64, wet_l), (right, r64, wet_r)] {
         assert!(

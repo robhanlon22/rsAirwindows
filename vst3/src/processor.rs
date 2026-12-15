@@ -300,7 +300,7 @@ impl IAudioProcessorTrait for Processor {
         let mut at = 0;
         loop {
             let end = advance(&self.state, changes, &mut engine.cursors[..count], at, n);
-            if audio.is_some() && !engine.render(&self.state, at..end) {
+            if audio.is_some() && !engine.render(&self.state, at..end, n) {
                 return kResultFalse;
             }
             if end >= n {
@@ -438,6 +438,53 @@ mod tests {
     };
 
     #[test]
+    fn float_subnormals_cannot_trigger_a_full_quantizer_step() {
+        let desc = CATALOG.iter().find(|d| d.name == "DeRez").expect("DeRez");
+        let processor = Processor::new(desc);
+        processor.state.set(1, 0.0); // Coarsest quantization rounds away from zero.
+        let mut setup = ProcessSetup {
+            processMode: ProcessModes_::kRealtime as i32,
+            symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
+            maxSamplesPerBlock: 256,
+            sampleRate: 48_000.0,
+        };
+        let mut left = [f32::from_bits(1); 256];
+        let mut right = [-f32::MIN_POSITIVE; 256];
+        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut input = AudioBusBuffers {
+            numChannels: 2,
+            silenceFlags: 0,
+            __field0: AudioBusBuffers__type0 {
+                channelBuffers32: channels.as_mut_ptr(),
+            },
+        };
+        let mut output = input;
+        let mut data = ProcessData {
+            processMode: setup.processMode,
+            symbolicSampleSize: setup.symbolicSampleSize,
+            numSamples: setup.maxSamplesPerBlock,
+            numInputs: 1,
+            numOutputs: 1,
+            inputs: &raw mut input,
+            outputs: &raw mut output,
+            inputParameterChanges: null_mut(),
+            outputParameterChanges: null_mut(),
+            inputEvents: null_mut(),
+            outputEvents: null_mut(),
+            processContext: null_mut(),
+        };
+        // SAFETY: Setup and both in-place stereo f32 buffers outlive the calls.
+        unsafe {
+            assert_eq!(processor.setupProcessing(&raw mut setup), kResultOk);
+            assert_eq!(processor.setActive(1), kResultOk);
+            assert_eq!(processor.process(&raw mut data), kResultOk);
+        }
+        // The processor still adds its ordinary output dither on silence.
+        assert!(left.iter().all(|x| x.abs() < f32::EPSILON));
+        assert!(right[255] < -0.05, "a normal sample should still quantize");
+    }
+
+    #[test]
     fn process_respects_setup_precision_and_active_buses() {
         for explicit in [false, true] {
             exercise_bus_changes(explicit);
@@ -509,7 +556,10 @@ mod tests {
             };
             assert_eq!(processor.process(&raw mut flush), kResultOk);
             assert_eq!(processor.setActive(1), kResultOk);
-            assert_eq!(processor.process(&raw mut data), kResultOk);
+            let activity = allocation_counter::measure(|| {
+                assert_eq!(processor.process(&raw mut data), kResultOk);
+            });
+            assert_eq!(activity, allocation_counter::AllocationInfo::default());
             assert_eq!(left, [0.0, 0.0, 0.25, 0.5]);
             assert_eq!(right, [0.0, 0.0, -0.25, -0.5]);
 

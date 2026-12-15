@@ -27,6 +27,7 @@ struct Profile;
 
 impl XTuning for Profile {
     type Response = Lowpass;
+    const EXACT_SILENCE: bool = true;
 
     fn tune(rate: f64, freq: f32, nuke: f32) -> (f64, Shape) {
         let frequency = (f64::from(freq).powf(2.0) * 20000.0 / rate).max(0.001);

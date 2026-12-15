@@ -31,7 +31,8 @@ impl Default for State {
 fn cascade(mut sample: f64, stages: &mut [f64], drive: f64) -> f64 {
     for stage in stages.iter_mut() {
         sample = (*stage + (*stage - sample).sin() * 0.5) * drive;
-        *stage = sample * 0.5;
+        // Without a noise floor each feedback stage must decay to zero.
+        *stage = noise::flush_tiny(sample * 0.5);
     }
     if stages.len() % 2 == 1 {
         -sample
@@ -55,7 +56,7 @@ impl Kernel<3> for State {
         let wet = mix * 2.0 - 1.0;
         let dry = (2.0 - mix * 2.0).min(1.0);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = [*l, *r].map(noise::flush_tiny);
             let frame = std::array::from_fn(|i| {
                 let signal = cascade(input[i], &mut self.channels[i][..stages], drive);
                 signal * wet + input[i] * dry

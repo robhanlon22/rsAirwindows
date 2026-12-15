@@ -11,6 +11,7 @@ use crate::{
     ramp::Ramp,
 };
 
+pub mod angle;
 pub mod baxandall;
 pub mod classic;
 pub mod crossover;

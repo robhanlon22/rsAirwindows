@@ -23,6 +23,24 @@ struct State {
     last_sample_r: f64,
 }
 
+/// Return the rounded corner and the threshold for the next sample.
+fn corner(previous: f64, threshold: f64, voicing: f64) -> (f64, f64) {
+    if voicing == 1.0 {
+        if threshold == 0.0 {
+            // Even denormal noise can keep triggering a zero threshold.
+            let sample = math::release(previous);
+            return (sample, sample);
+        }
+        // After a polarity reversal the target can cross zero. That would
+        // clip silence to the previous sample for the rest of the block.
+        if previous * threshold <= 0.0 {
+            return (previous, threshold);
+        }
+    }
+    let sample = previous * voicing + threshold * (1.0 - voicing);
+    (sample, sample)
+}
+
 impl Kernel<5> for State {
     fn render(
         &mut self,
@@ -55,7 +73,6 @@ impl Kernel<5> for State {
             voicing /= overallscale;
         }
         voicing = voicing.clamp(0.0, 1.0);
-        let inverse_hardness: f64 = 1.0 - voicing;
         let mut clip_engage: bool;
         let wet = f64::from(control_dry_wet);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
@@ -69,29 +86,25 @@ impl Kernel<5> for State {
                 clip_engage = false;
             }
             if input_sample_l > pos_target_l {
-                input_sample_l = self.last_sample_l * voicing + pos_threshold * inverse_hardness;
-                pos_target_l = input_sample_l;
+                (input_sample_l, pos_target_l) = corner(self.last_sample_l, pos_threshold, voicing);
                 clip_engage = true;
             } else {
                 pos_target_l = pos_threshold;
             }
             if input_sample_r > pos_target_r {
-                input_sample_r = self.last_sample_r * voicing + pos_threshold * inverse_hardness;
-                pos_target_r = input_sample_r;
+                (input_sample_r, pos_target_r) = corner(self.last_sample_r, pos_threshold, voicing);
                 clip_engage = true;
             } else {
                 pos_target_r = pos_threshold;
             }
             if input_sample_l < neg_target_l {
-                input_sample_l = self.last_sample_l * voicing + neg_threshold * inverse_hardness;
-                neg_target_l = input_sample_l;
+                (input_sample_l, neg_target_l) = corner(self.last_sample_l, neg_threshold, voicing);
                 clip_engage = true;
             } else {
                 neg_target_l = neg_threshold;
             }
             if input_sample_r < neg_target_r {
-                input_sample_r = self.last_sample_r * voicing + neg_threshold * inverse_hardness;
-                neg_target_r = input_sample_r;
+                (input_sample_r, neg_target_r) = corner(self.last_sample_r, neg_threshold, voicing);
                 clip_engage = true;
             } else {
                 neg_target_r = neg_threshold;
@@ -112,6 +125,31 @@ impl Kernel<5> for State {
             }
             *left_sample = input_sample_l;
             *right_sample = input_sample_r;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clipped_polarity_reversal_cannot_hold_dc_for_the_rest_of_the_block() {
+        for precision in [Precision::Double, Precision::Single] {
+            let mut state = State::default();
+            let mut left = [0.0; 1024];
+            left[..2].copy_from_slice(&[-0.4, 0.8]);
+            let mut right = left.map(|x| -x);
+            state.render(
+                precision,
+                44_100.0,
+                &[1.0 / 3.0, 0.5, 0.5, 1.0, 1.0],
+                &mut left,
+                &mut right,
+            );
+            for sample in left[2..].iter().chain(&right[2..]) {
+                assert!(sample.abs() < 1e-6, "{precision:?} held {sample}");
+            }
         }
     }
 }

@@ -24,6 +24,7 @@ pub fn diffuse([a, b, c, d]: [f64; 4]) -> [f64; 4] {
 struct Tank {
     delays: [[Delay; 16]; 2],
     active: &'static [usize; 16],
+    elapsed: usize,
 }
 
 impl Tank {
@@ -34,13 +35,15 @@ impl Tank {
         Self {
             delays,
             active: &[0; 16],
+            elapsed: 0,
         }
     }
 
     fn reset(&mut self) {
         for delay in self.delays.iter_mut().flatten() {
-            delay.reset();
+            delay.rewind();
         }
+        self.elapsed = 0;
         self.active = &[0; 16];
     }
 
@@ -83,6 +86,10 @@ impl Tank {
         mix: impl Fn([f64; 4]) -> [f64; 4],
         allpass: impl Fn(usize) -> bool,
     ) -> Lines {
+        // Each tap advances exactly once per tick. A room switch only
+        // rewinds the cursors, so its cost is independent of the room size.
+        let elapsed = self.elapsed;
+        self.elapsed = self.elapsed.saturating_add(1);
         array::from_fn(|ch| {
             let mut values = [input[ch]; 4];
             for (stage, taps) in layout[ch].iter().enumerate() {
@@ -92,6 +99,7 @@ impl Tank {
                 for (lane, &tap) in taps.iter().enumerate() {
                     let delay = &mut self.delays[ch][tap];
                     let length = self.active[tap];
+                    delay.prime(length, elapsed);
                     let incoming = if stage == 0 { sends[ch][lane] } else { 0.0 };
                     values[lane] = if allpass(tap) {
                         // Feedback enters after subtraction, before storage.
@@ -294,7 +302,7 @@ impl Default for Studio {
 }
 
 fn smooth(value: f64, previous: &mut f64, amount: f64) -> f64 {
-    *previous = value * amount + *previous * (1.0 - amount);
+    *previous = crate::math::one_pole(*previous, value, amount);
     *previous
 }
 
@@ -484,6 +492,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn closing_cans_damping_releases_the_output_instead_of_holding_dc() {
+        for precision in [crate::Precision::Double, crate::Precision::Single] {
+            let mut room = Headphones::default();
+            let mut left = [0.0; 256];
+            let mut right = left;
+            let mut render = |damping, left: &mut [f64], right: &mut [f64]| {
+                room.render(
+                    precision,
+                    44_100.0,
+                    4,
+                    [1.0, damping, 1.0, 1.0],
+                    left,
+                    right,
+                );
+            };
+            for _ in 0..2 {
+                left = array::from_fn(|i| 0.5 * (i as f64 * 0.024).sin());
+                right = left.map(|sample| -0.75 * sample);
+                render(1.0, &mut left, &mut right);
+            }
+            let last = left[255];
+            assert!(last.abs() > 0.1);
+            for block in 0..16 {
+                left.fill(0.0);
+                right.fill(0.0);
+                render(0.0, &mut left, &mut right);
+                if block == 0 {
+                    assert!((left[0] - last).abs() < 0.01);
+                }
+            }
+            let peak = left
+                .into_iter()
+                .chain(right)
+                .map(f64::abs)
+                .fold(0.0, f64::max);
+            assert!(peak < 1e-8, "{precision:?} tail {peak}");
+        }
+    }
+
+    #[test]
     fn right_channel_enters_columns_for_speakers_and_rows_for_headphones() {
         let mut tank = Tank::new(&STUDIOS);
         tank.select(&STUDIOS[0]);
@@ -509,17 +557,31 @@ mod tests {
     }
 
     #[test]
-    fn selecting_the_same_room_preserves_the_tail_but_switching_clears_it() {
+    fn switching_rooms_does_not_scan_the_delay_storage_or_replay_stale_samples() {
         let mut tank = Tank::new(&COATS);
         tank.select(&COATS[0]);
-        tank.speakers([0.25, -0.5], Lines::default(), 0.0, diffuse);
-        tank.select(&COATS[0]);
-        assert_eq!(tank.delays[0][0].samples[1], 0.25);
-        assert_eq!(tank.delays[1][3].samples[1], -0.5);
+        for delay in tank.delays.iter_mut().flatten() {
+            delay.samples.fill(f64::NAN);
+        }
+        let stale = tank.delays[0][0].samples.len() - 1;
         tank.select(&COATS[1]);
-        for delay in tank.delays.iter().flatten() {
-            assert_eq!(delay.write, 1);
-            assert!(delay.samples.iter().all(|&sample| sample == 0.0));
+        // No bulk clear, even when a host switches presets every sample.
+        assert!(tank.delays[0][0].samples[stale].is_nan());
+        let mut fresh = Tank::new(&COATS);
+        fresh.select(&COATS[1]);
+        for i in 0..2_000 {
+            let input = if i == 0 { [0.25, -0.5] } else { [0.0; 2] };
+            tank.select(&COATS[1]); // Selecting again must preserve the tail.
+            let render = |tank: &mut Tank| tank.headphones(input, Lines::default(), 8);
+            assert_eq!(render(&mut tank), render(&mut fresh), "tick {i}");
+        }
+        tank.reset();
+        tank.select(&COATS[0]);
+        for _ in 0..2_000 {
+            assert_eq!(
+                tank.speakers([0.0; 2], Lines::default(), 0.0, diffuse),
+                Lines::default()
+            );
         }
     }
 }

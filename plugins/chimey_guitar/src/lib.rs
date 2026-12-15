@@ -110,6 +110,7 @@ impl Kernel<10> for State {
         };
         let previous = self.speed;
         self.speed = ((f64::from(params[8]).powf(4.0) * 0.5 + INITIAL_SPEED) / scale).min(1.0);
+        self.eq.prepare(settings.poles, left.len(), |_| {});
         for (l, r, ramp) in ramp::frames(left, right) {
             let step = ramp.between(previous, self.speed);
             let input = self.noise.input(*l, *r);

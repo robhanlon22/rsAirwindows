@@ -22,15 +22,17 @@ impl Shape {
         coefficients: Coefficients,
         frame: [f64; 2],
         first: bool,
+        feedback: [f64; 2],
     ) -> [f64; 2] {
         match *self {
             Self::Resonant {
                 input,
                 drive,
                 compensation,
-            } => stage.shaped(frame.map(|x| x * input), coefficients, |sample| {
-                let clipped = (sample * drive).clamp(-clip::SINE_LIMIT, clip::SINE_LIMIT);
-                (clipped.sin(), clipped / compensation)
+            } => stage.shaped_by_channel(frame.map(|x| x * input), coefficients, |ch, sample| {
+                let clipped =
+                    noise::flush_tiny(sample * drive).clamp(-clip::SINE_LIMIT, clip::SINE_LIMIT);
+                (clipped.sin() * feedback[ch], clipped / compensation)
             }),
             Self::Limit(limit) => stage.shaped(frame, coefficients, |sample| {
                 let y = sample.clamp(-limit, limit);
@@ -49,15 +51,43 @@ impl Shape {
 pub trait XTuning: Default + Send {
     type Response: Response;
 
+    /// Resonant feedback in XLowpass can sustain an oscillation from the
+    /// denormal guard alone.
+    const EXACT_SILENCE: bool = false;
+
     fn tune(rate: f64, freq: f32, nuke: f32) -> (f64, Shape);
 }
 
 #[derive(Debug, Default)]
 pub struct XFilter<R> {
     stages: [Direct; 5],
+    silent_frames: [u16; 2],
     noise: noise::Stereo,
     response: PhantomData<R>,
 }
+
+impl<R: XTuning> XFilter<R> {
+    // The distortion sits inside the feedback loop. Even with zero input,
+    // its drive can keep the biquad alternating at Nyquist indefinitely.
+    // Preserve the initial ring-out. On sustained digital silence fade just
+    // the excess loop gain over 256 frames, independently for each channel.
+    fn feedback(&mut self, dry: [f64; 2], shape: &Shape) -> [f64; 2] {
+        let Shape::Resonant { drive, .. } = *shape else {
+            return [1.0; 2];
+        };
+        std::array::from_fn(|ch| {
+            let frames = &mut self.silent_frames[ch];
+            *frames = if dry[ch] == 0.0 {
+                frames.saturating_add(1)
+            } else {
+                0
+            };
+            let fade = f64::from(frames.saturating_sub(2048).min(256)) / 256.0;
+            1.0 - fade * (1.0 - 1.0 / drive)
+        })
+    }
+}
+
 impl<R: XTuning> Kernel<4> for XFilter<R> {
     fn render(
         &mut self,
@@ -73,13 +103,28 @@ impl<R: XTuning> Kernel<4> for XFilter<R> {
         let coeff = Coefficients::tune::<R::Response>(frequency, super::REGION_Q);
         let mixes = math::stage_mix::<4>(f64::from(nuke));
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            let mut frame = shape.section(&mut self.stages[0], coeff, dry.map(|x| x * gain), true);
+            let dry = if R::EXACT_SILENCE {
+                [*l, *r].map(noise::flush_tiny)
+            } else {
+                self.noise.input(*l, *r)
+            };
+            let feedback = if R::EXACT_SILENCE {
+                self.feedback(dry, &shape)
+            } else {
+                [1.0; 2]
+            };
+            let mut frame = shape.section(
+                &mut self.stages[0],
+                coeff,
+                dry.map(|x| x * gain),
+                true,
+                feedback,
+            );
             for (stage, amount) in self.stages[1..].iter_mut().zip(mixes) {
                 if amount == 0.0 {
                     break;
                 }
-                let filtered = shape.section(stage, coeff, frame, false);
+                let filtered = shape.section(stage, coeff, frame, false, feedback);
                 // Retain both terms at full strength for signed zeros.
                 frame = std::array::from_fn(|i| filtered[i] * amount + frame[i] * (1.0 - amount));
             }

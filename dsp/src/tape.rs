@@ -1,6 +1,6 @@
 //! Shared tape transport, emphasis, bias and magnetic response stages.
 
-use crate::{biquad, clip};
+use crate::{biquad, clip, math};
 
 pub mod tone;
 mod transport;
@@ -130,7 +130,9 @@ impl SplitBand {
         let mut highs = input - self.mid;
         let mut lows = self.mid;
         if cutoff > 0.0 {
-            self.sub = self.sub * (1.0 - cutoff) + lows * cutoff;
+            // At maximum HeadBmp, sin(π) leaves a tiny positive cutoff
+            // whose complement rounds to one. Release the old low band.
+            self.sub = math::one_pole(self.sub, lows, cutoff);
             lows -= self.sub;
         }
         lows = clip::sine(lows);
@@ -143,7 +145,7 @@ impl SplitBand {
 
 /// ToTape7 uses a static logarithmic curve on the isolated high band.
 pub fn log_highs(input: f64, low: &mut f64, frequency: f64) -> f64 {
-    *low = *low * (1.0 - frequency) + input * frequency;
+    *low = math::one_pole(*low, input, frequency);
     let high = (input - *low).clamp(-1.0, 1.0);
     log_magnitude(high.abs()).copysign(high)
 }
@@ -187,7 +189,9 @@ impl Emphasis {
         current_weight: f64,
         delayed_weight: f64,
     ) -> f64 {
-        self.low = self.low * (1.0 - frequency) + input * frequency;
+        // At either Shape endpoint the closed filter must forget its
+        // sample. Its gain is a multiplier, so the held gain can stay.
+        self.low = math::one_pole(self.low, input, frequency);
         let high = input - self.low;
         let weighted = (high * current_weight + self.previous).clamp(-1.0, 1.0);
         self.previous = high * delayed_weight;

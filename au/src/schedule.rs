@@ -77,15 +77,16 @@ pub(super) fn event(offset: u32, value: f32) -> Event {
 }
 
 #[cfg(test)]
+pub(super) fn submit(unit: &Plugin, events: &[Event]) -> i32 {
+    // SAFETY: The slice owns all events and is live throughout the call.
+    unsafe { parameters(unit, events.as_ptr(), events.len() as u32) }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::Status;
     use std::sync::atomic::Ordering::Relaxed;
-
-    fn schedule(unit: &Plugin, events: &[Event]) -> i32 {
-        // SAFETY: The slice owns all events and is live throughout the call.
-        unsafe { parameters(unit, events.as_ptr(), events.len() as u32) }
-    }
 
     #[test]
     fn scheduled_events_use_host_order_for_equal_offsets_and_reject_partial_batches() -> Status {
@@ -109,11 +110,11 @@ mod tests {
                 ..event(3, 0.25)
             },
         ] {
-            assert_ne!(schedule(&unit, &[event(0, 0.0), event(7, 0.0), bad]), 0);
+            assert_ne!(submit(&unit, &[event(0, 0.0), event(7, 0.0), bad]), 0);
             assert_eq!(value(), 0.5);
         }
         assert_eq!(
-            schedule(
+            submit(
                 &unit,
                 &[event(5, 0.2), event(0, 1.5), event(5, 0.7), event(2, 0.1)]
             ),

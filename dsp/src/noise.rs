@@ -27,6 +27,20 @@ impl Stereo {
         [denormal(left, self.left), denormal(right, self.right)]
     }
 
+    /// High-gain stages can amplify the usual denormal guard to audible levels.
+    /// Keep the same random sequence, with a floor well above f64 subnormals.
+    #[inline]
+    pub fn high_gain_input(&self, left: f64, right: f64) -> [f64; 2] {
+        let guard = |sample: f64, seed: u32| {
+            if sample.abs() < DENORMAL_THRESHOLD {
+                f64::from(seed) * 1.18e-37
+            } else {
+                sample
+            }
+        };
+        [guard(left, self.left), guard(right, self.right)]
+    }
+
     // Both host precisions advance the generators, even when no noise is added.
     #[inline]
     pub fn advance(&mut self) {
@@ -118,6 +132,16 @@ pub fn dither(x: &mut f64, seed: u32, weight: f64) {
 
 pub const DENORMAL_THRESHOLD: f64 = 1.18e-23;
 
+/// Keep silence exact when even a tiny excitation can trigger an oscillator.
+#[inline]
+pub fn flush_tiny(sample: f64) -> f64 {
+    if sample.abs() < DENORMAL_THRESHOLD {
+        0.0
+    } else {
+        sample
+    }
+}
+
 /// The original denormal guard uses the pre-shift random state.
 #[inline]
 pub fn denormal(sample: f64, seed: u32) -> f64 {
@@ -197,7 +221,7 @@ impl Walk {
         }
         let draw = f64::from(seed) / UINT_MAX;
         self.level += if self.positive { draw } else { -draw };
-        self.filters[lane] = self.filters[lane] * (1.0 - cutoff) + self.level * cutoff;
+        self.filters[lane] = crate::math::one_pole(self.filters[lane], self.level, cutoff);
         self.filters[lane]
     }
     pub fn smooth(&mut self, x: f64, weights: &[f64; 10]) -> f64 {

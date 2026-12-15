@@ -1,10 +1,10 @@
 //! ConsoleX2 and ConsoleH share tape, level detection and output filtering.
 //! Each kernel chooses the sidechain signal, stereo linking and bypass timing.
-use super::strip::{LinearControl, Pole};
+use super::strip::LinearControl;
 use crate::{
     biquad::{self, TransposedState},
     clip,
-    filters::{Coefficients, Lowpass},
+    filters::{Coefficients, Lowpass, angle::Pole},
     ramp::Ramp,
 };
 

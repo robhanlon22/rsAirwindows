@@ -23,6 +23,15 @@ impl Predictor {
     }
 
     pub fn process(&mut self, input: f64, amount: f64) -> f64 {
+        // At unity the predictor has no excitation and can sustain its
+        // own DC estimate. Drain it without re-injecting that history.
+        if amount == 1.0 {
+            *self = Self {
+                estimate: crate::math::release(self.estimate),
+                ..Self::default()
+            };
+            return self.estimate;
+        }
         let dry = input * (1.0 - amount) * 0.777;
         self.estimate = self.predict(dry * (1.0 - amount));
         let error = (dry - self.estimate).abs();

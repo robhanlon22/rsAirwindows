@@ -10,12 +10,18 @@ impl Settings {
     pub fn new(rate: f64, [frequency, slope]: [f32; 2]) -> Self {
         let scale = 0.1 / crate::math::scale(rate);
         let mut frequency = f64::from(frequency).powf(3.0);
-        let cutoff = std::array::from_fn(|_| {
-            const RATIO: f64 = 0.6180339887498949;
-            let value = frequency * scale;
-            frequency = frequency * RATIO + 1e-5 * (1.0 - RATIO);
-            value
-        });
+        // At zero the whole chain is disabled. The small offset on
+        // the later active stages must not keep an old DC level alive.
+        let cutoff = if frequency == 0.0 {
+            [0.0; 6]
+        } else {
+            std::array::from_fn(|_| {
+                const RATIO: f64 = 0.6180339887498949;
+                let value = frequency * scale;
+                frequency = frequency * RATIO + 1e-5 * (1.0 - RATIO);
+                value
+            })
+        };
         Self {
             cutoff,
             weights: crate::math::stage_mix(f64::from(slope).powf(3.0)),
@@ -34,7 +40,7 @@ impl Highpass {
     pub fn process(&mut self, input: f64, settings: &Settings) -> f64 {
         let first = &mut self.first[self.bank];
         let cutoff = settings.cutoff[0];
-        *first = *first * (1.0 - cutoff) + input * cutoff;
+        *first = crate::math::one_pole(*first, input, cutoff);
         self.bank ^= 1;
         let mut remainder = input - *first;
         let mut correction = *first;
@@ -44,7 +50,7 @@ impl Highpass {
             .zip(settings.cutoff)
             .zip(settings.weights)
         {
-            *stage = *stage * (1.0 - amount) + remainder * amount;
+            *stage = crate::math::one_pole(*stage, remainder, amount);
             remainder -= *stage;
             if weight > 0.0 {
                 correction += *stage * weight;

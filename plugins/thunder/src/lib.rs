@@ -23,7 +23,7 @@ impl Bass {
     fn process(&mut self, x: f64, tone: &Tone, side: bool) -> f64 {
         let block = tone.eq / 300.0;
         self.resonator += x * tone.eq * tone.amount;
-        self.resonator -= self.resonator * self.resonator * self.resonator * tone.eq;
+        math::cubic_feedback(&mut self.resonator, tone.eq);
         if side {
             // Each side follows its signed sample. The center has no DC gate.
             self.gate = if self.gate < x.abs() {

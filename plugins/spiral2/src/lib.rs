@@ -49,8 +49,7 @@ impl Kernel<5> for State {
             let bass = &mut self.bass[self.bank];
             let shaped = std::array::from_fn(|i| {
                 let driven = input[i] * gain;
-                bass[i] = bass[i] * (1.0 - amount) + driven * amount;
-                let high = driven - bass[i];
+                let high = airwindows_dsp::console::channel::highpass(driven, &mut bass[i], amount);
                 let body = curve::spiral(high) * trim;
                 if presence > 0.0 {
                     let bright = presence_curve(high, self.previous[i] * gain) * trim;

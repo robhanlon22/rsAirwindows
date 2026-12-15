@@ -79,11 +79,13 @@ impl Feedback {
         // Only taps 2 and 3 drive the gain followers. Each follower controls
         // a high-pass on both its own tap and its companion two places back.
         for (i, gain) in self.gains.iter_mut().enumerate() {
-            *gain = gain.clamp(0.0078125, 1.0);
             let driven = taps[i + 2] * 0.0625 * *gain;
-            *gain += gain_delta(driven);
+            let updated = *gain + gain_delta(driven);
+            *gain = updated.clamp(0.0078125, 1.0);
             taps[i + 2] = driven * 16.0;
-            let amount = (*gain - 1.0) * -7e-05 + 1e-05;
+            // The cutoff follows the raw detector update. Its fourth power
+            // can push the low-pass weight above unity on an overload.
+            let amount = ((updated - 1.0) * -7e-05 + 1e-05).min(1.0);
             for tap in [i, i + 2] {
                 self.low[tap] = self.low[tap] * (1.0 - amount) + taps[tap] * amount;
                 taps[tap] -= self.low[tap];
@@ -213,7 +215,47 @@ impl Kernel<4> for State {
 
 #[cfg(test)]
 mod tests {
-    use super::average;
+    use super::{Feedback, Kernel, Precision, State, average};
+
+    #[test]
+    fn overloaded_follower_keeps_both_low_pass_histories_bounded() {
+        let taps = [1024.0, -768.0, 1024.0, -768.0];
+        let mut feedback = Feedback {
+            taps,
+            ..Feedback::default()
+        };
+        feedback.sends(0.0, 0.063);
+        for (low, tap) in feedback.low.into_iter().zip(taps) {
+            assert!(low.abs() <= tap.abs(), "history {low} from tap {tap}");
+        }
+    }
+
+    #[test]
+    fn overload_leaves_a_finite_reverb_tail() {
+        for rate in [44_100.0, 192_000.0] {
+            for precision in [Precision::Double, Precision::Single] {
+                let mut state = State::default();
+                let mut tail_peak = 0.0_f64;
+                for block in 0..300 {
+                    let (level, params) = if block < 100 {
+                        (4096.0, [1.0; 4])
+                    } else {
+                        (0.0, [0.5, 0.5, 0.5, 1.0])
+                    };
+                    let mut left = [level; 251];
+                    let mut right = [-0.75 * level; 251];
+                    state.render(precision, rate, &params, &mut left, &mut right);
+                    for sample in left.into_iter().chain(right) {
+                        assert!(sample.is_finite(), "{rate} {precision:?} block {block}");
+                        if block >= 100 {
+                            tail_peak = tail_peak.max(sample.abs());
+                        }
+                    }
+                }
+                assert!(tail_peak > 1e-3, "{rate} {precision:?} lost its tail");
+            }
+        }
+    }
 
     #[test]
     fn bypassed_damping_tracks_the_last_sample() {

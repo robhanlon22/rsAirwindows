@@ -1,7 +1,7 @@
 //! AngleEQ · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, filters::angle::Bank, math, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -32,34 +32,6 @@ struct Channel {
     mid_high: Bank,
     low: Bank,
 }
-#[derive(Default)]
-struct Pole {
-    position: f64,
-    angle: f64,
-}
-
-struct Bank([Pole; 35]);
-impl Default for Bank {
-    fn default() -> Self {
-        Self(std::array::from_fn(|_| Pole::default()))
-    }
-}
-
-impl Bank {
-    fn split(&mut self, mut sample: f64, freq: f64) -> (f64, f64) {
-        let depth = 3.0 + freq * 32.0;
-        let mut high = sample;
-        for pole in &mut self.0[..depth.ceil() as usize] {
-            pole.angle = pole.angle * (1.0 - freq) + (sample - pole.position) * freq;
-            let prediction = (pole.position + pole.angle * freq) * (1.0 - freq);
-            sample = prediction + sample * freq;
-            pole.position = prediction + sample * freq;
-            high -= sample * (1.0 / depth);
-        }
-        (high, sample)
-    }
-}
-
 impl Channel {
     fn equalize(&mut self, input: f64, [hi, upper, lower, lo]: [f64; 4], gains: [f64; 3]) -> f64 {
         let (high, _) = self.high.split(input, hi);

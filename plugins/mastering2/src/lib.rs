@@ -4,6 +4,7 @@
 use airwindows_dsp::{
     Descriptor, Kernel, Menu, Parameter,
     mastering::{Settings, Stereo},
+    math,
 };
 
 const MODES: Menu = Menu::new(&["Dark", "TenNines", "TPDFWde", "PaulWde", "NJAD", "Bypass"]);
@@ -40,8 +41,7 @@ impl Kernel<7> for State {
         right: &mut [f64],
     ) {
         let [sidepass, controls @ ..] = *params;
-        let amount =
-            f64::from(sidepass).powf(3.0) * (0.1 / airwindows_dsp::math::scale(sample_rate));
+        let amount = f64::from(sidepass).powf(3.0) * (0.1 / math::scale(sample_rate));
         let settings = Settings::new(sample_rate, controls, MODES, precision);
         self.stereo.process_block(left, right, &settings, |frame| {
             self.side.filter(frame, amount)
@@ -62,9 +62,9 @@ impl SidePass {
         let mid = left + right;
         let side = left - right;
         let first = &mut self.first[self.next];
-        *first = *first * (1.0 - amount) + side * amount;
+        *first = math::one_pole(*first, side, amount);
         self.next ^= 1;
-        self.second = self.second * (1.0 - amount) + *first * amount;
+        self.second = math::one_pole(self.second, *first, amount);
         let filtered = side - self.second.sin();
         [(mid + filtered) / 2.0, (mid - filtered) / 2.0]
     }

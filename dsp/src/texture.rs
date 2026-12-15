@@ -31,6 +31,7 @@ impl Settings {
 
 #[derive(Debug)]
 pub struct Channel {
+    silent: bool,
     positive: bool,
     add: bool,
     walk: f64,
@@ -42,6 +43,7 @@ pub struct Channel {
 impl Default for Channel {
     fn default() -> Self {
         Self {
+            silent: false,
             positive: false,
             add: true,
             walk: 0.0,
@@ -68,16 +70,58 @@ impl Channel {
         self.add = !self.add;
     }
 
-    pub fn process(&mut self, dry: f64, seed: u32, settings: &Settings) -> f64 {
+    /// Detect silence on the original signal, before denormal noise is
+    /// added. The random walk and dry mix still use the protected sample.
+    pub fn process(&mut self, source: f64, dry: f64, seed: u32, settings: &Settings) -> f64 {
         self.advance(dry, seed);
         let sample = settings.shape(dry);
-        let noise = (self.walk * (0.2 - settings.dynamics * 0.125) * sample.abs()).sin();
         let slew = ((sample - self.last).abs() * settings.brightness).min(1.0);
         self.last = sample * (0.86 - settings.dynamics * 0.125);
-        let amount = slew * 2.472;
-        let amount = (amount * amount).min(1.0);
-        self.filtered = self.filtered * (1.0 - amount) + noise * amount;
-        self.previous = self.filtered * slew + self.previous * (1.0 - slew);
+        // A single zero crossing still drives the original slew response.
+        // On sustained silence both stages would hold the last noise value.
+        let silent = source.abs() < crate::noise::DENORMAL_THRESHOLD;
+        if self.silent && silent {
+            self.filtered = crate::math::release(self.filtered);
+            self.previous = crate::math::release(self.previous);
+        } else {
+            let noise = (self.walk * (0.2 - settings.dynamics * 0.125) * sample.abs()).sin();
+            let amount = slew * 2.472;
+            let amount = (amount * amount).min(1.0);
+            self.filtered = self.filtered * (1.0 - amount) + noise * amount;
+            self.previous = self.filtered * slew + self.previous * (1.0 - slew);
+        }
+        self.silent = silent;
         self.previous * settings.wet + dry * (1.0 - settings.wet)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_sustained_silence_releases_both_histories() {
+        let mut channel = Channel {
+            filtered: -0.25,
+            previous: 0.75,
+            ..Channel::default()
+        };
+        let settings = Settings::new([0.5; 3], 44_100.0);
+        // An isolated zero and a very quiet signal both keep the original
+        // response. Denormal protection can make a true zero look louder.
+        for input in [0.0, 1e-12, 0.0] {
+            channel.process(input, crate::noise::denormal(input, 42), 42, &settings);
+        }
+        assert!((channel.previous - 0.75).abs() < 1e-9);
+        let previous = channel.previous;
+        let filtered = channel.filtered;
+        channel.process(
+            0.0,
+            crate::noise::denormal(0.0, u32::MAX),
+            u32::MAX,
+            &settings,
+        );
+        assert_eq!(channel.previous, crate::math::release(previous));
+        assert_eq!(channel.filtered, crate::math::release(filtered));
     }
 }

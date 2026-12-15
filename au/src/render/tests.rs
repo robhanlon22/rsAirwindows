@@ -92,6 +92,33 @@ fn render_bus(unit: &Plugin, bus: u32, sample_time: f64, frames: u32) -> i32 {
 }
 
 #[test]
+fn wet_bypass_cached_and_reset_paths_reuse_storage() -> Status {
+    use crate::kernel::MAX_CHANGES;
+    use allocation_counter::{AllocationInfo, measure};
+
+    let (unit, _, config) = setup();
+    *unit.setup.borrow_mut() = config;
+    unit.initialize()?;
+    let events: Vec<_> = (1..=MAX_CHANGES as u32)
+        .rev()
+        .map(|i| crate::schedule::event(i, (i % 2) as f32))
+        .collect();
+    let activity = measure(|| {
+        for bypass in [false, true] {
+            unit.controls.bypass.store(bypass, Relaxed);
+            assert_eq!(crate::schedule::submit(&unit, &events), 0);
+            for _ in 0..2 {
+                assert_eq!(render_at(&unit, 0.0, MAX_CHANGES as u32 + 1), 0);
+            }
+            assert_eq!(crate::reset(&unit, 0, 0), 0);
+        }
+    });
+    assert_eq!(activity, AllocationInfo::default());
+    assert_eq!(PULLS.get(), 2);
+    Ok(())
+}
+
+#[test]
 fn a_new_pull_starts_without_the_previous_output_silence_hint() -> Status {
     let (_, mut kernel, config) = setup();
     let mut list = buffers();
@@ -255,10 +282,7 @@ fn scheduled_batch_belongs_only_to_the_notified_render() -> Status {
             && let Some(value) = EVENTS.take()
         {
             let batch = [schedule::event(0, 0.1), schedule::event(6, value)];
-            RESULT.set(UNIT.with(|unit| {
-                // SAFETY: The two events live until parameters returns.
-                unsafe { schedule::parameters(unit, batch.as_ptr(), 2) }
-            }));
+            RESULT.set(UNIT.with(|unit| schedule::submit(unit, &batch)));
         }
         0
     }

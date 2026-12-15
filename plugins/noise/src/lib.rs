@@ -44,7 +44,7 @@ impl Channel {
         self.walk.step(seed, turn, cutoff, lane);
         let [a, b] = self.walk.filters;
         let x = a + b;
-        self.rumble[lane] = self.rumble[lane] * (1.0 - rumble) + x * rumble;
+        self.rumble[lane] = airwindows_dsp::math::one_pole(self.rumble[lane], x, rumble);
         (x - (self.rumble[0] + self.rumble[1])) * (1.0 - rumble)
     }
 }

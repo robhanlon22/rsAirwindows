@@ -50,7 +50,7 @@ impl State {
         let offset = 0.666666666666666 + (1.0 - side.abs()) * -0.33333333333333;
         let amount = offset.clamp(0.0, 1.0) * cutoff;
         // The original selector never alternates. One history runs at full rate.
-        self.side_bass = self.side_bass * (1.0 - amount) + side * amount;
+        self.side_bass = math::one_pole(self.side_bass, side, amount);
         side - self.side_bass
     }
 }

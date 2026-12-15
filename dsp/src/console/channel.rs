@@ -53,7 +53,7 @@ impl Slew {
 }
 
 pub fn highpass(sample: f64, bass: &mut f64, amount: f64) -> f64 {
-    *bass = *bass * (1.0 - amount) + sample * amount;
+    *bass = crate::math::one_pole(*bass, sample, amount);
     sample - *bass
 }
 

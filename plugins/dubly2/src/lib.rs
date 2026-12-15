@@ -5,7 +5,7 @@
     reason = "Keep the rounded coefficients used by the original processor"
 )]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise, tape};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -24,10 +24,8 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 
 #[derive(Debug, Default)]
 struct State {
-    iir_enc_l: f64,
-    iir_dec_l: f64,
-    iir_enc_r: f64,
-    iir_dec_r: f64,
+    encoders: [f64; 2],
+    decoders: [f64; 2],
     noise: noise::Stereo,
 }
 
@@ -40,82 +38,32 @@ impl Kernel<7> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[
-            control_enc_amnt,
-            control_enc_freq,
-            control_tape_drv,
-            control_dec_amnt,
-            control_dec_freq,
-            control_out_pad,
-            control_dry_wet,
-        ] = params;
-        let overallscale = math::scale(sample_rate);
-        let dubly_amount = f64::powf(f64::from(control_enc_amnt), 3.0) * 0.25;
-        let iir_enc_freq = f64::from(control_enc_freq) / overallscale;
-        let tape_drv = f64::from(control_tape_drv) * 2.0 + 1.0;
-        let outly_amount = f64::powf(f64::from(control_dec_amnt), 3.0) * 0.25;
-        let iir_dec_freq = f64::from(control_dec_freq) / overallscale;
-        let mut out_pad = f64::from(control_out_pad) * 2.0 + 1.0;
-        if tape_drv > 1.0 {
-            out_pad += 0.005;
+        let [enc_amount, enc_freq, drive, dec_amount, dec_freq, pad, wet] = params.map(f64::from);
+        let scale = math::scale(sample_rate);
+        let encode = enc_amount.powf(3.0) * 0.25;
+        let decode = dec_amount.powf(3.0) * 0.25;
+        let enc_freq = enc_freq / scale;
+        let dec_freq = dec_freq / scale;
+        let drive = drive * 2.0 + 1.0;
+        let mut pad = pad * 2.0 + 1.0;
+        if drive > 1.0 {
+            pad += 0.005;
         }
-        let wet = f64::from(control_dry_wet);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*left_sample, *right_sample);
-            let [mut input_sample_l, mut input_sample_r] = dry;
-            self.iir_enc_l = self.iir_enc_l * (1.0 - iir_enc_freq) + input_sample_l * iir_enc_freq;
-            self.iir_enc_r = self.iir_enc_r * (1.0 - iir_enc_freq) + input_sample_r * iir_enc_freq;
-            let mut doubly: f64 = input_sample_l - self.iir_enc_l;
-            doubly = doubly.clamp(-1.0, 1.0);
-            if doubly > 0.0 {
-                doubly = f64::ln(1.0 + 255.0 * f64::abs(doubly)) / 2.40823996531;
-            }
-            if doubly < 0.0 {
-                doubly = -f64::ln(1.0 + 255.0 * f64::abs(doubly)) / 2.40823996531;
-            }
-            input_sample_l += doubly * dubly_amount;
-            doubly = input_sample_r - self.iir_enc_r;
-            doubly = doubly.clamp(-1.0, 1.0);
-            if doubly > 0.0 {
-                doubly = f64::ln(1.0 + 255.0 * f64::abs(doubly)) / 2.40823996531;
-            }
-            if doubly < 0.0 {
-                doubly = -f64::ln(1.0 + 255.0 * f64::abs(doubly)) / 2.40823996531;
-            }
-            input_sample_r += doubly * dubly_amount;
-            if tape_drv > 1.0 {
-                input_sample_l *= tape_drv;
-                input_sample_r *= tape_drv;
-            }
-            input_sample_l = input_sample_l.clamp(-1.57079633, 1.57079633);
-            input_sample_l = f64::sin(input_sample_l);
-            input_sample_r = input_sample_r.clamp(-1.57079633, 1.57079633);
-            input_sample_r = f64::sin(input_sample_r);
-            if out_pad > 1.0 {
-                input_sample_l /= out_pad;
-                input_sample_r /= out_pad;
-            }
-            self.iir_dec_l = self.iir_dec_l * (1.0 - iir_dec_freq) + input_sample_l * iir_dec_freq;
-            self.iir_dec_r = self.iir_dec_r * (1.0 - iir_dec_freq) + input_sample_r * iir_dec_freq;
-            doubly = input_sample_l - self.iir_dec_l;
-            doubly = doubly.clamp(-1.0, 1.0);
-            if doubly > 0.0 {
-                doubly = f64::ln(1.0 + 255.0 * f64::abs(doubly)) / 2.40823996531;
-            }
-            if doubly < 0.0 {
-                doubly = -f64::ln(1.0 + 255.0 * f64::abs(doubly)) / 2.40823996531;
-            }
-            input_sample_l -= doubly * outly_amount;
-            doubly = input_sample_r - self.iir_dec_r;
-            doubly = doubly.clamp(-1.0, 1.0);
-            if doubly > 0.0 {
-                doubly = f64::ln(1.0 + 255.0 * f64::abs(doubly)) / 2.40823996531;
-            }
-            if doubly < 0.0 {
-                doubly = -f64::ln(1.0 + 255.0 * f64::abs(doubly)) / 2.40823996531;
-            }
-            input_sample_r -= doubly * outly_amount;
-            let mixed = math::mix(dry, [input_sample_l, input_sample_r], wet);
+            let processed = std::array::from_fn(|ch| {
+                let mut x = dry[ch];
+                x += tape::log_highs(x, &mut self.encoders[ch], enc_freq) * encode;
+                if drive > 1.0 {
+                    x *= drive;
+                }
+                x = x.clamp(-1.57079633, 1.57079633).sin();
+                if pad > 1.0 {
+                    x /= pad;
+                }
+                x - tape::log_highs(x, &mut self.decoders[ch], dec_freq) * decode
+            });
+            let mixed = math::mix(dry, processed, wet);
             [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }
     }

@@ -29,7 +29,7 @@ fn shape_low(mut x: f64, stages: &mut [f64; 5], amount: f64, trim: f64) -> f64 {
     for low in stages {
         let offset = (1.0 + TIGHT + (1.0 - x.abs()) * TIGHT).clamp(0.0, 1.0);
         let cutoff = offset * amount;
-        *low = *low * (1.0 - cutoff) + x * cutoff;
+        *low = math::one_pole(*low, x, cutoff);
         x -= *low;
         // These are successive operations. Large negative values may
         // cross zero on the first sine and go through the second as well.

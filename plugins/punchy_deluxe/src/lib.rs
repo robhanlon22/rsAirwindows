@@ -51,8 +51,13 @@ impl Kernel<10> for State {
         let tuning = 0.618 + scale * 0.0055;
         let guitar::Deluxe { gains, drive, pad } = guitar::Deluxe::from_bands(params);
         let poles = (drive * 11.0) as usize;
+        self.eq.prepare(poles, left.len(), |stage| {
+            for channel in &mut self.stages {
+                channel[stage] = Default::default();
+            }
+        });
         for (l, r) in left.iter_mut().zip(right) {
-            let mut frame = self.noise.input(*l, *r);
+            let mut frame = self.noise.high_gain_input(*l, *r);
             for stage in 0..poles {
                 frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
                 for (ch, x) in frame.iter_mut().enumerate() {

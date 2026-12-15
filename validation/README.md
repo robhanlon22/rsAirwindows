@@ -82,13 +82,18 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Processor | Corrected behavior |
 | --- | --- |
 | AverMatrix | All ten taps contribute at maximum width. Dry gain stays at unity when the wet signal is inverted. |
-| BassAmp | The left filter adds its own correction term in both phases. |
+| BassAmp | The left filter adds its own correction term in both phases. Double precision uses the single-precision resonator weights, which sum to unity. |
 | Cabs | Advance both speaker histories through tap 87. The old shift stopped at tap 82, so the four longest responses lost their final taps. |
+| ChimeyGuitar2, PointyDeluxe, PointyDeluxe2, PunchyDeluxe and PunchyDeluxe2 | Reduce the input noise floor before high gain. Preserve output dither and random draw order. |
 | Compresaturator | The 32-bit path updates each compression envelope separately before advancing the buffer index. It keeps its original cubic range control and dither. |
 | ConsoleX3 and ConsoleX3Mono | The compressor waits for a positive smoothed threshold before dividing by it, preventing a startup pulse. |
+| Creature and XLowpass | Preserve digital silence on input so the feedback stages cannot start oscillating from denormal noise. Both clear tiny values in the cascade. On sustained silence XLowpass gradually reduces excess loop gain. |
 | DeBess | The second phase checks its own gain ratio on each channel. |
+| DeRez and DeRez2 | Feed the original input to the sample clock. Even a tiny positive offset could round up to a full step while resolution was smoothing. |
+| Dirt, Edge, Highpass2 and Lowpass2 | Allow exactly zero cutoff and decay stored values. The two cascades also release when the input-dependent coefficient hits its floor. |
 | Disintegrate | Preserve delay and output filter levels when Top dB changes. The offline reference converts the whole delay buffer while Rust converts only the taps it reads. |
 | Distance | Rescale the last sample and slope by the ratio of the new slew scale to the previous one. The two postfilters already store unscaled audio. |
+| Distance2 | Remove the zero-input response of the asymmetric drive after matching its slew limits, gain and smoothing. |
 | EveryConsole | Scale the normalized selector before the integer conversion so all twelve consoles are audible. |
 | Highpass and Lowpass | In the single-precision path, measure the exponent of the filtered output and add dither to that same sample. |
 | Huge, Pafnuty and Pafnuty2 | Limit the Chebyshev polynomial inputs to [−1, 1] to prevent extreme harmonic gain on overload. Preserve the unclipped direct signal. Huge applies its trim before splitting the two paths. |
@@ -103,6 +108,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Shape | Initialize the low-pass filter history to zero on construction and carry it across block boundaries. |
 | Slew4 | Each channel interpolates using its own filter depth. |
 | SoftClock3 | Recompute swing from Flavor each block, including blocks where the tempo is unchanged. |
+| Texturize and TexturizeMS | Release both retained filter values after two consecutive silent samples on a channel, mid or side. Test for silence before injecting noise. |
 | Ultralight3 | Zero damping bypasses the reverb matrix before the wet and dry signals mix. |
 | ZHighpass | The 64-bit path applies input trim once. |
 
