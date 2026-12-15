@@ -48,6 +48,22 @@ impl Default for State {
     }
 }
 
+const MIN_STEP: f64 = 1.0 / 4096.0;
+
+// Pockey uses log(255) on the way in and base 256 on the way out.
+// At the minimum step the encoded peak spans ceil(4096 ln(256)/ln(255)) bins.
+fn quantize_mu_law(input: f64, step: f64) -> f64 {
+    let compressed = (1.0 + 255.0 * input.abs().min(1.0)).ln() / 255.0_f64.ln();
+    // With the default binary step every whole-bin subtraction is exact.
+    let rounded = if step == MIN_STEP && compressed >= MIN_STEP {
+        (compressed / MIN_STEP).ceil() * MIN_STEP
+    } else {
+        crate::de_rez::round_away_with_limit::<4099>(compressed, step)
+    };
+    let level = (rounded * (1.0 - step)).min(1.0);
+    ((256.0_f64.powf(level) - 1.0) / 255.0).copysign(input)
+}
+
 impl Kernel<3> for State {
     fn render(
         &mut self,
@@ -65,8 +81,7 @@ impl Kernel<3> for State {
             * (0.6180339887498949 - freq_min)
             + freq_min;
         self.rez_a = self.rez_b;
-        self.rez_b =
-            f64::powf(f64::from(control_de_rez) * 0.6180339887498949, 3.0) + 0.000244140625;
+        self.rez_b = f64::powf(f64::from(control_de_rez) * 0.6180339887498949, 3.0) + MIN_STEP;
         let wet = f64::from(control_dry_wet);
         for (left_sample, right_sample, ramp) in crate::ramp::frames(left, right) {
             let [mut input_sample_l, mut input_sample_r] =
@@ -75,62 +90,8 @@ impl Kernel<3> for State {
             let dry_sample_r: f64 = input_sample_r;
             let freq: f64 = ramp.between(self.freq_a, self.freq_b);
             let rez: f64 = ramp.between(self.rez_a, self.rez_b);
-            input_sample_l = input_sample_l.clamp(-1.0, 1.0);
-            if input_sample_l > 0.0 {
-                input_sample_l = f64::ln(1.0 + 255.0 * f64::abs(input_sample_l)) / f64::ln(255.0);
-            }
-            if input_sample_l < 0.0 {
-                input_sample_l = -f64::ln(1.0 + 255.0 * f64::abs(input_sample_l)) / f64::ln(255.0);
-            }
-            input_sample_r = input_sample_r.clamp(-1.0, 1.0);
-            if input_sample_r > 0.0 {
-                input_sample_r = f64::ln(1.0 + 255.0 * f64::abs(input_sample_r)) / f64::ln(255.0);
-            }
-            if input_sample_r < 0.0 {
-                input_sample_r = -f64::ln(1.0 + 255.0 * f64::abs(input_sample_r)) / f64::ln(255.0);
-            }
-            let mut offset: f64 = input_sample_l;
-            if input_sample_l > 0.0 {
-                while offset > 0.0 {
-                    offset -= rez;
-                }
-                input_sample_l -= offset;
-            }
-            if input_sample_l < 0.0 {
-                while offset < 0.0 {
-                    offset += rez;
-                }
-                input_sample_l -= offset;
-            }
-            input_sample_l *= 1.0 - rez;
-            offset = input_sample_r;
-            if input_sample_r > 0.0 {
-                while offset > 0.0 {
-                    offset -= rez;
-                }
-                input_sample_r -= offset;
-            }
-            if input_sample_r < 0.0 {
-                while offset < 0.0 {
-                    offset += rez;
-                }
-                input_sample_r -= offset;
-            }
-            input_sample_r *= 1.0 - rez;
-            input_sample_l = input_sample_l.clamp(-1.0, 1.0);
-            if input_sample_l > 0.0 {
-                input_sample_l = (f64::powf(256.0, f64::abs(input_sample_l)) - 1.0) / 255.0;
-            }
-            if input_sample_l < 0.0 {
-                input_sample_l = -(f64::powf(256.0, f64::abs(input_sample_l)) - 1.0) / 255.0;
-            }
-            input_sample_r = input_sample_r.clamp(-1.0, 1.0);
-            if input_sample_r > 0.0 {
-                input_sample_r = (f64::powf(256.0, f64::abs(input_sample_r)) - 1.0) / 255.0;
-            }
-            if input_sample_r < 0.0 {
-                input_sample_r = -(f64::powf(256.0, f64::abs(input_sample_r)) - 1.0) / 255.0;
-            }
+            input_sample_l = quantize_mu_law(input_sample_l, rez);
+            input_sample_r = quantize_mu_law(input_sample_r, rez);
             self.position_l += freq;
             let mut output_sample: f64 = self.held_sample_l;
             if self.position_l > 1.0 {
@@ -171,6 +132,30 @@ impl Kernel<3> for State {
                 wet,
             );
             [*left_sample, *right_sample] = self.noise.output(mixed, precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{quantize_mu_law, MIN_STEP};
+
+    #[test]
+    fn default_and_automated_steps_preserve_mu_law_rounding() {
+        // At 0.997 the encoded input requires 4,097 subtractions.
+        // Using a remainder at the automated setting would change low bits.
+        for step in [MIN_STEP, MIN_STEP + 1e-12] {
+            for input in [1e-8_f64, 0.125, 0.5, 0.997, 1.0, 2.0] {
+                let encoded = (1.0 + 255.0 * input.min(1.0)).ln() / 255.0_f64.ln();
+                let mut residual = encoded;
+                while residual > 0.0 {
+                    residual -= step;
+                }
+                let level = ((encoded - residual) * (1.0 - step)).min(1.0);
+                let expected = (256.0_f64.powf(level) - 1.0) / 255.0;
+                assert_eq!(quantize_mu_law(input, step), expected);
+                assert_eq!(quantize_mu_law(-input, step), -expected);
+            }
         }
     }
 }

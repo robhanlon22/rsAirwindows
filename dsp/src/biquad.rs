@@ -31,14 +31,6 @@ pub(crate) struct Stereo {
 }
 
 impl Stereo {
-    // Edge can jump between opposite ends of the spectrum in a single
-    // sample. Limit the old integrators before applying its new coefficients.
-    pub(crate) fn retune_lowpass(&mut self) {
-        bound_pair::<4>(&mut self.s_l1, &mut self.s_l2);
-        bound_pair::<4>(&mut self.s_r1, &mut self.s_r2);
-        self.tune_lowpass();
-    }
-
     pub(crate) fn tune_bandpass(&mut self, frequency: f64, resonance: f64) {
         self.freq = frequency;
         self.reso = resonance;
@@ -75,6 +67,51 @@ impl Stereo {
         self.s_r1 = x * self.a1 - y * self.b1 + self.s_r2;
         self.s_r2 = x * self.a2 - y * self.b2;
         y
+    }
+}
+
+/// Retune the seven low-pass sections in Dirt and Edge. Keep steady
+/// coefficients and their filter state untouched across block boundaries.
+pub(crate) fn retune_drive(filters: &mut [Stereo; 7], cutoff: f64) {
+    if filters[0].freq == cutoff {
+        return;
+    }
+    for (filter, q) in filters.iter_mut().zip(crate::filters::limits::SEVEN) {
+        bound_pair::<4>(&mut filter.s_l1, &mut filter.s_l2);
+        bound_pair::<4>(&mut filter.s_r1, &mut filter.s_r2);
+        filter.freq = cutoff;
+        filter.reso = q;
+        filter.tune_lowpass();
+    }
+    // Only the last section feeds the output directly.
+    let stage = &mut filters[6];
+    bound_retune::<4, 4>(
+        stage.b1,
+        stage.b2,
+        [
+            (&mut stage.s_l1, &mut stage.s_l2),
+            (&mut stage.s_r1, &mut stage.s_r2),
+        ],
+    );
+}
+
+/// When the new poles approach DC or Nyquist, a mismatch between the
+/// previous integrators can ring for hundreds of samples even if both are
+/// small. Scale the pair together, only when coefficients change.
+pub(crate) fn bound_retune<const LIMIT: u16, const TARGET: u16>(
+    b1: f64,
+    b2: f64,
+    channels: [(&mut f64, &mut f64); 2],
+) {
+    let pole_distance = (1.0 - b1.abs() + b2).sqrt();
+    let headroom = f64::from(LIMIT) * pole_distance;
+    for (first, second) in channels {
+        let mismatch = (*first - b1.signum() * *second).abs();
+        if mismatch > headroom {
+            let gain = f64::from(TARGET) * pole_distance / mismatch;
+            *first *= gain;
+            *second *= gain;
+        }
     }
 }
 

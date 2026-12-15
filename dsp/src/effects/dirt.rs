@@ -40,14 +40,7 @@ impl Kernel<5> for State {
         let gain = 1.0 - (1.0 - gain).powf(2.0) + 1.0;
         let cutoff = (lowpass * 25000.0 / rate).clamp(0.001, 0.49);
         let amount = (highpass.powf(3.0) * 0.5).max(1e-8) / crate::math::scale(rate);
-        let resonance = [
-            4.46570214, 1.51387132, 0.93979296, 0.70710678, 0.59051105, 0.52972649, 0.50316379,
-        ];
-        for (filter, q) in self.filters.iter_mut().zip(resonance) {
-            filter.freq = cutoff;
-            filter.reso = q;
-            filter.tune_lowpass();
-        }
+        crate::biquad::retune_drive(&mut self.filters, cutoff);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let dry = [*l, *r];

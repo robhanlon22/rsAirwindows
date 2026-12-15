@@ -36,6 +36,11 @@ impl Reducer {
     pub(crate) fn sample_and_hold(&mut self, input: [f64; 2], target: &Settings) -> [f64; 2] {
         self.rate = (self.rate * 999.0 + target.rate) / 1000.0;
         self.step = (self.step * 999.0 + target.step) / 1000.0;
+        // At full resolution the smoother can settle on a subnormal
+        // indefinitely. Quantization is already bypassed below 0.0005.
+        if self.step < f64::MIN_POSITIVE {
+            self.step = 0.0;
+        }
         self.position += self.rate;
         let previous = std::mem::replace(&mut self.previous_input, input);
         if self.position <= 1.0 {
@@ -59,18 +64,39 @@ impl Reducer {
 }
 
 pub(crate) fn round_away(sample: f64, step: f64) -> f64 {
-    const MAX_BINS: u32 = 4096;
+    // Keep the original subtraction rounding through at least ±2.048 at
+    // every active DeRez resolution, including on overloaded signals.
+    round_away_with_limit::<4096>(sample, step)
+}
+
+pub(crate) fn round_away_with_limit<const MAX_BINS: u32>(sample: f64, step: f64) -> f64 {
     let magnitude = sample.abs();
-    // Repeated subtraction determines which side of an exact bin boundary
-    // a sample lands on. Keep it through at least ±2.048 at every active
-    // resolution. Beyond the budget, skip whole bins with one remainder.
     // At extreme levels a direct subtraction can round back to its input.
     let mut offset = if magnitude > step * f64::from(MAX_BINS) {
         magnitude % step
     } else {
         magnitude
     };
-    // Accumulated rounding can leave a tiny positive residual after MAX_BINS.
+
+    // Within one exponent the spacing of f64 values is constant. Take
+    // one real step first (a halfway result rounds to an even mantissa),
+    // then skip equal rounded steps down to the next power of two. Never
+    // skip across it, since the rounding changes there.
+    const EXPONENT: u64 = 0x7ff << 52;
+    for _ in 0..MAX_BINS.ilog2() {
+        if offset <= 32.0 * step {
+            break;
+        }
+        offset -= step;
+        let boundary = f64::from_bits(offset.to_bits() & EXPONENT);
+        let stride = offset - (offset - step);
+        // Leave the last stride to a real subtraction. Rounding at the
+        // boundary itself can land one representable value below it.
+        let count = (((offset - boundary) / stride).ceil() - 1.0).max(0.0);
+        offset -= count * stride;
+    }
+    // Direct subtraction is cheaper for the last few steps. Preserve an
+    // extra step when rounding leaves a tiny positive residual.
     for _ in 0..=MAX_BINS {
         if offset <= 0.0 {
             break;
@@ -206,7 +232,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn full_resolution_clears_the_decaying_step_before_it_stays_subnormal() {
+        let mut reducer = Reducer {
+            step: f64::MIN_POSITIVE,
+            ..Reducer::default()
+        };
+        let full = Settings::new(1.0, 1.0, 48_000.0);
+        reducer.sample_and_hold([0.0; 2], &full);
+        assert_eq!(reducer.step, 0.0);
+
+        let nearest = Settings::new(1.0, 1.0_f32.next_down(), 48_000.0);
+        reducer.sample_and_hold([0.0; 2], &nearest);
+        assert_eq!(reducer.step, nearest.step / 1000.0);
+    }
+
+    #[test]
     fn quantization_preserves_repeated_subtraction_at_bin_boundaries() {
+        // At the transition through 1.0 a skipped final subtraction can
+        // leave a positive residual and incorrectly select the next bin.
+        let edge = 1.0882352941176467;
+        assert_eq!(round_away(edge, 0.02941176470588233), edge);
+        assert_eq!(
+            round_away(1.5000869545430093, 0.005495461038934252),
+            1.500260863629047
+        );
         // Five subtractions of 0.2 leave a tiny positive offset, so the
         // reference takes one more step. Direct division would return 1.0.
         for sign in [-1.0, 1.0] {
@@ -216,6 +265,33 @@ mod tests {
                 sign * 4.096_999_999_999_702
             );
             assert_eq!(round_away(sign * 512.0625, 0.125), sign * 512.125);
+        }
+    }
+
+    #[test]
+    fn skipped_steps_match_individual_subtractions_bit_for_bit() {
+        // The last step size produces halfway rounding between 1 and 2.
+        let steps = [
+            1.0 / 4096.0,
+            0.00051,
+            0.0016666666666667,
+            1.0 / 1024.0 + f64::EPSILON / 2.0,
+        ];
+        for step in steps {
+            for bins in [32, 33, 127, 256, 511, 1024, 1536, 2048, 4095] {
+                let edge = f64::from(bins) * step;
+                for magnitude in [edge.next_down(), edge, edge.next_up()] {
+                    let mut offset = magnitude;
+                    while offset > 0.0 {
+                        offset -= step;
+                    }
+                    for sign in [-1.0, 1.0] {
+                        let expected = sign * (magnitude - offset);
+                        let actual = round_away(sign * magnitude, step);
+                        assert_eq!(actual.to_bits(), expected.to_bits(), "{magnitude} / {step}");
+                    }
+                }
+            }
         }
     }
 

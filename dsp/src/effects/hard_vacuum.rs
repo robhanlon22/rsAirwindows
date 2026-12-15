@@ -127,6 +127,11 @@ impl Kernel<5> for State {
                     input_sample_r = input_sample_r * (1.0 - negative + skew_r)
                         - bridgerectifier_r * (negative + skew_r);
                 }
+                // Aura adds a slew term to both mix weights. At high drive
+                // it can multiply the previous stage's peak four times.
+                // Bound only the wet cascade, leaving the dry path intact.
+                input_sample_l = input_sample_l.clamp(-16.0, 16.0);
+                input_sample_r = input_sample_r.clamp(-16.0, 16.0);
                 countdown -= 1.0;
             }
             if out != 1.0 {

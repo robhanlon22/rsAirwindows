@@ -442,3 +442,78 @@ fn bass_feedback_recovers_from_an_overloaded_transient() {
         }
     }
 }
+
+#[test]
+fn rapid_cutoff_switches_do_not_amplify_dirt_filter_history() {
+    for single in [false, true] {
+        let mut processor = (effect("Dirt").create)();
+        // Switch again before the filter has settled.
+        for block in 0..24 {
+            let cutoff = f32::from(block % 2 == 0);
+            let params = [1.0, cutoff, 1.0, 1.0, 1.0];
+            let mut left = [1.0; 11];
+            let mut right = [-1.0; 11];
+            if single {
+                processor.process_f32(44100., &params, &mut left, &mut right);
+            } else {
+                processor.process(44100., &params, &mut left, &mut right);
+            }
+            assert!(left.iter().chain(&right).all(|x| x.abs() < 16.0));
+        }
+    }
+}
+
+#[test]
+fn extreme_levels_and_polarity_changes_cannot_poison_later_blocks() {
+    // Hold a DC level, reverse polarity every sample, then let the state
+    // decay. Check the wet signal and history without a reset between phases.
+    for (name, peak, limit) in [
+        ("Console8BussHype", 64.0, 128.0),
+        ("Console8BussIn", 64.0, 128.0),
+        ("Console8ChannelHype", 64.0, 128.0),
+        ("Console8ChannelIn", 64.0, 128.0),
+        ("Console8LiteBuss", 64.0, 128.0),
+        ("Console8LiteChannel", 64.0, 128.0),
+        ("Console8SubHype", 64.0, 128.0),
+        ("Console8SubIn", 64.0, 128.0),
+        ("ToTape5", 64.0, 128.0),
+        ("FatEQ", 64.0, 1.0),
+        ("HardVacuum", 1.0, 16.001),
+        ("PurestConsole3Buss", 64.0, 32.001),
+        ("PurestConsole3Channel", 64.0, 2.0),
+        ("PurestWarm3", 8.0, 32.0),
+        ("RetroBass", 8.0, 256.0),
+        ("ConsoleR", 8.0, 128.0),
+        ("ConsoleRMono", 8.0, 128.0),
+    ] {
+        let desc = effect(name);
+        let params = match name {
+            "FatEQ" => vec![0., 0., 0., 0., 1.],
+            "ConsoleR" | "ConsoleRMono" => vec![0.5; desc.params.len()],
+            _ => vec![1.0; desc.params.len()],
+        };
+        for single in [false, true] {
+            let mut processor = (desc.create)();
+            for block in 0..24 {
+                let mut left: [f64; 256] = std::array::from_fn(|i| match block {
+                    0..=4 => peak,
+                    5..=10 if i % 2 == 0 => peak,
+                    5..=10 => -peak,
+                    _ => 0.0,
+                });
+                let mut right = left.map(|x| -x);
+                if single {
+                    processor.process_f32(44100., &params, &mut left, &mut right);
+                } else {
+                    processor.process(44100., &params, &mut left, &mut right);
+                }
+                for sample in left.iter().chain(&right) {
+                    assert!(
+                        sample.abs() <= limit,
+                        "{name} single={single} block={block} produced {sample}"
+                    );
+                }
+            }
+        }
+    }
+}

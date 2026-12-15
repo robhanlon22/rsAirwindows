@@ -203,6 +203,34 @@ impl State {
     }
 }
 
+/// The three biquads and final one-pole stage share a cutoff. Only the
+/// biquads use the clamped frequency. Keep their taps intact at steady settings.
+fn tune_crossover(stages: [&mut [f64; 11]; 3], frequency: f64, q: f64, sample_rate: f64) -> f64 {
+    let normalized = frequency.powf(3.0) * 20000.0 / sample_rate;
+    let cutoff = normalized.clamp(0.00025, 0.4999);
+    for (stage, scale) in stages.into_iter().zip([2.2469796, 0.80193774, 0.55495813]) {
+        let resonance = scale * q;
+        if stage[BIQ_FREQ] == cutoff && stage[BIQ_RESO] == resonance {
+            continue;
+        }
+        stage[BIQ_FREQ] = cutoff;
+        stage[BIQ_RESO] = resonance;
+        let k = (std::f64::consts::PI * cutoff).tan();
+        let norm = 1.0 / (1.0 + k / resonance + k * k);
+        stage[BIQ_A0] = k * k * norm;
+        stage[BIQ_A1] = 2.0 * stage[BIQ_A0];
+        stage[BIQ_A2] = stage[BIQ_A0];
+        stage[BIQ_B1] = 2.0 * (k * k - 1.0) * norm;
+        stage[BIQ_B2] = (1.0 - k / resonance + k * k) * norm;
+        let [.., b1, b2, l1, l2, r1, r2] = stage;
+        // Match the existing 64x per-stage headroom. If the stored energy
+        // would exceed it, allow room for four successive 2x EQ boosts.
+        crate::biquad::bound_retune::<64, 4>(*b1, *b2, [(l1, l2), (r1, r2)]);
+    }
+    let k = 2.0 - (2.0 * std::f64::consts::PI * normalized).cos();
+    -(k * k - 1.0).sqrt() + k
+}
+
 impl Kernel<17> for State {
     fn reset(&mut self) {
         *self = Self::initialize(Some(self));
@@ -266,114 +294,24 @@ impl Kernel<17> for State {
             let high_q: f64 = (1.0 + (highmid_ref - treble_ref)).clamp(0.125, 4.0);
             let mid_q: f64 = (1.0 + (lowmid_ref - highmid_ref)).clamp(0.125, 4.0);
             let low_q: f64 = (1.0 + (bass_ref - lowmid_ref)).clamp(0.125, 4.0);
-            self.high_a[BIQ_FREQ] = f64::powf(high_f, 3.0) * 20000.0 / sample_rate;
-            self.high_c[BIQ_FREQ] = {
-                self.high_b[BIQ_FREQ] = {
-                    self.high_a[BIQ_FREQ] = self.high_a[BIQ_FREQ].clamp(0.00025, 0.4999);
-                    self.high_a[BIQ_FREQ]
-                };
-                self.high_b[BIQ_FREQ]
-            };
-            let high_freq = f64::powf(high_f, 3.0) * 20000.0;
-            let mut omega: f64 = 2.0 * std::f64::consts::PI * (high_freq / sample_rate);
-            let mut biq_k: f64 = 2.0 - f64::cos(omega);
-            high_coef = -f64::sqrt(biq_k * biq_k - 1.0) + biq_k;
-            self.high_a[BIQ_RESO] = 2.2469796 * high_q;
-            self.high_b[BIQ_RESO] = 0.80193774 * high_q;
-            self.high_c[BIQ_RESO] = 0.55495813 * high_q;
-            self.mid_a[BIQ_FREQ] = f64::powf(mid_f, 3.0) * 20000.0 / sample_rate;
-            self.mid_c[BIQ_FREQ] = {
-                self.mid_b[BIQ_FREQ] = {
-                    self.mid_a[BIQ_FREQ] = self.mid_a[BIQ_FREQ].clamp(0.00025, 0.4999);
-                    self.mid_a[BIQ_FREQ]
-                };
-                self.mid_b[BIQ_FREQ]
-            };
-            let mid_freq = f64::powf(mid_f, 3.0) * 20000.0;
-            omega = 2.0 * std::f64::consts::PI * (mid_freq / sample_rate);
-            biq_k = 2.0 - f64::cos(omega);
-            mid_coef = -f64::sqrt(biq_k * biq_k - 1.0) + biq_k;
-            self.mid_a[BIQ_RESO] = 2.2469796 * mid_q;
-            self.mid_b[BIQ_RESO] = 0.80193774 * mid_q;
-            self.mid_c[BIQ_RESO] = 0.55495813 * mid_q;
-            self.low_a[BIQ_FREQ] = f64::powf(bass_f, 3.0) * 20000.0 / sample_rate;
-            self.low_c[BIQ_FREQ] = {
-                self.low_b[BIQ_FREQ] = {
-                    self.low_a[BIQ_FREQ] = self.low_a[BIQ_FREQ].clamp(0.00025, 0.4999);
-                    self.low_a[BIQ_FREQ]
-                };
-                self.low_b[BIQ_FREQ]
-            };
-            let low_freq = f64::powf(bass_f, 3.0) * 20000.0;
-            omega = 2.0 * std::f64::consts::PI * (low_freq / sample_rate);
-            biq_k = 2.0 - f64::cos(omega);
-            low_coef = -f64::sqrt(biq_k * biq_k - 1.0) + biq_k;
-            self.low_a[BIQ_RESO] = 2.2469796 * low_q;
-            self.low_b[BIQ_RESO] = 0.80193774 * low_q;
-            self.low_c[BIQ_RESO] = 0.55495813 * low_q;
-            biq_k = f64::tan(std::f64::consts::PI * self.high_a[BIQ_FREQ]);
-            let mut norm: f64 = 1.0 / (1.0 + biq_k / self.high_a[BIQ_RESO] + biq_k * biq_k);
-            self.high_a[BIQ_A0] = biq_k * biq_k * norm;
-            self.high_a[BIQ_A1] = 2.0 * self.high_a[BIQ_A0];
-            self.high_a[BIQ_A2] = self.high_a[BIQ_A0];
-            self.high_a[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.high_a[BIQ_B2] = (1.0 - biq_k / self.high_a[BIQ_RESO] + biq_k * biq_k) * norm;
-            biq_k = f64::tan(std::f64::consts::PI * self.high_b[BIQ_FREQ]);
-            norm = 1.0 / (1.0 + biq_k / self.high_b[BIQ_RESO] + biq_k * biq_k);
-            self.high_b[BIQ_A0] = biq_k * biq_k * norm;
-            self.high_b[BIQ_A1] = 2.0 * self.high_b[BIQ_A0];
-            self.high_b[BIQ_A2] = self.high_b[BIQ_A0];
-            self.high_b[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.high_b[BIQ_B2] = (1.0 - biq_k / self.high_b[BIQ_RESO] + biq_k * biq_k) * norm;
-            biq_k = f64::tan(std::f64::consts::PI * self.high_c[BIQ_FREQ]);
-            norm = 1.0 / (1.0 + biq_k / self.high_c[BIQ_RESO] + biq_k * biq_k);
-            self.high_c[BIQ_A0] = biq_k * biq_k * norm;
-            self.high_c[BIQ_A1] = 2.0 * self.high_c[BIQ_A0];
-            self.high_c[BIQ_A2] = self.high_c[BIQ_A0];
-            self.high_c[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.high_c[BIQ_B2] = (1.0 - biq_k / self.high_c[BIQ_RESO] + biq_k * biq_k) * norm;
-            biq_k = f64::tan(std::f64::consts::PI * self.mid_a[BIQ_FREQ]);
-            norm = 1.0 / (1.0 + biq_k / self.mid_a[BIQ_RESO] + biq_k * biq_k);
-            self.mid_a[BIQ_A0] = biq_k * biq_k * norm;
-            self.mid_a[BIQ_A1] = 2.0 * self.mid_a[BIQ_A0];
-            self.mid_a[BIQ_A2] = self.mid_a[BIQ_A0];
-            self.mid_a[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.mid_a[BIQ_B2] = (1.0 - biq_k / self.mid_a[BIQ_RESO] + biq_k * biq_k) * norm;
-            biq_k = f64::tan(std::f64::consts::PI * self.mid_b[BIQ_FREQ]);
-            norm = 1.0 / (1.0 + biq_k / self.mid_b[BIQ_RESO] + biq_k * biq_k);
-            self.mid_b[BIQ_A0] = biq_k * biq_k * norm;
-            self.mid_b[BIQ_A1] = 2.0 * self.mid_b[BIQ_A0];
-            self.mid_b[BIQ_A2] = self.mid_b[BIQ_A0];
-            self.mid_b[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.mid_b[BIQ_B2] = (1.0 - biq_k / self.mid_b[BIQ_RESO] + biq_k * biq_k) * norm;
-            biq_k = f64::tan(std::f64::consts::PI * self.mid_c[BIQ_FREQ]);
-            norm = 1.0 / (1.0 + biq_k / self.mid_c[BIQ_RESO] + biq_k * biq_k);
-            self.mid_c[BIQ_A0] = biq_k * biq_k * norm;
-            self.mid_c[BIQ_A1] = 2.0 * self.mid_c[BIQ_A0];
-            self.mid_c[BIQ_A2] = self.mid_c[BIQ_A0];
-            self.mid_c[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.mid_c[BIQ_B2] = (1.0 - biq_k / self.mid_c[BIQ_RESO] + biq_k * biq_k) * norm;
-            biq_k = f64::tan(std::f64::consts::PI * self.low_a[BIQ_FREQ]);
-            norm = 1.0 / (1.0 + biq_k / self.low_a[BIQ_RESO] + biq_k * biq_k);
-            self.low_a[BIQ_A0] = biq_k * biq_k * norm;
-            self.low_a[BIQ_A1] = 2.0 * self.low_a[BIQ_A0];
-            self.low_a[BIQ_A2] = self.low_a[BIQ_A0];
-            self.low_a[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.low_a[BIQ_B2] = (1.0 - biq_k / self.low_a[BIQ_RESO] + biq_k * biq_k) * norm;
-            biq_k = f64::tan(std::f64::consts::PI * self.low_b[BIQ_FREQ]);
-            norm = 1.0 / (1.0 + biq_k / self.low_b[BIQ_RESO] + biq_k * biq_k);
-            self.low_b[BIQ_A0] = biq_k * biq_k * norm;
-            self.low_b[BIQ_A1] = 2.0 * self.low_b[BIQ_A0];
-            self.low_b[BIQ_A2] = self.low_b[BIQ_A0];
-            self.low_b[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.low_b[BIQ_B2] = (1.0 - biq_k / self.low_b[BIQ_RESO] + biq_k * biq_k) * norm;
-            biq_k = f64::tan(std::f64::consts::PI * self.low_c[BIQ_FREQ]);
-            norm = 1.0 / (1.0 + biq_k / self.low_c[BIQ_RESO] + biq_k * biq_k);
-            self.low_c[BIQ_A0] = biq_k * biq_k * norm;
-            self.low_c[BIQ_A1] = 2.0 * self.low_c[BIQ_A0];
-            self.low_c[BIQ_A2] = self.low_c[BIQ_A0];
-            self.low_c[BIQ_B1] = 2.0 * (biq_k * biq_k - 1.0) * norm;
-            self.low_c[BIQ_B2] = (1.0 - biq_k / self.low_c[BIQ_RESO] + biq_k * biq_k) * norm;
+            high_coef = tune_crossover(
+                [&mut self.high_a, &mut self.high_b, &mut self.high_c],
+                high_f,
+                high_q,
+                sample_rate,
+            );
+            mid_coef = tune_crossover(
+                [&mut self.mid_a, &mut self.mid_b, &mut self.mid_c],
+                mid_f,
+                mid_q,
+                sample_rate,
+            );
+            low_coef = tune_crossover(
+                [&mut self.low_a, &mut self.low_b, &mut self.low_c],
+                bass_f,
+                low_q,
+                sample_rate,
+            );
         }
         let bez_thresh = f64::powf(1.0 - f64::from(control_thresh), 4.0) * 8.0;
         let mut bez_rez = f64::powf(1.0 - f64::from(control_attack), 4.0) / overallscale;
@@ -963,6 +901,40 @@ impl Kernel<17> for State {
             [*left_sample, *right_sample] = self
                 .noise
                 .output([input_sample_l, input_sample_r], precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switching_to_the_lowest_cutoff_does_not_pump_silent_eq_stages() {
+        let mut state = State::default();
+        let mut left: [f64; 256] = std::array::from_fn(|i| (i as f64 * 0.37).sin());
+        let mut right = left.map(|x| -x);
+        state.render(
+            crate::Precision::Double,
+            44_100.0,
+            &[1.0; 17],
+            &mut left,
+            &mut right,
+        );
+
+        // Although the bands are muted, their histories keep running. Any
+        // stored resonance would become audible when the bands reopen.
+        left.fill(0.0);
+        right.fill(0.0);
+        state.render(
+            crate::Precision::Double,
+            44_100.0,
+            &[0.0; 17],
+            &mut left,
+            &mut right,
+        );
+        for stage in [state.mid_c, state.low_c] {
+            assert!(stage[BIQ_S_L1..].iter().all(|s| s.abs() < 4.0));
         }
     }
 }

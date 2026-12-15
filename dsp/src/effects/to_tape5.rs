@@ -297,10 +297,7 @@ impl Kernel<6> for State {
                         + randy * self.iir_mid_roller_cl;
                     highs_sample_l = input_sample_l - self.iir_mid_roller_al;
                     self.iir_head_bump_al += input_sample_l * 0.05;
-                    self.iir_head_bump_al -= self.iir_head_bump_al
-                        * self.iir_head_bump_al
-                        * self.iir_head_bump_al
-                        * head_bump_freq;
+                    crate::math::cubic_feedback(&mut self.iir_head_bump_al, head_bump_freq);
                     self.iir_head_bump_al = invrandy * self.iir_head_bump_al
                         + randy * self.iir_head_bump_bl
                         + randy * self.iir_head_bump_cl;
@@ -311,10 +308,7 @@ impl Kernel<6> for State {
                         + randy * self.iir_mid_roller_cr;
                     highs_sample_r = input_sample_r - self.iir_mid_roller_ar;
                     self.iir_head_bump_ar += input_sample_r * 0.05;
-                    self.iir_head_bump_ar -= self.iir_head_bump_ar
-                        * self.iir_head_bump_ar
-                        * self.iir_head_bump_ar
-                        * head_bump_freq;
+                    crate::math::cubic_feedback(&mut self.iir_head_bump_ar, head_bump_freq);
                     self.iir_head_bump_ar = invrandy * self.iir_head_bump_ar
                         + randy * self.iir_head_bump_br
                         + randy * self.iir_head_bump_cr;
@@ -327,10 +321,7 @@ impl Kernel<6> for State {
                         + randy * self.iir_mid_roller_cl;
                     highs_sample_l = input_sample_l - self.iir_mid_roller_bl;
                     self.iir_head_bump_bl += input_sample_l * 0.05;
-                    self.iir_head_bump_bl -= self.iir_head_bump_bl
-                        * self.iir_head_bump_bl
-                        * self.iir_head_bump_bl
-                        * head_bump_freq;
+                    crate::math::cubic_feedback(&mut self.iir_head_bump_bl, head_bump_freq);
                     self.iir_head_bump_bl = randy * self.iir_head_bump_al
                         + invrandy * self.iir_head_bump_bl
                         + randy * self.iir_head_bump_cl;
@@ -341,10 +332,7 @@ impl Kernel<6> for State {
                         + randy * self.iir_mid_roller_cr;
                     highs_sample_r = input_sample_r - self.iir_mid_roller_br;
                     self.iir_head_bump_br += input_sample_r * 0.05;
-                    self.iir_head_bump_br -= self.iir_head_bump_br
-                        * self.iir_head_bump_br
-                        * self.iir_head_bump_br
-                        * head_bump_freq;
+                    crate::math::cubic_feedback(&mut self.iir_head_bump_br, head_bump_freq);
                     self.iir_head_bump_br = randy * self.iir_head_bump_ar
                         + invrandy * self.iir_head_bump_br
                         + randy * self.iir_head_bump_cr;
@@ -357,10 +345,7 @@ impl Kernel<6> for State {
                         + invrandy * self.iir_mid_roller_cl;
                     highs_sample_l = input_sample_l - self.iir_mid_roller_cl;
                     self.iir_head_bump_cl += input_sample_l * 0.05;
-                    self.iir_head_bump_cl -= self.iir_head_bump_cl
-                        * self.iir_head_bump_cl
-                        * self.iir_head_bump_cl
-                        * head_bump_freq;
+                    crate::math::cubic_feedback(&mut self.iir_head_bump_cl, head_bump_freq);
                     self.iir_head_bump_cl = randy * self.iir_head_bump_al
                         + randy * self.iir_head_bump_bl
                         + invrandy * self.iir_head_bump_cl;
@@ -371,10 +356,7 @@ impl Kernel<6> for State {
                         + invrandy * self.iir_mid_roller_cr;
                     highs_sample_r = input_sample_r - self.iir_mid_roller_cr;
                     self.iir_head_bump_cr += input_sample_r * 0.05;
-                    self.iir_head_bump_cr -= self.iir_head_bump_cr
-                        * self.iir_head_bump_cr
-                        * self.iir_head_bump_cr
-                        * head_bump_freq;
+                    crate::math::cubic_feedback(&mut self.iir_head_bump_cr, head_bump_freq);
                     self.iir_head_bump_cr = randy * self.iir_head_bump_ar
                         + randy * self.iir_head_bump_br
                         + invrandy * self.iir_head_bump_cr;

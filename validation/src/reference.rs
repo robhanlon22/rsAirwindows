@@ -238,6 +238,21 @@ fn level_corrections(name: &str) -> &'static [(&'static str, &'static str)] {
             }
             int dscBuf =",
         )],
+        // Each reference process runs one rate and one Distance instance.
+        // The postfilters already use unscaled samples.
+        "Distance" => &[(
+            "softslew *= overallscale;",
+            r"softslew *= overallscale;
+            static double previousSlew = softslew;
+            if (softslew != previousSlew) {
+                const double scale = softslew / previousSlew;
+                lastL *= scale;
+                clampL *= scale;
+                lastR *= scale;
+                clampR *= scale;
+                previousSlew = softslew;
+            }",
+        )],
         "Pafnuty" | "Pafnuty2" => &[
             (
                 "inP2 = inputSampleL * inputSampleL;",

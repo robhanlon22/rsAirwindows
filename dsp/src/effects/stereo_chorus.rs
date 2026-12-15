@@ -59,6 +59,24 @@ impl State {
     }
 }
 
+fn delay(history: &mut [i32], cursor: usize, input: f64, depth: f64, sweep: f64) -> f64 {
+    let sample = (input * 8388352.0) as i32;
+    history[cursor] = sample;
+    history[cursor + 32760] = sample;
+    let offset = depth + depth * sweep.sin();
+    let start = cursor + offset.floor() as usize;
+    let fraction = offset - offset.floor();
+
+    // The air stage can drive adjacent taps to opposite i32 limits.
+    // Widen before subtracting and keep the per-tap integer truncation.
+    let a = i64::from(history[start]);
+    let b = i64::from(history[start + 1]);
+    let c = i64::from(history[start + 2]);
+    let weighted = (a as f64 * (1.0 - fraction)) as i64 + b + (c as f64 * fraction) as i64;
+    let correction = ((a - b) - (b - c)) / 50;
+    (weighted - correction) as f64 / 16776704.0
+}
+
 impl Kernel<2> for State {
     fn reset(&mut self) {
         *self = Self::initialize(Some(self));
@@ -114,61 +132,12 @@ impl Kernel<2> for State {
                 self.air_prev_r = input_sample_r;
                 input_sample_r += self.air_factor_r;
                 self.flip = !self.flip;
-                let mut temp_l: i32 = 0;
-                let mut temp_r: i32 = 0;
                 if self.gcount < 1 || self.gcount > 32760 {
                     self.gcount = 32760;
                 }
-                let mut count: i32 = self.gcount;
-                self.p_l[(count + 32760) as usize] = {
-                    self.p_l[count as usize] = (input_sample_l * 8388352.0) as i32;
-                    self.p_l[count as usize]
-                };
-                let mut offset: f64 = depth + depth * f64::sin(self.sweep_l);
-                count = i32::wrapping_add(count, f64::floor(offset) as i32);
-                temp_l = i32::wrapping_add(
-                    temp_l,
-                    (f64::from(self.p_l[count as usize]) * (1.0 - (offset - f64::floor(offset))))
-                        as i32,
-                );
-                temp_l = i32::wrapping_add(temp_l, self.p_l[(count + 1) as usize]);
-                temp_l = i32::wrapping_add(
-                    temp_l,
-                    (f64::from(self.p_l[(count + 2) as usize]) * (offset - f64::floor(offset)))
-                        as i32,
-                );
-                temp_l = i32::wrapping_sub(
-                    temp_l,
-                    (self.p_l[count as usize]
-                        - self.p_l[(count + 1) as usize]
-                        - (self.p_l[(count + 1) as usize] - self.p_l[(count + 2) as usize]))
-                        / 50,
-                );
-                count = self.gcount;
-                self.p_r[(count + 32760) as usize] = {
-                    self.p_r[count as usize] = (input_sample_r * 8388352.0) as i32;
-                    self.p_r[count as usize]
-                };
-                offset = depth + depth * f64::sin(self.sweep_r);
-                count = i32::wrapping_add(count, f64::floor(offset) as i32);
-                temp_r = i32::wrapping_add(
-                    temp_r,
-                    (f64::from(self.p_r[count as usize]) * (1.0 - (offset - f64::floor(offset))))
-                        as i32,
-                );
-                temp_r = i32::wrapping_add(temp_r, self.p_r[(count + 1) as usize]);
-                temp_r = i32::wrapping_add(
-                    temp_r,
-                    (f64::from(self.p_r[(count + 2) as usize]) * (offset - f64::floor(offset)))
-                        as i32,
-                );
-                temp_r = i32::wrapping_sub(
-                    temp_r,
-                    (self.p_r[count as usize]
-                        - self.p_r[(count + 1) as usize]
-                        - (self.p_r[(count + 1) as usize] - self.p_r[(count + 2) as usize]))
-                        / 50,
-                );
+                let cursor = self.gcount as usize;
+                input_sample_l = delay(&mut self.p_l, cursor, input_sample_l, depth, self.sweep_l);
+                input_sample_r = delay(&mut self.p_r, cursor, input_sample_r, depth, self.sweep_r);
                 self.sweep_l += speed;
                 self.sweep_r += speed;
                 if self.sweep_l > tupi {
@@ -178,8 +147,6 @@ impl Kernel<2> for State {
                     self.sweep_r -= tupi;
                 }
                 self.gcount -= 1;
-                input_sample_l = f64::from(temp_l) / 16776704.0;
-                input_sample_r = f64::from(temp_r) / 16776704.0;
                 self.interpolation.push([input_sample_l, input_sample_r]);
             }
             [input_sample_l, input_sample_r] = self.interpolation.frame();
@@ -188,4 +155,14 @@ impl Kernel<2> for State {
                 .output([input_sample_l, input_sample_r], precision);
         }
     }
+}
+
+#[test]
+fn extreme_taps_do_not_wrap_the_curvature_correction() {
+    let mut history = vec![0; 65536];
+    // A one-sample offset reads these taps. Both differences and the
+    // curvature exceed i32, even though the two weighted taps nearly cancel.
+    history[1..=3].copy_from_slice(&[i32::MAX, i32::MIN, i32::MAX]);
+    let corrected = delay(&mut history, 0, 0.0, 1.0, 0.0);
+    assert_eq!(corrected, -171_798_692.0 / 16776704.0);
 }

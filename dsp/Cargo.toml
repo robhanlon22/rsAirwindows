@@ -6,3 +6,6 @@ license = "MIT"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+allocation-counter = "0.8.1"

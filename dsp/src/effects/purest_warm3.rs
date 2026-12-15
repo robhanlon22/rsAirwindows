@@ -1,5 +1,5 @@
 //! PurestWarm3 · Airwindows (MIT)
-use crate::console::purest::Compensation;
+use crate::console::{curve::bias, purest::Compensation};
 use crate::{Descriptor, Kernel, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor =
@@ -9,11 +9,6 @@ pub(super) const DESCRIPTOR: Descriptor =
 struct State {
     noise: crate::noise::Stereo,
     compensation: [Compensation; 2],
-}
-
-fn bias(sample: f64, asymmetry: f64) -> f64 {
-    let x = sample * asymmetry;
-    (x * x * -0.166666666666666 * (x * x) + x) / asymmetry
 }
 
 impl Kernel<1> for State {

@@ -33,11 +33,23 @@ pub(crate) fn seven_buss(x: f64) -> f64 {
     (x * x.abs()).asin() / magnitude * 0.6180339887498949 + x.asin() * 0.381966011250105
 }
 
+/// The asymmetric fourth-power transfer used before transient compensation.
+/// Keep 12 dB of headroom in the biased signal, as in ChannelX. The caller
+/// handles zero gain before applying the inverse scale.
+pub(crate) fn bias(sample: f64, gain: f64) -> f64 {
+    let x = (sample * gain).clamp(-4.0, 4.0);
+    (x * x * -0.166666666666666 * (x * x) + x) / gain
+}
+
+// The ninth-order expansion diverges under overload. Keep the channel's
+// useful range and the bus's extra 6 dB of summing headroom.
 pub(crate) fn bit_shift_channel(x: f64) -> f64 {
+    let x = x.clamp(-4.0, 4.0);
     x + (x.powf(5.0) / 128.0 + x.powf(9.0) / 262144.0 - (x.powf(3.0) / 8.0 + x.powf(7.0) / 4096.0))
 }
 
 pub(crate) fn bit_shift_buss(x: f64) -> f64 {
+    let x = x.clamp(-2.0, 2.0);
     x + (x.powf(3.0) / 4.0 + x.powf(5.0) / 8.0 + x.powf(7.0) / 16.0 + x.powf(9.0) / 32.0)
 }
 
