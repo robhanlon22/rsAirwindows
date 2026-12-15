@@ -55,9 +55,6 @@ impl Kernel<5> for State {
             Coefficients::tune::<Lowpass>(cutoff, resonance)
         };
         self.coefficients.retune(target);
-        if self.coefficients.start.feedforward[0] == 0.0 {
-            self.coefficients.start = target;
-        }
 
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);

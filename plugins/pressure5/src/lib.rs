@@ -65,6 +65,11 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        #[expect(
+            clippy::approx_constant,
+            reason = "Preserve the rounded Q used by Pressure5"
+        )]
+        const Q: f64 = 0.7071;
         let [pressure, speed, character, paw_claw, output, wet] = params.map(f64::from);
         let scale = math::scale(sample_rate);
         let threshold = 1.0 - pressure * 0.95;
@@ -79,11 +84,6 @@ impl Kernel<6> for State {
         };
         let output = (output * 2.0).powf(2.0);
         let frequency = 24000.0 / sample_rate;
-        #[expect(
-            clippy::approx_constant,
-            reason = "Preserve the rounded Q used by Pressure5"
-        )]
-        const Q: f64 = 0.7071;
         self.before.tune_lowpass(frequency, Q);
         self.after.tune_lowpass(frequency, Q);
         for (l, r) in left.iter_mut().zip(right) {

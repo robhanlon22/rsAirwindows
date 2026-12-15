@@ -100,6 +100,7 @@ fn saturate(input: f64) -> f64 {
 
 impl Channel {
     fn process(&mut self, input: f64, active: usize, settings: &Settings) -> f64 {
+        const LIMIT: f64 = 0.99;
         let (signal, highs) = self.banks[active].process(input, settings);
         let residual = input - signal;
         let mut softened = signal * settings.gain;
@@ -111,7 +112,6 @@ impl Channel {
         }
         let head = (self.banks[0].head + self.banks[1].head) * settings.depth;
         let wet = (saturate(softened + head) + residual) * settings.output;
-        const LIMIT: f64 = 0.99;
         let (_, current) =
             clip::soften_pair(self.previous, wet, LIMIT, 1.0 - 0.6180339887498949, || {});
         self.previous = current;

@@ -49,12 +49,12 @@ impl Kernel<8> for State {
 
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);
-            let filtered = self.cuts.process_h(0, input, ramp);
+            let filtered = self.cuts.process_h(buss::Stage::Input, input, ramp);
             let decoded = filtered.map(buss::decode);
-            let filtered = self.cuts.process_h(1, decoded, ramp);
+            let filtered = self.cuts.process_h(buss::Stage::Middle, decoded, ramp);
             let equalized = self.eq.process(filtered);
             let compressed = self.compressor.process(equalized);
-            let filtered = self.cuts.process_h(2, compressed, ramp);
+            let filtered = self.cuts.process_h(buss::Stage::Output, compressed, ramp);
             let output = self.output.process(filtered, ramp);
             [*l, *r] = self.noise.output(output, precision);
         }

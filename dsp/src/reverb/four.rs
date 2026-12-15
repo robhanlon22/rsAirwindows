@@ -1,5 +1,5 @@
 //! Four successive four-line diffusion stages shared by several reverb families.
-use super::{Clock, Delay, Resampler};
+use super::{Clock, Delay, PhaseReset, Resampler};
 use std::array;
 
 type Frame = [f64; 2];
@@ -338,10 +338,10 @@ impl Headphones {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        const CURVE: f64 = 1.618033988749895;
         let room = &mut self.room;
         room.tank.select(&STUDIOS[studio]);
         let [diffusion, damping, crossfeed, mix] = settings;
-        const CURVE: f64 = 1.618033988749895;
         let diffuse = (diffusion.powf(CURVE) * 16.0) as usize;
         let damping = 1.0 - (1.0 - damping).powf(CURVE);
         let external = damping / crate::math::scale(rate);
@@ -382,7 +382,7 @@ pub struct Resonator {
     presets: &'static [[usize; 16]; 17],
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Resonance {
     pub preset: f32,
     pub regen: f64,
@@ -441,7 +441,7 @@ impl Resonator {
         let wet = 1.0 - (1.0 - settings.mix).powf(2.0);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if let Some(input) = self.sampler.accumulate(dry, step, 1.0, false) {
+            if let Some(input) = self.sampler.accumulate(dry, step, 1.0, PhaseReset::Restart) {
                 let response = if CROSS {
                     self.cross_feedback(input, settings.regen)
                 } else {

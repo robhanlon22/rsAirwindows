@@ -122,7 +122,7 @@ impl Deluxe<15> {
         } else {
             1.0
         };
-        Self { gains, drive, pad }
+        Self { drive, pad, gains }
     }
 }
 pub fn voicing(params: &[f32; 10]) -> [f64; 10] {

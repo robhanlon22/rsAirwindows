@@ -432,7 +432,13 @@ impl Mixer {
     }
 
     #[inline(always)]
-    pub fn split(&mut self, input: [f64; 2], ramp: Ramp, block: &Block) -> Returns {
+    fn mix(
+        &mut self,
+        input: [f64; 2],
+        ramp: Ramp,
+        block: &Block,
+        middle: impl FnOnce([f64; 2]) -> [f64; 2],
+    ) -> [f64; 2] {
         let treble = self.treble.process(input);
         let high_mid = self.high_mid.process(input);
         let low_mid = self.low_mid.process(input);
@@ -454,32 +460,35 @@ impl Mixer {
         let bands = std::array::from_fn(|i| {
             stone[i] * lower_gate + fire[i] * upper_gate + air[i] * upper_gate
         });
-        let eq = std::array::from_fn(|i| {
+        let eq: [f64; 2] = std::array::from_fn(|i| {
             treble[i] * upper_gate
                 + high_mid[i] * upper_gate
                 + low_mid[i] * lower_gate
                 + bass[i] * lower_gate
         });
-        Returns { bands, eq }
+        // Only the dynamics bands pass through the middle cuts. The EQ
+        // returns join them immediately before the faders.
+        let filtered = middle(bands);
+        std::array::from_fn(|i| filtered[i] + eq[i])
     }
 
     #[inline(always)]
-    fn finish(&mut self, returns: Returns, ramp: Ramp, block: &Block, trim: f64) -> [f64; 2] {
-        let mix = std::array::from_fn(|i| returns.bands[i] + returns.eq[i]);
+    fn finish(&mut self, mix: [f64; 2], ramp: Ramp, block: &Block, trim: f64) -> [f64; 2] {
         let frame = self.faders.apply(mix, ramp, trim);
         std::array::from_fn(|i| self.top_db[i].process(frame[i], block.top_db))
     }
 
     #[inline(always)]
-    pub fn finish_buss(&mut self, returns: Returns, ramp: Ramp, block: &Block) -> [f64; 2] {
-        self.finish(returns, ramp, block, 1.527864045000421)
+    pub fn process_buss(
+        &mut self,
+        input: [f64; 2],
+        ramp: Ramp,
+        block: &Block,
+        middle: impl FnOnce([f64; 2]) -> [f64; 2],
+    ) -> [f64; 2] {
+        let mix = self.mix(input, ramp, block, middle);
+        self.finish(mix, ramp, block, 1.527864045000421)
     }
-}
-
-#[derive(Debug)]
-pub struct Returns {
-    pub bands: [f64; 2],
-    eq: [f64; 2],
 }
 
 impl Strip {
@@ -494,9 +503,10 @@ impl Strip {
     #[inline(always)]
     pub fn process(&mut self, [left, right]: [f64; 2], ramp: Ramp, block: &Block) -> [f64; 2] {
         let input = self.input.process(self.noise.input(left, right));
-        let mut returns = self.mixer.split(input, ramp, block);
-        returns.bands = self.middle.process(returns.bands);
-        self.mixer.finish(returns, ramp, block, 0.763932022500211)
+        let mix = self
+            .mixer
+            .mix(input, ramp, block, |bands| self.middle.process(bands));
+        self.mixer.finish(mix, ramp, block, 0.763932022500211)
     }
 
     #[inline(always)]

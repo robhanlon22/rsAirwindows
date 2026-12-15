@@ -46,11 +46,11 @@ pub struct FastDistance {
 }
 
 impl FastDistance {
-    pub fn process(&mut self, input: f64, distance: f32, single: bool) -> f64 {
+    pub fn process(&mut self, input: f64, distance: f32, precision: crate::Precision) -> f64 {
         let rate = distance * 0.875;
         let first = self.position[0];
         let old = self.velocity[0];
-        self.velocity[0] = if single {
+        self.velocity[0] = if precision.is_single() {
             rate * (input as f32 * 0.5 - first - old) + old
         } else {
             (f64::from(rate) * (input * 0.5 - f64::from(first) - f64::from(old)) + f64::from(old))
@@ -127,20 +127,16 @@ pub(crate) fn curved_tap(delay: f64, sample: impl Fn(usize) -> f64) -> f64 {
 }
 
 #[derive(Default, Debug)]
-pub struct Air {
+struct Air {
     previous: f64,
     odd: f64,
     even: f64,
 }
 
 impl Air {
-    pub fn process(&mut self, input: f64, flip: bool) -> f64 {
-        input + self.correction(input, flip)
-    }
-
-    pub fn correction(&mut self, input: f64, flip: bool) -> f64 {
+    fn correction(&mut self, input: f64, even: bool) -> f64 {
         let change = self.previous - input;
-        let correction = if flip {
+        let correction = if even {
             self.even += change;
             self.odd -= change;
             self.even
@@ -156,6 +152,33 @@ impl Air {
     }
 }
 
+/// The odd and even accumulators alternate once per stereo frame.
+#[derive(Debug, Default)]
+pub struct Emphasis {
+    channels: [Air; 2],
+    even: bool,
+}
+
+impl Emphasis {
+    pub fn process(&mut self, dry: [f64; 2]) -> [f64; 2] {
+        self.apply(dry, 1.0)
+    }
+
+    fn apply(&mut self, dry: [f64; 2], brightness: f64) -> [f64; 2] {
+        let even = self.even;
+        self.even = !even;
+        std::array::from_fn(|ch| dry[ch] + self.channels[ch].correction(dry[ch], even) * brightness)
+    }
+
+    // The mirrored chorus starts one tick ahead of the pitch shifters.
+    fn chorus() -> Self {
+        Self {
+            even: true,
+            ..Self::default()
+        }
+    }
+}
+
 /// A stereo chorus writes one pair of single-precision samples per tick.
 /// The second copy lets each three-point tap cross the wrap without a branch.
 /// Taps are relative to the most recent write, except in ChorusEnsemble,
@@ -163,16 +186,14 @@ impl Air {
 #[derive(Debug)]
 pub struct ChorusLine<const SPAN: usize> {
     line: Mirrored<f32, SPAN>,
-    air: [Air; 2],
-    even: bool,
+    emphasis: Emphasis,
 }
 
 impl<const SPAN: usize> Default for ChorusLine<SPAN> {
     fn default() -> Self {
         Self {
             line: Default::default(),
-            air: Default::default(),
-            even: true,
+            emphasis: Emphasis::chorus(),
         }
     }
 }
@@ -180,14 +201,10 @@ impl<const SPAN: usize> Default for ChorusLine<SPAN> {
 impl<const SPAN: usize> ChorusLine<SPAN> {
     pub fn reset(&mut self) {
         self.line.reset();
-        self.air = Default::default();
-        self.even = true;
+        self.emphasis = Emphasis::chorus();
     }
     pub fn record(&mut self, dry: [f64; 2], brightness: f64) -> [f64; 2] {
-        let input = std::array::from_fn(|ch| {
-            dry[ch] + self.air[ch].correction(dry[ch], self.even) * brightness
-        });
-        self.even = !self.even;
+        let input = self.emphasis.apply(dry, brightness);
         self.line.record(input.map(|x| x as f32));
         input
     }

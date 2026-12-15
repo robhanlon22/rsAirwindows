@@ -27,7 +27,11 @@ impl DryDelay {
     pub fn set_latency(&mut self, samples: u32) {
         let len = samples as usize;
         if self.len != len {
-            assert!(len <= self.history.len());
+            assert!(
+                len <= self.history.len(),
+                "requested {len} frames of bypass delay, reserved {}",
+                self.history.len()
+            );
             self.len = len;
             self.reset();
         }
@@ -103,7 +107,7 @@ mod tests {
         delay.advance(&[1.0, 2.0, 3.0], &[-1.0, -2.0, -3.0]);
         let mut dry = [[0.0; 2]; 3];
         delay.capture(&[4.0, 5.0, 6.0], &[-4.0, -5.0, -6.0], |i, frame| {
-            dry[i] = frame
+            dry[i] = frame;
         });
         assert_eq!(dry, [[2.0, -2.0], [3.0, -3.0], [4.0, -4.0]]);
         delay.reset();

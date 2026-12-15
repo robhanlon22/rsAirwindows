@@ -123,7 +123,11 @@ impl Controller {
         }
         match self.state.desc.menu_steps(id as usize) {
             0 => value.clamp(0.0, 1.0),
-            steps => (value.round() / steps as f64).clamp(0.0, 1.0),
+            steps => self
+                .state
+                .desc
+                .menu_value(id as usize, (value.round() as usize).min(steps))
+                .unwrap_or_default(),
         }
     }
 }
@@ -221,25 +225,22 @@ impl IEditControllerTrait for Controller {
             return kInvalidArgument;
         }
         let mut buf = [0; 128];
-        for (i, byte) in buf.iter_mut().enumerate() {
+        for (i, unit) in buf.iter_mut().enumerate() {
             // SAFETY: VST3 supplies a NUL-terminated string. Stop at its NUL
             // even when a host passes less than a full String128.
             let ch = unsafe { text.add(i).read() };
             if ch == 0 {
-                let Ok(s) = std::str::from_utf8(&buf[..i]) else {
+                let Ok(s) = String::from_utf16(&buf[..i]) else {
                     return kResultFalse;
                 };
-                let Some(result) = self.parse(id, s) else {
+                let Some(result) = self.parse(id, &s) else {
                     return kResultFalse;
                 };
                 // SAFETY: The host supplies space for one f64.
                 unsafe { out.write(result) };
                 return kResultOk;
             }
-            if ch > 127 {
-                return kResultFalse;
-            }
-            *byte = ch as u8;
+            *unit = ch;
         }
         kResultFalse
     }
@@ -324,6 +325,28 @@ mod tests {
     }
 
     #[test]
+    fn parameter_edits_accept_utf16_and_reject_malformed_text() {
+        let desc = CATALOG.iter().find(|d| d.name == "PurestGain").unwrap();
+        let controller = Controller::new(desc);
+        let mut text = wide::<5>("0\u{202f}dB");
+        let mut value = -1.0;
+        // SAFETY: Both inputs are NUL-terminated and value is writable throughout.
+        unsafe {
+            assert_eq!(
+                controller.getParamValueByString(0, text.as_mut_ptr(), &raw mut value),
+                kResultOk
+            );
+            assert_eq!(value, 0.5);
+            text[1] = 0xd800;
+            assert_eq!(
+                controller.getParamValueByString(0, text.as_mut_ptr(), &raw mut value),
+                kResultFalse
+            );
+            assert_eq!(value, 0.5);
+        }
+    }
+
+    #[test]
     fn bypass_follows_controls_and_rejects_unknown_indices_and_text() {
         for desc in CATALOG {
             let controller = Controller::new(desc);
@@ -343,6 +366,33 @@ mod tests {
     }
 
     #[test]
+    fn plain_menu_index_can_select_a_narrow_bin() {
+        use airwindows_dsp::{Kernel, Menu, Parameter, Precision};
+
+        #[derive(Default)]
+        struct Passthrough;
+
+        impl Kernel<1> for Passthrough {
+            fn render(&mut self, _: Precision, _: f64, _: &[f32; 1], _: &mut [f64], _: &mut [f64]) {
+            }
+        }
+
+        const MENU: Menu = Menu::with_selector(&["Low", "Mid", "High"], |x, _| {
+            usize::from(x >= 0.8) + usize::from(x >= 0.9)
+        });
+        const DESC: Descriptor = Descriptor::stereo::<Passthrough, _>(
+            "Example",
+            "rsexam",
+            &[Parameter::new("Mode", 0.0).menu(MENU)],
+        );
+        let controller = Controller::new(&DESC);
+        assert_eq!(controller.plain(0, 0.5), 0.0);
+        let mid = controller.normalized(0, 1.0);
+        assert_eq!(controller.plain(0, mid), 1.0);
+        assert_eq!(DESC.display(0, mid), "Mid");
+    }
+
+    #[test]
     fn plain_menu_values_are_indices_and_match_displayed_choices() {
         for desc in CATALOG {
             let controller = Controller::new(desc);
@@ -354,8 +404,12 @@ mod tests {
                 }
                 for index in 0..=steps {
                     let x = controller.normalized(i as u32, index as f64);
-                    assert_eq!(x, index as f64 / steps as f64, "{}", desc.name);
+                    assert_eq!(Some(x), desc.menu_value(i, index), "{}", desc.name);
                     assert_eq!(controller.plain(i as u32, x), index as f64, "{}", desc.name);
+                    let standard = index as f64 / steps as f64;
+                    if desc.menu_index(i, standard) == Some(index) {
+                        assert_eq!(x, standard, "{}", desc.name);
+                    }
                 }
             }
             let bypass = controller.state.bypass_id();

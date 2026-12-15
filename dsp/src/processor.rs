@@ -118,10 +118,10 @@ impl<T: Kernel<N>, const N: usize> Effect for Processor<T, N> {
         self.0.reset();
     }
     fn process(&mut self, rate: f64, params: &[f32], left: &mut [f64], right: &mut [f64]) {
-        self.process_block(Precision::Double, rate, params, left, right)
+        self.process_block(Precision::Double, rate, params, left, right);
     }
     fn process_f32(&mut self, rate: f64, params: &[f32], left: &mut [f64], right: &mut [f64]) {
-        self.process_block(Precision::Single, rate, params, left, right)
+        self.process_block(Precision::Single, rate, params, left, right);
     }
 }
 

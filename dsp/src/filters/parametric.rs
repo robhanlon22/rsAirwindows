@@ -4,6 +4,7 @@ use super::{Bandpass, Coefficients, limits::THREE};
 use crate::{biquad::TransposedState, ramp::Ramp};
 
 #[derive(Debug, Default, Clone, Copy)]
+#[must_use]
 pub struct Tuning {
     level: f64,
     drive: f64,

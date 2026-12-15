@@ -75,12 +75,12 @@ impl<R> Filter<R> {
         levels: [f64; 4],
         clip: f64,
     ) -> [f64; 2] {
-        let mut signal = self.stages[0].filter::<true>(input.map(|x| x / clip), coefficients);
+        let mut signal = self.stages[0].filter_clipped(input.map(|x| x / clip), coefficients);
         for (stage, &wet) in self.stages[1..].iter_mut().zip(&levels[1..]) {
             if wet == 0.0 {
                 break;
             }
-            let filtered = stage.filter::<true>(signal.map(|x| x / clip), coefficients);
+            let filtered = stage.filter_clipped(signal.map(|x| x / clip), coefficients);
             signal = std::array::from_fn(|i| filtered[i] * wet + signal[i] * (1.0 - wet));
         }
         signal.map(|x| x / clip)

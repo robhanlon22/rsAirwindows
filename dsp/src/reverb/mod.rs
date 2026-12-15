@@ -75,6 +75,14 @@ pub fn diffuse_six([a, b, c, d, e, f]: [f64; 6]) -> [f64; 6] {
     ]
 }
 
+/// Treatment of the opposite channel's previous first tap.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub enum FirstTap {
+    Signed,
+    Rectified,
+}
+
 /// Six diffusion stages with cross-channel feedback. Each tap owns a cursor,
 /// so the two right-channel delays ZA and ZB advance independently.
 #[derive(Debug)]
@@ -96,7 +104,13 @@ impl Tail {
         self.feedback = [[0.0; 6]; 2];
     }
 
-    pub fn process(&mut self, input: [f64; 2], regen: f64, gain: f64, rectify: bool) -> [f64; 2] {
+    pub fn process(
+        &mut self,
+        input: [f64; 2],
+        regen: f64,
+        gain: f64,
+        first_tap: FirstTap,
+    ) -> [f64; 2] {
         let previous = self.feedback;
         let mut output = [0.0; 2];
         for (ch, stages) in self.delays.iter_mut().enumerate() {
@@ -115,12 +129,39 @@ impl Tail {
             let other = 1 - ch;
             let mut feedback = diffuse_six(values);
             let old = previous[other][0];
-            let average = if rectify { old.abs() } else { old };
+            let average = match first_tap {
+                FirstTap::Signed => old,
+                FirstTap::Rectified => old.abs(),
+            };
             let first = feedback[0];
             feedback[0] = (first + first + first + average) * 0.25;
             self.feedback[other] = feedback;
         }
         output
+    }
+}
+
+/// The three-tap mix and its matching output level.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub enum Diffusion {
+    Difference,
+    Householder,
+}
+
+impl Diffusion {
+    fn mix(self, [a, b, c]: [f64; 3]) -> [f64; 3] {
+        match self {
+            Self::Difference => [(b + c) - a, (a + c) - b, (a + b) - c],
+            Self::Householder => diffuse_three([a, b, c]),
+        }
+    }
+
+    fn gain(self) -> f64 {
+        match self {
+            Self::Difference => 0.125,
+            Self::Householder => 0.03125,
+        }
     }
 }
 
@@ -131,16 +172,16 @@ pub struct Early {
     delays: Banks<3>,
     lengths: [[[usize; 3]; 3]; 2],
     positions: Option<[usize; 36]>,
-    difference: bool,
+    diffusion: Diffusion,
 }
 
 impl Early {
-    pub fn fixed(lengths: [[usize; 3]; 3], difference: bool) -> Self {
+    pub fn fixed(lengths: [[usize; 3]; 3], diffusion: Diffusion) -> Self {
         Self {
             delays: delay_banks(lengths),
             lengths: stereo_layout(lengths),
             positions: None,
-            difference,
+            diffusion,
         }
     }
 
@@ -148,20 +189,21 @@ impl Early {
         let mut positions = array::from_fn(|i| lengths[i / 6][i % 6]);
         positions.sort_unstable();
         // Allocate once for each tap's longest possible position.
-        let mut early = Self::fixed(Self::at_position(&positions, 27), false);
+        let mut early = Self::fixed(Self::at_position(&positions, 1.0), Diffusion::Householder);
         early.positions = Some(positions);
         early
     }
 
-    pub fn at_position(positions: &[usize; 36], start: usize) -> [[usize; 3]; 3] {
+    fn at_position(positions: &[usize; 36], position: f32) -> [[usize; 3]; 3] {
+        // Nine consecutive taps must fit, even at the far end of the room.
+        let start = (f64::from(position.clamp(0.0, 1.0)) * 27.0) as usize;
         let [g, h, d, a, e, i, f, b, c] = array::from_fn(|j| positions[start + j]);
         [[a, b, c], [d, e, f], [g, h, i]]
     }
 
     pub fn set_position(&mut self, position: f32) {
         if let Some(positions) = &self.positions {
-            let start = (f64::from(position) * 27.0) as usize;
-            self.lengths = stereo_layout(Self::at_position(positions, start));
+            self.lengths = stereo_layout(Self::at_position(positions, position));
         }
     }
 
@@ -170,7 +212,7 @@ impl Early {
     }
 
     pub fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
-        let gain = if self.difference { 0.125 } else { 0.03125 };
+        let gain = self.diffusion.gain();
         self.sum(input).map(|sample| sample * gain)
     }
 
@@ -181,12 +223,7 @@ impl Early {
             let mut samples = [input[ch]; 3];
             for (stage, taps) in stages.iter_mut().enumerate() {
                 if stage != 0 {
-                    samples = if self.difference {
-                        let [a, b, c] = samples;
-                        [(b + c) - a, (a + c) - b, (a + b) - c]
-                    } else {
-                        diffuse_three(samples)
-                    };
+                    samples = self.diffusion.mix(samples);
                 }
                 for (i, tap) in taps.iter_mut().enumerate() {
                     samples[i] = tap.push(samples[i], self.lengths[ch][stage][i]);
@@ -196,6 +233,23 @@ impl Early {
             output[ch] = a + b + c;
         }
         output
+    }
+}
+
+/// How a downsampled clock starts the next period after crossing a boundary.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub enum PhaseReset {
+    Restart,
+    Carry,
+}
+
+impl PhaseReset {
+    fn next(self, phase: f64, limit: f64) -> f64 {
+        match self {
+            Self::Restart => 0.0,
+            Self::Carry => phase - limit,
+        }
     }
 }
 
@@ -217,8 +271,11 @@ impl Clock {
     pub fn trim(&self) -> f64 {
         self.trim
     }
-    pub fn continuous(&self) -> bool {
-        self.mode == Sampling::Continuous
+    pub fn phase_reset(&self) -> PhaseReset {
+        match self.mode {
+            Sampling::Continuous => PhaseReset::Carry,
+            Sampling::Stepped | Sampling::Legacy => PhaseReset::Restart,
+        }
     }
 
     pub fn fixed(control: f32, sample_rate: f64) -> Self {
@@ -302,11 +359,7 @@ impl Resampler {
         if self.phase <= 1.0 {
             return None;
         }
-        self.phase = if clock.mode == Sampling::Continuous {
-            self.phase - 1.0
-        } else {
-            0.0
-        };
+        self.phase = clock.phase_reset().next(self.phase, 1.0);
         if clock.mode == Sampling::Legacy {
             return Some(std::mem::take(&mut self.sum));
         }
@@ -391,7 +444,9 @@ impl<R: Room> Reverb<R> {
             self.filter.push(filtered);
         }
         let filtered = self.filter.interpolate(clock, 0.0625);
-        let tail = self.tail.process(filtered, regen, 0.001953125, true);
+        let tail = self
+            .tail
+            .process(filtered, regen, 0.001953125, FirstTap::Rectified);
         let early = if R::FILTER_EARLY {
             filtered
         } else {
@@ -462,11 +517,23 @@ mod tests {
     }
 
     #[test]
+    fn early_tap_selection_is_bounded_at_both_ends() {
+        let positions = array::from_fn(|i| i);
+        let first = Early::at_position(&positions, 0.0);
+        let last = Early::at_position(&positions, 1.0);
+        assert_eq!(first, [[3, 7, 8], [2, 4, 6], [0, 1, 5]]);
+        assert_eq!(last, first.map(|row| row.map(|n| n + 27)));
+        assert_eq!(Early::at_position(&positions, -0.5), first);
+        assert_eq!(Early::at_position(&positions, f32::NAN), first);
+        assert_eq!(Early::at_position(&positions, 1.5), last);
+    }
+
+    #[test]
     fn every_stereo_tap_advances_once_per_tick() {
         let lengths = array::from_fn(|r| array::from_fn(|c| 1 + r * 6 + c));
         let mut tail = Tail::new(lengths);
         for _ in 0..43 {
-            tail.process([0.25, -0.5], 0.001, 1.0, true);
+            tail.process([0.25, -0.5], 0.001, 1.0, FirstTap::Rectified);
         }
         // ZA and ZB on the right are consecutive stages of the same lane.
         assert_eq!(tail.delays[1][4][4].samples.len(), lengths[4][1] + 1);
@@ -475,7 +542,10 @@ mod tests {
             assert_eq!(tap.write, 44 % tap.samples.len());
         }
         tail.reset();
-        assert_eq!(tail.process([0.0; 2], 0.001, 1.0, true), [0.0; 2]);
+        assert_eq!(
+            tail.process([0.0; 2], 0.001, 1.0, FirstTap::Rectified),
+            [0.0; 2]
+        );
     }
 
     #[test]

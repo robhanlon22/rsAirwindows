@@ -297,7 +297,7 @@ impl Kernel<8> for State {
             }
             let frame = std::array::from_fn(|ch| {
                 let point = self.previous[ch] + (self.current[ch] - self.previous[ch]) * self.phase;
-                self.distance[ch].process(f64::from(point), distance, false)
+                self.distance[ch].process(f64::from(point), distance, Precision::Double)
             });
             [*l, *r] = self.noise.output_decorrelated(frame, precision);
         }

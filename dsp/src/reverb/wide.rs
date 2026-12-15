@@ -1,6 +1,6 @@
 //! VerbTiny and VerbThic blend a cross-fed tank with a dual-mono tank.
 use super::{
-    Banks, delay_banks,
+    Banks, PhaseReset, delay_banks,
     four::{diffuse, reflections},
     render::Accumulator,
     reset_banks,
@@ -132,12 +132,15 @@ impl<P: Profile> Kernel<5> for Room<P> {
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let send = dry.map(|x| x * (1.0 - replace));
-            if let Some(input) = self.room.accumulate(send, step, 1.0, false) {
+            if let Some(input) = self.room.accumulate(send, step, 1.0, PhaseReset::Restart) {
                 let response = self.widen(input, regen, width * 2.0);
                 self.room.push(response);
             }
             let output = self.room.interpolate(trim, -0.25);
-            if let Some(frame) = self.filter.accumulate(output, frequency, 1.0, false) {
+            if let Some(frame) = self
+                .filter
+                .accumulate(output, frequency, 1.0, PhaseReset::Restart)
+            {
                 self.filter.push(frame);
             }
             let output = self.filter.interpolate(filter_trim, gain);

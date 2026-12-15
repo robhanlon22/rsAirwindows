@@ -46,11 +46,11 @@ fn split(history: &mut [f64], position: usize, input: f64, length: usize) -> f64
         history[start + 60] = mid;
         let (recent, older) = history[start..start + length].split_at(length / 2);
         mid = 0.0;
-        for &sample in recent.iter() {
+        for &sample in recent {
             mid += sample * weight;
         }
         mid += mid * 0.125;
-        for &sample in older.iter() {
+        for &sample in older {
             mid -= sample * 0.125 * weight;
         }
     }

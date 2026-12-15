@@ -37,11 +37,10 @@ impl Kernel<9> for State {
         right: &mut [f64],
     ) {
         let scale = (1.0 / 48000.0) * rate;
-        let (tuning, oversample) = mid_bump::tune(scale, params.map(f64::from));
+        let tuning = mid_bump::tune(scale, params.map(f64::from));
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let output =
-                std::array::from_fn(|i| self.channels[i].process(input[i], &tuning, oversample));
+            let output = std::array::from_fn(|i| self.channels[i].process(input[i], &tuning));
             [*l, *r] = self.noise.output_decorrelated(output, precision);
         }
     }

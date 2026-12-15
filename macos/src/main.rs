@@ -1,10 +1,10 @@
-//! Build and sign isolated AUv2 and VST3 bundles. No installation step.
+//! Build and sign isolated `AUv2` and VST3 bundles. No installation step.
 #![forbid(unsafe_code)]
 
 mod build;
 mod bundle;
 
-use airwindows_catalog::{CATALOG, MODULES};
+use airwindows_catalog::{CATALOG, select};
 use airwindows_dsp::Descriptor;
 use clap::Parser;
 use std::collections::HashSet;
@@ -22,29 +22,12 @@ struct Selection {
 }
 
 impl Selection {
-    fn resolve(args: Package) -> io::Result<Self> {
+    fn resolve(args: &Package) -> io::Result<Self> {
         let formats = args.formats();
         // A trailing slash can cause lstat to follow the final link.
         let out = args.out.components().collect();
-        let mut names = HashSet::new();
-        for name in args.effects {
-            let desc = CATALOG
-                .iter()
-                .find(|d| d.matches_name(&name))
-                .ok_or_else(|| {
-                    Error::other(format!(
-                        "unknown effect {name:?}, use its exact catalog name"
-                    ))
-                })?;
-            if !names.insert(desc.name) {
-                return Err(Error::other(format!("duplicate effect {name}")));
-            }
-        }
-        let all = names.is_empty();
-        let effects = CATALOG
-            .iter()
-            .zip(MODULES.iter().copied())
-            .filter(|(desc, _)| all || names.contains(desc.name))
+        let effects = select(&args.effects)
+            .map_err(|error| Error::other(error.to_string()))?
             .collect();
         Ok(Self {
             formats,
@@ -83,11 +66,16 @@ impl Selection {
                     })
                 })
                 .collect();
+            // Join every worker, even after a failure. A panic in an unjoined
+            // worker would otherwise unwind the entire scope.
+            let mut result = Ok(());
             for task in tasks {
-                task.join()
-                    .map_err(|_| Error::other("bundle worker panicked"))??;
+                let batch = task
+                    .join()
+                    .unwrap_or_else(|_| Err(Error::other("bundle worker panicked")));
+                result = result.and(batch);
             }
-            Ok(())
+            result
         })
     }
 
@@ -282,15 +270,33 @@ fn check_archive(path: &Path, format: &str, extension: &str) -> io::Result<()> {
     Ok(())
 }
 
+fn lock_build(work: &Path) -> io::Result<fs::File> {
+    let path = work.join("package.lock");
+    let context = |error: Error| Error::new(error.kind(), format!("{}: {error}", path.display()));
+    let lock = fs::File::options()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(context)?;
+    lock.try_lock().map_err(|error| match error {
+        fs::TryLockError::WouldBlock => Error::new(
+            ErrorKind::WouldBlock,
+            "another standalone build is in progress",
+        ),
+        fs::TryLockError::Error(error) => context(error),
+    })?;
+    Ok(lock)
+}
+
 fn main() -> io::Result<()> {
-    let selection = Selection::resolve(Package::parse())?;
+    let selection = Selection::resolve(&Package::parse())?;
     check_directory(&selection.out)?;
     let root = std::env::current_dir()?;
     let work = root.join("target/standalone");
     fs::create_dir_all(&work)?;
-    let lock = fs::File::create(work.join("package.lock"))?;
-    lock.try_lock()
-        .map_err(|_| Error::other("another standalone build is in progress"))?;
+    let _lock = lock_build(&work)?;
     let modules: Vec<_> = selection
         .effects
         .iter()
@@ -327,12 +333,29 @@ mod tests {
         ));
         fs::create_dir(&dir)?;
         let mut selection =
-            Selection::resolve(Package::try_parse_from(["package", "both", "Slew4"]).unwrap())?;
+            Selection::resolve(&Package::try_parse_from(["package", "both", "Slew4"]).unwrap())?;
         selection.out = dir.join("output");
         fs::create_dir(&selection.out)?;
         let result = test(&dir, &selection);
         fs::remove_dir_all(dir)?;
         result
+    }
+
+    #[test]
+    fn build_lock_preserves_the_file_and_distinguishes_contention() -> io::Result<()> {
+        temporary(|dir, _| {
+            let path = dir.join("package.lock");
+            fs::write(&path, "existing")?;
+            let first = lock_build(dir)?;
+            assert_eq!(lock_build(dir).unwrap_err().kind(), ErrorKind::WouldBlock);
+            assert_eq!(fs::read_to_string(&path)?, "existing");
+            drop(first);
+            lock_build(dir)?;
+            let error = lock_build(&dir.join("missing")).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::NotFound);
+            assert!(error.to_string().contains("package.lock"));
+            Ok(())
+        })
     }
 
     #[test]
@@ -422,7 +445,7 @@ mod tests {
     #[test]
     fn selection_matches_exact_names_and_fails_closed() {
         let one = Selection::resolve(
-            Package::try_parse_from(["package", "au", "--out", "build here/", "rsSlew4"]).unwrap(),
+            &Package::try_parse_from(["package", "au", "--out", "build here/", "rsSlew4"]).unwrap(),
         )
         .unwrap();
         assert_eq!(one.effects.len(), 1);
@@ -436,9 +459,9 @@ mod tests {
             &["au", "rsrsSlew4"],
         ] {
             let input = std::iter::once("package").chain(args.iter().copied());
-            assert!(Selection::resolve(Package::try_parse_from(input).unwrap()).is_err());
+            assert!(Selection::resolve(&Package::try_parse_from(input).unwrap()).is_err());
         }
-        let all = Selection::resolve(Package::try_parse_from(["package"]).unwrap()).unwrap();
+        let all = Selection::resolve(&Package::try_parse_from(["package"]).unwrap()).unwrap();
         assert_eq!(all.effects.len(), CATALOG.len());
         assert_eq!(all.formats, ["au", "vst3"]);
     }

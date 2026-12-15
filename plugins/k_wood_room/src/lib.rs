@@ -27,7 +27,7 @@ struct Band {
 impl Band {
     fn accumulate(&mut self, input: [f64; 2], clock: &Clock) -> Option<[f64; 2]> {
         self.sampler
-            .accumulate(input, clock.step, 1.0, clock.continuous())
+            .accumulate(input, clock.step, 1.0, clock.phase_reset())
     }
 
     fn output(&mut self, clock: &Clock, gain: f64) -> [f64; 2] {

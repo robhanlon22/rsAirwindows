@@ -1,15 +1,16 @@
 //! Capture a deterministic Rust render, or compare a new build against it bit for bit.
 #![forbid(unsafe_code)]
 
-use airwindows_catalog::CATALOG;
+use airwindows_catalog::select;
 use airwindows_dsp::{Descriptor, Effect};
 use clap::{Parser, ValueEnum};
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-const RATES: [u32; 5] = [44100, 48000, 96000, 132300, 192000];
+const RATES: [u32; 5] = [44_100, 48_000, 96_000, 132_300, 192_000];
 const SIZES: [usize; 8] = [1, 17, 64, 127, 257, 512, 1024, 2048];
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -37,14 +38,10 @@ struct Run {
 
 fn main() -> io::Result<()> {
     let run = Run::parse();
-    let selected: Vec<_> = CATALOG
-        .iter()
-        .filter(|d| run.effects.is_empty() || run.effects.iter().any(|n| d.matches_name(n)))
+    let selected: Vec<_> = select(&run.effects)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?
+        .map(|(desc, _)| desc)
         .collect();
-    if !run.effects.is_empty() && selected.len() != run.effects.len() {
-        return Err(io::Error::other("unknown or repeated effect name"));
-    }
-    // A full check also detects silently dropped or reordered processors.
     let index = run.directory.join("catalog.txt");
     let names = selected
         .iter()
@@ -52,11 +49,13 @@ fn main() -> io::Result<()> {
         .collect::<Vec<_>>()
         .join("\n");
     match run.mode {
-        Mode::Record => fs::create_dir(&run.directory)?,
-        Mode::Check if run.effects.is_empty() && fs::read_to_string(&index)? != names => {
-            return Err(io::Error::other("catalog changed or recording incomplete"));
+        Mode::Record => fs::create_dir(&run.directory)
+            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", run.directory.display())))?,
+        Mode::Check => {
+            let recorded = fs::read_to_string(&index)
+                .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", index.display())))?;
+            run.check_catalog(&recorded, &names)?;
         }
-        Mode::Check => {}
     }
     let mut total = Duration::ZERO;
     for desc in &selected {
@@ -69,7 +68,11 @@ fn main() -> io::Result<()> {
         total += elapsed;
     }
     if matches!(run.mode, Mode::Record) {
-        fs::write(index, names)?;
+        // Publish only a complete manifest. Even subset checks rely on this
+        // marker because a binary can exist before its reset replay fails.
+        let pending = run.directory.join("catalog.tmp");
+        fs::write(&pending, names)?;
+        fs::rename(pending, index)?;
     }
     println!(
         "{:?} passed for {} effects, {} rates, both precisions, {} blocks plus reset replay. Render time {:.3} s",
@@ -121,6 +124,35 @@ impl Reference {
 }
 
 impl Run {
+    fn check_catalog(&self, recorded: &str, selected: &str) -> io::Result<()> {
+        if self.effects.is_empty() {
+            // A full comparison also checks order, additions and removals.
+            if recorded != selected {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "catalog changed or recording incomplete",
+                ));
+            }
+        } else {
+            let mut names = HashSet::new();
+            for name in recorded.lines() {
+                if name.trim().is_empty() || !names.insert(name) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("empty or duplicate recorded effect {name:?}"),
+                    ));
+                }
+            }
+            if let Some(missing) = selected.lines().find(|name| !names.contains(name)) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{missing} absent from the recorded catalog"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn measure(&self, desc: &Descriptor) -> io::Result<Duration> {
         let path = self.directory.join(format!("{}.bin", desc.name));
         let mut reference = match self.mode {
@@ -201,7 +233,7 @@ impl Case<'_> {
         let mut controls: Vec<_> = self.desc.params.iter().map(|p| p.default).collect();
         let mut seed = 0x25a4_13ef_u32;
         let mut signal = || {
-            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             f64::from(seed) / f64::from(u32::MAX) - 0.5
         };
         let mut elapsed = Duration::ZERO;
@@ -277,6 +309,22 @@ mod tests {
     }
 
     #[test]
+    fn a_subset_must_belong_to_the_recorded_catalog() {
+        let mut run = Run::try_parse_from(["compare-rust", "check", "unused", "rsSlew4"])
+            .expect("valid subset");
+        let recording = "PurestGain\nSlew4";
+        assert!(run.check_catalog(recording, "Slew4").is_ok());
+        assert!(run.check_catalog("", "Slew4").is_err());
+        assert!(run.check_catalog("Slew", "Slew4").is_err());
+        assert!(run.check_catalog("Retired\nSlew4\n", "Slew4").is_ok());
+        for invalid in ["Slew4\nSlew4", "Slew4\n\nRetired", "Retired\n \nSlew4"] {
+            assert!(run.check_catalog(invalid, "Slew4").is_err(), "{invalid:?}");
+        }
+        run.effects.clear();
+        assert!(run.check_catalog(recording, "Slew4\nPurestGain").is_err());
+    }
+
+    #[test]
     fn schedule_reaches_automation_and_repeats_after_reset() -> std::io::Result<()> {
         assert!(
             Run::try_parse_from(["compare-rust", "record", "unused", "--blocks", "24"]).is_err()
@@ -288,7 +336,7 @@ mod tests {
         let mut processor = (desc.create)();
         let case = Case {
             desc,
-            rate: 132300.0,
+            rate: 132_300.0,
             single: true,
             blocks: 32,
         };

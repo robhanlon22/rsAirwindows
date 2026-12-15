@@ -73,6 +73,7 @@ impl Response for Notch {
 }
 
 #[derive(Debug, Default, Clone, Copy)]
+#[must_use]
 pub struct Coefficients {
     pub feedforward: [f64; 3],
     pub feedback: [f64; 2],
@@ -115,14 +116,22 @@ impl Coefficients {
 /// Endpoints of a host-block coefficient ramp, independent of the signal history.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CoefficientRamp {
-    pub start: Coefficients,
-    pub end: Coefficients,
+    start: Coefficients,
+    end: Coefficients,
+    initialized: bool,
 }
 
 impl CoefficientRamp {
+    /// Start at the requested response. Subsequent blocks ramp from
+    /// the previous target, even if its first gain happened to be zero.
     pub fn retune(&mut self, target: Coefficients) {
-        self.start = self.end;
+        self.retune_from(target, target);
+    }
+
+    fn retune_from(&mut self, target: Coefficients, initial: Coefficients) {
+        self.start = if self.initialized { self.end } else { initial };
         self.end = target;
+        self.initialized = true;
     }
 
     #[inline]
@@ -137,21 +146,16 @@ struct Section {
 }
 
 impl Section {
-    // On Z2 the clipped output must feed back into both integrators.
     #[inline]
-    fn filter<const CLIP: bool>(
-        &mut self,
-        input: [f64; 2],
-        coefficients: Coefficients,
-    ) -> [f64; 2] {
+    fn filter(&mut self, input: [f64; 2], coefficients: Coefficients) -> [f64; 2] {
+        std::array::from_fn(|i| self.history[i].filter(input[i], coefficients))
+    }
+
+    /// In the second-generation Z filters both integrators see the clipped output.
+    #[inline]
+    fn filter_clipped(&mut self, input: [f64; 2], coefficients: Coefficients) -> [f64; 2] {
         std::array::from_fn(|i| {
-            self.history[i].filter_with(input[i], coefficients, |output| {
-                if CLIP {
-                    output.clamp(-1.0, 1.0)
-                } else {
-                    output
-                }
-            })
+            self.history[i].filter_with(input[i], coefficients, |x| x.clamp(-1.0, 1.0))
         })
     }
 

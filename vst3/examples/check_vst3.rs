@@ -397,13 +397,19 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor) {
             if info.stepCount > 0 {
                 for index in 0..=info.stepCount {
                     let plain = f64::from(index);
-                    let normalized = plain / f64::from(info.stepCount);
+                    let standard = plain / f64::from(info.stepCount);
+                    let expected = desc.menu_index(j, standard).expect("menu index");
+                    assert_eq!(
+                        controller.normalizedParamToPlain(id, standard),
+                        expected as f64
+                    );
+                    let normalized = desc.menu_value(j, index as usize).expect("menu choice");
                     assert_eq!(controller.plainParamToNormalized(id, plain), normalized);
                     assert_eq!(controller.normalizedParamToPlain(id, normalized), plain);
                 }
             }
-            let choices =
-                (0..info.stepCount).map(|step| f64::from(step) / f64::from(info.stepCount));
+            let choices = (0..info.stepCount)
+                .map(|step| desc.menu_value(j, step as usize).expect("menu choice"));
             for value in [value, 0.0, 0.4, 0.5, 1.0].into_iter().chain(choices) {
                 let mut text = [0; 128];
                 assert_eq!(
@@ -439,7 +445,8 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor) {
         let steps = desc.menu_steps(index);
         assert!(steps > 0);
         for step in 0..=steps {
-            check_setting(Some((index, step as f64 / steps as f64)));
+            let value = desc.menu_value(index, step).expect("setup menu choice");
+            check_setting(Some((index, value)));
         }
     }
     // SAFETY: Both interfaces are live and processing is inactive.
@@ -516,18 +523,8 @@ struct Args {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let Args { root, effects } = Args::parse();
-    let mut names = HashSet::new();
-    for name in &effects {
-        let desc = CATALOG
-            .iter()
-            .find(|d| d.matches_name(name))
-            .ok_or_else(|| format!("unknown effect {name}"))?;
-        if !names.insert(desc.name) {
-            return Err(format!("duplicate effect {}", desc.plugin_name()).into());
-        }
-    }
+    let selected = airwindows_catalog::select(&effects).map_err(|error| error.to_string())?;
     let mut ids = HashSet::new();
-    let mut count = 0;
     for desc in CATALOG {
         if !desc.id.starts_with("rs") {
             return Err(format!("missing rs prefix for {}", desc.plugin_name()).into());
@@ -537,10 +534,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return Err(format!("duplicate class ID for {}", desc.plugin_name()).into());
             }
         }
-        if names.is_empty() || names.contains(desc.name) {
-            check_bundle(&root, desc)?;
-            count += 1;
-        }
+    }
+    let mut count = 0;
+    for (desc, _) in selected {
+        check_bundle(&root, desc)?;
+        count += 1;
     }
     println!("{count} VST3 bundles passed, 4 rates × 2 precisions");
     Ok(())

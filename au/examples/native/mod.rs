@@ -1,6 +1,6 @@
 //! The host's native boundary. Load only trusted builds of this crate.
 //! A component stays registered for the process lifetime. An instance owns
-//! exactly one AudioUnit handle and closes it even if a check fails.
+//! exactly one `AudioUnit` handle and closes it even if a check fails.
 
 use super::{MAX, Result, sample};
 use airwindows_catalog::CATALOG;
@@ -221,7 +221,7 @@ impl Unit {
                 au::kAudioUnitProperty_ParameterList,
                 0,
                 0,
-                &mut bytes,
+                &raw mut bytes,
                 null_mut(),
             )
         };
@@ -281,8 +281,8 @@ impl Unit {
                 au::kAudioUnitProperty_ParameterStringFromValue,
                 0,
                 &mut display,
-            )?
-        };
+            )?;
+        }
         let text = NonNull::new(display.outString.cast_mut()).ok_or("null parameter display")?;
         // SAFETY: The successful query transfers a +1 CFString reference.
         let text = unsafe { CFRetained::from_raw(text) };
@@ -297,8 +297,8 @@ impl Unit {
                 au::kAudioUnitProperty_ParameterValueFromString,
                 0,
                 &mut parse,
-            )?
-        };
+            )?;
+        }
         Ok((text.to_string(), parse.outValue))
     }
 
@@ -360,6 +360,8 @@ impl Unit {
     }
 
     pub(super) fn initialize(&self, rate: f64, channels: u32) -> Result<()> {
+        // input uses no per-instance data, but the SDK requires a non-null context.
+        static CONTEXT: u8 = 0;
         let format = AudioStreamBasicDescription {
             mSampleRate: rate,
             mFormatID: kAudioFormatLinearPCM,
@@ -371,8 +373,6 @@ impl Unit {
             mBitsPerChannel: 32,
             mReserved: 0,
         };
-        // input uses no per-instance data, but the SDK requires a non-null context.
-        static CONTEXT: u8 = 0;
         let callback = au::AURenderCallbackStruct {
             inputProc: Some(input),
             inputProcRefCon: (&raw const CONTEXT).cast_mut().cast(),
@@ -454,7 +454,7 @@ impl Unit {
         let status = unsafe {
             au::AudioUnitRender(
                 self.0,
-                &mut flags,
+                &raw mut flags,
                 NonNull::from(&mut time),
                 0,
                 frames as u32,

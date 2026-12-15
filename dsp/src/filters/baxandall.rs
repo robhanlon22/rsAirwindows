@@ -53,8 +53,8 @@ impl Tone {
         let high = &mut self.high[self.bank];
         let low = &mut self.low[self.bank];
         self.bank ^= 1;
-        let crossover = high.filter::<false>(input, settings.treble);
-        let bass = low.filter::<false>(input, settings.bass);
+        let crossover = high.filter(input, settings.treble);
+        let bass = low.filter(input, settings.bass);
         high.bound::<16>();
         low.bound::<16>();
         std::array::from_fn(|ch| {

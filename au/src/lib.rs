@@ -74,6 +74,7 @@ macro_rules! export {
 }
 
 #[doc(hidden)]
+#[must_use = "the host must close the returned Audio Unit"]
 pub fn factory(
     desc: &'static Descriptor,
     request: Option<&AudioComponentDescription>,

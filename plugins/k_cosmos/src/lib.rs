@@ -4,7 +4,7 @@
 use airwindows_dsp::{
     Descriptor, Kernel, Parameter, Precision, math, noise, ramp,
     reverb::{
-        Banks, Clock, delay_banks, diffuse_five,
+        Banks, Clock, PhaseReset, delay_banks, diffuse_five,
         render::{Accumulator, Predelay},
         reset_banks,
     },
@@ -219,6 +219,11 @@ impl Kernel<6> for State {
         let scale = math::scale(rate);
         let previous_step = self.step;
         let stepped = f64::from(derez) > 0.9999;
+        let reset = if stepped {
+            PhaseReset::Restart
+        } else {
+            PhaseReset::Carry
+        };
         let desired = f64::from(derez) / scale;
         self.step = if stepped {
             1.0 / f64::from((1.0 / desired) as i32)
@@ -241,7 +246,7 @@ impl Kernel<6> for State {
             let step = ramp.between(previous_step, self.step);
             let pair = [dry[0] + self.previous[0], dry[1] + self.previous[1]];
             self.previous = dry;
-            if let Some(input) = self.clock.accumulate(pair, step, 1.0, !stepped) {
+            if let Some(input) = self.clock.accumulate(pair, step, 1.0, reset) {
                 self.clock.push(self.room.reflect(input, &mut block));
             }
             let frame = self.clock.interpolate(1.0, 0.125);

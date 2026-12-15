@@ -96,7 +96,7 @@ impl Default for Clock {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Pattern {
     pub first: f64,
     pub first_offset: f64,
@@ -104,7 +104,7 @@ pub struct Pattern {
     pub swing: f64,
     pub swagger: f64,
 }
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Pulse {
     pub accent: f64,
     pub chase: f64,

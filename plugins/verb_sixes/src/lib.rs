@@ -3,7 +3,7 @@
 
 use airwindows_dsp::reverb::four::{diffuse, reflections};
 use airwindows_dsp::reverb::render::Interpolator;
-use airwindows_dsp::reverb::{Banks, Clock, Tail, delay_banks, reset_banks};
+use airwindows_dsp::reverb::{Banks, Clock, FirstTap, Tail, delay_banks, reset_banks};
 use airwindows_dsp::{Descriptor, Kernel, Precision};
 
 /// Host metadata and constructor for this processor.
@@ -85,7 +85,8 @@ impl Kernel<0> for State {
                     feedback[0] = (first + first + first + previous[other][0].abs()) * 0.25;
                     self.feedback[other] = feedback;
                 }
-                self.late.process(early, SIX * 0.277, SIX * 0.29, true)
+                self.late
+                    .process(early, SIX * 0.277, SIX * 0.29, FirstTap::Rectified)
             },
         );
     }

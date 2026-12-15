@@ -21,8 +21,7 @@ struct State {
     line: propagation::ModulatedDelay<8192>,
     sweep: f64,
     sweep_b: f64,
-    air: [propagation::Air; 2],
-    flip: bool,
+    emphasis: propagation::Emphasis,
     noise: noise::Stereo,
 }
 
@@ -32,8 +31,7 @@ impl Default for State {
             line: Default::default(),
             sweep: std::f64::consts::FRAC_PI_2,
             sweep_b: std::f64::consts::FRAC_PI_2,
-            air: Default::default(),
-            flip: false,
+            emphasis: Default::default(),
             noise: noise::Stereo::default(),
         }
     }
@@ -56,12 +54,10 @@ impl State {
     }
 
     fn modulate(&mut self, dry: [f64; 2], depth: f64) -> [f64; 2] {
-        let input = std::array::from_fn(|ch| self.air[ch].process(dry[ch], self.flip));
+        let input = self.emphasis.process(dry);
         self.line.record(input);
         let offset = depth + depth * self.sweep.sin();
-        let frame = self.line.tap(offset).map(|x| x * 0.5);
-        self.flip = !self.flip;
-        frame
+        self.line.tap(offset).map(|x| x * 0.5)
     }
 }
 
@@ -70,8 +66,7 @@ impl Kernel<5> for State {
         self.line.reset();
         self.sweep = std::f64::consts::FRAC_PI_2;
         self.sweep_b = std::f64::consts::FRAC_PI_2;
-        self.air = Default::default();
-        self.flip = false;
+        self.emphasis = Default::default();
         self.noise = noise::Stereo::default();
     }
 

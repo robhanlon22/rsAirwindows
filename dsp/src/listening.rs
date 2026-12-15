@@ -2,7 +2,7 @@
 //! Ditherbox shares its input history between Paul, SlewOnly and Silhouette,
 //! and alternates phase every frame even when HighGloss is inactive.
 
-use crate::noise;
+use crate::{dither::Phase, noise};
 
 #[derive(Debug)]
 pub struct HighGloss(i32);
@@ -16,14 +16,17 @@ impl Default for HighGloss {
 impl HighGloss {
     /// A single offset for both channels. Keep the signed 32-bit wrap at
     /// each squaring step and truncate before applying the alternating sign.
-    pub fn offset(&mut self, flip: bool) -> f64 {
+    pub fn offset(&mut self, phase: Phase) -> f64 {
         self.0 = self.0.wrapping_add(1);
         let mut residue = self.0;
         for modulus in [170_003, 17_011, 1_709, 173, 17] {
             residue = residue.wrapping_mul(residue) % modulus;
         }
         let step = (f64::from(residue) * 0.0635) as i32;
-        f64::from(if flip { -step } else { step })
+        f64::from(match phase {
+            Phase::Odd => step,
+            Phase::Even => -step,
+        })
     }
 }
 

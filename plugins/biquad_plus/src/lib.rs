@@ -33,17 +33,12 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let [mode, freq, q, mix] = *params;
-        let mode = biquad::filter_type(f64::from(mode)) as usize;
+        let mode = classic::Mode::from_control(mode);
         let frequency = (f64::from(freq * freq * freq) * 20000.0 / rate).max(0.0001);
         let resonance = f64::from(q * q * q) * 29.99 + 0.01;
         let wet = f64::from(mix) * 2.0 - 1.0;
-        let target = classic::tune(mode, frequency, resonance);
-        let coeffs = &mut self.filter.coefficients;
-        coeffs.retune(target);
-        // BiquadPlus starts at the requested response even on the first block.
-        if coeffs.start.feedforward[0] == 0.0 {
-            coeffs.start = target;
-        }
+        let target = mode.tune(frequency, resonance);
+        self.filter.retune(target);
         for (l, r, step) in ramp::frames(left, right) {
             let dry = self.noise.input(*l, *r);
             let filtered = self.filter.filter(dry, step);

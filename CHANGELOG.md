@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Automation, delay and recovery fixes
 
+- **Biquad2** now recalculates the filter coefficients when either Freq or Q changes. Previously a sweep with Q held steady could make the output nonfinite and leave the filter unable to recover on silence.
+
 - **PitchDelay and TapeDelay2** could hang the audio thread when a fractional speed change put the record head just past zero. Both delays now finish the wrap in a bounded number of writes.
 - **DeHiss** carries the previous slope across host blocks. A quiet transition no longer depends on whether it straddles a block boundary.
 - **Podcast and PodcastDeluxe** recover from loud passages that could push a gain stage through zero and leave quiet speech distorted. **Compresaturator** keeps its detector finite when an extreme sample would overflow the single-precision history.
@@ -31,6 +33,7 @@ The [three variants](README.md#fork-variants) bring the catalog to 570 standalon
 - Look under **rsAirwindows** for **rsSlew4**, **rsEveryConsole** and the other prefixed names. Rescan the plug-ins if the previous names are still cached. The rename preserves the Rust IDs, filenames, parameter order and state formats.
 - Original Airwindows plug-ins have separate IDs and can stay installed. If you used the combined Rust builds, move those bundles out of the host's search path before installing the standalone equivalents. They share IDs.
 - Recheck timing on tracks using **ResEQ**, **RawGlitters**, **RawTimbers** or the [processors with one sample of lookahead](#one-sample-lookahead). ResEQ now reports zero samples of latency. RawGlitters and RawTimbers now report one sample each.
+- Recheck **Biquad2** sweeps with a fixed Q. The corrected resonance can change the sound even when the old filter stayed finite.
 - Audition **EveryConsole** presets and heavily automated or overdriven passages at a conservative level. Previously unreachable models now work. The stability fixes below can change the sound, and some effects still provide very high gain.
 - Check the **Dither** setting on **Mastering** and **Mastering2** before exporting. Saved values now select the displayed mode. In particular, the default **Bypass** setting skips 24-bit quantization.
 - Recheck the gain ramp in **Meltdown**, the stereo balance in **Logical4** and any **SoftClock3** Flavor automation. These fixes can change playback of existing sessions.
@@ -119,6 +122,10 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 ### Host behavior
 
+- **AUv2** accepts immediate edits outside rendering even when the queue for future changes is full. If a batch needs more slots than remain, the entire batch is rejected.
+- **VST3** accepts Unicode parameter edits, including narrow spaces before units, and keeps complete characters when shortening labels.
+- Menu text edits and bypass delay reservations use the same choices as the processor, including menus with uneven thresholds. A fixed delay now replaces any earlier setup or rate rule.
+
 - **AUv2** checks direct sample offsets against the current render length, discards schedules after rejected pulls and clears stale silence flags before pulling fresh input. Out-of-order events are sorted once in place, preserving host order for ties.
 - **VST3** honors bus deactivation and the sample format chosen at setup. Hosts can flush parameter changes with zero channels. The processor reads each automation point once and still applies valid changes after a failed point read.
 - **AUv2** now reuses a successful render when another consumer requests the same timestamp and frame count. Each consumer gets its own copy. Repeated requests preserve direct parameter changes without pulling new input or advancing the filters and bypass delay.
@@ -129,6 +136,9 @@ These processors now report the one sample they hold for clipping or quantizatio
 - Both formats apply automation at sample offsets, keep processor history current during bypass and delay the dry path by the reported latency. Resets clear signal history while retaining controls. Malformed DSP blocks leave audio and processor state intact.
 
 ### Build and verification
+
+- The packager and test hosts now use the same plug-in name lookup. Packaging checks that each compiler input belongs to the checkout and reports lock contention separately from file errors.
+- The comparison tools reject malformed audio blocks, invalid rates or controls, duplicate requests and incomplete recordings. Both recorders publish their lists of effects only after all renders succeed.
 
 - Each effect now has its own [Cargo package](plugins/purest_gain/Cargo.toml) with a processor library and AU and VST3 targets. The packager builds these targets directly. Rust callers now import [`airwindows_catalog::CATALOG`](catalog/src/lib.rs) in place of `airwindows_dsp::CATALOG`. Use `cargo check --locked -p rs-purest-gain --lib` to check a single processor.
 - Added command-specific `--help` and argument validation to the runner, packager, reference tools and native test hosts. Packaging rejects missing or repeated `--out` values before starting a build.

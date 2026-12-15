@@ -1,7 +1,11 @@
 //! Biquad2 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, biquad, filters, math, noise};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision, biquad,
+    filters::{classic::Mode, limits::Direct},
+    math, noise,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -54,7 +58,7 @@ impl Controls {
 #[derive(Default)]
 struct State {
     controls: Controls,
-    filter: filters::sections::MovingFilter,
+    filter: Direct,
     history: [[f64; 10]; 2],
     noise: noise::Stereo,
 }
@@ -80,20 +84,20 @@ impl Kernel<5> for State {
     ) {
         let &[mode, frequency, q, output, mix] = params;
         let scale = math::scale(sample_rate);
-        let mode = biquad::filter_type(f64::from(mode)) as i32;
+        let mode = Mode::from_control(mode);
         let amount = f64::from(frequency * frequency);
         let resonance = (f64::from(q * q) * 49.99 + 0.01).max(1.0);
         let target = Controls {
             frequency: (amount * 0.39 / scale).max(0.0015 / scale),
             resonance,
-            output: if mode < 3 {
+            output: if matches!(mode, Mode::Lowpass | Mode::Highpass) {
                 f64::from(output) / resonance.sqrt()
             } else {
                 f64::from(output)
             },
             wet: f64::from(mix) * 2.0 - 1.0,
         };
-        let length = if matches!(mode, 1 | 3) {
+        let length = if matches!(mode, Mode::Lowpass | Mode::Bandpass) {
             1.0
         } else {
             (1.0 - amount) * 10.0
@@ -101,23 +105,18 @@ impl Kernel<5> for State {
         let weights =
             std::array::from_fn(|i| (length - i as f64).clamp(0.0, 1.0) / length.max(1.0));
         let controls = &mut self.controls;
-        let mut k = (std::f64::consts::PI * controls.frequency).tan();
-        let mut norm = 1.0 / (1.0 + k / controls.resonance + k * k);
+        let mut tuning = mode.tune(controls.frequency, controls.resonance);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let old_frequency = controls.frequency;
             let old_resonance = controls.resonance;
             controls.approach(&target, scale);
-            if controls.frequency != old_frequency {
-                k = (std::f64::consts::PI * controls.frequency).tan();
+            // Normalization depends on both K and Q. Reusing the old
+            // denominator after Q settles can put the poles outside the unit circle.
+            if controls.frequency != old_frequency || controls.resonance != old_resonance {
+                tuning = mode.tune(controls.frequency, controls.resonance);
             }
-            // The original refreshes normalization at block start and when Q moves.
-            if controls.resonance != old_resonance {
-                norm = 1.0 / (1.0 + k / controls.resonance + k * k);
-            }
-            let filtered =
-                self.filter
-                    .process(dry.map(f64::sin), mode, k, controls.resonance, norm);
+            let filtered = self.filter.filter(dry.map(f64::sin), tuning);
             let frame = std::array::from_fn(|ch| {
                 let sample = smooth(&mut self.history[ch], filtered[ch], &weights);
                 let level = sample * controls.output;
@@ -128,6 +127,46 @@ impl Kernel<5> for State {
                 }
             });
             [*l, *r] = self.noise.output(frame, precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DESCRIPTOR;
+
+    #[test]
+    fn rising_cutoff_with_settled_resonance_cannot_poison_feedback() {
+        for single in [false, true] {
+            let mut processor = (DESCRIPTOR.create)();
+            let mut run = |frequency, level: f64, len| {
+                let params = [0.25, frequency, 1.0, 1.0, 1.0];
+                let mut left = vec![level; len];
+                let mut right = vec![-level; len];
+                if single {
+                    processor.process_f32(44_100.0, &params, &mut left, &mut right);
+                } else {
+                    processor.process(44_100.0, &params, &mut left, &mut right);
+                }
+                let mut peak = 0.0_f64;
+                for (frame, (l, r)) in left.iter().zip(&right).enumerate() {
+                    assert!(
+                        l.is_finite() && r.is_finite(),
+                        "single={single} frame={frame}: {l}, {r}"
+                    );
+                    peak = peak.max(l.abs()).max(r.abs());
+                }
+                peak
+            };
+            // Wait until Q rounds to the same value on every sample. A
+            // long block then lets cutoff move far from its initial value.
+            for _ in 0..64 {
+                run(0.0, 0.03, 1024);
+            }
+            run(1.0, 0.125, 8192);
+            run(1.0, 0.0, 8192);
+            let tail = run(1.0, 0.0, 1024);
+            assert!(tail < 1.0e-5, "single={single} tail={tail}");
         }
     }
 }

@@ -2,6 +2,16 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Filter tuning and host controls
+
+The optimized [Rust comparison](validation/README.md#comparing-rust-revisions) against `843e7c00f` matched all 570 processors bit for bit over 64 blocks per case. Each render covered 32,400 stereo frames at each of five rates (44.1, 48, 96, 132.3 and 192 kHz) in both precisions, followed by an identical replay after reset. Both C++ profiles passed all 3,321 cases at the existing `1e-7` tolerance.
+
+Over 640 blocks (324,000 frames per case), 41 of 42 selected processors matched the same baseline. **Biquad2** first differed at 44.1 kHz in block 119, frame 1,966 (zero-based). Its largest sample difference across all ten cases was 0.00882. Changing only the condition for recalculating the normalization factor in the old code to include frequency changes reproduced every revised sample exactly.
+
+The [Biquad2 regression](plugins/biquad2/src/lib.rs) holds Q at maximum while the filter settles for 64 blocks of 1,024 frames at 44.1 kHz. A jump from minimum to maximum Freq then drove the previous filter nonfinite during an 8,192-frame block at ±0.125. The revised filter stays finite and decays below `1e-5` on silence in both precisions. The normal C++ comparison signal never triggers this failure.
+
+The [control tests](dsp/src/descriptor.rs) also exercise a three-choice menu whose middle bin occupies only `0.8..0.9`. Evenly spaced probes missed its 32-sample delay and reserved only four samples. The new reverse lookup reaches that choice for both text edits and bypass setup. This menu is a test fixture.
+
 ## Catalog-wide DSP refactor
 
 Compared with `6526feccc` on the same Mac and toolchain. The [Rust comparator](validation/README.md#comparing-rust-revisions) ran both precisions at 44.1, 48, 96, 132.3 and 192 kHz. Each case covered 32,400 stereo frames and a complete replay after reset. Catalog order and metadata matched.

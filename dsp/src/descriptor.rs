@@ -8,6 +8,7 @@ const NAME_PREFIX: &str = "rs";
 
 /// Stable plug-in identity, controls and processor constructor shared by both hosts.
 #[derive(Debug)]
+#[must_use]
 pub struct Descriptor {
     /// Canonical case-sensitive name for source lookups and stable bundle IDs.
     /// Use [Self::plugin_name] for display in the host.
@@ -40,6 +41,7 @@ enum Latency {
 
 /// A normalized control. [Descriptor::display] converts its value for the host.
 #[derive(Debug)]
+#[must_use]
 pub struct Parameter {
     /// Host-facing control label.
     pub name: &'static str,
@@ -87,7 +89,8 @@ impl Menu {
     }
 
     /// Supply custom bin boundaries. The selector receives the normalized
-    /// value and label count and must return a zero-based index into `labels`.
+    /// value and label count. It must be nondecreasing and return a
+    /// zero-based index into `labels`, with a reachable bin for each label.
     ///
     /// # Panics
     /// Panics if fewer than two labels are supplied or any label is empty.
@@ -95,18 +98,60 @@ impl Menu {
         labels: &'static [&'static str],
         select: fn(f64, f64) -> usize,
     ) -> Self {
-        assert!(labels.len() >= 2);
+        assert!(labels.len() >= 2, "a menu requires at least two choices");
         let mut i = 0;
         while i < labels.len() {
-            assert!(!labels[i].is_empty());
+            assert!(!labels[i].is_empty(), "menu labels cannot be empty");
             i += 1;
         }
         Self { labels, select }
     }
 
-    /// Return the zero-based label index for a finite value in `0.0..=1.0`.
+    /// Select a zero-based label index. Clamp values outside the normalized
+    /// range to the nearest endpoint and treat NaN as zero.
     pub fn index(self, value: f32) -> usize {
-        (self.select)(f64::from(value), self.labels.len() as f64)
+        let value = if value.is_nan() {
+            0.0
+        } else {
+            value.clamp(0.0, 1.0)
+        };
+        let count = self.labels.len();
+        // The public labels slice can be replaced after construction.
+        if count < 2 {
+            return 0;
+        }
+        (self.select)(f64::from(value), count as f64).min(count - 1)
+    }
+
+    /// Preserve the host's evenly spaced values whenever they select
+    /// the right bin. A custom menu may use much narrower intervals.
+    pub(crate) fn normalized(self, choice: usize) -> Option<f64> {
+        if choice >= self.labels.len() || self.labels.len() < 2 {
+            return None;
+        }
+        let standard = choice as f64 / (self.labels.len() - 1) as f64;
+        if self.index(standard as f32) == choice {
+            return Some(standard);
+        }
+        self.find_bin(choice)
+    }
+
+    fn find_bin(self, choice: usize) -> Option<f64> {
+        // Search the actual f32 controls. Positive IEEE bit patterns
+        // are ordered, even for bins only one representable value wide.
+        let mut low = 0_u32;
+        let mut high = 1.0_f32.to_bits();
+        while low < high {
+            let mid = low.midpoint(high);
+            let x = f32::from_bits(mid);
+            match self.index(x).cmp(&choice) {
+                std::cmp::Ordering::Equal => return Some(f64::from(x)),
+                std::cmp::Ordering::Less => low = mid + 1,
+                std::cmp::Ordering::Greater => high = mid,
+            }
+        }
+        let x = f32::from_bits(low);
+        (self.index(x) == choice).then_some(f64::from(x))
     }
 }
 
@@ -116,8 +161,11 @@ impl Parameter {
     /// # Panics
     /// Panics if `name` is empty or `default` is nonfinite or outside `0.0..=1.0`.
     pub const fn new(name: &'static str, default: f32) -> Self {
-        assert!(!name.is_empty());
-        assert!(default >= 0.0 && default <= 1.0);
+        assert!(!name.is_empty(), "a parameter needs a name");
+        assert!(
+            default >= 0.0 && default <= 1.0,
+            "the default must be normalized"
+        );
         Self {
             name,
             default,
@@ -137,7 +185,10 @@ impl Parameter {
     /// Panics unless `max - min` is finite and positive.
     pub const fn linear(self, min: f64, max: f64) -> Self {
         let span = max - min;
-        assert!(span.is_finite() && span > 0.0);
+        assert!(
+            span.is_finite() && span > 0.0,
+            "linear bounds must have a positive finite span"
+        );
         Self {
             scale: Scale::Linear { min, span },
             ..self
@@ -222,11 +273,17 @@ impl Descriptor {
         params: &'static [Parameter; N],
     ) -> Self {
         let bytes = id.as_bytes();
-        assert!(!name.is_empty());
-        assert!(id.len() == 6 && bytes[0] == b'r' && bytes[1] == b's');
+        assert!(!name.is_empty(), "a processor needs a name");
+        assert!(
+            id.len() == 6 && bytes[0] == b'r' && bytes[1] == b's',
+            "expected a six-byte ID starting with rs"
+        );
         let mut i = 2;
         while i < bytes.len() {
-            assert!(bytes[i] >= 32 && bytes[i] <= 126);
+            assert!(
+                bytes[i] >= 32 && bytes[i] <= 126,
+                "plug-in IDs must use printable ASCII"
+            );
             i += 1;
         }
         Self {
@@ -261,13 +318,14 @@ impl Descriptor {
     /// # Panics
     /// Panics if `parent` is empty.
     pub const fn variant_of(mut self, parent: &'static str) -> Self {
-        assert!(!parent.is_empty());
+        assert!(!parent.is_empty(), "a variant needs a parent name");
         self.parent = Some(parent);
         self
     }
 
     /// Set latency from a non-automatable menu at `index`. The callback takes
-    /// its normalized value. Supply the delay in samples at the default setting
+    /// normalized value and must give the same delay throughout each choice’s
+    /// bin. Supply the delay in samples at the default setting
     /// as `nominal`.
     ///
     /// # Panics
@@ -278,7 +336,10 @@ impl Descriptor {
         samples: fn(f32) -> u32,
         nominal: u32,
     ) -> Self {
-        assert!(index < self.params.len() && matches!(self.params[index].scale, Scale::Menu(_)));
+        assert!(
+            index < self.params.len() && matches!(self.params[index].scale, Scale::Menu(_)),
+            "latency must reference an existing setup menu"
+        );
         self.latency_source = Latency::Setup { index, samples };
         self.latency = nominal;
         self
@@ -323,15 +384,17 @@ impl Descriptor {
         if let Latency::Setup { index, samples } = self.latency_source {
             let steps = self.menu_steps(index);
             return (0..=steps)
-                .map(|i| samples(i as f32 / steps as f32))
+                .filter_map(|i| self.menu_value(index, i))
+                .map(|x| samples(x as f32))
                 .max()
                 .unwrap_or(self.latency);
         }
         self.latency_at(rate)
     }
 
-    /// Set the fixed processing delay in samples.
+    /// Set the fixed delay in samples, replacing any rate or setup rule.
     pub const fn with_latency(mut self, samples: u32) -> Self {
+        self.latency_source = Latency::Fixed;
         self.latency = samples;
         self
     }
@@ -366,6 +429,73 @@ mod tests {
         fn render(&mut self, _: Precision, _: f64, _: &[f32; N], _: &mut [f64], _: &mut [f64]) {}
     }
 
+    const UNEVEN: Menu = Menu::with_selector(&["Slow", "Lookahead", "Fast"], |x, _| {
+        if x < 0.8 {
+            0
+        } else if x < 0.9 {
+            1
+        } else {
+            2
+        }
+    });
+    const DELAY: Descriptor = Descriptor::stereo::<Passthrough, _>(
+        "Example",
+        "rsexam",
+        &[Parameter::new("Mode", 0.0).menu(UNEVEN)],
+    )
+    .with_setup_latency(0, |x| [0, 32, 4][UNEVEN.index(x)], 0);
+
+    #[test]
+    fn fixed_latency_replaces_the_previous_source() {
+        let variable = DELAY.with_rate_dependent_latency(|_| 99, 99);
+        for previous in [DELAY, variable] {
+            let fixed = previous.with_latency(7);
+            assert_eq!(fixed.latency_at(96_000.0), 7);
+            assert_eq!(fixed.setup_parameter(), None);
+            assert_eq!(fixed.max_latency_at(96_000.0), 7);
+            assert_eq!(
+                fixed.configured_latency(96_000.0, |_| panic!("fixed latency asked for a control")),
+                7
+            );
+        }
+    }
+
+    #[test]
+    fn latency_reservation_includes_narrow_custom_menu_bins() {
+        assert_eq!(DELAY.configured_latency(44_100.0, |_| 0.85), 32);
+        assert_eq!(DELAY.max_latency_at(44_100.0), 32);
+    }
+
+    #[test]
+    fn menu_edits_select_the_displayed_choice() {
+        let x = DELAY.parse_display(0, "Lookahead").expect("middle choice");
+        assert_eq!(DELAY.display(0, x), "Lookahead");
+    }
+
+    #[test]
+    fn indexed_menus_keep_bad_inputs_in_bounds() {
+        let menu = Menu::indexed(&["Low", "High"]);
+        for x in [f32::NEG_INFINITY, -1.0, f32::NAN] {
+            assert_eq!(menu.index(x), 0);
+        }
+        assert_eq!(menu.index(2.0), 1);
+        let mut empty = menu;
+        empty.labels = &[];
+        assert_eq!(empty.index(1.0), 0);
+    }
+
+    #[test]
+    fn invalid_custom_control_results_never_reach_the_host() {
+        const DESC: Descriptor = Descriptor::stereo::<Passthrough, _>(
+            "Custom",
+            "rscust",
+            &[Parameter::new("Value", 0.0).custom(|x| x, |s| s.parse().ok())],
+        );
+        assert_eq!(DESC.parse_display(0, "0.4"), Some(0.4));
+        for text in ["nan", "inf", "1.5", "-0.25"] {
+            assert_eq!(DESC.parse_display(0, text), None, "accepted {text}");
+        }
+    }
     #[test]
     fn readouts_follow_parameters_across_effects_and_positions() {
         const GAIN: Parameter = Parameter::new("Gain", 0.5).linear(-12.0, 12.0).unit("dB");

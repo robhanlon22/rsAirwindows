@@ -1,14 +1,13 @@
 //! ConsoleR channel and bus processing. All channels share the block peak,
 //! compressor envelope and control clock but keep separate filter histories.
 use super::Timing;
-use super::strip::{ControlHistory, RetroBass, Transfer};
-use crate::mid_bump::{Equalizer, Tuning};
+use super::strip::{ControlHistory, Correction, RetroBass, Transfer};
+use crate::mid_bump::{self, Equalizer, Tuning};
 
 #[derive(Debug)]
 pub struct Block<const N: usize> {
     mode: f64,
     peak: f64,
-    oversample: bool,
     smoothing: Timing,
     attack: Timing,
     release: f64,
@@ -16,7 +15,7 @@ pub struct Block<const N: usize> {
     drive: f64,
     threshold: f64,
     ratio: f64,
-    eq: [Tuning; 3],
+    eq: mid_bump::Settings,
     gain: [f64; N],
 }
 
@@ -33,12 +32,11 @@ impl<const N: usize> Block<N> {
             eq @ ..,
         ] = params.map(f64::from);
         let scale = (1.0 / 48000.0) * rate;
-        let (eq, oversample) = crate::mid_bump::tune(scale, eq);
+        let eq = mid_bump::tune(scale, eq);
         let (attack, release) = Timing::compressor(scale, attack, release);
         Self {
             mode,
             peak,
-            oversample,
             smoothing: Timing::smoothing(scale, smooth),
             attack,
             release,
@@ -163,13 +161,17 @@ impl<const N: usize> Processor<N> {
         block.smoothing.tick(&mut self.phase);
         let highpass = self.highpass.follow(block.highpass, self.phase);
         let drive = self.drive.follow(block.drive, self.phase);
-        let tuning = std::array::from_fn(|i| self.bands[i].next(&block.eq[i], self.phase));
+        let tuning = mid_bump::Settings {
+            bands: std::array::from_fn(|i| self.bands[i].next(&block.eq.bands[i], self.phase)),
+            ..block.eq
+        };
         let bus = block.mode > 0.5;
 
         let filtered = std::array::from_fn(|i| {
             let ch = &mut self.channels[i];
             let x = if bus {
-                ch.transfer.decode(frame[i], block.mode, true)
+                ch.transfer
+                    .decode(frame[i], block.mode, Correction::Limited)
             } else {
                 frame[i]
             };
@@ -179,12 +181,12 @@ impl<const N: usize> Processor<N> {
         std::array::from_fn(|i| {
             let ch = &mut self.channels[i];
             let saturated = ch.transfer.drive(compressed[i] * drive);
-            let equalized = ch.eq.process(saturated, &tuning, block.oversample);
+            let equalized = ch.eq.process(saturated, &tuning);
             let output = equalized * ch.gain.follow(block.gain[i], self.phase);
             if bus {
                 output
             } else {
-                ch.transfer.encode(output, block.mode, true)
+                ch.transfer.encode(output, block.mode, Correction::Limited)
             }
         })
     }

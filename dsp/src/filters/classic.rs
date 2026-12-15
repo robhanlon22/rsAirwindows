@@ -2,13 +2,39 @@
 use super::{Bandpass, Coefficients, Highpass, Lowpass, Notch, Section};
 use crate::{Kernel, Precision, biquad, noise};
 
-/// The four one-based response modes shared by the Biquad family.
-pub fn tune(mode: usize, frequency: f64, resonance: f64) -> Coefficients {
-    match mode {
-        1 => Coefficients::tune::<Lowpass>(frequency, resonance),
-        2 => Coefficients::tune::<Highpass>(frequency, resonance),
-        3 => Coefficients::tune::<Bandpass>(frequency, resonance),
-        _ => Coefficients::tune::<Notch>(frequency, resonance),
+/// The four responses shared by the Biquad family.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub enum Mode {
+    Lowpass,
+    Highpass,
+    Bandpass,
+    Notch,
+}
+
+impl Mode {
+    /// VST effects use the same rounding as the host display.
+    pub fn from_control(value: f32) -> Self {
+        Self::from_number(biquad::filter_type(f64::from(value)) as usize)
+    }
+
+    /// Original one-based filter number. The AU selects it from an indexed menu.
+    pub fn from_number(number: usize) -> Self {
+        match number {
+            1 => Self::Lowpass,
+            2 => Self::Highpass,
+            3 => Self::Bandpass,
+            _ => Self::Notch,
+        }
+    }
+
+    pub fn tune(self, frequency: f64, resonance: f64) -> Coefficients {
+        match self {
+            Self::Lowpass => Coefficients::tune::<Lowpass>(frequency, resonance),
+            Self::Highpass => Coefficients::tune::<Highpass>(frequency, resonance),
+            Self::Bandpass => Coefficients::tune::<Bandpass>(frequency, resonance),
+            Self::Notch => Coefficients::tune::<Notch>(frequency, resonance),
+        }
     }
 }
 
@@ -19,17 +45,17 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn new(mode: usize, frequency: f64, resonance: f64, wet: f64) -> Self {
+    pub fn new(mode: Mode, frequency: f64, resonance: f64, wet: f64) -> Self {
         let f = (frequency * 0.499).max(0.0001);
         let q = resonance.max(0.0001);
-        let coefficients = tune(mode, f, q);
+        let coefficients = mode.tune(f, q);
         Self { coefficients, wet }
     }
 
     fn cubic([mode, frequency, q, wet]: [f32; 4]) -> Self {
         // The control cubes round to float before scaling to native units.
         Self::new(
-            biquad::filter_type(f64::from(mode)) as usize,
+            Mode::from_control(mode),
             f64::from(frequency * frequency * frequency) * 0.9999 + 0.0001,
             f64::from(q * q * q) * 29.99 + 0.01,
             f64::from(wet) * 2.0 - 1.0,
@@ -64,7 +90,7 @@ impl<const N: usize> Cascade<N> {
     pub fn process(
         &mut self,
         precision: Precision,
-        settings: Settings,
+        settings: &Settings,
         left: &mut [f64],
         right: &mut [f64],
     ) {
@@ -72,7 +98,7 @@ impl<const N: usize> Cascade<N> {
             let dry = self.noise.input(*l, *r);
             let mut signal = dry.map(f64::sin);
             for stage in &mut self.stages {
-                signal = stage.filter::<false>(signal, settings.coefficients);
+                signal = stage.filter(signal, settings.coefficients);
                 stage.bound::<4096>();
             }
             [*l, *r] = self.noise.output(settings.decode(signal, dry), precision);
@@ -89,7 +115,7 @@ impl<const N: usize> Kernel<4> for Cascade<N> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.process(precision, Settings::cubic(*params), left, right);
+        self.process(precision, &Settings::cubic(*params), left, right);
     }
 }
 
@@ -113,8 +139,7 @@ impl Kernel<4> for Interleaved {
         let settings = Settings::cubic(*params);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let signal =
-                self.phases[self.phase].filter::<false>(dry.map(f64::sin), settings.coefficients);
+            let signal = self.phases[self.phase].filter(dry.map(f64::sin), settings.coefficients);
             self.phases[self.phase].bound::<4096>();
             self.phase ^= 1;
             [*l, *r] = self.noise.output(settings.decode(signal, dry), precision);

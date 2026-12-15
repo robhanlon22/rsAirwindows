@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::reverb::{
-    Early,
+    Diffusion, Early,
     render::{PREDELAY_CONTROLS, PearChain, PredelayedRoom},
 };
 use airwindows_dsp::{Descriptor, Kernel, Precision};
@@ -29,7 +29,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            room: PredelayedRoom::new(Early::fixed(EARLY, false), LATE),
+            room: PredelayedRoom::new(Early::fixed(EARLY, Diffusion::Householder), LATE),
             filters: Default::default(),
         }
     }

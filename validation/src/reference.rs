@@ -710,7 +710,7 @@ fn main() -> io::Result<()> {
         result
     })?;
     fs::write(target.join("float-effects.txt"), au_names.join("\n"))?;
-    fs::write(target.join("effects.txt"), names.join("\n"))?;
+    publish_manifest(&target, &names)?;
     writeln!(
         io::stdout().lock(),
         "Wrote {} references to {}",
@@ -718,6 +718,14 @@ fn main() -> io::Result<()> {
         target.display()
     )?;
     Ok(())
+}
+
+fn publish_manifest(target: &Path, names: &[&str]) -> io::Result<()> {
+    // A prefix of the single-precision list can itself look like a valid run.
+    let pending = target.join("effects.tmp");
+    let manifest = target.join("effects.txt");
+    fs::write(&pending, names.join("\n")).map_err(path_error(&pending))?;
+    fs::rename(pending, &manifest).map_err(path_error(&manifest))
 }
 
 fn names_in(src: &Path) -> io::Result<Vec<String>> {
@@ -749,6 +757,25 @@ mod tests {
     };
     use clap::{Parser, error::ErrorKind};
     use std::io;
+
+    #[test]
+    fn publishing_replaces_the_empty_manifest_in_one_step() -> io::Result<()> {
+        use std::fs;
+
+        let dir = std::env::temp_dir().join(format!("rs-reference-{}", std::process::id()));
+        fs::create_dir(&dir)?;
+        let manifest = dir.join("effects.txt");
+        let original = dir.join("original");
+        fs::write(&manifest, "")?;
+        fs::hard_link(&manifest, &original)?;
+        super::publish_manifest(&dir, &["Mackity", "Slew4"])?;
+        let before = fs::read_to_string(original)?;
+        let after = fs::read_to_string(manifest)?;
+        fs::remove_dir_all(dir)?;
+        assert_eq!(before, "");
+        assert_eq!(after, "Mackity\nSlew4");
+        Ok(())
+    }
 
     #[test]
     fn reference_generator_requires_exactly_one_checkout() {

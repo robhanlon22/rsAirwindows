@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::reverb::render::{Interpolator, PearChain, Reflections, regeneration};
-use airwindows_dsp::reverb::{Clock, Early};
+use airwindows_dsp::reverb::{Clock, Early, FirstTap};
 use airwindows_dsp::{Descriptor, Kernel, Precision, math, reverb};
 
 /// Host metadata and constructor for this processor.
@@ -49,6 +49,7 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        const SENSITIVITY: [f64; 3] = [0.125, 1.0, 1.0];
         let &[regen, rate, filter, early, position, mix] = params;
         let regen = regeneration(regen);
         let rate = Clock::new(rate, Some(math::scale(sample_rate)));
@@ -56,12 +57,12 @@ impl Kernel<6> for State {
         let early_level = f64::from(early);
         self.room.early.set_position(position);
         let wet = f64::from(mix);
-        const SENSITIVITY: [f64; 3] = [0.125, 1.0, 1.0];
         self.interpolator
             .render(&rate, -0.0625, wet, precision, [left, right], |input| {
-                self.room.process(input, regen, early_level, true, |early| {
-                    self.filters.process(early, frequency, SENSITIVITY)
-                })
+                self.room
+                    .process(input, regen, early_level, FirstTap::Rectified, |early| {
+                        self.filters.process(early, frequency, SENSITIVITY)
+                    })
             });
     }
 }

@@ -73,7 +73,9 @@ pub(super) fn compile(
 
 /// Inspect the transitive compiler inputs of this dylib before signing it.
 pub(super) fn audit(root: &Path, binary: &Path, module: &str, format: &str) -> io::Result<()> {
-    let deps = fs::read_to_string(binary.with_extension("d"))?;
+    let path = binary.with_extension("d");
+    let deps = fs::read_to_string(&path)
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
     if !isolated(root, &deps, module, format) {
         return Err(io::Error::other(format!(
             "{} is not an isolated {format} build of {module}",
@@ -94,7 +96,15 @@ fn isolated(root: &Path, deps: &str, module: &str, format: &str) -> bool {
     let entry = format!("examples/{format}.rs");
     let mut has_library = false;
     let mut has_entry = false;
-    for path in inputs.replace(&prefix, "").split_ascii_whitespace() {
+    let mut rest = inputs.trim_ascii_start();
+    while !rest.is_empty() {
+        let Some(input) = rest.strip_prefix(&prefix) else {
+            return false;
+        };
+        let (path, tail) = input
+            .split_once(|c: char| c.is_ascii_whitespace())
+            .unwrap_or((input, ""));
+        rest = tail.trim_ascii_start();
         if path.contains("/../") {
             return false;
         }
@@ -182,6 +192,13 @@ mod tests {
         let entry = r"/plugins/my\ checkout/plugins/slew4/examples/au.rs";
         let deps = format!("out: {lib} {entry} /plugins/my\\ checkout/dsp/src/lib.rs");
         assert!(valid(&deps));
+        assert!(!valid(
+            "out: plugins/slew4/src/lib.rs plugins/slew4/examples/au.rs"
+        ));
+        assert!(!valid(&format!("{deps} dsp/src/lib.rs")));
+        assert!(!valid(&format!(
+            "{deps} /plugins/my\\ checkout/dsp/../plugins/slew3/src/lib.rs"
+        )));
         assert!(!valid(&format!("out: {lib}")));
         assert!(!valid(&format!("out: {entry}")));
         assert!(!valid(&format!("{deps} /other/plugins/slew3/src/lib.rs")));

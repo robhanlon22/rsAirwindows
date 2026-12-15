@@ -44,6 +44,6 @@ impl Kernel<8> for State {
         let crossovers = [(high, b - a), (mid, c - b), (low, d - c)].map(|(frequency, width)| {
             Crossover::short_cycle(frequency / scale, 0.84 + width * 0.1666666)
         });
-        self.0.process(precision, crossovers, gains, left, right);
+        self.0.process(precision, &crossovers, gains, left, right);
     }
 }

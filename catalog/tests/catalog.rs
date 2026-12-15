@@ -99,8 +99,13 @@ fn configured_latency_stays_within_the_reserved_history() {
                 assert_eq!(d.configured_latency(rate, |_| f32::NAN), default);
                 let steps = d.menu_steps(index);
                 assert!(steps > 0);
-                let delays = (-1..=steps as i32 + 1)
-                    .map(|i| d.configured_latency(rate, |_| i as f32 / steps as f32));
+                let choices = (0..=steps).map(|choice| {
+                    d.menu_value(index, choice).expect("reachable setup choice") as f32
+                });
+                let normalized = (-1..=steps as i32 + 1).map(|i| i as f32 / steps as f32);
+                let delays = choices
+                    .chain(normalized)
+                    .map(|x| d.configured_latency(rate, |_| x));
                 assert_eq!(delays.max(), Some(capacity));
             } else {
                 assert_eq!(default, d.configured_latency(rate, |_| unreachable!()));

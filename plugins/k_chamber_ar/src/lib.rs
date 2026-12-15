@@ -7,7 +7,7 @@ use airwindows_dsp::{
     linked::curve::gain_delta,
     math, noise,
     resample::Interpolator,
-    reverb::{self, Banks, Early, diffuse_five},
+    reverb::{self, Banks, Diffusion, Early, diffuse_five},
 };
 
 /// Host metadata and constructor for this processor.
@@ -213,7 +213,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             predelay: Predelay::default(),
-            early: Early::fixed(EARLY, true),
+            early: Early::fixed(EARLY, Diffusion::Difference),
             delays: reverb::delay_banks(DELAYS),
             input: Input::default(),
             tail: Tail::default(),

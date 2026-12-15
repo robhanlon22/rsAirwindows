@@ -56,7 +56,7 @@ pub(super) fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor, index: 
         let initial = desc.menu_index(index, default).expect("setup menu");
         let choices = (0..=steps)
             .filter(|&step| step != initial)
-            .map(|step| step as f64 / steps as f64);
+            .map(|step| desc.menu_value(index, step).expect("setup menu choice"));
         for value in choices.chain([default]) {
             let latency = desc.configured_latency(44_100.0, |_| value as f32);
             assert_eq!(
@@ -190,7 +190,7 @@ impl IAttributeListTrait for Attributes {
         let name = unsafe { CStr::from_ptr(id) }.to_owned();
         self.0
             .set((name, value))
-            .map_or(kInvalidArgument, |_| kResultOk)
+            .map_or(kInvalidArgument, |()| kResultOk)
     }
     unsafe fn getFloat(&self, id: AttrID, value: *mut f64) -> tresult {
         let Some((name, v)) = self.0.get() else {

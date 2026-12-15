@@ -1,5 +1,5 @@
 //! The eight moving read heads used by StereoDoubler and Doublelay.
-use crate::propagation::{Air, curved_tap};
+use crate::propagation::curved_tap;
 
 const WIDTH: usize = 2300;
 const OFFSET: f64 = 1100.0;
@@ -9,23 +9,6 @@ pub fn speeds(detune: f32) -> [f64; 2] {
     let amount = f64::from(detune) * 2.0 - 1.0;
     let trim = amount * amount.abs() / 40.0;
     [1.0 + trim, 1.0 - trim]
-}
-
-#[derive(Debug, Default)]
-pub struct Emphasis {
-    channels: [Air; 2],
-    even: bool,
-}
-
-impl Emphasis {
-    pub fn process(&mut self, [left, right]: [f64; 2]) -> [f64; 2] {
-        let even = self.even;
-        self.even = !even;
-        [
-            self.channels[0].process(left, even),
-            self.channels[1].process(right, even),
-        ]
-    }
 }
 
 #[derive(Debug)]

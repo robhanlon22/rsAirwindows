@@ -3,6 +3,7 @@
 use crate::{biquad::bound_pair, ramp::Ramp};
 
 #[derive(Debug, Clone, Copy)]
+#[must_use]
 pub struct Tuning {
     frequency: f64,
     damping: f64,

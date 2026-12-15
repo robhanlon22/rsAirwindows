@@ -1,12 +1,9 @@
 //! BiquadHiLo · Airwindows (MIT)
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::approx_constant,
-    reason = "Keep the rounded coefficients used by the original processor"
-)]
 
 use airwindows_dsp::filters::{
     Highpass, Lowpass,
+    limits::THREE,
     sections::{Cut, Tuning},
 };
 use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
@@ -37,15 +34,19 @@ impl Kernel<2> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        const Q: [f64; 3] = [1.93185165, 0.70710678, 0.51763809];
         let [high, low] = params.map(f64::from);
-        let high_pass = Tuning::new::<Highpass>((high * 330.0 + 20.0) / sample_rate, Q);
-        let low_pass =
-            Tuning::new::<Lowpass>(((1.0 - low).powf(2.0) * 17000.0 + 3000.0) / sample_rate, Q);
+        let high_pass = (high != 0.0)
+            .then(|| Tuning::new::<Highpass>((high * 330.0 + 20.0) / sample_rate, THREE));
+        let low_pass = (low != 0.0).then(|| {
+            Tuning::new::<Lowpass>(
+                ((1.0 - low).powf(2.0) * 17000.0 + 3000.0) / sample_rate,
+                THREE,
+            )
+        });
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let frame = self.high.process(input, &high_pass, high != 0.0);
-            let frame = self.low.process(frame, &low_pass, low != 0.0);
+            let frame = self.high.process(input, high_pass.as_ref());
+            let frame = self.low.process(frame, low_pass.as_ref());
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

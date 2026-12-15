@@ -32,7 +32,7 @@ impl<const MAX_GAIN: u8> Follower<MAX_GAIN> {
 impl Dynamics<0> for Curve {
     type Settings = ();
     fn prepare<const N: usize>(&mut self, _: f64, _: &[f32; 0]) {}
-    fn process<const N: usize>(&mut self, dry: [f64; N], _: &()) -> [f64; N] {
+    fn process<const N: usize>(&mut self, dry: [f64; N], (): &()) -> [f64; N] {
         self.0.apply(dry)
     }
 }

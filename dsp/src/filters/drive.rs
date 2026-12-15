@@ -38,7 +38,7 @@ impl Shape {
             }),
             Self::Notch(gain) => {
                 let driven = frame.map(|x| clip::sine(if first { x } else { x * gain }));
-                let filtered = stage.filter::<false>(driven, coefficients);
+                let filtered = stage.filter(driven, coefficients);
                 stage.bound::<4096>();
                 filtered
             }
@@ -140,15 +140,12 @@ impl OutputStage {
         curve: impl Fn(f64) -> f64,
     ) -> [f64; 2] {
         let ac = self.remove_dc(frame, settings.dc_amount);
-        let limited = self
-            .before
-            .filter::<false>(ac, settings.lowpass)
-            .map(|sample| {
-                let x = sample.clamp(-1.0, 1.0);
-                curve(x)
-            });
+        let limited = self.before.filter(ac, settings.lowpass).map(|sample| {
+            let x = sample.clamp(-1.0, 1.0);
+            curve(x)
+        });
         self.after
-            .filter::<false>(limited, settings.lowpass)
+            .filter(limited, settings.lowpass)
             .map(|x| x * settings.gain)
     }
 }
@@ -198,12 +195,12 @@ impl<R: ZTuning> Kernel<4> for ZFilter<R> {
                 let level = (x * gain).clamp(-1.0, 1.0) * trim;
                 if R::SCALE_FIRST { level / clip } else { level }
             });
-            let mut frame = self.stages[0].filter::<true>(driven, coeff);
+            let mut frame = self.stages[0].filter_clipped(driven, coeff);
             for (stage, amount) in self.stages[1..].iter_mut().zip([b, c, d]) {
                 if amount == 0.0 {
                     break;
                 }
-                let filtered = stage.filter::<true>(frame.map(|x| x / clip), coeff);
+                let filtered = stage.filter_clipped(frame.map(|x| x / clip), coeff);
                 // Retain both terms at full strength for signed zeros.
                 frame = std::array::from_fn(|i| filtered[i] * amount + frame[i] * (1.0 - amount));
             }

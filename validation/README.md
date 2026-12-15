@@ -22,7 +22,7 @@ Use the [Rust comparator](src/bin/compare-rust.rs) when changing how a processor
 cargo run --locked --release -p airwindows-validation --bin compare-rust -- record target/before --timings
 ```
 
-After the change, run the same build with `check`. You can check one processor from a full recording while iterating.
+After the change, run the same build with `check`. You can check one processor from a full recording while iterating. Keep `catalog.txt` with the binaries. Even a focused check uses it to confirm that recording and reset replay finished.
 
 ```sh
 cargo run --locked --release -p airwindows-validation --bin compare-rust -- check target/before ConsoleXChannel

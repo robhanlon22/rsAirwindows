@@ -48,7 +48,7 @@ struct State {
     left: Channel,
     right: Channel,
     gloss: HighGloss,
-    flip: bool,
+    phase: dither::Phase,
     noise: noise::Stereo,
 }
 
@@ -107,7 +107,7 @@ impl Mode {
 struct FrameSettings {
     mode: Mode,
     scale: f64,
-    flip: bool,
+    phase: dither::Phase,
     gloss: f64,
 }
 
@@ -124,21 +124,21 @@ impl Kernel<1> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let [a, b] = self.noise.input(*l, *r);
             let gloss = if matches!(mode, Mode::HighGloss) {
-                self.gloss.offset(self.flip)
+                self.gloss.offset(self.phase)
             } else {
                 0.0
             };
             let settings = FrameSettings {
                 mode,
                 scale,
-                flip: self.flip,
+                phase: self.phase,
                 gloss,
             };
             let frame = [
                 self.left.process(a, &mut self.noise.left, settings),
                 self.right.process(b, &mut self.noise.right, settings),
             ];
-            self.flip = !self.flip;
+            self.phase.advance();
             // All modes consume one final draw. Never add host dither here.
             [*l, *r] = self.noise.output(frame, Precision::Double);
         }
@@ -162,7 +162,7 @@ impl Channel {
         let FrameSettings {
             mode,
             scale,
-            flip,
+            phase,
             gloss,
         } = settings;
         let sample = input * scale;
@@ -183,7 +183,7 @@ impl Channel {
                     .vinyl
                     .process(input, scale, &mut self.taps, seed, precision);
             }
-            Mode::Spatial => self.spatial.add(sample, seed, flip).floor(),
+            Mode::Spatial => self.spatial.add(sample, seed, phase).floor(),
             Mode::Natural => dither::naturalize(&mut self.benford, sample, *seed),
             Mode::Njad => self.benford.round_legacy(sample),
             Mode::SlewOnly => return listening::slew_only(input, &mut self.previous),

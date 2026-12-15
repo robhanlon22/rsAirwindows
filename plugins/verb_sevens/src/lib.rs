@@ -8,7 +8,7 @@ use airwindows_dsp::{Descriptor, Kernel, Precision, noise};
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>("VerbSevens", "rsvsev", &[]);
 
 use airwindows_dsp::reverb::{
-    Banks, delay_banks,
+    Banks, PhaseReset, delay_banks,
     four::{cross_diffusion, reflections},
     render::Accumulator,
     reset_banks,
@@ -91,7 +91,10 @@ impl Kernel<0> for State {
         let rate = Rate::rockstar(1.0, (1.0 / 48000.0) * sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if let Some(input) = self.sampler.accumulate(dry, rate.step, rate.limit, false) {
+            if let Some(input) =
+                self.sampler
+                    .accumulate(dry, rate.step, rate.limit, PhaseReset::Restart)
+            {
                 let response = self.reflect(input);
                 self.sampler.push(response);
             }

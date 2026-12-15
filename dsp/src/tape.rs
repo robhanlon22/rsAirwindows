@@ -87,10 +87,10 @@ pub struct HeadBump {
 
 impl HeadBump {
     pub fn tune(&mut self, amount: f32, frequency: f64, scale: f64) {
+        const RESONANCE: f64 = 0.6180339887498949;
         self.drive = f64::from(amount) * 0.1 / scale;
         self.mix = f64::from(amount) * 0.5;
         self.damping = 0.0618 / scale.sqrt();
-        const RESONANCE: f64 = 0.6180339887498949;
         self.first.tune_bandpass(frequency, RESONANCE);
         self.second.tune_bandpass(frequency * 0.9375, RESONANCE);
     }

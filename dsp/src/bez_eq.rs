@@ -82,7 +82,7 @@ impl Equalizer {
     pub fn process(
         &mut self,
         precision: Precision,
-        crossovers: [Crossover; 3],
+        crossovers: &[Crossover; 3],
         gains: [f64; 4],
         left: &mut [f64],
         right: &mut [f64],

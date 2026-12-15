@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::reverb::{
-    Early,
+    Diffusion, Early,
     render::{PREDELAY_CONTROLS, PredelayedRoom},
 };
 use airwindows_dsp::{Descriptor, Kernel, Precision};
@@ -36,7 +36,7 @@ struct Sinc {
 impl Default for State {
     fn default() -> Self {
         Self {
-            room: PredelayedRoom::new(Early::fixed(EARLY, true), LATE),
+            room: PredelayedRoom::new(Early::fixed(EARLY, Diffusion::Difference), LATE),
             filter: Sinc {
                 history: [[0.0; 2]; HISTORY],
                 position: 0,

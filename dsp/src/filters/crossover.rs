@@ -30,20 +30,26 @@ pub struct Crossover<const N: usize> {
 impl<const N: usize> Default for Crossover<N> {
     fn default() -> Self {
         Self {
-            filters: std::array::from_fn(|_| Default::default()),
+            filters: std::array::from_fn(|_| Section::default()),
         }
     }
 }
 impl<const N: usize> Crossover<N> {
-    pub fn split<const BOUND: bool>(&mut self, frame: [f64; 2], tuning: &Tuning<N>) -> Bands<N> {
+    /// Fixed crossovers use the stored poles without limiting them.
+    pub fn split(&mut self, frame: [f64; 2], tuning: &Tuning<N>) -> Bands<N> {
         separate(frame, |i, signal| {
-            let section = &mut self.filters[i];
-            let out = section.filter::<false>(signal, tuning.0[i]);
-            if BOUND {
-                section.bound::<16>();
-            }
-            out
+            self.filters[i].filter(signal, tuning.0[i])
         })
+    }
+
+    /// Moving crossovers can accumulate excess energy at a cutoff jump.
+    /// Bound each pair of integrators after computing this frame's bands.
+    pub fn split_bounded(&mut self, frame: [f64; 2], tuning: &Tuning<N>) -> Bands<N> {
+        let bands = self.split(frame, tuning);
+        for section in &mut self.filters {
+            section.bound::<16>();
+        }
+        bands
     }
 }
 
@@ -55,7 +61,7 @@ pub struct OnePole<const N: usize> {
 impl<const N: usize> Default for OnePole<N> {
     fn default() -> Self {
         Self {
-            memory: std::array::from_fn(|_| Default::default()),
+            memory: [[0.0; 2]; N],
         }
     }
 }

@@ -45,6 +45,6 @@ impl Kernel<8> for State {
         let low = speed(0.25 + (c + d + d + d) * 0.125);
         let mid = speed(high * 0.5 + low * 0.5 + (b + c) * 0.125);
         let crossovers = [high, mid, low].map(Crossover::scaled_phase);
-        self.0.process(precision, crossovers, gains, left, right);
+        self.0.process(precision, &crossovers, gains, left, right);
     }
 }

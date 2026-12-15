@@ -84,9 +84,7 @@ impl<R, const SMOOTH: bool> Filter<R, SMOOTH> {
         let [pre, post] = &mut self.ultrasonic;
         let input = lowpass(pre, dry.map(|x| x * settings.input));
         let encoded = input.map(|x| shape(x, settings.power));
-        let filtered = self
-            .resonant
-            .filter::<false>(encoded, settings.coefficients);
+        let filtered = self.resonant.filter(encoded, settings.coefficients);
         self.resonant.bound::<4096>();
         let decoded = filtered.map(|x| shape(x, 1.0 / settings.power) * settings.output);
         lowpass(post, decoded)
