@@ -3,7 +3,7 @@
 
 use airwindows_dsp::{
     Descriptor, Parameter,
-    dither::{Dither, Dithered, Spatial},
+    dither::{Dither, Dithered, Phase, Spatial},
     noise,
     noise::RESOLUTIONS,
 };
@@ -21,14 +21,14 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<Dithered<Spatialize>, _>
 #[derive(Default)]
 struct Spatialize {
     channels: [Spatial; 2],
-    positive: bool,
+    phase: Phase,
 }
 
 impl Dither for Spatialize {
     fn add(&mut self, [l, r]: [f64; 2], noise: &mut noise::Stereo) -> [f64; 2] {
-        let left = self.channels[0].add(l, &mut noise.left, self.positive);
-        let right = self.channels[1].add(r, &mut noise.right, self.positive);
-        self.positive = !self.positive;
+        let left = self.channels[0].add(l, &mut noise.left, self.phase);
+        let right = self.channels[1].add(r, &mut noise.right, self.phase);
+        self.phase.advance();
         noise.advance();
         [left, right]
     }

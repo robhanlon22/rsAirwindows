@@ -16,32 +16,37 @@ struct Cut {
     retune: super::strip::Retune,
 }
 
+/// Position of a filter section in the buss signal path.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub enum Stage {
+    Input,
+    Middle,
+    Output,
+}
+
 impl Cut {
-    fn tune<R: Response>(&mut self, frequency: f64, engaged: bool, first: bool) {
+    fn tune<R: Response>(&mut self, frequency: f64, engaged: bool) {
         self.engaged = engaged;
         let gain = self.retune.gain(frequency);
         for (stage, q) in self.stages.iter_mut().zip(THREE) {
             if gain < 1.0 {
                 stage.scale_history(gain);
             }
-            let target = Coefficients::tune::<R>(frequency, q);
-            stage.coefficients.retune(target);
-            if first {
-                stage.coefficients.start = target;
-            }
+            stage.retune(Coefficients::tune::<R>(frequency, q));
         }
     }
 
     fn process<const LIMIT: u16>(
         &mut self,
-        index: usize,
+        position: Stage,
         input: [f64; 2],
         ramp: ramp::Ramp,
     ) -> [f64; 2] {
-        if index == 0 {
+        if matches!(position, Stage::Input) {
             self.retune.advance();
         }
-        let stage = &mut self.stages[index];
+        let stage = &mut self.stages[position as usize];
         if !self.engaged {
             // The ramp keeps following the control even when the signal bypasses this cut.
             stage.clear();
@@ -62,11 +67,10 @@ pub struct Cuts {
 impl Cuts {
     fn tune(&mut self, highpass: f64, lowpass: f64, lowpass_enabled: bool, rate: f64) {
         let cutoff = |x: f64| ((x.powf(3.0) * 24000.0 + 10.0) / rate).min(0.495);
-        let first = self.highpass.stages[0].coefficients.end.feedforward[0] == 0.0;
         self.highpass
-            .tune::<Highpass>(cutoff(highpass), highpass != 0.0, first);
+            .tune::<Highpass>(cutoff(highpass), highpass != 0.0);
         self.lowpass
-            .tune::<Lowpass>(cutoff(lowpass), lowpass_enabled, first);
+            .tune::<Lowpass>(cutoff(lowpass), lowpass_enabled);
     }
 
     pub fn tune_h(&mut self, highpass: f64, lowpass: f64, rate: f64) {
@@ -84,13 +88,13 @@ impl Cuts {
 
     // ConsoleH allows both EQ boosts into its final pair before saturation.
     #[inline]
-    pub fn process_h(&mut self, stage: usize, frame: [f64; 2], ramp: ramp::Ramp) -> [f64; 2] {
+    pub fn process_h(&mut self, stage: Stage, frame: [f64; 2], ramp: ramp::Ramp) -> [f64; 2] {
         let frame = self.highpass.process::<{ u16::MAX }>(stage, frame, ramp);
         self.lowpass.process::<{ u16::MAX }>(stage, frame, ramp)
     }
 
     #[inline]
-    pub fn process_x(&mut self, stage: usize, frame: [f64; 2], ramp: ramp::Ramp) -> [f64; 2] {
+    pub fn process_x(&mut self, stage: Stage, frame: [f64; 2], ramp: ramp::Ramp) -> [f64; 2] {
         let frame = self.highpass.process::<16>(stage, frame, ramp);
         self.lowpass.process::<16>(stage, frame, ramp)
     }

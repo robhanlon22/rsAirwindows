@@ -23,6 +23,7 @@ pub struct Package {
 
 impl Package {
     /// Directories for the selected bundle formats, in build order.
+    #[must_use]
     pub fn formats(&self) -> &'static [&'static str] {
         match self.format {
             Format::Both => &["au", "vst3"],

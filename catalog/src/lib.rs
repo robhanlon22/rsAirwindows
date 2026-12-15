@@ -37,6 +37,56 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::Descriptor;
+use std::collections::HashSet;
+use std::fmt;
+
+/// A requested effect could not be selected unambiguously.
+#[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SelectionError {
+    /// No catalog entry matches the supplied name.
+    Unknown(String),
+    /// The same effect was requested twice, possibly with different names.
+    Duplicate(&'static str),
+}
+
+impl fmt::Display for SelectionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unknown(name) => write!(f, "unknown effect {name:?}, use its exact catalog name"),
+            Self::Duplicate(name) => write!(f, "duplicate effect {name}"),
+        }
+    }
+}
+
+impl std::error::Error for SelectionError {}
+
+/// Resolve exact effect or plug-in names to descriptors and module directories
+/// in catalog order. An empty request selects the entire catalog.
+///
+/// # Errors
+///
+/// Returns [`SelectionError`] for an unknown name or a repeated effect.
+pub fn select(
+    names: &[String],
+) -> Result<impl Iterator<Item = (&'static Descriptor, &'static str)> + use<>, SelectionError> {
+    let mut requested = HashSet::new();
+    for name in names {
+        let desc = CATALOG
+            .iter()
+            .find(|d| d.matches_name(name))
+            .ok_or_else(|| SelectionError::Unknown(name.clone()))?;
+        if !requested.insert(desc.name) {
+            return Err(SelectionError::Duplicate(desc.name));
+        }
+    }
+
+    const { assert!(CATALOG.len() == MODULES.len()) };
+    Ok(CATALOG
+        .iter()
+        .zip(MODULES.iter().copied())
+        .filter(move |(desc, _)| requested.is_empty() || requested.contains(desc.name)))
+}
 
 /// Effect crate directory names in stable catalog order.
 #[doc(hidden)]
@@ -1188,3 +1238,34 @@ pub static CATALOG: &[Descriptor] = &[
     rs_madoggy::DESCRIPTOR,
     rs_slew4_mod::DESCRIPTOR,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::{CATALOG, SelectionError, select};
+
+    #[test]
+    fn selection_preserves_catalog_order_and_module_pairings() -> Result<(), SelectionError> {
+        assert_eq!(select(&[])?.count(), CATALOG.len());
+        let names = ["rsSlew4".to_owned(), "PurestGain".to_owned()];
+        let selection: Vec<_> = select(&names)?
+            .map(|(desc, module)| (desc.name, module))
+            .collect();
+        assert_eq!(
+            selection,
+            [("PurestGain", "purest_gain"), ("Slew4", "slew4")]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn selection_rejects_unknown_names_and_alias_duplicates() {
+        assert_eq!(
+            select(&["slew4".into()]).err(),
+            Some(SelectionError::Unknown("slew4".into()))
+        );
+        assert_eq!(
+            select(&["Slew4".into(), "rsSlew4".into()]).err(),
+            Some(SelectionError::Duplicate("Slew4"))
+        );
+    }
+}

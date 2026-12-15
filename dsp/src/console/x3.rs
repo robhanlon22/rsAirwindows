@@ -2,7 +2,7 @@
 //! Stereo links the detector across channels. Each mono instance uses
 //! its own signed detector and the original, stronger EQ curve.
 use super::Timing;
-use super::strip::{ControlHistory, Filter, Transfer};
+use super::strip::{ControlHistory, Correction, Filter, Transfer};
 
 #[derive(Debug)]
 struct Compression {
@@ -228,7 +228,7 @@ struct Channel {
 impl Channel {
     fn input(&mut self, mut sample: f64, levels: &Levels, settings: &Settings) -> f64 {
         if settings.mode > 0.5 {
-            sample = self.transfer.decode(sample, settings.mode, false);
+            sample = self.transfer.decode(sample, settings.mode, Correction::Raw);
         }
         self.eq[0].process(sample * settings.input, settings.crossovers, levels)
     }
@@ -245,7 +245,7 @@ impl Channel {
         x = self.lowpass.lowpass(x, levels.lowpass, settings.low_poles);
         x *= gain;
         if settings.mode <= 0.5 {
-            x = self.transfer.encode(x, settings.mode, false);
+            x = self.transfer.encode(x, settings.mode, Correction::Raw);
         }
         x
     }

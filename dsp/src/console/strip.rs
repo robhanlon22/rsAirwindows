@@ -168,15 +168,21 @@ impl Filter {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Correction {
+    Raw,
+    Limited,
+}
+
 #[derive(Debug, Default)]
-pub struct Transfer {
+pub(super) struct Transfer {
     // Buss decoding and channel encoding share a history when switching modes.
     console: Compensation,
     saturation: Compensation,
 }
 
 impl Transfer {
-    fn shape(&mut self, dry: f64, exponent: f64, bounded: bool) -> f64 {
+    fn shape(&mut self, dry: f64, exponent: f64, correction: Correction) -> f64 {
         let shaped = if dry.abs() > 1.0 {
             dry.signum()
         } else if dry > 0.0 {
@@ -189,14 +195,14 @@ impl Transfer {
         let mut change = dry - shaped;
         // ConsoleR bounds the change so a post-EQ overload cannot pollute
         // the next mode's input correction.
-        if bounded {
+        if matches!(correction, Correction::Limited) {
             change = change.clamp(-1.0, 1.0);
         }
         self.console.correct(change, shaped)
     }
 
-    pub fn decode(&mut self, dry: f64, mode: f64, bounded: bool) -> f64 {
-        let shaped = self.shape(dry, 0.6180339887498949, bounded);
+    pub(super) fn decode(&mut self, dry: f64, mode: f64, correction: Correction) -> f64 {
+        let shaped = self.shape(dry, 0.6180339887498949, correction);
         let wet = (mode - 0.5) * 2.0;
         if mode < 1.0 {
             dry * (1.0 - wet) + shaped * wet
@@ -205,8 +211,8 @@ impl Transfer {
         }
     }
 
-    pub fn encode(&mut self, dry: f64, mode: f64, bounded: bool) -> f64 {
-        let shaped = self.shape(dry, 1.618033988749895, bounded);
+    pub(super) fn encode(&mut self, dry: f64, mode: f64, correction: Correction) -> f64 {
+        let shaped = self.shape(dry, 1.618033988749895, correction);
         if mode > 0.0 {
             shaped * (1.0 - mode * 2.0) + dry * (mode * 2.0)
         } else {
@@ -214,7 +220,7 @@ impl Transfer {
         }
     }
 
-    pub fn tape(&mut self, dry: f64) -> f64 {
+    pub(super) fn tape(&mut self, dry: f64) -> f64 {
         let shaped = if dry == 0.0 {
             dry
         } else {
@@ -225,7 +231,7 @@ impl Transfer {
         self.saturation.apply(dry, shaped)
     }
 
-    pub fn drive(&mut self, dry: f64) -> f64 {
+    pub(super) fn drive(&mut self, dry: f64) -> f64 {
         self.saturation.apply(dry, crate::clip::soft_saturate(dry))
     }
 }

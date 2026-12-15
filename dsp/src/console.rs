@@ -131,7 +131,7 @@ impl Lowpass {
     }
     #[inline]
     pub fn filter(&mut self, frame: [f64; 2]) -> [f64; 2] {
-        self.history.filter::<false>(frame, self.coefficients)
+        self.history.filter(frame, self.coefficients)
     }
     #[inline]
     pub fn filter_flushed(&mut self, frame: [f64; 2]) -> [f64; 2] {

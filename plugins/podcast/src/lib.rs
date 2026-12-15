@@ -49,8 +49,8 @@ mod tests {
     #[test]
     fn overload_releases_to_quiet_audio_without_latching_or_inverting() {
         let mut state = State::default();
-        let mut left = [64.0; 4096];
-        let mut right = [-64.0; 4096];
+        let mut left = vec![64.0; 4096];
+        let mut right = vec![-64.0; 4096];
         state.render(Precision::Double, 44100.0, &[1.0; 2], &mut left, &mut right);
         left.fill(1e-8);
         right.fill(-1e-8);

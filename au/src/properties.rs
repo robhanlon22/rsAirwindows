@@ -159,8 +159,10 @@ fn spec(unit: &Plugin, id: u32, scope: u32, elem: u32) -> Result<(u32, bool), i3
         (au::kAudioUnitProperty_PresentPreset, GLOBAL) => (size_of::<AUPreset>(), true),
         (au::kAudioUnitProperty_ClassInfo, GLOBAL) => (size_of::<*const CFType>(), true),
         (au::kAudioUnitProperty_MakeConnection, INPUT) => (size_of::<AudioUnitConnection>(), true),
-        (au::kAudioUnitProperty_SampleRate, INPUT | OUTPUT) => (8, true),
-        (au::kAudioUnitProperty_ParameterList, GLOBAL) => (unit.desc.params.len() * 4, false),
+        (au::kAudioUnitProperty_SampleRate, INPUT | OUTPUT) => (size_of::<f64>(), true),
+        (au::kAudioUnitProperty_ParameterList, GLOBAL) => {
+            (unit.desc.params.len() * size_of::<u32>(), false)
+        }
         (au::kAudioUnitProperty_ParameterList, _) => (0, false),
         (au::kAudioUnitProperty_ParameterInfo, GLOBAL) => {
             if elem as usize >= unit.desc.params.len() {
@@ -177,17 +179,19 @@ fn spec(unit: &Plugin, id: u32, scope: u32, elem: u32) -> Result<(u32, bool), i3
         (au::kAudioUnitProperty_StreamFormat, INPUT | OUTPUT) => {
             (size_of::<AudioStreamBasicDescription>(), true)
         }
-        (au::kAudioUnitProperty_ElementCount, _) => (4, false),
-        (au::kAudioUnitProperty_Latency, GLOBAL) => (8, false),
+        (au::kAudioUnitProperty_ElementCount, _)
+        | (au::kAudioUnitProperty_InPlaceProcessing, GLOBAL) => (size_of::<u32>(), false),
+        (au::kAudioUnitProperty_Latency, GLOBAL) => (size_of::<f64>(), false),
         (au::kAudioUnitProperty_SupportedNumChannels, GLOBAL) => {
             (size_of::<AUChannelInfo>(), false)
         }
-        (au::kAudioUnitProperty_MaximumFramesPerSlice, GLOBAL) => (4, true),
-        (au::kAudioUnitProperty_BypassEffect, GLOBAL) => (4, true),
-        (au::kAudioUnitProperty_LastRenderError, GLOBAL) => (4, false),
+        (
+            au::kAudioUnitProperty_MaximumFramesPerSlice | au::kAudioUnitProperty_BypassEffect,
+            GLOBAL,
+        )
+        | (au::kAudioUnitProperty_ShouldAllocateBuffer, INPUT | OUTPUT) => (size_of::<u32>(), true),
+        (au::kAudioUnitProperty_LastRenderError, GLOBAL) => (size_of::<i32>(), false),
         (au::kAudioUnitProperty_SetRenderCallback, INPUT) => (size_of::<Callback>(), true),
-        (au::kAudioUnitProperty_InPlaceProcessing, GLOBAL) => (4, false),
-        (au::kAudioUnitProperty_ShouldAllocateBuffer, INPUT | OUTPUT) => (4, true),
         _ => return Err(au::kAudioUnitErr_InvalidProperty),
     };
     Ok((u32::try_from(size).map_err(|_| INVALID)?, write))
@@ -225,8 +229,8 @@ fn write<T: Copy>(output: &mut [MaybeUninit<u8>], value: T) -> Status {
 }
 
 /// # Safety
-/// The host supplies a writable AudioUnitParameterStringFromValue with
-/// initialized inputs. A non-null inValue points to a readable float.
+/// The host supplies a writable `AudioUnitParameterStringFromValue` with
+/// initialized inputs. A non-null `inValue` points to a readable float.
 unsafe fn format_parameter(unit: &Plugin, query: *mut AudioUnitParameterStringFromValue) -> Status {
     // SAFETY: Read only the two initialized input fields. The SDK permits
     // null for the current value even though the binding models it as NonNull.
@@ -265,8 +269,8 @@ unsafe fn format_parameter(unit: &Plugin, query: *mut AudioUnitParameterStringFr
 }
 
 /// # Safety
-/// The host supplies a writable AudioUnitParameterValueFromString with
-/// initialized inputs. Any non-null inString is a live Core Foundation object.
+/// The host supplies a writable `AudioUnitParameterValueFromString` with
+/// initialized inputs. Any non-null `inString` is a live Core Foundation object.
 unsafe fn parse_parameter(unit: &Plugin, query: *mut AudioUnitParameterValueFromString) -> Status {
     // SAFETY: Read only initialized input fields. Check null and dynamic type
     // before using the object as a CFString.
@@ -445,8 +449,8 @@ fn connect(
 
 /// # Safety
 /// Non-null data must describe the SDK property type for the advertised
-/// size. ClassInfo must be a valid Core Foundation property list and a
-/// non-null PresentPreset name must be a live CF object. The host keeps
+/// size. `ClassInfo` must be a valid Core Foundation property list and a
+/// non-null `PresentPreset` name must be a live CF object. The host keeps
 /// connections and callback contexts live until replacement or close.
 pub(super) unsafe extern "C" fn set(
     unit: &Plugin,

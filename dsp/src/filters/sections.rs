@@ -1,8 +1,5 @@
 //! Low- and high-pass banks, first-difference shaping and moving biquads.
-use super::{
-    Bandpass, CoefficientRamp, Coefficients, Highpass, Lowpass, Notch, Response, Section,
-    limits::Direct,
-};
+use super::{CoefficientRamp, Coefficients, Lowpass, Response, Section, limits::Direct};
 use crate::ramp::Ramp;
 
 type Frame = [f64; 2];
@@ -18,14 +15,14 @@ impl<const N: usize> Tuning<N> {
 #[derive(Debug, Default)]
 pub struct Cut([Section; 3]);
 impl Cut {
-    pub fn process(&mut self, mut input: Frame, tuning: &Tuning<3>, enabled: bool) -> Frame {
-        if !enabled {
+    pub fn process(&mut self, mut input: Frame, tuning: Option<&Tuning<3>>) -> Frame {
+        let Some(tuning) = tuning else {
             // The bypass in BiquadHiLo clears only the first section.
             self.0[0] = Section::default();
             return input;
-        }
+        };
         for (section, coefficients) in self.0.iter_mut().zip(tuning.0) {
-            input = section.filter::<false>(input, coefficients);
+            input = section.filter(input, coefficients);
             // Uneven blocks at opposing cutoffs can reinforce either bank.
             // Limit each integrator pair before the next sample feeds it back.
             section.bound::<16>();
@@ -46,7 +43,7 @@ impl Slew {
             if level <= 0.0 {
                 break;
             }
-            let filtered = self.sections[i].filter::<false>(frame, tuning.0[i]);
+            let filtered = self.sections[i].filter(frame, tuning.0[i]);
             self.sections[i].bound::<4096>();
             let slope = std::array::from_fn(|ch| {
                 (filtered[ch] - self.previous[i][ch]) * std::f64::consts::LN_10
@@ -55,7 +52,7 @@ impl Slew {
             frame = crate::math::mix(frame, slope, level);
         }
         if levels[0] > 0.0 {
-            let final_low = self.sections[3].filter::<false>(frame, tuning.0[3]);
+            let final_low = self.sections[3].filter(frame, tuning.0[3]);
             self.sections[3].bound::<4096>();
             frame = crate::math::mix(frame, final_low, levels[0]);
         }
@@ -63,36 +60,26 @@ impl Slew {
     }
 }
 
-#[derive(Debug, Default)]
-pub struct MovingFilter(Direct);
-impl MovingFilter {
-    pub fn process(&mut self, input: Frame, mode: i32, k: f64, q: f64, norm: f64) -> Frame {
-        let feedforward = match mode {
-            1 => Lowpass::numerator(k, norm, q),
-            2 => Highpass::numerator(k, norm, q),
-            3 => Bandpass::numerator(k, norm, q),
-            _ => Notch::numerator(k, norm, q),
-        };
-        let feedback = [2.0 * (k * k - 1.0) * norm, (1.0 - k / q + k * k) * norm];
-        self.0.filter::<false>(
-            input,
-            Coefficients {
-                feedforward,
-                feedback,
-            },
-        )
-    }
-}
-
 /// One stage of a ramped stereo cascade. Each effect chooses whether
 /// to limit the integrators after a sample.
 #[derive(Debug, Default)]
 pub struct RampedSection {
-    pub coefficients: CoefficientRamp,
+    coefficients: CoefficientRamp,
     section: Section,
 }
 
 impl RampedSection {
+    /// Start at the first response and ramp between later block targets.
+    pub fn retune(&mut self, target: Coefficients) {
+        self.coefficients.retune(target);
+    }
+
+    /// Ramp from zero on the first block and from the last target thereafter.
+    pub(super) fn ramp_from_zero(&mut self, target: Coefficients) {
+        self.coefficients
+            .retune_from(target, Coefficients::default());
+    }
+
     pub(crate) fn scale_history(&mut self, gain: f64) {
         for channel in &mut self.section.history {
             channel.z1 *= gain;
@@ -107,8 +94,7 @@ impl RampedSection {
 
     #[inline]
     pub fn filter(&mut self, frame: Frame, ramp: Ramp) -> Frame {
-        self.section
-            .filter::<false>(frame, self.coefficients.at(ramp))
+        self.section.filter(frame, self.coefficients.at(ramp))
     }
 
     #[inline]
@@ -124,9 +110,7 @@ pub struct IsolatorBank([RampedSection; 7]);
 impl IsolatorBank {
     pub fn tune(&mut self, cutoff: f64, boost: f64) {
         for (stage, q) in self.0.iter_mut().zip(super::limits::SEVEN) {
-            stage
-                .coefficients
-                .retune(Coefficients::tune::<Lowpass>(cutoff, q * boost));
+            stage.ramp_from_zero(Coefficients::tune::<Lowpass>(cutoff, q * boost));
         }
     }
 
@@ -135,13 +119,13 @@ impl IsolatorBank {
         for stage in &mut self.0 {
             // Both endpoints are low-pass (or zero at startup). Only the
             // first numerator coefficient needs to be interpolated.
-            let CoefficientRamp { start, end } = &stage.coefficients;
+            let CoefficientRamp { start, end, .. } = &stage.coefficients;
             let gain = ramp.between(start.feedforward[0], end.feedforward[0]);
             let coefficients = Coefficients {
                 feedforward: [gain, 2.0 * gain, gain],
                 feedback: std::array::from_fn(|i| ramp.between(start.feedback[i], end.feedback[i])),
             };
-            frame = stage.section.filter::<false>(frame, coefficients);
+            frame = stage.section.filter(frame, coefficients);
         }
         frame
     }
@@ -171,7 +155,7 @@ impl AmpUltrasonic {
     #[inline]
     pub fn stage(&mut self, index: usize, input: Frame) -> Frame {
         let stage = &mut self.stages[index];
-        let frame = stage.filter::<false>(input, self.coefficients[index]);
+        let frame = stage.filter(input, self.coefficients[index]);
         stage.bound::<64>();
         frame
     }
@@ -205,16 +189,45 @@ mod tests {
     }
 
     #[test]
+    fn both_startup_policies_reach_the_first_target() {
+        let target = Coefficients::tune::<Lowpass>(0.2, 1.0);
+        let mut immediate = RampedSection::default();
+        let mut fading = RampedSection::default();
+        immediate.retune(target);
+        fading.ramp_from_zero(target);
+        let mut left = [0.0; 2];
+        let mut right = [0.0; 2];
+        let mut steps = ramp::frames(&mut left, &mut right);
+        let (_, _, first) = steps.next().expect("first frame");
+        assert_eq!(
+            immediate.coefficients.at(first).feedforward,
+            target.feedforward
+        );
+        assert_eq!(
+            fading.coefficients.at(first).feedforward,
+            target.feedforward.map(|x| x * 0.5)
+        );
+        let (_, _, last) = steps.next().expect("last frame");
+        assert_eq!(fading.coefficients.at(last).feedback, target.feedback);
+        immediate.retune(Coefficients::default());
+        immediate.retune(target);
+        assert_eq!(
+            immediate.coefficients.at(first).feedback,
+            target.feedback.map(|x| x * 0.5)
+        );
+    }
+
+    #[test]
     fn clearing_history_preserves_the_previous_coefficient_target() {
         let mut stage = RampedSection::default();
         let first = Coefficients::tune::<Lowpass>(0.1, 0.5);
         let second = Coefficients::tune::<Lowpass>(0.2, 1.0);
-        stage.coefficients.retune(first);
+        stage.retune(first);
         for (_, _, step) in ramp::frames(&mut [0.0], &mut [0.0]) {
             stage.filter([1.0, -1.0], step);
         }
         stage.clear();
-        stage.coefficients.retune(second);
+        stage.retune(second);
         let mut left = [0.0; 2];
         let mut right = [0.0; 2];
         let mut steps = ramp::frames(&mut left, &mut right);

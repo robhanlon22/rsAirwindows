@@ -55,7 +55,7 @@ impl Kernel<8> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.input(*l, *r);
             for (stage, coefficients) in self.stages.iter_mut().zip(&tuning) {
-                frame = stage.split::<true>(frame, coefficients).mix(levels, bass);
+                frame = stage.split_bounded(frame, coefficients).mix(levels, bass);
             }
             frame = self.finish.split(frame, poles).mix(levels, bass);
             [*l, *r] = self.noise.output(frame, precision);

@@ -176,12 +176,29 @@ pub fn naturalize(channel: &mut crate::quantize::Benford, sample: f64, seed: u32
 
 /// The alternating sign belongs to the stereo frame. Ditherbox advances
 /// that clock even when another quantizer is selected.
+#[derive(Debug, Default, Clone, Copy)]
+#[non_exhaustive]
+pub enum Phase {
+    #[default]
+    Odd,
+    Even,
+}
+
+impl Phase {
+    pub fn advance(&mut self) {
+        *self = match self {
+            Self::Odd => Self::Even,
+            Self::Even => Self::Odd,
+        };
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Spatial {
     fraction: f64,
 }
 impl Spatial {
-    pub fn add(&mut self, input: f64, seed: &mut u32, positive: bool) -> f64 {
+    pub fn add(&mut self, input: f64, seed: &mut u32, phase: Phase) -> f64 {
         const OMEGA: f64 = 0.5671432904097838;
         let x = bias_away_from_zero(input, 0.383);
         let first = uniform(*seed);
@@ -192,7 +209,10 @@ impl Spatial {
         let twice = self.fraction * 2.0;
         let folded = if twice > 1.0 { 2.0 - twice } else { twice };
         let weight = folded * OMEGA + 0.06598803584531254;
-        let signed = if positive { weight } else { -weight };
+        let signed = match phase {
+            Phase::Odd => -weight,
+            Phase::Even => weight,
+        };
         x + (offset * (1.0 - weight) + signed + 0.5) * weight
     }
 }

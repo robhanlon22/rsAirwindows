@@ -1,6 +1,7 @@
 //! Early reflections, drifting feedback and variable-rate output used by
 //! kCyberCity and the kRockstar series.
 use super::{
+    PhaseReset,
     matrix::{EarlyMatrix, LateMatrix, Topology},
     render::Accumulator,
 };
@@ -172,7 +173,10 @@ impl<V: Venue> Stage<V> {
         filter: impl FnOnce(Frame) -> Frame,
     ) -> Frame {
         let rate = &tuning.rate;
-        if let Some(input) = self.rate.accumulate(dry, rate.step, rate.limit, false) {
+        if let Some(input) = self
+            .rate
+            .accumulate(dry, rate.step, rate.limit, PhaseReset::Restart)
+        {
             self.early.retune_if_quiet(&tuning.target, dry);
             let early = self.early.process(input);
             let late = filter(self.tail(input, early, tuning, seeds));

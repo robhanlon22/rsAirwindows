@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, math, noise, propagation::Air, resample,
+    Descriptor, Kernel, Parameter, Precision, math, noise, propagation::Emphasis, resample,
 };
 
 /// Host metadata and constructor for this processor.
@@ -19,8 +19,7 @@ struct State {
     sweep_l: f64,
     sweep_r: f64,
     gcount: i32,
-    air: [Air; 2],
-    flip: bool,
+    emphasis: Emphasis,
     interpolation: resample::Interpolator,
     noise: noise::Stereo,
 }
@@ -33,8 +32,7 @@ impl Default for State {
             sweep_l: std::f64::consts::PI / 2.7,
             sweep_r: std::f64::consts::PI,
             gcount: 0,
-            air: Default::default(),
-            flip: false,
+            emphasis: Default::default(),
             interpolation: resample::Interpolator::default(),
             noise: noise::Stereo::default(),
         }
@@ -66,8 +64,7 @@ impl Kernel<2> for State {
         self.sweep_l = std::f64::consts::PI / 2.7;
         self.sweep_r = std::f64::consts::PI;
         self.gcount = 0;
-        self.air = Default::default();
-        self.flip = false;
+        self.emphasis = Default::default();
         self.interpolation = resample::Interpolator::default();
         self.noise = noise::Stereo::default();
     }
@@ -89,9 +86,8 @@ impl Kernel<2> for State {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
             if self.interpolation.advance() {
-                input_sample_l = self.air[0].process(input_sample_l, self.flip);
-                input_sample_r = self.air[1].process(input_sample_r, self.flip);
-                self.flip = !self.flip;
+                [input_sample_l, input_sample_r] =
+                    self.emphasis.process([input_sample_l, input_sample_r]);
                 if self.gcount < 1 || self.gcount > 32760 {
                     self.gcount = 32760;
                 }

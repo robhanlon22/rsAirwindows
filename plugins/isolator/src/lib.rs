@@ -30,7 +30,7 @@ impl Kernel<3> for State {
         let bypass = cutoff == 1.0 && high == 0.0 && low == 1.0;
         let scale = math::scale(sample_rate);
         let frequency = (cutoff.powf(2.0 * scale.sqrt()) * 0.4999).max(0.001);
-        self.0
-            .render(precision, frequency, [high, low], bypass, left, right);
+        let gains = (!bypass).then_some([high, low]);
+        self.0.render(precision, frequency, gains, left, right);
     }
 }

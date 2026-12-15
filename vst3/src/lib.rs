@@ -42,12 +42,12 @@ fn ascii<const N: usize>(s: &str) -> [c_char; N] {
 
 fn wide<const N: usize>(s: &str) -> [TChar; N] {
     let mut out = [0; N];
-    for (c, b) in out
-        .iter_mut()
-        .take(N.saturating_sub(1))
-        .zip(s.encode_utf16())
-    {
-        *c = b;
+    let mut used = 0;
+    for ch in s.chars() {
+        if used + ch.len_utf16() >= N {
+            break;
+        }
+        used += ch.encode_utf16(&mut out[used..]).len();
     }
     out
 }
@@ -218,6 +218,7 @@ macro_rules! export {
 }
 
 #[doc(hidden)]
+#[must_use = "the host must release the returned factory reference"]
 pub fn factory(desc: &'static Descriptor) -> *mut IPluginFactory {
     ComWrapper::new(Factory { desc })
         .to_com_ptr::<IPluginFactory>()
@@ -228,6 +229,13 @@ pub fn factory(desc: &'static Descriptor) -> *mut IPluginFactory {
 mod tests {
     use super::*;
     use airwindows_catalog::CATALOG;
+
+    #[test]
+    fn wide_strings_preserve_whole_utf16_characters_before_the_terminator() {
+        let s = "A\u{1d11e}";
+        assert_eq!(wide::<3>(s), [0x41, 0, 0]);
+        assert_eq!(wide::<4>(s), [0x41, 0xd834, 0xdd1e, 0]);
+    }
 
     #[test]
     fn factory_indices_match_class_ids_and_exclude_out_of_range_values() {

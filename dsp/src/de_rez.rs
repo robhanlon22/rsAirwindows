@@ -71,6 +71,7 @@ pub fn round_away(sample: f64, step: f64) -> f64 {
 }
 
 pub fn round_away_with_limit<const MAX_BINS: u32>(sample: f64, step: f64) -> f64 {
+    const EXPONENT: u64 = 0x7ff << 52;
     let magnitude = sample.abs();
     // At extreme levels a direct subtraction can round back to its input.
     let mut offset = if magnitude > step * f64::from(MAX_BINS) {
@@ -83,7 +84,6 @@ pub fn round_away_with_limit<const MAX_BINS: u32>(sample: f64, step: f64) -> f64
     // one real step first (a halfway result rounds to an even mantissa),
     // then skip equal rounded steps down to the next power of two. Never
     // skip across it, since the rounding changes there.
-    const EXPONENT: u64 = 0x7ff << 52;
     for _ in 0..MAX_BINS.ilog2() {
         if offset <= 32.0 * step {
             break;

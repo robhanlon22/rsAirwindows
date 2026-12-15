@@ -120,12 +120,12 @@ mod tests {
 
     #[test]
     fn slope_gate_preserves_a_quiet_transition_across_blocks() {
-        let mut input = [-0.0019; 2050];
+        let mut input = vec![-0.0019; 2050];
         input[2048] = 0.0019;
         input[2049] = 0.0017;
-        let mut whole = input;
-        let mut split = input;
-        let mut other = input;
+        let mut whole = input.clone();
+        let mut split = input.clone();
+        let mut other = input.clone();
         let mut state = State::default();
         let params = [0.5, 1.0];
         state.render(Precision::Double, 44100.0, &params, &mut whole, &mut other);

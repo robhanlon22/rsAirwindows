@@ -64,11 +64,11 @@ impl Kernel<3> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        const SCALE: f64 = 1.273239544735162;
         let [width, mono_bass, squish] = params.map(f64::from);
         let density = width * 2.4;
         let sustain = 1.0 - 1.0 / (1.0 + density / 7.0);
         let cutoff = mono_bass.powf(3.0) / math::scale(rate);
-        const SCALE: f64 = 1.273239544735162;
         for (l, r) in left.iter_mut().zip(right) {
             let [mid, side] = routing::sum_difference(self.noise.input(*l, *r));
             let side = self.remove_side_bass(widen(side, density, sustain), cutoff);

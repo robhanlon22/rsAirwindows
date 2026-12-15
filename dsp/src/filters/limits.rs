@@ -39,14 +39,20 @@ impl Direct {
     }
 
     #[inline]
-    pub fn filter<const CLIP: bool>(
+    pub fn filter(&mut self, input: [f64; 2], coefficients: Coefficients) -> [f64; 2] {
+        self.shaped(input, coefficients, |x| (x, x))
+    }
+
+    /// In the original Z filters the clipped output also becomes the next feedback sample.
+    #[inline]
+    pub(super) fn filter_clipped(
         &mut self,
         input: [f64; 2],
         coefficients: Coefficients,
     ) -> [f64; 2] {
-        self.shaped(input, coefficients, |sample| {
-            let output = if CLIP { sample.clamp(-1., 1.) } else { sample };
-            (output, output)
+        self.shaped(input, coefficients, |x| {
+            let clipped = x.clamp(-1.0, 1.0);
+            (clipped, clipped)
         })
     }
 
@@ -101,7 +107,7 @@ impl<const N: usize, const HIGH_PASS: bool> Cut<N, HIGH_PASS> {
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.input(*l, *r);
             for (stage, &coeff) in self.stages.iter_mut().zip(&coefficients) {
-                frame = stage.filter::<false>(frame, coeff);
+                frame = stage.filter(frame, coeff);
             }
             [*l, *r] = self.noise.output(frame, precision);
         }
@@ -127,7 +133,7 @@ impl<const N: usize> LowpassBank<N> {
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.input(*l, *r);
             for (stage, &coeff) in self.stages.iter_mut().zip(&coefficients) {
-                frame = stage.filter::<false>(frame, coeff);
+                frame = stage.filter(frame, coeff);
             }
             // The 25 kHz designs keep their seeds fixed on the double path.
             [*l, *r] = if precision.is_single() {

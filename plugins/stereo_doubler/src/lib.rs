@@ -3,7 +3,8 @@
 
 use airwindows_dsp::{
     Descriptor, Kernel, Parameter, Precision, math, noise,
-    pitch::detune::{Emphasis, Voice, speeds},
+    pitch::detune::{Voice, speeds},
+    propagation::Emphasis,
     resample,
 };
 

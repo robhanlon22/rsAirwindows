@@ -94,7 +94,7 @@ impl Kernel<3> for State {
             let bank = &mut self.banks[self.active];
             let mut frame = bank.highpass(dry, cutoff);
             if filtered {
-                frame = self.before.filter::<false>(frame, before);
+                frame = self.before.filter(frame, before);
             }
             if self.clock.advance() {
                 let driven = frame.map(|x| Oxide::saturate(x * input));
@@ -102,7 +102,7 @@ impl Kernel<3> for State {
             }
             let mut playback = self.clock.frame().map(Oxide::saturate);
             if filtered {
-                playback = self.after.filter::<false>(playback, after);
+                playback = self.after.filter(playback, after);
             }
             [*l, *r] = self.noise.output(playback.map(|x| x * output), precision);
             // The host clock selects the bank even when the tape clock skips a frame.

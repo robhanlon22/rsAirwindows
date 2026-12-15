@@ -36,6 +36,7 @@ impl Kernel<2> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        const OLD: f64 = 0.6180339887498949;
         let &[desk, drive] = params;
         let scale = math::scale(rate);
         let model = channel::Model::new(MODES.index(desk), scale);
@@ -56,7 +57,6 @@ impl Kernel<2> for State {
                 } else {
                     0.0
                 };
-                const OLD: f64 = 0.6180339887498949;
                 self.error[bank][i] = self.error[bank][i] * OLD + error * (1.0 - OLD);
                 sample + self.error[bank][i]
             });

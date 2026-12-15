@@ -31,7 +31,7 @@ impl Channel {
     fn clip(&mut self, x: f64) -> f64 {
         let (previous, current) =
             clip::soften_pair(self.pending, x - self.cancellation, 0.5, 0.484416, || {
-                self.depth += 0.1
+                self.depth += 0.1;
             });
         self.pending = current;
         previous

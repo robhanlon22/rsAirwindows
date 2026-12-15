@@ -1,7 +1,7 @@
 //! HighGlossDither · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Precision, listening::HighGloss, noise};
+use airwindows_dsp::{Descriptor, Kernel, Precision, dither::Phase, listening::HighGloss, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>("HighGlossDither", "rshgdh", &[]);
@@ -9,7 +9,7 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>("HighGlossDith
 #[derive(Debug, Default)]
 struct State {
     gloss: HighGloss,
-    flip: bool,
+    phase: Phase,
     noise: noise::Stereo,
 }
 
@@ -24,8 +24,8 @@ impl Kernel<0> for State {
     ) {
         const SCALE: f64 = 8_388_608.0;
         for (l, r) in left.iter_mut().zip(right) {
-            let offset = self.gloss.offset(self.flip);
-            self.flip = !self.flip;
+            let offset = self.gloss.offset(self.phase);
+            self.phase.advance();
             [*l, *r] = self
                 .noise
                 .input(*l, *r)

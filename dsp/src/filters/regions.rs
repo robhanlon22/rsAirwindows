@@ -47,7 +47,7 @@ impl Region {
             }
             let input = frame.map(|x| clip::sine(x * band.drive));
             let filtered = stage
-                .filter::<false>(input, band.tuning)
+                .filter(input, band.tuning)
                 .map(|x| x / band.compensation);
             stage.bound::<4096>();
             frame = math::mix(frame, filtered, band.mix);
@@ -63,7 +63,7 @@ pub struct RampedRegion([super::sections::RampedSection; 5]);
 impl RampedRegion {
     pub fn tune(&mut self, bands: &Bands) {
         for (stage, band) in self.0.iter_mut().zip(&bands.0) {
-            stage.coefficients.retune(band.tuning);
+            stage.ramp_from_zero(band.tuning);
         }
     }
     pub fn process(
@@ -98,28 +98,27 @@ impl Isolator {
         &mut self,
         precision: Precision,
         frequency: f64,
-        gains: [f64; 2],
-        bypass: bool,
+        gains: Option<[f64; 2]>,
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let tuning = [0.5, 0.6180339887498949, 1.618033988749895]
             .map(|q| Coefficients::tune::<Lowpass>(frequency, q));
-        let [high, low] = gains;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = [*l, *r];
             let mut frame = self.noise.input(*l, *r).map(f64::sin);
             for (stage, coeffs) in self.stages.iter_mut().zip(tuning) {
-                frame = stage.filter::<false>(frame, coeffs);
+                frame = stage.filter(frame, coeffs);
                 stage.bound::<4096>();
             }
-            let output = if bypass {
-                dry
-            } else {
+            // Bypass returns the original input while the filters keep tracking.
+            let output = if let Some([high, low]) = gains {
                 std::array::from_fn(|ch| {
                     let bass = frame[ch].clamp(-1.0, 1.0).asin();
                     bass * low + (dry[ch] - bass) * high
                 })
+            } else {
+                dry
             };
             [*l, *r] = self.noise.output(output, precision);
         }

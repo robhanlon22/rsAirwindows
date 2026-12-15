@@ -18,7 +18,7 @@ use airwindows_dsp::filters::crossover::{Crossover, OnePole, Tuning, cubic_gain,
 
 #[derive(Default)]
 struct State {
-    stages: [Crossover<2>; 1],
+    crossover: Crossover<2>,
     finish: OnePole<2>,
     noise: noise::Stereo,
 }
@@ -35,13 +35,11 @@ impl Kernel<3> for State {
         let levels = [treble, mid];
         let frequencies = [4000.0 / rate, 200.0 / rate];
         let poles = frequencies.map(pole);
-        let tuning = [Tuning::new(frequencies, [1.0; 2])];
+        let tuning = Tuning::new(frequencies, [1.0; 2]);
         for (l, r) in left.iter_mut().zip(right) {
-            let mut frame = self.noise.input(*l, *r);
-            for (stage, coefficients) in self.stages.iter_mut().zip(&tuning) {
-                frame = stage.split::<false>(frame, coefficients).mix(levels, bass);
-            }
-            frame = self.finish.split(frame, poles).mix(levels, bass);
+            let input = self.noise.input(*l, *r);
+            let bands = self.crossover.split(input, &tuning).mix(levels, bass);
+            let frame = self.finish.split(bands, poles).mix(levels, bass);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

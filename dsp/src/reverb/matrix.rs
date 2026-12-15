@@ -16,7 +16,7 @@ impl EarlyMatrix {
     pub fn new(lengths: [[usize; 6]; 6]) -> Self {
         let mut positions = array::from_fn(|i| lengths[i / 6][i % 6]);
         positions.sort_unstable();
-        let longest = Early::at_position(&positions, 27);
+        let longest = Early::at_position(&positions, 1.0);
         Self {
             delays: delay_banks(longest),
             positions,
@@ -27,13 +27,12 @@ impl EarlyMatrix {
 
     pub fn reset(&mut self) {
         reset_banks(&mut self.delays);
-        self.lengths = stereo_layout(Early::at_position(&self.positions, 27));
+        self.lengths = stereo_layout(Early::at_position(&self.positions, 1.0));
         self.next = 0;
     }
 
     pub fn lengths_for(&self, position: f32) -> [[usize; 3]; 3] {
-        let start = (f64::from(position) * 27.0) as usize;
-        Early::at_position(&self.positions, start)
+        Early::at_position(&self.positions, position)
     }
 
     /// kWoodRoom adjusts every tap at the start of each block.
@@ -156,14 +155,7 @@ impl LateMatrix {
             }
             let mut values = array::from_fn(|i| {
                 let reflection = incoming[(i + 1) % 6] * regen;
-                match topology {
-                    Topology::Householder | Topology::AveragedHouseholder { .. } => {
-                        input[ch] + reflection
-                    }
-                    Topology::Conference | Topology::FilteredConference { .. } => {
-                        reflection + input[ch]
-                    }
-                }
+                input[ch] + reflection
             });
             for stage in stages {
                 for (value, delay) in values.iter_mut().zip(stage) {

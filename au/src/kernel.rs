@@ -78,7 +78,7 @@ impl Controls {
 
     pub(super) fn schedule(
         &self,
-        changes: impl ExactSizeIterator<Item = (usize, usize, f32)>,
+        changes: impl ExactSizeIterator<Item = (usize, usize, f32)> + Clone,
     ) -> Status {
         self.enqueue(changes, true)
     }
@@ -86,16 +86,25 @@ impl Controls {
     /// Accept an already validated batch or reject it in full.
     fn enqueue(
         &self,
-        changes: impl ExactSizeIterator<Item = (usize, usize, f32)>,
+        changes: impl ExactSizeIterator<Item = (usize, usize, f32)> + Clone,
         scheduled: bool,
     ) -> Status {
         let mut pending = self.pending()?;
-        if changes.len() > pending.capacity() - pending.len() {
-            return Err(BUSY);
-        }
         // During pre-render even frame zero belongs to this pull. Outside
         // a render the host can read back immediate changes right away.
         let defer = scheduled && self.render_frames.load(Relaxed) != OUTSIDE_RENDER;
+        let free = pending.capacity() - pending.len();
+        let needed = if !defer && changes.len() > free {
+            changes
+                .clone()
+                .filter(|&(_, offset, _)| offset != 0)
+                .count()
+        } else {
+            changes.len()
+        };
+        if needed > free {
+            return Err(BUSY);
+        }
         for (id, offset, value) in changes {
             if offset == 0 && !defer {
                 self.params[id].store(value.to_bits(), Relaxed);
@@ -314,6 +323,23 @@ mod tests {
         controls.queue(0, 2, 0.75)?;
         kernel.process(&controls, 48_000.0, 8)?;
         assert_eq!(*kernel.params, [0.75]);
+        Ok(())
+    }
+
+    #[test]
+    fn only_deferred_changes_consume_capacity() -> Status {
+        let (controls, _) = slew();
+        let value = || f32::from_bits(controls.params[0].load(Relaxed));
+        controls.schedule(std::iter::repeat_n((0, 1, 0.5), MAX_CHANGES - 1))?;
+        let batch = [(0, 0, 0.25), (0, 1, 0.75)];
+        assert_eq!(controls.schedule(batch.into_iter()), Ok(()));
+        assert_eq!(value(), 0.25);
+        controls.queue(0, 0, 0.5)?;
+        assert_eq!(controls.schedule(batch.into_iter()), Err(BUSY));
+        assert_eq!(value(), 0.5);
+        let _render = controls.render_scope(8);
+        assert_eq!(controls.schedule(std::iter::once(batch[0])), Err(BUSY));
+        assert_eq!(controls.pending()?.len(), MAX_CHANGES);
         Ok(())
     }
 

@@ -11,7 +11,7 @@ impl Descriptor {
 
     fn menu(&self, index: usize) -> Option<Menu> {
         match self.params.get(index)?.scale {
-            Scale::Menu(menu) => Some(menu),
+            Scale::Menu(menu) if menu.labels.len() >= 2 => Some(menu),
             _ => None,
         }
     }
@@ -29,6 +29,12 @@ impl Descriptor {
             .then(|| menu.index(normalized.clamp(0.0, 1.0) as f32))
     }
 
+    /// Return a normalized value selecting `choice`, or `None` for an
+    /// unknown control, non-menu parameter or unreachable choice.
+    pub fn menu_value(&self, index: usize, choice: usize) -> Option<f64> {
+        self.menu(index)?.normalized(choice)
+    }
+
     /// Format a normalized value. Hosts should show the unit separately.
     pub fn display(&self, index: usize, normalized: f64) -> String {
         let Some(param) = self.params.get(index) else {
@@ -39,7 +45,12 @@ impl Descriptor {
         }
         let x = normalized.clamp(0.0, 1.0);
         if let Scale::Menu(menu) = param.scale {
-            return menu.labels[menu.index(x as f32)].to_owned();
+            return menu
+                .labels
+                .get(menu.index(x as f32))
+                .copied()
+                .unwrap_or_default()
+                .to_owned();
         }
         let value = param.plain(x);
         let mut text = format!("{value:.6}");
@@ -61,9 +72,9 @@ impl Descriptor {
                     .labels
                     .iter()
                     .position(|s| s.eq_ignore_ascii_case(text))?;
-                Some(i as f64 / (menu.labels.len() - 1) as f64)
+                menu.normalized(i)
             }
-            Scale::Custom(_, parse) => parse(text),
+            Scale::Custom(_, parse) => parse(text).filter(|x| (0.0..=1.0).contains(x)),
             Scale::Normalized => {
                 let value = text.parse::<f64>().ok()?;
                 (0.0..=1.0).contains(&value).then_some(value)

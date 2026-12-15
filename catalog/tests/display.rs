@@ -171,12 +171,17 @@ fn readouts_round_trip() {
                 );
             }
             let steps = effect.menu_steps(i);
+            assert_eq!(effect.menu_value(i, steps + 1), None);
             for j in 0..=steps {
                 if steps == 0 {
                     break;
                 }
-                let x = j as f64 / steps as f64;
+                let x = effect.menu_value(i, j).expect("reachable menu choice");
                 assert_eq!(effect.menu_index(i, x), Some(j));
+                let standard = j as f64 / steps as f64;
+                if effect.menu_index(i, standard) == Some(j) {
+                    assert_eq!(x, standard);
+                }
                 let label = effect.display(i, x);
                 assert_eq!(
                     effect.parse_display(i, &label),

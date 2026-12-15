@@ -1,10 +1,21 @@
 //! Reconstruct the host-rate signal for processors that run once every 1–4 frames.
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Interpolator {
     frames: [[f64; 2]; 5],
     position: usize,
     period: usize,
+}
+
+impl Default for Interpolator {
+    fn default() -> Self {
+        // Until the first rate change, every host frame is a DSP frame.
+        Self {
+            frames: [[0.0; 2]; 5],
+            position: 0,
+            period: 1,
+        }
+    }
 }
 
 impl Interpolator {
@@ -73,6 +84,16 @@ impl Interpolator {
 mod tests {
     use super::*;
 
+    #[test]
+    fn default_clock_runs_at_the_host_rate() {
+        let mut clock = Interpolator::default();
+        assert_eq!(clock.smooth(0.25, &mut [0.0; 3]), 0.25);
+        for _ in 0..8 {
+            assert!(clock.advance());
+            clock.push([0.5, -0.25]);
+            assert_eq!(clock.frame(), [0.5, -0.25]);
+        }
+    }
     #[test]
     fn reconstructs_both_channels_in_the_original_phase_order() {
         for (period, expected) in [

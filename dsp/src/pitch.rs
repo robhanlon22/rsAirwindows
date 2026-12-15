@@ -3,7 +3,7 @@
 pub mod detune;
 
 // GlitchShifter and TripleSpread use zero crossings to choose a splice.
-use crate::{Precision, noise, propagation::Air};
+use crate::{Precision, noise, propagation::Emphasis};
 
 const SCALE: f64 = 8388352.0;
 const CROSSINGS: usize = 256;
@@ -20,7 +20,6 @@ fn crossed(a: i32, b: i32) -> bool {
 
 #[derive(Debug)]
 struct Channel {
-    air: Air,
     line: Box<[i32]>,
     crossings: Box<[Crossing]>,
     next: usize,
@@ -33,7 +32,6 @@ struct Channel {
 impl Default for Channel {
     fn default() -> Self {
         Self {
-            air: Default::default(),
             line: vec![0; 131076].into_boxed_slice(),
             crossings: vec![Crossing::default(); CROSSINGS + 1].into_boxed_slice(),
             next: 0,
@@ -47,7 +45,6 @@ impl Default for Channel {
 
 impl Channel {
     fn reset(&mut self) {
-        self.air = Default::default();
         self.line.fill(0);
         self.crossings.fill(Crossing::default());
         self.clear_crossings();
@@ -170,10 +167,10 @@ pub struct Shifter {
     noise: noise::Stereo,
     width: i32,
     write: i32,
-    flip: bool,
+    emphasis: Emphasis,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Tuning {
     pub speeds: [f64; 2],
     pub tightness: f32,
@@ -187,7 +184,7 @@ impl Shifter {
         self.noise = Default::default();
         self.width = 0;
         self.write = 0;
-        self.flip = false;
+        self.emphasis = Emphasis::default();
     }
 
     pub fn render(
@@ -211,14 +208,13 @@ impl Shifter {
                 self.write = 0;
             }
             let dry = self.noise.input(*l, *r);
+            let input = self.emphasis.process(dry);
             let frame = std::array::from_fn(|ch| {
                 let channel = &mut self.channels[ch];
-                let input = channel.air.process(dry[ch], self.flip);
-                channel.record(input, self.write, width, tuning.feedback);
+                channel.record(input[ch], self.write, width, tuning.feedback);
                 let shifted = channel.shift(self.write, width, tuning.speeds[ch], bias);
                 (dry[ch] * (1.0 - wet) + shifted * wet).clamp(-4.0, 4.0)
             });
-            self.flip = !self.flip;
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

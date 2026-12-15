@@ -1,7 +1,7 @@
 //! Fixed-step and fractional-rate reverbs. The delay network runs only when
 //! the input accumulator fills. Interpolate its three latest stereo outputs
 //! at the host rate, retaining the fractional phase across block boundaries.
-use super::{Clock, Delay, Early, Resampler, Tail};
+use super::{Clock, Delay, Early, FirstTap, PhaseReset, Resampler, Tail};
 
 #[derive(Debug, Default)]
 pub struct Interpolator {
@@ -104,13 +104,13 @@ impl Reflections {
         input: [f64; 2],
         regen: f64,
         early_level: f64,
-        rectify: bool,
+        first_tap: FirstTap,
         filter: impl FnOnce([f64; 2]) -> [f64; 2],
     ) -> [f64; 2] {
         let early = self.early.process(input);
         let tail = self
             .tail
-            .process(filter(early), regen, 0.001953125, rectify);
+            .process(filter(early), regen, 0.001953125, first_tap);
         std::array::from_fn(|i| tail[i] + early[i] * early_level)
     }
 }
@@ -167,9 +167,14 @@ impl PredelayedRoom {
         self.sampler
             .render(&rate, gain, f64::from(mix), precision, buffers, |input| {
                 let input = self.predelay.process(input, length);
-                self.room
-                    .process(input, regen, f64::from(early), false, &mut filter)
-            })
+                self.room.process(
+                    input,
+                    regen,
+                    f64::from(early),
+                    FirstTap::Signed,
+                    &mut filter,
+                )
+            });
     }
 }
 
@@ -234,7 +239,7 @@ impl Accumulator {
         input: [f64; 2],
         step: f64,
         limit: f64,
-        continuous: bool,
+        reset: PhaseReset,
     ) -> Option<[f64; 2]> {
         self.phase += step;
         for (sum, sample) in self.sum.iter_mut().zip(input) {
@@ -243,7 +248,7 @@ impl Accumulator {
         if self.phase <= limit {
             return None;
         }
-        self.phase = if continuous { self.phase - limit } else { 0.0 };
+        self.phase = reset.next(self.phase, limit);
         Some(std::mem::take(&mut self.sum))
     }
 

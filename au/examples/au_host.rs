@@ -20,6 +20,12 @@ fn sample(channel: usize, index: usize) -> f32 {
     ((index as f32 + 1.0) * (channel + 1) as f32 * 0.125).sin() * 0.2
 }
 
+fn menu_choice(desc: &Descriptor, index: usize, step: usize) -> Result<f32> {
+    desc.menu_value(index, step)
+        .map(|value| value as f32)
+        .ok_or_else(|| format!("unreachable choice {step} for parameter {index}"))
+}
+
 fn check_parameter(unit: &Unit, desc: &Descriptor, index: usize) -> Result<()> {
     let param = &desc.params[index];
     let id = index as u32;
@@ -31,11 +37,10 @@ fn check_parameter(unit: &Unit, desc: &Descriptor, index: usize) -> Result<()> {
         return Err(format!("unexpected name or default {name:?} = {default}"));
     }
     let steps = desc.menu_steps(index);
-    let choices = (0..steps).map(|step| step as f32 / steps as f32);
-    for input in [param.default, 0.0, 0.4, 0.5, 1.0]
-        .into_iter()
-        .chain(choices)
-    {
+    let choices = (0..steps).map(|step| menu_choice(desc, index, step));
+    let inputs = [param.default, 0.0, 0.4, 0.5, 1.0].into_iter().map(Ok);
+    for input in inputs.chain(choices) {
+        let input = input?;
         let (text, value) = unit.display(id, input)?;
         let formatted = desc.display(index, f64::from(input));
         let expected = format!("{} {}", formatted, desc.unit(index).trim());
@@ -131,7 +136,7 @@ fn check_setup_choices(
 ) -> Result<()> {
     let steps = desc.menu_steps(index);
     for step in 0..=steps {
-        params[index] = step as f32 / steps as f32;
+        params[index] = menu_choice(desc, index, step)?;
         for (id, &value) in params.iter().enumerate() {
             unit.set_parameter(id as u32, value, 0)?;
         }

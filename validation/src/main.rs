@@ -46,6 +46,56 @@ impl Reference<'_> {
             .map(|_| Ok(f64::from_le_bytes(self.read()?)))
             .collect()
     }
+
+    // The DSP deliberately ignores invalid blocks and sanitizes samples.
+    // A damaged reference must never pass by comparing the dry buffers.
+    fn block(&mut self, count: usize) -> io::Result<Block> {
+        let frames = self.count()?;
+        if frames == 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "empty block"));
+        }
+        let mut params = Vec::with_capacity(count);
+        for index in 0..count {
+            let value = f32::from_le_bytes(self.read()?);
+            if !(0.0..=1.0).contains(&value) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("invalid normalized parameter {index} ({value})"),
+                ));
+            }
+            params.push(value);
+        }
+        // Four f64 channels follow the controls. Check the size before allocating.
+        if frames > self.0.len() / size_of::<[f64; 4]>() {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                format!("missing data for {frames} stereo input and output frames"),
+            ));
+        }
+        let left = self.samples(frames)?;
+        let right = self.samples(frames)?;
+        if let Some(frame) = left
+            .iter()
+            .zip(&right)
+            .position(|(&l, &r)| !(l as f32).is_finite() || !(r as f32).is_finite())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("invalid input at frame {frame}"),
+            ));
+        }
+        Ok(Block {
+            params,
+            left,
+            right,
+        })
+    }
+}
+
+struct Block {
+    params: Vec<f32>,
+    left: Vec<f64>,
+    right: Vec<f64>,
 }
 
 /// The AU host renders to float even when the Rust processor uses the double path.
@@ -77,26 +127,26 @@ fn compare(effect: &Descriptor, data: &[u8], mode: RenderMode) -> io::Result<Sta
     let mut stats = Stats::default();
     for case in 0..cases {
         let rate = src.word()?;
+        if !(44_100..=192_000).contains(&rate) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("case {case} has unsupported sample rate {rate} Hz"),
+            ));
+        }
         let blocks = src.count()?;
         let mut plugin = (effect.create)();
         let mut peak = 0.0_f64;
         let mut offset = 0;
         let mut first = None;
         for block in 0..blocks {
-            let frames = src.count()?;
-            let params = (0..count)
-                .map(|_| Ok(f32::from_le_bytes(src.read()?)))
-                .collect::<io::Result<Vec<_>>>()?;
-            // Four f64 channels follow each parameter block. Reject a damaged
-            // length before using it to size the two scratch buffers.
-            if frames > src.0.len() / size_of::<[f64; 4]>() {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    format!(
-                        "case {case}, block {block} lacks {frames} stereo input and output frames"
-                    ),
-                ));
-            }
+            let Block {
+                params,
+                mut left,
+                mut right,
+            } = src.block(count).map_err(|err| {
+                io::Error::new(err.kind(), format!("case {case}, block {block}: {err}"))
+            })?;
+            let frames = left.len();
             if case == 0 && block == 0 {
                 for (p, value) in effect.params.iter().zip(&params) {
                     if p.default.partial_cmp(value) != Some(std::cmp::Ordering::Equal) {
@@ -107,8 +157,6 @@ fn compare(effect: &Descriptor, data: &[u8], mode: RenderMode) -> io::Result<Sta
                     }
                 }
             }
-            let mut left = src.samples(frames)?;
-            let mut right = src.samples(frames)?;
             match mode {
                 RenderMode::Single => {
                     plugin.process_f32(f64::from(rate), &params, &mut left, &mut right);
@@ -169,6 +217,12 @@ fn upstream_effects(
     }
     let mut available = BTreeSet::new();
     for name in manifest.lines() {
+        if name.trim().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "empty effect name in reference manifest",
+            ));
+        }
         if !available.insert(name) {
             return Err(io::Error::other(format!("duplicate reference for {name}")));
         }
@@ -215,6 +269,15 @@ fn upstream_effects(
     if names.is_empty() {
         manifest.lines().map(resolve).collect()
     } else {
+        let mut requested = BTreeSet::new();
+        for name in names {
+            if !requested.insert(name) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("duplicate effect {name}"),
+                ));
+            }
+        }
         names.iter().map(|name| resolve(name)).collect()
     }
 }
@@ -222,7 +285,7 @@ fn upstream_effects(
 fn main() -> io::Result<ExitCode> {
     let Compare { profile, names } = Compare::parse();
     let dir = profile.dir();
-    if !dir.exists() {
+    if !dir.try_exists().map_err(path_error(dir))? {
         return Err(io::Error::other(format!(
             "{} missing. Run make-reference with the same flags first.",
             dir.display()
@@ -358,6 +421,9 @@ mod tests {
             };
             let names = ["Mackity".to_owned()];
             assert!(upstream_effects(profile, "Mackity", &names).is_ok());
+            let duplicate = ["Mackity".to_owned(), "Mackity".to_owned()];
+            assert!(upstream_effects(profile, "Mackity", &duplicate).is_err());
+            assert!(upstream_effects(profile, "Mackity\n\nSlew4", &names).is_err());
             assert!(upstream_effects(profile, "Slew4", &names).is_err());
             assert!(upstream_effects(profile, "Madoggy", &["Madoggy".to_owned()]).is_err());
             assert_eq!(upstream_effects(profile, "Mackity", &[]).is_ok(), single);
@@ -381,6 +447,57 @@ mod tests {
             .iter()
             .find(|d| d.name == "LeftoMono")
             .expect("the test fixture requires LeftoMono")
+    }
+
+    #[test]
+    fn unsupported_sample_rate_cannot_turn_a_bypass_into_a_pass() {
+        // LeftoMono must replace the right channel, but at zero Hz the
+        // processor rejects the block and leaves both samples untouched.
+        let mut data = fixture(-0.5);
+        data[8..12].copy_from_slice(&0_u32.to_le_bytes());
+        let error = compare(mono(), &data, RenderMode::Double)
+            .expect_err("unrendered samples must not count toward validation");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn malformed_automation_cannot_silently_skip_a_block() {
+        let effect = CATALOG
+            .iter()
+            .find(|d| d.name == "PurestGain")
+            .expect("gain fixture");
+        let mut data = Vec::new();
+        for n in [1_u32, 2, 44_100, 2] {
+            data.extend(n.to_le_bytes());
+        }
+        for gain in [0.5_f32, f32::NAN] {
+            data.extend(1_u32.to_le_bytes());
+            data.extend(gain.to_le_bytes());
+            data.extend(1_f32.to_le_bytes());
+            for sample in [0.25_f64, -0.5, 0.25, -0.5] {
+                data.extend(sample.to_le_bytes());
+            }
+        }
+        let error = compare(effect, &data, RenderMode::Double)
+            .expect_err("nonfinite automation must not pass as a dry signal");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn rejects_invalid_reference_audio_and_empty_blocks() {
+        let invalid_audio = |sample: f64| {
+            let mut data = fixture(0.25);
+            data[20..28].copy_from_slice(&sample.to_le_bytes());
+            data
+        };
+        let mut empty = fixture(0.25);
+        empty[12..16].copy_from_slice(&2_u32.to_le_bytes());
+        empty.extend(0_u32.to_le_bytes());
+        for data in [invalid_audio(f64::NAN), invalid_audio(f64::MAX), empty] {
+            let error = compare(mono(), &data, RenderMode::Single)
+                .expect_err("every host block must contain valid inputs");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        }
     }
 
     #[test]

@@ -30,12 +30,14 @@ impl Kernel<37> for State {
         self.cuts.tune_x(params[0], params[1], sample_rate);
         let block = self.mixer.prepare(sample_rate, params);
         for (l, r, ramp) in ramp::frames(left, right) {
-            let input = self.cuts.process_x(0, self.noise.input(*l, *r), ramp);
+            let input = self
+                .cuts
+                .process_x(buss::Stage::Input, self.noise.input(*l, *r), ramp);
             let decoded = input.map(|x| buss::decode(x) * 1.618033988749895);
-            let mut returns = self.mixer.split(decoded, ramp, &block);
-            returns.bands = self.cuts.process_x(1, returns.bands, ramp);
-            let mixed = self.mixer.finish_buss(returns, ramp, &block);
-            let filtered = self.cuts.process_x(2, mixed, ramp);
+            let mixed = self.mixer.process_buss(decoded, ramp, &block, |bands| {
+                self.cuts.process_x(buss::Stage::Middle, bands, ramp)
+            });
+            let filtered = self.cuts.process_x(buss::Stage::Output, mixed, ramp);
             [*l, *r] = x::output(&mut self.noise, filtered, precision);
         }
     }

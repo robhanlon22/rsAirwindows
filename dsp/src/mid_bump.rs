@@ -25,19 +25,26 @@ pub fn band(history: &mut [f64], gain: f64) -> f64 {
 }
 
 #[derive(Debug)]
-pub struct Tuning {
-    pub gain: f64,
-    pub frequency: f64,
-    pub q: f64,
+pub(crate) struct Tuning {
+    pub(crate) gain: f64,
+    pub(crate) frequency: f64,
+    pub(crate) q: f64,
 }
 
 fn tune_band(level: f64, frequency: f64, width: f64, base: f64, slope: f64) -> Tuning {
     let q = base - width * (level * 0.125 + 0.875) * slope;
     let gain = (level.powf(3.0) / frequency / q).sqrt();
-    Tuning { frequency, q, gain }
+    Tuning { gain, frequency, q }
 }
 
-pub fn tune(scale: f64, controls: [f64; 9]) -> ([Tuning; 3], bool) {
+/// The treble step and oversampling decision must use the same rate.
+#[derive(Debug)]
+pub struct Settings {
+    pub(crate) bands: [Tuning; 3],
+    pub(crate) oversample: bool,
+}
+
+pub fn tune(scale: f64, controls: [f64; 9]) -> Settings {
     let [high, high_f, high_q, mid, mid_f, mid_q, low, low_f, low_q] = controls;
     let oversample = scale < 1.2;
     let mut treble = tune_band(high, (high_f + 0.618).powf(2.0) / scale, high_q, 0.51, 0.5);
@@ -60,7 +67,10 @@ pub fn tune(scale: f64, controls: [f64; 9]) -> ([Tuning; 3], bool) {
         0.125,
     );
 
-    ([treble, middle, bass], oversample)
+    Settings {
+        bands: [treble, middle, bass],
+        oversample,
+    }
 }
 
 #[derive(Debug, Default)]
@@ -83,8 +93,9 @@ fn smooth(history: &mut [f64]) {
 }
 
 impl Equalizer {
-    pub fn process(&mut self, x: f64, [high, mid, low]: &[Tuning; 3], oversample: bool) -> f64 {
-        if oversample {
+    pub fn process(&mut self, x: f64, settings: &Settings) -> f64 {
+        let [high, mid, low] = &settings.bands;
+        if settings.oversample {
             resonate(&mut self.high, high, high.q * (self.previous + x) * 0.5);
             smooth(&mut self.high);
             self.previous = x;

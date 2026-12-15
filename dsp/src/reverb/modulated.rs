@@ -140,7 +140,7 @@ impl Tank {
     pub fn render(
         &mut self,
         precision: Precision,
-        s: Settings,
+        s: &Settings,
         left: &mut [f64],
         right: &mut [f64],
     ) {
@@ -155,8 +155,8 @@ impl Tank {
                 b.delays[12].push(dry[1], tuning.lengths[12]),
             ]);
             let tail = [
-                a.process(input[0], &s, &tuning),
-                b.process(input[1], &s, &tuning),
+                a.process(input[0], s, &tuning),
+                b.process(input[1], s, &tuning),
             ];
             let mut frame = self.filters.decode(tail);
             if s.wet != 1.0 {

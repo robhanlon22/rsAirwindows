@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::reverb::{
-    Banks, Delay, Early, delay_banks, diffuse_five,
+    Banks, Delay, Diffusion, Early, delay_banks, diffuse_five,
     hall::{CathedralInput, Row},
     render::Average,
     reset_banks,
@@ -76,7 +76,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             input: CathedralInput::new(3275),
-            early: Early::fixed(EARLY, true),
+            early: Early::fixed(EARLY, Diffusion::Difference),
             late: delay_banks(LATE),
             channels: Default::default(),
             gain: [1.0; 2],

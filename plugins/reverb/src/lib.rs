@@ -16,7 +16,7 @@ struct State(Tank);
 
 impl Kernel<2> for State {
     fn reset(&mut self) {
-        self.0.reset()
+        self.0.reset();
     }
 
     fn render(
@@ -37,6 +37,6 @@ impl Kernel<2> for State {
             cross: 0.0,
             wet,
         };
-        self.0.render(precision, settings, left, right);
+        self.0.render(precision, &settings, left, right);
     }
 }
