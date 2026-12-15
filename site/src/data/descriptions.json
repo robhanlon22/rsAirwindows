@@ -364,7 +364,7 @@
   "Pressure5": "Feeds a variable-mu compressor into output boost and a ClipOnly2 peak stage.",
   "Pressure6": "Simplifies stereo compression to amount and ratio with a revised gain envelope.",
   "Pressure6Mono": "Shapes mono dynamics with Pressure6’s envelope and a two-control interface.",
-  "PrimeFIR": "Tunes a steep finite impulse response filter with variable window length and prime weighting.",
+  "PrimeFIR": "Filters the signal with a windowed sinc response. Prime switches between evenly spaced taps and delays measured in prime numbers of samples.",
   "PunchyDeluxe": "Layers ten guitar tone controls with smoother drive than the PointyDeluxe chain.",
   "PunchyDeluxe2": "Sets broad Top and Bottom contours before fine-tuning individual guitar bands.",
   "PunchyGuitar": "Pairs a driven guitar EQ stack with two speaker filters and a gate for crisp stops.",

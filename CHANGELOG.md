@@ -10,7 +10,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 - **Thunder** and **Galactic2** recover from sustained overload without poisoning their feedback histories. **BassAmp** now uses the stable channel weights from its single-precision path in double precision too.
 - **Distance2** cancels its own control-dependent offset. **OneCornerClip** no longer holds a clipped sample through silence after a polarity reversal at full Voicing or a zero threshold. **Cans**, **Texturize**, **TexturizeMS**, the [tape processors](catalog/tests/tape_decay.rs) and [filters](catalog/tests/closed_filters.rs) release held samples on silence. **AngleEQ** and the guitar processors discard dormant filter history after 2,048 idle frames.
 - **Creature**, **XLowpass**, **ChimeyGuitar2**, both **PointyDeluxe** and both **PunchyDeluxe** models no longer amplify the denormal guard into audible sound on silent channels. XLowpass also reduces excess feedback on sustained silence. **DeRez** and **DeRez2** no longer round injected noise up to a quantization step. VST3 filters subnormal 32-bit inputs before widening them.
-- **PrimeFIR** and **Silken** reuse filter coefficients. Room changes in **Echojam** and **CreamCoat** clear delay slots as needed, avoiding a full buffer clear on a single audio frame.
+- **PrimeFIR** and **Silken** prepare their window tables at setup, reducing CPU use when automating Window. Instances of the same plug-in share the tables. Room changes in **Echojam** and **CreamCoat** clear delay slots as needed, avoiding a full buffer clear on a single audio frame.
 
 ### Automation, delay and recovery fixes
 
