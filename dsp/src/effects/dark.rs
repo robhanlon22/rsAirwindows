@@ -1,8 +1,8 @@
 //! Dark · Airwindows (MIT)
 use crate::{
+    Descriptor, Parameter,
     noise::RESOLUTIONS,
     quantize::{Dark32, Quantized},
-    Descriptor, Parameter,
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Quantized<Dark32>, _>(

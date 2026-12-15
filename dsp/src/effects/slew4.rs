@@ -3,7 +3,7 @@
 //! The detector sees two samples ahead of the signal entering the filters.
 //! Each channel computes and applies its own fractional filter depth.
 
-use crate::{slew, Descriptor, Kernel, Parameter};
+use crate::{Descriptor, Kernel, Parameter, slew};
 
 pub(super) const DESCRIPTOR: Descriptor =
     Descriptor::stereo::<State, _>("Slew4", "rsslw4", &[Parameter::new("Compres", 0.5)])

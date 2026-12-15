@@ -1,11 +1,10 @@
 //! Monitoring processors share the listening modes, but each generation
 //! finishes with a different output quantizer.
 use crate::{
-    biquad,
+    Kernel, Menu, Precision, biquad,
     listening::{self, SubsOnly},
     noise,
     quantize::{self, Rounding, Scale},
-    Kernel, Menu, Precision,
 };
 
 type Frame = [f64; 2];

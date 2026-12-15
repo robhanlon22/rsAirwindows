@@ -69,8 +69,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_compres, control_attack, control_release, control_drive, control_dry_wet] =
-            params;
+        let &[
+            control_compres,
+            control_attack,
+            control_release,
+            control_drive,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let threshold: f64 = 1.0 - (1.0 - f64::powf(1.0 - f64::from(control_compres), 2.0)) * 0.9;
         let attack: f64 =

@@ -1,9 +1,9 @@
 //! VerbTiny and VerbThic blend a cross-fed tank with a dual-mono tank.
 use super::{
-    delay_banks,
+    Banks, delay_banks,
     four::{diffuse, reflections},
     render::Accumulator,
-    reset_banks, Banks,
+    reset_banks,
 };
 use crate::{Kernel, Precision};
 use std::array;

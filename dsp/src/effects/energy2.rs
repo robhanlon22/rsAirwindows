@@ -301,8 +301,17 @@ impl Kernel<9> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_hiss, control_glitter, control_rat, control_fizz, control_scrape, control_chug, control_yowr, control_snarl, control_i_dr_wt] =
-            params;
+        let &[
+            control_hiss,
+            control_glitter,
+            control_rat,
+            control_fizz,
+            control_scrape,
+            control_chug,
+            control_yowr,
+            control_snarl,
+            control_i_dr_wt,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         self.interpolation.configure(overallscale);
         let duo_intensity: f64 = -f64::powf(f64::from(control_hiss) * 2.0 - 1.0, 3.0);

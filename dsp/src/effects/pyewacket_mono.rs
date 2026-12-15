@@ -1,7 +1,7 @@
 //! PyewacketMono · Airwindows (MIT)
 use crate::{
-    linked::{pyewacket::Pyewacket, Mono},
     Descriptor, Parameter,
+    linked::{Mono, pyewacket::Pyewacket},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::mono::<Mono<Pyewacket>, _>(

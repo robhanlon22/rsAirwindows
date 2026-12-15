@@ -27,10 +27,6 @@ impl crate::reverb::wide::Profile for Profile {
     const LENGTHS: [[usize; 4]; 4] = EARLY;
     // The float path uses twice the gain of the original double path.
     fn gain(precision: crate::Precision) -> f64 {
-        if precision.is_single() {
-            0.5
-        } else {
-            0.25
-        }
+        if precision.is_single() { 0.5 } else { 0.25 }
     }
 }

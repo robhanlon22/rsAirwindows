@@ -13,8 +13,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 );
 
 use crate::filters::{
-    drive::{Shape, XFilter, XTuning},
     Bandpass,
+    drive::{Shape, XFilter, XTuning},
 };
 
 type State = XFilter<Bandpass>;

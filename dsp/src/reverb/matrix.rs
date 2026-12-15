@@ -1,7 +1,7 @@
 //! Reverb stages that return the first mixed tap. Early reflections stay on
 //! their input channel. The late tail feeds the opposite channel each sample.
 
-use super::{delay_banks, diffuse_six, diffuse_three, reset_banks, stereo_layout, Banks, Early};
+use super::{Banks, Early, delay_banks, diffuse_six, diffuse_three, reset_banks, stereo_layout};
 use std::array;
 
 #[derive(Debug)]

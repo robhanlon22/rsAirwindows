@@ -1,9 +1,9 @@
 //! VinylDither · Airwindows (MIT)
 use crate::{
+    Descriptor, Parameter,
     dither::{Dither, Dithered},
     noise,
     noise::RESOLUTIONS,
-    Descriptor, Parameter,
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Dithered<Vinyl>, _>(

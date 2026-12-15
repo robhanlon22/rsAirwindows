@@ -1,5 +1,5 @@
 //! YNotch · Airwindows (MIT)
-use crate::filters::{y::Filter, Notch};
+use crate::filters::{Notch, y::Filter};
 use crate::{Descriptor, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Filter<Notch, true>, _>(

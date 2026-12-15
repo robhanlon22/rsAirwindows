@@ -1,5 +1,5 @@
 //! YLowpass · Airwindows (MIT)
-use crate::filters::{y::Filter, Lowpass};
+use crate::filters::{Lowpass, y::Filter};
 use crate::{Descriptor, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Filter<Lowpass, true>, _>(

@@ -14,7 +14,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-use crate::noise::{smoothing_weights, Walk, WalkClock, UINT_MAX};
+use crate::noise::{UINT_MAX, Walk, WalkClock, smoothing_weights};
 const SHAPES: [i32; 39] = [
     3, 3, 5, 7, 11, 13, 17, 19, 23, 27, 31, 53, 71, 113, 131, 173, 191, 233, 293, 311, 373, 419,
     431, 479, 541, 593, 613, 673, 719, 733, 797, 839, 907, 971, 1013, 1031, 1087, 1091, 1151,

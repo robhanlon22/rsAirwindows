@@ -1,8 +1,8 @@
 //! RawGlitters · Airwindows (MIT)
 use crate::{
+    Descriptor, Parameter,
     noise::RESOLUTIONS,
     raw_quantizer::{Glitters, Quantizer},
-    Descriptor, Parameter,
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Quantizer<Glitters>, _>(

@@ -38,8 +38,14 @@ impl OrbitKick {
 impl Dynamics<6> for OrbitKick {
     type Settings = Settings;
     fn prepare<const N: usize>(&mut self, sample_rate: f64, params: &[f32; 6]) -> Settings {
-        let &[control_drop, control_shape, control_start, control_finish, control_thresh, control_dry_wet] =
-            params;
+        let &[
+            control_drop,
+            control_shape,
+            control_start,
+            control_finish,
+            control_thresh,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let drop: f64 = 1.0 + f64::from(control_drop) * (0.001 / overallscale);
         let zone = f64::from(control_shape) * 0.01;

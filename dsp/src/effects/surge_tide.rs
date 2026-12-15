@@ -1,7 +1,7 @@
 //! SurgeTide · Airwindows (MIT)
 use crate::{
-    linked::{surge::Tide, Stereo},
     Descriptor, Parameter,
+    linked::{Stereo, surge::Tide},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Stereo<Tide>, _>(

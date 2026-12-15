@@ -1,5 +1,5 @@
 //! Meltdown · Airwindows (MIT)
-use crate::{noise, Descriptor, Kernel, Parameter};
+use crate::{Descriptor, Kernel, Parameter, noise};
 
 pub(super) const DESCRIPTOR: Descriptor =
     Descriptor::stereo::<State, _>("Meltdown", "rsmtdn", &[Parameter::new("Dry/Wet", 0.0)]);

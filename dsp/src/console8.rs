@@ -1,6 +1,6 @@
 //! Console8 input, transient shaping and ultrasonic filtering.
 
-use crate::{biquad, clip, noise, Kernel, Precision};
+use crate::{Kernel, Precision, biquad, clip, noise};
 use std::marker::PhantomData;
 
 type Frame = [f64; 2];

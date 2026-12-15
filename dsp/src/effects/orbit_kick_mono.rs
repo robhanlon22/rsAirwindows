@@ -1,7 +1,7 @@
 //! OrbitKickMono · Airwindows (MIT)
 use crate::{
-    linked::{orbit_kick::OrbitKick, Mono},
     Descriptor, Parameter,
+    linked::{Mono, orbit_kick::OrbitKick},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::mono::<Mono<OrbitKick>, _>(

@@ -1,5 +1,5 @@
 //! kGuitarHall2 · Airwindows (MIT)
-use crate::reverb::render::{regeneration, Interpolator, PearChain, Reflections};
+use crate::reverb::render::{Interpolator, PearChain, Reflections, regeneration};
 use crate::reverb::{Clock, Early};
 use crate::{Descriptor, Kernel};
 

@@ -475,8 +475,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_input, control_delay, control_regen, control_low_cut, control_wetness] =
-            params;
+        let &[
+            control_input,
+            control_delay,
+            control_regen,
+            control_low_cut,
+            control_wetness,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let cycle_end = self.interpolation.configure(overallscale);
         let down_rate: f64 = f64::from(sample_rate as f32 / cycle_end as f32);

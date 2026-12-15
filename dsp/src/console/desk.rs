@@ -32,11 +32,7 @@ fn saturate(x: f64) -> f64 {
     } else {
         x.abs().sin()
     };
-    if x > 0.0 {
-        value
-    } else {
-        -value
-    }
+    if x > 0.0 { value } else { -value }
 }
 
 impl Desk {

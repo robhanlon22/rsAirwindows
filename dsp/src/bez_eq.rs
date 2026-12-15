@@ -1,6 +1,6 @@
 //! Three four-band passes. BezEQ3 scales the interpolation phase.
 //! BezEQ4 shortens the cycle instead and trims the reconstructed signal.
-use crate::{noise, Precision};
+use crate::{Precision, noise};
 
 pub(crate) struct Crossover {
     increment: f64,

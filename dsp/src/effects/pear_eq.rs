@@ -14,7 +14,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-use crate::pear::{equalize, frequencies, Pole};
+use crate::pear::{Pole, equalize, frequencies};
 
 #[derive(Default)]
 struct State {

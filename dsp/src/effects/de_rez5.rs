@@ -73,8 +73,14 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_derez, control_trim, control_square, control_bright, control_bassis, control_output] =
-            params;
+        let &[
+            control_derez,
+            control_trim,
+            control_square,
+            control_bright,
+            control_bassis,
+            control_output,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let tone = Tone::new(control_bright, control_bassis, overallscale);
         let output = f64::from(control_output);

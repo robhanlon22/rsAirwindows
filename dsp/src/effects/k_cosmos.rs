@@ -452,8 +452,14 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_regen, control_derez, control_filter, control_early_rf, control_predlay, control_dry_wet] =
-            params;
+        let &[
+            control_regen,
+            control_derez,
+            control_filter,
+            control_early_rf,
+            control_predlay,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let regen_max: f64 = (1.0 - f64::powf(1.0 - f64::from(control_regen), 3.0)) * 0.000321;
         let mut feedback_sum: f64 = 0.0;

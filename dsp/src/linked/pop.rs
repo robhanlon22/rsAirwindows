@@ -1,4 +1,4 @@
-use super::{peak, Dynamics};
+use super::{Dynamics, peak};
 use std::f64::consts::FRAC_PI_2;
 
 pub(crate) struct Compression {
@@ -84,7 +84,16 @@ impl Dynamics<8> for Pop {
     type Settings = Settings;
 
     fn prepare<const N: usize>(&mut self, sample_rate: f64, params: &[f32; 8]) -> Settings {
-        let &[threshold, ratio, attack, release, gate, gate_ratio, sustain, gate_release] = params;
+        let &[
+            threshold,
+            ratio,
+            attack,
+            release,
+            gate,
+            gate_ratio,
+            sustain,
+            gate_release,
+        ] = params;
         let scale = crate::math::scale(sample_rate);
         Settings {
             compressor: Compression::new(threshold, attack, release, scale),

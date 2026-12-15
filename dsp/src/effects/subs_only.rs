@@ -1,5 +1,5 @@
 //! SubsOnly · Airwindows (MIT)
-use crate::{listening::SubsOnly, Descriptor, Kernel};
+use crate::{Descriptor, Kernel, listening::SubsOnly};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>("SubsOnly", "rssbon", &[]);
 

@@ -1,7 +1,7 @@
 //! Pyewacket · Airwindows (MIT)
 use crate::{
-    linked::{pyewacket::Pyewacket, Stereo},
     Descriptor, Parameter,
+    linked::{Stereo, pyewacket::Pyewacket},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Stereo<Pyewacket>, _>(

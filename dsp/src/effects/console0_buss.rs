@@ -1,6 +1,6 @@
 //! Console0Buss · Airwindows (MIT)
 use crate::console;
-use crate::{bit_shift, Descriptor, Kernel, Parameter};
+use crate::{Descriptor, Kernel, Parameter, bit_shift};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     "Console0Buss",

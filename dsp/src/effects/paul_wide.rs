@@ -1,8 +1,8 @@
 //! PaulWide · Airwindows (MIT)
 use crate::{
+    Descriptor, Parameter,
     dither::{Dithered, HighPass, Wide},
     noise::RESOLUTIONS,
-    Descriptor, Parameter,
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Dithered<Wide<HighPass>>, _>(

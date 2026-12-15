@@ -1,5 +1,5 @@
 //! HighGlossDither · Airwindows (MIT)
-use crate::{listening::HighGloss, Descriptor, Kernel};
+use crate::{Descriptor, Kernel, listening::HighGloss};
 
 pub(super) const DESCRIPTOR: Descriptor =
     Descriptor::stereo::<State, _>("HighGlossDither", "rshgdh", &[]);

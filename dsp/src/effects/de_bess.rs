@@ -87,8 +87,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_intense, control_sharp, control_depth, control_filter, control_sense] =
-            params;
+        let &[
+            control_intense,
+            control_sharp,
+            control_depth,
+            control_filter,
+            control_sense,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let intensity = f64::powf(f64::from(control_intense), 5.0) * (8192.0 / overallscale);
         let mut sharpness = f64::from(control_sharp) * 40.0;

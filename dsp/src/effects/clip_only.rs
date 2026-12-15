@@ -1,7 +1,7 @@
 //! ClipOnly · Airwindows (MIT)
 use crate::{
-    clip::{Curve, Lookahead},
     Descriptor, Kernel, Precision,
+    clip::{Curve, Lookahead},
 };
 
 pub(super) const DESCRIPTOR: Descriptor =

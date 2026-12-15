@@ -1,6 +1,6 @@
 //! Catalog invariants, lifecycle checks and signal regressions.
 #![forbid(unsafe_code)]
-use airwindows_dsp::{Descriptor, CATALOG};
+use airwindows_dsp::{CATALOG, Descriptor};
 use std::{collections::HashSet, panic::catch_unwind};
 
 #[test]

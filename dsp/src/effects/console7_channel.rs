@@ -33,11 +33,7 @@ impl Kernel<1> for State {
             let drive = gain.powf(3.0);
             let output = self.pre.filter(input).map(|x| {
                 let shaped = console::curve::seven_channel(x * drive);
-                if gain == 0.0 {
-                    shaped
-                } else {
-                    shaped / gain
-                }
+                if gain == 0.0 { shaped } else { shaped / gain }
             });
             [*l, *r] = self.noise.output(output, precision);
         }

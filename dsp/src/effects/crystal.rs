@@ -1,8 +1,7 @@
 //! Crystal · Airwindows (MIT)
 use crate::convolution::{
-    consoles,
+    Tap, consoles,
     preamp::{Model, Preamp},
-    Tap,
 };
 use crate::{Descriptor, Parameter};
 

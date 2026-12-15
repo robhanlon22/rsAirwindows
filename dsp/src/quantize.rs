@@ -1,5 +1,5 @@
 //! Shared quantization steps, noise shaping and rounding decisions.
-use crate::{noise, Kernel, Precision};
+use crate::{Kernel, Precision, noise};
 
 pub(crate) const CD: f64 = 32768.0;
 pub(crate) const HD: f64 = 8388608.0;

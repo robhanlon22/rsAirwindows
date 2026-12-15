@@ -31,7 +31,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_boost, control_focus, control_mode, control_output, control_dry_wet] = params;
+        let &[
+            control_boost,
+            control_focus,
+            control_mode,
+            control_output,
+            control_dry_wet,
+        ] = params;
         let boost = f64::powf(10.0, f64::from(control_boost) * 12.0 / 20.0);
         self.figure_l[0] = {
             self.figure_r[0] = 3515.775 / sample_rate;

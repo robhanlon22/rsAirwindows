@@ -130,7 +130,12 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_squish, control_bass_blm, control_output, control_dry_wet] = params;
+        let &[
+            control_squish,
+            control_bass_blm,
+            control_output,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let mut highpass_sample_l: f64;
         let mut highpass_sample_bl: f64;

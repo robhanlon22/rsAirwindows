@@ -1,6 +1,9 @@
 [workspace]
 members = ["dsp", "vst3", "au", "validation", "macos"]
-resolver = "2"
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
 
 [profile.release]
 codegen-units = 64

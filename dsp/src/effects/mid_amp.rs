@@ -1,5 +1,5 @@
 //! MidAmp · Airwindows (MIT)
-use crate::convolution::{cabinets, History};
+use crate::convolution::{History, cabinets};
 use crate::{Descriptor, Kernel, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(

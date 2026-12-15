@@ -1,7 +1,7 @@
 //! Pop3 · Airwindows (MIT)
 use crate::{
-    linked::{pop::Pop, Stereo},
     Descriptor, Parameter,
+    linked::{Stereo, pop::Pop},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Stereo<Pop>, _>(

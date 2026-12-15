@@ -6,12 +6,11 @@ pub(super) const DESCRIPTOR: Descriptor =
     Descriptor::stereo::<State, _>("VerbSevens", "rsvsev", &[]);
 
 use crate::reverb::{
-    delay_banks,
+    Banks, delay_banks,
     four::{cross_diffusion, reflections},
     render::Accumulator,
     reset_banks,
     stage::Rate,
-    Banks,
 };
 const EARLY: [[usize; 4]; 4] = [
     [17, 19, 24, 6682],

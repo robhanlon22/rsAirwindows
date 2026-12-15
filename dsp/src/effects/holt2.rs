@@ -59,7 +59,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_freq, control_reso, control_poles, control_output, control_dry_wet] = params;
+        let &[
+            control_freq,
+            control_reso,
+            control_poles,
+            control_output,
+            control_dry_wet,
+        ] = params;
         let mut alpha = f64::powf(f64::from(control_freq), 4.0) + 1e-05;
         if alpha > 1.0 {
             alpha = 1.0;

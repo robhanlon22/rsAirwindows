@@ -1,5 +1,5 @@
 //! ToTape8Mono · Airwindows (MIT)
-use crate::{clip, noise, tape, Descriptor, Kernel, Parameter};
+use crate::{Descriptor, Kernel, Parameter, clip, noise, tape};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(
     "ToTape8Mono",
@@ -66,7 +66,17 @@ impl Kernel<9> for State {
         left: &mut [f64],
         _right: &mut [f64],
     ) {
-        let &[drive, tilt, shape, flutter, speed, bias, bump, head_freq, output] = params;
+        let &[
+            drive,
+            tilt,
+            shape,
+            flutter,
+            speed,
+            bias,
+            bump,
+            head_freq,
+            output,
+        ] = params;
         let scale = crate::math::scale(sample_rate);
         let encode = f64::from(tilt) * 2.0;
         let decode = ((1.0 - f64::from(tilt)) * -2.0).max(-1.0);

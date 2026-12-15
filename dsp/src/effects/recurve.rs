@@ -1,7 +1,7 @@
 //! Recurve · Airwindows (MIT)
 use crate::{
-    linked::{curve::Recurve, Stereo},
     Descriptor,
+    linked::{Stereo, curve::Recurve},
 };
 
 pub(super) const DESCRIPTOR: Descriptor =

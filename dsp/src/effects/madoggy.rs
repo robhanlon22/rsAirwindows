@@ -1,8 +1,8 @@
 //! Madoggy · Mackity drive with a selectable MS1202 line input.
 //! Only the nonlinear transfer runs at the higher sample rate. The input
 //! and output filters retain Mackity's original host-rate voicing.
-use crate::console::{channel::highpass, mackity_gain, mackity_saturate, Lowpass};
-use crate::oversampling::{drive_latency, Oversampler};
+use crate::console::{Lowpass, channel::highpass, mackity_gain, mackity_saturate};
+use crate::oversampling::{Oversampler, drive_latency};
 use crate::ramp::Smoother;
 use crate::{Descriptor, Kernel, Menu, Parameter, Precision};
 

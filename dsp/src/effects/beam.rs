@@ -1,5 +1,5 @@
 //! Beam · Airwindows (MIT)
-use crate::{noise::RESOLUTIONS, Descriptor, Kernel, Parameter};
+use crate::{Descriptor, Kernel, Parameter, noise::RESOLUTIONS};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     "Beam",

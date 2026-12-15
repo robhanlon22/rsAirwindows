@@ -1,5 +1,5 @@
 //! Elation · Airwindows (MIT)
-use crate::convolution::{consoles, History};
+use crate::convolution::{History, consoles};
 use crate::{Descriptor, Kernel, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -69,7 +69,12 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_dry_wet, control_persnlty, control_drive, control_output] = params;
+        let &[
+            control_dry_wet,
+            control_persnlty,
+            control_drive,
+            control_output,
+        ] = params;
         let wet = f64::from(control_dry_wet);
         let mut sqdrive = f64::from(control_persnlty) * 3.0;
         if sqdrive > 1.0 {

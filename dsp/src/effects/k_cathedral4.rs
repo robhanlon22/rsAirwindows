@@ -1,7 +1,7 @@
 //! kCathedral4 · Airwindows (MIT)
 use crate::reverb::{
-    render::{PearChain, PredelayedRoom, PREDELAY_CONTROLS},
     Early,
+    render::{PREDELAY_CONTROLS, PearChain, PredelayedRoom},
 };
 use crate::{Descriptor, Kernel};
 

@@ -20,7 +20,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-use crate::convolution::{consoles, Tap};
+use crate::convolution::{Tap, consoles};
 
 struct Console {
     response: &'static [Tap],
@@ -105,11 +105,7 @@ impl Channel {
         } else {
             magnitude.sin()
         };
-        if sample > 0.0 {
-            shaped
-        } else {
-            -shaped
-        }
+        if sample > 0.0 { shaped } else { -shaped }
     }
 
     // Keep the original inclusive 44..0 traversal, including the shared

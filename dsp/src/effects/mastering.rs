@@ -1,7 +1,7 @@
 //! Mastering · Airwindows (MIT)
 use crate::{
-    mastering::{Settings, Stereo},
     Descriptor, Kernel, Menu, Parameter,
+    mastering::{Settings, Stereo},
 };
 
 const MODES: Menu = Menu::new(&["Dark", "TenNines", "TPDFWde", "PaulWde", "NJAD", "Bypass"]);

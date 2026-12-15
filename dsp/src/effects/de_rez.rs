@@ -1,7 +1,8 @@
 //! DeRez · Airwindows (MIT)
 use crate::{
+    Descriptor, Kernel, Parameter, Precision,
     de_rez::{Reducer, Settings},
-    noise, Descriptor, Kernel, Parameter, Precision,
+    noise,
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(

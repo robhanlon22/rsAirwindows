@@ -1,7 +1,7 @@
 //! SlewSonic · Airwindows (MIT)
 use crate::filters::{
-    sections::{Slew, Tuning},
     Lowpass,
+    sections::{Slew, Tuning},
 };
 use crate::{Descriptor, Kernel, Parameter};
 

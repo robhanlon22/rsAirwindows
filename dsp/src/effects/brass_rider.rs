@@ -28,11 +28,7 @@ impl Detector {
             *slew = *slew * 0.5 + delta * 0.5;
             delta = (delta - *slew).abs();
         }
-        if delta > 3.1415 {
-            0.0
-        } else {
-            delta.sin()
-        }
+        if delta > 3.1415 { 0.0 } else { delta.sin() }
     }
 }
 const SPAN: usize = 40000;

@@ -265,7 +265,7 @@ impl Cascade {
 
 #[cfg(test)]
 mod tests {
-    use super::{channel::Atmosphere, Chase};
+    use super::{Chase, channel::Atmosphere};
 
     #[test]
     fn atmosphere_compares_against_dry_history_in_order() {

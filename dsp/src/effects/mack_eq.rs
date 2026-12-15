@@ -43,7 +43,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_trim, control_hi, control_lo, control_gain, control_dry_wet] = params;
+        let &[
+            control_trim,
+            control_hi,
+            control_lo,
+            control_gain,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let mut in_trim = f64::from(control_trim) * 10.0;
         in_trim *= in_trim;

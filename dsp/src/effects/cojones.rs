@@ -84,8 +84,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_breathy, control_cojones, control_body, control_output, control_dry_wet] =
-            params;
+        let &[
+            control_breathy,
+            control_cojones,
+            control_body,
+            control_output,
+            control_dry_wet,
+        ] = params;
         let breathy = f64::from(control_breathy) * 2.0;
         let cojones = f64::from(control_cojones) * 2.0;
         let body = f64::from(control_body) * 2.0;

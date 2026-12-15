@@ -1,7 +1,7 @@
 //! Pressure4 · Airwindows (MIT)
 use crate::{
-    linked::{pressure::Pressure4, Stereo},
     Descriptor, Parameter,
+    linked::{Stereo, pressure::Pressure4},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Stereo<Pressure4>, _>(

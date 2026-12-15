@@ -1,8 +1,8 @@
 //! RawTimbers · Airwindows (MIT)
 use crate::{
+    Descriptor, Parameter,
     noise::RESOLUTIONS,
     raw_quantizer::{Quantizer, Timbers},
-    Descriptor, Parameter,
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Quantizer<Timbers>, _>(

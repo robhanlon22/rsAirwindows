@@ -68,7 +68,12 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_lowpass, control_sft_hrd, control_poles, control_dry_wet] = params;
+        let &[
+            control_lowpass,
+            control_sft_hrd,
+            control_poles,
+            control_dry_wet,
+        ] = params;
         let mut iir_amount = f64::from(control_lowpass);
         let mut tight = f64::from(control_sft_hrd) * 2.0 - 1.0;
         if !precision.is_single() {

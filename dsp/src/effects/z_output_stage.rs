@@ -7,7 +7,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     &[Parameter::new("Input", 0.1), Parameter::new("Output", 1.0)],
 );
 
-use crate::filters::drive::{input_gain, quintic, OutputStage, OutputTuning};
+use crate::filters::drive::{OutputStage, OutputTuning, input_gain, quintic};
 
 #[derive(Default)]
 struct State {

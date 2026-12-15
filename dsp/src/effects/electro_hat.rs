@@ -51,8 +51,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_hi_hat, control_trim, control_bright, control_output, control_dry_wet] =
-            params;
+        let &[
+            control_hi_hat,
+            control_trim,
+            control_bright,
+            control_output,
+            control_dry_wet,
+        ] = params;
         let mut high_sample: bool = false;
         if sample_rate as f32 > 64000.0f32 {
             high_sample = true;

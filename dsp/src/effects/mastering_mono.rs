@@ -1,7 +1,7 @@
 //! MasteringMono · Airwindows (MIT)
 use crate::{
-    mastering::{Channel, Settings},
     Descriptor, Kernel, Menu, Parameter,
+    mastering::{Channel, Settings},
 };
 
 const MODES: Menu = Menu::indexed(&["Dark", "Ten Nines", "TPDF", "PaulDither", "NJAD", "Bypass"]);

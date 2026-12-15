@@ -1,8 +1,7 @@
 //! MV · Airwindows (MIT)
 use crate::{
-    noise,
+    Descriptor, Kernel, Parameter, noise,
     reverb::mv::{Cascade, Settings},
-    Descriptor, Kernel, Parameter,
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(

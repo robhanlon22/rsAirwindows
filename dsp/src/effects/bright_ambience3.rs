@@ -139,7 +139,12 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_start, control_length, control_feedback, control_dry_wet] = params;
+        let &[
+            control_start,
+            control_length,
+            control_feedback,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         self.interpolation.configure(overallscale);
         let mut start = i32::wrapping_add((control_start * 400.0f32) as i32, 88);

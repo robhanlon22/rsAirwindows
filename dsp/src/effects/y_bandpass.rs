@@ -1,5 +1,5 @@
 //! YBandpass · Airwindows (MIT)
-use crate::filters::{y::Filter, Bandpass};
+use crate::filters::{Bandpass, y::Filter};
 use crate::{Descriptor, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Filter<Bandpass, true>, _>(

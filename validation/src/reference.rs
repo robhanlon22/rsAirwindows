@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod profile;
-use profile::{path_error, Profile};
+use profile::{Profile, path_error};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
@@ -83,8 +83,14 @@ fn corrections(name: &str) -> &'static [(&'static str, &'static str)] {
     );
     match name {
         "AverMatrix" => &[
-            ("if (xLimit > 9) xLimit = 9;", "if (xLimit > 10) xLimit = 10;"),
-            ("int x = xLimit; x >= 0", "int x = std::min(9, xLimit); x >= 0"),
+            (
+                "if (xLimit > 9) xLimit = 9;",
+                "if (xLimit > 10) xLimit = 10;",
+            ),
+            (
+                "int x = xLimit; x >= 0",
+                "int x = std::min(9, xLimit); x >= 0",
+            ),
             ("drySampleL * (1.0-wet)", "drySampleL * dry"),
             ("drySampleR * (1.0-wet)", "drySampleR * dry"),
         ],
@@ -151,8 +157,14 @@ fn corrections(name: &str) -> &'static [(&'static str, &'static str)] {
         "Highpass" | "Lowpass" => &[
             ("frexpf((float)inputSampleL", "frexpf((float)outputSampleL"),
             ("frexpf((float)inputSampleR", "frexpf((float)outputSampleR"),
-            ("inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36l", "outputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36l"),
-            ("inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36l", "outputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36l"),
+            (
+                "inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36l",
+                "outputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36l",
+            ),
+            (
+                "inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36l",
+                "outputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36l",
+            ),
         ],
         "ZHighpass" => &[(
             "inputSampleR -= iirSampleAR;\n\t\t\n\t\tif (inTrim != 1.0) {inputSampleL *= inTrim; inputSampleR *= inTrim;}",
@@ -177,21 +189,50 @@ fn corrections(name: &str) -> &'static [(&'static str, &'static str)] {
         // SoftClock3 caches step by BPM. Flavor can change at fixed BPM,
         // so evaluate its swing multiplier outside the tempo-change branch.
         "SoftClock3" => &[
-            ("swagger = pow((0.5-fabs(step-0.5))*2.0,1.618033988749894) * 0.5 * accent;", ""),
-            ("double swing = (triplet+swagger)*bpmTarget*0.33333;",
-             "swagger = pow((0.5-fabs(step-0.5))*2.0,1.618033988749894) * 0.5 * accent;\n\tdouble swing = (triplet+swagger)*bpmTarget*0.33333;"),
+            (
+                "swagger = pow((0.5-fabs(step-0.5))*2.0,1.618033988749894) * 0.5 * accent;",
+                "",
+            ),
+            (
+                "double swing = (triplet+swagger)*bpmTarget*0.33333;",
+                "swagger = pow((0.5-fabs(step-0.5))*2.0,1.618033988749894) * 0.5 * accent;\n\tdouble swing = (triplet+swagger)*bpmTarget*0.33333;",
+            ),
         ],
         // Interpolate gain with a floating-point fraction up to each peak.
         "Meltdown" => &[
-            ("(double)((inFramesToProcess-sampleFrames)/highestGainPosL)", "((double)(inFramesToProcess-sampleFrames)/highestGainPosL)"),
-            ("(double)((inFramesToProcess-sampleFrames)/highestGainPosR)", "((double)(inFramesToProcess-sampleFrames)/highestGainPosR)"),
+            (
+                "(double)((inFramesToProcess-sampleFrames)/highestGainPosL)",
+                "((double)(inFramesToProcess-sampleFrames)/highestGainPosL)",
+            ),
+            (
+                "(double)((inFramesToProcess-sampleFrames)/highestGainPosR)",
+                "((double)(inFramesToProcess-sampleFrames)/highestGainPosR)",
+            ),
             // The wet path must never amplify the dry path's denormal noise.
-            ("prevBufferGainL < fabs(*prescanL)", "fabs(*prescanL) >= 1.18e-23 && prevBufferGainL < fabs(*prescanL)"),
-            ("prevBufferGainR < fabs(*prescanR)", "fabs(*prescanR) >= 1.18e-23 && prevBufferGainR < fabs(*prescanR)"),
-            ("highestBufferGainL < fabs(*prescanL)", "fabs(*prescanL) >= 1.18e-23 && highestBufferGainL < fabs(*prescanL)"),
-            ("highestBufferGainR < fabs(*prescanR)", "fabs(*prescanR) >= 1.18e-23 && highestBufferGainR < fabs(*prescanR)"),
-            ("inputSampleL*rampGainL", "(fabs(*in1) < 1.18e-23 ? 0.0 : inputSampleL*rampGainL)"),
-            ("inputSampleR*rampGainR", "(fabs(*in2) < 1.18e-23 ? 0.0 : inputSampleR*rampGainR)"),
+            (
+                "prevBufferGainL < fabs(*prescanL)",
+                "fabs(*prescanL) >= 1.18e-23 && prevBufferGainL < fabs(*prescanL)",
+            ),
+            (
+                "prevBufferGainR < fabs(*prescanR)",
+                "fabs(*prescanR) >= 1.18e-23 && prevBufferGainR < fabs(*prescanR)",
+            ),
+            (
+                "highestBufferGainL < fabs(*prescanL)",
+                "fabs(*prescanL) >= 1.18e-23 && highestBufferGainL < fabs(*prescanL)",
+            ),
+            (
+                "highestBufferGainR < fabs(*prescanR)",
+                "fabs(*prescanR) >= 1.18e-23 && highestBufferGainR < fabs(*prescanR)",
+            ),
+            (
+                "inputSampleL*rampGainL",
+                "(fabs(*in1) < 1.18e-23 ? 0.0 : inputSampleL*rampGainL)",
+            ),
+            (
+                "inputSampleR*rampGainR",
+                "(fabs(*in2) < 1.18e-23 ? 0.0 : inputSampleR*rampGainR)",
+            ),
         ],
         // Third compressor stage, right positive detector. Include the
         // corresponding read to distinguish the left update above it.
@@ -668,7 +709,8 @@ fn main() -> io::Result<()> {
         "Wrote {} references to {}",
         names.len(),
         target.display()
-    )
+    )?;
+    Ok(())
 }
 
 fn names_in(src: &Path) -> io::Result<Vec<String>> {
@@ -695,7 +737,7 @@ fn names_in(src: &Path) -> io::Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_corrections, correct_compresaturator, needs_correction, Profile};
+    use super::{Profile, apply_corrections, correct_compresaturator, needs_correction};
     use std::io;
 
     #[test]

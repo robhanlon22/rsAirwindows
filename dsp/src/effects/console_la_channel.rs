@@ -1,5 +1,5 @@
 //! ConsoleLAChannel · Airwindows (MIT)
-use crate::{bit_shift, Descriptor, Kernel, Parameter};
+use crate::{Descriptor, Kernel, Parameter, bit_shift};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     "ConsoleLAChannel",
@@ -76,7 +76,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_treble, control_mid, control_bass, control_pan, control_fader] = params;
+        let &[
+            control_treble,
+            control_mid,
+            control_bass,
+            control_pan,
+            control_fader,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let mut cycle_end: i32 = f64::floor(overallscale) as i32;
         cycle_end = cycle_end.clamp(1, 4);

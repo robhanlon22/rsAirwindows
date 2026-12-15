@@ -29,8 +29,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_drive, control_warmth, control_aura, control_output, control_dry_wet] =
-            params;
+        let &[
+            control_drive,
+            control_warmth,
+            control_aura,
+            control_output,
+            control_dry_wet,
+        ] = params;
         let mut multistage = f64::from(control_drive) * 2.0;
         if multistage > 1.0 {
             multistage *= multistage;

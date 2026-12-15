@@ -1,7 +1,7 @@
 //! ZHighpass2 · Airwindows (MIT)
 use crate::filters::{
-    z::{Filter, Tuning},
     Highpass,
+    z::{Filter, Tuning},
 };
 use crate::{Descriptor, Parameter};
 

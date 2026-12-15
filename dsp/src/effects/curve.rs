@@ -1,7 +1,7 @@
 //! curve · Airwindows (MIT)
 use crate::{
-    linked::{curve::Curve, Stereo},
     Descriptor,
+    linked::{Stereo, curve::Curve},
 };
 
 pub(super) const DESCRIPTOR: Descriptor =

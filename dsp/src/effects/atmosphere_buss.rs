@@ -1,5 +1,5 @@
 //! AtmosphereBuss · Airwindows (MIT)
-use crate::console::{channel::Atmosphere, Chase};
+use crate::console::{Chase, channel::Atmosphere};
 use crate::{Descriptor, Kernel, Parameter};
 
 pub(super) const DESCRIPTOR: Descriptor =

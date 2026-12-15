@@ -1,7 +1,7 @@
 //! kPlateD · Airwindows (MIT)
 use crate::{
-    plate::{Classic, ClassicTuning, Drive},
     Descriptor, Parameter,
+    plate::{Classic, ClassicTuning, Drive},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Classic<Tuning>, _>(

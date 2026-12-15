@@ -172,8 +172,16 @@ impl Kernel<8> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_speed, control_rando, control_depth, control_regen, control_derez, control_buffer, control_output, control_dry_wet] =
-            params;
+        let &[
+            control_speed,
+            control_rando,
+            control_depth,
+            control_regen,
+            control_derez,
+            control_buffer,
+            control_output,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
 
         let vib_speed = f64::powf(f64::from(control_speed), 5.0) * 0.1;

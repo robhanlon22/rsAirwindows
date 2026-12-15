@@ -1,8 +1,8 @@
 //! NotJustAnotherDither · Airwindows (MIT)
 use crate::{
+    Descriptor, Parameter,
     noise::RESOLUTIONS,
     quantize::{Benford, Quantized},
-    Descriptor, Parameter,
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Quantized<Benford>, _>(

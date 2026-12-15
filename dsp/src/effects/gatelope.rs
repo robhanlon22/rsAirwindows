@@ -1,5 +1,5 @@
 //! Gatelope · Airwindows (MIT)
-use crate::{gate::Gatelope, Descriptor, Parameter};
+use crate::{Descriptor, Parameter, gate::Gatelope};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Gatelope, _>(
     "Gatelope",

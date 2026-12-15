@@ -113,7 +113,12 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_depth, control_range, control_output, control_dry_wet] = params;
+        let &[
+            control_depth,
+            control_range,
+            control_output,
+            control_dry_wet,
+        ] = params;
         let rate_val: f64 = 1.0 / (f64::powf(f64::from(control_depth), 2.0) + 0.001);
         let output = f64::from(control_output) * 0.05;
         let wet = f64::from(control_dry_wet);

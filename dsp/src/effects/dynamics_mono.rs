@@ -1,7 +1,7 @@
 //! DynamicsMono · Airwindows (MIT)
 use crate::{
-    linked::{classic::Classic, Mono},
     Descriptor, Parameter,
+    linked::{Mono, classic::Classic},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::mono::<Mono<Classic>, _>(

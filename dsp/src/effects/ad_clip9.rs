@@ -1,7 +1,8 @@
 //! ADClip9 · Airwindows (MIT)
 use crate::{
+    Descriptor, Kernel, Menu, Parameter,
     clip::{Lookahead, SlewLimits},
-    noise, Descriptor, Kernel, Menu, Parameter,
+    noise,
 };
 
 const MODES: Menu = Menu::new(&["Boost", "Match", "ClipOnly"]);

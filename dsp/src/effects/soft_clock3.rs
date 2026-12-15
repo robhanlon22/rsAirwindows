@@ -1,5 +1,5 @@
 //! SoftClock3 · Airwindows (MIT)
-use crate::{clock, Descriptor, Kernel, Parameter};
+use crate::{Descriptor, Kernel, Parameter, clock};
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     "SoftClock3",

@@ -443,11 +443,7 @@ impl Oxide {
     // zeros take the negative branch, including a fully decayed tail.
     fn saturate(sample: f64) -> f64 {
         let magnitude = clip::sine(sample.abs());
-        if sample > 0.0 {
-            magnitude
-        } else {
-            -magnitude
-        }
+        if sample > 0.0 { magnitude } else { -magnitude }
     }
 
     pub(crate) fn process(

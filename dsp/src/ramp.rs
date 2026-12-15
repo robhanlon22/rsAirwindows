@@ -66,7 +66,7 @@ impl Smoother {
 
 #[cfg(test)]
 mod tests {
-    use super::{frames, Smoother};
+    use super::{Smoother, frames};
 
     #[test]
     fn fixed_duration_fades_continue_across_blocks_and_reverse_from_the_current_value() {

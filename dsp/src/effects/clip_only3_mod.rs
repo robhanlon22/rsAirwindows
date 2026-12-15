@@ -2,7 +2,7 @@
 //! delayed frame its own clipping decision. The optional moving ceiling
 //! follows the steepest transition on either side of that frame.
 use crate::ramp::Smoother;
-use crate::{clip::SlewLimits, noise, Descriptor, Kernel, Menu, Parameter, Precision};
+use crate::{Descriptor, Kernel, Menu, Parameter, Precision, clip::SlewLimits, noise};
 
 const MOVING: Menu = Menu::with_selector(&["Off", "On"], |value, _| usize::from(value >= 0.5));
 // At the highest supported host rate (192 kHz) the delay is four frames.

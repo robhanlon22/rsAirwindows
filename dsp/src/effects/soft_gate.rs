@@ -1,7 +1,7 @@
 //! SoftGate · Airwindows (MIT)
 use crate::{
-    linked::{soft_gate::SoftGate, Stereo},
     Descriptor, Parameter,
+    linked::{Stereo, soft_gate::SoftGate},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Stereo<SoftGate>, _>(

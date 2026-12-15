@@ -1,7 +1,7 @@
 //! BiquadHiLo · Airwindows (MIT)
 use crate::filters::{
-    sections::{Cut, Tuning},
     Highpass, Lowpass,
+    sections::{Cut, Tuning},
 };
 use crate::{Descriptor, Kernel, Parameter};
 

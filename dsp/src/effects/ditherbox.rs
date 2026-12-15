@@ -1,7 +1,8 @@
 //! Ditherbox · Airwindows (MIT)
 use crate::{
+    Descriptor, Kernel, Menu, Parameter, Precision,
     listening::{self, HighGloss, Silhouette, SubsOnly},
-    noise, Descriptor, Kernel, Menu, Parameter, Precision,
+    noise,
 };
 
 const MODES: Menu = Menu::new(&[
@@ -176,7 +177,7 @@ impl Channel {
             Mode::Vinyl(precision) => {
                 return self
                     .vinyl
-                    .process(input, scale, &mut self.taps, seed, precision)
+                    .process(input, scale, &mut self.taps, seed, precision);
             }
             Mode::Spatial => self.spatial(sample, seed, flip),
             Mode::Natural => {

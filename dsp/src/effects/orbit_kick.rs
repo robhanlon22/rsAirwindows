@@ -1,7 +1,7 @@
 //! OrbitKick · Airwindows (MIT)
 use crate::{
-    linked::{orbit_kick::OrbitKick, Stereo},
     Descriptor, Parameter,
+    linked::{Stereo, orbit_kick::OrbitKick},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Stereo<OrbitKick>, _>(

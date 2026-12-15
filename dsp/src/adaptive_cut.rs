@@ -1,5 +1,5 @@
 //! Interleaved one-pole filters with an input-dependent cutoff.
-use crate::{math, noise, Precision};
+use crate::{Precision, math, noise};
 
 pub(crate) struct Settings {
     cutoff: f64,

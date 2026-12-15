@@ -64,7 +64,18 @@ impl Kernel<10> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[treble, mid, bass, high, low, low_cap, high_cap, amount, speed, output] = params;
+        let &[
+            treble,
+            mid,
+            bass,
+            high,
+            low,
+            low_cap,
+            high_cap,
+            amount,
+            speed,
+            output,
+        ] = params;
         let tone = Tone::new(rate, [treble, mid, bass], high, low);
         let compression = Compression::new(rate, amount, speed);
         let lp = f64::from(low_cap).powf(2.0);

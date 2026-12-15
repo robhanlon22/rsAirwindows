@@ -58,4 +58,4 @@ mod vinyl;
 use descriptor::Menu;
 pub use descriptor::{Descriptor, Parameter, VENDOR};
 pub use processor::Effect;
-use processor::{buffer, Kernel, Precision};
+use processor::{Kernel, Precision, buffer};

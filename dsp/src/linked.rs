@@ -1,6 +1,6 @@
 //! Mono and stereo editions share controls and an envelope per frame.
 //! Mono descriptors run two independent one-channel instances via Dual.
-use crate::{noise, Kernel, Precision};
+use crate::{Kernel, Precision, noise};
 
 pub(crate) mod classic;
 pub(crate) mod curve;

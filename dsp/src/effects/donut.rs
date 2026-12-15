@@ -83,8 +83,15 @@ impl Kernel<7> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_attack, control_release, control_base_frq, control_move_frq, control_base_res, control_move_res, control_output] =
-            params;
+        let &[
+            control_attack,
+            control_release,
+            control_base_frq,
+            control_move_frq,
+            control_base_res,
+            control_move_res,
+            control_output,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let mut bez_rez = f64::powf(1.0 - f64::from(control_attack), 6.0) / overallscale;
         let mut slo_rez = f64::powf(1.0 - f64::from(control_release), 6.0) / overallscale;

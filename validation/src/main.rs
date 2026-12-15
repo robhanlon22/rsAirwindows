@@ -3,8 +3,8 @@
 
 mod profile;
 
-use airwindows_dsp::{Descriptor, CATALOG};
-use profile::{path_error, Profile};
+use airwindows_dsp::{CATALOG, Descriptor};
+use profile::{Profile, path_error};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read, Write};
@@ -273,9 +273,14 @@ fn main() -> io::Result<ExitCode> {
         }
     }
     let passed = effects.len() - failed;
-    writeln!(io::stdout().lock(),
+    writeln!(
+        io::stdout().lock(),
         "{passed}/{} effects within {TOLERANCE:e}, {exact} exact. Peak error among passes {:.4e}. {} of {} rendered cases differed, {} stereo frames compared.",
-        effects.len(), total.peak, total.failed, total.cases, total.frames
+        effects.len(),
+        total.peak,
+        total.failed,
+        total.cases,
+        total.frames
     )?;
     Ok(if failed == 0 && passed > 0 {
         ExitCode::SUCCESS
@@ -286,7 +291,7 @@ fn main() -> io::Result<ExitCode> {
 
 #[cfg(test)]
 mod tests {
-    use super::{compare, upstream_effects, Descriptor, Profile, RenderMode, CATALOG};
+    use super::{CATALOG, Descriptor, Profile, RenderMode, compare, upstream_effects};
     use std::io;
 
     #[test]

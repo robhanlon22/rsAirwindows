@@ -4,7 +4,7 @@
 
 mod dither;
 
-use crate::{clip::ClipOnly2, math, noise, Menu, Precision};
+use crate::{Menu, Precision, clip::ClipOnly2, math, noise};
 use dither::{Dither, Mode};
 
 #[derive(Debug)]

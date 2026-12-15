@@ -1,7 +1,7 @@
 //! VerbSixes · Airwindows (MIT)
 use crate::reverb::four::{diffuse, reflections};
 use crate::reverb::render::Interpolator;
-use crate::reverb::{delay_banks, reset_banks, Banks, Clock, Tail};
+use crate::reverb::{Banks, Clock, Tail, delay_banks, reset_banks};
 use crate::{Descriptor, Kernel};
 
 pub(super) const DESCRIPTOR: Descriptor =

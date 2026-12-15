@@ -1,7 +1,7 @@
 //! SoftGateMono · Airwindows (MIT)
 use crate::{
-    linked::{soft_gate::SoftGate, Mono},
     Descriptor, Parameter,
+    linked::{Mono, soft_gate::SoftGate},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::mono::<Mono<SoftGate>, _>(

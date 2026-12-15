@@ -1,8 +1,8 @@
 //! TPDFWide · Airwindows (MIT)
 use crate::{
+    Descriptor, Parameter,
     dither::{Dithered, Triangular, Wide},
     noise::RESOLUTIONS,
-    Descriptor, Parameter,
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<Dithered<Wide<Triangular>>, _>(

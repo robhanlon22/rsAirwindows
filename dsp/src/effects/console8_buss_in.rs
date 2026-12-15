@@ -1,7 +1,7 @@
 //! Console8BussIn · Airwindows (MIT)
 use crate::{
-    console8::{InputPlugin, Response, Tuning},
     Descriptor,
+    console8::{InputPlugin, Response, Tuning},
 };
 
 pub(super) const DESCRIPTOR: Descriptor =

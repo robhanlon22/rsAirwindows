@@ -1,4 +1,4 @@
-use super::{peak, Dynamics};
+use super::{Dynamics, peak};
 pub(crate) struct SoftGate {
     previous: [f64; 2],
     gate: f64,

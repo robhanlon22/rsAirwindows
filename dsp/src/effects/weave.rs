@@ -11,7 +11,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-use crate::console::purest::{sine_series, timing, Compensation, Fader};
+use crate::console::purest::{Compensation, Fader, sine_series, timing};
 
 #[derive(Default)]
 struct State {

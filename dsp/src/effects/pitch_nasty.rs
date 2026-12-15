@@ -63,8 +63,14 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_note, control_bend, control_grind, control_feedbck, control_output, control_dry_wet] =
-            params;
+        let &[
+            control_note,
+            control_bend,
+            control_grind,
+            control_feedbck,
+            control_output,
+            control_dry_wet,
+        ] = params;
         let note: f64 = f64::from((control_note * 24.0f32) as i32 - 12);
         let bend = f64::from(control_bend) * 24.0 - 12.0;
         let speed = f64::powf(2.0, note / 12.0) * f64::powf(2.0, bend / 12.0);

@@ -1,8 +1,9 @@
 //! BeziCompMono · Airwindows (MIT)
 use crate::{
+    Descriptor, Kernel, Parameter,
     bezi::{Compression, Envelope},
     clip::ClipOnly2,
-    noise, Descriptor, Kernel, Parameter,
+    noise,
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(

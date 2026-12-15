@@ -1,7 +1,7 @@
 //! ZNotch2 · Airwindows (MIT)
 use crate::filters::{
-    z::{Filter, Tuning},
     Notch,
+    z::{Filter, Tuning},
 };
 use crate::{Descriptor, Parameter};
 

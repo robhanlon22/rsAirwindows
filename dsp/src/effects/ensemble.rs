@@ -76,7 +76,12 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_ensemble, control_fullness, control_brighten, control_dry_wet] = params;
+        let &[
+            control_ensemble,
+            control_fullness,
+            control_brighten,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let mut spd = f64::powf(0.4 + f64::from(control_fullness / 12.0f32), 10.0);
         spd *= overallscale;

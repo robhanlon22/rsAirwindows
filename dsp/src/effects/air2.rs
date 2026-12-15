@@ -125,7 +125,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_hiss, control_glitter, control_air, control_silk, control_dry_wet] = params;
+        let &[
+            control_hiss,
+            control_glitter,
+            control_air,
+            control_silk,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         self.interpolation.configure(overallscale);
         let mut hi_intensity = f64::from(control_hiss) * 2.0 - 1.0;

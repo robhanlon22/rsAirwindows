@@ -1,7 +1,7 @@
 //! Pressure6Mono · Airwindows (MIT)
 use crate::{
-    linked::{pressure::Pressure6, Mono},
     Descriptor, Parameter,
+    linked::{Mono, pressure::Pressure6},
 };
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor::mono::<Mono<Pressure6>, _>(

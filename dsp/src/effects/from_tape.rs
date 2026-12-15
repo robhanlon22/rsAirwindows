@@ -86,8 +86,13 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_louder, control_softer, control_weight, control_output, control_dry_wet] =
-            params;
+        let &[
+            control_louder,
+            control_softer,
+            control_weight,
+            control_output,
+            control_dry_wet,
+        ] = params;
         let overallscale = crate::math::scale(sample_rate);
         let inputgain = f64::from(control_louder) * 2.0;
         let soften_control = f64::from(control_softer);

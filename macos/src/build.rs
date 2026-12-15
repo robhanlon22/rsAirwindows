@@ -69,7 +69,7 @@ pub(super) fn compile(
     modules: &[&str],
     formats: &[&str],
 ) -> io::Result<()> {
-    let mut manifest = String::from("[workspace]\nresolver = \"2\"\nmembers = [\n");
+    let mut manifest = String::from("[workspace]\nresolver = \"3\"\nmembers = [\n");
     for module in modules {
         unit(work, module, formats)?;
         writeln!(manifest, "    \"units/{module}\",").expect("writing to a String is infallible");
