@@ -1,6 +1,6 @@
 ---
 name: airwindows-sync
-description: Compare upstream Airwindows revisions, port new or changed C++ effects into rsAirwindows, and verify macOS AUv2 and VST3 compatibility. Use for upstream syncs, single-effect backports and audits of what remains to port.
+description: Compare upstream Airwindows revisions, port new or changed C++ effects into rsAirwindows, update the plug-in manual and verify macOS AUv2 and VST3 compatibility. Use for upstream syncs, single-effect backports and audits of what remains to port.
 ---
 
 # Sync Airwindows into the Rust fork
@@ -27,7 +27,7 @@ git diff --no-renames --name-status "$base" "$candidate" -- plugins Airwindopedi
 
 - The helper compares directory trees, including project metadata. Classify actual DSP, control, identity and documentation changes separately. For example, `6d87013e` added eight effects despite its single-effect title. A removed build target can still have a supported processor.
 - The [reference generator](../../../validation/src/reference.rs) uses `plugins/LinuxVST/src/<Name>` for both VST precision paths and falls back to `plugins/MacAU/<Name>` for AU-only kernels. Cross-check `plugins/MacSignedAU` independently. Investigate missing names, source switches, renames and removals before changing the catalog. If a VST source appears for an existing AU name, compare the two implementations and preserve saved sessions.
-- For an audit, report the SHAs, affected effects, source paths, discrepancies and proposed tests, then stop. For a port, transfer the scoped changes onto the fork branch. Keep the upstream platform projects out of the Rust tree.
+- For an audit, report the SHAs, affected effects, source paths, discrepancies, documentation impact and proposed tests, then stop without edits. For a port, transfer the scoped changes onto the fork branch. Keep the upstream platform projects out of the Rust tree.
 
 ## Review fork variants
 
@@ -46,6 +46,15 @@ python3 -B -m unittest discover -s .agents/skills/airwindows-sync/scripts
 - Preserve canonical case, existing IDs, control order, defaults and saved state. For new effects use a unique `rs` plus four printable ASCII bytes. Check collisions against both name spellings and IDs, including the existing `rsbze4` and `rsbiqs` exceptions. `plugin_name()` adds the display prefix. Preserve the `rsAw` AU manufacturer and the `rs`-prefixed VST3 class IDs.
 - Keep mutable state per instance and allocate buffers at setup. Reuse them on reset. Preserve sample order, rounding, noise draws and independent channel history. Keep unsafe code out of DSP and packaging. Keep allocations and locks out of rendering. Confine unavoidable unsafe operations to documented host boundaries. Put shared algorithms outside `effects/` and expose them through [shared.rs](../../../dsp/src/shared.rs) so a bundle imports one processor.
 - Exercise automation across a block boundary. Measure fixed lookahead with an impulse in both precisions at several rates. Check `configured_latency` and bypass against the measured delay at each setup setting, separating intentional modulation and dry/wet behavior from processing latency.
+
+## Update the plug-in manual
+
+Include documentation in the same change as each port or backport. Start with the inventory’s Manual column. Add every consumer of changed shared code, affected mono versions, fork variants and guides that mention the effect. A removed upstream target can still need a page if the Rust port remains.
+
+- Review the candidate’s [Airwindopedia](../../../Airwindopedia.txt) and [what.txt](../../../what.txt) diffs even when no effect trees changed. Carry over applicable category, recommendation and article updates. For partial backports, take only the relevant entries so the index stays aligned with the ported catalog.
+- Follow [Update a plug-in page](../../../site/README.md#update-a-plug-in-page). For each new processor, key the [summary](../../../site/src/data/descriptions.json) and [guide](../../../site/src/data/guides.json) by its exact unprefixed catalog name. Check the category, add a [verified article](../../../site/src/data/posts.json) when available and use the [supplemental categories](../../../site/scripts/catalog.mjs) for gaps. Reuse a mono guide only when the actual controls and behavior agree.
+- For existing effects, check the published advice against the updated Rust render path and host controls. Revise stale settings, listening steps, routing, defaults, latency claims and linked examples. Combine Chris’s notes and [posts](https://www.airwindows.com/) into one short practical guide. Let the port settle conflicting claims and distinguish listening suggestions from measured results.
+- Keep control tables and latency in sync through the Rust descriptors and [exporter](../../../dsp/examples/export_catalog.rs). Update affected Rust API docs, examples and [setup instructions](../../../site/src/pages/start.astro). Leave generated files out of Git.
 
 ## Verify and record
 
@@ -72,11 +81,16 @@ Use [the correction table](../../../validation/README.md#auditing-behavior-chang
 ```sh
 ./check.sh
 cargo test --locked --workspace --all-features
+cargo test --locked -p airwindows-dsp --example export_catalog
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
+npm --prefix site ci --ignore-scripts
+npm --prefix site run build
 ./package.sh both "$name"
 cargo run --locked --release -p airwindows-au --example au_host -- dist/au "$name"
 cargo run --locked --release -p airwindows-vst3 --example check_vst3 -- dist/vst3 "$name"
 ```
+
+Use Node.js 26 and npm for the manual. The build checks catalog coverage and generates the search index. It cannot detect stale advice. [Preview the build](../../../site/README.md#preview-a-complete-build) and check that affected pages are searchable under the correct categories. Compare the rendered controls, menus, defaults and latency with the port. Record which pages changed, which still apply and what you verified in the sync PR. The existing workflow publishes verified builds from `main`.
 
 The packager and both native hosts accept multiple names. For shared DSP or adapter changes, include all affected consumers. For a release, build the full catalog and run the [stress and native checks](../../../README.md#verify). Report which checks ran, any differences and what remains unverified.
 
