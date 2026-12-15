@@ -5,15 +5,31 @@
 #[derive(Debug, Default)]
 pub struct DryDelay {
     history: Box<[[f64; 2]]>,
+    len: usize,
     next: usize,
 }
 
 impl DryDelay {
-    /// Allocate at setup using the effect's latency in samples.
+    /// Allocate at setup using the effect's maximum latency in samples.
     pub fn new(latency: u32) -> Self {
         Self {
             history: vec![[0.0; 2]; latency as usize].into_boxed_slice(),
+            len: latency as usize,
             next: 0,
+        }
+    }
+
+    /// Select a delay within the maximum reserved at setup. Discard audio
+    /// from a previous configuration when the wet filters restart.
+    ///
+    /// # Panics
+    /// Panics if the delay exceeds the capacity passed to [Self::new].
+    pub fn set_latency(&mut self, samples: u32) {
+        let len = samples as usize;
+        if self.len != len {
+            assert!(len <= self.history.len());
+            self.len = len;
+            self.reset();
         }
     }
 
@@ -25,7 +41,7 @@ impl DryDelay {
 
     /// Update history when the host already knows it will use the wet output.
     pub fn advance(&mut self, left: &[f64], right: &[f64]) {
-        if !self.history.is_empty() {
+        if self.len != 0 {
             self.capture(left, right, |_, _| {});
         }
     }
@@ -35,10 +51,10 @@ impl DryDelay {
     pub fn capture(&mut self, left: &[f64], right: &[f64], mut write: impl FnMut(usize, [f64; 2])) {
         for (i, (&l, &r)) in left.iter().zip(right).enumerate() {
             let mut frame = [l, r];
-            if !self.history.is_empty() {
+            if self.len != 0 {
                 std::mem::swap(&mut frame, &mut self.history[self.next]);
                 self.next += 1;
-                if self.next == self.history.len() {
+                if self.next == self.len {
                     self.next = 0;
                 }
             }
@@ -58,6 +74,26 @@ mod tests {
         let value = 0.5 + f64::EPSILON;
         delay.capture(&[value, 1.0], &[-1.0, -value], |i, frame| dry[i] = frame);
         assert_eq!(dry, [[value, -1.0], [1.0, -value]]);
+    }
+
+    #[test]
+    fn setup_changes_restart_only_when_delay_changes() {
+        let mut delay = DryDelay::new(84);
+        let storage = delay.history.as_ptr();
+        for samples in [80, 0, 64, 84, 80] {
+            delay.set_latency(samples);
+            delay.advance(&[1.0], &[-1.0]);
+            delay.set_latency(samples);
+            delay.capture(&[2.0; 85], &[-2.0; 85], |i, frame| {
+                let expected = match (i + 1).cmp(&(samples as usize)) {
+                    std::cmp::Ordering::Less => 0.0,
+                    std::cmp::Ordering::Equal => 1.0,
+                    std::cmp::Ordering::Greater => 2.0,
+                };
+                assert_eq!(frame, [expected, -expected]);
+            });
+            assert_eq!(storage, delay.history.as_ptr());
+        }
     }
 
     #[test]

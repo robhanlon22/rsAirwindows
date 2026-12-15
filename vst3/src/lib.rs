@@ -1,13 +1,15 @@
 //! Each standalone Mac bundle exports one processor and its controller.
 //!
 //! The vst3 crate declares the host ABI methods unsafe. At each entry the caller
-//! owns the COM interfaces and the input/output storage for the call. No host
-//! pointer is retained. Internal audio buffers, state and DSP are safe Rust.
+//! owns the COM interfaces and the input/output storage for the call.
+//! Setup controls retain COM references for UI callbacks until disconnection
+//! or termination. Internal audio buffers, state and DSP are safe Rust.
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
 mod controller;
 mod engine;
 mod processor;
+mod setup;
 mod state;
 
 use std::ffi::{c_char, c_void};

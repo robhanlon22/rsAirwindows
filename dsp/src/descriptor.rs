@@ -9,20 +9,32 @@ const NAME_PREFIX: &str = "rs";
 /// Stable plug-in identity, controls and processor constructor shared by both hosts.
 #[derive(Debug)]
 pub struct Descriptor {
-    /// Original case-sensitive name for source lookups and stable bundle IDs.
+    /// Canonical case-sensitive name for source lookups and stable bundle IDs.
     /// Use [Self::plugin_name] for display in the host.
     pub name: &'static str,
     /// Stable six-byte ID shared by both adapters, including the `rs` prefix.
     pub id: &'static str,
-    dynamic_latency: Option<fn(f64) -> u32>,
+    /// Canonical name of the upstream parent for a fork-only variant.
+    pub parent: Option<&'static str>,
+    latency_source: Latency,
     /// Host controls in the order used by automation and saved sessions.
     pub params: &'static [Parameter],
     /// Whether the processor uses independent mono kernels for each channel.
     pub mono: bool,
-    /// Nominal delay at 44.1 kHz. Hosts should use [Self::latency_at].
+    /// Default delay at 44.1 kHz. Hosts should use [Self::configured_latency].
     pub latency: u32,
     /// Allocate one fresh processor. Call before entering the audio callback.
     pub create: fn() -> Box<dyn Effect>,
+}
+
+#[derive(Debug)]
+enum Latency {
+    Fixed,
+    Rate(fn(f64) -> u32),
+    Setup {
+        index: usize,
+        samples: fn(f32) -> u32,
+    },
 }
 
 /// A normalized control. [Descriptor::display] converts its value for the host.
@@ -119,6 +131,17 @@ impl Parameter {
         }
     }
 
+    pub(crate) const fn custom(
+        self,
+        display: fn(f64) -> f64,
+        parse: fn(&str) -> Option<f64>,
+    ) -> Self {
+        Self {
+            scale: Scale::Custom(display, parse),
+            ..self
+        }
+    }
+
     pub(crate) const fn menu(self, menu: Menu) -> Self {
         Self {
             scale: Scale::Menu(menu),
@@ -183,7 +206,8 @@ impl Descriptor {
         Self {
             name,
             id,
-            dynamic_latency: None,
+            parent: None,
+            latency_source: Latency::Fixed,
             params,
             mono: false,
             latency: 0,
@@ -204,6 +228,63 @@ impl Descriptor {
         }
     }
 
+    pub(crate) const fn variant_of(mut self, parent: &'static str) -> Self {
+        assert!(!parent.is_empty());
+        self.parent = Some(parent);
+        self
+    }
+
+    pub(crate) const fn with_setup_latency(
+        mut self,
+        index: usize,
+        samples: fn(f32) -> u32,
+        nominal: u32,
+    ) -> Self {
+        assert!(index < self.params.len() && matches!(self.params[index].scale, Scale::Menu(_)));
+        self.latency_source = Latency::Setup { index, samples };
+        self.latency = nominal;
+        self
+    }
+
+    /// Setup controls can change host compensation and cannot be automated.
+    pub fn setup_parameter(&self) -> Option<usize> {
+        match self.latency_source {
+            Latency::Setup { index, .. } => Some(index),
+            _ => None,
+        }
+    }
+
+    /// Delay with the current setup. Fixed and rate-dependent processors
+    /// never read a parameter, including processors without any controls.
+    /// Finite values are clamped to the normalized range. A nonfinite
+    /// setup value selects the factory default.
+    pub fn configured_latency(&self, rate: f64, value: impl FnOnce(usize) -> f32) -> u32 {
+        match self.latency_source {
+            Latency::Setup { index, samples } => {
+                let normalized = value(index);
+                samples(if normalized.is_finite() {
+                    normalized.clamp(0.0, 1.0)
+                } else {
+                    self.params[index].default
+                })
+            }
+            Latency::Rate(samples) => samples(rate),
+            Latency::Fixed => self.latency,
+        }
+    }
+
+    /// Maximum dry history needed at setup for any menu selection.
+    pub fn max_latency_at(&self, rate: f64) -> u32 {
+        if let Latency::Setup { index, samples } = self.latency_source {
+            let steps = self.menu_steps(index);
+            return (0..=steps)
+                .map(|i| samples(i as f32 / steps as f32))
+                .max()
+                .unwrap_or(self.latency);
+        }
+        self.latency_at(rate)
+    }
+
     pub(crate) const fn with_latency(mut self, samples: u32) -> Self {
         self.latency = samples;
         self
@@ -215,14 +296,13 @@ impl Descriptor {
         nominal: u32,
     ) -> Self {
         self.latency = nominal;
-        self.dynamic_latency = Some(samples);
+        self.latency_source = Latency::Rate(samples);
         self
     }
 
-    /// Delay in samples for host compensation at the supplied rate in Hz.
+    /// Delay in samples at the supplied rate in Hz with factory defaults.
     pub fn latency_at(&self, rate: f64) -> u32 {
-        self.dynamic_latency
-            .map_or(self.latency, |latency| latency(rate))
+        self.configured_latency(rate, |i| self.params[i].default)
     }
 }
 

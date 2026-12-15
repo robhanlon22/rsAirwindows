@@ -4,9 +4,9 @@ use std::ffi::c_char;
 use std::ptr;
 
 use airwindows_dsp::Descriptor;
-use vst3::Class;
 use vst3::Steinberg::Vst::{
-    IComponentHandler, IEditController, IEditControllerTrait, ParameterInfo,
+    IComponentHandler, IConnectionPoint, IConnectionPointTrait, IEditController,
+    IEditControllerTrait, IHostApplication, IMessage, ParameterInfo,
     ParameterInfo_::ParameterFlags_::{kCanAutomate, kIsBypass, kIsList},
     String128, TChar,
 };
@@ -14,18 +14,43 @@ use vst3::Steinberg::{
     FUnknown, IBStream, IPlugView, IPluginBaseTrait, kInvalidArgument, kNotImplemented,
     kResultFalse, kResultOk, tresult,
 };
+use vst3::{Class, ComRef};
 
-use crate::{state::State, wide};
+use crate::{setup::Connection, state::State, wide};
 
 pub(crate) struct Controller {
     state: State,
+    connection: Connection,
 }
 
 impl Controller {
     pub(crate) fn new(desc: &'static Descriptor) -> Self {
         Self {
             state: State::new(desc),
+            connection: Connection::default(),
         }
+    }
+
+    // The controller lives on the host UI thread. Never call back into the
+    // host from the audio processor, or with the handler slot borrowed.
+    fn update(&self, edit: bool, change: impl FnOnce(&State) -> tresult) -> tresult {
+        let Some(index) = self.state.desc.setup_parameter() else {
+            return change(&self.state);
+        };
+        // Setup latency is independent of the host sample rate.
+        let previous = self.state.get(index as u32);
+        let before = self.state.latency(44_100.0);
+        let result = change(&self.state);
+        if result == kResultOk && self.state.latency(44_100.0) != before {
+            // A preset was already loaded by the component. Only a new
+            // controller edit needs to reach it before the latency query.
+            if edit && !self.connection.publish(self.state.get(index as u32)) {
+                self.state.set(index as u32, f64::from(previous));
+                return kResultFalse;
+            }
+            self.connection.restart();
+        }
+        result
     }
 
     fn parameter_info(&self, index: i32) -> Option<ParameterInfo> {
@@ -40,7 +65,9 @@ impl Controller {
                     param.name,
                     param.default,
                     steps,
-                    if steps > 0 {
+                    if self.state.desc.setup_parameter() == Some(index) {
+                        kIsList
+                    } else if steps > 0 {
                         kCanAutomate | kIsList
                     } else {
                         kCanAutomate
@@ -102,14 +129,45 @@ impl Controller {
 }
 
 impl Class for Controller {
-    type Interfaces = (IEditController,);
+    type Interfaces = (IEditController, IConnectionPoint);
+}
+
+impl IConnectionPointTrait for Controller {
+    unsafe fn connect(&self, other: *mut IConnectionPoint) -> tresult {
+        if self.state.desc.setup_parameter().is_none() {
+            return kResultOk;
+        }
+        // SAFETY: The host supplies a live connection for this call.
+        let Some(peer) = (unsafe { ComRef::from_raw(other) }) else {
+            return kInvalidArgument;
+        };
+        self.connection.connect(peer.to_com_ptr())
+    }
+
+    unsafe fn disconnect(&self, other: *mut IConnectionPoint) -> tresult {
+        if self.state.desc.setup_parameter().is_some() {
+            return self.connection.disconnect(other);
+        }
+        kResultOk
+    }
+
+    unsafe fn notify(&self, _: *mut IMessage) -> tresult {
+        kResultFalse
+    }
 }
 
 impl IPluginBaseTrait for Controller {
-    unsafe fn initialize(&self, _: *mut FUnknown) -> tresult {
+    unsafe fn initialize(&self, context: *mut FUnknown) -> tresult {
+        if self.state.desc.setup_parameter().is_some() {
+            // SAFETY: The borrowed host context is live during initialize.
+            let context = unsafe { ComRef::from_raw(context) };
+            self.connection
+                .initialize(context.and_then(|c| c.cast::<IHostApplication>()));
+        }
         kResultOk
     }
     unsafe fn terminate(&self) -> tresult {
+        self.connection.terminate();
         kResultOk
     }
 }
@@ -117,7 +175,7 @@ impl IPluginBaseTrait for Controller {
 impl IEditControllerTrait for Controller {
     unsafe fn setComponentState(&self, stream: *mut IBStream) -> tresult {
         // SAFETY: Forward the borrowed host stream only for this callback.
-        unsafe { self.state.load(stream) }
+        self.update(false, |state| unsafe { state.load(stream) })
     }
 
     // This generic controller has no extra UI state to save.
@@ -196,9 +254,14 @@ impl IEditControllerTrait for Controller {
         f64::from(self.state.get(id))
     }
     unsafe fn setParamNormalized(&self, id: u32, value: f64) -> tresult {
-        self.state.set(id, value)
+        self.update(true, |state| state.set(id, value))
     }
-    unsafe fn setComponentHandler(&self, _: *mut IComponentHandler) -> tresult {
+    unsafe fn setComponentHandler(&self, handler: *mut IComponentHandler) -> tresult {
+        if self.state.desc.setup_parameter().is_some() {
+            // SAFETY: The host supplies a live interface or null to detach.
+            let handler = unsafe { ComRef::from_raw(handler) };
+            self.connection.set_handler(handler.map(|h| h.to_com_ptr()));
+        }
         kResultOk
     }
 
@@ -212,6 +275,53 @@ impl IEditControllerTrait for Controller {
 mod tests {
     use super::*;
     use airwindows_dsp::CATALOG;
+    use vst3::Steinberg::Vst::{IComponentHandlerTrait, RestartFlags_::kLatencyChanged};
+
+    #[derive(Default)]
+    struct Handler(std::sync::atomic::AtomicU32);
+
+    impl Class for Handler {
+        type Interfaces = (IComponentHandler,);
+    }
+
+    impl IComponentHandlerTrait for Handler {
+        unsafe fn beginEdit(&self, _: u32) -> tresult {
+            kNotImplemented
+        }
+        unsafe fn performEdit(&self, _: u32, _: f64) -> tresult {
+            kNotImplemented
+        }
+        unsafe fn endEdit(&self, _: u32) -> tresult {
+            kNotImplemented
+        }
+        unsafe fn restartComponent(&self, flags: i32) -> tresult {
+            if flags == kLatencyChanged {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            kResultOk
+        }
+    }
+
+    #[test]
+    fn latency_restart_is_requested_only_when_the_menu_changes() {
+        let desc = CATALOG.iter().find(|d| d.name == "Madoggy").unwrap();
+        let controller = Controller::new(desc);
+        let id = desc.setup_parameter().unwrap() as u32;
+        assert_eq!(controller.parameter_info(id as i32).unwrap().flags, kIsList);
+        let handler = vst3::ComWrapper::new(Handler::default());
+        let ptr = handler.to_com_ptr::<IComponentHandler>().unwrap();
+        // SAFETY: The local COM wrapper remains live through terminate.
+        unsafe {
+            controller.setComponentHandler(ptr.as_ptr());
+            controller.setParamNormalized(3, 0.0);
+            controller.setParamNormalized(id, 0.66);
+            controller.setParamNormalized(id, 0.0);
+            controller.setParamNormalized(id, 1.0);
+            controller.terminate();
+            controller.setParamNormalized(id, 0.0);
+        }
+        assert_eq!(handler.0.load(std::sync::atomic::Ordering::Relaxed), 2);
+    }
 
     #[test]
     fn bypass_follows_controls_and_rejects_unknown_indices_and_text() {

@@ -111,8 +111,17 @@ fn stream(rate: f64, channels: u32) -> AudioStreamBasicDescription {
     }
 }
 
-fn param_info(param: &airwindows_dsp::Parameter) -> AudioUnitParameterInfo {
+fn param_info(unit: &Plugin, index: usize) -> AudioUnitParameterInfo {
     use AudioUnitParameterOptions as Options;
+    let param = &unit.desc.params[index];
+    let mut flags = Options::Flag_IsReadable
+        | Options::Flag_IsWritable
+        | Options::Flag_CFNameRelease
+        | Options::Flag_HasCFNameString
+        | Options::Flag_ValuesHaveStrings;
+    if unit.desc.setup_parameter() == Some(index) {
+        flags |= Options::Flag_NonRealTime;
+    }
     let mut name = [0; 52];
     for (ch, byte) in name[..51].iter_mut().zip(param.name.bytes()) {
         *ch = byte.cast_signed();
@@ -126,11 +135,7 @@ fn param_info(param: &airwindows_dsp::Parameter) -> AudioUnitParameterInfo {
         minValue: 0.0,
         maxValue: 1.0,
         defaultValue: param.default,
-        flags: Options::Flag_IsReadable
-            | Options::Flag_IsWritable
-            | Options::Flag_CFNameRelease
-            | Options::Flag_HasCFNameString
-            | Options::Flag_ValuesHaveStrings,
+        flags,
     }
 }
 
@@ -325,9 +330,7 @@ pub(super) unsafe extern "C" fn get(
                 }
                 Ok(())
             }
-            au::kAudioUnitProperty_ParameterInfo => {
-                write(output, param_info(&unit.desc.params[elem as usize]))
-            }
+            au::kAudioUnitProperty_ParameterInfo => write(output, param_info(unit, elem as usize)),
             au::kAudioUnitProperty_ParameterStringFromValue => {
                 // SAFETY: spec checked the query size and the host provides its inputs.
                 unsafe { format_parameter(unit, output.as_mut_ptr().cast()) }
@@ -340,10 +343,7 @@ pub(super) unsafe extern "C" fn get(
                 write(output, stream(setup.rates[bus], unit.channels()))
             }
             au::kAudioUnitProperty_ElementCount => write(output, 1u32),
-            au::kAudioUnitProperty_Latency => write(
-                output,
-                f64::from(unit.desc.latency_at(setup.rates[1])) / setup.rates[1],
-            ),
+            au::kAudioUnitProperty_Latency => write(output, unit.latency_seconds(setup.rates[1])),
             au::kAudioUnitProperty_SupportedNumChannels => {
                 let n = unit.channels() as i16;
                 write(
@@ -453,13 +453,13 @@ pub(super) unsafe extern "C" fn set(
         }
         let bus = scope.saturating_sub(1) as usize;
         match id {
-            au::kAudioUnitProperty_ClassInfo => {
+            au::kAudioUnitProperty_ClassInfo => unit.update_setup(|| {
                 // SAFETY: ClassInfo contains one pointer to a live host property list.
                 unsafe {
                     let object = data.cast::<*const CFType>().read_unaligned();
-                    state::load(unit, object.as_ref().ok_or(INVALID)?).ok_or(INVALID)?;
+                    state::load(unit, object.as_ref().ok_or(INVALID)?).ok_or(INVALID)
                 }
-            }
+            })?,
             au::kAudioUnitProperty_BypassEffect => {
                 // SAFETY: spec validated the UInt32 input size.
                 let bypass = unsafe { data.cast::<u32>().read_unaligned() };
@@ -509,7 +509,13 @@ pub(super) unsafe extern "C" fn set(
                             // SAFETY: spec validated the Float64 input size.
                             supported_rate(unsafe { data.cast::<f64>().read_unaligned() })?
                         };
+                        let latency_changed = scope == OUTPUT
+                            && unit.latency_seconds(setup.rates[bus]) != unit.latency_seconds(rate);
                         setup.rates[bus] = rate;
+                        drop(setup);
+                        if latency_changed {
+                            changed(unit, au::kAudioUnitProperty_Latency, GLOBAL, 0);
+                        }
                     }
                     au::kAudioUnitProperty_MaximumFramesPerSlice => {
                         // SAFETY: spec validated the UInt32 input size.

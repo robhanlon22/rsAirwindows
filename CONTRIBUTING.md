@@ -35,7 +35,9 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 
 The [Balanced kernel](dsp/src/effects/balanced.rs) implements `Kernel<1>` for `State`. Its `render` method takes `params: &[f32; 1]` and a `crate::Precision`. The compiler checks that the parameter count matches the descriptor. For multiple controls, destructure the array in catalog order, as in [BitShiftPan](dsp/src/effects/bit_shift_pan.rs). The processor validates the host's dynamic parameter list before calling the kernel.
 
-Use `.with_latency(samples)` for fixed latency. Test any new latency through both host adapters, including a bypass change partway through a block. For the standard dither paths, use `noise::Stereo::input` before processing and `output` or `output_decorrelated` afterward. Keep any processor-specific noise draws in their original order.
+Append fork variants after the upstream entries and use `.variant_of("Parent")` with the upstream catalog name. Preserve the parent’s ID and behavior. Update the [sync inventory](.agents/skills/airwindows-sync/scripts/upstream_delta.py) and its tests. Compare the variant to its own renders and verify that the parent still passes the C++ comparisons.
+
+Use `.with_latency(samples)` for fixed latency and `.with_rate_dependent_latency` for sample-rate changes. A non-automatable menu that changes the delay can use `.with_setup_latency`, as in [Madoggy](dsp/src/effects/madoggy.rs). Use the kernel’s menu selector to compute the delay. The adapters reserve the maximum dry history at setup and read the current delay from `configured_latency`. Test any new latency through both host adapters, including a bypass change partway through a block. For the standard dither paths, use `noise::Stereo::input` before processing and `output` or `output_decorrelated` afterward. Keep any processor-specific noise draws in their original order.
 
 ## Declaring controls
 

@@ -5,6 +5,12 @@ import subprocess
 import sys
 
 TREES = ("LinuxVST/src", "MacAU", "MacSignedAU")
+# Match the parent links on the Rust descriptors. Only parents have upstream trees.
+VARIANTS = {
+    "ClipOnly3": "rsClipOnly3Mod",
+    "Mackity": "rsMadoggy",
+    "Slew4": "rsSlew4Mod",
+}
 
 
 def git(*args):
@@ -40,6 +46,10 @@ def main():
     before, old = snapshot(args.base)
     after, new = snapshot(args.candidate)
     print(f"{before} -> {after}")
+    report_changes(old, new)
+
+
+def report_changes(old, new):
     for tree in TREES:
         old_count = sum(tree in item for item in old.values())
         new_count = sum(tree in item for item in new.values())
@@ -50,12 +60,14 @@ def main():
         if missing:
             print(f"Check {name}: missing from {', '.join(missing)}")
 
-    print("Effect\tReference source\tChanged trees")
+    print("Effect\tReference source\tChanged trees\tFork review")
     for name in sorted(old.keys() | new.keys()):
         prior, current = old.get(name, {}), new.get(name, {})
         changed = [tree for tree in TREES if prior.get(tree) != current.get(tree)]
         if changed:
-            print(f"{name}\t{source(prior)} -> {source(current)}\t{', '.join(changed)}")
+            review = f"Review {VARIANTS[name]}" if name in VARIANTS else "-"
+            transition = f"{source(prior)} -> {source(current)}"
+            print(name, transition, ", ".join(changed), review, sep="\t")
 
 
 if __name__ == "__main__":

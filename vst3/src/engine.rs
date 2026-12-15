@@ -93,6 +93,18 @@ impl Engine {
         if active.failed {
             return false;
         }
+        // A UI update arriving between automation segments belongs to
+        // the next block. Hold the setup value and dry delay together.
+        let setup = state.desc.setup_parameter();
+        for (id, value) in self.params.iter_mut().enumerate() {
+            if segment.start == 0 || setup != Some(id) {
+                *value = state.get(id as u32);
+            }
+        }
+        if segment.start == 0 && setup.is_some() {
+            self.delay
+                .set_latency(state.desc.configured_latency(self.rate, |i| self.params[i]));
+        }
         let bypass = state.get(state.bypass_id()) >= 0.5;
         let left = &mut self.left[segment.clone()];
         let right = &mut self.right[segment];
@@ -102,11 +114,7 @@ impl Engine {
         } else {
             self.delay.advance(left, right);
         }
-        // Keep DSP history advancing while bypassed so re-enabling a delay
-        // or a reverb cannot resurrect audio from before the bypass.
-        for (id, value) in self.params.iter_mut().enumerate() {
-            *value = state.get(id as u32);
-        }
+        // Keep DSP history advancing even during bypass.
         // A failed render may have changed both buffers and the effect.
         // Stop it here and require a successful reset before using it again.
         let result = catch_unwind(AssertUnwindSafe(|| match precision {
@@ -161,6 +169,30 @@ mod tests {
         };
         assert_eq!(render(), render());
         assert_eq!(state.get(0), 0.875);
+    }
+
+    #[test]
+    fn setup_changes_wait_for_the_next_block_even_during_automation() {
+        let desc = CATALOG.iter().find(|d| d.name == "Madoggy").unwrap();
+        let state = State::new(desc);
+        state.set(state.bypass_id(), 1.0);
+        let mut engine = Engine::new(desc);
+        engine.setup(48_000.0, 128, desc.max_latency_at(48_000.0));
+        assert!(engine.activate(desc));
+        engine.left.fill(0.75);
+        engine.right.fill(-0.25);
+        assert!(engine.render(&state, 0..53, Precision::Double));
+        state.set(2, 0.0);
+        assert!(engine.render(&state, 53..128, Precision::Double));
+        assert_eq!(engine.left[..80], [0.0; 80]);
+        assert_eq!(engine.left[80..], [0.75; 48]);
+        engine.left.fill(0.25);
+        assert!(engine.render(&state, 0..128, Precision::Double));
+        assert_eq!(engine.left, [0.25; 128]);
+        state.set(2, 1.0);
+        assert!(engine.render(&state, 0..128, Precision::Double));
+        assert_eq!(engine.left[..84], [0.0; 84]);
+        assert_eq!(engine.left[84..], [0.25; 44]);
     }
 
     #[test]

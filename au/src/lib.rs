@@ -140,6 +140,33 @@ impl Plugin {
         if self.desc.mono { 1 } else { 2 }
     }
 
+    fn latency_seconds(&self, rate: f64) -> f64 {
+        let samples = self.desc.configured_latency(rate, |i| {
+            f32::from_bits(self.controls.params[i].load(Relaxed))
+        });
+        f64::from(samples) / rate
+    }
+
+    /// A preset can change the setup just like a direct parameter write.
+    /// Release the setup and control borrows before calling host listeners.
+    fn update_setup(&self, update: impl FnOnce() -> Status) -> Status {
+        if self.desc.setup_parameter().is_none() {
+            return update();
+        }
+        let rate = self.setup.try_borrow().map_err(|_| BUSY)?.rates[1];
+        let previous = self.latency_seconds(rate);
+        update()?;
+        if previous != self.latency_seconds(rate) {
+            properties::changed(
+                self,
+                au::kAudioUnitProperty_Latency,
+                au::kAudioUnitScope_Global,
+                0,
+            );
+        }
+        Ok(())
+    }
+
     fn initialize(&self) -> Status {
         let setup = self.setup.try_borrow().map_err(|_| BUSY)?;
         let mut kernel = self.kernel.try_borrow_mut().map_err(|_| BUSY)?;
@@ -226,6 +253,17 @@ extern "C" fn set_parameter(
         return au::kAudioUnitErr_InvalidParameterValue;
     }
     let value = value.clamp(0.0, 1.0);
+    if unit.desc.setup_parameter() == Some(id as usize) {
+        if offset > 0 {
+            return au::kAudioUnitErr_InvalidParameterValue;
+        }
+        return guard(|| {
+            unit.update_setup(|| {
+                param.store(value.to_bits(), Relaxed);
+                Ok(())
+            })
+        });
+    }
     if offset > 0 {
         return guard(|| {
             let setup = unit.setup.try_borrow().map_err(|_| BUSY)?;
@@ -244,7 +282,7 @@ mod tests {
     use super::*;
     use objc2_audio_toolbox::{AudioUnitParameterValueFromString, AudioUnitRenderActionFlags};
     use objc2_core_audio_types::{AudioBufferList, AudioTimeStamp};
-    use objc2_core_foundation::CFNumber;
+    use objc2_core_foundation::{CFNumber, CFRetained};
     use std::cell::Cell;
     use std::mem::MaybeUninit;
     use std::ptr::NonNull;
@@ -255,6 +293,89 @@ mod tests {
             .find(|d| d.name == "Slew4")
             .expect("test catalog must include Slew4");
         Plugin::new(desc, u32::from_be_bytes(*b"slw4"))
+    }
+
+    fn madoggy() -> Plugin {
+        let desc = CATALOG
+            .iter()
+            .find(|d| d.name == "Madoggy")
+            .expect("test catalog must include Madoggy");
+        Plugin::new(desc, u32::from_be_bytes(*b"Mdog"))
+    }
+
+    #[test]
+    fn setup_and_preset_changes_notify_after_publishing_new_latency() {
+        thread_local! {
+            static UNIT: Plugin = madoggy();
+            static OBSERVED: Cell<Option<f64>> = const { Cell::new(None) };
+        }
+        extern "C" fn observe(_: *mut c_void, _: AudioUnit, id: u32, scope: u32, elem: u32) {
+            UNIT.with(|unit| {
+                let mut latency = 0.0f64;
+                // SAFETY: This listener only receives Latency, a single Float64.
+                let status = unsafe {
+                    properties::get(unit, id, scope, elem, (&raw mut latency).cast(), &mut 8)
+                };
+                OBSERVED.set((status == 0).then_some(latency));
+            });
+        }
+        UNIT.with(|unit| {
+            let preset = NonNull::new(state::save(unit)).expect("ClassInfo dictionary");
+            // SAFETY: ClassInfo transfers a +1 reference to the host.
+            let preset = unsafe { CFRetained::from_raw(preset) };
+            // SAFETY: The callback has static lifetime and ignores its context.
+            let status = unsafe {
+                properties::listen(
+                    unit,
+                    au::kAudioUnitProperty_Latency,
+                    Some(observe),
+                    null_mut(),
+                )
+            };
+            assert_eq!(status, 0);
+            assert_eq!(
+                set_parameter(unit, 2, 0, 0, 1.0, 1),
+                au::kAudioUnitErr_InvalidParameterValue
+            );
+            assert_eq!(OBSERVED.take(), None);
+            assert_eq!(set_parameter(unit, 2, 0, 0, 1.0, 0), 0);
+            assert_eq!(OBSERVED.take(), Some(84.0 / 44_100.0));
+            // A different normalized value still selects the same menu entry.
+            assert_eq!(set_parameter(unit, 2, 0, 0, 0.999, 0), 0);
+            assert_eq!(OBSERVED.take(), None);
+
+            let ptr = std::ptr::from_ref(&*preset);
+            // SAFETY: ClassInfo reads one pointer to the retained property list.
+            let status = unsafe {
+                properties::set(
+                    unit,
+                    au::kAudioUnitProperty_ClassInfo,
+                    0,
+                    0,
+                    (&raw const ptr).cast(),
+                    size_of_val(&ptr) as u32,
+                )
+            };
+            assert_eq!(status, 0);
+            assert_eq!(OBSERVED.take(), Some(80.0 / 44_100.0));
+        });
+    }
+
+    #[test]
+    fn live_setup_changes_realign_bypass_without_a_host_reset() -> Status {
+        let unit = madoggy();
+        unit.initialize()?;
+        unit.controls.bypass.store(true, Relaxed);
+        let mut state = unit.kernel.borrow_mut();
+        let kernel = state.as_mut().expect("initialized kernel");
+        for (step, delay) in [(2, 80), (3, 84), (1, 64), (0, 0), (2, 80)] {
+            assert_eq!(set_parameter(&unit, 2, 0, 0, step as f32 / 3.0, 0), 0);
+            kernel.audio[0][..85].fill(0.5);
+            kernel.process(&unit.controls, 44_100.0, 85)?;
+            assert!(kernel.output[0][..delay].iter().all(|&x| x == 0.0));
+            assert!(kernel.output[0][delay..85].iter().all(|&x| x == 0.5));
+        }
+        Ok(())
     }
 
     #[test]

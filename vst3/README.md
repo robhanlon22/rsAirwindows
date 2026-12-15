@@ -41,6 +41,12 @@ independent comparisons with upstream.
 - The host provides the parameter editor. Automation points take effect at
   their sample offsets. The final parameter controls bypass. Effects continue
   processing during bypass to preserve their history.
+- Madoggy exposes Oversampling as a setup menu without the automation flag.
+  A connected controller sends the selection to its own processor before
+  requesting a latency update. While that edit is pending, older queued
+  settings cannot undo it. Hosts without a controller connection can
+  deliver a parameter-only flush. The last valid setup point in a block
+  applies to the entire block. Change this setting with playback stopped.
 - The state chunk has four bytes of magic (`rsV1`), the 16-byte processor ID,
   a little-endian `u32` parameter count and one little-endian normalized
   `f32` per parameter including bypass. Loading validates every field before
@@ -52,8 +58,9 @@ independent comparisons with upstream.
 ## Host boundary
 
 The VST3 SDK uses COM interfaces, raw pointers and three fixed export names.
-The Rust bindings declare the interface methods unsafe. The adapter borrows
-interfaces for each call and copies inputs into private storage before writing
+The Rust bindings declare the interface methods unsafe. The controller retains COM
+references for setup changes until disconnection or termination. The adapter
+borrows the audio buffers and copies inputs into private storage before writing
 outputs, including in-place hosts. It uses a nonblocking borrow for render
 state and keeps host-controlled parameter values atomic. Render memory is
 allocated during setup and activation. The engine and DSP forbid unsafe code.

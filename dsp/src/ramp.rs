@@ -1,5 +1,5 @@
-//! Parameter smoothing over a host block. The first sample takes one step
-//! toward the target and the last reaches it, even for a one-frame block.
+//! Parameter ramps over a host block or a specified number of samples.
+//! The first sample takes one step and the last reaches the target.
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Ramp {
@@ -29,9 +29,58 @@ pub(crate) fn frames<'a>(
         })
 }
 
+/// Ramps span block boundaries. Repeated values must not restart them.
+#[derive(Default)]
+pub(crate) struct Smoother {
+    current: f64,
+    target: f64,
+    step: f64,
+    remaining: usize,
+}
+
+impl Smoother {
+    pub(crate) fn set(&mut self, target: f64, frames: usize) {
+        if frames == 0 {
+            self.current = target;
+            self.target = target;
+            self.remaining = 0;
+        } else if target != self.target {
+            self.target = target;
+            self.step = (target - self.current) / frames as f64;
+            self.remaining = frames;
+        }
+    }
+
+    pub(crate) fn next(&mut self) -> f64 {
+        if self.remaining > 0 {
+            self.remaining -= 1;
+            if self.remaining == 0 {
+                self.current = self.target;
+            } else {
+                self.current += self.step;
+            }
+        }
+        self.current
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::frames;
+    use super::{frames, Smoother};
+
+    #[test]
+    fn fixed_duration_fades_continue_across_blocks_and_reverse_from_the_current_value() {
+        let mut gain = Smoother::default();
+        gain.set(1.0, 0);
+        assert_eq!(gain.next(), 1.0);
+        gain.set(0.0, 4);
+        assert_eq!(gain.next(), 0.75);
+        gain.set(0.0, 4);
+        assert_eq!(gain.next(), 0.5);
+        gain.set(1.0, 2);
+        assert_eq!(gain.next(), 0.75);
+        assert_eq!(gain.next(), 1.0);
+    }
 
     #[test]
     fn ramps_reach_the_target_on_the_last_frame() {

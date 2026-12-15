@@ -8,6 +8,17 @@ pub(crate) mod r;
 pub(crate) mod strip;
 pub(crate) mod x3;
 
+/// The clean and oversampled driver share Mackity's input law and curve.
+pub(crate) fn mackity_gain(drive: f64) -> f64 {
+    let gain = drive * 10.0;
+    gain * gain
+}
+
+pub(crate) fn mackity_saturate(sample: f64) -> f64 {
+    let x = sample.clamp(-1.0, 1.0);
+    x - x.powf(5.0) * 0.1768
+}
+
 /// Snap each interpolation cycle to a whole number of samples. The
 /// control and detector clocks share this rule but advance independently.
 #[derive(Clone, Copy)]

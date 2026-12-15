@@ -11,6 +11,11 @@ declare the same effect IDs. Keep the combined bundle somewhere safe until
 you have checked your saved sessions. Original Airwindows plug-ins have
 different IDs and can stay installed.
 
+The three fork variants also use new IDs. Keep Cinder Crest, Velvet Slope
+and Madoggy installed for sessions that used those versions. New instances
+of rsMadoggy default to the 1202 circuit and 4x oversampling. Choose the
+oversampling setting while stopped so the host can update compensation.
+
 In Finder, use Shift-Command-G to open the folder for the format you use.
 
     AU      ~/Library/Audio/Plug-Ins/Components/

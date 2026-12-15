@@ -245,7 +245,7 @@ impl Unit {
         Ok(value)
     }
 
-    pub(super) fn parameter_info(&self, id: u32) -> Result<(String, f32)> {
+    pub(super) fn parameter_info(&self, id: u32) -> Result<(String, f32, bool)> {
         let mut info = MaybeUninit::<au::AudioUnitParameterInfo>::uninit();
         // SAFETY: ParameterInfo is output-only. read checks success and the
         // complete SDK byte count before assuming initialization.
@@ -262,7 +262,10 @@ impl Unit {
         let name = NonNull::new(info.cfNameString.cast_mut()).ok_or("null parameter name")?;
         // SAFETY: Flag_CFNameRelease transfers a +1 reference to this host.
         let name = unsafe { CFRetained::from_raw(name) };
-        Ok((name.to_string(), info.defaultValue))
+        let setup = info
+            .flags
+            .contains(au::AudioUnitParameterOptions::Flag_NonRealTime);
+        Ok((name.to_string(), info.defaultValue, setup))
     }
 
     pub(super) fn display(&self, id: u32, value: f32) -> Result<(String, f32)> {

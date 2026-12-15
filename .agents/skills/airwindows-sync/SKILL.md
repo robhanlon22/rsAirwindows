@@ -29,13 +29,23 @@ git diff --no-renames --name-status "$base" "$candidate" -- plugins Airwindopedi
 - The [reference generator](../../../validation/src/reference.rs) uses `plugins/LinuxVST/src/<Name>` for both VST precision paths and falls back to `plugins/MacAU/<Name>` for AU-only kernels. Cross-check `plugins/MacSignedAU` independently. Investigate missing names, source switches, renames and removals before changing the catalog. If a VST source appears for an existing AU name, compare the two implementations and preserve saved sessions.
 - For an audit, report the SHAs, affected effects, source paths, discrepancies and proposed tests, then stop. For a port, transfer the scoped changes onto the fork branch. Keep the upstream platform projects out of the Rust tree.
 
+## Review fork variants
+
+The inventory flags changes to ClipOnly3 for rsClipOnly3Mod, Mackity for rsMadoggy and Slew4 for rsSlew4Mod. Review the named variant whenever its parent changes, including changes to shared DSP. Check whether each fix applies to the variant and preserve its deliberate differences. Record that decision in the PR. Check the [variant regressions](../../../validation/README.md#fork-variants) and package both processors for the native hosts.
+
+Keep the parent link in each variant’s descriptor, the catalog tests and the script’s `VARIANTS` mapping in sync. If an upstream name collides with a variant, resolve the identity conflict before adding the port. Preserve existing sessions and IDs. Run the inventory tests after editing the mapping.
+
+```sh
+python3 -B -m unittest discover -s .agents/skills/airwindows-sync/scripts
+```
+
 ## Port a processor
 
 - Read the old and new headers, constructors, parameter displays and render paths (including both VST paths in `*Proc.cpp`) alongside the Rust module and [prior corrections](../../../CHANGELOG.md). Map defaults, scales, menu boundaries, channel layout, startup state, latency and precision-specific behavior. Add a failing regression or characterization test in [dsp/tests](../../../dsp/tests) before implementing the change.
-- Follow [CONTRIBUTING.md](../../../CONTRIBUTING.md). Register each new module once in [`catalog!`](../../../dsp/src/effects/mod.rs). Keep its descriptor, `Parameter` declarations, menu selectors and `Kernel<N>` together. Update the total and mono assertions in [`catalog_is_complete`](../../../dsp/tests/catalog.rs) from the verified catalog. AU-only and mono are separate properties. Check `write_au` when a new AU needs a stereo reference adapter.
+- Follow [CONTRIBUTING.md](../../../CONTRIBUTING.md). Register each new module once in [`catalog!`](../../../dsp/src/effects/mod.rs). Keep its descriptor, `Parameter` declarations, menu selectors and `Kernel<N>` together. Update the upstream and mono assertions in [`catalog_is_complete`](../../../dsp/tests/catalog.rs) from the verified catalog. AU-only and mono are separate properties. Check `write_au` when a new AU needs a stereo reference adapter.
 - Preserve canonical case, existing IDs, control order, defaults and saved state. For new effects use a unique `rs` plus four printable ASCII bytes. Check collisions against both name spellings and IDs, including the existing `rsbze4` and `rsbiqs` exceptions. `plugin_name()` adds the display prefix. Preserve the `rsAw` AU manufacturer and the `rs`-prefixed VST3 class IDs.
 - Keep mutable state per instance and allocate buffers at setup. Reuse them on reset. Preserve sample order, rounding, noise draws and independent channel history. Keep unsafe code out of DSP and packaging. Keep allocations and locks out of rendering. Confine unavoidable unsafe operations to documented host boundaries. Put shared algorithms outside `effects/` and expose them through [shared.rs](../../../dsp/src/shared.rs) so a bundle imports one processor.
-- Exercise automation across a block boundary. Measure fixed lookahead with an impulse in both precisions at several rates. Check `latency_at` and bypass against the measured delay, separating intentional modulation and dry/wet behavior from processing latency.
+- Exercise automation across a block boundary. Measure fixed lookahead with an impulse in both precisions at several rates. Check `configured_latency` and bypass against the measured delay at each setup setting, separating intentional modulation and dry/wet behavior from processing latency.
 
 ## Verify and record
 
@@ -55,7 +65,7 @@ cargo run --locked -p airwindows-validation --bin make-reference -- --f32 "$src"
 cargo run --locked --release -p airwindows-validation -- --f32 "$name"
 ```
 
-For a full sync run both comparators without effect names. Only the full default run checks the Rust catalog size.
+For a full sync run both comparators without effect names. The full default comparison requires each upstream port exactly once. Pass only upstream names to the C++ comparator. Test variants separately.
 
 Use [the correction table](../../../validation/README.md#auditing-behavior-changes) to distinguish intentional differences. Compare with matching `--upstream` flags on generator and comparator when auditing a fix. If a correction marker stops matching, check whether upstream fixed the bug. Retire redundant patches with a regression test. Keep the safety guards, occurrence checks and `1e-7` error threshold intact.
 

@@ -580,4 +580,9 @@ catalog! {
     k_wood_room,
     u_law_decode,
     u_law_encode,
+
+    // Fork variants follow the upstream catalog to preserve its order.
+    clip_only3_mod,
+    madoggy,
+    slew4_mod,
 }
