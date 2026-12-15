@@ -113,6 +113,7 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 ### Build and verification
 
+- Added command-specific `--help` and argument validation to the runner, packager, reference tools and native test hosts. Packaging rejects missing or repeated `--out` values before starting a build.
 - Replaced the shell scripts with `cargo xtask check`, `cargo xtask test` and `cargo xtask package`. The packager reads binaries from the selected target’s build directory so a Cargo target override cannot select a stale build.
 
 - Added a [catalog-wide allocation test](dsp/tests/realtime.rs) for rendering and resetting processors. The counting allocator is confined to the test binary.

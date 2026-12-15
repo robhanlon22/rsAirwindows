@@ -16,6 +16,7 @@ objc2-core-audio-types.workspace = true
 objc2-core-foundation.workspace = true
 
 [dev-dependencies]
+clap.workspace = true
 libloading = "0.8"
 
 [lints]

@@ -6,6 +6,7 @@
 mod native;
 
 use airwindows_dsp::{CATALOG, Descriptor};
+use clap::Parser;
 use native::{Component, Unit};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -281,16 +282,26 @@ fn verify_bundle(root: &Path, desc: &Descriptor) -> Result<()> {
         .map_err(|e| format!("{executable} in a 48 kHz graph: {e}"))
 }
 
+/// Test trusted, locally built Audio Unit bundles in the native host.
+#[derive(Parser)]
+struct Args {
+    /// Directory containing the bundles.
+    #[arg(value_name = "DIR", default_value = "dist/au")]
+    root: PathBuf,
+
+    /// Case-sensitive effect names with or without the rs prefix. Omit to test all effects.
+    #[arg(value_name = "EFFECT")]
+    effects: Vec<String>,
+}
+
 fn main() -> Result<()> {
-    let mut args = std::env::args_os().skip(1);
-    let root = PathBuf::from(args.next().unwrap_or_else(|| "dist/au".into()));
+    let Args { root, effects } = Args::parse();
     let mut selected = Vec::new();
     let mut seen = HashSet::new();
-    for name in args {
-        let name = name.to_string_lossy();
+    for name in &effects {
         let desc = CATALOG
             .iter()
-            .find(|desc| desc.matches_name(&name))
+            .find(|desc| desc.matches_name(name))
             .ok_or_else(|| format!("unknown effect {name:?}, use its exact catalog name"))?;
         if !seen.insert(desc.name) {
             return Err(format!("duplicate effect {}", desc.plugin_name()));

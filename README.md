@@ -54,8 +54,8 @@ on, the output should settle 6 dB below the bypassed level.
 
 ## Build more effects
 
-Run `cargo xtask` from the repository root to list tasks. Names are case-sensitive.
-For example, both `Slew4` and `rsSlew4` work.
+Run `cargo xtask` to list tasks or `cargo xtask package --help` for build options.
+Names are case-sensitive. Both `Slew4` and `rsSlew4` work.
 
 | What to build | Command |
 | --- | --- |

@@ -11,6 +11,7 @@ codegen-units = 64
 [profile.dev]
 debug = 0
 
+# Only the SDK entries in this table are copied into standalone plug-in crates.
 [workspace.dependencies]
 atomic_refcell = "0.1"
 objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = [
@@ -22,6 +23,11 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
     "std", "CFString", "CFDictionary", "CFNumber", "CFData"
 ] }
 vst3 = "0.3"
+
+[workspace.dependencies.clap]
+# Command-line tools and native test hosts only.
+version = "4.6"
+features = ["derive"]
 
 # BeautifulRust checks shared by the DSP library, host adapters and tools.
 # Keep the intentional sample conversions, coefficient precision and explicit
