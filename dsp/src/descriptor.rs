@@ -21,7 +21,8 @@ pub struct Descriptor {
     pub params: &'static [Parameter],
     /// Whether the processor uses independent mono kernels for each channel.
     pub mono: bool,
-    /// Default delay at 44.1 kHz. Hosts should use [Self::configured_latency].
+    /// Delay in samples at 44.1 kHz with factory defaults.
+    /// Use [`Self::configured_latency`] for the current session.
     pub latency: u32,
     /// Allocate one fresh processor. Call before entering the audio callback.
     pub create: fn() -> Box<dyn Effect>,
@@ -185,7 +186,7 @@ impl Descriptor {
         format!("{NAME_PREFIX}{}", self.name)
     }
 
-    /// Build and test tools also accept the original spelling for existing scripts.
+    /// Match the case-sensitive catalog name with or without the `rs` prefix.
     pub fn matches_name(&self, name: &str) -> bool {
         name == self.name || name.strip_prefix(NAME_PREFIX) == Some(self.name)
     }
@@ -246,7 +247,10 @@ impl Descriptor {
         self
     }
 
-    /// Setup controls can change host compensation and cannot be automated.
+    /// Return the index of the control that changes latency, if present.
+    ///
+    /// This control cannot be automated. Update host delay compensation with
+    /// [`Self::configured_latency`] when its value changes.
     pub fn setup_parameter(&self) -> Option<usize> {
         match self.latency_source {
             Latency::Setup { index, .. } => Some(index),
@@ -254,10 +258,12 @@ impl Descriptor {
         }
     }
 
-    /// Delay with the current setup. Fixed and rate-dependent processors
-    /// never read a parameter, including processors without any controls.
-    /// Finite values are clamped to the normalized range. A nonfinite
-    /// setup value selects the factory default.
+    /// Return the delay in samples for the current controls and sample rate in Hz.
+    ///
+    /// If [`Self::setup_parameter`] returns an index, `value` supplies its
+    /// normalized setting. Finite values are clamped to `0.0..=1.0` and
+    /// nonfinite values select the factory default. Fixed and rate-dependent
+    /// processors never call `value`.
     pub fn configured_latency(&self, rate: f64, value: impl FnOnce(usize) -> f32) -> u32 {
         match self.latency_source {
             Latency::Setup { index, samples } => {
@@ -273,7 +279,9 @@ impl Descriptor {
         }
     }
 
-    /// Maximum dry history needed at setup for any menu selection.
+    /// Return the maximum delay in samples across all settings at `rate` Hz.
+    ///
+    /// Reserve this many frames with [`crate::bypass::DryDelay::new`] at setup.
     pub fn max_latency_at(&self, rate: f64) -> u32 {
         if let Latency::Setup { index, samples } = self.latency_source {
             let steps = self.menu_steps(index);

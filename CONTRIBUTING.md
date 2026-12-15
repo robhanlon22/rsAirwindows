@@ -49,10 +49,18 @@ Keep the label, normalized default, unit and scale together in the effect. A pla
 
 Run `cargo test --locked -p airwindows-dsp --test display` for catalog round trips. Cover unusual transitions at adjacent Float32 values and check that typing the displayed value preserves the audible setting.
 
+## Update the plug-in manual
+
+When changing an effect, check its guide against the processing code.
+For new effects, add a summary, listening notes and a category. The
+[manual build instructions](site/README.md) explain how to check the
+catalog, preview the site and update the upstream references.
+
 ## Local checks
 
 Run these from the repository root before opening a pull request. They match
-the [macOS workflow](.github/workflows/rust.yml).
+the [macOS workflow](.github/workflows/rust.yml). The manual build uses
+Node.js 26 and npm in addition to the Rust toolchain.
 
 ```sh
 ./check.sh
@@ -61,7 +69,10 @@ mkdir -p target
 clang++ -std=c++20 validation/host_test.cpp -o target/host_test
 ./target/host_test
 cargo test --locked --workspace --all-features
+cargo test --locked -p airwindows-dsp --example export_catalog
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
+npm --prefix site ci --ignore-scripts
+npm --prefix site run build
 ```
 
 ## Release checks

@@ -1,0 +1,152 @@
+---
+import Copy from '../components/Copy.astro';
+import Manual from '../layouts/Manual.astro';
+import { build, effects, page, repo, url } from '../lib/manual';
+
+function plugin(name: string) {
+  const effect = effects.find((e) => e.name === name);
+  if (!effect) throw new Error('Unknown plug-in in setup guide: ' + name);
+  return page(effect);
+}
+
+const stages = [
+  ['Each track', 'Console8ChannelIn', 'Console8ChannelOut'],
+  ['Each group', 'Console8SubIn', 'Console8SubOut'],
+  ['Mix bus', 'Console8BussIn', 'Console8BussOut'],
+];
+---
+
+<Manual
+  title="Get started"
+  section="Get started"
+  description="Build and install rsAirwindows on macOS, check your first plug-in and route a mix through Console8 or Console8Lite."
+>
+  <article class="guide">
+    <h1>Get started</h1>
+    <p class="lead">
+      Build one plug-in on your Mac and check it in your audio host. If you’re already set up, try
+      the <a href="#listen">listening tests</a> or
+      <a href="#console">mix through Console8</a>.
+    </p>
+
+    <h2 id="build">Build your first plug-in</h2>
+    <p>
+      Install Apple’s{' '}
+      <a href="https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/">
+        Xcode Command Line Tools
+      </a>
+      and <a href="https://rustup.rs/">rustup</a>. Open Terminal and run these commands to build
+      <a href={plugin('PurestGain')}>rsPurestGain</a> in both Audio Unit (AUv2) and VST3 formats.
+    </p>
+    <Copy command={`git clone ${repo}.git\ncd rsAirwindows\n${build(['rsPurestGain'])}`} />
+    <p>
+      The script builds for your Mac’s architecture and signs the bundles locally without
+      notarization. Run all builds from this <code>rsAirwindows</code> folder. Bookmark plug-ins in
+      the
+      <a href={url()}>directory</a> and open <a href={url('?category=saved')}>Saved</a> to build
+      them together.
+    </p>
+
+    <h2 id="install">Install for your account</h2>
+    <p>
+      <a href="#update">Updating an older build?</a> Check for combined bundles first. Quit your
+      host. In Finder, press <strong>Shift–Command–G</strong> and paste the destination for the
+      format your host uses. Create the folder if needed. Copy the entire bundle into it.
+    </p>
+    <ul>
+      <li>
+        For <strong>Audio Units</strong>, copy <code>dist/au/rsPurestGain.component</code> to{' '}
+        <code>~/Library/Audio/Plug-Ins/Components/</code>
+      </li>
+      <li>
+        For <strong>VST3</strong>, copy <code>dist/vst3/rsPurestGain.vst3</code> to{' '}
+        <code>~/Library/Audio/Plug-Ins/VST3/</code>
+      </li>
+    </ul>
+    <p>
+      Reopen your host and search for <strong>rsPurestGain</strong> under{' '}
+      <strong>rsAirwindows</strong>. Rescan plug-ins if it’s missing. Your host supplies the
+      controls.
+    </p>
+
+    <h2 id="check">Check the level</h2>
+    <p>
+      Play a steady signal through rsPurestGain. Leave <strong>Slow Fade</strong> at 1 and set
+      <strong>Gain</strong> to −6 dB. Toggle bypass and watch the meter after the plug-in. With the
+      effect on, the level should settle 6 dB below the bypassed signal.
+    </p>
+
+    <p>
+      VST3 builds report an infinite tail. If your host waits for the tail to finish, set an
+      explicit end time when exporting.
+    </p>
+
+    <h2 id="listen">Listen for changes in attack and bass</h2>
+    <p>
+      Build these two effects and <a href="#install">install</a> their bundles the same way. You can
+      replace <code>both</code> with <code>au</code> or <code>vst3</code> to build one format.
+    </p>
+    <Copy command={build(['rsSlew4Mod', 'rsMadoggy'])} />
+    <ul>
+      <li>
+        Loop bright hi-hats through <a href={plugin('Slew4Mod')}>rsSlew4Mod</a>. Switch{' '}
+        <strong>Compres</strong> between 0.5 and 0. Listen for a softer edge on each hit. At zero
+        you hear the dry signal with the same delay.
+      </li>
+      <li>
+        Play a bass line through <a href={plugin('Madoggy')}>rsMadoggy</a> at a low monitoring
+        level. Raise <strong>In Trim</strong> gradually and lower <strong>Out Pad</strong> to match
+        bypass. Switch <strong>Input</strong> from 1202 to Original and compare the lowest notes.
+        Stop playback before changing <strong>Oversampling</strong> so the host can adjust for
+        latency.
+      </li>
+    </ul>
+
+    <h2 id="console">Mix through Console8</h2>
+    <p>
+      Start a fresh session with a kick, bass and hi-hat on separate tracks. Set the host faders to
+      0 dB and leave each plug-in’s <strong>Fader</strong> at 0.5 to start.
+    </p>
+    <h3>Tracks straight to the mix bus</h3>
+    <p>
+      For <a href="https://www.airwindows.com/console8lite/">Console8Lite</a>, put
+      <a href={plugin('Console8LiteChannel')}>rsConsole8LiteChannel</a> last on every track. Route
+      them all to the same mix bus and put
+      <a href={plugin('Console8LiteBuss')}>rsConsole8LiteBuss</a> first on that bus.
+    </p>
+    <Copy command={build(['rsConsole8LiteChannel', 'rsConsole8LiteBuss'])} />
+    <h3>Tracks through groups</h3>
+    <p>
+      Full <a href="https://www.airwindows.com/console-8/">Console8</a> needs all three stages.
+      Route every track through a group and every group to the mix bus. Put any other effects
+      between the In and Out plug-ins at each stage.
+    </p>
+    <ol>
+      {stages.map(([label, first, last]) => (
+        <li>
+          <strong>{label}</strong> uses <a href={plugin(first)}>rs{first}</a> first,{' '}
+          <a href={plugin(last)}>rs{last}</a> last.
+        </li>
+      ))}
+    </ol>
+    <Copy command={build(stages.flatMap(([, first, last]) => ['rs' + first, 'rs' + last]))} />
+    <p>
+      For either setup, render a loop with every Console stage active, then with every stage
+      bypassed. Match playback levels and listen to the kick where it overlaps the bass. After the
+      comparison, use the plug-in faders to balance your mix.
+    </p>
+
+    <h2 id="update">Update an installation</h2>
+    <p>
+      Check the <a href={url('changelog/#upgrading-a-session')}>upgrade notes</a> and save a copy of
+      your session. In the repository folder, run <code>git pull --ff-only</code> and repeat your
+      build command. Quit your host, replace the matching bundles and rescan.
+    </p>
+    <p>
+      If you have an older combined <code>rsAirwindows.component</code> or{' '}
+      <code>rsAirwindows.vst3</code>, move it outside the plug-in folders before installing
+      individual effects in that format. They share IDs. Keep original Airwindows plug-ins installed
+      for sessions that use them.
+    </p>
+  </article>
+</Manual>

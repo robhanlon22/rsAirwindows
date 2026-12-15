@@ -9,6 +9,10 @@ plug-ins or both. Each plug-in contains one processor and uses your host’s
 controls. The `rs` prefix and separate plug-in IDs let you compare the Rust
 and original versions side by side in the same session.
 
+[Browse the plug-in directory](https://robhanlon22.github.io/rsAirwindows/)
+to search by sound or control, compare default settings and save a list
+of effects to build together.
+
 ## Try one effect
 
 You’ll need a Mac with [Xcode Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/)

@@ -1,0 +1,203 @@
+---
+import { ArrowUpRight, ChevronRight, CodeXml, BookOpen } from '@lucide/astro';
+import Manual from '../../layouts/Manual.astro';
+import Save from '../../components/Save.astro';
+import Copy from '../../components/Copy.astro';
+import {
+  effects,
+  url,
+  repo,
+  page,
+  moreLike,
+  mention,
+  categoryLink,
+  build,
+  type Entry,
+} from '../../lib/manual';
+import '../../styles/effect.css';
+
+export function getStaticPaths() {
+  return effects.map((effect) => ({ params: { slug: effect.slug }, props: { effect } }));
+}
+
+interface Props {
+  effect: Entry;
+}
+const { effect: e } = Astro.props;
+const related = moreLike(e);
+const source = repo + '/blob/main/dsp/src/effects/' + e.module + '.rs';
+const changing = e.latency.some((l) => l.samples !== e.latency[0].samples);
+const setup = e.params.find((p) => p.setup);
+const delays = changing
+  ? e.latency.map((l) => ({ option: l.rate / 1000 + ' kHz', samples: l.samples }))
+  : e.setupLatency;
+const samples = e.latency[0].samples;
+const routing = e.base.startsWith('Console8');
+const value = (text: string) => (text === '-inf' ? '−∞' : text.replace(/^-/, '−'));
+---
+
+<Manual title={e.plugin} description={e.summary} section="Directory">
+  <article
+    class="effect"
+    data-pagefind-body
+    data-slug={e.slug}
+    data-pagefind-filter="plugin[data-slug]"
+  >
+    <div class="crumbs" data-pagefind-ignore>
+      <a href={url()}>Directory</a>
+      <ChevronRight size={15} />
+      <a href={categoryLink(e.category)}>{e.category}</a>
+    </div>
+    <header class="effect-title">
+      <div>
+        <h1 data-pagefind-meta="title">
+          <span>rs</span>
+          {e.name}
+        </h1>
+        <p>{e.summary}</p>
+      </div>
+      <div class="save-links" data-pagefind-ignore>
+        <Save name={e.plugin} showLabel />
+        <a href={url('?category=saved')}>Saved list</a>
+      </div>
+    </header>
+    <div class="detail">
+      <div class="reading">
+        <section>
+          <h2>How to use it</h2>
+          <p>
+            {e.guide.split(/(\brs[A-Za-z0-9]+\b)/g).map((word) => {
+              const target = mention(word);
+              return target && target.slug !== e.slug ? <a href={page(target)}>{word}</a> : word;
+            })}
+          </p>
+        </section>
+        {routing && (
+          <p class="routing">
+            For the signal path and gain settings, see{' '}
+            <a href={url('start/#console')}>Routing Console8</a>.
+          </p>
+        )}
+        <section>
+          <h2>Controls</h2>
+          {e.params.length ? (
+            <table class="params">
+              <thead>
+                <tr>
+                  <th>Control</th>
+                  <th>Default</th>
+                  <th>Endpoints or choices</th>
+                </tr>
+              </thead>
+              <tbody>
+                {e.params.map((p) => (
+                  <tr>
+                    <th scope="row">
+                      {p.name}
+                      {p.unit && <small>{p.unit}</small>}
+                    </th>
+                    <td>{value(p.display)}</td>
+                    <td>
+                      {p.options.length ? (
+                        p.options.join(' · ')
+                      ) : (
+                        <>
+                          {value(p.min)} <span>to</span> {value(p.max)}
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p>No adjustable controls.</p>
+          )}
+        </section>
+      </div>
+      <aside class="specs" aria-label="Plug-in details" data-pagefind-ignore>
+        <section>
+          <h2>Plug-in details</h2>
+          <dl>
+            <div>
+              <dt>Audio Unit</dt>
+              <dd>{e.mono ? 'Mono' : 'Stereo'}</dd>
+            </div>
+            <div>
+              <dt>VST3</dt>
+              <dd>{e.mono ? 'Independent L/R' : 'Stereo'}</dd>
+            </div>
+            <div>
+              <dt>Catalog ID</dt>
+              <dd>
+                <code>{e.id}</code>
+              </dd>
+            </div>
+            {!delays.length && (
+              <div>
+                <dt>Latency</dt>
+                <dd>
+                  {samples} {samples === 1 ? 'sample' : 'samples'}
+                </dd>
+              </div>
+            )}
+          </dl>
+          {delays.length > 0 && (
+            <table>
+              <thead>
+                <tr>
+                  <th>{setup?.name ?? 'Sample rate'}</th>
+                  <th>Latency</th>
+                </tr>
+              </thead>
+              <tbody>
+                {delays.map(({ option, samples }) => (
+                  <tr>
+                    <td>{option}</td>
+                    <td>
+                      {samples} {samples === 1 ? 'sample' : 'samples'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+        <section>
+          <h2>Build both formats</h2>
+          <Copy command={build([e.plugin])} />
+          <a href={url('start/')}>Build and install guide</a>
+        </section>
+        <section>
+          <h2>Sources</h2>
+          {e.post && (
+            <a class="resource" href={e.post.url}>
+              <BookOpen size={17} />
+              <span>{e.post.title} on Airwindows</span>
+              <ArrowUpRight size={15} />
+            </a>
+          )}
+          <a class="resource" href={source}>
+            <CodeXml size={17} />
+            <span>Rust source</span>
+            <ArrowUpRight size={15} />
+          </a>
+        </section>
+        {!!related.length && (
+          <section>
+            <h2>Related plug-ins</h2>
+            {related.map((other) => (
+              <a class="resource" href={page(other)}>
+                {other.plugin}
+                <ChevronRight size={15} />
+              </a>
+            ))}
+          </section>
+        )}
+      </aside>
+    </div>
+    <a class="return" href={categoryLink(e.category)}>
+      Browse all {e.category} plug-ins →
+    </a>
+  </article>
+</Manual>
