@@ -1,8 +1,12 @@
 //! Shared console stages. Transfer curves stay independent of the host,
 //! so a processor can put a fader or an ultrasonic filter on either side.
+pub mod buss;
 pub mod channel;
 pub mod curve;
 pub mod desk;
+pub mod h;
+pub mod m;
+pub mod mackity;
 pub mod purest;
 pub mod r;
 pub mod strip;
@@ -117,41 +121,23 @@ impl<const MINIMUM: u16> Chase<MINIMUM> {
 /// coefficient changes. Transposed form II has different rounding.
 #[derive(Debug, Default)]
 pub struct Lowpass {
-    coefficients: [f64; 5],
-    history: [[f64; 4]; 2],
+    coefficients: crate::filters::Coefficients,
+    history: crate::filters::limits::Direct,
 }
-
 impl Lowpass {
     pub fn tune(&mut self, cutoff: f64, resonance: f64) {
-        let k = (std::f64::consts::PI * cutoff).tan();
-        let norm = 1.0 / (1.0 + k / resonance + k * k);
-        let a0 = k * k * norm;
-        self.coefficients = [
-            a0,
-            2.0 * a0,
-            a0,
-            2.0 * (k * k - 1.0) * norm,
-            (1.0 - k / resonance + k * k) * norm,
-        ];
+        self.coefficients =
+            crate::filters::Coefficients::tune::<crate::filters::Lowpass>(cutoff, resonance);
     }
-
+    #[inline]
     pub fn filter(&mut self, frame: [f64; 2]) -> [f64; 2] {
-        self.process(frame, false)
+        self.history.filter::<false>(frame, self.coefficients)
     }
-
+    #[inline]
     pub fn filter_flushed(&mut self, frame: [f64; 2]) -> [f64; 2] {
-        self.process(frame, true)
-    }
-
-    fn process(&mut self, frame: [f64; 2], flush: bool) -> [f64; 2] {
-        let [a0, a1, a2, b1, b2] = self.coefficients;
-        std::array::from_fn(|i| {
-            let [x1, x2, y1, y2] = self.history[i];
-            let x = frame[i];
-            let y = a0 * x + a1 * x1 + a2 * x2 - b1 * y1 - b2 * y2;
-            let y = if flush && y.abs() < 1.18e-37 { 0.0 } else { y };
-            self.history[i] = [x, x1, y, y1];
-            y
+        self.history.shaped(frame, self.coefficients, |x| {
+            let out = if x.abs() < 1.18e-37 { 0.0 } else { x };
+            (out, out)
         })
     }
 }

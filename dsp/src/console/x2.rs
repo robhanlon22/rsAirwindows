@@ -1,5 +1,5 @@
-//! Matched stages of ConsoleX2Pre and ConsoleX2Channel. The two kernels
-//! choose detector linking, retune policy, panning and output encoding.
+//! ConsoleX2 and ConsoleH share tape, level detection and output filtering.
+//! Each kernel chooses the sidechain signal, stereo linking and bypass timing.
 use super::strip::{LinearControl, Pole};
 use crate::{
     biquad::{self, TransposedState},
@@ -9,7 +9,7 @@ use crate::{
 };
 
 #[derive(Debug, Default)]
-struct Averages {
+pub(super) struct Averages {
     longest: [f64; 32],
     long: [f64; 16],
     middle: [f64; 8],
@@ -34,7 +34,7 @@ impl Averages {
         window.iter().fold(0.0, |sum, &x| sum + x) / N as f64
     }
 
-    fn process(&mut self, input: f64, position: usize, spacing: usize) -> f64 {
+    pub(super) fn process(&mut self, input: f64, position: usize, spacing: usize) -> f64 {
         let x = Self::average(&mut self.longest, input, position, spacing);
         let x = Self::average(&mut self.long, x, position, spacing);
         let x = Self::average(&mut self.middle, x, position, spacing);
@@ -181,10 +181,10 @@ impl Section {
         true
     }
 
-    fn process(&mut self, sample: f64, channel: usize) -> f64 {
+    fn process<const LIMIT: u16>(&mut self, sample: f64, channel: usize) -> f64 {
         let state = &mut self.channels[channel];
         let output = state.filter(sample, self.coefficients);
-        state.bound::<64>();
+        state.bound::<LIMIT>();
         output
     }
 }
@@ -228,20 +228,13 @@ pub struct Equalizer {
 }
 
 impl Equalizer {
-    fn update_sections(
-        &mut self,
-        gains: [f64; 4],
-        frequencies: [f64; 4],
-        rate: f64,
-        on_retune: fn(&mut Section),
-    ) {
+    fn set_gains(&mut self, gains: [f64; 4]) {
         self.gains = gains.map(|x| {
             let gain = (x - 0.5) * 2.0;
             1.0 + gain * gain.abs() * gain.abs()
         });
-        if self.gains == [1.0; 4] {
-            return;
-        }
+    }
+    fn update_sections(&mut self, frequencies: [f64; 4], rate: f64, on_retune: fn(&mut Section)) {
         let [treble, upper, lower, bass] = frequencies.map(|x| x - 0.5);
         let high = 0.75 + (treble + treble + treble + upper) * 0.125;
         let low = 0.25 + (lower + bass + bass + bass) * 0.125;
@@ -258,14 +251,20 @@ impl Equalizer {
     /// Pre checks stored energy only when coefficients change, leaving
     /// room for four successive 2x boosts when a pole moves near DC.
     pub fn tune_pre(&mut self, gains: [f64; 4], frequencies: [f64; 4], rate: f64) {
-        self.update_sections(gains, frequencies, rate, |section| {
-            biquad::bound_retune::<64, 4>(section.coefficients, &mut section.channels);
-        });
+        self.set_gains(gains);
+        if self.gains != [1.0; 4] {
+            self.update_sections(frequencies, rate, |section| {
+                biquad::bound_retune::<64, 4>(section.coefficients, &mut section.channels);
+            });
+        }
     }
 
     /// Channel and Buss keep the integrators unchanged on a retune.
     pub fn tune(&mut self, gains: [f64; 4], frequencies: [f64; 4], rate: f64) {
-        self.update_sections(gains, frequencies, rate, |_| {});
+        self.set_gains(gains);
+        if self.gains != [1.0; 4] {
+            self.update_sections(frequencies, rate, |_| {});
+        }
     }
 
     fn mix(&self, input: f64, high: f64, mid: f64, low: f64) -> f64 {
@@ -278,14 +277,19 @@ impl Equalizer {
         if self.gains == [1.0; 4] {
             return input;
         }
+        self.process_active::<64>(input)
+    }
+
+    #[inline]
+    fn process_active<const LIMIT: u16>(&mut self, input: [f64; 2]) -> [f64; 2] {
         let mut x = input;
         for stage in 0..3 {
             let high: [f64; 2] =
-                std::array::from_fn(|i| self.high.sections[stage].process(x[i], i));
+                std::array::from_fn(|i| self.high.sections[stage].process::<LIMIT>(x[i], i));
             let mid: [f64; 2] =
-                std::array::from_fn(|i| self.mid.sections[stage].process(high[i], i));
+                std::array::from_fn(|i| self.mid.sections[stage].process::<LIMIT>(high[i], i));
             let low: [f64; 2] =
-                std::array::from_fn(|i| self.low.sections[stage].process(mid[i], i));
+                std::array::from_fn(|i| self.low.sections[stage].process::<LIMIT>(mid[i], i));
             x = std::array::from_fn(|i| self.mix(x[i], high[i], mid[i], low[i]));
         }
         std::array::from_fn(|i| {
@@ -294,6 +298,44 @@ impl Equalizer {
             let low = self.low.finish(mid, i);
             self.mix(x[i], high, mid, low)
         })
+    }
+}
+
+/// Standalone X2Buss clocks the crossovers even at unity. Its unrestricted
+/// input and downstream clipper require more headroom than the strips.
+#[derive(Debug, Default)]
+pub struct StandaloneEq {
+    eq: Equalizer,
+    retunes: [super::strip::Retune; 3],
+}
+
+impl StandaloneEq {
+    pub fn tune(&mut self, gains: [f64; 4], frequencies: [f64; 4], rate: f64) {
+        self.eq.set_gains(gains);
+        self.eq.update_sections(frequencies, rate, |_| {});
+        for (retune, band) in
+            self.retunes
+                .iter_mut()
+                .zip([&mut self.eq.high, &mut self.eq.mid, &mut self.eq.low])
+        {
+            let gain = retune.gain(band.sections[0].cutoff);
+            if gain < 1.0 {
+                for section in &mut band.sections {
+                    for state in &mut section.channels {
+                        state.z1 *= gain;
+                        state.z2 *= gain;
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
+        for retune in &mut self.retunes {
+            retune.advance();
+        }
+        self.eq.process_active::<4096>(input)
     }
 }
 
@@ -333,20 +375,17 @@ impl Dynamics {
     }
 }
 
+/// Integrate a fractional window, carrying excess time across boundaries.
 #[derive(Debug)]
-pub struct Detector {
-    gate: f64,
-    envelope: f64,
+pub(super) struct Envelope {
     phase: f64,
     sum: f64,
     points: [f64; 3],
 }
 
-impl Default for Detector {
+impl Default for Envelope {
     fn default() -> Self {
         Self {
-            gate: 2.0,
-            envelope: 0.0,
             phase: 1.0,
             sum: 0.0,
             points: [0.0; 3],
@@ -354,26 +393,19 @@ impl Default for Detector {
     }
 }
 
-impl Detector {
+impl Envelope {
     #[inline]
-    pub fn clear_sum(&mut self) {
+    pub(super) fn clear_sum(&mut self) {
         self.sum = 0.0;
     }
 
     #[inline]
-    pub fn gain(&mut self, peak: f64, settings: &Dynamics) -> f64 {
-        // Gate on the dry peak, then track the boosted peak.
-        if peak > settings.gate {
-            self.gate = settings.hold;
-        } else {
-            self.gate = (self.gate - settings.decay).max(1e-06);
-        }
-        self.envelope = (self.envelope - settings.release).max(settings.boost(peak));
-        self.phase += settings.attack;
-        self.sum += self.envelope * settings.attack;
+    pub(super) fn sample(&mut self, level: f64, step: f64, gate: f64) -> f64 {
+        self.phase += step;
+        self.sum += level * step;
         if self.phase > 1.0 {
-            if self.gate < 1.0 {
-                self.sum /= self.gate;
+            if gate < 1.0 {
+                self.sum /= gate;
             }
             self.phase -= 1.0;
             self.points = [
@@ -386,8 +418,74 @@ impl Detector {
         let t = self.phase;
         let early = oldest * (1.0 - t) + middle * t;
         let late = middle * (1.0 - t) + newest * t;
-        let level = (middle + early * (1.0 - t) + late * t) * 0.5;
+        (middle + early * (1.0 - t) + late * t) * 0.5
+    }
+}
+
+#[derive(Debug)]
+pub struct Detector {
+    gate: f64,
+    peak: f64,
+    envelope: Envelope,
+}
+
+impl Default for Detector {
+    fn default() -> Self {
+        Self {
+            gate: 2.0,
+            peak: 0.0,
+            envelope: Envelope::default(),
+        }
+    }
+}
+
+impl Detector {
+    #[inline]
+    pub fn clear_sum(&mut self) {
+        self.envelope.clear_sum();
+    }
+
+    #[inline]
+    pub fn gain(&mut self, peak: f64, settings: &Dynamics) -> f64 {
+        // Gate on the dry peak, then track the boosted peak.
+        if peak > settings.gate {
+            self.gate = settings.hold;
+        } else {
+            self.gate = (self.gate - settings.decay).max(1e-06);
+        }
+        self.peak = (self.peak - settings.release).max(settings.boost(peak));
+        let level = self.envelope.sample(self.peak, settings.attack, self.gate);
         1.0 - (level * settings.threshold).min(1.0)
+    }
+}
+
+#[derive(Debug)]
+pub struct Pan(LinearControl);
+
+impl Default for Pan {
+    fn default() -> Self {
+        Self(LinearControl::new(0.5))
+    }
+}
+
+impl Pan {
+    #[expect(
+        clippy::approx_constant,
+        reason = "ConsoleH and ConsoleX2 use this rounded angle"
+    )]
+    const ANGLE: f64 = 1.57079633;
+
+    pub fn set(&mut self, pan: f64) {
+        self.0.set(pan * Self::ANGLE);
+    }
+
+    #[inline]
+    pub fn apply(&self, [left, right]: [f64; 2], gain: f64, ramp: Ramp) -> [f64; 2] {
+        let angle = self.0.at(ramp);
+        [
+            left * (Self::ANGLE - angle).sin() * gain,
+            right * angle.sin() * gain,
+        ]
     }
 }
 

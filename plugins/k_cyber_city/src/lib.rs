@@ -43,25 +43,16 @@ impl Venue for CyberCity {
     }
 }
 
+#[derive(Default)]
 struct State {
     room: Stage<CyberCity>,
     noise: noise::Stereo,
     filter: Darken,
 }
 
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            room: Stage::new(None),
-            noise: Default::default(),
-            filter: Default::default(),
-        }
-    }
-}
-
 impl Kernel<3> for State {
     fn reset(&mut self) {
-        self.room = Stage::new(Some(&mut self.room));
+        self.room.reset();
         self.noise = Default::default();
         self.filter = Default::default();
     }

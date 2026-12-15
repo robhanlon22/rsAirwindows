@@ -1,7 +1,7 @@
 //! PhaseNudge · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -24,15 +24,9 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
         Self {
-            d_l: buffer(old.as_deref_mut().map(|s| &mut s.d_l), 0.0, 1503),
-            d_r: buffer(old.map(|s| &mut s.d_r), 0.0, 1503),
+            d_l: vec![0.0; 1503].into_boxed_slice(),
+            d_r: vec![0.0; 1503].into_boxed_slice(),
             one: 1,
             maxdelay: 9001,
             noise: noise::Stereo::default(),
@@ -99,7 +93,11 @@ fn restore(sample: f64) -> f64 {
 
 impl Kernel<2> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        self.d_l.fill(0.0);
+        self.d_r.fill(0.0);
+        self.one = 1;
+        self.maxdelay = 9001;
+        self.noise = noise::Stereo::default();
     }
 
     fn render(

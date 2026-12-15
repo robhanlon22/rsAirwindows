@@ -24,7 +24,7 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 )
 .with_latency(1);
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
     transport: [tape::Transport; 2],
     head: tape::HeadBump,
@@ -42,31 +42,17 @@ struct Channel {
     clip: clip::ClipOnly2,
 }
 
-impl Default for State {
-    fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
-        Self {
-            transport: [
-                tape::Transport::initialize(old.as_deref_mut().map(|s| &mut s.transport[0])),
-                tape::Transport::initialize(old.map(|s| &mut s.transport[1])),
-            ],
-            head: Default::default(),
-            left: Default::default(),
-            right: Default::default(),
-            noise: Default::default(),
-        }
-    }
-}
-
 impl Kernel<10> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        for head in &mut self.transport {
+            head.reset();
+        }
+        self.head = Default::default();
+        self.left = Default::default();
+        self.right = Default::default();
+        self.noise = Default::default();
     }
+
     fn render(
         &mut self,
         precision: Precision,

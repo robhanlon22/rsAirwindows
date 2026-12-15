@@ -61,12 +61,17 @@ impl TransposedState {
     /// integrators together so ordinary signals and relative phase are unchanged.
     #[inline]
     pub fn bound<const LIMIT: u16>(&mut self) {
-        let headroom = f64::from(LIMIT);
-        if self.z1.abs() > headroom || self.z2.abs() > headroom {
-            let gain = headroom / self.z1.abs().max(self.z2.abs());
-            self.z1 *= gain;
-            self.z2 *= gain;
-        }
+        bound_pair::<LIMIT>(&mut self.z1, &mut self.z2);
+    }
+}
+
+#[inline]
+pub(crate) fn bound_pair<const LIMIT: u16>(first: &mut f64, second: &mut f64) {
+    let headroom = f64::from(LIMIT);
+    if first.abs() > headroom || second.abs() > headroom {
+        let gain = headroom / first.abs().max(second.abs());
+        *first *= gain;
+        *second *= gain;
     }
 }
 
@@ -90,6 +95,24 @@ impl Stereo {
         self.tune::<Lowpass>(frequency, resonance);
     }
 
+    /// Switching between stable poles can amplify the stored energy.
+    /// Bound each channel's pair together, only when the poles move so
+    /// steady controls produce identical results at every block size.
+    pub(crate) fn retune_lowpass<const LIMIT: u16, const MISMATCH: u16>(
+        &mut self,
+        frequency: f64,
+        resonance: f64,
+    ) {
+        let previous = self.coefficients.feedback;
+        self.tune_lowpass(frequency, resonance);
+        if self.coefficients.feedback != previous {
+            for state in &mut self.history {
+                state.bound::<LIMIT>();
+            }
+            bound_retune::<MISMATCH, MISMATCH>(self.coefficients, &mut self.history);
+        }
+    }
+
     #[inline]
     pub fn left(&mut self, x: f64) -> f64 {
         self.history[0].filter(x, self.coefficients)
@@ -101,7 +124,7 @@ impl Stereo {
     }
 
     #[inline]
-    fn frame(&mut self, [l, r]: [f64; 2]) -> [f64; 2] {
+    pub(crate) fn frame(&mut self, [l, r]: [f64; 2]) -> [f64; 2] {
         [self.left(l), self.right(r)]
     }
 }
@@ -164,7 +187,37 @@ pub fn bound_retune<const LIMIT: u16, const TARGET: u16>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Coefficients, TransposedState, bound_retune};
+    use super::{Coefficients, Stereo, TransposedState, bound_retune};
+
+    #[test]
+    fn changing_poles_bounds_only_the_overloaded_channel() {
+        let mut filter = Stereo::default();
+        filter.retune_lowpass::<8, 16>(0.2, 0.5);
+        let loud = TransposedState { z1: 32.0, z2: -8.0 };
+        let quiet = TransposedState {
+            z1: -0.5,
+            z2: 0.125,
+        };
+        filter.history = [loud, quiet];
+        filter.retune_lowpass::<8, 16>(0.2, 0.5);
+        assert_eq!(filter.history, [loud, quiet]);
+        filter.retune_lowpass::<8, 16>(0.1, 0.5);
+        assert_eq!(
+            filter.history,
+            [TransposedState { z1: 8.0, z2: -2.0 }, quiet]
+        );
+    }
+
+    #[test]
+    fn dropping_to_a_low_cutoff_limits_ringing_even_from_small_integrators() {
+        let mut filter = Stereo::default();
+        filter.retune_lowpass::<8, 16>(10_000.0 / 44_100.0, 0.5);
+        filter.history[0].z2 = 1.0;
+        filter.retune_lowpass::<8, 16>(100.0 / 44_100.0, 0.5);
+        for _ in 0..128 {
+            assert!(filter.left(0.0).abs() < 8.0);
+        }
+    }
 
     #[test]
     fn bounding_preserves_phase_and_leaves_quiet_integrators_untouched() {

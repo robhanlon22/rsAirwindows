@@ -1,9 +1,7 @@
 //! NodeDither · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{
-    Descriptor, Kernel, Menu, Parameter, Precision, buffer, math, noise, quantize,
-};
+use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, math, noise, quantize};
 
 const MODES: Menu = Menu::new(&["Out", "In"]);
 
@@ -29,15 +27,9 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
         Self {
-            d_l: buffer(old.as_deref_mut().map(|s| &mut s.d_l), 0.0, 5000),
-            d_r: buffer(old.map(|s| &mut s.d_r), 0.0, 5000),
+            d_l: vec![0.0; 5000].into_boxed_slice(),
+            d_r: vec![0.0; 5000].into_boxed_slice(),
             cursor: 0,
             noise: noise::Stereo::default(),
         }
@@ -46,7 +38,10 @@ impl State {
 
 impl Kernel<2> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        self.d_l.fill(0.0);
+        self.d_r.fill(0.0);
+        self.cursor = 0;
+        self.noise = noise::Stereo::default();
     }
     fn render(
         &mut self,

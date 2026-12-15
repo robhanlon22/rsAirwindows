@@ -49,21 +49,16 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
         Self {
-            early: EarlyMatrix::initialize(LATE_DELAYS, old.as_deref_mut().map(|s| &mut s.early)),
-            late: LateMatrix::initialize(LATE_DELAYS, old.map(|s| &mut s.late)),
+            early: EarlyMatrix::new(LATE_DELAYS),
+            late: LateMatrix::new(LATE_DELAYS),
             room: Default::default(),
             filter: Default::default(),
             noise: Default::default(),
         }
     }
-
+}
+impl State {
     fn reflect(&mut self, input: [f64; 2], regen: f64, level: f64, clock: &Clock) -> [f64; 2] {
         let early = self.early.process(input);
         let residual = std::array::from_fn(|ch| input[ch] - early[ch]);
@@ -80,7 +75,11 @@ impl State {
 
 impl Kernel<6> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        self.early.reset();
+        self.late.reset();
+        self.room = Default::default();
+        self.filter = Default::default();
+        self.noise = Default::default();
     }
 
     fn render(

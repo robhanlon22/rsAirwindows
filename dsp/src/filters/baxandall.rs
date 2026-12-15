@@ -49,16 +49,14 @@ pub struct Tone {
 }
 
 impl Tone {
-    pub fn process<const BOUND: bool>(&mut self, input: [f64; 2], settings: &Shelves) -> [f64; 2] {
+    pub fn process(&mut self, input: [f64; 2], settings: &Shelves) -> [f64; 2] {
         let high = &mut self.high[self.bank];
         let low = &mut self.low[self.bank];
         self.bank ^= 1;
         let crossover = high.filter::<false>(input, settings.treble);
         let bass = low.filter::<false>(input, settings.bass);
-        if BOUND {
-            high.bound::<16>();
-            low.bound::<16>();
-        }
+        high.bound::<16>();
+        low.bound::<16>();
         std::array::from_fn(|ch| {
             bass[ch] * settings.low + (input[ch] - crossover[ch]) * settings.high
         })

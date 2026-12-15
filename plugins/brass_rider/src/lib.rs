@@ -5,7 +5,7 @@
     reason = "Keep the rounded coefficients used by the original processor"
 )]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -46,7 +46,7 @@ struct Average {
 impl Default for Average {
     fn default() -> Self {
         Self {
-            history: buffer(None, 0.0, SPAN * 2 + 1),
+            history: vec![0.0; SPAN * 2 + 1].into_boxed_slice(),
             level: 0.0,
         }
     }

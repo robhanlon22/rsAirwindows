@@ -2,6 +2,19 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Catalog-wide DSP refactor
+
+Compared with `6526feccc` on the same Mac and toolchain. The [Rust comparator](validation/README.md#comparing-rust-revisions) ran both precisions at 44.1, 48, 96, 132.3 and 192 kHz. Each case covered 32,400 stereo frames and a complete replay after reset. Catalog order and metadata matched.
+
+- **565 of 570** matched bit for bit. BiquadDouble, BiquadStereo, BiquadTriple, Isolator and Isolator3 differed when automated feedback reached the new limits. Removing only those limits in a temporary copy reproduced the original five renders exactly. The optimized build showed the same five differences.
+- **80 longer cases** matched bit for bit over 324,000 frames each, including pitch splices, tape and amplifier histories, console filters and reverb tails. The [channel independence](catalog/tests/independent.rs) and [allocation](catalog/tests/realtime.rs) checks passed.
+- **All 3,321 upstream cases** passed at the existing `1e-7` tolerance. Peak absolute error was `6.45e-10` or less across 567 double/AU processors and `2.99e-8` or less across 540 single-precision processors. These signals do not exercise every correction.
+- The [seven-rate sweep](catalog/tests/automation.rs) passed 159,600 combinations. The [retuning regressions](catalog/tests/retuning.rs) also exercise half-scale input with 11-frame blocks and unequal intervals between cutoff changes. With the previous code, 28 processors returned nonfinite samples in the 11-frame test. These are numerical checks. The outputs can exceed full scale.
+
+At 44.1 kHz, playing 88,199 frames with Time at zero and then one frame at a normalized `0.0005` stalled PitchDelay and TapeDelay2. Both now return on that frame. The [wrap test](dsp/src/delay.rs) checks the exact slots crossed when adding the delay length rounds up to the end of the buffer.
+
+[NonlinearSpace](plugins/nonlinear_space/src/lib.rs) received 90 blocks of 251 samples at +4,096 on the left and −3,072 on the right, followed by 120 silent blocks. The old tail still exceeded `1e11` after 20,000 silent samples. Bounding the stored comb signal keeps that late peak below 1,024 in both precisions without resetting the room.
+
 ## DSP state and signal paths
 
 The [hall regression](catalog/tests/cathedral.rs) feeds 8,192 frames at ±4,096 into a fully wet processor at 44.1 kHz, followed by six silent blocks without reset. On `672df5072`, kCathedral, kCathedral2 and kGuitarHall produced nonfinite samples that persisted into silence. Bounding the gain in each sub-bass stage fixed all three in both precisions. This test uses an extreme overload.

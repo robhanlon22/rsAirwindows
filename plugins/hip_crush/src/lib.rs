@@ -21,27 +21,17 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-struct Coefficients {
-    feed: f64,
-    b1: f64,
-    b2: f64,
+use airwindows_dsp::{
+    biquad::TransposedState,
+    filters::{Bandpass, Coefficients},
+};
+
+#[derive(Default)]
+struct History {
+    pre: TransposedState,
+    post: TransposedState,
 }
-impl Coefficients {
-    fn bandpass(k: f64, q: f64) -> Self {
-        let norm = 1.0 / (1.0 + k / q + k * k);
-        Self {
-            feed: k / q * norm,
-            b1: 2.0 * (k * k - 1.0) * norm,
-            b2: (1.0 - k / q + k * k) * norm,
-        }
-    }
-    fn filter(&self, x: f64, history: &mut [f64; 2]) -> f64 {
-        let output = x * self.feed + history[0];
-        history[0] = history[1] - output * self.b1;
-        history[1] = x * -self.feed - output * self.b2;
-        output
-    }
-}
+
 struct Band {
     pre: Coefficients,
     post: Coefficients,
@@ -51,7 +41,6 @@ struct Band {
 impl Band {
     fn new([freq, level, bit]: [f32; 3], range: f64, base: f64, minimum: f64, rate: f64) -> Self {
         let frequency = ((f64::from(freq).powf(3.0) * range + base) / rate).max(minimum);
-        let k = (std::f64::consts::PI * frequency).tan();
         let resonance = (f64::from(level) + 0.6180339887498949).powf(2.0);
         let amount = f64::from(bit) * 2.0 - 1.0;
         let steps = if amount == 0.0 {
@@ -61,23 +50,26 @@ impl Band {
             Some((factor, if amount < 0.0 { 0.5 / factor } else { 0.0 }))
         };
         Self {
-            pre: Coefficients::bandpass(k, resonance * 0.6180339887498949),
-            post: Coefficients::bandpass(k, resonance * 1.618033988749895),
+            pre: Coefficients::tune::<Bandpass>(frequency, resonance * 0.6180339887498949),
+            post: Coefficients::tune::<Bandpass>(frequency, resonance * 1.618033988749895),
             level: (1.0 - (1.0 - f64::from(level)).powf(2.0)) * 1.618033988749895,
             steps,
         }
     }
-    fn crush(&self, input: f64, [a, b]: &mut [[f64; 2]; 2]) -> f64 {
-        let mut sample = self.pre.filter(input * self.level.abs(), a);
+    fn crush(&self, input: f64, history: &mut History) -> f64 {
+        let mut sample = history.pre.bandpass(input * self.level.abs(), self.pre);
+        history.pre.bound::<64>();
         if let Some((scale, offset)) = self.steps {
             sample = (sample * scale + offset).floor() / scale;
         }
-        self.post.filter(sample, b) * self.level
+        let output = history.post.bandpass(sample, self.post);
+        history.post.bound::<64>();
+        output * self.level
     }
 }
 #[derive(Default)]
 struct State {
-    history: [[[[f64; 2]; 2]; 3]; 2],
+    history: [[History; 3]; 2],
     noise: noise::Stereo,
 }
 impl Kernel<10> for State {

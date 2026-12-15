@@ -56,15 +56,21 @@ impl Default for Envelope {
 impl Envelope {
     #[inline]
     pub fn gain(&mut self, peak: f64, settings: &Compression) -> f64 {
-        self.phase += settings.step;
-        self.sum += peak * settings.step;
+        1.0 - (self.track(peak, settings.step) * settings.threshold).min(1.0)
+    }
+
+    /// Follow the peak before applying the effect's gain curve.
+    #[inline]
+    pub fn track(&mut self, peak: f64, step: f64) -> f64 {
+        self.phase += step;
+        self.sum += peak * step;
         if self.phase > 1.0 {
             self.phase -= 1.0;
             self.oldest = self.middle;
             self.middle = self.newest;
             self.newest = std::mem::take(&mut self.sum);
         }
-        1.0 - (self.level() * settings.threshold).min(1.0)
+        self.level()
     }
 
     // Blend the quadratic Bézier curve with its middle control point.

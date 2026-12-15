@@ -16,50 +16,99 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
-    comp_al: f64,
-    comp_bl: f64,
-    comp_cl: f64,
-    comp_dl: f64,
-    previous_l: f64,
-    previous_bl: f64,
-    comp_ar: f64,
-    comp_br: f64,
-    comp_cr: f64,
-    comp_dr: f64,
-    previous_r: f64,
-    previous_br: f64,
-    flip: bool,
-    color_r: History<{ consoles::VIBE.len() }>,
-    last_sample_r: f64,
-    color_l: History<{ consoles::VIBE.len() }>,
-    last_sample_l: f64,
+    channels: [Channel; 2],
+    bank: usize,
     noise: noise::Stereo,
 }
 
-impl Default for State {
+#[derive(Debug, Default)]
+struct Channel {
+    before: Compressor,
+    color: History<{ consoles::VIBE.len() }>,
+    after: Compressor,
+    previous: f64,
+}
+
+#[derive(Debug)]
+struct Compressor {
+    gain: [f64; 2],
+    previous: f64,
+}
+
+impl Default for Compressor {
     fn default() -> Self {
         Self {
-            comp_al: 1.0,
-            comp_bl: 1.0,
-            comp_cl: 1.0,
-            comp_dl: 1.0,
-            previous_l: 0.0,
-            previous_bl: 0.0,
-            comp_ar: 1.0,
-            comp_br: 1.0,
-            comp_cr: 1.0,
-            comp_dr: 1.0,
-            previous_r: 0.0,
-            previous_br: 0.0,
-            flip: false,
-            color_r: History::default(),
-            last_sample_r: 0.0,
-            color_l: History::default(),
-            last_sample_l: 0.0,
-            noise: noise::Stereo::default(),
+            gain: [1.0; 2],
+            previous: 0.0,
         }
+    }
+}
+
+impl Compressor {
+    fn process(&mut self, input: f64, bank: usize, s: &Settings) -> f64 {
+        let level = input.abs().min(self.previous);
+        self.previous = input.abs();
+        if level > 2.0 {
+            // Sustained overload attenuates both banks before the active
+            // bank applies its current gain to the audio.
+            for gain in &mut self.gain {
+                *gain = (*gain + 1.0 / level) / 2.0;
+            }
+        }
+        let gain = &mut self.gain[bank];
+        let output = input * *gain;
+        let peak = level * *gain;
+        if peak > s.threshold {
+            *gain = (*gain + *gain + s.threshold / peak) / 3.0;
+        } else if *gain < 1.0 {
+            *gain += ((1.0 - *gain) * s.recovery).powf(7.0);
+        }
+        output
+    }
+}
+
+struct Settings {
+    drive: f64,
+    color: f64,
+    threshold: f64,
+    recovery: f64,
+    wet: f64,
+    output: f64,
+}
+
+fn boost(level: f64) -> f64 {
+    if level > 1.0 { level * level } else { level }
+}
+
+impl Settings {
+    fn new(params: &[f32; 4]) -> Self {
+        let [wet, personality, drive, output] = params.map(f64::from);
+        let color = boost(personality * 3.0).sqrt();
+        let drive = drive * 3.0;
+        Self {
+            threshold: (6.0 - drive) / 6.0,
+            recovery: drive / 32.0,
+            drive: boost(drive) * (1.0 + 0.226 * color),
+            color,
+            wet,
+            output,
+        }
+    }
+}
+
+impl Channel {
+    fn process(&mut self, dry: f64, bank: usize, seed: u32, s: &Settings) -> f64 {
+        let mut sample = self.before.process(dry * s.drive, bank, s);
+        if s.color > 0.0 {
+            sample = self.color.color(sample, s.color, consoles::VIBE);
+        }
+        let compressed = self.after.process(sample, bank, s);
+        let mix = f64::from(seed) / noise::UINT_MAX * 0.054;
+        let smooth = compressed * (1.0 - mix) + self.previous * mix;
+        self.previous = compressed;
+        (smooth * s.wet + dry * (1.0 - s.wet)) * s.output
     }
 }
 
@@ -72,177 +121,15 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[
-            control_dry_wet,
-            control_persnlty,
-            control_drive,
-            control_output,
-        ] = params;
-        let wet = f64::from(control_dry_wet);
-        let mut sqdrive = f64::from(control_persnlty) * 3.0;
-        if sqdrive > 1.0 {
-            sqdrive *= sqdrive;
-        }
-        sqdrive = f64::sqrt(sqdrive);
-        let mut indrive = f64::from(control_drive) * 3.0;
-        let compthreshold: f64 = (6.0 - indrive) / 6.0;
-        let recoveryspd: f64 = indrive / 32.0;
-        if indrive > 1.0 {
-            indrive *= indrive;
-        }
-        indrive *= 1.0 + 0.226 * sqdrive;
-        let mut randy: f64;
-        let outlevel = f64::from(control_output);
-        let mut thresh_sample: f64;
-        let mut ab_sample: f64;
-        let mut output_sample: f64;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
-            input_sample_l *= indrive;
-            input_sample_r *= indrive;
-            ab_sample = f64::abs(input_sample_l);
-            if ab_sample > self.previous_l {
-                thresh_sample = self.previous_l;
-            } else {
-                thresh_sample = ab_sample;
-            }
-            if thresh_sample > 2.0 {
-                self.comp_al = (self.comp_al + 1.0 / thresh_sample) / 2.0;
-                self.comp_bl = (self.comp_bl + 1.0 / thresh_sample) / 2.0;
-            }
-            if self.flip {
-                input_sample_l *= self.comp_al;
-                thresh_sample *= self.comp_al;
-                if thresh_sample > compthreshold {
-                    self.comp_al =
-                        (self.comp_al + self.comp_al + compthreshold / thresh_sample) / 3.0;
-                } else if self.comp_al < 1.0 {
-                    self.comp_al += f64::powf((1.0 - self.comp_al) * recoveryspd, 7.0);
-                }
-            } else {
-                input_sample_l *= self.comp_bl;
-                thresh_sample *= self.comp_bl;
-                if thresh_sample > compthreshold {
-                    self.comp_bl =
-                        (self.comp_bl + self.comp_bl + compthreshold / thresh_sample) / 3.0;
-                } else if self.comp_bl < 1.0 {
-                    self.comp_bl += f64::powf((1.0 - self.comp_bl) * recoveryspd, 7.0);
-                }
-            }
-            self.previous_l = ab_sample;
-            ab_sample = f64::abs(input_sample_r);
-            if ab_sample > self.previous_r {
-                thresh_sample = self.previous_r;
-            } else {
-                thresh_sample = ab_sample;
-            }
-            if thresh_sample > 2.0 {
-                self.comp_ar = (self.comp_ar + 1.0 / thresh_sample) / 2.0;
-                self.comp_br = (self.comp_br + 1.0 / thresh_sample) / 2.0;
-            }
-            if self.flip {
-                input_sample_r *= self.comp_ar;
-                thresh_sample *= self.comp_ar;
-                if thresh_sample > compthreshold {
-                    self.comp_ar =
-                        (self.comp_ar + self.comp_ar + compthreshold / thresh_sample) / 3.0;
-                } else if self.comp_ar < 1.0 {
-                    self.comp_ar += f64::powf((1.0 - self.comp_ar) * recoveryspd, 7.0);
-                }
-            } else {
-                input_sample_r *= self.comp_br;
-                thresh_sample *= self.comp_br;
-                if thresh_sample > compthreshold {
-                    self.comp_br =
-                        (self.comp_br + self.comp_br + compthreshold / thresh_sample) / 3.0;
-                } else if self.comp_br < 1.0 {
-                    self.comp_br += f64::powf((1.0 - self.comp_br) * recoveryspd, 7.0);
-                }
-            }
-            self.previous_r = ab_sample;
-            if sqdrive > 0.0 {
-                input_sample_l = self.color_l.color(input_sample_l, sqdrive, consoles::VIBE);
-                input_sample_r = self.color_r.color(input_sample_r, sqdrive, consoles::VIBE);
-            }
-            ab_sample = f64::abs(input_sample_l);
-            if ab_sample > self.previous_bl {
-                thresh_sample = self.previous_bl;
-            } else {
-                thresh_sample = ab_sample;
-            }
-            if thresh_sample > 2.0 {
-                self.comp_cl = (self.comp_cl + 1.0 / thresh_sample) / 2.0;
-                self.comp_dl = (self.comp_dl + 1.0 / thresh_sample) / 2.0;
-            }
-            if self.flip {
-                input_sample_l *= self.comp_cl;
-                thresh_sample *= self.comp_cl;
-                if thresh_sample > compthreshold {
-                    self.comp_cl =
-                        (self.comp_cl + self.comp_cl + compthreshold / thresh_sample) / 3.0;
-                } else if self.comp_cl < 1.0 {
-                    self.comp_cl += f64::powf((1.0 - self.comp_cl) * recoveryspd, 7.0);
-                }
-            } else {
-                input_sample_l *= self.comp_dl;
-                thresh_sample *= self.comp_dl;
-                if thresh_sample > compthreshold {
-                    self.comp_dl =
-                        (self.comp_dl + self.comp_dl + compthreshold / thresh_sample) / 3.0;
-                } else if self.comp_dl < 1.0 {
-                    self.comp_dl += f64::powf((1.0 - self.comp_dl) * recoveryspd, 7.0);
-                }
-            }
-            self.previous_bl = ab_sample;
-            ab_sample = f64::abs(input_sample_r);
-            if ab_sample > self.previous_br {
-                thresh_sample = self.previous_br;
-            } else {
-                thresh_sample = ab_sample;
-            }
-            if thresh_sample > 2.0 {
-                self.comp_cr = (self.comp_cr + 1.0 / thresh_sample) / 2.0;
-                self.comp_dr = (self.comp_dr + 1.0 / thresh_sample) / 2.0;
-            }
-            if self.flip {
-                input_sample_r *= self.comp_cr;
-                thresh_sample *= self.comp_cr;
-                if thresh_sample > compthreshold {
-                    self.comp_cr =
-                        (self.comp_cr + self.comp_cr + compthreshold / thresh_sample) / 3.0;
-                } else if self.comp_cr < 1.0 {
-                    self.comp_cr += f64::powf((1.0 - self.comp_cr) * recoveryspd, 7.0);
-                }
-            } else {
-                input_sample_r *= self.comp_dr;
-                thresh_sample *= self.comp_dr;
-                if thresh_sample > compthreshold {
-                    self.comp_dr =
-                        (self.comp_dr + self.comp_dr + compthreshold / thresh_sample) / 3.0;
-                } else if self.comp_dr < 1.0 {
-                    self.comp_dr += f64::powf((1.0 - self.comp_dr) * recoveryspd, 7.0);
-                }
-            }
-            self.previous_br = ab_sample;
-            self.flip = !self.flip;
-            randy = f64::from(self.noise.left) / noise::UINT_MAX * 0.054;
-            output_sample = ((input_sample_l * (1.0 - randy) + self.last_sample_l * randy) * wet
-                + dry_sample_l * (1.0 - wet))
-                * outlevel;
-            self.last_sample_l = input_sample_l;
-            input_sample_l = output_sample;
-            randy = f64::from(self.noise.right) / noise::UINT_MAX * 0.054;
-            output_sample = ((input_sample_r * (1.0 - randy) + self.last_sample_r * randy) * wet
-                + dry_sample_r * (1.0 - wet))
-                * outlevel;
-            self.last_sample_r = input_sample_r;
-            input_sample_r = output_sample;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let settings = Settings::new(params);
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let seeds = [self.noise.left, self.noise.right];
+            let frame = std::array::from_fn(|i| {
+                self.channels[i].process(dry[i], self.bank, seeds[i], &settings)
+            });
+            self.bank ^= 1;
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

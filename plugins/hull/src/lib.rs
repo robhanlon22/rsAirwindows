@@ -1,7 +1,7 @@
 //! Hull · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -26,15 +26,9 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
         Self {
-            b_l: buffer(old.as_deref_mut().map(|s| &mut s.b_l), 0.0, 4005),
-            b_r: buffer(old.map(|s| &mut s.b_r), 0.0, 4005),
+            b_l: vec![0.0; 4005].into_boxed_slice(),
+            b_r: vec![0.0; 4005].into_boxed_slice(),
             b_pointer: 1,
             c_l: [0.0; 105],
             c_r: [0.0; 105],
@@ -65,7 +59,13 @@ fn extrapolate(line: &mut [f64], position: usize, input: f64, long: usize, short
 
 impl Kernel<2> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        self.b_l.fill(0.0);
+        self.b_r.fill(0.0);
+        self.b_pointer = 1;
+        self.c_l = [0.0; 105];
+        self.c_r = [0.0; 105];
+        self.c_pointer = 1;
+        self.noise = noise::Stereo::default();
     }
 
     fn render(

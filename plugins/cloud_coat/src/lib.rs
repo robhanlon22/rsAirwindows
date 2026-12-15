@@ -5,7 +5,7 @@ use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise, resa
 
 use airwindows_dsp::reverb::{
     four::{CoatReflections, Lines},
-    render::{Average, WetDry},
+    render::Average,
 };
 use std::array;
 
@@ -70,7 +70,7 @@ impl Kernel<3> for State {
         let sustain = depth * 0.086;
         let trim = 1.1 - depth;
         let gain = trim.sqrt();
-        let mix = WetDry::new(mix);
+        let mix = airwindows_dsp::math::WetDry::new(mix);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             if self.interpolation.advance() {

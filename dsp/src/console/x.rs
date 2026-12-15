@@ -1,5 +1,5 @@
-//! ConsoleXPre and ConsoleXChannel. Each pass through the strip uses
-//! a different high/low cut pair. The channel encodes before the last pair.
+//! ConsoleX's parallel tone and dynamics paths. Channel encodes before
+//! the last cut pair. Buss decodes after the first and ramps all three pairs.
 #![expect(
     clippy::approx_constant,
     reason = "Keep the rounded pan angle used by ConsoleX"
@@ -59,13 +59,26 @@ const PAN_ANGLE: f64 = 1.57079633;
 
 #[derive(Debug, Default)]
 struct Cut {
+    retune: super::strip::Retune,
     coefficients: Option<Coefficients>,
     channels: [TransposedState; 2],
 }
 
 impl Cut {
+    fn retune(&mut self, cutoff: f64, coefficients: Option<Coefficients>) {
+        let gain = self.retune.gain(cutoff);
+        if gain < 1.0 {
+            for state in &mut self.channels {
+                state.z1 *= gain;
+                state.z2 *= gain;
+            }
+        }
+        self.coefficients = coefficients;
+    }
+
     #[inline(always)]
     fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
+        self.retune.advance();
         let Some(coefficients) = self.coefficients else {
             // Bypass clears both histories on the first bypassed sample.
             self.channels = [TransposedState::default(); 2];
@@ -87,11 +100,16 @@ struct Cuts {
 
 impl Cuts {
     fn tune(&mut self, high: f64, low: f64, q: f64, rate: f64) {
-        self.high.coefficients =
-            (high != 0.0).then(|| Coefficients::tune::<Highpass>((high * 330.0 + 20.0) / rate, q));
-        self.low.coefficients = (low != 0.0).then(|| {
-            Coefficients::tune::<Lowpass>(((1.0 - low).powf(2.0) * 17000.0 + 3000.0) / rate, q)
-        });
+        let upper = (high * 330.0 + 20.0) / rate;
+        let lower = ((1.0 - low).powf(2.0) * 17000.0 + 3000.0) / rate;
+        self.high.retune(
+            upper,
+            (high != 0.0).then(|| Coefficients::tune::<Highpass>(upper, q)),
+        );
+        self.low.retune(
+            lower,
+            (low != 0.0).then(|| Coefficients::tune::<Lowpass>(lower, q)),
+        );
     }
 
     #[inline(always)]
@@ -103,6 +121,7 @@ impl Cuts {
 #[derive(Debug, Default)]
 struct EqBand {
     band: parametric::Band,
+    retune: super::strip::Retune,
     driven: bool,
     tuning: parametric::Tuning,
 }
@@ -112,13 +131,20 @@ impl EqBand {
         // A neutral band with empty history produces zero. Once driven,
         // keep ticking it even after the control returns to neutral.
         self.driven |= drive != 0.5;
+        let gain = self.retune.gain(frequency);
+        if gain < 1.0 {
+            self.band.scale_history(gain);
+        }
         self.tuning = parametric::Tuning::new(frequency.max(0.0001), drive, resonance);
     }
 
     #[inline(always)]
     fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
         if self.driven {
-            self.band.process(input, &self.tuning)
+            self.retune.advance();
+            let frame = self.band.process(input, &self.tuning);
+            self.band.bound::<{ u16::MAX }>();
+            frame
         } else {
             [0.0; 2]
         }
@@ -245,9 +271,9 @@ impl Default for Faders {
 }
 
 impl Faders {
-    fn apply(&self, [left, right]: [f64; 2], ramp: Ramp) -> [f64; 2] {
+    fn apply(&self, [left, right]: [f64; 2], ramp: Ramp, trim: f64) -> [f64; 2] {
         let pan = self.pan.at(ramp);
-        let gain = self.output.gain(ramp) * 0.763932022500211;
+        let gain = self.output.gain(ramp) * trim;
         [
             left * (PAN_ANGLE - pan).sin() * gain,
             right * pan.sin() * gain,
@@ -305,6 +331,12 @@ pub struct Strip {
     input: Cuts,
     middle: Cuts,
     output: Cuts,
+    mixer: Mixer,
+}
+
+/// EQ sends bypass the middle filter pair and share the main bands' gates.
+#[derive(Debug, Default)]
+pub struct Mixer {
     treble: EqBand,
     high_mid: EqBand,
     low_mid: EqBand,
@@ -316,11 +348,11 @@ pub struct Strip {
     top_db: [TopDb; 2],
 }
 
-impl Strip {
+impl Mixer {
     pub fn prepare(&mut self, rate: f64, params: &[f32; 37]) -> Block {
         let [
-            highpass,
-            lowpass,
+            _,
+            _,
             air,
             fire,
             stone,
@@ -358,10 +390,6 @@ impl Strip {
             fader,
         ] = params.map(f64::from);
         let scale = math::scale(rate);
-        self.input.tune(highpass, lowpass, THREE[0], rate);
-        self.middle.tune(highpass, lowpass, THREE[1], rate);
-        self.output.tune(highpass, lowpass, THREE[2], rate);
-
         self.treble.tune(
             (tr_freq.powf(3.0) * 14500.0 + 1500.0) / rate,
             treble,
@@ -404,8 +432,7 @@ impl Strip {
     }
 
     #[inline(always)]
-    pub fn process(&mut self, [left, right]: [f64; 2], ramp: Ramp, block: &Block) -> [f64; 2] {
-        let input = self.input.process(self.noise.input(left, right));
+    pub fn split(&mut self, input: [f64; 2], ramp: Ramp, block: &Block) -> Returns {
         let treble = self.treble.process(input);
         let high_mid = self.high_mid.process(input);
         let low_mid = self.low_mid.process(input);
@@ -424,30 +451,71 @@ impl Strip {
             .stone
             .process(&mut stone, self.faders.stone.gain(ramp), &block.stone);
 
-        // The EQ sends follow the two gates but bypass the middle filters.
-        let bands = self.middle.process(std::array::from_fn(|i| {
+        let bands = std::array::from_fn(|i| {
             stone[i] * lower_gate + fire[i] * upper_gate + air[i] * upper_gate
-        }));
-        let mix = std::array::from_fn(|i| {
-            let eq = treble[i] * upper_gate
+        });
+        let eq = std::array::from_fn(|i| {
+            treble[i] * upper_gate
                 + high_mid[i] * upper_gate
                 + low_mid[i] * lower_gate
-                + bass[i] * lower_gate;
-            bands[i] + eq
+                + bass[i] * lower_gate
         });
-        let frame = self.faders.apply(mix, ramp);
+        Returns { bands, eq }
+    }
+
+    #[inline(always)]
+    fn finish(&mut self, returns: Returns, ramp: Ramp, block: &Block, trim: f64) -> [f64; 2] {
+        let mix = std::array::from_fn(|i| returns.bands[i] + returns.eq[i]);
+        let frame = self.faders.apply(mix, ramp, trim);
         std::array::from_fn(|i| self.top_db[i].process(frame[i], block.top_db))
     }
 
     #[inline(always)]
-    pub fn output(&mut self, frame: [f64; 2], precision: Precision) -> [f64; 2] {
-        let [left, right] = self.output.process(frame);
-        self.noise.advance();
-        [
-            dither(left, self.noise.left, precision),
-            dither(right, self.noise.right, precision),
-        ]
+    pub fn finish_buss(&mut self, returns: Returns, ramp: Ramp, block: &Block) -> [f64; 2] {
+        self.finish(returns, ramp, block, 1.527864045000421)
     }
+}
+
+#[derive(Debug)]
+pub struct Returns {
+    pub bands: [f64; 2],
+    eq: [f64; 2],
+}
+
+impl Strip {
+    pub fn prepare(&mut self, rate: f64, params: &[f32; 37]) -> Block {
+        let [highpass, lowpass] = [params[0], params[1]].map(f64::from);
+        self.input.tune(highpass, lowpass, THREE[0], rate);
+        self.middle.tune(highpass, lowpass, THREE[1], rate);
+        self.output.tune(highpass, lowpass, THREE[2], rate);
+        self.mixer.prepare(rate, params)
+    }
+
+    #[inline(always)]
+    pub fn process(&mut self, [left, right]: [f64; 2], ramp: Ramp, block: &Block) -> [f64; 2] {
+        let input = self.input.process(self.noise.input(left, right));
+        let mut returns = self.mixer.split(input, ramp, block);
+        returns.bands = self.middle.process(returns.bands);
+        self.mixer.finish(returns, ramp, block, 0.763932022500211)
+    }
+
+    #[inline(always)]
+    pub fn output(&mut self, frame: [f64; 2], precision: Precision) -> [f64; 2] {
+        output(&mut self.noise, self.output.process(frame), precision)
+    }
+}
+
+#[inline]
+pub fn output(
+    noise: &mut noise::Stereo,
+    [left, right]: [f64; 2],
+    precision: Precision,
+) -> [f64; 2] {
+    noise.advance();
+    [
+        dither(left, noise.left, precision),
+        dither(right, noise.right, precision),
+    ]
 }
 
 // ConsoleX dithers both precisions and takes the exponent at the host precision.
@@ -464,6 +532,22 @@ fn dither(sample: f64, seed: u32, precision: Precision) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::{Cuts, Dynamics, DynamicsSettings, THREE};
+
+    #[test]
+    fn asymmetric_cutoff_automation_keeps_the_parallel_returns_finite() {
+        let mut strip = super::Strip::default();
+        for i in 0..1024 {
+            let high = i % 2 == 0;
+            let block = strip.prepare(44100.0, &[if high { 0.99 } else { 0.01 }; 37]);
+            let n = if high { 1 } else { 3 };
+            let mut left = [if high { 0.125 } else { -0.25 }; 3];
+            let mut right = left.map(|x| x * -0.75);
+            for (l, r, ramp) in crate::ramp::frames(&mut left[..n], &mut right[..n]) {
+                let frame = strip.process([*l, *r], ramp, &block);
+                assert!(frame.iter().all(|x| x.is_finite()), "block {i}");
+            }
+        }
+    }
 
     #[test]
     fn returning_to_neutral_keeps_clocking_the_eq_history() {

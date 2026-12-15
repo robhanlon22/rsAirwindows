@@ -43,14 +43,8 @@ struct Channel {
 
 impl Default for State {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(old: Option<&mut Self>) -> Self {
         Self {
-            transport: tape::Transport::initialize(old.map(|s| &mut s.transport)),
+            transport: Default::default(),
             head: Default::default(),
             channel: Default::default(),
             seed: 123_456_789,
@@ -60,8 +54,12 @@ impl State {
 
 impl MonoKernel<10> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        self.transport.reset();
+        self.head = Default::default();
+        self.channel = Default::default();
+        self.seed = 123_456_789;
     }
+
     fn render_mono(
         &mut self,
         _precision: Precision,

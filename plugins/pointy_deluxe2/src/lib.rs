@@ -25,8 +25,8 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    eq: guitar::Stack<14>,
-    stages: [[purest::Compensation; 16]; 2],
+    eq: guitar::Stack<14, 14>,
+    stages: [[purest::Compensation; 14]; 2],
     finish: [purest::Compensation; 2],
 }
 
@@ -49,22 +49,8 @@ impl Kernel<10> for State {
         let scale = math::scale(rate);
         let frequency = 0.92 / scale + scale * 0.01;
         let tuning = 0.618 + scale * 0.0055;
-        let mut gains = [1.0; 15];
-        gains[1] = f64::from(params[0]) * 2.0;
-        let step = (f64::from(params[9]) + 0.5 - gains[1]) * 0.1;
-        for j in 1..15 {
-            gains[j] = (gains[1] + step * j as f64).max(0.0);
-        }
-        let mut drive = gains[1];
-        for (gain, &control) in gains[2..10].iter_mut().zip(&params[1..9]) {
-            *gain *= f64::from(control) + 0.5;
-            drive = drive.max(*gain);
-        }
-        let pad = if drive > 1.0 {
-            (1.0 / drive).sqrt()
-        } else {
-            1.0
-        };
+        let guitar::Deluxe { gains, drive, pad } =
+            guitar::Deluxe::tilted(params, f64::from(params[0]) * 2.0);
         let poles = 14;
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);

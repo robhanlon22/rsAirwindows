@@ -1,11 +1,7 @@
 //! SingleEndedTriode · Airwindows (MIT)
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::approx_constant,
-    reason = "Keep the rounded coefficients used by the original processor"
-)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clip, math, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -19,129 +15,53 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
-struct State {
-    noise: noise::Stereo,
-    postsine: f64,
+#[derive(Default)]
+struct State(noise::Stereo);
+
+fn triode(sample: f64, drive: f64) -> f64 {
+    if drive == 0.0 {
+        return sample;
+    }
+    let gain = drive + 0.001;
+    // Undo the DC offset after applying the biased transfer curve.
+    (clip::sine(sample * gain - 0.5) + 0.5f64.sin()) / gain
 }
 
-impl Default for State {
-    fn default() -> Self {
-        let mut state = Self {
-            noise: noise::Stereo::default(),
-            postsine: 0.0,
-        };
-        state.postsine = f64::sin(0.5);
-        state
+fn crossover(sample: f64, soft: f64, hard: f64) -> f64 {
+    // Apply the two polarities separately. A soft crossing that lands
+    // exactly on zero enters the negative branch of the hard stage.
+    let signed = |sample: f64, magnitude: f64| {
+        let level = magnitude.max(0.0);
+        if sample > 0.0 { level } else { -level }
+    };
+    let mut x = sample;
+    if soft > 0.0 {
+        let magnitude = x.abs();
+        x = signed(x, magnitude - soft * (magnitude + magnitude.sqrt()));
     }
+    if hard > 0.0 {
+        x = signed(x, x.abs() - hard);
+    }
+    x
 }
 
 impl Kernel<4> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        _rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[
-            control_triode,
-            control_clas_ab,
-            control_clas_b,
-            control_dry_wet,
-        ] = params;
-        let mut intensity = f64::powf(f64::from(control_triode), 2.0) * 8.0;
-        let triode: f64 = intensity;
-        intensity += 0.001;
-        let softcrossover = f64::powf(f64::from(control_clas_ab), 3.0) / 8.0;
-        let hardcrossover = f64::powf(f64::from(control_clas_b), 7.0) / 8.0;
-        let wet = f64::from(control_dry_wet);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*left_sample, *right_sample);
-            let [mut input_sample_l, mut input_sample_r] = dry;
-            if triode > 0.0 {
-                input_sample_l *= intensity;
-                input_sample_r *= intensity;
-                input_sample_l -= 0.5;
-                input_sample_r -= 0.5;
-                let mut bridgerectifier = f64::abs(input_sample_l);
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if input_sample_l > 0.0 {
-                    input_sample_l = bridgerectifier;
-                } else {
-                    input_sample_l = -bridgerectifier;
-                }
-                bridgerectifier = f64::abs(input_sample_r);
-                if bridgerectifier > 1.57079633 {
-                    bridgerectifier = 1.57079633;
-                }
-                bridgerectifier = f64::sin(bridgerectifier);
-                if input_sample_r > 0.0 {
-                    input_sample_r = bridgerectifier;
-                } else {
-                    input_sample_r = -bridgerectifier;
-                }
-                input_sample_l += self.postsine;
-                input_sample_r += self.postsine;
-                input_sample_l /= intensity;
-                input_sample_r /= intensity;
-            }
-            if softcrossover > 0.0 {
-                let mut bridgerectifier = f64::abs(input_sample_l);
-                if bridgerectifier > 0.0 {
-                    bridgerectifier -=
-                        softcrossover * (bridgerectifier + f64::sqrt(bridgerectifier));
-                }
-                if bridgerectifier < 0.0 {
-                    bridgerectifier = 0.0;
-                }
-                if input_sample_l > 0.0 {
-                    input_sample_l = bridgerectifier;
-                } else {
-                    input_sample_l = -bridgerectifier;
-                }
-                bridgerectifier = f64::abs(input_sample_r);
-                if bridgerectifier > 0.0 {
-                    bridgerectifier -=
-                        softcrossover * (bridgerectifier + f64::sqrt(bridgerectifier));
-                }
-                if bridgerectifier < 0.0 {
-                    bridgerectifier = 0.0;
-                }
-                if input_sample_r > 0.0 {
-                    input_sample_r = bridgerectifier;
-                } else {
-                    input_sample_r = -bridgerectifier;
-                }
-            }
-            if hardcrossover > 0.0 {
-                let mut bridgerectifier = f64::abs(input_sample_l);
-                bridgerectifier -= hardcrossover;
-                if bridgerectifier < 0.0 {
-                    bridgerectifier = 0.0;
-                }
-                if input_sample_l > 0.0 {
-                    input_sample_l = bridgerectifier;
-                } else {
-                    input_sample_l = -bridgerectifier;
-                }
-                bridgerectifier = f64::abs(input_sample_r);
-                bridgerectifier -= hardcrossover;
-                if bridgerectifier < 0.0 {
-                    bridgerectifier = 0.0;
-                }
-                if input_sample_r > 0.0 {
-                    input_sample_r = bridgerectifier;
-                } else {
-                    input_sample_r = -bridgerectifier;
-                }
-            }
-            let mixed = math::mix(dry, [input_sample_l, input_sample_r], wet);
-            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
+        let [drive, ab, b, wet] = params.map(f64::from);
+        let drive = drive.powf(2.0) * 8.0;
+        let soft = ab.powf(3.0) / 8.0;
+        let hard = b.powf(7.0) / 8.0;
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.0.input(*l, *r);
+            let shaped = dry.map(|x| crossover(triode(x, drive), soft, hard));
+            [*l, *r] = self.0.output(math::mix(dry, shaped, wet), precision);
         }
     }
 }

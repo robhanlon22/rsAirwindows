@@ -42,6 +42,8 @@ mod display;
 #[doc(hidden)]
 pub mod distance;
 #[doc(hidden)]
+pub mod distortion;
+#[doc(hidden)]
 pub mod dither;
 #[doc(hidden)]
 pub mod filters;
@@ -110,4 +112,4 @@ pub mod variable_highpass;
 pub mod vinyl;
 
 pub use descriptor::{Descriptor, Menu, Parameter, VENDOR};
-pub use processor::{Dual, Effect, Kernel, MonoKernel, Precision, buffer};
+pub use processor::{Dual, Effect, Kernel, MonoKernel, Precision};

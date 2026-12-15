@@ -1,11 +1,12 @@
 //! IronOxideClassic2 · Airwindows (MIT)
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::approx_constant,
-    reason = "Keep the rounded coefficients used by the original processor"
-)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, math, noise, resample};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision,
+    filters::{Coefficients, Lowpass, limits::Direct},
+    math, noise, resample,
+    tape::{self, Oxide},
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -24,67 +25,50 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
-    iir_sample_al: f64,
-    iir_sample_bl: f64,
-    d_l: Box<[f64]>,
-    fast_iiral: f64,
-    fast_iirbl: f64,
-    slow_iiral: f64,
-    slow_iirbl: f64,
-    iir_sample_ar: f64,
-    iir_sample_br: f64,
-    d_r: Box<[f64]>,
-    fast_iirar: f64,
-    fast_iirbr: f64,
-    slow_iirar: f64,
-    slow_iirbr: f64,
-    biquad_a: [f64; 15],
-    biquad_b: [f64; 15],
-    interpolation: resample::Interpolator,
-    gcount: i32,
-    flip: bool,
+    banks: [Bank; 2],
+    active: usize,
+    before: Direct,
+    after: Direct,
+    clock: resample::Interpolator,
     noise: noise::Stereo,
 }
 
-impl Default for State {
-    fn default() -> Self {
-        Self::initialize(None)
+#[derive(Debug, Default)]
+struct Bank {
+    bass: [f64; 2],
+    fast: [f64; 2],
+}
+
+fn flush(sample: f64) -> f64 {
+    if sample.abs() < 1.18e-37 { 0.0 } else { sample }
+}
+
+impl Bank {
+    fn highpass(&mut self, frame: [f64; 2], cutoff: f64) -> [f64; 2] {
+        std::array::from_fn(|i| {
+            self.bass[i] = flush(self.bass[i]) * (1.0 - cutoff) + frame[i] * cutoff;
+            frame[i] - self.bass[i]
+        })
+    }
+
+    fn record(&mut self, frame: [f64; 2], taper: f64) -> [f64; 2] {
+        // Classic2, like the earlier Oxides, never advances the upstream
+        // write head. Slots 0 and 131 are written while the slow taps
+        // read 4..=130. Only the fast integrator contributes to the sound.
+        std::array::from_fn(|i| {
+            self.fast[i] = flush(self.fast[i]) / taper + frame[i];
+            self.fast[i]
+        })
     }
 }
 
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
-        Self {
-            iir_sample_al: 0.0,
-            iir_sample_bl: 0.0,
-            d_l: buffer(old.as_deref_mut().map(|s| &mut s.d_l), 0.0, 264),
-            fast_iiral: 0.0,
-            fast_iirbl: 0.0,
-            slow_iiral: 0.0,
-            slow_iirbl: 0.0,
-            iir_sample_ar: 0.0,
-            iir_sample_br: 0.0,
-            d_r: buffer(old.map(|s| &mut s.d_r), 0.0, 264),
-            fast_iirar: 0.0,
-            fast_iirbr: 0.0,
-            slow_iirar: 0.0,
-            slow_iirbr: 0.0,
-            biquad_a: [0.0; 15],
-            biquad_b: [0.0; 15],
-            interpolation: resample::Interpolator::default(),
-            gcount: 0,
-            flip: true,
-            noise: noise::Stereo::default(),
-        }
-    }
+fn trim(control: f32) -> f64 {
+    10.0_f64.powf((f64::from(control) * 36.0 - 18.0) / 20.0)
 }
 
 impl Kernel<3> for State {
-    fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
-    }
     fn render(
         &mut self,
         precision: Precision,
@@ -93,384 +77,66 @@ impl Kernel<3> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_input_trim, control_tape_speed, control_output_trim] = params;
-        let overallscale = math::scale(sample_rate);
-        let cycle_end = self.interpolation.configure(overallscale);
-        let inputgain = f64::powf(10.0, (f64::from(control_input_trim) * 36.0 - 18.0) / 20.0);
-        let outputgain = f64::powf(10.0, (f64::from(control_output_trim) * 36.0 - 18.0) / 20.0);
-        let mut ips: f64 = (f64::from(
-            control_tape_speed * control_tape_speed * (control_tape_speed * control_tape_speed),
-        ) * 148.5
-            + 1.5)
-            * 1.1;
-        if !(1.0..=200.0).contains(&ips) {
-            ips = 33.0;
+        let &[input, speed, output] = params;
+        let scale = math::scale(sample_rate);
+        let period = f64::from(self.clock.configure(scale));
+        let input = trim(input);
+        let output = trim(output);
+        let ips = tape::inches_per_second(speed);
+        let cutoff = ips / 430.0 / scale;
+        let taper = ips / 15.0 / scale * period + 1.0;
+        let frequency = 24000.0 / sample_rate;
+        let filtered = frequency < 0.49999;
+        let before = Coefficients::tune::<Lowpass>(frequency, 1.618033988749895);
+        let after = Coefficients::tune::<Lowpass>(frequency, 0.6180339887498949);
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let bank = &mut self.banks[self.active];
+            let mut frame = bank.highpass(dry, cutoff);
+            if filtered {
+                frame = self.before.filter::<false>(frame, before);
+            }
+            if self.clock.advance() {
+                let driven = frame.map(|x| Oxide::saturate(x * input));
+                self.clock.push(bank.record(driven, taper));
+            }
+            let mut playback = self.clock.frame().map(Oxide::saturate);
+            if filtered {
+                playback = self.after.filter::<false>(playback, after);
+            }
+            [*l, *r] = self.noise.output(playback.map(|x| x * output), precision);
+            // The host clock selects the bank even when the tape clock skips a frame.
+            self.active ^= 1;
         }
-        let mut iir_amount: f64 = ips / 430.0;
-        let mut fast_taper: f64 = ips / 15.0;
-        let mut slow_taper: f64 = 2.0 / (ips * ips);
-        iir_amount /= overallscale;
-        fast_taper /= overallscale;
-        slow_taper /= overallscale;
-        fast_taper *= f64::from(cycle_end);
-        slow_taper *= f64::from(cycle_end);
-        fast_taper += 1.0;
-        slow_taper += 1.0;
-        self.biquad_a[0] = 24000.0 / sample_rate;
-        self.biquad_a[1] = 1.618033988749895;
-        self.biquad_b[0] = 24000.0 / sample_rate;
-        self.biquad_b[1] = 0.6180339887498949;
-        let mut k = f64::tan(std::f64::consts::PI * self.biquad_a[0]);
-        let mut norm: f64 = 1.0 / (1.0 + k / self.biquad_a[1] + k * k);
-        self.biquad_a[2] = k * k * norm;
-        self.biquad_a[3] = 2.0 * self.biquad_a[2];
-        self.biquad_a[4] = self.biquad_a[2];
-        self.biquad_a[5] = 2.0 * (k * k - 1.0) * norm;
-        self.biquad_a[6] = (1.0 - k / self.biquad_a[1] + k * k) * norm;
-        k = f64::tan(std::f64::consts::PI * self.biquad_b[0]);
-        norm = 1.0 / (1.0 + k / self.biquad_b[1] + k * k);
-        self.biquad_b[2] = k * k * norm;
-        self.biquad_b[3] = 2.0 * self.biquad_b[2];
-        self.biquad_b[4] = self.biquad_b[2];
-        self.biquad_b[5] = 2.0 * (k * k - 1.0) * norm;
-        self.biquad_b[6] = (1.0 - k / self.biquad_b[1] + k * k) * norm;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let mut temp_sample: f64;
-            if self.flip {
-                if f64::abs(self.iir_sample_al) < 1.18e-37 {
-                    self.iir_sample_al = 0.0;
-                }
-                if f64::abs(self.iir_sample_ar) < 1.18e-37 {
-                    self.iir_sample_ar = 0.0;
-                }
-                self.iir_sample_al =
-                    self.iir_sample_al * (1.0 - iir_amount) + input_sample_l * iir_amount;
-                self.iir_sample_ar =
-                    self.iir_sample_ar * (1.0 - iir_amount) + input_sample_r * iir_amount;
-                input_sample_l -= self.iir_sample_al;
-                input_sample_r -= self.iir_sample_ar;
-            } else {
-                if f64::abs(self.iir_sample_bl) < 1.18e-37 {
-                    self.iir_sample_bl = 0.0;
-                }
-                if f64::abs(self.iir_sample_br) < 1.18e-37 {
-                    self.iir_sample_br = 0.0;
-                }
-                self.iir_sample_bl =
-                    self.iir_sample_bl * (1.0 - iir_amount) + input_sample_l * iir_amount;
-                self.iir_sample_br =
-                    self.iir_sample_br * (1.0 - iir_amount) + input_sample_r * iir_amount;
-                input_sample_l -= self.iir_sample_bl;
-                input_sample_r -= self.iir_sample_br;
-            }
-            if self.biquad_a[0] < 0.49999 {
-                temp_sample = self.biquad_a[2] * input_sample_l
-                    + self.biquad_a[3] * self.biquad_a[7]
-                    + self.biquad_a[4] * self.biquad_a[8]
-                    - self.biquad_a[5] * self.biquad_a[9]
-                    - self.biquad_a[6] * self.biquad_a[10];
-                self.biquad_a[8] = self.biquad_a[7];
-                self.biquad_a[7] = input_sample_l;
-                input_sample_l = temp_sample;
-                self.biquad_a[10] = self.biquad_a[9];
-                self.biquad_a[9] = input_sample_l;
-                temp_sample = self.biquad_a[2] * input_sample_r
-                    + self.biquad_a[3] * self.biquad_a[11]
-                    + self.biquad_a[4] * self.biquad_a[12]
-                    - self.biquad_a[5] * self.biquad_a[13]
-                    - self.biquad_a[6] * self.biquad_a[14];
-                self.biquad_a[12] = self.biquad_a[11];
-                self.biquad_a[11] = input_sample_r;
-                input_sample_r = temp_sample;
-                self.biquad_a[14] = self.biquad_a[13];
-                self.biquad_a[13] = input_sample_r;
-            }
-            if inputgain != 1.0 {
-                input_sample_l *= inputgain;
-                input_sample_r *= inputgain;
-            }
-            let mut bridgerectifier_l = f64::abs(input_sample_l);
-            if bridgerectifier_l > 1.57079633 {
-                bridgerectifier_l = 1.57079633;
-            }
-            bridgerectifier_l = f64::sin(bridgerectifier_l);
-            if input_sample_l > 0.0 {
-                input_sample_l = bridgerectifier_l;
-            } else {
-                input_sample_l = -bridgerectifier_l;
-            }
-            let mut bridgerectifier_r = f64::abs(input_sample_r);
-            if bridgerectifier_r > 1.57079633 {
-                bridgerectifier_r = 1.57079633;
-            }
-            bridgerectifier_r = f64::sin(bridgerectifier_r);
-            if input_sample_r > 0.0 {
-                input_sample_r = bridgerectifier_r;
-            } else {
-                input_sample_r = -bridgerectifier_r;
-            }
-            if self.interpolation.advance() {
-                if self.gcount < 0 || self.gcount > 131 {
-                    self.gcount = 131;
-                }
-                let mut count: i32 = self.gcount;
-                let mut temp: f64;
-                self.d_l[(count + 131) as usize] = {
-                    self.d_l[count as usize] = input_sample_l;
-                    self.d_l[count as usize]
-                };
-                self.d_r[(count + 131) as usize] = {
-                    self.d_r[count as usize] = input_sample_r;
-                    self.d_r[count as usize]
-                };
-                if self.flip {
-                    if f64::abs(self.fast_iiral) < 1.18e-37 {
-                        self.fast_iiral = 0.0;
-                    }
-                    if f64::abs(self.slow_iiral) < 1.18e-37 {
-                        self.slow_iiral = 0.0;
-                    }
-                    self.fast_iiral /= fast_taper;
-                    self.slow_iiral /= slow_taper;
-                    self.fast_iiral += self.d_l[count as usize];
-                    if f64::abs(self.fast_iirar) < 1.18e-37 {
-                        self.fast_iirar = 0.0;
-                    }
-                    if f64::abs(self.slow_iirar) < 1.18e-37 {
-                        self.slow_iirar = 0.0;
-                    }
-                    self.fast_iirar /= fast_taper;
-                    self.slow_iirar /= slow_taper;
-                    self.fast_iirar += self.d_r[count as usize];
-                    count = i32::wrapping_add(count, 3);
-                    temp = self.d_l[(count + 127) as usize];
-                    temp += self.d_l[(count + 113) as usize];
-                    temp += self.d_l[(count + 109) as usize];
-                    temp += self.d_l[(count + 107) as usize];
-                    temp += self.d_l[(count + 103) as usize];
-                    temp += self.d_l[(count + 101) as usize];
-                    temp += self.d_l[(count + 97) as usize];
-                    temp += self.d_l[(count + 89) as usize];
-                    temp += self.d_l[(count + 83) as usize];
-                    temp /= 2.0;
-                    temp += self.d_l[(count + 79) as usize];
-                    temp += self.d_l[(count + 73) as usize];
-                    temp += self.d_l[(count + 71) as usize];
-                    temp += self.d_l[(count + 67) as usize];
-                    temp += self.d_l[(count + 61) as usize];
-                    temp += self.d_l[(count + 59) as usize];
-                    temp += self.d_l[(count + 53) as usize];
-                    temp += self.d_l[(count + 47) as usize];
-                    temp += self.d_l[(count + 43) as usize];
-                    temp += self.d_l[(count + 41) as usize];
-                    temp += self.d_l[(count + 37) as usize];
-                    temp += self.d_l[(count + 31) as usize];
-                    temp += self.d_l[(count + 29) as usize];
-                    temp /= 2.0;
-                    temp += self.d_l[(count + 23) as usize];
-                    temp += self.d_l[(count + 19) as usize];
-                    temp += self.d_l[(count + 17) as usize];
-                    temp += self.d_l[(count + 13) as usize];
-                    temp += self.d_l[(count + 11) as usize];
-                    temp /= 2.0;
-                    temp += self.d_l[(count + 7) as usize];
-                    temp += self.d_l[(count + 5) as usize];
-                    temp += self.d_l[(count + 3) as usize];
-                    temp /= 2.0;
-                    temp += self.d_l[(count + 2) as usize];
-                    temp += self.d_l[(count + 1) as usize];
-                    self.slow_iiral += temp / 128.0;
-                    temp = self.d_r[(count + 127) as usize];
-                    temp += self.d_r[(count + 113) as usize];
-                    temp += self.d_r[(count + 109) as usize];
-                    temp += self.d_r[(count + 107) as usize];
-                    temp += self.d_r[(count + 103) as usize];
-                    temp += self.d_r[(count + 101) as usize];
-                    temp += self.d_r[(count + 97) as usize];
-                    temp += self.d_r[(count + 89) as usize];
-                    temp += self.d_r[(count + 83) as usize];
-                    temp /= 2.0;
-                    temp += self.d_r[(count + 79) as usize];
-                    temp += self.d_r[(count + 73) as usize];
-                    temp += self.d_r[(count + 71) as usize];
-                    temp += self.d_r[(count + 67) as usize];
-                    temp += self.d_r[(count + 61) as usize];
-                    temp += self.d_r[(count + 59) as usize];
-                    temp += self.d_r[(count + 53) as usize];
-                    temp += self.d_r[(count + 47) as usize];
-                    temp += self.d_r[(count + 43) as usize];
-                    temp += self.d_r[(count + 41) as usize];
-                    temp += self.d_r[(count + 37) as usize];
-                    temp += self.d_r[(count + 31) as usize];
-                    temp += self.d_r[(count + 29) as usize];
-                    temp /= 2.0;
-                    temp += self.d_r[(count + 23) as usize];
-                    temp += self.d_r[(count + 19) as usize];
-                    temp += self.d_r[(count + 17) as usize];
-                    temp += self.d_r[(count + 13) as usize];
-                    temp += self.d_r[(count + 11) as usize];
-                    temp /= 2.0;
-                    temp += self.d_r[(count + 7) as usize];
-                    temp += self.d_r[(count + 5) as usize];
-                    temp += self.d_r[(count + 3) as usize];
-                    temp /= 2.0;
-                    temp += self.d_r[(count + 2) as usize];
-                    temp += self.d_r[(count + 1) as usize];
-                    self.slow_iirar += temp / 128.0;
-                    input_sample_l = self.fast_iiral - self.slow_iiral / slow_taper;
-                    input_sample_r = self.fast_iirar - self.slow_iirar / slow_taper;
-                } else {
-                    if f64::abs(self.fast_iirbl) < 1.18e-37 {
-                        self.fast_iirbl = 0.0;
-                    }
-                    if f64::abs(self.slow_iirbl) < 1.18e-37 {
-                        self.slow_iirbl = 0.0;
-                    }
-                    self.fast_iirbl /= fast_taper;
-                    self.slow_iirbl /= slow_taper;
-                    self.fast_iirbl += self.d_l[count as usize];
-                    if f64::abs(self.fast_iirbr) < 1.18e-37 {
-                        self.fast_iirbr = 0.0;
-                    }
-                    if f64::abs(self.slow_iirbr) < 1.18e-37 {
-                        self.slow_iirbr = 0.0;
-                    }
-                    self.fast_iirbr /= fast_taper;
-                    self.slow_iirbr /= slow_taper;
-                    self.fast_iirbr += self.d_r[count as usize];
-                    count = i32::wrapping_add(count, 3);
-                    temp = self.d_l[(count + 127) as usize];
-                    temp += self.d_l[(count + 113) as usize];
-                    temp += self.d_l[(count + 109) as usize];
-                    temp += self.d_l[(count + 107) as usize];
-                    temp += self.d_l[(count + 103) as usize];
-                    temp += self.d_l[(count + 101) as usize];
-                    temp += self.d_l[(count + 97) as usize];
-                    temp += self.d_l[(count + 89) as usize];
-                    temp += self.d_l[(count + 83) as usize];
-                    temp /= 2.0;
-                    temp += self.d_l[(count + 79) as usize];
-                    temp += self.d_l[(count + 73) as usize];
-                    temp += self.d_l[(count + 71) as usize];
-                    temp += self.d_l[(count + 67) as usize];
-                    temp += self.d_l[(count + 61) as usize];
-                    temp += self.d_l[(count + 59) as usize];
-                    temp += self.d_l[(count + 53) as usize];
-                    temp += self.d_l[(count + 47) as usize];
-                    temp += self.d_l[(count + 43) as usize];
-                    temp += self.d_l[(count + 41) as usize];
-                    temp += self.d_l[(count + 37) as usize];
-                    temp += self.d_l[(count + 31) as usize];
-                    temp += self.d_l[(count + 29) as usize];
-                    temp /= 2.0;
-                    temp += self.d_l[(count + 23) as usize];
-                    temp += self.d_l[(count + 19) as usize];
-                    temp += self.d_l[(count + 17) as usize];
-                    temp += self.d_l[(count + 13) as usize];
-                    temp += self.d_l[(count + 11) as usize];
-                    temp /= 2.0;
-                    temp += self.d_l[(count + 7) as usize];
-                    temp += self.d_l[(count + 5) as usize];
-                    temp += self.d_l[(count + 3) as usize];
-                    temp /= 2.0;
-                    temp += self.d_l[(count + 2) as usize];
-                    temp += self.d_l[(count + 1) as usize];
-                    self.slow_iirbl += temp / 128.0;
-                    temp = self.d_r[(count + 127) as usize];
-                    temp += self.d_r[(count + 113) as usize];
-                    temp += self.d_r[(count + 109) as usize];
-                    temp += self.d_r[(count + 107) as usize];
-                    temp += self.d_r[(count + 103) as usize];
-                    temp += self.d_r[(count + 101) as usize];
-                    temp += self.d_r[(count + 97) as usize];
-                    temp += self.d_r[(count + 89) as usize];
-                    temp += self.d_r[(count + 83) as usize];
-                    temp /= 2.0;
-                    temp += self.d_r[(count + 79) as usize];
-                    temp += self.d_r[(count + 73) as usize];
-                    temp += self.d_r[(count + 71) as usize];
-                    temp += self.d_r[(count + 67) as usize];
-                    temp += self.d_r[(count + 61) as usize];
-                    temp += self.d_r[(count + 59) as usize];
-                    temp += self.d_r[(count + 53) as usize];
-                    temp += self.d_r[(count + 47) as usize];
-                    temp += self.d_r[(count + 43) as usize];
-                    temp += self.d_r[(count + 41) as usize];
-                    temp += self.d_r[(count + 37) as usize];
-                    temp += self.d_r[(count + 31) as usize];
-                    temp += self.d_r[(count + 29) as usize];
-                    temp /= 2.0;
-                    temp += self.d_r[(count + 23) as usize];
-                    temp += self.d_r[(count + 19) as usize];
-                    temp += self.d_r[(count + 17) as usize];
-                    temp += self.d_r[(count + 13) as usize];
-                    temp += self.d_r[(count + 11) as usize];
-                    temp /= 2.0;
-                    temp += self.d_r[(count + 7) as usize];
-                    temp += self.d_r[(count + 5) as usize];
-                    temp += self.d_r[(count + 3) as usize];
-                    temp /= 2.0;
-                    temp += self.d_r[(count + 2) as usize];
-                    temp += self.d_r[(count + 1) as usize];
-                    self.slow_iirbr += temp / 128.0;
-                    input_sample_l = self.fast_iirbl - self.slow_iirbl / slow_taper;
-                    input_sample_r = self.fast_iirbr - self.slow_iirbr / slow_taper;
-                }
-                self.interpolation.push([input_sample_l, input_sample_r]);
-            }
-            [input_sample_l, input_sample_r] = self.interpolation.frame();
-            bridgerectifier_l = f64::abs(input_sample_l);
-            if bridgerectifier_l > 1.57079633 {
-                bridgerectifier_l = 1.57079633;
-            }
-            bridgerectifier_l = f64::sin(bridgerectifier_l);
-            if input_sample_l > 0.0 {
-                input_sample_l = bridgerectifier_l;
-            } else {
-                input_sample_l = -bridgerectifier_l;
-            }
-            bridgerectifier_r = f64::abs(input_sample_r);
-            if bridgerectifier_r > 1.57079633 {
-                bridgerectifier_r = 1.57079633;
-            }
-            bridgerectifier_r = f64::sin(bridgerectifier_r);
-            if input_sample_r > 0.0 {
-                input_sample_r = bridgerectifier_r;
-            } else {
-                input_sample_r = -bridgerectifier_r;
-            }
-            if self.biquad_b[0] < 0.49999 {
-                temp_sample = self.biquad_b[2] * input_sample_l
-                    + self.biquad_b[3] * self.biquad_b[7]
-                    + self.biquad_b[4] * self.biquad_b[8]
-                    - self.biquad_b[5] * self.biquad_b[9]
-                    - self.biquad_b[6] * self.biquad_b[10];
-                self.biquad_b[8] = self.biquad_b[7];
-                self.biquad_b[7] = input_sample_l;
-                input_sample_l = temp_sample;
-                self.biquad_b[10] = self.biquad_b[9];
-                self.biquad_b[9] = input_sample_l;
-                temp_sample = self.biquad_b[2] * input_sample_r
-                    + self.biquad_b[3] * self.biquad_b[11]
-                    + self.biquad_b[4] * self.biquad_b[12]
-                    - self.biquad_b[5] * self.biquad_b[13]
-                    - self.biquad_b[6] * self.biquad_b[14];
-                self.biquad_b[12] = self.biquad_b[11];
-                self.biquad_b[11] = input_sample_r;
-                input_sample_r = temp_sample;
-                self.biquad_b[14] = self.biquad_b[13];
-                self.biquad_b[13] = input_sample_r;
-            }
-            if outputgain != 1.0 {
-                input_sample_l *= outputgain;
-                input_sample_r *= outputgain;
-            }
-            self.flip = !self.flip;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn impulse_has_no_delayed_prime_taps() {
+        let mut bank = Bank::default();
+        assert_eq!(bank.record([1.0, -1.0], 2.0), [1.0, -1.0]);
+        for age in 1..=132 {
+            let expected = flush(2.0_f64.powi(1 - age)) * 0.5;
+            assert_eq!(bank.record([0.0; 2], 2.0), [expected, -expected]);
         }
+    }
+
+    #[test]
+    fn even_cycles_feed_only_the_second_integrator() {
+        let mut state = State::default();
+        state.render(
+            Precision::Double,
+            96000.0,
+            &[0.5; 3],
+            &mut [0.5; 8],
+            &mut [-0.5; 8],
+        );
+        assert_eq!(state.banks[0].fast, [0.0; 2]);
+        assert_ne!(state.banks[1].fast, [0.0; 2]);
+        assert_ne!(state.banks[0].bass, [0.0; 2]);
     }
 }

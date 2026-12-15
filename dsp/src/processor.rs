@@ -25,21 +25,6 @@ pub trait Effect: Send {
     fn process_f32(&mut self, rate: f64, params: &[f32], left: &mut [f64], right: &mut [f64]);
 }
 
-/// Fill the previous buffer with `value` and take its storage, leaving it empty.
-/// Pass `None` at setup to allocate `len` elements.
-///
-/// # Panics
-/// In debug builds, panics if the previous buffer has a different length.
-pub fn buffer<T: Copy>(previous: Option<&mut Box<[T]>>, value: T, len: usize) -> Box<[T]> {
-    if let Some(storage) = previous {
-        debug_assert_eq!(storage.len(), len);
-        storage.fill(value);
-        std::mem::take(storage)
-    } else {
-        vec![value; len].into_boxed_slice()
-    }
-}
-
 /// Both paths use double-precision scratch buffers. The selected host format
 /// determines input rounding, dither and a few processor-specific coefficients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,8 +48,8 @@ impl Precision {
 /// The [descriptor](crate::Descriptor) binds `N` to the control array length.
 /// Allocate delay lines in [`Default`] so rendering can run without allocation.
 pub trait Kernel<const N: usize>: Default + Send {
-    /// Restore the initial state. Override this to reuse heap-backed storage
-    /// with [`buffer`] when resetting on the audio thread.
+    /// Restore the initial state. Clear heap-backed histories in place
+    /// when resetting on the audio thread.
     fn reset(&mut self) {
         *self = Self::default();
     }

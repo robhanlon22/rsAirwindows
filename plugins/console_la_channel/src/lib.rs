@@ -2,7 +2,9 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, bit_shift, buffer, math, noise, ramp,
+    Descriptor, Kernel, Parameter, Precision, bit_shift,
+    console::{curve, m},
+    math, noise, ramp,
 };
 
 /// Host metadata and constructor for this processor.
@@ -17,62 +19,131 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
         Parameter::new("Fader", 0.5),
     ],
 );
+use std::f64::consts::FRAC_PI_2;
+
+// The longest window is 16 frames. Each pass uses only its own history.
+#[derive(Debug, Default)]
+struct Hull {
+    history: [f64; 16],
+}
+
+impl Hull {
+    fn process(&mut self, input: f64, length: usize, divisor: f64) -> f64 {
+        self.history.rotate_right(1);
+        self.history[0] = input;
+        let (recent, earlier) = self.history[..length].split_at(length / 2);
+        let mut sum = 0.0;
+        for &x in recent {
+            sum += x * divisor;
+        }
+        sum += sum * 0.125;
+        for &x in earlier {
+            sum -= x * 0.125 * divisor;
+        }
+        sum
+    }
+}
+
+#[derive(Debug)]
+struct Settings {
+    length: usize,
+    divisor: f64,
+    bass_frequency: f64,
+    treble: f64,
+    sub_trim: f64,
+}
+
+impl Settings {
+    fn new(rate: f64, treble: f32) -> Self {
+        let scale = math::scale(rate);
+        let spacing = (scale.floor() as usize).clamp(1, 4);
+        let length = 4 * spacing;
+        // The fourth spacing widens the Hull filters but returns the
+        // bass split to its original coefficient.
+        let bass_frequency = match spacing {
+            2 => 0.012,
+            3 => 0.006,
+            _ => 0.024,
+        };
+        Self {
+            length,
+            divisor: 2.0 / length as f64,
+            bass_frequency,
+            treble: m::shelf(f64::from(treble)),
+            sub_trim: 0.0011 / scale,
+        }
+    }
+}
+
+fn shape(x: f64, amount: f64) -> f64 {
+    if amount > 0.0 {
+        x * (1.0 - amount.min(1.0)) + (x * FRAC_PI_2).sin() * amount
+    } else if amount < 0.0 {
+        let x = x.clamp(-1.0, 1.0);
+        let wet = (-amount).min(1.0);
+        let cut = if x > 0.0 {
+            1.0 - (x * wet).cos()
+        } else {
+            -1.0 + (-x * wet).cos()
+        };
+        x * (1.0 - wet) + cut * (1.0 - wet)
+    } else {
+        x
+    }
+}
+
+#[derive(Debug, Default)]
+struct Channel {
+    hull: [Hull; 3],
+    bass: m::BassSplit,
+    sub: [f64; 3],
+}
+
+impl Channel {
+    fn equalize(&mut self, input: f64, mid: f64, bass: f64, settings: &Settings) -> f64 {
+        let mut body = input;
+        for hull in &mut self.hull {
+            body = hull.process(body, settings.length, settings.divisor);
+        }
+        let bottom = self.bass.process(body, settings.bass_frequency);
+        let treble = shape(input - body, settings.treble);
+        let mid = shape((body - bottom).clamp(-1.0, 1.0), mid);
+        let bass = shape(bottom.clamp(-1.0, 1.0), bass);
+        bass + mid + treble
+    }
+
+    fn output(&mut self, input: f64, trim: f64) -> f64 {
+        let mut sub = input * trim;
+        for stage in &mut self.sub {
+            sub = math::bass_stage(stage, sub);
+        }
+        let x = (input + sub.clamp(-0.25, 0.25) * 16.0).clamp(-1.097, 1.097);
+        curve::spiral(x) * 0.8 + x.sin() * 0.2
+    }
+}
 
 #[derive(Debug)]
 struct State {
     noise: noise::Stereo,
-    sub_al: f64,
-    sub_ar: f64,
-    sub_bl: f64,
-    sub_br: f64,
-    sub_cl: f64,
-    sub_cr: f64,
-    hull_l: Box<[f64]>,
-    hull_r: Box<[f64]>,
-    hullp: i32,
-    pear_b: [f64; 22],
-    mid_a: f64,
-    mid_b: f64,
-    bass_a: f64,
-    bass_b: f64,
-    gain_a: f64,
-    gain_b: f64,
+    channels: [Channel; 2],
+    mid: f64,
+    bass: f64,
+    gain: f64,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
         Self {
-            noise: noise::Stereo::default(),
-            sub_al: 0.0,
-            sub_ar: 0.0,
-            sub_bl: 0.0,
-            sub_br: 0.0,
-            sub_cl: 0.0,
-            sub_cr: 0.0,
-            hull_l: buffer(old.as_deref_mut().map(|s| &mut s.hull_l), 0.0, 225),
-            hull_r: buffer(old.map(|s| &mut s.hull_r), 0.0, 225),
-            hullp: 1,
-            pear_b: [0.0; 22],
-            mid_a: 0.0,
-            mid_b: 0.0,
-            bass_a: 0.0,
-            bass_b: 0.0,
-            gain_a: 1.0,
-            gain_b: 1.0,
+            noise: Default::default(),
+            channels: Default::default(),
+            mid: 0.0,
+            bass: 0.0,
+            gain: 1.0,
         }
     }
 }
 
 impl Kernel<5> for State {
-    fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
-    }
     fn render(
         &mut self,
         precision: Precision,
@@ -81,312 +152,44 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[
-            control_treble,
-            control_mid,
-            control_bass,
-            control_pan,
-            control_fader,
-        ] = params;
-        let overallscale = math::scale(sample_rate);
-        let mut cycle_end: i32 = f64::floor(overallscale) as i32;
-        cycle_end = cycle_end.clamp(1, 4);
-        let limit: i32 = i32::wrapping_mul(4, cycle_end);
-        let divisor: f64 = 2.0 / f64::from(limit);
-        let mut treble = f64::from(control_treble) * 6.0 - 3.0;
-        self.mid_a = self.mid_b;
-        self.mid_b = f64::from(control_mid) * 6.0 - 3.0;
-        self.bass_a = self.bass_b;
-        self.bass_b = f64::from(control_bass) * 6.0 - 3.0;
-        if treble < 0.0 {
-            treble /= 3.0;
+        let [treble, mid, bass, pan, fader] = *params;
+        let settings = Settings::new(sample_rate, treble);
+        let pan = bit_shift::pan(0, pan);
+        let old_mid = std::mem::replace(&mut self.mid, m::shelf(f64::from(mid)));
+        let old_bass = std::mem::replace(&mut self.bass, m::shelf(f64::from(bass)));
+        let old_gain = std::mem::replace(&mut self.gain, f64::from(fader) * 2.0);
+        for (l, r, ramp) in ramp::frames(left, right) {
+            let input = self.noise.input(*l, *r);
+            let mid = ramp.between(old_mid, self.mid);
+            let bass = ramp.between(old_bass, self.bass);
+            let gain = ramp.between(old_gain, self.gain);
+            let output = std::array::from_fn(|ch| {
+                let eq = self.channels[ch].equalize(input[ch], mid, bass, &settings);
+                self.channels[ch].output(eq * pan[ch] * gain, settings.sub_trim)
+            });
+            [*l, *r] = self.noise.output(output, precision);
         }
-        if self.mid_b < 0.0 {
-            self.mid_b /= 3.0;
-        }
-        if self.bass_b < 0.0 {
-            self.bass_b /= 3.0;
-        }
-        let mut freq_mid: f64 = 0.024;
-        match cycle_end {
-            1 => {}
-            2 => {
-                freq_mid = 0.012;
-            }
-            3 => {
-                freq_mid = 0.006;
-            }
-            _ => {}
-        }
-        let [gain_l, gain_r] = bit_shift::pan(0, control_pan);
-        self.gain_a = self.gain_b;
-        self.gain_b = f64::from(control_fader) * 2.0;
-        let sub_trim: f64 = 0.0011 / overallscale;
-        for (left_sample, right_sample, ramp) in ramp::frames(left, right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let gain: f64 = ramp.between(self.gain_a, self.gain_b);
-            let mid: f64 = ramp.between(self.mid_a, self.mid_b);
-            let bass: f64 = ramp.between(self.bass_a, self.bass_b);
-            self.hullp -= 1;
-            if self.hullp < 0 {
-                self.hullp = i32::wrapping_add(self.hullp, 60);
-            }
-            self.hull_l[self.hullp as usize] = {
-                self.hull_l[(self.hullp + 60) as usize] = input_sample_l;
-                self.hull_l[(self.hullp + 60) as usize]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn high_rates_keep_the_widest_hull_and_original_bass_split() {
+        let settings = Settings::new(192000.0, 0.5);
+        assert_eq!(settings.length, 16);
+        assert_eq!(settings.bass_frequency, 0.024);
+        let mut hull = Hull::default();
+        for i in 0..17 {
+            let x = if i == 0 { 1.0 } else { 0.0 };
+            let expected = match i {
+                0..8 => 1.125 / 8.0,
+                8..16 => -0.125 / 8.0,
+                _ => 0.0,
             };
-            self.hull_r[self.hullp as usize] = {
-                self.hull_r[(self.hullp + 60) as usize] = input_sample_r;
-                self.hull_r[(self.hullp + 60) as usize]
-            };
-            let mut x: i32 = self.hullp;
-            let mut bass_l: f64 = 0.0;
-            let mut bass_r: f64 = 0.0;
-            while x < self.hullp + limit / 2 {
-                bass_l += self.hull_l[x as usize] * divisor;
-                bass_r += self.hull_r[x as usize] * divisor;
-                x += 1;
-            }
-            bass_l += bass_l * 0.125;
-            bass_r += bass_r * 0.125;
-            while x < self.hullp + limit {
-                bass_l -= self.hull_l[x as usize] * 0.125 * divisor;
-                bass_r -= self.hull_r[x as usize] * 0.125 * divisor;
-                x += 1;
-            }
-            self.hull_l[(self.hullp + 20) as usize] = {
-                self.hull_l[(self.hullp + 80) as usize] = bass_l;
-                self.hull_l[(self.hullp + 80) as usize]
-            };
-            self.hull_r[(self.hullp + 20) as usize] = {
-                self.hull_r[(self.hullp + 80) as usize] = bass_r;
-                self.hull_r[(self.hullp + 80) as usize]
-            };
-            x = self.hullp + 20;
-            bass_l = {
-                bass_r = 0.0;
-                bass_r
-            };
-            while x < self.hullp + 20 + limit / 2 {
-                bass_l += self.hull_l[x as usize] * divisor;
-                bass_r += self.hull_r[x as usize] * divisor;
-                x += 1;
-            }
-            bass_l += bass_l * 0.125;
-            bass_r += bass_r * 0.125;
-            while x < self.hullp + 20 + limit {
-                bass_l -= self.hull_l[x as usize] * 0.125 * divisor;
-                bass_r -= self.hull_r[x as usize] * 0.125 * divisor;
-                x += 1;
-            }
-            self.hull_l[(self.hullp + 40) as usize] = {
-                self.hull_l[(self.hullp + 100) as usize] = bass_l;
-                self.hull_l[(self.hullp + 100) as usize]
-            };
-            self.hull_r[(self.hullp + 40) as usize] = {
-                self.hull_r[(self.hullp + 100) as usize] = bass_r;
-                self.hull_r[(self.hullp + 100) as usize]
-            };
-            x = self.hullp + 40;
-            bass_l = {
-                bass_r = 0.0;
-                bass_r
-            };
-            while x < self.hullp + 40 + limit / 2 {
-                bass_l += self.hull_l[x as usize] * divisor;
-                bass_r += self.hull_r[x as usize] * divisor;
-                x += 1;
-            }
-            bass_l += bass_l * 0.125;
-            bass_r += bass_r * 0.125;
-            while x < self.hullp + 40 + limit {
-                bass_l -= self.hull_l[x as usize] * 0.125 * divisor;
-                bass_r -= self.hull_r[x as usize] * 0.125 * divisor;
-                x += 1;
-            }
-            let mut treble_l: f64 = input_sample_l - bass_l;
-            input_sample_l = bass_l;
-            let mut treble_r: f64 = input_sample_r - bass_r;
-            input_sample_r = bass_r;
-            let mut slew: f64 = (bass_l - self.pear_b[0] + self.pear_b[1]) * freq_mid * 0.5;
-            self.pear_b[0] = {
-                bass_l = freq_mid * bass_l + (1.0 - freq_mid) * (self.pear_b[0] + self.pear_b[1]);
-                bass_l
-            };
-            self.pear_b[1] = slew;
-            slew = (bass_r - self.pear_b[2] + self.pear_b[3]) * freq_mid * 0.5;
-            self.pear_b[2] = {
-                bass_r = freq_mid * bass_r + (1.0 - freq_mid) * (self.pear_b[2] + self.pear_b[3]);
-                bass_r
-            };
-            self.pear_b[3] = slew;
-            slew = (bass_l - self.pear_b[4] + self.pear_b[5]) * freq_mid * 0.5;
-            self.pear_b[4] = {
-                bass_l = freq_mid * bass_l + (1.0 - freq_mid) * (self.pear_b[4] + self.pear_b[5]);
-                bass_l
-            };
-            self.pear_b[5] = slew;
-            slew = (bass_r - self.pear_b[6] + self.pear_b[7]) * freq_mid * 0.5;
-            self.pear_b[6] = {
-                bass_r = freq_mid * bass_r + (1.0 - freq_mid) * (self.pear_b[6] + self.pear_b[7]);
-                bass_r
-            };
-            self.pear_b[7] = slew;
-            slew = (bass_l - self.pear_b[8] + self.pear_b[9]) * freq_mid * 0.5;
-            self.pear_b[8] = {
-                bass_l = freq_mid * bass_l + (1.0 - freq_mid) * (self.pear_b[8] + self.pear_b[9]);
-                bass_l
-            };
-            self.pear_b[9] = slew;
-            slew = (bass_r - self.pear_b[10] + self.pear_b[11]) * freq_mid * 0.5;
-            self.pear_b[10] = {
-                bass_r = freq_mid * bass_r + (1.0 - freq_mid) * (self.pear_b[10] + self.pear_b[11]);
-                bass_r
-            };
-            self.pear_b[11] = slew;
-            slew = (bass_l - self.pear_b[12] + self.pear_b[13]) * freq_mid * 0.5;
-            self.pear_b[12] = {
-                bass_l = freq_mid * bass_l + (1.0 - freq_mid) * (self.pear_b[12] + self.pear_b[13]);
-                bass_l
-            };
-            self.pear_b[13] = slew;
-            slew = (bass_r - self.pear_b[14] + self.pear_b[15]) * freq_mid * 0.5;
-            self.pear_b[14] = {
-                bass_r = freq_mid * bass_r + (1.0 - freq_mid) * (self.pear_b[14] + self.pear_b[15]);
-                bass_r
-            };
-            self.pear_b[15] = slew;
-            slew = (bass_l - self.pear_b[16] + self.pear_b[17]) * freq_mid * 0.5;
-            self.pear_b[16] = {
-                bass_l = freq_mid * bass_l + (1.0 - freq_mid) * (self.pear_b[16] + self.pear_b[17]);
-                bass_l
-            };
-            self.pear_b[17] = slew;
-            slew = (bass_r - self.pear_b[18] + self.pear_b[19]) * freq_mid * 0.5;
-            self.pear_b[18] = {
-                bass_r = freq_mid * bass_r + (1.0 - freq_mid) * (self.pear_b[18] + self.pear_b[19]);
-                bass_r
-            };
-            self.pear_b[19] = slew;
-            let mut mid_l: f64 = input_sample_l - bass_l;
-            let mut mid_r: f64 = input_sample_r - bass_r;
-            let mut w: f64;
-            if treble > 0.0 {
-                w = treble;
-                if w > 1.0 {
-                    w = 1.0;
-                }
-                treble_l = treble_l * (1.0 - w)
-                    + f64::sin(treble_l * std::f64::consts::FRAC_PI_2) * treble;
-                treble_r = treble_r * (1.0 - w)
-                    + f64::sin(treble_r * std::f64::consts::FRAC_PI_2) * treble;
-            }
-            if treble < 0.0 {
-                treble_l = treble_l.clamp(-1.0, 1.0);
-                treble_r = treble_r.clamp(-1.0, 1.0);
-                w = -treble;
-                if w > 1.0 {
-                    w = 1.0;
-                }
-                if treble_l > 0.0 {
-                    treble_l = treble_l * (1.0 - w) + (1.0 - f64::cos(treble_l * w)) * (1.0 - w);
-                } else {
-                    treble_l = treble_l * (1.0 - w) + (-1.0 + f64::cos(-treble_l * w)) * (1.0 - w);
-                }
-                if treble_r > 0.0 {
-                    treble_r = treble_r * (1.0 - w) + (1.0 - f64::cos(treble_r * w)) * (1.0 - w);
-                } else {
-                    treble_r = treble_r * (1.0 - w) + (-1.0 + f64::cos(-treble_r * w)) * (1.0 - w);
-                }
-            }
-            mid_l = mid_l.clamp(-1.0, 1.0);
-            mid_r = mid_r.clamp(-1.0, 1.0);
-            if mid > 0.0 {
-                w = mid;
-                if w > 1.0 {
-                    w = 1.0;
-                }
-                mid_l = mid_l * (1.0 - w) + f64::sin(mid_l * std::f64::consts::FRAC_PI_2) * mid;
-                mid_r = mid_r * (1.0 - w) + f64::sin(mid_r * std::f64::consts::FRAC_PI_2) * mid;
-            }
-            if mid < 0.0 {
-                w = -mid;
-                if w > 1.0 {
-                    w = 1.0;
-                }
-                if mid_l > 0.0 {
-                    mid_l = mid_l * (1.0 - w) + (1.0 - f64::cos(mid_l * w)) * (1.0 - w);
-                } else {
-                    mid_l = mid_l * (1.0 - w) + (-1.0 + f64::cos(-mid_l * w)) * (1.0 - w);
-                }
-                if mid_r > 0.0 {
-                    mid_r = mid_r * (1.0 - w) + (1.0 - f64::cos(mid_r * w)) * (1.0 - w);
-                } else {
-                    mid_r = mid_r * (1.0 - w) + (-1.0 + f64::cos(-mid_r * w)) * (1.0 - w);
-                }
-            }
-            bass_l = bass_l.clamp(-1.0, 1.0);
-            bass_r = bass_r.clamp(-1.0, 1.0);
-            if bass > 0.0 {
-                w = bass;
-                if w > 1.0 {
-                    w = 1.0;
-                }
-                bass_l = bass_l * (1.0 - w) + f64::sin(bass_l * std::f64::consts::FRAC_PI_2) * bass;
-                bass_r = bass_r * (1.0 - w) + f64::sin(bass_r * std::f64::consts::FRAC_PI_2) * bass;
-            }
-            if bass < 0.0 {
-                w = -bass;
-                if w > 1.0 {
-                    w = 1.0;
-                }
-                if bass_l > 0.0 {
-                    bass_l = bass_l * (1.0 - w) + (1.0 - f64::cos(bass_l * w)) * (1.0 - w);
-                } else {
-                    bass_l = bass_l * (1.0 - w) + (-1.0 + f64::cos(-bass_l * w)) * (1.0 - w);
-                }
-                if bass_r > 0.0 {
-                    bass_r = bass_r * (1.0 - w) + (1.0 - f64::cos(bass_r * w)) * (1.0 - w);
-                } else {
-                    bass_r = bass_r * (1.0 - w) + (-1.0 + f64::cos(-bass_r * w)) * (1.0 - w);
-                }
-            }
-            input_sample_l = (bass_l + mid_l + treble_l) * gain_l * gain;
-            input_sample_r = (bass_r + mid_r + treble_r) * gain_r * gain;
-            let mut sub_sample_l: f64 = input_sample_l * sub_trim;
-            let mut sub_sample_r: f64 = input_sample_r * sub_trim;
-            sub_sample_l = math::bass_stage(&mut self.sub_al, sub_sample_l);
-            sub_sample_r = math::bass_stage(&mut self.sub_ar, sub_sample_r);
-            sub_sample_l = math::bass_stage(&mut self.sub_bl, sub_sample_l);
-            sub_sample_r = math::bass_stage(&mut self.sub_br, sub_sample_r);
-            sub_sample_l = math::bass_stage(&mut self.sub_cl, sub_sample_l);
-            sub_sample_r = math::bass_stage(&mut self.sub_cr, sub_sample_r);
-            sub_sample_l = sub_sample_l.clamp(-0.25, 0.25);
-            sub_sample_r = sub_sample_r.clamp(-0.25, 0.25);
-            input_sample_l += sub_sample_l * 16.0;
-            input_sample_r += sub_sample_r * 16.0;
-            input_sample_l = input_sample_l.clamp(-1.097, 1.097);
-            input_sample_r = input_sample_r.clamp(-1.097, 1.097);
-            input_sample_l = f64::sin(input_sample_l * f64::abs(input_sample_l))
-                / (if f64::abs(input_sample_l) == 0.0 {
-                    1.0
-                } else {
-                    f64::abs(input_sample_l)
-                })
-                * 0.8
-                + f64::sin(input_sample_l) * 0.2;
-            input_sample_r = f64::sin(input_sample_r * f64::abs(input_sample_r))
-                / (if f64::abs(input_sample_r) == 0.0 {
-                    1.0
-                } else {
-                    f64::abs(input_sample_r)
-                })
-                * 0.8
-                + f64::sin(input_sample_r) * 0.2;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            assert_eq!(hull.process(x, settings.length, settings.divisor), expected);
         }
     }
 }

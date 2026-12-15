@@ -4,6 +4,15 @@
 
 The first Rust release covers all 567 effects in the [upstream Mac catalog](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e). These notes include fixes to the original processors and to earlier Rust builds. Upstream ports are listed under their original names.
 
+### Automation, delay and recovery fixes
+
+- **PitchDelay and TapeDelay2** could hang the audio thread when a fractional speed change put the record head just past zero. Both delays now finish the wrap in a bounded number of writes.
+- **DeHiss** carries the previous slope across host blocks. A quiet transition no longer depends on whether it straddles a block boundary.
+- **Podcast and PodcastDeluxe** recover from loud passages that could push a gain stage through zero and leave quiet speech distorted. **Compresaturator** keeps its detector finite when an extreme sample would overflow the single-precision history.
+- **NonlinearSpace** limits what it writes back into the combs. Sustained overload or rapid changes to the room settings could otherwise produce a tail many orders of magnitude louder than the input.
+- Rapid automation could produce runaway gain or nonfinite samples in [these filters, amps and reverbs](catalog/tests/retuning.rs), as well as Acceleration2, BiquadHiLo, ConsoleH, ConsoleX, Dattorro, Donut, Holt and Suzan. The fixes act on each stage’s internal history. Resonant peaks can still exceed full scale.
+- The plug-ins now reset their delay storage in place. Related processors share filter banks, pitch and tape transports, gain detectors and console stages. Plug-in names, IDs, controls and session formats are unchanged.
+
 ### Reverb overload
 
 - **kCathedral, kCathedral2 and kGuitarHall** now limit gain in their sub-bass histories. Previously, a sustained extreme overload could make the reverb return nonfinite even after the input fell silent. The [regression test](catalog/tests/cathedral.rs) exercises both precisions without resetting the tail.

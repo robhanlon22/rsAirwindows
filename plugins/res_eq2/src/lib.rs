@@ -1,7 +1,7 @@
 //! ResEQ2 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -23,15 +23,9 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
         Self {
-            mpk_l: buffer(old.as_deref_mut().map(|s| &mut s.mpk_l), 0.0, 2005),
-            mpk_r: buffer(old.map(|s| &mut s.mpk_r), 0.0, 2005),
+            mpk_l: vec![0.0; 2005].into_boxed_slice(),
+            mpk_r: vec![0.0; 2005].into_boxed_slice(),
             f: [0.0; 66],
             prevfreq_m_peak: -1.0,
             prevamount_m_peak: -1.0,
@@ -83,7 +77,13 @@ fn convolve(line: &[f64], write: usize, taps: &[f64], stride: usize) -> f64 {
 
 impl Kernel<2> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        self.mpk_l.fill(0.0);
+        self.mpk_r.fill(0.0);
+        self.f = [0.0; 66];
+        self.prevfreq_m_peak = -1.0;
+        self.prevamount_m_peak = -1.0;
+        self.mpc = 1;
+        self.noise = noise::Stereo::default();
     }
 
     fn render(

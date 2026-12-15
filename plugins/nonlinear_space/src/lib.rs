@@ -99,7 +99,10 @@ impl Comb {
             self.phase += self.speed * 0.145;
         }
         let combined = self.interpolate() + self.line[self.taps[1]];
-        self.line[self.taps[2]] = combined * feedback + input;
+        // At unity regeneration the two taps can restore the whole
+        // previous value. Bound the stored send before the two nonlinear
+        // gain stages can turn a sustained overload into a much louder tail.
+        self.line[self.taps[2]] = (combined * feedback + input).clamp(-8.0, 8.0);
         self.taps = self.taps.map(|tap| reverse_index(tap, self.end));
         self.interpolate() * (0.875 + 0.125 * self.line[self.taps[1]].abs())
     }
@@ -242,7 +245,7 @@ impl Kernel<6> for State {
 
 #[cfg(test)]
 mod tests {
-    use super::Delay;
+    use super::{DESCRIPTOR, Delay};
 
     #[test]
     fn retuning_a_reverse_delay_preserves_the_inactive_history() {
@@ -263,5 +266,29 @@ mod tests {
             assert_eq!(line.push(0.0), 0.0);
         }
         assert_eq!(line.push(0.0), 1.0);
+    }
+
+    #[test]
+    fn the_tail_stays_bounded_after_sustained_overload() {
+        let controls: Vec<_> = DESCRIPTOR.params.iter().map(|p| p.default).collect();
+        for single in [false, true] {
+            let mut processor = (DESCRIPTOR.create)();
+            for block in 0..210 {
+                let input = if block < 90 { 4096.0 } else { 0.0 };
+                let mut left = [input; 251];
+                let mut right = [-0.75 * input; 251];
+                if single {
+                    processor.process_f32(44_100.0, &controls, &mut left, &mut right);
+                } else {
+                    processor.process(44_100.0, &controls, &mut left, &mut right);
+                }
+                // The old tail was still above 1e11 after 20,000 silent frames.
+                let limit = if block > 170 { 1024.0 } else { 65_536.0 };
+                assert!(
+                    left.iter().chain(&right).all(|x| x.abs() < limit),
+                    "block={block} single={single}"
+                );
+            }
+        }
     }
 }

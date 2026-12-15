@@ -1,11 +1,12 @@
 //! Acceleration2 · Airwindows (MIT)
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::approx_constant,
-    reason = "Keep the rounded coefficients used by the original processor"
-)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision,
+    biquad::TransposedState,
+    filters::{Coefficients, Lowpass},
+    math, noise,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -18,149 +19,114 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 );
 
 #[derive(Debug)]
-struct State {
-    last_sample_l: f64,
-    s_l: [f64; 34],
-    m1_l: f64,
-    m2_l: f64,
-    last_sample_r: f64,
-    s_r: [f64; 34],
-    m1_r: f64,
-    m2_r: f64,
-    biquad_a: [f64; 11],
-    biquad_b: [f64; 11],
-    noise: noise::Stereo,
+struct Channel {
+    history: [f64; 34],
+    smoothing: TransposedState,
+    output: TransposedState,
 }
 
-impl Default for State {
+impl Default for Channel {
     fn default() -> Self {
-        let mut state = Self {
-            last_sample_l: 0.0,
-            s_l: [0.0; 34],
-            m1_l: 0.0,
-            m2_l: 0.0,
-            last_sample_r: 0.0,
-            s_r: [0.0; 34],
-            m1_r: 0.0,
-            m2_r: 0.0,
-            biquad_a: [0.0; 11],
-            biquad_b: [0.0; 11],
-            noise: noise::Stereo::default(),
-        };
-        state.last_sample_l = state.last_sample_r;
-        {
-            let mut count: i32 = 0;
-            while count < 33 {
-                state.s_l[count as usize] = {
-                    state.s_r[count as usize] = 0.0;
-                    state.s_r[count as usize]
-                };
-                count += 1;
-            }
+        Self {
+            history: [0.0; 34],
+            smoothing: Default::default(),
+            output: Default::default(),
         }
-        state.m2_r = 0.0;
-        state.m1_r = 0.0;
-        state.m2_l = 0.0;
-        state.m1_l = state.m2_l;
-        state
     }
+}
+
+struct Settings {
+    spacing: usize,
+    intensity: f64,
+    smoothing: Coefficients,
+    output: Coefficients,
+}
+
+impl Channel {
+    fn acceleration(&mut self, input: f64, spacing: usize) -> f64 {
+        // Shift only as far as the current detector reads, plus the extra
+        // sample retained by the original when spacing increases.
+        let end = spacing * 2;
+        self.history.copy_within(..=end, 1);
+        self.history[0] = input;
+        let recent = input - self.history[spacing];
+        let earlier = self.history[spacing] - self.history[end];
+        (recent * recent.abs() - earlier * earlier.abs()).abs()
+    }
+
+    fn process(&mut self, input: f64, settings: &Settings) -> f64 {
+        let smooth = self.smoothing.filter(input, settings.smoothing);
+        // Rapid Limit changes can reinforce the integrators on every retune.
+        self.smoothing.bound::<64>();
+        let amount = (settings.intensity * self.acceleration(input, settings.spacing)).min(1.0);
+        let mixed = input * (1.0 - amount) + smooth * amount;
+        self.output.filter(mixed, settings.output)
+    }
+}
+
+#[derive(Debug, Default)]
+struct State {
+    channels: [Channel; 2],
+    noise: noise::Stereo,
 }
 
 impl Kernel<2> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_limit, control_dry_wet] = params;
-        let overallscale = math::scale(sample_rate);
-        let intensity = f64::powf(f64::from(control_limit), 3.0) * 32.0;
-        let wet = f64::from(control_dry_wet);
-        let mut spacing: i32 = (1.73 * overallscale) as i32 + 1;
-        if spacing > 16 {
-            spacing = 16;
+        let [limit, wet] = params.map(f64::from);
+        let intensity = limit.powf(3.0) * 32.0;
+        #[expect(
+            clippy::approx_constant,
+            reason = "The original low-pass response uses a rounded resonance"
+        )]
+        let lowpass = |frequency| Coefficients::tune::<Lowpass>(frequency / rate, 0.7071);
+        let settings = Settings {
+            spacing: ((1.73 * math::scale(rate)) as usize + 1).min(16),
+            intensity: intensity * intensity,
+            smoothing: lowpass(20000.0 * (1.0 - limit * 0.6180339887498949)),
+            output: lowpass(20000.0),
+        };
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let processed = std::array::from_fn(|ch| self.channels[ch].process(dry[ch], &settings));
+            [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
         }
-        self.biquad_a[0] =
-            20000.0 * (1.0 - f64::from(control_limit) * 0.6180339887498949) / sample_rate;
-        self.biquad_b[0] = 20000.0 / sample_rate;
-        self.biquad_a[1] = 0.7071;
-        self.biquad_b[1] = 0.7071;
-        let mut k = f64::tan(std::f64::consts::PI * self.biquad_a[0]);
-        let mut norm: f64 = 1.0 / (1.0 + k / self.biquad_a[1] + k * k);
-        self.biquad_a[2] = k * k * norm;
-        self.biquad_a[3] = 2.0 * self.biquad_a[2];
-        self.biquad_a[4] = self.biquad_a[2];
-        self.biquad_a[5] = 2.0 * (k * k - 1.0) * norm;
-        self.biquad_a[6] = (1.0 - k / self.biquad_a[1] + k * k) * norm;
-        k = f64::tan(std::f64::consts::PI * self.biquad_b[0]);
-        norm = 1.0 / (1.0 + k / self.biquad_b[1] + k * k);
-        self.biquad_b[2] = k * k * norm;
-        self.biquad_b[3] = 2.0 * self.biquad_b[2];
-        self.biquad_b[4] = self.biquad_b[2];
-        self.biquad_b[5] = 2.0 * (k * k - 1.0) * norm;
-        self.biquad_b[6] = (1.0 - k / self.biquad_b[1] + k * k) * norm;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*left_sample, *right_sample);
-            let [mut input_sample_l, mut input_sample_r] = dry;
-            let mut temp_sample: f64 = input_sample_l * self.biquad_a[2] + self.biquad_a[7];
-            self.biquad_a[7] = input_sample_l * self.biquad_a[3] - temp_sample * self.biquad_a[5]
-                + self.biquad_a[8];
-            self.biquad_a[8] = input_sample_l * self.biquad_a[4] - temp_sample * self.biquad_a[6];
-            let smooth_l: f64 = temp_sample;
-            temp_sample = input_sample_r * self.biquad_a[2] + self.biquad_a[9];
-            self.biquad_a[9] = input_sample_r * self.biquad_a[3] - temp_sample * self.biquad_a[5]
-                + self.biquad_a[10];
-            self.biquad_a[10] = input_sample_r * self.biquad_a[4] - temp_sample * self.biquad_a[6];
-            let smooth_r: f64 = temp_sample;
-            {
-                let mut count: i32 = i32::wrapping_mul(spacing, 2);
-                while count >= 0 {
-                    self.s_l[(count + 1) as usize] = self.s_l[count as usize];
-                    self.s_r[(count + 1) as usize] = self.s_r[count as usize];
-                    count -= 1;
-                }
-            }
-            self.s_l[0] = input_sample_l;
-            self.s_r[0] = input_sample_r;
-            self.m1_l = (self.s_l[0] - self.s_l[spacing as usize])
-                * f64::abs(self.s_l[0] - self.s_l[spacing as usize]);
-            self.m2_l = (self.s_l[spacing as usize]
-                - self.s_l[i32::wrapping_mul(spacing, 2) as usize])
-                * f64::abs(
-                    self.s_l[spacing as usize] - self.s_l[i32::wrapping_mul(spacing, 2) as usize],
-                );
-            let mut sense_l: f64 = intensity * intensity * f64::abs(self.m1_l - self.m2_l);
-            if sense_l > 1.0 {
-                sense_l = 1.0;
-            }
-            input_sample_l = input_sample_l * (1.0 - sense_l) + smooth_l * sense_l;
-            self.m1_r = (self.s_r[0] - self.s_r[spacing as usize])
-                * f64::abs(self.s_r[0] - self.s_r[spacing as usize]);
-            self.m2_r = (self.s_r[spacing as usize]
-                - self.s_r[i32::wrapping_mul(spacing, 2) as usize])
-                * f64::abs(
-                    self.s_r[spacing as usize] - self.s_r[i32::wrapping_mul(spacing, 2) as usize],
-                );
-            let mut sense_r: f64 = intensity * intensity * f64::abs(self.m1_r - self.m2_r);
-            if sense_r > 1.0 {
-                sense_r = 1.0;
-            }
-            input_sample_r = input_sample_r * (1.0 - sense_r) + smooth_r * sense_r;
-            temp_sample = input_sample_l * self.biquad_b[2] + self.biquad_b[7];
-            self.biquad_b[7] = input_sample_l * self.biquad_b[3] - temp_sample * self.biquad_b[5]
-                + self.biquad_b[8];
-            self.biquad_b[8] = input_sample_l * self.biquad_b[4] - temp_sample * self.biquad_b[6];
-            input_sample_l = temp_sample;
-            temp_sample = input_sample_r * self.biquad_b[2] + self.biquad_b[9];
-            self.biquad_b[9] = input_sample_r * self.biquad_b[3] - temp_sample * self.biquad_b[5]
-                + self.biquad_b[10];
-            self.biquad_b[10] = input_sample_r * self.biquad_b[4] - temp_sample * self.biquad_b[6];
-            input_sample_r = temp_sample;
-            let mixed = math::mix(dry, [input_sample_l, input_sample_r], wet);
-            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fast_limit_automation_keeps_the_smoothing_filter_finite() {
+        let mut state = State::default();
+        for cycle in 0..1024 {
+            let mut l = [0.5, -0.5, 0.5, -0.5];
+            let mut r = [-0.375, 0.375, -0.375, 0.375];
+            state.render(
+                Precision::Double,
+                44100.0,
+                &[1.0, 1.0],
+                &mut l[..1],
+                &mut r[..1],
+            );
+            state.render(
+                Precision::Double,
+                44100.0,
+                &[0.0, 1.0],
+                &mut l[1..],
+                &mut r[1..],
+            );
+            assert!(
+                l.into_iter().chain(r).all(f64::is_finite),
+                "failed on cycle {cycle}"
+            );
         }
     }
 }

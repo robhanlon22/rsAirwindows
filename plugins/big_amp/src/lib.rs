@@ -1,14 +1,9 @@
 //! BigAmp · Airwindows (MIT)
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::approx_constant,
-    reason = "Keep the rounded coefficients used by the original processor"
-)]
 
-use airwindows_dsp::convolution::{History, cabinets};
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, buffer, filters::sections::AmpUltrasonic, math,
-    noise, resample,
+    Descriptor, Kernel, Parameter, Precision, convolution::cabinets,
+    filters::sections::AmpUltrasonic, guitar::amp, noise,
 };
 
 /// Host metadata and constructor for this processor.
@@ -23,490 +18,133 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
-struct State {
-    last_sample_l: f64,
-    store_sample_l: f64,
-    iir_sample_al: f64,
-    iir_sample_bl: f64,
-    iir_sample_cl: f64,
-    iir_sample_dl: f64,
-    iir_sample_el: f64,
-    iir_sample_fl: f64,
-    iir_sample_gl: f64,
-    iir_sample_hl: f64,
-    iir_sample_il: f64,
-    iir_sample_jl: f64,
-    odd_l: Box<[f64]>,
-    even_l: Box<[f64]>,
-    last_sample_r: f64,
-    store_sample_r: f64,
-    iir_sample_ar: f64,
-    iir_sample_br: f64,
-    iir_sample_cr: f64,
-    iir_sample_dr: f64,
-    iir_sample_er: f64,
-    iir_sample_fr: f64,
-    iir_sample_gr: f64,
-    iir_sample_hr: f64,
-    iir_sample_ir: f64,
-    iir_sample_jr: f64,
-    odd_r: Box<[f64]>,
-    even_r: Box<[f64]>,
-    flip: bool,
-    count: i32,
-    cabinet_l: History<{ cabinets::BASS_AMP.len() }>,
-    last_cab_sample_l: f64,
-    smooth_cab_al: f64,
-    smooth_cab_bl: f64,
-    cabinet_r: History<{ cabinets::BASS_AMP.len() }>,
-    last_cab_sample_r: f64,
-    smooth_cab_ar: f64,
-    smooth_cab_br: f64,
-    smooth_l: [f64; 3],
-    smooth_r: [f64; 3],
-    interpolation: resample::Interpolator,
-    ultrasonic: AmpUltrasonic,
-    noise: noise::Stereo,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self::initialize(None)
-    }
+#[derive(Debug, Default)]
+struct Channel {
+    bass: amp::Bass,
+    previous: f64,
 }
 
 impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
-        Self {
-            last_sample_l: 0.0,
-            store_sample_l: 0.0,
-            iir_sample_al: 0.0,
-            iir_sample_bl: 0.0,
-            iir_sample_cl: 0.0,
-            iir_sample_dl: 0.0,
-            iir_sample_el: 0.0,
-            iir_sample_fl: 0.0,
-            iir_sample_gl: 0.0,
-            iir_sample_hl: 0.0,
-            iir_sample_il: 0.0,
-            iir_sample_jl: 0.0,
-            odd_l: buffer(old.as_deref_mut().map(|s| &mut s.odd_l), 0.0, 257),
-            even_l: buffer(old.as_deref_mut().map(|s| &mut s.even_l), 0.0, 257),
-            last_sample_r: 0.0,
-            store_sample_r: 0.0,
-            iir_sample_ar: 0.0,
-            iir_sample_br: 0.0,
-            iir_sample_cr: 0.0,
-            iir_sample_dr: 0.0,
-            iir_sample_er: 0.0,
-            iir_sample_fr: 0.0,
-            iir_sample_gr: 0.0,
-            iir_sample_hr: 0.0,
-            iir_sample_ir: 0.0,
-            iir_sample_jr: 0.0,
-            odd_r: buffer(old.as_deref_mut().map(|s| &mut s.odd_r), 0.0, 257),
-            even_r: buffer(old.map(|s| &mut s.even_r), 0.0, 257),
-            flip: false,
-            count: 0,
-            cabinet_l: History::default(),
-            last_cab_sample_l: 0.0,
-            smooth_cab_al: 0.0,
-            smooth_cab_bl: 0.0,
-            cabinet_r: History::default(),
-            last_cab_sample_r: 0.0,
-            smooth_cab_ar: 0.0,
-            smooth_cab_br: 0.0,
-            smooth_l: [0.0; 3],
-            smooth_r: [0.0; 3],
-            interpolation: resample::Interpolator::default(),
-            ultrasonic: AmpUltrasonic::default(),
-            noise: noise::Stereo::default(),
+    fn amplify(
+        &mut self,
+        dry: [f64; 2],
+        random: [f64; 2],
+        settings: &amp::BassSettings,
+    ) -> [f64; 2] {
+        let mut bias = [amp::Bias::default(); 2];
+        let mut frame = self.ultrasonic.stage(0, dry);
+        for ch in 0..2 {
+            frame[ch] = self.channels[ch]
+                .bass
+                .input(frame[ch], &mut bias[ch], settings.trim);
         }
+        frame = self.ultrasonic.stage(1, frame);
+        for ch in 0..2 {
+            frame[ch] = self.channels[ch]
+                .bass
+                .preamp(frame[ch], &mut bias[ch], settings);
+        }
+        for (stage, cut) in [settings.trim / 2.0, settings.trim / 4.0]
+            .into_iter()
+            .enumerate()
+        {
+            frame = self.ultrasonic.stage(stage + 2, frame);
+            for ch in 0..2 {
+                // BigAmp retains full skew on the right through the first
+                // middle stage in both upstream precision paths.
+                if stage != 0 || ch == 0 {
+                    bias[ch].skew /= 2.0;
+                }
+                frame[ch] =
+                    self.channels[ch]
+                        .bass
+                        .middle(stage, frame[ch], &mut bias[ch], settings, cut);
+            }
+        }
+        frame = self.ultrasonic.stage(4, frame);
+        for ch in 0..2 {
+            let channel = &mut self.channels[ch];
+            let driven = channel.bass.power(frame[ch], &mut bias[ch], settings);
+            frame[ch] = amp::randomize(
+                &mut channel.previous,
+                driven,
+                random[ch] * 0.04,
+                settings.output,
+            );
+        }
+        self.ultrasonic.stage(5, frame)
     }
 }
 
+#[derive(Debug, Default)]
+struct State {
+    channels: [Channel; 2],
+    ultrasonic: AmpUltrasonic,
+    cabinets: amp::Cabinets<{ cabinets::BASS_AMP.len() }>,
+    noise: noise::Stereo,
+}
+
 impl Kernel<4> for State {
-    fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
-    }
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_gain, control_tone, control_output, control_dry_wet] = params;
-        let bassfill = f64::from(control_gain);
-        let basstrim = f64::from(control_tone);
-        let outputlevel = f64::from(control_output);
-        let wet = f64::from(control_dry_wet);
-        let overallscale = math::scale(sample_rate);
-        self.interpolation.configure(overallscale);
-        let bleed: f64 = outputlevel / 16.0;
-        let inputlevel: f64 = bassfill * 3.0;
-        let samplerate: f64 = sample_rate;
-        let eq = f64::from(control_tone) / samplerate * 22050.0;
-        let beq: f64 = bleed / samplerate * 22050.0;
-        let mut diagonal: i32 = (0.000861678 * samplerate) as i32;
-        if diagonal > 127 {
-            diagonal = 127;
+        let [gain, tone, output, wet] = params.map(f64::from);
+
+        let bleed = output / 16.0;
+        let settings = amp::BassSettings {
+            drive: gain * 3.0,
+            trim: tone,
+            eq: tone / rate * 22050.0,
+            bleed,
+            speaker_eq: bleed / rate * 22050.0,
+            fill: gain,
+            taps: amp::geometry(rate),
+            output,
+        };
+
+        let mix = amp::Mix {
+            response: cabinets::BASS_AMP,
+            variation: [0.05; 2],
+            output,
+            wet,
+        };
+        self.ultrasonic.tune(amp::cutoff(tone, rate));
+        self.cabinets.configure(rate);
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let random = amp::fractions(&self.noise);
+            let driven = self.amplify(dry, random, &settings);
+            let frame = self.cabinets.process(dry, driven, random, &mix);
+            [*l, *r] = self.noise.output(frame, precision);
         }
-        let side: i32 = (f64::from(diagonal) / 1.4142135623730951) as i32;
-        let down: i32 = (side + diagonal) / 2;
-        let mut cutoff: f64 = (15000.0 + f64::from(control_tone) * 10000.0) / sample_rate;
-        cutoff = cutoff.clamp(0.001, 0.49);
-        self.ultrasonic.tune(cutoff);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let mut dry_sample_l: f64 = input_sample_l;
-            let mut dry_sample_r: f64 = input_sample_r;
-            [input_sample_l, input_sample_r] =
-                self.ultrasonic.stage(0, [input_sample_l, input_sample_r]);
-            let mut skew_l: f64 = input_sample_l - self.last_sample_l;
-            self.last_sample_l = input_sample_l;
-            let mut bridgerectifier = f64::abs(skew_l);
-            if bridgerectifier > 3.1415926 {
-                bridgerectifier = 3.1415926;
-            }
-            bridgerectifier = f64::sin(bridgerectifier);
-            if skew_l > 0.0 {
-                skew_l = bridgerectifier;
-            } else {
-                skew_l = -bridgerectifier;
-            }
-            skew_l *= input_sample_l;
-            skew_l = (skew_l + skew_l * basstrim) / 2.0;
-            input_sample_l *= basstrim;
-            let mut skew_r: f64 = input_sample_r - self.last_sample_r;
-            self.last_sample_r = input_sample_r;
-            bridgerectifier = f64::abs(skew_r);
-            if bridgerectifier > 3.1415926 {
-                bridgerectifier = 3.1415926;
-            }
-            bridgerectifier = f64::sin(bridgerectifier);
-            if skew_r > 0.0 {
-                skew_r = bridgerectifier;
-            } else {
-                skew_r = -bridgerectifier;
-            }
-            skew_r *= input_sample_r;
-            skew_r = (skew_r + skew_r * basstrim) / 2.0;
-            input_sample_r *= basstrim;
-            let mut basscut: f64 = basstrim;
-            [input_sample_l, input_sample_r] =
-                self.ultrasonic.stage(1, [input_sample_l, input_sample_r]);
-            input_sample_l *= inputlevel;
-            let mut offset_l: f64 = 1.0 - eq + f64::abs(input_sample_l) * eq;
-            offset_l = offset_l.clamp(0.0, 1.0);
-            self.iir_sample_al =
-                self.iir_sample_al * (1.0 - offset_l * eq) + input_sample_l * (offset_l * eq);
-            input_sample_l -= self.iir_sample_al * basscut;
-            bridgerectifier = f64::abs(input_sample_l) + skew_l;
-            if bridgerectifier > 1.57079633 {
-                bridgerectifier = 1.57079633;
-            }
-            bridgerectifier = f64::sin(bridgerectifier) * 1.57079633 + skew_l;
-            if bridgerectifier > 1.57079633 {
-                bridgerectifier = 1.57079633;
-            }
-            bridgerectifier = f64::sin(bridgerectifier) * 1.57079633;
-            if input_sample_l > 0.0 {
-                input_sample_l = input_sample_l * (-0.57079633 + skew_l)
-                    + bridgerectifier * (1.57079633 + skew_l);
-            } else {
-                input_sample_l = input_sample_l * (-0.57079633 + skew_l)
-                    - bridgerectifier * (1.57079633 + skew_l);
-            }
-            self.iir_sample_bl =
-                self.iir_sample_bl * (1.0 - offset_l * eq) + input_sample_l * (offset_l * eq);
-            input_sample_l -= self.iir_sample_bl * basscut;
-            input_sample_r *= inputlevel;
-            let mut offset_r: f64 = 1.0 - eq + f64::abs(input_sample_r) * eq;
-            offset_r = offset_r.clamp(0.0, 1.0);
-            self.iir_sample_ar =
-                self.iir_sample_ar * (1.0 - offset_r * eq) + input_sample_r * (offset_r * eq);
-            input_sample_r -= self.iir_sample_ar * basscut;
-            bridgerectifier = f64::abs(input_sample_r) + skew_r;
-            if bridgerectifier > 1.57079633 {
-                bridgerectifier = 1.57079633;
-            }
-            bridgerectifier = f64::sin(bridgerectifier) * 1.57079633 + skew_r;
-            if bridgerectifier > 1.57079633 {
-                bridgerectifier = 1.57079633;
-            }
-            bridgerectifier = f64::sin(bridgerectifier) * 1.57079633;
-            if input_sample_r > 0.0 {
-                input_sample_r = input_sample_r * (-0.57079633 + skew_r)
-                    + bridgerectifier * (1.57079633 + skew_r);
-            } else {
-                input_sample_r = input_sample_r * (-0.57079633 + skew_r)
-                    - bridgerectifier * (1.57079633 + skew_r);
-            }
-            self.iir_sample_br =
-                self.iir_sample_br * (1.0 - offset_r * eq) + input_sample_r * (offset_r * eq);
-            input_sample_r -= self.iir_sample_br * basscut;
-            basscut /= 2.0;
-            [input_sample_l, input_sample_r] =
-                self.ultrasonic.stage(2, [input_sample_l, input_sample_r]);
-            input_sample_l *= inputlevel;
-            skew_l /= 2.0;
-            offset_l = (1.0 + offset_l) / 2.0;
-            bridgerectifier = f64::abs(input_sample_l) + skew_l;
-            if bridgerectifier > 1.57079633 {
-                bridgerectifier = 1.57079633;
-            }
-            bridgerectifier = f64::sin(bridgerectifier) * 1.57079633 + skew_l;
-            if bridgerectifier > 1.57079633 {
-                bridgerectifier = 1.57079633;
-            }
-            bridgerectifier = f64::sin(bridgerectifier) * 1.57079633;
-            if input_sample_l > 0.0 {
-                input_sample_l = input_sample_l * (-0.57079633 + skew_l)
-                    + bridgerectifier * (1.57079633 + skew_l);
-            } else {
-                input_sample_l = input_sample_l * (-0.57079633 + skew_l)
-                    - bridgerectifier * (1.57079633 + skew_l);
-            }
-            self.iir_sample_cl =
-                self.iir_sample_cl * (1.0 - offset_l * eq) + input_sample_l * (offset_l * eq);
-            input_sample_l -= self.iir_sample_cl * basscut;
-            self.iir_sample_dl =
-                self.iir_sample_dl * (1.0 - offset_l * eq) + input_sample_l * (offset_l * eq);
-            input_sample_l = self.iir_sample_dl;
-            input_sample_r *= inputlevel;
-            offset_r = (1.0 + offset_r) / 2.0;
-            bridgerectifier = f64::abs(input_sample_r) + skew_r;
-            if bridgerectifier > 1.57079633 {
-                bridgerectifier = 1.57079633;
-            }
-            bridgerectifier = f64::sin(bridgerectifier) * 1.57079633 + skew_r;
-            if bridgerectifier > 1.57079633 {
-                bridgerectifier = 1.57079633;
-            }
-            bridgerectifier = f64::sin(bridgerectifier) * 1.57079633;
-            if input_sample_r > 0.0 {
-                input_sample_r = input_sample_r * (-0.57079633 + skew_r)
-                    + bridgerectifier * (1.57079633 + skew_r);
-            } else {
-                input_sample_r = input_sample_r * (-0.57079633 + skew_r)
-                    - bridgerectifier * (1.57079633 + skew_r);
-            }
-            self.iir_sample_cr =
-                self.iir_sample_cr * (1.0 - offset_r * eq) + input_sample_r * (offset_r * eq);
-            input_sample_r -= self.iir_sample_cr * basscut;
-            basscut /= 2.0;
-            self.iir_sample_dr =
-                self.iir_sample_dr * (1.0 - offset_r * eq) + input_sample_r * (offset_r * eq);
-            input_sample_r = self.iir_sample_dr;
-            [input_sample_l, input_sample_r] =
-                self.ultrasonic.stage(3, [input_sample_l, input_sample_r]);
-            input_sample_l *= inputlevel;
-            skew_l /= 2.0;
-            offset_l = (1.0 + offset_l) / 2.0;
-            bridgerectifier = f64::abs(input_sample_l) + skew_l;
-            if bridgerectifier > 1.57079633 {
-                bridgerectifier = 1.57079633;
-            }
-            bridgerectifier = f64::sin(bridgerectifier) * 1.57079633 + skew_l;
-            if bridgerectifier > 1.57079633 {
-                bridgerectifier = 1.57079633;
-            }
-            bridgerectifier = f64::sin(bridgerectifier) * 1.57079633;
-            if input_sample_l > 0.0 {
-                input_sample_l = input_sample_l * (-0.57079633 + skew_l)
-                    + bridgerectifier * (1.57079633 + skew_l);
-            } else {
-                input_sample_l = input_sample_l * (-0.57079633 + skew_l)
-                    - bridgerectifier * (1.57079633 + skew_l);
-            }
-            self.iir_sample_el =
-                self.iir_sample_el * (1.0 - offset_l * eq) + input_sample_l * (offset_l * eq);
-            input_sample_l -= self.iir_sample_el * basscut;
-            self.iir_sample_fl =
-                self.iir_sample_fl * (1.0 - offset_l * eq) + input_sample_l * (offset_l * eq);
-            input_sample_l = self.iir_sample_fl;
-            input_sample_r *= inputlevel;
-            skew_r /= 2.0;
-            offset_r = (1.0 + offset_r) / 2.0;
-            bridgerectifier = f64::abs(input_sample_r) + skew_r;
-            if bridgerectifier > 1.57079633 {
-                bridgerectifier = 1.57079633;
-            }
-            bridgerectifier = f64::sin(bridgerectifier) * 1.57079633 + skew_r;
-            if bridgerectifier > 1.57079633 {
-                bridgerectifier = 1.57079633;
-            }
-            bridgerectifier = f64::sin(bridgerectifier) * 1.57079633;
-            if input_sample_r > 0.0 {
-                input_sample_r = input_sample_r * (-0.57079633 + skew_r)
-                    + bridgerectifier * (1.57079633 + skew_r);
-            } else {
-                input_sample_r = input_sample_r * (-0.57079633 + skew_r)
-                    - bridgerectifier * (1.57079633 + skew_r);
-            }
-            self.iir_sample_er =
-                self.iir_sample_er * (1.0 - offset_r * eq) + input_sample_r * (offset_r * eq);
-            input_sample_r -= self.iir_sample_er * basscut;
-            self.iir_sample_fr =
-                self.iir_sample_fr * (1.0 - offset_r * eq) + input_sample_r * (offset_r * eq);
-            input_sample_r = self.iir_sample_fr;
-            [input_sample_l, input_sample_r] =
-                self.ultrasonic.stage(4, [input_sample_l, input_sample_r]);
-            input_sample_l *= inputlevel;
-            skew_l /= 2.0;
-            offset_l = (1.0 + offset_l) / 2.0;
-            bridgerectifier = f64::abs(input_sample_l) + skew_l;
-            if bridgerectifier > 1.57079633 {
-                bridgerectifier = 1.57079633;
-            }
-            bridgerectifier = f64::sin(bridgerectifier) * 1.57079633;
-            if input_sample_l > 0.0 {
-                input_sample_l = input_sample_l * (-0.57079633 + skew_l)
-                    + bridgerectifier * (1.57079633 + skew_l);
-            } else {
-                input_sample_l = input_sample_l * (-0.57079633 + skew_l)
-                    - bridgerectifier * (1.57079633 + skew_l);
-            }
-            self.iir_sample_gl =
-                self.iir_sample_gl * (1.0 - offset_l * eq) + input_sample_l * (offset_l * eq);
-            input_sample_l = self.iir_sample_gl;
-            self.iir_sample_hl =
-                self.iir_sample_hl * (1.0 - offset_l * beq) + input_sample_l * (offset_l * beq);
-            input_sample_r *= inputlevel;
-            skew_r /= 2.0;
-            offset_r = (1.0 + offset_r) / 2.0;
-            bridgerectifier = f64::abs(input_sample_r) + skew_r;
-            if bridgerectifier > 1.57079633 {
-                bridgerectifier = 1.57079633;
-            }
-            bridgerectifier = f64::sin(bridgerectifier) * 1.57079633;
-            if input_sample_r > 0.0 {
-                input_sample_r = input_sample_r * (-0.57079633 + skew_r)
-                    + bridgerectifier * (1.57079633 + skew_r);
-            } else {
-                input_sample_r = input_sample_r * (-0.57079633 + skew_r)
-                    - bridgerectifier * (1.57079633 + skew_r);
-            }
-            self.iir_sample_gr =
-                self.iir_sample_gr * (1.0 - offset_r * eq) + input_sample_r * (offset_r * eq);
-            input_sample_r = self.iir_sample_gr;
-            self.iir_sample_hr =
-                self.iir_sample_hr * (1.0 - offset_r * beq) + input_sample_r * (offset_r * beq);
-            if self.count < 0 || self.count > 128 {
-                self.count = 128;
-            }
-            let result_bl: f64;
-            let result_br: f64;
-            if self.flip {
-                self.odd_l[(self.count + 128) as usize] = {
-                    self.odd_l[self.count as usize] = self.iir_sample_hl;
-                    self.odd_l[self.count as usize]
-                };
-                result_bl = self.odd_l[(self.count + down) as usize]
-                    + self.odd_l[(self.count + side) as usize]
-                    + self.odd_l[(self.count + diagonal) as usize];
-                self.odd_r[(self.count + 128) as usize] = {
-                    self.odd_r[self.count as usize] = self.iir_sample_hr;
-                    self.odd_r[self.count as usize]
-                };
-                result_br = self.odd_r[(self.count + down) as usize]
-                    + self.odd_r[(self.count + side) as usize]
-                    + self.odd_r[(self.count + diagonal) as usize];
-            } else {
-                self.even_l[(self.count + 128) as usize] = {
-                    self.even_l[self.count as usize] = self.iir_sample_hl;
-                    self.even_l[self.count as usize]
-                };
-                result_bl = self.even_l[(self.count + down) as usize]
-                    + self.even_l[(self.count + side) as usize]
-                    + self.even_l[(self.count + diagonal) as usize];
-                self.even_r[(self.count + 128) as usize] = {
-                    self.even_r[self.count as usize] = self.iir_sample_hr;
-                    self.even_r[self.count as usize]
-                };
-                result_br = self.even_r[(self.count + down) as usize]
-                    + self.even_r[(self.count + side) as usize]
-                    + self.even_r[(self.count + diagonal) as usize];
-            }
-            self.count -= 1;
-            self.iir_sample_il =
-                self.iir_sample_il * (1.0 - offset_l * beq) + result_bl * (offset_l * beq);
-            input_sample_l += self.iir_sample_il * bleed;
-            self.iir_sample_jl =
-                self.iir_sample_jl * (1.0 - offset_l * beq) + input_sample_l * (offset_l * beq);
-            input_sample_l += self.iir_sample_jl * bassfill;
-            input_sample_l = f64::sin(input_sample_l * outputlevel);
-            let mut randy: f64 = f64::from(self.noise.left) / noise::UINT_MAX * 0.04;
-            input_sample_l =
-                (input_sample_l * (1.0 - randy) + self.store_sample_l * randy) * outputlevel;
-            self.store_sample_l = input_sample_l;
-            self.iir_sample_ir =
-                self.iir_sample_ir * (1.0 - offset_r * beq) + result_br * (offset_r * beq);
-            input_sample_r += self.iir_sample_ir * bleed;
-            self.iir_sample_jr =
-                self.iir_sample_jr * (1.0 - offset_r * beq) + input_sample_r * (offset_r * beq);
-            input_sample_r += self.iir_sample_jr * bassfill;
-            input_sample_r = f64::sin(input_sample_r * outputlevel);
-            randy = f64::from(self.noise.right) / noise::UINT_MAX * 0.04;
-            input_sample_r =
-                (input_sample_r * (1.0 - randy) + self.store_sample_r * randy) * outputlevel;
-            self.store_sample_r = input_sample_r;
-            [input_sample_l, input_sample_r] =
-                self.ultrasonic.stage(5, [input_sample_l, input_sample_r]);
-            self.flip = !self.flip;
-            if wet != 1.0 {
-                input_sample_l = input_sample_l * wet + dry_sample_l * (1.0 - wet);
-                input_sample_r = input_sample_r * wet + dry_sample_r * (1.0 - wet);
-            }
-            if self.interpolation.advance() {
-                let mut temp: f64 = (input_sample_l + self.smooth_cab_al) / 3.0;
-                self.smooth_cab_al = input_sample_l;
-                input_sample_l = temp;
-                input_sample_l = self
-                    .cabinet_l
-                    .color(input_sample_l, 1.0, cabinets::BASS_AMP);
-                temp = (input_sample_l + self.smooth_cab_bl) / 3.0;
-                self.smooth_cab_bl = input_sample_l;
-                input_sample_l = temp / 4.0;
-                randy = f64::from(self.noise.left) / noise::UINT_MAX * 0.05;
-                dry_sample_l = ((input_sample_l * (1.0 - randy) + self.last_cab_sample_l * randy)
-                    * wet
-                    + dry_sample_l * (1.0 - wet))
-                    * outputlevel;
-                self.last_cab_sample_l = input_sample_l;
-                input_sample_l = dry_sample_l;
-                temp = (input_sample_r + self.smooth_cab_ar) / 3.0;
-                self.smooth_cab_ar = input_sample_r;
-                input_sample_r = temp;
-                input_sample_r = self
-                    .cabinet_r
-                    .color(input_sample_r, 1.0, cabinets::BASS_AMP);
-                temp = (input_sample_r + self.smooth_cab_br) / 3.0;
-                self.smooth_cab_br = input_sample_r;
-                input_sample_r = temp / 4.0;
-                randy = f64::from(self.noise.right) / noise::UINT_MAX * 0.05;
-                dry_sample_r = ((input_sample_r * (1.0 - randy) + self.last_cab_sample_r * randy)
-                    * wet
-                    + dry_sample_r * (1.0 - wet))
-                    * outputlevel;
-                self.last_cab_sample_r = input_sample_r;
-                input_sample_r = dry_sample_r;
-                self.interpolation.push([input_sample_l, input_sample_r]);
-            }
-            [input_sample_l, input_sample_r] = self.interpolation.frame();
-            input_sample_l = self
-                .interpolation
-                .smooth(input_sample_l, &mut self.smooth_l);
-            input_sample_r = self
-                .interpolation
-                .smooth(input_sample_r, &mut self.smooth_r);
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
-        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equal_inputs_keep_the_right_channels_stronger_skew() {
+        let mut amp = State::default();
+        // Remove random cabinet and output blending from the comparison.
+        let settings = amp::BassSettings {
+            drive: 2.1,
+            trim: 0.8,
+            eq: 0.4,
+            bleed: 0.05,
+            speaker_eq: 0.025,
+            fill: 0.7,
+            taps: amp::geometry(44100.0),
+            output: 0.8,
+        };
+        amp.ultrasonic.tune(amp::cutoff(0.8, 44100.0));
+        let [l, r] = amp.amplify([0.7; 2], [0.0; 2], &settings);
+        assert_ne!(l, r);
     }
 }

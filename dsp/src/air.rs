@@ -8,13 +8,13 @@ pub struct Gains {
 }
 
 #[derive(Debug)]
-pub(crate) struct Tuning {
+pub struct Tuning {
     ceiling: f64,
     balance: f64,
 }
 
 impl Tuning {
-    pub(crate) fn new(scale: f64) -> Self {
+    pub fn new(scale: f64) -> Self {
         Self {
             ceiling: 0.3 * scale.sqrt(),
             balance: 0.457 - 0.017 * scale,
@@ -49,9 +49,9 @@ impl Predictor {
         (x - ground) * gains.air + ground * gains.ground
     }
 
-    // ConsoleX uses the averaged ground for a second split before
-    // applying dynamics. Air3 and Air4 can remix the two bands here.
-    pub(crate) fn ground(&mut self, x: f64, tuning: &Tuning) -> f64 {
+    /// ConsoleX and Stonefire split the averaged ground into two more
+    /// bands before mixing it with the residual air.
+    pub fn ground(&mut self, x: f64, tuning: &Tuning) -> f64 {
         let [a, b, c, d] = self.history;
         let deltas = [a - x, b - a, c - b, d - c];
         let [first, second, third] = std::array::from_fn(|i| deltas[i + 1] - deltas[i]);
@@ -64,5 +64,61 @@ impl Predictor {
         let ground = (next + self.ground) * 0.5;
         self.ground = next;
         ground
+    }
+}
+
+/// Alternating resonator. Its phase selects which lower-frequency bank
+/// runs, before the high update in Air and after it in Air2.
+#[derive(Debug, Default)]
+pub struct Pair {
+    previous: f64,
+    even: f64,
+    odd: f64,
+    add_even: bool,
+}
+
+impl Pair {
+    pub fn bank(&self) -> usize {
+        usize::from(self.add_even)
+    }
+
+    #[inline]
+    pub fn process(&mut self, x: f64, level: f64, damping: f64) -> f64 {
+        let delta = self.previous - x;
+        self.previous = x;
+        let correction = if self.add_even {
+            self.even += delta;
+            self.odd -= delta;
+            self.even * level
+        } else {
+            self.odd += delta;
+            self.even -= delta;
+            self.odd * level
+        };
+        self.odd = (self.odd - (self.odd - self.even) / 256.0) / damping;
+        self.even = (self.even - (self.even - self.odd) / 256.0) / damping;
+        self.add_even = !self.add_even;
+        correction
+    }
+}
+
+/// Three phases transfer the two-sample difference between adjacent cells.
+#[derive(Debug, Default)]
+pub struct Triplet {
+    cells: [f64; 3],
+    history: [f64; 2],
+    phase: usize,
+}
+impl Triplet {
+    #[inline]
+    pub fn process(&mut self, x: f64, level: f64, damping: f64) -> f64 {
+        let delta = self.history[1] - x;
+        self.history = [x, self.history[0]];
+        self.cells[self.phase] += delta;
+        self.cells[(self.phase + 2) % 3] -= delta;
+        let correction = self.cells[self.phase] * level;
+        self.cells = self.cells.map(|v| v / damping);
+        self.phase = (self.phase + 1) % 3;
+        correction
     }
 }

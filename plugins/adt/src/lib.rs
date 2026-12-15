@@ -1,7 +1,7 @@
 //! ADT · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, noise, propagation};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise, propagation};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -19,9 +19,7 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 
 #[derive(Debug)]
 struct State {
-    p_l: Box<[f64]>,
-    p_r: Box<[f64]>,
-    gcount: i32,
+    line: propagation::ModulatedDelay<4800>,
     offset_a: f64,
     offset_b: f64,
     noise: noise::Stereo,
@@ -29,16 +27,8 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
         Self {
-            p_l: buffer(old.as_deref_mut().map(|s| &mut s.p_l), 0.0, 10000),
-            p_r: buffer(old.map(|s| &mut s.p_r), 0.0, 10000),
-            gcount: 0,
+            line: Default::default(),
             offset_a: 9001.0,
             offset_b: 9001.0,
             noise: noise::Stereo::default(),
@@ -62,7 +52,10 @@ fn approach(delay: &mut f64, target: f64) {
 
 impl Kernel<6> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        self.line.reset();
+        self.offset_a = 9001.0;
+        self.offset_b = 9001.0;
+        self.noise = noise::Stereo::default();
     }
 
     fn render(
@@ -81,28 +74,24 @@ impl Kernel<6> for State {
             let input = self.noise.input(*l, *r).map(|x| drive(x, gain));
             approach(&mut self.offset_a, targets[0]);
             approach(&mut self.offset_b, targets[1]);
-            if self.gcount < 1 {
-                self.gcount = 4800;
-            }
-            let write = self.gcount as usize;
+            self.line.record(input);
             let voices = [
                 (self.offset_a, level_a - 0.5),
                 (self.offset_b, level_b - 0.5),
             ];
-            let mix = |history: &mut [f64], sample: f64| {
-                history[write] = sample;
-                history[write + 4800] = sample;
-                let mut sum = 0.0;
-                for (offset, level) in voices {
-                    if level != 0.0 {
-                        sum += propagation::tap(history, write, offset) * level;
+            let mut sum = [0.0; 2];
+            for (offset, level) in voices {
+                if level != 0.0 {
+                    let tap = self.line.tap(offset);
+                    for ch in 0..2 {
+                        sum[ch] += tap[ch] * level;
                     }
                 }
-                let wet = (sample + sum).clamp(-1.0, 1.0).asin() * gain;
+            }
+            let frame = std::array::from_fn(|ch| {
+                let wet = (input[ch] + sum[ch]).clamp(-1.0, 1.0).asin() * gain;
                 if output < 1.0 { wet * output } else { wet }
-            };
-            let frame = [mix(&mut self.p_l, input[0]), mix(&mut self.p_r, input[1])];
-            self.gcount -= 1;
+            });
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

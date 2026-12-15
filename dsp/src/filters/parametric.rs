@@ -50,13 +50,7 @@ impl Band {
         for (stage, coefficients) in self.stages.iter_mut().zip(tuning.coefficients) {
             frame = std::array::from_fn(|ch| {
                 let x = frame[ch];
-                let feed = (coefficients.feedforward[0] * (1.0 + x * tuning.drive))
-                    .abs()
-                    .min(1.0);
-                let driven = Coefficients {
-                    feedforward: [feed, 0.0, -feed],
-                    feedback: coefficients.feedback,
-                };
+                let driven = coefficients.driven_bandpass(x, tuning.drive);
                 stage[ch].bandpass(x, driven)
             });
         }
@@ -68,6 +62,13 @@ impl Band {
                 out
             }
         })
+    }
+
+    pub(crate) fn scale_history(&mut self, gain: f64) {
+        for channel in self.stages.iter_mut().flatten() {
+            channel.z1 *= gain;
+            channel.z2 *= gain;
+        }
     }
 
     pub fn bound<const LIMIT: u16>(&mut self) {

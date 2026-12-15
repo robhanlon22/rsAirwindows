@@ -1,7 +1,7 @@
 //! MatrixVerb and Reverb. Four allpasses excite two banks of modulated
 //! delay lines. The first taps of the banks can feed into one another.
-use super::{Delay, four::diffuse};
-use crate::{Precision, biquad, noise};
+use super::{Delay, four::diffuse, tone::Filters};
+use crate::{Precision, noise};
 use std::array;
 
 const BASE: [usize; 13] = [79, 73, 71, 67, 61, 59, 53, 47, 43, 41, 37, 31, 29];
@@ -102,7 +102,7 @@ impl Channel {
 
 #[derive(Debug)]
 pub struct Tank {
-    filters: [biquad::Stereo; 3],
+    filters: Filters,
     channels: [Channel; 2],
     noise: noise::Stereo,
 }
@@ -145,25 +145,20 @@ impl Tank {
         right: &mut [f64],
     ) {
         let tuning = s.tune();
-        for (filter, resonance) in
-            self.filters
-                .iter_mut()
-                .zip([1.618033988749895, 0.6180339887498949, 0.5])
-        {
-            filter.tune_lowpass(s.cutoff, resonance);
-        }
-        let [input, body, output] = &mut self.filters;
+        self.filters
+            .tune(s.cutoff, 1.618033988749895, 0.6180339887498949);
         let [a, b] = &mut self.channels;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let first = input.left(a.delays[12].push(dry[0], tuning.lengths[12]));
-            let second = input.right(b.delays[12].push(dry[1], tuning.lengths[12]));
-            let first = body.left(a.process(first, &s, &tuning));
-            let second = body.right(b.process(second, &s, &tuning));
-            let mut frame = [
-                output.left(first.clamp(-1.0, 1.0).asin()),
-                output.right(second.clamp(-1.0, 1.0).asin()),
+            let input = self.filters.input([
+                a.delays[12].push(dry[0], tuning.lengths[12]),
+                b.delays[12].push(dry[1], tuning.lengths[12]),
+            ]);
+            let tail = [
+                a.process(input[0], &s, &tuning),
+                b.process(input[1], &s, &tuning),
             ];
+            let mut frame = self.filters.decode(tail);
             if s.wet != 1.0 {
                 frame[0] += dry[0] * (1.0 - s.wet);
                 frame[1] += dry[1] * (1.0 - s.wet);

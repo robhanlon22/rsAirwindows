@@ -1,7 +1,7 @@
 //! Melt · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -35,15 +35,9 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
         Self {
-            d_l: buffer(old.as_deref_mut().map(|s| &mut s.d_l), 0.0, 32002),
-            d_r: buffer(old.map(|s| &mut s.d_r), 0.0, 32002),
+            d_l: vec![0.0; 32002].into_boxed_slice(),
+            d_r: vec![0.0; 32002].into_boxed_slice(),
             combine_l: 0.0f32,
             combine_r: 0.0f32,
             scalefactor_l: 0.999f32,
@@ -58,7 +52,8 @@ impl State {
             noise: noise::Stereo::default(),
         }
     }
-
+}
+impl State {
     fn tune(&mut self, depth: f64, range: f64) {
         const RATIOS: [f64; 30] = [
             2.0, 3.0, 5.0, 7.0, 11.0, 13.0, 17.0, 19.0, 23.0, 29.0, 31.0, 37.0, 41.0, 43.0, 47.0,
@@ -105,7 +100,20 @@ fn combine(line: &[f32], positions: &[i32], scale: &mut f32, sum: &mut f32) -> f
 
 impl Kernel<4> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        self.d_l.fill(0.0);
+        self.d_r.fill(0.0);
+        self.combine_l = 0.0f32;
+        self.combine_r = 0.0f32;
+        self.scalefactor_l = 0.999f32;
+        self.scalefactor_r = 0.999f32;
+        self.min_tap = [0; 30];
+        self.max_tap = [0; 30];
+        self.position = [1; 30];
+        self.step_tap = [1; 30];
+        self.step_count = 0;
+        self.slow_count = 0;
+        self.gcount = 0;
+        self.noise = noise::Stereo::default();
     }
 
     fn render(

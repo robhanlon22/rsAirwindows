@@ -5,7 +5,7 @@
     reason = "Keep the rounded coefficients used by the original processor"
 )]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -126,7 +126,7 @@ impl Default for State {
         Self {
             channels: Default::default(),
             reference: [0.0; 6],
-            history: buffer(None, Frame::default(), MAX_WINDOW as usize + 5),
+            history: vec![Frame::default(); MAX_WINDOW as usize + 5].into_boxed_slice(),
             cursor: 1,
             noise: Default::default(),
         }

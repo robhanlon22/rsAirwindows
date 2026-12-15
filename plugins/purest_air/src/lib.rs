@@ -1,7 +1,7 @@
 //! PurestAir · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise, slew};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -14,127 +14,93 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
+struct Settings {
+    target: f64,
+    threshold: f64,
+    intensity: f64,
+}
+
+#[derive(Debug, Default)]
+struct Channel {
+    previous: f64,
+    older: f64,
+    gain: f64,
+}
+
+impl Channel {
+    fn track(&mut self, input: f64, settings: &Settings) {
+        let current = input - self.previous;
+        let earlier = self.previous - self.older;
+        // The current slope weights both differences.
+        let weight = current / 1.3;
+        let change = current * weight - earlier * weight;
+        let sense = (change * (change / 1.3)).abs() * settings.intensity;
+        self.gain += settings.target - sense;
+        self.gain = (self.gain * 0.5).max(-1.0);
+        self.older = self.previous;
+        self.previous = input;
+    }
+
+    fn process(&mut self, original: f64, input: f64, settings: &Settings) -> f64 {
+        // The midpoint is its own dry reference, so its residual is zero.
+        // Only the full sample can exceed the slew threshold.
+        let midpoint = (input + self.previous) / 2.0;
+        self.track(input, settings);
+        let limited = slew::limit(input, midpoint, input - midpoint, settings.threshold);
+        // PurestAir uses the host sample here, before denormal protection.
+        original + (original - limited) * self.gain
+    }
+}
+
 #[derive(Debug, Default)]
 struct State {
+    channels: [Channel; 2],
     noise: noise::Stereo,
-    last1_sample_l: f64,
-    halfway_sample_l: f64,
-    half_dry_sample_l: f64,
-    half_diff_sample_l: f64,
-    diff_sample_l: f64,
-    last_sample_l: f64,
-    s1_l: f64,
-    s2_l: f64,
-    s3_l: f64,
-    apply_l: f64,
-    last1_sample_r: f64,
-    halfway_sample_r: f64,
-    half_dry_sample_r: f64,
-    half_diff_sample_r: f64,
-    diff_sample_r: f64,
-    last_sample_r: f64,
-    s1_r: f64,
-    s2_r: f64,
-    s3_r: f64,
-    apply_r: f64,
 }
 
 impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        _rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_boost, control_limit, control_dry_wet] = params;
-        let mut apply_target = f64::from(control_boost) * 2.0 - 1.0;
-        let threshold = f64::powf(1.0 - f64::abs(apply_target), 3.0);
-        if apply_target > 0.0 {
-            apply_target *= 3.0;
+        let [boost, limit, wet] = params.map(f64::from);
+        let amount = boost * 2.0 - 1.0;
+        let settings = Settings {
+            target: if amount > 0.0 { amount * 3.0 } else { amount },
+            threshold: (1.0 - amount.abs()).powf(3.0),
+            intensity: limit.powf(2.0) * 5.0,
+        };
+        for (l, r) in left.iter_mut().zip(right) {
+            let original = [*l, *r];
+            let dry = self.noise.input(*l, *r);
+            let processed = std::array::from_fn(|ch| {
+                self.channels[ch].process(original[ch], dry[ch], &settings)
+            });
+            [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
         }
-        let intensity = f64::powf(f64::from(control_limit), 2.0) * 5.0;
-        let wet = f64::from(control_dry_wet);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
-            self.halfway_sample_l = (input_sample_l + self.last1_sample_l) / 2.0;
-            self.half_dry_sample_l = self.halfway_sample_l;
-            self.last1_sample_l = input_sample_l;
-            self.s3_l = self.s2_l;
-            self.s2_l = self.s1_l;
-            self.s1_l = input_sample_l;
-            let mut m1: f64 = (self.s1_l - self.s2_l) * ((self.s1_l - self.s2_l) / 1.3);
-            let mut m2: f64 = (self.s2_l - self.s3_l) * ((self.s1_l - self.s2_l) / 1.3);
-            let mut sense = f64::abs((m1 - m2) * ((m1 - m2) / 1.3)) * intensity;
-            self.apply_l += apply_target - sense;
-            self.apply_l *= 0.5;
-            if self.apply_l < -1.0 {
-                self.apply_l = -1.0;
-            }
-            let mut clamp: f64 = self.halfway_sample_l - self.half_dry_sample_l;
-            if clamp > threshold {
-                self.halfway_sample_l = self.last_sample_l + threshold;
-            }
-            if -clamp > threshold {
-                self.halfway_sample_l = self.last_sample_l - threshold;
-            }
-            self.last_sample_l = self.halfway_sample_l;
-            clamp = input_sample_l - self.last_sample_l;
-            if clamp > threshold {
-                input_sample_l = self.last_sample_l + threshold;
-            }
-            if -clamp > threshold {
-                input_sample_l = self.last_sample_l - threshold;
-            }
-            self.last_sample_l = input_sample_l;
-            self.diff_sample_l = *left_sample - input_sample_l;
-            self.half_diff_sample_l = self.half_dry_sample_l - self.halfway_sample_l;
-            input_sample_l =
-                *left_sample + (self.diff_sample_l + self.half_diff_sample_l) * self.apply_l;
-            self.halfway_sample_r = (input_sample_r + self.last1_sample_r) / 2.0;
-            self.half_dry_sample_r = self.halfway_sample_r;
-            self.last1_sample_r = input_sample_r;
-            self.s3_r = self.s2_r;
-            self.s2_r = self.s1_r;
-            self.s1_r = input_sample_r;
-            m1 = (self.s1_r - self.s2_r) * ((self.s1_r - self.s2_r) / 1.3);
-            m2 = (self.s2_r - self.s3_r) * ((self.s1_r - self.s2_r) / 1.3);
-            sense = f64::abs((m1 - m2) * ((m1 - m2) / 1.3)) * intensity;
-            self.apply_r += apply_target - sense;
-            self.apply_r *= 0.5;
-            if self.apply_r < -1.0 {
-                self.apply_r = -1.0;
-            }
-            clamp = self.halfway_sample_r - self.half_dry_sample_r;
-            if clamp > threshold {
-                self.halfway_sample_r = self.last_sample_r + threshold;
-            }
-            if -clamp > threshold {
-                self.halfway_sample_r = self.last_sample_r - threshold;
-            }
-            self.last_sample_r = self.halfway_sample_r;
-            clamp = input_sample_r - self.last_sample_r;
-            if clamp > threshold {
-                input_sample_r = self.last_sample_r + threshold;
-            }
-            if -clamp > threshold {
-                input_sample_r = self.last_sample_r - threshold;
-            }
-            self.last_sample_r = input_sample_r;
-            self.diff_sample_r = *right_sample - input_sample_r;
-            self.half_diff_sample_r = self.half_dry_sample_r - self.halfway_sample_r;
-            input_sample_r =
-                *right_sample + (self.diff_sample_r + self.half_diff_sample_r) * self.apply_r;
-            let mixed = math::mix(
-                [dry_sample_l, dry_sample_r],
-                [input_sample_l, input_sample_r],
-                wet,
-            );
-            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
-        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_cut_follows_input_midpoints_instead_of_previous_outputs() {
+        let mut channel = Channel {
+            gain: -1.0,
+            ..Default::default()
+        };
+        let cut = Settings {
+            target: -1.0,
+            threshold: 0.0,
+            intensity: 0.0,
+        };
+        assert_eq!(channel.process(1.0, 1.0, &cut), 0.5);
+        assert_eq!(channel.process(-1.0, -1.0, &cut), 0.0);
     }
 }

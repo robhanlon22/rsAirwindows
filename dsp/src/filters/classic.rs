@@ -2,6 +2,16 @@
 use super::{Bandpass, Coefficients, Highpass, Lowpass, Notch, Section};
 use crate::{Kernel, Precision, biquad, noise};
 
+/// The four one-based response modes shared by the Biquad family.
+pub fn tune(mode: usize, frequency: f64, resonance: f64) -> Coefficients {
+    match mode {
+        1 => Coefficients::tune::<Lowpass>(frequency, resonance),
+        2 => Coefficients::tune::<Highpass>(frequency, resonance),
+        3 => Coefficients::tune::<Bandpass>(frequency, resonance),
+        _ => Coefficients::tune::<Notch>(frequency, resonance),
+    }
+}
+
 #[derive(Debug)]
 pub struct Settings {
     coefficients: Coefficients,
@@ -12,12 +22,7 @@ impl Settings {
     pub fn new(mode: usize, frequency: f64, resonance: f64, wet: f64) -> Self {
         let f = (frequency * 0.499).max(0.0001);
         let q = resonance.max(0.0001);
-        let coefficients = match mode {
-            1 => Coefficients::tune::<Lowpass>(f, q),
-            2 => Coefficients::tune::<Highpass>(f, q),
-            3 => Coefficients::tune::<Bandpass>(f, q),
-            _ => Coefficients::tune::<Notch>(f, q),
-        };
+        let coefficients = tune(mode, f, q);
         Self { coefficients, wet }
     }
 
@@ -68,6 +73,7 @@ impl<const N: usize> Cascade<N> {
             let mut signal = dry.map(f64::sin);
             for stage in &mut self.stages {
                 signal = stage.filter::<false>(signal, settings.coefficients);
+                stage.bound::<4096>();
             }
             [*l, *r] = self.noise.output(settings.decode(signal, dry), precision);
         }
@@ -109,6 +115,7 @@ impl Kernel<4> for Interleaved {
             let dry = self.noise.input(*l, *r);
             let signal =
                 self.phases[self.phase].filter::<false>(dry.map(f64::sin), settings.coefficients);
+            self.phases[self.phase].bound::<4096>();
             self.phase ^= 1;
             [*l, *r] = self.noise.output(settings.decode(signal, dry), precision);
         }

@@ -21,13 +21,15 @@ impl Settings {
         }
     }
     fn coefficient(&self, sample: f64) -> f64 {
-        let tight = self.tightness;
-        let offset = if tight > 0.0 {
-            1.0 - tight + sample.abs() * tight
-        } else {
-            1.0 + tight + (1.0 - sample.abs()) * tight
-        };
-        offset.clamp(0.0, 1.0) * self.cutoff
+        offset(sample, self.tightness).clamp(0.0, 1.0) * self.cutoff
+    }
+}
+
+fn offset(sample: f64, tight: f64) -> f64 {
+    if tight > 0.0 {
+        1.0 - tight + sample.abs() * tight
+    } else {
+        1.0 + tight + (1.0 - sample.abs()) * tight
     }
 }
 
@@ -60,5 +62,70 @@ impl Filter {
                 .noise
                 .output(math::mix(input, filtered, settings.wet), precision);
         }
+    }
+}
+
+/// Lowpass2 and Highpass2 use a single input-dependent coefficient per lane
+/// for all four stages. An inactive pole retains its previous sample.
+#[derive(Debug, Default)]
+pub struct Cascade {
+    banks: [[[f64; 4]; 2]; 2],
+    current: usize,
+    noise: noise::Stereo,
+}
+
+impl Cascade {
+    pub fn process(
+        &mut self,
+        precision: Precision,
+        [cutoff, tight, poles, wet]: [f64; 4],
+        left: &mut [f64],
+        right: &mut [f64],
+        select: impl Fn(f64, f64) -> f64,
+    ) {
+        let cutoff = cutoff.clamp(1e-7, 1.0);
+        let tight = if tight < 0.0 { tight * 0.5 } else { tight };
+        let levels = math::stage_mix::<4>(poles);
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let filtered = std::array::from_fn(|ch| {
+                let mut sample = dry[ch];
+                let coefficient = offset(sample, tight).clamp(1e-7, 1.0) * cutoff;
+                for (low, level) in self.banks[self.current][ch].iter_mut().zip(levels) {
+                    if level == 0.0 {
+                        break;
+                    }
+                    *low = *low * (1.0 - coefficient) + sample * coefficient;
+                    sample = select(sample, *low) * level + sample * (1.0 - level);
+                }
+                sample
+            });
+            self.current ^= 1;
+            [*l, *r] = self.noise.output(math::mix(dry, filtered, wet), precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn inactive_poles_keep_both_interleaved_histories() {
+        let mut cascade = Cascade::default();
+        let mut run = |input, poles| {
+            let mut l = [input; 2];
+            let mut r = [input; 2];
+            cascade.process(
+                Precision::Double,
+                [0.5, 0.0, poles, 1.0],
+                &mut l,
+                &mut r,
+                |_, low| low,
+            );
+            l
+        };
+        assert_eq!(run(1.0, 0.5), [0.25; 2]);
+        assert_eq!(run(-1.0, 0.0), [-1.0; 2]);
+        assert_eq!(run(1.0, 0.5), [0.5; 2]);
     }
 }

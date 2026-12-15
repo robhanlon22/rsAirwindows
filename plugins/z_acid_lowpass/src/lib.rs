@@ -1,7 +1,7 @@
 //! ZAcidLowpass · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise, ramp};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, filters::drive, math, noise, ramp};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -17,235 +17,161 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-const BEZ_AL: usize = 0;
-const BEZ_AR: usize = 1;
-const BEZ_BL: usize = 2;
-const BEZ_BR: usize = 3;
-const BEZ_CL: usize = 4;
-const BEZ_CR: usize = 5;
-const BEZ_DL: usize = 6;
-const BEZ_DR: usize = 7;
-const BEZ_SAMP_L: usize = 8;
-const BEZ_SAMP_R: usize = 9;
-const BEZ_CYCLE: usize = 10;
-#[derive(Debug)]
-struct State {
-    bez_a: [f64; 11],
-    biquad_e: [f64; 15],
-    biquad_f: [f64; 15],
-    iir_sample_al: f64,
-    iir_sample_ar: f64,
-    cutoff_a: f64,
-    cutoff_b: f64,
-    over_a: f64,
-    over_b: f64,
-    under_a: f64,
-    under_b: f64,
-    meltdown_a: f64,
-    meltdown_b: f64,
-    in_trim_a: f64,
-    in_trim_b: f64,
-    out_trim_a: f64,
-    out_trim_b: f64,
-    noise: noise::Stereo,
+#[derive(Debug, Clone, Copy)]
+struct Settings {
+    cutoff: f64,
+    over: f64,
+    under: f64,
+    meltdown: f64,
+    drive: f64,
+    output: f64,
 }
 
-impl Default for State {
+impl Default for Settings {
     fn default() -> Self {
-        let mut state = Self {
-            bez_a: [0.0; 11],
-            biquad_e: [0.0; 15],
-            biquad_f: [0.0; 15],
-            iir_sample_al: 0.0,
-            iir_sample_ar: 0.0,
-            cutoff_a: 0.5,
-            cutoff_b: 0.5,
-            over_a: 0.0,
-            over_b: 0.0,
-            under_a: 1.0,
-            under_b: 1.0,
-            meltdown_a: 0.0,
-            meltdown_b: 0.0,
-            in_trim_a: 0.1,
-            in_trim_b: 0.1,
-            out_trim_a: 1.0,
-            out_trim_b: 1.0,
-            noise: noise::Stereo::default(),
-        };
-        state.bez_a[BEZ_CYCLE] = 1.0;
-        state
+        // The very first block ramps from the raw factory controls.
+        Self {
+            cutoff: 0.5,
+            over: 0.0,
+            under: 1.0,
+            meltdown: 0.0,
+            drive: 0.1,
+            output: 1.0,
+        }
     }
+}
+
+impl Settings {
+    fn new(params: &[f32; 6], scale: f64) -> Self {
+        let [cutoff, over, under, meltdown, input, output] = params.map(f64::from);
+        let mut cutoff = cutoff.powf(3.0) / scale;
+        cutoff /= 2.0 / scale.powf(0.5 - (scale - 1.0) * 0.0375);
+        Self {
+            cutoff: cutoff.clamp(0.0001, 1.0),
+            over,
+            under,
+            meltdown,
+            drive: drive::input_gain(input),
+            output,
+        }
+    }
+
+    fn interpolate(self, target: Self, ramp: ramp::Ramp) -> Self {
+        Self {
+            cutoff: ramp.between(self.cutoff, target.cutoff),
+            over: ramp.between(self.over, target.over),
+            under: ramp.between(self.under, target.under),
+            meltdown: ramp.between(self.meltdown, target.meltdown),
+            drive: ramp.between(self.drive, target.drive),
+            output: ramp.between(self.output, target.output),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Curve {
+    points: [f64; 4],
+    sum: f64,
+}
+
+impl Curve {
+    fn sample(&mut self, input: f64, settings: Settings, advance: bool, t: f64) -> f64 {
+        self.sum += input * settings.cutoff;
+        if advance {
+            let next = self.sum * (1.0 - settings.meltdown) + input * settings.meltdown;
+            self.sum = 0.0;
+            let [a, b, c, _] = self.points;
+            self.points = [next, a, b, c];
+        }
+        let low = self.interpolate(t);
+        (low * settings.under + (input - low) * settings.over) * settings.drive
+    }
+
+    fn interpolate(&self, t: f64) -> f64 {
+        let [a, b, c, d] = self.points;
+        let inverse = 1.0 - t;
+        d * inverse.powf(3.0)
+            + c * 3.0 * inverse.powf(2.0) * t
+            + b * 3.0 * inverse * t * t
+            + a * t.powf(3.0)
+    }
+}
+
+#[derive(Debug)]
+struct Split {
+    phase: f64,
+    curves: [Curve; 2],
+}
+
+impl Default for Split {
+    fn default() -> Self {
+        Self {
+            phase: 1.0,
+            curves: Default::default(),
+        }
+    }
+}
+
+impl Split {
+    fn process(&mut self, input: [f64; 2], settings: Settings) -> [f64; 2] {
+        self.phase += settings.cutoff;
+        let advance = self.phase > 1.0;
+        if advance {
+            self.phase -= 1.0;
+        }
+        let half = settings.cutoff * 0.5;
+        let t = self.phase * (1.0 - half.powf(1.0 / half));
+        std::array::from_fn(|ch| self.curves[ch].sample(input[ch], settings, advance, t))
+    }
+}
+
+#[derive(Debug, Default)]
+struct State {
+    previous: Settings,
+    split: Split,
+    output: drive::OutputStage,
+    noise: noise::Stereo,
 }
 
 impl Kernel<6> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 6],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[
-            control_cutoff,
-            control_over,
-            control_under,
-            control_meltdwn,
-            control_drive,
-            control_output,
-        ] = params;
-        let overallscale = math::scale(sample_rate);
-        self.cutoff_a = self.cutoff_b;
-        self.cutoff_b = f64::powf(f64::from(control_cutoff), 3.0) / overallscale;
-        self.cutoff_b /= 2.0 / f64::powf(overallscale, 0.5 - (overallscale - 1.0) * 0.0375);
-        self.cutoff_b = self.cutoff_b.clamp(0.0001, 1.0);
-        self.over_a = self.over_b;
-        self.over_b = f64::from(control_over);
-        self.under_a = self.under_b;
-        self.under_b = f64::from(control_under);
-        self.meltdown_a = self.meltdown_b;
-        self.meltdown_b = f64::from(control_meltdwn);
-        self.in_trim_a = self.in_trim_b;
-        self.in_trim_b = f64::from(control_drive) * 10.0;
-        self.in_trim_b *= self.in_trim_b;
-        self.in_trim_b *= self.in_trim_b;
-        self.out_trim_a = self.out_trim_b;
-        self.out_trim_b = f64::from(control_output);
-        let iir_amount_a: f64 = 0.00069 / overallscale;
-        self.biquad_f[0] = {
-            self.biquad_e[0] = 15500.0 / sample_rate;
-            self.biquad_e[0]
-        };
-        self.biquad_f[1] = {
-            self.biquad_e[1] = 0.935;
-            self.biquad_e[1]
-        };
-        let k = f64::tan(std::f64::consts::PI * self.biquad_e[0]);
-        let norm: f64 = 1.0 / (1.0 + k / self.biquad_e[1] + k * k);
-        self.biquad_e[2] = k * k * norm;
-        self.biquad_e[3] = 2.0 * self.biquad_e[2];
-        self.biquad_e[4] = self.biquad_e[2];
-        self.biquad_e[5] = 2.0 * (k * k - 1.0) * norm;
-        self.biquad_e[6] = (1.0 - k / self.biquad_e[1] + k * k) * norm;
-        for x in 0i32..7 {
-            self.biquad_f[x as usize] = self.biquad_e[x as usize];
-        }
-        for (left_sample, right_sample, ramp) in ramp::frames(left, right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let cutoff: f64 = ramp.between(self.cutoff_a, self.cutoff_b);
-            let over: f64 = ramp.between(self.over_a, self.over_b);
-            let under: f64 = ramp.between(self.under_a, self.under_b);
-            let meltdown: f64 = ramp.between(self.meltdown_a, self.meltdown_b);
-            let in_trim: f64 = ramp.between(self.in_trim_a, self.in_trim_b);
-            let out_trim: f64 = ramp.between(self.out_trim_a, self.out_trim_b);
-            let acid_trim: f64 = 1.0 - f64::powf(cutoff * 0.5, 1.0 / (cutoff * 0.5));
-            self.bez_a[BEZ_CYCLE] += cutoff;
-            self.bez_a[BEZ_SAMP_L] += input_sample_l * cutoff;
-            self.bez_a[BEZ_SAMP_R] += input_sample_r * cutoff;
-            if self.bez_a[BEZ_CYCLE] > 1.0 {
-                self.bez_a[BEZ_CYCLE] -= 1.0;
-                self.bez_a[BEZ_DL] = self.bez_a[BEZ_CL];
-                self.bez_a[BEZ_CL] = self.bez_a[BEZ_BL];
-                self.bez_a[BEZ_BL] = self.bez_a[BEZ_AL];
-                self.bez_a[BEZ_AL] =
-                    self.bez_a[BEZ_SAMP_L] * (1.0 - meltdown) + input_sample_l * meltdown;
-                self.bez_a[BEZ_SAMP_L] = 0.0;
-                self.bez_a[BEZ_DR] = self.bez_a[BEZ_CR];
-                self.bez_a[BEZ_CR] = self.bez_a[BEZ_BR];
-                self.bez_a[BEZ_BR] = self.bez_a[BEZ_AR];
-                self.bez_a[BEZ_AR] =
-                    self.bez_a[BEZ_SAMP_R] * (1.0 - meltdown) + input_sample_r * meltdown;
-                self.bez_a[BEZ_SAMP_R] = 0.0;
-            }
-            let x_: f64 = self.bez_a[BEZ_CYCLE] * acid_trim;
-            let mut mid_l: f64 = self.bez_a[BEZ_DL] * f64::powf(1.0 - x_, 3.0);
-            mid_l += self.bez_a[BEZ_CL] * 3.0 * f64::powf(1.0 - x_, 2.0) * x_;
-            mid_l += self.bez_a[BEZ_BL] * 3.0 * (1.0 - x_) * x_ * x_;
-            mid_l += self.bez_a[BEZ_AL] * f64::powf(x_, 3.0);
-            input_sample_l = mid_l * under + (input_sample_l - mid_l) * over;
-            let mut mid_r: f64 = self.bez_a[BEZ_DR] * f64::powf(1.0 - x_, 3.0);
-            mid_r += self.bez_a[BEZ_CR] * 3.0 * f64::powf(1.0 - x_, 2.0) * x_;
-            mid_r += self.bez_a[BEZ_BR] * 3.0 * (1.0 - x_) * x_ * x_;
-            mid_r += self.bez_a[BEZ_AR] * f64::powf(x_, 3.0);
-            input_sample_r = mid_r * under + (input_sample_r - mid_r) * over;
-            if in_trim != 1.0 {
-                input_sample_l *= in_trim;
-                input_sample_r *= in_trim;
-            }
-            if f64::abs(self.iir_sample_al) < 1.18e-37 {
-                self.iir_sample_al = 0.0;
-            }
-            self.iir_sample_al =
-                self.iir_sample_al * (1.0 - iir_amount_a) + input_sample_l * iir_amount_a;
-            input_sample_l -= self.iir_sample_al;
-            if f64::abs(self.iir_sample_ar) < 1.18e-37 {
-                self.iir_sample_ar = 0.0;
-            }
-            self.iir_sample_ar =
-                self.iir_sample_ar * (1.0 - iir_amount_a) + input_sample_r * iir_amount_a;
-            input_sample_r -= self.iir_sample_ar;
-            let mut out_sample: f64 = self.biquad_e[2] * input_sample_l
-                + self.biquad_e[3] * self.biquad_e[7]
-                + self.biquad_e[4] * self.biquad_e[8]
-                - self.biquad_e[5] * self.biquad_e[9]
-                - self.biquad_e[6] * self.biquad_e[10];
-            self.biquad_e[8] = self.biquad_e[7];
-            self.biquad_e[7] = input_sample_l;
-            input_sample_l = out_sample;
-            self.biquad_e[10] = self.biquad_e[9];
-            self.biquad_e[9] = input_sample_l;
-            out_sample = self.biquad_e[2] * input_sample_r
-                + self.biquad_e[3] * self.biquad_e[11]
-                + self.biquad_e[4] * self.biquad_e[12]
-                - self.biquad_e[5] * self.biquad_e[13]
-                - self.biquad_e[6] * self.biquad_e[14];
-            self.biquad_e[12] = self.biquad_e[11];
-            self.biquad_e[11] = input_sample_r;
-            input_sample_r = out_sample;
-            self.biquad_e[14] = self.biquad_e[13];
-            self.biquad_e[13] = input_sample_r;
-            input_sample_l = input_sample_l.clamp(-1.0, 1.0);
-            input_sample_l -= input_sample_l
-                * input_sample_l
-                * input_sample_l
-                * input_sample_l
-                * input_sample_l
-                * 0.1768;
-            input_sample_r = input_sample_r.clamp(-1.0, 1.0);
-            input_sample_r -= input_sample_r
-                * input_sample_r
-                * input_sample_r
-                * input_sample_r
-                * input_sample_r
-                * 0.1768;
-            out_sample = self.biquad_f[2] * input_sample_l
-                + self.biquad_f[3] * self.biquad_f[7]
-                + self.biquad_f[4] * self.biquad_f[8]
-                - self.biquad_f[5] * self.biquad_f[9]
-                - self.biquad_f[6] * self.biquad_f[10];
-            self.biquad_f[8] = self.biquad_f[7];
-            self.biquad_f[7] = input_sample_l;
-            input_sample_l = out_sample;
-            self.biquad_f[10] = self.biquad_f[9];
-            self.biquad_f[9] = input_sample_l;
-            out_sample = self.biquad_f[2] * input_sample_r
-                + self.biquad_f[3] * self.biquad_f[11]
-                + self.biquad_f[4] * self.biquad_f[12]
-                - self.biquad_f[5] * self.biquad_f[13]
-                - self.biquad_f[6] * self.biquad_f[14];
-            self.biquad_f[12] = self.biquad_f[11];
-            self.biquad_f[11] = input_sample_r;
-            input_sample_r = out_sample;
-            self.biquad_f[14] = self.biquad_f[13];
-            self.biquad_f[13] = input_sample_r;
-            if out_trim != 1.0 {
-                input_sample_l *= out_trim;
-                input_sample_r *= out_trim;
-            }
-            [*left_sample, *right_sample] = self
+        let target = Settings::new(params, math::scale(rate));
+        let previous = std::mem::replace(&mut self.previous, target);
+        let tuning = drive::OutputTuning::new(rate, (15500.0, 0.935), 1.0);
+        for (l, r, ramp) in ramp::frames(left, right) {
+            let input = self.noise.input(*l, *r);
+            let settings = previous.interpolate(target, ramp);
+            let driven = self.split.process(input, settings);
+            let shaped = self.output.process(driven, &tuning, drive::quintic);
+            [*l, *r] = self
                 .noise
-                .output([input_sample_l, input_sample_r], precision);
+                .output(shaped.map(|x| x * settings.output), precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cycle_accumulates_through_one_and_carries_the_remainder() {
+        let mut split = Split::default();
+        let settings = Settings::default();
+        split.process([1.0, 0.0], settings);
+        split.process([2.0, 0.0], settings);
+        assert_eq!(split.phase, 1.0);
+        assert_eq!(split.curves[0].points, [0.5, 0.0, 0.0, 0.0]);
+        split.process([3.0, 0.0], settings);
+        assert_eq!(split.phase, 0.5);
+        assert_eq!(split.curves[0].points, [2.5, 0.5, 0.0, 0.0]);
+        assert_eq!(split.curves[1].points, [0.0; 4]);
     }
 }
