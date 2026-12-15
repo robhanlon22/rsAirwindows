@@ -52,3 +52,26 @@ pub fn mix(dry: [f64; 2], processed: [f64; 2], wet: f64) -> [f64; 2] {
         std::array::from_fn(|i| processed[i] * wet + dry[i] * (1.0 - wet))
     }
 }
+
+/// The center of this control plays both signals at unity. The first half
+/// fades in the effect, the second half fades out the direct signal.
+#[derive(Debug)]
+pub struct WetDry {
+    wet: f64,
+    dry: f64,
+}
+
+impl WetDry {
+    pub fn new(control: f32) -> Self {
+        let wet = f64::from(control) * 2.0;
+        Self {
+            wet: wet.clamp(0.0, 1.0),
+            dry: (2.0 - wet).clamp(0.0, 1.0),
+        }
+    }
+
+    #[inline]
+    pub fn mix(&self, wet: [f64; 2], dry: [f64; 2]) -> [f64; 2] {
+        std::array::from_fn(|ch| wet[ch] * self.wet + dry[ch] * self.dry)
+    }
+}

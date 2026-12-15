@@ -59,19 +59,20 @@ impl Kernel<10> for State {
         let frequency = 0.9 / scale;
         let tuning = 0.618033988749894;
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
-            let output = std::array::from_fn(|i| {
-                let mut sample = input[i];
-                self.gate[i].track(sample, threshold);
-                for stage in 0..poles {
-                    sample = self
-                        .eq
-                        .equalize(i, stage, sample, &gains, frequency, tuning);
-                    sample *= drive;
-                    sample = self.stages[i][stage].apply(sample, purest::channel(sample));
+            let mut frame = self.noise.input(*l, *r);
+            for (gate, x) in self.gate.iter_mut().zip(frame) {
+                gate.track(x, threshold);
+            }
+            for stage in 0..poles {
+                frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
+                for (ch, x) in frame.iter_mut().enumerate() {
+                    let driven = *x * drive;
+                    *x = self.stages[ch][stage].apply(driven, purest::channel(driven));
                 }
-                sample = self.gate[i].apply(sample);
-                self.speaker[i].process(sample, low, high) * trim
+            }
+            let output = std::array::from_fn(|ch| {
+                let sample = self.gate[ch].apply(frame[ch]);
+                self.speaker[ch].process(sample, low, high) * trim
             });
             [*l, *r] = self.noise.output_decorrelated(output, precision);
         }

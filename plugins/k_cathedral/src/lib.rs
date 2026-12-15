@@ -4,7 +4,7 @@
 use airwindows_dsp::reverb::{
     Banks, Delay, Early, delay_banks, diffuse_five,
     hall::{CathedralInput, Row},
-    render::{Average, WetDry},
+    render::Average,
     reset_banks,
 };
 use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise, pear::Pole, resample};
@@ -151,7 +151,7 @@ impl Kernel<1> for State {
         right: &mut [f64],
     ) {
         let period = self.interpolation.configure(math::scale(sample_rate));
-        let mix = WetDry::new(wetness);
+        let mix = airwindows_dsp::math::WetDry::new(wetness);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             if self.interpolation.advance() {

@@ -1,7 +1,7 @@
 //! Pop · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -88,7 +88,7 @@ impl Default for State {
             channels: Default::default(),
             lane: 0,
             cursor: 0,
-            delay: buffer(None, [0.0; 2], 10001),
+            delay: vec![[0.0; 2]; 10001].into_boxed_slice(),
         }
     }
 }

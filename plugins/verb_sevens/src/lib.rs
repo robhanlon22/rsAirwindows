@@ -42,7 +42,7 @@ impl Default for State {
         Self {
             early: delay_banks(EARLY),
             feedback: [[0.0; 4]; 2],
-            late: LateMatrix::initialize(LATE_DELAYS, None),
+            late: LateMatrix::new(LATE_DELAYS),
             sampler: Default::default(),
             noise: Default::default(),
         }
@@ -75,7 +75,7 @@ impl Kernel<0> for State {
     fn reset(&mut self) {
         reset_banks(&mut self.early);
         self.feedback = [[0.0; 4]; 2];
-        self.late = LateMatrix::initialize(LATE_DELAYS, Some(&mut self.late));
+        self.late.reset();
         self.sampler = Default::default();
         self.noise = Default::default();
     }

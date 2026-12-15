@@ -1,11 +1,7 @@
 //! ToTape5 · Airwindows (MIT)
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::approx_constant,
-    reason = "Keep the rounded coefficients used by the original processor"
-)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clip, math, noise, tape::tone};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -21,181 +17,121 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
+const HEAD_GAIN: f64 = 0.6180339887498949;
+
+#[derive(Debug, Default)]
 struct State {
-    gcount: i32,
-    rateof: f64,
-    sweep: f64,
-    nextmax: f64,
-    hcount: i32,
-    flip: i32,
-    d_l: Box<[f64]>,
-    e_l: Box<[f64]>,
-    d_r: Box<[f64]>,
-    e_r: Box<[f64]>,
-    iir_mid_roller_al: f64,
-    iir_mid_roller_bl: f64,
-    iir_mid_roller_cl: f64,
-    iir_head_bump_al: f64,
-    iir_head_bump_bl: f64,
-    iir_head_bump_cl: f64,
-    iir_min_head_bump_l: f64,
-    iir_mid_roller_ar: f64,
-    iir_mid_roller_br: f64,
-    iir_mid_roller_cr: f64,
-    iir_head_bump_ar: f64,
-    iir_head_bump_br: f64,
-    iir_head_bump_cr: f64,
-    iir_min_head_bump_r: f64,
-    iir_sample_al: f64,
-    iir_sample_bl: f64,
-    iir_sample_cl: f64,
-    iir_sample_dl: f64,
-    iir_sample_el: f64,
-    iir_sample_fl: f64,
-    iir_sample_gl: f64,
-    iir_sample_hl: f64,
-    iir_sample_il: f64,
-    iir_sample_jl: f64,
-    iir_sample_kl: f64,
-    iir_sample_ll: f64,
-    iir_sample_ml: f64,
-    iir_sample_nl: f64,
-    iir_sample_ol: f64,
-    iir_sample_pl: f64,
-    iir_sample_ql: f64,
-    iir_sample_rl: f64,
-    iir_sample_sl: f64,
-    iir_sample_tl: f64,
-    iir_sample_ul: f64,
-    iir_sample_vl: f64,
-    iir_sample_wl: f64,
-    iir_sample_xl: f64,
-    iir_sample_yl: f64,
-    iir_sample_zl: f64,
-    iir_sample_ar: f64,
-    iir_sample_br: f64,
-    iir_sample_cr: f64,
-    iir_sample_dr: f64,
-    iir_sample_er: f64,
-    iir_sample_fr: f64,
-    iir_sample_gr: f64,
-    iir_sample_hr: f64,
-    iir_sample_ir: f64,
-    iir_sample_jr: f64,
-    iir_sample_kr: f64,
-    iir_sample_lr: f64,
-    iir_sample_mr: f64,
-    iir_sample_nr: f64,
-    iir_sample_or: f64,
-    iir_sample_pr: f64,
-    iir_sample_qr: f64,
-    iir_sample_rr: f64,
-    iir_sample_sr: f64,
-    iir_sample_tr: f64,
-    iir_sample_ur: f64,
-    iir_sample_vr: f64,
-    iir_sample_wr: f64,
-    iir_sample_xr: f64,
-    iir_sample_yr: f64,
-    iir_sample_zr: f64,
+    flutter: Flutter,
+    channels: [Channel; 2],
+    bank: usize,
     noise: noise::Stereo,
 }
 
-impl Default for State {
-    fn default() -> Self {
-        Self::initialize(None)
-    }
+#[derive(Debug)]
+struct Flutter {
+    // At 192 kHz the maximum offset is 8.71 samples, plus two interpolation taps.
+    history: [[f64; 2]; 11],
+    write: usize,
+    speed: f64,
+    target: f64,
+    sweep: f64,
 }
 
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
+impl Default for Flutter {
+    fn default() -> Self {
         Self {
-            gcount: 0,
-            rateof: 0.5,
+            history: [[0.0; 2]; 11],
+            write: 0,
+            speed: 0.5,
+            target: 0.5,
             sweep: 0.0,
-            nextmax: 0.5,
-            hcount: 0,
-            flip: 0,
-            d_l: buffer(old.as_deref_mut().map(|s| &mut s.d_l), 0.0, 1000),
-            e_l: buffer(old.as_deref_mut().map(|s| &mut s.e_l), 0.0, 1000),
-            d_r: buffer(old.as_deref_mut().map(|s| &mut s.d_r), 0.0, 1000),
-            e_r: buffer(old.map(|s| &mut s.e_r), 0.0, 1000),
-            iir_mid_roller_al: 0.0,
-            iir_mid_roller_bl: 0.0,
-            iir_mid_roller_cl: 0.0,
-            iir_head_bump_al: 0.0,
-            iir_head_bump_bl: 0.0,
-            iir_head_bump_cl: 0.0,
-            iir_min_head_bump_l: 0.0,
-            iir_mid_roller_ar: 0.0,
-            iir_mid_roller_br: 0.0,
-            iir_mid_roller_cr: 0.0,
-            iir_head_bump_ar: 0.0,
-            iir_head_bump_br: 0.0,
-            iir_head_bump_cr: 0.0,
-            iir_min_head_bump_r: 0.0,
-            iir_sample_al: 0.0,
-            iir_sample_bl: 0.0,
-            iir_sample_cl: 0.0,
-            iir_sample_dl: 0.0,
-            iir_sample_el: 0.0,
-            iir_sample_fl: 0.0,
-            iir_sample_gl: 0.0,
-            iir_sample_hl: 0.0,
-            iir_sample_il: 0.0,
-            iir_sample_jl: 0.0,
-            iir_sample_kl: 0.0,
-            iir_sample_ll: 0.0,
-            iir_sample_ml: 0.0,
-            iir_sample_nl: 0.0,
-            iir_sample_ol: 0.0,
-            iir_sample_pl: 0.0,
-            iir_sample_ql: 0.0,
-            iir_sample_rl: 0.0,
-            iir_sample_sl: 0.0,
-            iir_sample_tl: 0.0,
-            iir_sample_ul: 0.0,
-            iir_sample_vl: 0.0,
-            iir_sample_wl: 0.0,
-            iir_sample_xl: 0.0,
-            iir_sample_yl: 0.0,
-            iir_sample_zl: 0.0,
-            iir_sample_ar: 0.0,
-            iir_sample_br: 0.0,
-            iir_sample_cr: 0.0,
-            iir_sample_dr: 0.0,
-            iir_sample_er: 0.0,
-            iir_sample_fr: 0.0,
-            iir_sample_gr: 0.0,
-            iir_sample_hr: 0.0,
-            iir_sample_ir: 0.0,
-            iir_sample_jr: 0.0,
-            iir_sample_kr: 0.0,
-            iir_sample_lr: 0.0,
-            iir_sample_mr: 0.0,
-            iir_sample_nr: 0.0,
-            iir_sample_or: 0.0,
-            iir_sample_pr: 0.0,
-            iir_sample_qr: 0.0,
-            iir_sample_rr: 0.0,
-            iir_sample_sr: 0.0,
-            iir_sample_tr: 0.0,
-            iir_sample_ur: 0.0,
-            iir_sample_vr: 0.0,
-            iir_sample_wr: 0.0,
-            iir_sample_xr: 0.0,
-            iir_sample_yr: 0.0,
-            iir_sample_zr: 0.0,
-            noise: noise::Stereo::default(),
         }
     }
 }
 
-impl Kernel<6> for State {
-    fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+struct Motion {
+    depth: f64,
+    step: f64,
+    acceleration: f64,
+}
+
+impl Flutter {
+    fn process(&mut self, frame: [f64; 2], random: f64, motion: &Motion) -> [f64; 2] {
+        let write = self.write;
+        self.history[write] = frame;
+        self.write = (write + 1) % self.history.len();
+        if motion.depth == 0.0 {
+            return frame;
+        }
+        let offset = (1.0 + self.sweep.sin()) * motion.depth;
+        self.speed = self.target * motion.step + self.speed * (1.0 - motion.step);
+        self.sweep += self.speed * motion.step;
+        self.sweep += self.sweep * motion.acceleration;
+        if self.sweep >= std::f64::consts::TAU {
+            self.sweep = 0.0;
+            self.target = 0.02 + random * 0.98;
+        }
+        let tap =
+            |age: usize| self.history[(write + self.history.len() - age) % self.history.len()];
+        let age = offset.floor() as usize;
+        let fraction = offset - offset.floor();
+        let [a, b, c] = [tap(age), tap(age + 1), tap(age + 2)];
+        std::array::from_fn(|i| {
+            a[i] * (1.0 - fraction) + b[i] * fraction - c[i] * fraction * 0.2113248654051871
+        })
     }
+}
+
+#[derive(Debug, Default)]
+struct HeadDelay {
+    // floor(1.3 * 2.2 * 192000 / 44100) = 12, inclusive.
+    history: [f64; 13],
+    cursor: usize,
+}
+
+impl HeadDelay {
+    fn process(&mut self, head: f64, last: usize) -> f64 {
+        // Retuning can leave the old write slot beyond the new end. Wrap just
+        // the read head, retaining the write for when the delay grows again.
+        let next = self.cursor.checked_sub(1).unwrap_or(last).min(last);
+        let stored = head - self.history[next] * HEAD_GAIN;
+        self.history[self.cursor] = stored;
+        self.cursor = next;
+        // At length zero the return is the sample we just wrote.
+        stored + self.history[next]
+    }
+}
+
+#[derive(Debug, Default)]
+struct Channel {
+    mid: [f64; 3],
+    head: [f64; 3],
+    delay: HeadDelay,
+    boost: f64,
+    low: tone::Subsonic,
+}
+
+struct Tone {
+    head_gain: f64,
+    head_frequency: f64,
+    delay: usize,
+    cutoff: f64,
+    boost: f64,
+}
+
+impl Channel {
+    fn process(&mut self, input: f64, roll: &tone::Roll, tone: &Tone) -> f64 {
+        let loss = roll.highs(input, &mut self.mid);
+        let saturated = clip::sine(input - loss) * HEAD_GAIN;
+        let resonance = roll.resonance(input, &mut self.head, tone.head_frequency);
+        let head = self.delay.process(resonance, tone.delay);
+        let correction = loss - head * (tone.head_gain + self.boost);
+        self.boost = (self.boost * (1.0 - tone.cutoff) + saturated.abs() * tone.boost).min(0.01);
+        self.low.remove(saturated, tone.cutoff, correction)
+    }
+}
+
+impl Kernel<6> for State {
     fn render(
         &mut self,
         precision: Precision,
@@ -204,423 +140,77 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[
-            control_louder,
-            control_softer,
-            control_fatter,
-            control_flutter,
-            control_output,
-            control_dry_wet,
-        ] = params;
-        let overallscale = math::scale(sample_rate);
-        let fp_old: f64 = 0.6180339887498949;
-        let inputgain = f64::powf(f64::from(control_louder) + 1.0, 3.0);
-        let outputgain = f64::from(control_output);
-        let wet = f64::from(control_dry_wet);
-        let trim: f64 = 0.2113248654051871;
-        let soften_control = f64::powf(f64::from(control_softer), 2.0);
-        let temp_randy: f64 = 0.06 + soften_control / 10.0;
-        let roll_amount: f64 = (1.0 - soften_control * 0.45) / overallscale;
-        let mut head_bump_control = f64::powf(f64::from(control_fatter), 2.0);
-        let mut allpasstemp: i32;
-        let maxdelay: i32 = f64::floor((head_bump_control + 0.3) * 2.2 * overallscale) as i32;
-        head_bump_control *= f64::abs(head_bump_control);
-        let head_bump_freq: f64 = 0.044 / overallscale;
-        let iir_amount: f64 = 1e-06 / overallscale;
-        let alt_amount: f64 = 1.0 - iir_amount;
-        let iir_h_boost_amount: f64 = 0.0001 / overallscale;
-        let alt_h_boost_amount: f64 = 1.0 - iir_amount;
-        let depth = f64::powf(f64::from(control_flutter), 2.0) * overallscale;
-        let fluttertrim: f64 = 0.005 / overallscale;
-        let sweeptrim: f64 = 0.0006 * depth / overallscale;
-        let mut offset: f64;
-        let tupi: f64 = std::f64::consts::PI * 2.0;
-        let newrate: f64 = 0.005 / overallscale;
-        let oldrate: f64 = 1.0 - newrate;
-        let mut flutterrandy: f64;
-        let mut randy: f64;
-        let mut invrandy: f64;
-        let mut count: i32;
-        let mut highs_sample_l: f64 = 0.0;
-        let mut head_bump_l: f64;
-        let mut subtract_l: f64;
-        let mut bridgerectifier_l: f64;
-        let mut temp_sample_l: f64;
-        let mut highs_sample_r: f64 = 0.0;
-        let mut head_bump_r: f64;
-        let mut subtract_r: f64;
-        let mut bridgerectifier_r: f64;
-        let mut temp_sample_r: f64;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*left_sample, *right_sample);
-            let [mut input_sample_l, mut input_sample_r] = dry;
-            flutterrandy = f64::from(self.noise.left) / noise::UINT_MAX;
-            randy = flutterrandy * temp_randy;
-            invrandy = 1.0 - randy;
-            randy /= 2.0;
-            if self.gcount < 0 || self.gcount > 300 {
-                self.gcount = 300;
-            }
-            count = self.gcount;
-            self.d_l[(count + 301) as usize] = {
-                self.d_l[count as usize] = input_sample_l;
-                self.d_l[count as usize]
-            };
-            self.d_r[(count + 301) as usize] = {
-                self.d_r[count as usize] = input_sample_r;
-                self.d_r[count as usize]
-            };
-            self.gcount -= 1;
-            if depth != 0.0 {
-                offset = (1.0 + f64::sin(self.sweep)) * depth;
-                count = i32::wrapping_add(count, f64::floor(offset) as i32);
-                bridgerectifier_l =
-                    self.d_l[count as usize] * (1.0 - (offset - f64::floor(offset)));
-                bridgerectifier_l += self.d_l[(count + 1) as usize] * (offset - f64::floor(offset));
-                bridgerectifier_l -=
-                    self.d_l[(count + 2) as usize] * (offset - f64::floor(offset)) * trim;
-                bridgerectifier_r =
-                    self.d_r[count as usize] * (1.0 - (offset - f64::floor(offset)));
-                bridgerectifier_r += self.d_r[(count + 1) as usize] * (offset - f64::floor(offset));
-                bridgerectifier_r -=
-                    self.d_r[(count + 2) as usize] * (offset - f64::floor(offset)) * trim;
-                self.rateof = self.nextmax * newrate + self.rateof * oldrate;
-                self.sweep += self.rateof * fluttertrim;
-                self.sweep += self.sweep * sweeptrim;
-                if self.sweep >= tupi {
-                    self.sweep = 0.0;
-                    self.nextmax = 0.02 + flutterrandy * 0.98;
-                }
-                input_sample_l = bridgerectifier_l;
-                input_sample_r = bridgerectifier_r;
-            }
-            if inputgain != 1.0 {
-                input_sample_l *= inputgain;
-                input_sample_r *= inputgain;
-            }
-            if self.flip < 1 || self.flip > 3 {
-                self.flip = 1;
-            }
-            match self.flip {
-                1 => {
-                    self.iir_mid_roller_al =
-                        self.iir_mid_roller_al * (1.0 - roll_amount) + input_sample_l * roll_amount;
-                    self.iir_mid_roller_al = invrandy * self.iir_mid_roller_al
-                        + randy * self.iir_mid_roller_bl
-                        + randy * self.iir_mid_roller_cl;
-                    highs_sample_l = input_sample_l - self.iir_mid_roller_al;
-                    self.iir_head_bump_al += input_sample_l * 0.05;
-                    math::cubic_feedback(&mut self.iir_head_bump_al, head_bump_freq);
-                    self.iir_head_bump_al = invrandy * self.iir_head_bump_al
-                        + randy * self.iir_head_bump_bl
-                        + randy * self.iir_head_bump_cl;
-                    self.iir_mid_roller_ar =
-                        self.iir_mid_roller_ar * (1.0 - roll_amount) + input_sample_r * roll_amount;
-                    self.iir_mid_roller_ar = invrandy * self.iir_mid_roller_ar
-                        + randy * self.iir_mid_roller_br
-                        + randy * self.iir_mid_roller_cr;
-                    highs_sample_r = input_sample_r - self.iir_mid_roller_ar;
-                    self.iir_head_bump_ar += input_sample_r * 0.05;
-                    math::cubic_feedback(&mut self.iir_head_bump_ar, head_bump_freq);
-                    self.iir_head_bump_ar = invrandy * self.iir_head_bump_ar
-                        + randy * self.iir_head_bump_br
-                        + randy * self.iir_head_bump_cr;
-                }
-                2 => {
-                    self.iir_mid_roller_bl =
-                        self.iir_mid_roller_bl * (1.0 - roll_amount) + input_sample_l * roll_amount;
-                    self.iir_mid_roller_bl = randy * self.iir_mid_roller_al
-                        + invrandy * self.iir_mid_roller_bl
-                        + randy * self.iir_mid_roller_cl;
-                    highs_sample_l = input_sample_l - self.iir_mid_roller_bl;
-                    self.iir_head_bump_bl += input_sample_l * 0.05;
-                    math::cubic_feedback(&mut self.iir_head_bump_bl, head_bump_freq);
-                    self.iir_head_bump_bl = randy * self.iir_head_bump_al
-                        + invrandy * self.iir_head_bump_bl
-                        + randy * self.iir_head_bump_cl;
-                    self.iir_mid_roller_br =
-                        self.iir_mid_roller_br * (1.0 - roll_amount) + input_sample_r * roll_amount;
-                    self.iir_mid_roller_br = randy * self.iir_mid_roller_ar
-                        + invrandy * self.iir_mid_roller_br
-                        + randy * self.iir_mid_roller_cr;
-                    highs_sample_r = input_sample_r - self.iir_mid_roller_br;
-                    self.iir_head_bump_br += input_sample_r * 0.05;
-                    math::cubic_feedback(&mut self.iir_head_bump_br, head_bump_freq);
-                    self.iir_head_bump_br = randy * self.iir_head_bump_ar
-                        + invrandy * self.iir_head_bump_br
-                        + randy * self.iir_head_bump_cr;
-                }
-                3 => {
-                    self.iir_mid_roller_cl =
-                        self.iir_mid_roller_cl * (1.0 - roll_amount) + input_sample_l * roll_amount;
-                    self.iir_mid_roller_cl = randy * self.iir_mid_roller_al
-                        + randy * self.iir_mid_roller_bl
-                        + invrandy * self.iir_mid_roller_cl;
-                    highs_sample_l = input_sample_l - self.iir_mid_roller_cl;
-                    self.iir_head_bump_cl += input_sample_l * 0.05;
-                    math::cubic_feedback(&mut self.iir_head_bump_cl, head_bump_freq);
-                    self.iir_head_bump_cl = randy * self.iir_head_bump_al
-                        + randy * self.iir_head_bump_bl
-                        + invrandy * self.iir_head_bump_cl;
-                    self.iir_mid_roller_cr =
-                        self.iir_mid_roller_cr * (1.0 - roll_amount) + input_sample_r * roll_amount;
-                    self.iir_mid_roller_cr = randy * self.iir_mid_roller_ar
-                        + randy * self.iir_mid_roller_br
-                        + invrandy * self.iir_mid_roller_cr;
-                    highs_sample_r = input_sample_r - self.iir_mid_roller_cr;
-                    self.iir_head_bump_cr += input_sample_r * 0.05;
-                    math::cubic_feedback(&mut self.iir_head_bump_cr, head_bump_freq);
-                    self.iir_head_bump_cr = randy * self.iir_head_bump_ar
-                        + randy * self.iir_head_bump_br
-                        + invrandy * self.iir_head_bump_cr;
-                }
-                _ => {}
-            }
-            self.flip += 1;
-            subtract_l = highs_sample_l;
-            bridgerectifier_l = f64::abs(subtract_l) * 1.57079633;
-            if bridgerectifier_l > 1.57079633 {
-                bridgerectifier_l = 1.57079633;
-            }
-            bridgerectifier_l = 1.0 - f64::cos(bridgerectifier_l);
-            if subtract_l > 0.0 {
-                subtract_l = bridgerectifier_l;
-            }
-            if subtract_l < 0.0 {
-                subtract_l = -bridgerectifier_l;
-            }
-            input_sample_l -= subtract_l;
-            subtract_r = highs_sample_r;
-            bridgerectifier_r = f64::abs(subtract_r) * 1.57079633;
-            if bridgerectifier_r > 1.57079633 {
-                bridgerectifier_r = 1.57079633;
-            }
-            bridgerectifier_r = 1.0 - f64::cos(bridgerectifier_r);
-            if subtract_r > 0.0 {
-                subtract_r = bridgerectifier_r;
-            }
-            if subtract_r < 0.0 {
-                subtract_r = -bridgerectifier_r;
-            }
-            input_sample_r -= subtract_r;
-            bridgerectifier_l = f64::abs(input_sample_l);
-            if bridgerectifier_l > 1.57079633 {
-                bridgerectifier_l = 1.57079633;
-            }
-            bridgerectifier_l = f64::sin(bridgerectifier_l);
-            if input_sample_l > 0.0 {
-                input_sample_l = bridgerectifier_l;
-            }
-            if input_sample_l < 0.0 {
-                input_sample_l = -bridgerectifier_l;
-            }
-            bridgerectifier_r = f64::abs(input_sample_r);
-            if bridgerectifier_r > 1.57079633 {
-                bridgerectifier_r = 1.57079633;
-            }
-            bridgerectifier_r = f64::sin(bridgerectifier_r);
-            if input_sample_r > 0.0 {
-                input_sample_r = bridgerectifier_r;
-            }
-            if input_sample_r < 0.0 {
-                input_sample_r = -bridgerectifier_r;
-            }
-            head_bump_l = self.iir_head_bump_al + self.iir_head_bump_bl + self.iir_head_bump_cl;
-            head_bump_r = self.iir_head_bump_ar + self.iir_head_bump_br + self.iir_head_bump_cr;
-            allpasstemp = self.hcount - 1;
-            if allpasstemp < 0 || allpasstemp > maxdelay {
-                allpasstemp = maxdelay;
-            }
-            head_bump_l -= self.e_l[allpasstemp as usize] * fp_old;
-            self.e_l[self.hcount as usize] = head_bump_l;
-            input_sample_l *= fp_old;
-            head_bump_r -= self.e_r[allpasstemp as usize] * fp_old;
-            self.e_r[self.hcount as usize] = head_bump_r;
-            input_sample_r *= fp_old;
-            self.hcount -= 1;
-            if self.hcount < 0 || self.hcount > maxdelay {
-                self.hcount = maxdelay;
-            }
-            head_bump_l += self.e_l[self.hcount as usize];
-            head_bump_r += self.e_r[self.hcount as usize];
-            subtract_l -= head_bump_l * (head_bump_control + self.iir_min_head_bump_l);
-            subtract_r -= head_bump_r * (head_bump_control + self.iir_min_head_bump_r);
-            temp_sample_l = input_sample_l;
-            temp_sample_r = input_sample_r;
-            self.iir_min_head_bump_l = self.iir_min_head_bump_l * alt_h_boost_amount
-                + f64::abs(input_sample_l) * iir_h_boost_amount;
-            if self.iir_min_head_bump_l > 0.01 {
-                self.iir_min_head_bump_l = 0.01;
-            }
-            self.iir_min_head_bump_r = self.iir_min_head_bump_r * alt_h_boost_amount
-                + f64::abs(input_sample_r) * iir_h_boost_amount;
-            if self.iir_min_head_bump_r > 0.01 {
-                self.iir_min_head_bump_r = 0.01;
-            }
-            self.iir_sample_al = self.iir_sample_al * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_al;
-            subtract_l += self.iir_sample_al;
-            self.iir_sample_bl = self.iir_sample_bl * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_bl;
-            subtract_l += self.iir_sample_bl;
-            self.iir_sample_cl = self.iir_sample_cl * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_cl;
-            subtract_l += self.iir_sample_cl;
-            self.iir_sample_dl = self.iir_sample_dl * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_dl;
-            subtract_l += self.iir_sample_dl;
-            self.iir_sample_el = self.iir_sample_el * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_el;
-            subtract_l += self.iir_sample_el;
-            self.iir_sample_fl = self.iir_sample_fl * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_fl;
-            subtract_l += self.iir_sample_fl;
-            self.iir_sample_gl = self.iir_sample_gl * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_gl;
-            subtract_l += self.iir_sample_gl;
-            self.iir_sample_hl = self.iir_sample_hl * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_hl;
-            subtract_l += self.iir_sample_hl;
-            self.iir_sample_il = self.iir_sample_il * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_il;
-            subtract_l += self.iir_sample_il;
-            self.iir_sample_jl = self.iir_sample_jl * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_jl;
-            subtract_l += self.iir_sample_jl;
-            self.iir_sample_kl = self.iir_sample_kl * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_kl;
-            subtract_l += self.iir_sample_kl;
-            self.iir_sample_ll = self.iir_sample_ll * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_ll;
-            subtract_l += self.iir_sample_ll;
-            self.iir_sample_ml = self.iir_sample_ml * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_ml;
-            subtract_l += self.iir_sample_ml;
-            self.iir_sample_nl = self.iir_sample_nl * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_nl;
-            subtract_l += self.iir_sample_nl;
-            self.iir_sample_ol = self.iir_sample_ol * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_ol;
-            subtract_l += self.iir_sample_ol;
-            self.iir_sample_pl = self.iir_sample_pl * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_pl;
-            subtract_l += self.iir_sample_pl;
-            self.iir_sample_ql = self.iir_sample_ql * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_ql;
-            subtract_l += self.iir_sample_ql;
-            self.iir_sample_rl = self.iir_sample_rl * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_rl;
-            subtract_l += self.iir_sample_rl;
-            self.iir_sample_sl = self.iir_sample_sl * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_sl;
-            subtract_l += self.iir_sample_sl;
-            self.iir_sample_tl = self.iir_sample_tl * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_tl;
-            subtract_l += self.iir_sample_tl;
-            self.iir_sample_ul = self.iir_sample_ul * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_ul;
-            subtract_l += self.iir_sample_ul;
-            self.iir_sample_vl = self.iir_sample_vl * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_vl;
-            subtract_l += self.iir_sample_vl;
-            self.iir_sample_wl = self.iir_sample_wl * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_wl;
-            subtract_l += self.iir_sample_wl;
-            self.iir_sample_xl = self.iir_sample_xl * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_xl;
-            subtract_l += self.iir_sample_xl;
-            self.iir_sample_yl = self.iir_sample_yl * alt_amount + temp_sample_l * iir_amount;
-            temp_sample_l -= self.iir_sample_yl;
-            subtract_l += self.iir_sample_yl;
-            self.iir_sample_zl = self.iir_sample_zl * alt_amount + temp_sample_l * iir_amount;
-
-            subtract_l += self.iir_sample_zl;
-            self.iir_sample_ar = self.iir_sample_ar * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_ar;
-            subtract_r += self.iir_sample_ar;
-            self.iir_sample_br = self.iir_sample_br * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_br;
-            subtract_r += self.iir_sample_br;
-            self.iir_sample_cr = self.iir_sample_cr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_cr;
-            subtract_r += self.iir_sample_cr;
-            self.iir_sample_dr = self.iir_sample_dr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_dr;
-            subtract_r += self.iir_sample_dr;
-            self.iir_sample_er = self.iir_sample_er * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_er;
-            subtract_r += self.iir_sample_er;
-            self.iir_sample_fr = self.iir_sample_fr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_fr;
-            subtract_r += self.iir_sample_fr;
-            self.iir_sample_gr = self.iir_sample_gr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_gr;
-            subtract_r += self.iir_sample_gr;
-            self.iir_sample_hr = self.iir_sample_hr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_hr;
-            subtract_r += self.iir_sample_hr;
-            self.iir_sample_ir = self.iir_sample_ir * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_ir;
-            subtract_r += self.iir_sample_ir;
-            self.iir_sample_jr = self.iir_sample_jr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_jr;
-            subtract_r += self.iir_sample_jr;
-            self.iir_sample_kr = self.iir_sample_kr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_kr;
-            subtract_r += self.iir_sample_kr;
-            self.iir_sample_lr = self.iir_sample_lr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_lr;
-            subtract_r += self.iir_sample_lr;
-            self.iir_sample_mr = self.iir_sample_mr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_mr;
-            subtract_r += self.iir_sample_mr;
-            self.iir_sample_nr = self.iir_sample_nr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_nr;
-            subtract_r += self.iir_sample_nr;
-            self.iir_sample_or = self.iir_sample_or * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_or;
-            subtract_r += self.iir_sample_or;
-            self.iir_sample_pr = self.iir_sample_pr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_pr;
-            subtract_r += self.iir_sample_pr;
-            self.iir_sample_qr = self.iir_sample_qr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_qr;
-            subtract_r += self.iir_sample_qr;
-            self.iir_sample_rr = self.iir_sample_rr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_rr;
-            subtract_r += self.iir_sample_rr;
-            self.iir_sample_sr = self.iir_sample_sr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_sr;
-            subtract_r += self.iir_sample_sr;
-            self.iir_sample_tr = self.iir_sample_tr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_tr;
-            subtract_r += self.iir_sample_tr;
-            self.iir_sample_ur = self.iir_sample_ur * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_ur;
-            subtract_r += self.iir_sample_ur;
-            self.iir_sample_vr = self.iir_sample_vr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_vr;
-            subtract_r += self.iir_sample_vr;
-            self.iir_sample_wr = self.iir_sample_wr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_wr;
-            subtract_r += self.iir_sample_wr;
-            self.iir_sample_xr = self.iir_sample_xr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_xr;
-            subtract_r += self.iir_sample_xr;
-            self.iir_sample_yr = self.iir_sample_yr * alt_amount + temp_sample_r * iir_amount;
-            temp_sample_r -= self.iir_sample_yr;
-            subtract_r += self.iir_sample_yr;
-            self.iir_sample_zr = self.iir_sample_zr * alt_amount + temp_sample_r * iir_amount;
-
-            subtract_r += self.iir_sample_zr;
-            input_sample_l -= subtract_l;
-            input_sample_r -= subtract_r;
-            if outputgain != 1.0 {
-                input_sample_l *= outputgain;
-                input_sample_r *= outputgain;
-            }
-            let mixed = math::mix(dry, [input_sample_l, input_sample_r], wet);
-            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
+        let [louder, softer, fatter, flutter, output, wet] = params.map(f64::from);
+        let scale = math::scale(sample_rate);
+        let gain = (louder + 1.0).powf(3.0);
+        let soften = softer.powf(2.0);
+        let spread = 0.06 + soften / 10.0;
+        let roll_amount = (1.0 - soften * 0.45) / scale;
+        let head = fatter.powf(2.0);
+        let tone = Tone {
+            head_gain: head * head.abs(),
+            head_frequency: 0.044 / scale,
+            delay: ((head + 0.3) * 2.2 * scale).floor() as usize,
+            cutoff: 1e-6 / scale,
+            boost: 0.0001 / scale,
+        };
+        let depth = flutter.powf(2.0) * scale;
+        let motion = Motion {
+            depth,
+            step: 0.005 / scale,
+            acceleration: 0.0006 * depth / scale,
+        };
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let random = f64::from(self.noise.left) / noise::UINT_MAX;
+            let input = self.flutter.process(dry, random, &motion);
+            let roll = tone::Roll::new(self.bank, random * spread, roll_amount);
+            let frame = std::array::from_fn(|i| {
+                self.channels[i].process(input[i] * gain, &roll, &tone) * output
+            });
+            self.bank = (self.bank + 1) % 3;
+            [*l, *r] = self.noise.output(math::mix(dry, frame, wet), precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn head_delay_writes_before_wrap_and_reads_again_at_zero_length() {
+        let mut delay = HeadDelay::default();
+        assert_eq!(delay.process(1.0, 12), 1.0);
+        assert_eq!(delay.process(0.25, 0), 0.25 - HEAD_GAIN + 1.0);
+        assert_eq!(
+            delay.process(0.0, 12),
+            (0.25 - HEAD_GAIN) * (1.0 - HEAD_GAIN)
+        );
+        let mut zero = HeadDelay::default();
+        assert_eq!(zero.process(1.0, 0), 2.0);
+        assert_eq!(zero.process(0.0, 0), -2.0 * HEAD_GAIN);
+    }
+
+    #[test]
+    fn bypass_keeps_writing_and_the_oldest_flutter_tap_survives_wrap() {
+        let mut delay = Flutter::default();
+        let mut motion = Motion {
+            depth: 0.0,
+            step: 0.0,
+            acceleration: 0.0,
+        };
+        let impulse = [1.0, -1.0];
+        for _ in 0..10 {
+            delay.process([0.0; 2], 0.0, &motion);
+        }
+        assert_eq!(delay.process(impulse, 0.0, &motion), impulse);
+        for _ in 0..9 {
+            delay.process([0.0; 2], 0.0, &motion);
+        }
+        delay.sweep = std::f64::consts::FRAC_PI_2;
+        motion.depth = 4.25;
+        let tap = 0.5 * 0.2113248654051871;
+        assert_eq!(delay.process([0.0; 2], 0.0, &motion), [-tap, tap]);
     }
 }

@@ -1,7 +1,7 @@
 //! ADClip7 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, buffer, clip, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, clip, math, noise};
 
 const MODES: Menu = Menu::new(&["Normal", "Atten", "Clips"]);
 
@@ -43,7 +43,7 @@ struct Channel {
 impl Default for Channel {
     fn default() -> Self {
         Self {
-            history: buffer(None, 0.0, SPAN * 2 + 1),
+            history: vec![0.0; SPAN * 2 + 1].into_boxed_slice(),
             previous: 0.0,
             ceiling: 0.99,
             low: 0.0,

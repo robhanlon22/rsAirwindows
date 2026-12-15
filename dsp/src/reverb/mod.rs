@@ -13,6 +13,7 @@ pub mod modulated;
 pub mod mv;
 pub mod render;
 pub mod stage;
+mod tone;
 pub mod ultralight;
 pub mod verbity;
 pub mod wide;

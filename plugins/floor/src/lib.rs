@@ -20,270 +20,64 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 
 #[derive(Debug, Default)]
 struct State {
-    iir_sample1_al: f64,
-    iir_sample1_bl: f64,
-    iir_sample1_cl: f64,
-    iir_sample1_dl: f64,
-    iir_sample1_el: f64,
-    iir_sample1_ar: f64,
-    iir_sample1_br: f64,
-    iir_sample1_cr: f64,
-    iir_sample1_dr: f64,
-    iir_sample1_er: f64,
+    channels: [[f64; 5]; 2],
     noise: noise::Stereo,
+}
+
+fn shape_low(mut x: f64, stages: &mut [f64; 5], amount: f64, trim: f64) -> f64 {
+    const TIGHT: f64 = -1.0 / 3.0;
+    for low in stages {
+        let offset = (1.0 + TIGHT + (1.0 - x.abs()) * TIGHT).clamp(0.0, 1.0);
+        let cutoff = offset * amount;
+        *low = *low * (1.0 - cutoff) + x * cutoff;
+        x -= *low;
+        // These are successive operations. Large negative values may
+        // cross zero on the first sine and go through the second as well.
+        let mut shaped = *low;
+        if shaped < 0.0 {
+            shaped = -(-shaped * 1.5707963267949).sin();
+        }
+        if shaped > 0.0 {
+            shaped = (shaped * 1.5707963267949).sin();
+        }
+        x += shaped - *low;
+        x *= trim;
+    }
+    x
+}
+fn drive(x: f64, density: f64) -> f64 {
+    let x = x.clamp(-1.0, 1.0);
+    let curve = (x.abs() * 1.57079633).sin() * 1.57079633;
+    let gain = (x.abs() * (1.0 - density) + curve * density).sin() * density;
+    if x > 0.0 {
+        x * (1.0 - density) + gain
+    } else {
+        x * (1.0 - density) - gain
+    }
 }
 
 impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_floor, control_drive, control_dry_wet] = params;
-        let overallscale = math::scale(sample_rate);
-        let setting = f64::powf(f64::from(control_floor), 2.0);
-        let mut iir_amount: f64 = setting / 4.0 / overallscale;
-        let mut tight: f64 = -1.0;
-        let gaintrim: f64 = 1.0 + setting / 4.0;
-        let mut offset: f64;
-        let mut lows: f64;
-        let density = f64::from(control_drive);
-        let mut bridgerectifier: f64;
-        let mut temp: f64;
-        iir_amount += iir_amount * tight * tight;
-        tight /= 3.0;
-        iir_amount = iir_amount.clamp(0.0, 1.0);
-        let wet = f64::from(control_dry_wet);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*left_sample, *right_sample);
-            let [mut input_sample_l, mut input_sample_r] = dry;
-            if tight > 0.0 {
-                offset = 1.0 - tight + f64::abs(input_sample_l) * tight;
-            } else {
-                offset = 1.0 + tight + (1.0 - f64::abs(input_sample_l)) * tight;
-            }
-            offset = offset.clamp(0.0, 1.0);
-            self.iir_sample1_al = self.iir_sample1_al * (1.0 - offset * iir_amount)
-                + input_sample_l * (offset * iir_amount);
-            lows = self.iir_sample1_al;
-            input_sample_l -= lows;
-            temp = lows;
-            if lows < 0.0 {
-                lows = -f64::sin(-lows * 1.5707963267949);
-            }
-            if lows > 0.0 {
-                lows = f64::sin(lows * 1.5707963267949);
-            }
-            lows -= temp;
-            input_sample_l += lows;
-            input_sample_l *= gaintrim;
-            if tight > 0.0 {
-                offset = 1.0 - tight + f64::abs(input_sample_l) * tight;
-            } else {
-                offset = 1.0 + tight + (1.0 - f64::abs(input_sample_l)) * tight;
-            }
-            offset = offset.clamp(0.0, 1.0);
-            self.iir_sample1_bl = self.iir_sample1_bl * (1.0 - offset * iir_amount)
-                + input_sample_l * (offset * iir_amount);
-            lows = self.iir_sample1_bl;
-            input_sample_l -= lows;
-            temp = lows;
-            if lows < 0.0 {
-                lows = -f64::sin(-lows * 1.5707963267949);
-            }
-            if lows > 0.0 {
-                lows = f64::sin(lows * 1.5707963267949);
-            }
-            lows -= temp;
-            input_sample_l += lows;
-            input_sample_l *= gaintrim;
-            if tight > 0.0 {
-                offset = 1.0 - tight + f64::abs(input_sample_l) * tight;
-            } else {
-                offset = 1.0 + tight + (1.0 - f64::abs(input_sample_l)) * tight;
-            }
-            offset = offset.clamp(0.0, 1.0);
-            self.iir_sample1_cl = self.iir_sample1_cl * (1.0 - offset * iir_amount)
-                + input_sample_l * (offset * iir_amount);
-            lows = self.iir_sample1_cl;
-            input_sample_l -= lows;
-            temp = lows;
-            if lows < 0.0 {
-                lows = -f64::sin(-lows * 1.5707963267949);
-            }
-            if lows > 0.0 {
-                lows = f64::sin(lows * 1.5707963267949);
-            }
-            lows -= temp;
-            input_sample_l += lows;
-            input_sample_l *= gaintrim;
-            if tight > 0.0 {
-                offset = 1.0 - tight + f64::abs(input_sample_l) * tight;
-            } else {
-                offset = 1.0 + tight + (1.0 - f64::abs(input_sample_l)) * tight;
-            }
-            offset = offset.clamp(0.0, 1.0);
-            self.iir_sample1_dl = self.iir_sample1_dl * (1.0 - offset * iir_amount)
-                + input_sample_l * (offset * iir_amount);
-            lows = self.iir_sample1_dl;
-            input_sample_l -= lows;
-            temp = lows;
-            if lows < 0.0 {
-                lows = -f64::sin(-lows * 1.5707963267949);
-            }
-            if lows > 0.0 {
-                lows = f64::sin(lows * 1.5707963267949);
-            }
-            lows -= temp;
-            input_sample_l += lows;
-            input_sample_l *= gaintrim;
-            if tight > 0.0 {
-                offset = 1.0 - tight + f64::abs(input_sample_l) * tight;
-            } else {
-                offset = 1.0 + tight + (1.0 - f64::abs(input_sample_l)) * tight;
-            }
-            offset = offset.clamp(0.0, 1.0);
-            self.iir_sample1_el = self.iir_sample1_el * (1.0 - offset * iir_amount)
-                + input_sample_l * (offset * iir_amount);
-            lows = self.iir_sample1_el;
-            input_sample_l -= lows;
-            temp = lows;
-            if lows < 0.0 {
-                lows = -f64::sin(-lows * 1.5707963267949);
-            }
-            if lows > 0.0 {
-                lows = f64::sin(lows * 1.5707963267949);
-            }
-            lows -= temp;
-            input_sample_l += lows;
-            input_sample_l *= gaintrim;
-            if tight > 0.0 {
-                offset = 1.0 - tight + f64::abs(input_sample_r) * tight;
-            } else {
-                offset = 1.0 + tight + (1.0 - f64::abs(input_sample_r)) * tight;
-            }
-            offset = offset.clamp(0.0, 1.0);
-            self.iir_sample1_ar = self.iir_sample1_ar * (1.0 - offset * iir_amount)
-                + input_sample_r * (offset * iir_amount);
-            lows = self.iir_sample1_ar;
-            input_sample_r -= lows;
-            temp = lows;
-            if lows < 0.0 {
-                lows = -f64::sin(-lows * 1.5707963267949);
-            }
-            if lows > 0.0 {
-                lows = f64::sin(lows * 1.5707963267949);
-            }
-            lows -= temp;
-            input_sample_r += lows;
-            input_sample_r *= gaintrim;
-            if tight > 0.0 {
-                offset = 1.0 - tight + f64::abs(input_sample_r) * tight;
-            } else {
-                offset = 1.0 + tight + (1.0 - f64::abs(input_sample_r)) * tight;
-            }
-            offset = offset.clamp(0.0, 1.0);
-            self.iir_sample1_br = self.iir_sample1_br * (1.0 - offset * iir_amount)
-                + input_sample_r * (offset * iir_amount);
-            lows = self.iir_sample1_br;
-            input_sample_r -= lows;
-            temp = lows;
-            if lows < 0.0 {
-                lows = -f64::sin(-lows * 1.5707963267949);
-            }
-            if lows > 0.0 {
-                lows = f64::sin(lows * 1.5707963267949);
-            }
-            lows -= temp;
-            input_sample_r += lows;
-            input_sample_r *= gaintrim;
-            if tight > 0.0 {
-                offset = 1.0 - tight + f64::abs(input_sample_r) * tight;
-            } else {
-                offset = 1.0 + tight + (1.0 - f64::abs(input_sample_r)) * tight;
-            }
-            offset = offset.clamp(0.0, 1.0);
-            self.iir_sample1_cr = self.iir_sample1_cr * (1.0 - offset * iir_amount)
-                + input_sample_r * (offset * iir_amount);
-            lows = self.iir_sample1_cr;
-            input_sample_r -= lows;
-            temp = lows;
-            if lows < 0.0 {
-                lows = -f64::sin(-lows * 1.5707963267949);
-            }
-            if lows > 0.0 {
-                lows = f64::sin(lows * 1.5707963267949);
-            }
-            lows -= temp;
-            input_sample_r += lows;
-            input_sample_r *= gaintrim;
-            if tight > 0.0 {
-                offset = 1.0 - tight + f64::abs(input_sample_r) * tight;
-            } else {
-                offset = 1.0 + tight + (1.0 - f64::abs(input_sample_r)) * tight;
-            }
-            offset = offset.clamp(0.0, 1.0);
-            self.iir_sample1_dr = self.iir_sample1_dr * (1.0 - offset * iir_amount)
-                + input_sample_r * (offset * iir_amount);
-            lows = self.iir_sample1_dr;
-            input_sample_r -= lows;
-            temp = lows;
-            if lows < 0.0 {
-                lows = -f64::sin(-lows * 1.5707963267949);
-            }
-            if lows > 0.0 {
-                lows = f64::sin(lows * 1.5707963267949);
-            }
-            lows -= temp;
-            input_sample_r += lows;
-            input_sample_r *= gaintrim;
-            if tight > 0.0 {
-                offset = 1.0 - tight + f64::abs(input_sample_r) * tight;
-            } else {
-                offset = 1.0 + tight + (1.0 - f64::abs(input_sample_r)) * tight;
-            }
-            offset = offset.clamp(0.0, 1.0);
-            self.iir_sample1_er = self.iir_sample1_er * (1.0 - offset * iir_amount)
-                + input_sample_r * (offset * iir_amount);
-            lows = self.iir_sample1_er;
-            input_sample_r -= lows;
-            temp = lows;
-            if lows < 0.0 {
-                lows = -f64::sin(-lows * 1.5707963267949);
-            }
-            if lows > 0.0 {
-                lows = f64::sin(lows * 1.5707963267949);
-            }
-            lows -= temp;
-            input_sample_r += lows;
-            input_sample_r *= gaintrim;
-            input_sample_l = input_sample_l.clamp(-1.0, 1.0);
-            bridgerectifier = f64::abs(input_sample_l) * 1.57079633;
-            bridgerectifier = f64::sin(bridgerectifier) * 1.57079633;
-            bridgerectifier =
-                f64::abs(input_sample_l) * (1.0 - density) + bridgerectifier * density;
-            bridgerectifier = f64::sin(bridgerectifier);
-            if input_sample_l > 0.0 {
-                input_sample_l = input_sample_l * (1.0 - density) + bridgerectifier * density;
-            } else {
-                input_sample_l = input_sample_l * (1.0 - density) - bridgerectifier * density;
-            }
-            input_sample_r = input_sample_r.clamp(-1.0, 1.0);
-            bridgerectifier = f64::abs(input_sample_r) * 1.57079633;
-            bridgerectifier = f64::sin(bridgerectifier) * 1.57079633;
-            bridgerectifier =
-                f64::abs(input_sample_r) * (1.0 - density) + bridgerectifier * density;
-            bridgerectifier = f64::sin(bridgerectifier);
-            if input_sample_r > 0.0 {
-                input_sample_r = input_sample_r * (1.0 - density) + bridgerectifier * density;
-            } else {
-                input_sample_r = input_sample_r * (1.0 - density) - bridgerectifier * density;
-            }
-            let mixed = math::mix(dry, [input_sample_l, input_sample_r], wet);
-            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
+        let [floor, density, wet] = params.map(f64::from);
+        let level = floor.powf(2.0) / 4.0;
+        let trim = 1.0 + level;
+        let amount = (level / math::scale(rate) * 2.0).clamp(0.0, 1.0);
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let frame = std::array::from_fn(|ch| {
+                drive(
+                    shape_low(dry[ch], &mut self.channels[ch], amount, trim),
+                    density,
+                )
+            });
+            [*l, *r] = self.noise.output(math::mix(dry, frame, wet), precision);
         }
     }
 }

@@ -1,7 +1,7 @@
 //! Logical4 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, math, noise, sag};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise, sag};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -56,8 +56,7 @@ impl Detector {
 }
 
 struct Channel {
-    history: Box<[f64]>,
-    sag: f64,
+    supply: sag::Supply<SPAN>,
     positive: Detector,
     negative: Detector,
     gains: [[f64; 2]; 2],
@@ -65,8 +64,7 @@ struct Channel {
 impl Default for Channel {
     fn default() -> Self {
         Self {
-            history: buffer(None, 0.0, 2 * SPAN + 1),
-            sag: 0.0,
+            supply: Default::default(),
             positive: Default::default(),
             negative: Default::default(),
             gains: [[1.0; 2]; 2],
@@ -75,8 +73,7 @@ impl Default for Channel {
 }
 impl Channel {
     fn reset(&mut self) {
-        self.history.fill(0.0);
-        self.sag = 0.0;
+        self.supply.reset();
         self.positive = Default::default();
         self.negative = Default::default();
         self.gains = [[1.0; 2]; 2];
@@ -84,14 +81,7 @@ impl Channel {
     fn sag(&mut self, x: f64, cursor: usize, delay: usize) -> f64 {
         let [[ap, an], [bp, bn]] = self.gains;
         let intensity = 0.0445556 - (ap + bp + an + bn) * 0.0033002236853241027;
-        sag::apply::<SPAN>(
-            x,
-            &mut self.history,
-            &mut self.sag,
-            cursor,
-            delay,
-            intensity,
-        )
+        self.supply.apply(x, cursor, delay, intensity)
     }
     fn compress(&mut self, x: f64, other: &mut Channel, lane: usize, response: &Response) -> f64 {
         let (positive, pos_mix) = self.positive.follow(x, response.rate);

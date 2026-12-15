@@ -62,29 +62,20 @@ impl Predelay {
     }
 
     fn process(&mut self, input: [f64; 2], speed: f64, length: usize) -> [f64; 2] {
-        let mut cursor = self.position as usize;
-        self.position -= speed;
-        if self.position < 0.0 {
-            let period = length as f64;
-            // A tiny negative fraction can round up to the period on wrap.
-            // Keep the destination reachable by the backward-moving cursor.
-            self.position = (self.position + period).min(period.next_down());
-        }
-        let destination = self.position as usize;
+        let crossed = airwindows_dsp::delay::retreat(&mut self.position, speed, length);
         let increment = [
             (input[0] - self.previous[0]) / speed,
             (input[1] - self.previous[1]) / speed,
         ];
         // Shorter delays move faster. Fill every crossed frame so changing
         // speed never exposes a gap between adjacent input samples.
-        while cursor != destination {
+        for cursor in crossed {
             self.frames[cursor] = self.previous;
             self.previous[0] += increment[0];
             self.previous[1] += increment[1];
-            cursor = cursor.checked_sub(1).unwrap_or(length - 1);
         }
         self.previous = input;
-        self.frames[destination]
+        self.frames[self.position as usize]
     }
 }
 

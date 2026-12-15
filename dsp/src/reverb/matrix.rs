@@ -13,25 +13,22 @@ pub struct EarlyMatrix {
 }
 
 impl EarlyMatrix {
-    pub fn initialize(lengths: [[usize; 6]; 6], old: Option<&mut Self>) -> Self {
-        let (positions, delays) = match old {
-            Some(old) => {
-                reset_banks(&mut old.delays);
-                (old.positions, std::mem::take(&mut old.delays))
-            }
-            None => {
-                let mut positions = array::from_fn(|i| lengths[i / 6][i % 6]);
-                positions.sort_unstable();
-                let longest = Early::at_position(&positions, 27);
-                (positions, delay_banks(longest))
-            }
-        };
+    pub fn new(lengths: [[usize; 6]; 6]) -> Self {
+        let mut positions = array::from_fn(|i| lengths[i / 6][i % 6]);
+        positions.sort_unstable();
+        let longest = Early::at_position(&positions, 27);
         Self {
-            delays,
+            delays: delay_banks(longest),
             positions,
-            lengths: stereo_layout(Early::at_position(&positions, 27)),
+            lengths: stereo_layout(longest),
             next: 0,
         }
+    }
+
+    pub fn reset(&mut self) {
+        reset_banks(&mut self.delays);
+        self.lengths = stereo_layout(Early::at_position(&self.positions, 27));
+        self.next = 0;
     }
 
     pub fn lengths_for(&self, position: f32) -> [[usize; 3]; 3] {
@@ -124,20 +121,20 @@ impl Topology {
 impl LateMatrix {
     /// Only the initial construction allocates delay storage. A host reset
     /// reuses all 72 buffers and clears both feedback paths.
-    pub fn initialize(lengths: [[usize; 6]; 6], old: Option<&mut Self>) -> Self {
-        let delays = match old {
-            Some(old) => {
-                reset_banks(&mut old.delays);
-                std::mem::take(&mut old.delays)
-            }
-            None => delay_banks(lengths),
-        };
+    pub fn new(lengths: [[usize; 6]; 6]) -> Self {
         Self {
-            delays,
+            delays: delay_banks(lengths),
             feedback: [[0.0; 6]; 2],
             previous_first: [0.0; 2],
             high_pass: [[0.0; 3]; 2],
         }
+    }
+
+    pub fn reset(&mut self) {
+        reset_banks(&mut self.delays);
+        self.feedback = [[0.0; 6]; 2];
+        self.previous_first = [0.0; 2];
+        self.high_pass = [[0.0; 3]; 2];
     }
 
     pub fn process(
@@ -211,7 +208,7 @@ mod tests {
     #[test]
     fn early_position_waits_for_quiet_and_updates_matching_stereo_taps() {
         let lengths = array::from_fn(|r| array::from_fn(|c| r * 6 + c));
-        let mut matrix = EarlyMatrix::initialize(lengths, None);
+        let mut matrix = EarlyMatrix::new(lengths);
         let target = matrix.lengths_for(0.0);
         let initial = matrix.lengths;
         matrix.retune_if_quiet(&target, [0.0625, 0.0]);
@@ -234,7 +231,7 @@ mod tests {
         lengths[4][2] = 3;
         lengths[4][1] = 2;
         lengths[4][0] = 1;
-        let mut matrix = LateMatrix::initialize(lengths, None);
+        let mut matrix = LateMatrix::new(lengths);
         let impulse = [216.0, 270.0, 270.0, -162.0, 135.0, -108.0, 108.0, 0.0];
         for (i, expected) in impulse.into_iter().enumerate() {
             let input = [0.0, if i == 0 { 1.0 } else { 0.0 }];
@@ -250,11 +247,11 @@ mod tests {
             Topology::AveragedHouseholder { noise: 0.0 },
             Topology::FilteredConference { noise: 0.0 },
         ] {
-            let mut matrix = LateMatrix::initialize(lengths, None);
+            let mut matrix = LateMatrix::new(lengths);
             for _ in 0..12 {
                 matrix.process([1.0, -0.25], 0.001, 1.0, topology);
             }
-            matrix = LateMatrix::initialize(lengths, Some(&mut matrix));
+            matrix.reset();
             for _ in 0..24 {
                 assert_eq!(matrix.process([0.0; 2], 0.001, 1.0, topology), [0.0; 2]);
             }

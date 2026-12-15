@@ -101,19 +101,18 @@ impl Kernel<10> for State {
         let frequency = 0.9 / scale;
         let tuning = 0.618033988749894;
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
-            let output = std::array::from_fn(|i| {
-                let mut sample = input[i];
-                for stage in 0..poles {
-                    sample = self
-                        .eq
-                        .equalize(i, stage, sample, &gains, frequency, tuning);
-                    sample = self.compressor[i].process(sample, threshold, speed);
+            let mut frame = self.noise.input(*l, *r);
+            for stage in 0..poles {
+                frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
+                for (ch, x) in frame.iter_mut().enumerate() {
+                    *x = self.compressor[ch].process(*x, threshold, speed);
                 }
-                sample = sample
+            }
+            let output = std::array::from_fn(|ch| {
+                let sample = frame[ch]
                     .clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2)
                     .sin();
-                self.speaker[i].process(sample, low, high) * trim
+                self.speaker[ch].process(sample, low, high) * trim
             });
             [*l, *r] = self.noise.output(output, precision);
         }

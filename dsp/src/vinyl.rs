@@ -1,11 +1,39 @@
 //! Fractional moving averages of sample-to-sample velocity.
 pub fn weights<const N: usize>(width: f64) -> [f64; N] {
-    let mut remaining = width;
+    window(width, width)
+}
+
+/// Weight successive taps until the span is exhausted. Aura increases
+/// the support without changing the divisor when its wet amount rises.
+pub fn window<const N: usize>(span: f64, divisor: f64) -> [f64; N] {
+    let mut remaining = span;
     std::array::from_fn(|_| {
         let tap = remaining.min(1.0);
         remaining -= tap;
-        tap / width
+        tap / divisor
     })
+}
+
+#[derive(Debug, Default)]
+pub struct MovingAverage<const N: usize>([f64; N])
+where
+    [f64; N]: Default;
+
+impl<const N: usize> MovingAverage<N>
+where
+    [f64; N]: Default,
+{
+    #[inline]
+    pub fn push(&mut self, sample: f64, weights: &[f64; N]) -> f64 {
+        const { assert!(N > 0) };
+        self.0.rotate_right(1);
+        self.0[0] = sample;
+        let mut result = sample * weights[0];
+        for (&value, &weight) in self.0[1..].iter().zip(&weights[1..]) {
+            result += value * weight;
+        }
+        result
+    }
 }
 
 #[derive(Debug, Default)]
@@ -14,7 +42,7 @@ where
     [f64; N]: Default,
 {
     previous: f64,
-    velocity: [f64; N],
+    velocity: MovingAverage<N>,
 }
 
 impl<const N: usize> Groove<N>
@@ -24,13 +52,7 @@ where
     pub fn correction(&mut self, sample: f64, weights: &[f64; N]) -> f64 {
         let delta = sample - self.previous;
         self.previous = sample;
-        self.velocity.rotate_right(1);
-        self.velocity[0] = delta;
-        let mut average = delta * weights[0];
-        for (&speed, &weight) in self.velocity[1..].iter().zip(&weights[1..]) {
-            average += speed * weight;
-        }
-        delta - average
+        delta - self.velocity.push(delta, weights)
     }
 }
 

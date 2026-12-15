@@ -22,46 +22,93 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 );
 
 #[derive(Debug)]
-struct State {
-    bands: [[TransposedState; 2]; 3],
-    bass_balance_l: f64,
-    mid_balance_l: f64,
-    high_balance_l: f64,
-    bass_track_l: f64,
-    mid_track_l: f64,
-    high_track_l: f64,
-    quickness_l: f64,
-    bass_balance_r: f64,
-    mid_balance_r: f64,
-    high_balance_r: f64,
-    bass_track_r: f64,
-    mid_track_r: f64,
-    high_track_r: f64,
-    quickness_r: f64,
-    noise: noise::Stereo,
+struct Band {
+    filter: TransposedState,
+    balance: f64,
+    peak: f64,
 }
 
-impl Default for State {
+impl Default for Band {
+    fn default() -> Self {
+        Self {
+            filter: Default::default(),
+            balance: 1.0,
+            peak: 0.0,
+        }
+    }
+}
+
+impl Band {
+    fn track(&mut self, input: f64, coefficients: Coefficients, release: f64) -> f64 {
+        let filtered = self.filter.bandpass(input, coefficients);
+        self.filter.bound::<64>();
+        self.balance = self.balance.clamp(0.00125, 1.0);
+        let sample = filtered * self.balance;
+        self.peak = self.peak.max(sample.abs());
+        if self.peak > release {
+            self.peak -= release;
+        }
+        sample
+    }
+}
+
+#[derive(Debug)]
+struct Channel {
+    bands: [Band; 3],
+    quickness: f64,
+}
+
+impl Default for Channel {
     fn default() -> Self {
         Self {
             bands: Default::default(),
-            bass_balance_l: 1.0,
-            mid_balance_l: 1.0,
-            high_balance_l: 1.0,
-            bass_track_l: 0.0,
-            mid_track_l: 0.0,
-            high_track_l: 0.0,
-            quickness_l: 0.0001,
-            bass_balance_r: 1.0,
-            mid_balance_r: 1.0,
-            high_balance_r: 1.0,
-            bass_track_r: 0.0,
-            mid_track_r: 0.0,
-            high_track_r: 0.0,
-            quickness_r: 0.0001,
-            noise: noise::Stereo::default(),
+            quickness: 0.0001,
         }
     }
+}
+
+impl Channel {
+    fn rebalance(&mut self, chase: f64) {
+        let [bass, mid, high] = self.bands.each_ref().map(|band| band.peak);
+        let disparity = (bass - mid)
+            .abs()
+            .max((bass - high).abs())
+            .max((mid - high).abs());
+        self.quickness *= 1.0 - chase;
+        self.quickness += (1.0 + disparity) * 0.0001 * chase;
+        // Each band competes with both neighbors. Ties follow the original
+        // cyclic order, so swapping a pair would change the next sample.
+        for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+            let transfer = if self.bands[a].peak > self.bands[b].peak {
+                self.quickness
+            } else {
+                -self.quickness
+            };
+            self.bands[a].balance -= transfer;
+            self.bands[b].balance += transfer;
+        }
+        let pull = self.quickness * 0.001;
+        for band in &mut self.bands {
+            band.balance += if band.balance > 0.6180339887498949 {
+                -pull
+            } else {
+                pull
+            };
+        }
+    }
+
+    fn process(&mut self, input: f64, tuning: [Coefficients; 3], chase: f64) -> f64 {
+        let [bass, mid, high] =
+            std::array::from_fn(|i| self.bands[i].track(input, tuning[i], self.quickness));
+        self.rebalance(chase);
+        bass + mid + high
+    }
+}
+
+#[derive(Debug, Default)]
+struct State {
+    channels: [Channel; 2],
+    noise: noise::Stereo,
 }
 
 impl Kernel<5> for State {
@@ -95,171 +142,30 @@ impl Kernel<5> for State {
         ];
         let volume_compensation = q.sqrt();
         let wet = f64::from(control_dry_wet);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry = [*left_sample, *right_sample];
-            let input = [input_sample_l, input_sample_r];
-            let [
-                [mut bass_sample_l, mut bass_sample_r],
-                [mut mid_sample_l, mut mid_sample_r],
-                [mut high_sample_l, mut high_sample_r],
-            ] = std::array::from_fn(|band| {
-                std::array::from_fn(|ch| {
-                    let history = &mut self.bands[band][ch];
-                    let sample = history.bandpass(input[ch], tuning[band]);
-                    history.bound::<64>();
-                    sample
-                })
+
+        for (l, r) in left.iter_mut().zip(right) {
+            // The dry blend uses the original samples before denormal protection.
+            let dry = [*l, *r];
+            let input = self.noise.input(*l, *r);
+            let output = std::array::from_fn(|ch| {
+                self.channels[ch].process(input[ch], tuning, chase) * volume_compensation
             });
-            self.bass_balance_l = self.bass_balance_l.clamp(0.00125, 1.0);
-            self.bass_balance_r = self.bass_balance_r.clamp(0.00125, 1.0);
-            self.mid_balance_l = self.mid_balance_l.clamp(0.00125, 1.0);
-            self.mid_balance_r = self.mid_balance_r.clamp(0.00125, 1.0);
-            self.high_balance_l = self.high_balance_l.clamp(0.00125, 1.0);
-            self.high_balance_r = self.high_balance_r.clamp(0.00125, 1.0);
-            bass_sample_l *= self.bass_balance_l;
-            mid_sample_l *= self.mid_balance_l;
-            high_sample_l *= self.high_balance_l;
-            if self.bass_track_l < f64::abs(bass_sample_l) {
-                self.bass_track_l = f64::abs(bass_sample_l);
-            }
-            if self.mid_track_l < f64::abs(mid_sample_l) {
-                self.mid_track_l = f64::abs(mid_sample_l);
-            }
-            if self.high_track_l < f64::abs(high_sample_l) {
-                self.high_track_l = f64::abs(high_sample_l);
-            }
-            if self.bass_track_l > self.quickness_l {
-                self.bass_track_l -= self.quickness_l;
-            }
-            if self.mid_track_l > self.quickness_l {
-                self.mid_track_l -= self.quickness_l;
-            }
-            if self.high_track_l > self.quickness_l {
-                self.high_track_l -= self.quickness_l;
-            }
-            let mut disparity: f64 = 0.0;
-            if disparity < f64::abs(self.bass_track_l - self.mid_track_l) {
-                disparity = f64::abs(self.bass_track_l - self.mid_track_l);
-            }
-            if disparity < f64::abs(self.bass_track_l - self.high_track_l) {
-                disparity = f64::abs(self.bass_track_l - self.high_track_l);
-            }
-            if disparity < f64::abs(self.mid_track_l - self.high_track_l) {
-                disparity = f64::abs(self.mid_track_l - self.high_track_l);
-            }
-            self.quickness_l *= 1.0 - chase;
-            self.quickness_l += (1.0 + disparity) * 0.0001 * chase;
-            if self.bass_track_l > self.mid_track_l {
-                self.bass_balance_l -= self.quickness_l;
-                self.mid_balance_l += self.quickness_l;
-            } else {
-                self.bass_balance_l += self.quickness_l;
-                self.mid_balance_l -= self.quickness_l;
-            }
-            if self.mid_track_l > self.high_track_l {
-                self.mid_balance_l -= self.quickness_l;
-                self.high_balance_l += self.quickness_l;
-            } else {
-                self.mid_balance_l += self.quickness_l;
-                self.high_balance_l -= self.quickness_l;
-            }
-            if self.high_track_l > self.bass_track_l {
-                self.high_balance_l -= self.quickness_l;
-                self.bass_balance_l += self.quickness_l;
-            } else {
-                self.high_balance_l += self.quickness_l;
-                self.bass_balance_l -= self.quickness_l;
-            }
-            if self.high_balance_l > 0.6180339887498949 {
-                self.high_balance_l -= self.quickness_l * 0.001;
-            } else {
-                self.high_balance_l += self.quickness_l * 0.001;
-            }
-            if self.mid_balance_l > 0.6180339887498949 {
-                self.mid_balance_l -= self.quickness_l * 0.001;
-            } else {
-                self.mid_balance_l += self.quickness_l * 0.001;
-            }
-            if self.bass_balance_l > 0.6180339887498949 {
-                self.bass_balance_l -= self.quickness_l * 0.001;
-            } else {
-                self.bass_balance_l += self.quickness_l * 0.001;
-            }
-            bass_sample_r *= self.bass_balance_r;
-            mid_sample_r *= self.mid_balance_r;
-            high_sample_r *= self.high_balance_r;
-            if self.bass_track_r < f64::abs(bass_sample_r) {
-                self.bass_track_r = f64::abs(bass_sample_r);
-            }
-            if self.mid_track_r < f64::abs(mid_sample_r) {
-                self.mid_track_r = f64::abs(mid_sample_r);
-            }
-            if self.high_track_r < f64::abs(high_sample_r) {
-                self.high_track_r = f64::abs(high_sample_r);
-            }
-            if self.bass_track_r > self.quickness_r {
-                self.bass_track_r -= self.quickness_r;
-            }
-            if self.mid_track_r > self.quickness_r {
-                self.mid_track_r -= self.quickness_r;
-            }
-            if self.high_track_r > self.quickness_r {
-                self.high_track_r -= self.quickness_r;
-            }
-            disparity = 0.0;
-            if disparity < f64::abs(self.bass_track_r - self.mid_track_r) {
-                disparity = f64::abs(self.bass_track_r - self.mid_track_r);
-            }
-            if disparity < f64::abs(self.bass_track_r - self.high_track_r) {
-                disparity = f64::abs(self.bass_track_r - self.high_track_r);
-            }
-            if disparity < f64::abs(self.mid_track_r - self.high_track_r) {
-                disparity = f64::abs(self.mid_track_r - self.high_track_r);
-            }
-            self.quickness_r *= 1.0 - chase;
-            self.quickness_r += (1.0 + disparity) * 0.0001 * chase;
-            if self.bass_track_r > self.mid_track_r {
-                self.bass_balance_r -= self.quickness_r;
-                self.mid_balance_r += self.quickness_r;
-            } else {
-                self.bass_balance_r += self.quickness_r;
-                self.mid_balance_r -= self.quickness_r;
-            }
-            if self.mid_track_r > self.high_track_r {
-                self.mid_balance_r -= self.quickness_r;
-                self.high_balance_r += self.quickness_r;
-            } else {
-                self.mid_balance_r += self.quickness_r;
-                self.high_balance_r -= self.quickness_r;
-            }
-            if self.high_track_r > self.bass_track_r {
-                self.high_balance_r -= self.quickness_r;
-                self.bass_balance_r += self.quickness_r;
-            } else {
-                self.high_balance_r += self.quickness_r;
-                self.bass_balance_r -= self.quickness_r;
-            }
-            if self.high_balance_r > 0.6180339887498949 {
-                self.high_balance_r -= self.quickness_r * 0.001;
-            } else {
-                self.high_balance_r += self.quickness_r * 0.001;
-            }
-            if self.mid_balance_r > 0.6180339887498949 {
-                self.mid_balance_r -= self.quickness_r * 0.001;
-            } else {
-                self.mid_balance_r += self.quickness_r * 0.001;
-            }
-            if self.bass_balance_r > 0.6180339887498949 {
-                self.bass_balance_r -= self.quickness_r * 0.001;
-            } else {
-                self.bass_balance_r += self.quickness_r * 0.001;
-            }
-            input_sample_l = (bass_sample_l + mid_sample_l + high_sample_l) * volume_compensation;
-            input_sample_r = (bass_sample_r + mid_sample_r + high_sample_r) * volume_compensation;
-            let mixed = math::mix(dry, [input_sample_l, input_sample_r], wet);
-            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
+            [*l, *r] = self.noise.output(math::mix(dry, output, wet), precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dominant_band_gives_gain_to_both_neighbors() {
+        let mut channel = Channel::default();
+        channel.bands[0].peak = 1.0;
+        channel.bands[1].peak = 0.5;
+        channel.rebalance(0.0);
+        let [bass, mid, high] = channel.bands.each_ref().map(|band| band.balance);
+        assert!(bass < mid && mid < high);
     }
 }

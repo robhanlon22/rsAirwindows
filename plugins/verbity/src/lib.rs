@@ -6,7 +6,6 @@ use airwindows_dsp::{
     reverb::{
         StereoDelay,
         four::diffuse,
-        render::WetDry,
         verbity::{Lowpass, Return},
     },
 };
@@ -133,7 +132,7 @@ impl Kernel<4> for State {
         let interpolate = darkness.powf(2.0) * 0.6180339887498949;
         let thunder = (0.3 - f64::from(longness) * 0.22) * darkness * 0.1;
         let lengths = LENGTHS.map(|row| row.map(|x| (x as f64 * size) as usize));
-        let mix = WetDry::new(wetness);
+        let mix = airwindows_dsp::math::WetDry::new(wetness);
 
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);

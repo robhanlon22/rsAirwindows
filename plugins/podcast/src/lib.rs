@@ -1,7 +1,7 @@
 //! Podcast · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, linked::podcast, math, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -10,37 +10,10 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     &[Parameter::new("Boost", 0.5), Parameter::new("Dry/Wet", 1.0)],
 );
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
+    stages: [podcast::Stage; 5],
     noise: noise::Stereo,
-    c1_l: f64,
-    c2_l: f64,
-    c3_l: f64,
-    c4_l: f64,
-    c5_l: f64,
-    c1_r: f64,
-    c2_r: f64,
-    c3_r: f64,
-    c4_r: f64,
-    c5_r: f64,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            noise: noise::Stereo::default(),
-            c1_l: 2.0,
-            c2_l: 2.0,
-            c3_l: 2.0,
-            c4_l: 2.0,
-            c5_l: 2.0,
-            c1_r: 2.0,
-            c2_r: 2.0,
-            c3_r: 2.0,
-            c4_r: 2.0,
-            c5_r: 2.0,
-        }
-    }
 }
 
 impl Kernel<2> for State {
@@ -52,191 +25,50 @@ impl Kernel<2> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_boost, control_dry_wet] = params;
-        let overallscale = math::scale(sample_rate);
-        let compress: f64 = 1.0 + f64::powf(f64::from(control_boost), 2.0);
-        let wet = f64::from(control_dry_wet);
-        let mut speed1: f64 = 64.0 / f64::powf(compress, 2.0);
-        speed1 *= overallscale;
-        let speed2: f64 = speed1 * 1.4;
-        let speed3: f64 = speed2 * 1.5;
-        let speed4: f64 = speed3 * 1.6;
-        let speed5: f64 = speed4 * 1.7;
-        let mut trigger: f64;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*left_sample, *right_sample);
-            let [mut input_sample_l, mut input_sample_r] = dry;
-            input_sample_l *= self.c1_l;
-            trigger = f64::abs(input_sample_l) * 4.7;
-            if trigger > 4.7 {
-                trigger = 4.7;
+        let [boost, wet] = params.map(f64::from);
+        let maximum = 1.0 + boost.powf(2.0);
+        let speeds = podcast::speeds(64.0 / maximum.powf(2.0) * math::scale(sample_rate));
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let mut frame = dry;
+            for (stage, speed) in self.stages.iter_mut().zip(speeds) {
+                frame = stage.process(frame, speed, maximum);
             }
-            trigger = f64::sin(trigger);
-            if trigger < 0.0 {
-                trigger *= 8.0;
-            }
-            if trigger < -4.2 {
-                trigger = -4.2;
-            }
-            self.c1_l += trigger / speed5;
-            if self.c1_l > compress {
-                self.c1_l = compress;
-            }
-            input_sample_r *= self.c1_r;
-            trigger = f64::abs(input_sample_r) * 4.7;
-            if trigger > 4.7 {
-                trigger = 4.7;
-            }
-            trigger = f64::sin(trigger);
-            if trigger < 0.0 {
-                trigger *= 8.0;
-            }
-            if trigger < -4.2 {
-                trigger = -4.2;
-            }
-            self.c1_r += trigger / speed5;
-            if self.c1_r > compress {
-                self.c1_r = compress;
-            }
-            input_sample_l *= self.c2_l;
-            trigger = f64::abs(input_sample_l) * 4.7;
-            if trigger > 4.7 {
-                trigger = 4.7;
-            }
-            trigger = f64::sin(trigger);
-            if trigger < 0.0 {
-                trigger *= 8.0;
-            }
-            if trigger < -4.2 {
-                trigger = -4.2;
-            }
-            self.c2_l += trigger / speed4;
-            if self.c2_l > compress {
-                self.c2_l = compress;
-            }
-            input_sample_r *= self.c2_r;
-            trigger = f64::abs(input_sample_r) * 4.7;
-            if trigger > 4.7 {
-                trigger = 4.7;
-            }
-            trigger = f64::sin(trigger);
-            if trigger < 0.0 {
-                trigger *= 8.0;
-            }
-            if trigger < -4.2 {
-                trigger = -4.2;
-            }
-            self.c2_r += trigger / speed4;
-            if self.c2_r > compress {
-                self.c2_r = compress;
-            }
-            input_sample_l *= self.c3_l;
-            trigger = f64::abs(input_sample_l) * 4.7;
-            if trigger > 4.7 {
-                trigger = 4.7;
-            }
-            trigger = f64::sin(trigger);
-            if trigger < 0.0 {
-                trigger *= 8.0;
-            }
-            if trigger < -4.2 {
-                trigger = -4.2;
-            }
-            self.c3_l += trigger / speed3;
-            if self.c3_l > compress {
-                self.c3_l = compress;
-            }
-            input_sample_r *= self.c3_r;
-            trigger = f64::abs(input_sample_r) * 4.7;
-            if trigger > 4.7 {
-                trigger = 4.7;
-            }
-            trigger = f64::sin(trigger);
-            if trigger < 0.0 {
-                trigger *= 8.0;
-            }
-            if trigger < -4.2 {
-                trigger = -4.2;
-            }
-            self.c3_r += trigger / speed3;
-            if self.c3_r > compress {
-                self.c3_r = compress;
-            }
-            input_sample_l *= self.c4_l;
-            trigger = f64::abs(input_sample_l) * 4.7;
-            if trigger > 4.7 {
-                trigger = 4.7;
-            }
-            trigger = f64::sin(trigger);
-            if trigger < 0.0 {
-                trigger *= 8.0;
-            }
-            if trigger < -4.2 {
-                trigger = -4.2;
-            }
-            self.c4_l += trigger / speed2;
-            if self.c4_l > compress {
-                self.c4_l = compress;
-            }
-            input_sample_r *= self.c4_r;
-            trigger = f64::abs(input_sample_r) * 4.7;
-            if trigger > 4.7 {
-                trigger = 4.7;
-            }
-            trigger = f64::sin(trigger);
-            if trigger < 0.0 {
-                trigger *= 8.0;
-            }
-            if trigger < -4.2 {
-                trigger = -4.2;
-            }
-            self.c4_r += trigger / speed2;
-            if self.c4_r > compress {
-                self.c4_r = compress;
-            }
-            input_sample_l *= self.c5_l;
-            trigger = f64::abs(input_sample_l) * 4.7;
-            if trigger > 4.7 {
-                trigger = 4.7;
-            }
-            trigger = f64::sin(trigger);
-            if trigger < 0.0 {
-                trigger *= 8.0;
-            }
-            if trigger < -4.2 {
-                trigger = -4.2;
-            }
-            self.c5_l += trigger / speed1;
-            if self.c5_l > compress {
-                self.c5_l = compress;
-            }
-            input_sample_r *= self.c5_r;
-            trigger = f64::abs(input_sample_r) * 4.7;
-            if trigger > 4.7 {
-                trigger = 4.7;
-            }
-            trigger = f64::sin(trigger);
-            if trigger < 0.0 {
-                trigger *= 8.0;
-            }
-            if trigger < -4.2 {
-                trigger = -4.2;
-            }
-            self.c5_r += trigger / speed1;
-            if self.c5_r > compress {
-                self.c5_r = compress;
-            }
-            if compress > 1.0 {
-                input_sample_l /= compress;
-                input_sample_r /= compress;
-            }
-            [input_sample_l, input_sample_r] =
-                math::mix(dry, [input_sample_l, input_sample_r], wet);
-            input_sample_l = input_sample_l.clamp(-0.999, 0.999);
-            input_sample_r = input_sample_r.clamp(-0.999, 0.999);
-            [*left_sample, *right_sample] = self
+            let mixed = math::mix(dry, frame.map(|x| x / maximum), wet);
+            [*l, *r] = self
                 .noise
-                .output([input_sample_l, input_sample_r], precision);
+                .output(mixed.map(|x| x.clamp(-0.999, 0.999)), precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overload_releases_to_quiet_audio_without_latching_or_inverting() {
+        let mut state = State::default();
+        let mut left = [64.0; 4096];
+        let mut right = [-64.0; 4096];
+        state.render(Precision::Double, 44100.0, &[1.0; 2], &mut left, &mut right);
+        left.fill(1e-8);
+        right.fill(-1e-8);
+        state.render(Precision::Double, 44100.0, &[1.0; 2], &mut left, &mut right);
+        assert!(
+            left[4095].abs() < 1e-5 && right[4095].abs() < 1e-5,
+            "quiet tail still clipped at {}, {}",
+            left[4095],
+            right[4095]
+        );
+        left.fill(0.125);
+        right.fill(-0.125);
+        state.render(Precision::Double, 44100.0, &[1.0; 2], &mut left, &mut right);
+        assert!(
+            left[4095] > 0.0 && right[4095] < 0.0,
+            "unexpected output {}, {}",
+            left[4095],
+            right[4095]
+        );
     }
 }

@@ -50,3 +50,35 @@ impl Kernel<2> for State {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asymmetric_cutoff_changes_do_not_pump_the_filter_banks() {
+        for (rate, high, low) in [(44100.0, 1, 3), (192000.0, 8, 2)] {
+            let mut state = State::default();
+            for block in 0..2600 {
+                let (control, input, n) = if block % 2 == 0 {
+                    (0.99, 0.125, high)
+                } else {
+                    (0.01, -0.25, low)
+                };
+                let mut l = [input; 8];
+                let mut r = [input * -0.75; 8];
+                state.render(
+                    Precision::Double,
+                    rate,
+                    &[control; 2],
+                    &mut l[..n],
+                    &mut r[..n],
+                );
+                assert!(
+                    l.into_iter().chain(r).all(|x| x.abs() < 4096.0),
+                    "{rate} Hz, block {block} gave {l:?} {r:?}"
+                );
+            }
+        }
+    }
+}

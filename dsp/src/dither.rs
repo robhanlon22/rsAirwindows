@@ -147,3 +147,92 @@ impl Taps {
         }
     }
 }
+
+/// The first nine draws contribute in increasing order of coefficient
+/// magnitude. DoublePaul has ten cells, Ditherbox shares sixteen with Vinyl.
+pub fn double_paul<const N: usize>(b: &[f64; N]) -> f64 {
+    const {
+        assert!(N >= 9);
+    }
+    b[0] * 0.061 - b[1] * 0.11 + b[8] * 0.126 - b[7] * 0.23 + b[2] * 0.25 - b[3] * 0.43 + b[6] * 0.5
+        - b[5]
+        + b[4]
+}
+
+fn bias_away_from_zero(x: f64, amount: f64) -> f64 {
+    if x > 0.0 {
+        x + amount
+    } else if x < 0.0 {
+        x - amount
+    } else {
+        x
+    }
+}
+
+pub fn naturalize(channel: &mut crate::quantize::Benford, sample: f64, seed: u32) -> f64 {
+    let biased = bias_away_from_zero(sample, 0.3333333333);
+    channel.round_legacy(biased + uniform(seed) * 0.6666666666)
+}
+
+/// The alternating sign belongs to the stereo frame. Ditherbox advances
+/// that clock even when another quantizer is selected.
+#[derive(Debug, Default)]
+pub struct Spatial {
+    fraction: f64,
+}
+impl Spatial {
+    pub fn add(&mut self, input: f64, seed: &mut u32, positive: bool) -> f64 {
+        const OMEGA: f64 = 0.5671432904097838;
+        let x = bias_away_from_zero(input, 0.383);
+        let first = uniform(*seed);
+        noise::xorshift(seed);
+        let triangular = first + (uniform(*seed) - 1.0);
+        let offset = triangular * 1.618033988749895 - self.fraction * OMEGA;
+        self.fraction = x.abs().fract();
+        let twice = self.fraction * 2.0;
+        let folded = if twice > 1.0 { 2.0 - twice } else { twice };
+        let weight = folded * OMEGA + 0.06598803584531254;
+        let signed = if positive { weight } else { -weight };
+        x + (offset * (1.0 - weight) + signed + 0.5) * weight
+    }
+}
+
+/// Shared inner loop of VinylDither and Ditherbox. The caller owns the
+/// tap storage because Ditherbox reuses it across algorithm changes.
+#[derive(Debug, Default)]
+pub struct Vinyl {
+    odd: f64,
+    error: f64,
+}
+impl Vinyl {
+    fn high_pass(taps: &mut [f64; 16], seed: &mut u32) -> f64 {
+        let mut residual = 0.0;
+        for (index, tap) in taps.iter_mut().enumerate() {
+            if index != 0 {
+                noise::xorshift(seed);
+            }
+            residual += uniform(*seed) - 0.5;
+            *tap = (*tap + residual) / 2.0;
+            residual -= *tap;
+        }
+        residual
+    }
+
+    /// Consumes sixteen draws, ending on the last one. Both callers
+    /// advance the stereo generator once more after processing the frame.
+    pub fn shape(&mut self, input: f64, taps: &mut [f64; 16], seed: &mut u32) -> f64 {
+        let noisy = Self::high_pass(taps, seed) + input;
+        // Both adjustments can run when the first one crosses zero.
+        if self.odd > 0.0 {
+            self.odd -= 0.97;
+        }
+        if self.odd < 0.0 {
+            self.odd += 0.97;
+        }
+        self.odd -= self.odd * self.odd * self.odd * 0.475;
+        self.odd += self.error;
+        let shaped = noisy + self.odd * 0.475;
+        self.error = shaped.floor() - input;
+        shaped
+    }
+}

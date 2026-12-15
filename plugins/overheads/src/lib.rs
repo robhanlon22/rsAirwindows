@@ -1,7 +1,7 @@
 //! Overheads · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -25,17 +25,11 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
         Self {
             noise: noise::Stereo::default(),
             ovh_gain: 1.0,
-            ovh_l: buffer(old.as_deref_mut().map(|s| &mut s.ovh_l), 0.0, 130),
-            ovh_r: buffer(old.map(|s| &mut s.ovh_r), 0.0, 130),
+            ovh_l: vec![0.0; 130].into_boxed_slice(),
+            ovh_r: vec![0.0; 130].into_boxed_slice(),
             ovh_count: 0,
         }
     }
@@ -43,7 +37,11 @@ impl State {
 
 impl Kernel<3> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        self.noise = noise::Stereo::default();
+        self.ovh_gain = 1.0;
+        self.ovh_l.fill(0.0);
+        self.ovh_r.fill(0.0);
+        self.ovh_count = 0;
     }
     fn render(
         &mut self,

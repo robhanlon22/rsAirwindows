@@ -1,7 +1,9 @@
 //! StereoChorus · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, math, noise, resample};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision, math, noise, propagation::Air, resample,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -17,14 +19,7 @@ struct State {
     sweep_l: f64,
     sweep_r: f64,
     gcount: i32,
-    air_prev_l: f64,
-    air_even_l: f64,
-    air_odd_l: f64,
-    air_factor_l: f64,
-    air_prev_r: f64,
-    air_even_r: f64,
-    air_odd_r: f64,
-    air_factor_r: f64,
+    air: [Air; 2],
     flip: bool,
     interpolation: resample::Interpolator,
     noise: noise::Stereo,
@@ -32,33 +27,17 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
-        let mut state = Self {
-            p_l: buffer(old.as_deref_mut().map(|s| &mut s.p_l), 0, 65536),
-            p_r: buffer(old.map(|s| &mut s.p_r), 0, 65536),
-            sweep_l: 0.0,
+        Self {
+            p_l: vec![0; 65536].into_boxed_slice(),
+            p_r: vec![0; 65536].into_boxed_slice(),
+            sweep_l: std::f64::consts::PI / 2.7,
             sweep_r: std::f64::consts::PI,
             gcount: 0,
-            air_prev_l: 0.0,
-            air_even_l: 0.0,
-            air_odd_l: 0.0,
-            air_factor_l: 0.0,
-            air_prev_r: 0.0,
-            air_even_r: 0.0,
-            air_odd_r: 0.0,
-            air_factor_r: 0.0,
+            air: Default::default(),
             flip: false,
             interpolation: resample::Interpolator::default(),
             noise: noise::Stereo::default(),
-        };
-        state.sweep_l = std::f64::consts::PI / 2.7;
-        state.flip = false;
-        state
+        }
     }
 }
 
@@ -82,7 +61,15 @@ fn delay(history: &mut [i32], cursor: usize, input: f64, depth: f64, sweep: f64)
 
 impl Kernel<2> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        self.p_l.fill(0);
+        self.p_r.fill(0);
+        self.sweep_l = std::f64::consts::PI / 2.7;
+        self.sweep_r = std::f64::consts::PI;
+        self.gcount = 0;
+        self.air = Default::default();
+        self.flip = false;
+        self.interpolation = resample::Interpolator::default();
+        self.noise = noise::Stereo::default();
     }
     fn render(
         &mut self,
@@ -102,38 +89,8 @@ impl Kernel<2> for State {
             let [mut input_sample_l, mut input_sample_r] =
                 self.noise.input(*left_sample, *right_sample);
             if self.interpolation.advance() {
-                self.air_factor_l = self.air_prev_l - input_sample_l;
-                if self.flip {
-                    self.air_even_l += self.air_factor_l;
-                    self.air_odd_l -= self.air_factor_l;
-                    self.air_factor_l = self.air_even_l;
-                } else {
-                    self.air_odd_l += self.air_factor_l;
-                    self.air_even_l -= self.air_factor_l;
-                    self.air_factor_l = self.air_odd_l;
-                }
-                self.air_odd_l =
-                    (self.air_odd_l - (self.air_odd_l - self.air_even_l) / 256.0) / 1.0001;
-                self.air_even_l =
-                    (self.air_even_l - (self.air_even_l - self.air_odd_l) / 256.0) / 1.0001;
-                self.air_prev_l = input_sample_l;
-                input_sample_l += self.air_factor_l;
-                self.air_factor_r = self.air_prev_r - input_sample_r;
-                if self.flip {
-                    self.air_even_r += self.air_factor_r;
-                    self.air_odd_r -= self.air_factor_r;
-                    self.air_factor_r = self.air_even_r;
-                } else {
-                    self.air_odd_r += self.air_factor_r;
-                    self.air_even_r -= self.air_factor_r;
-                    self.air_factor_r = self.air_odd_r;
-                }
-                self.air_odd_r =
-                    (self.air_odd_r - (self.air_odd_r - self.air_even_r) / 256.0) / 1.0001;
-                self.air_even_r =
-                    (self.air_even_r - (self.air_even_r - self.air_odd_r) / 256.0) / 1.0001;
-                self.air_prev_r = input_sample_r;
-                input_sample_r += self.air_factor_r;
+                input_sample_l = self.air[0].process(input_sample_l, self.flip);
+                input_sample_r = self.air[1].process(input_sample_r, self.flip);
                 self.flip = !self.flip;
                 if self.gcount < 1 || self.gcount > 32760 {
                     self.gcount = 32760;

@@ -1,7 +1,7 @@
 //! BrightAmbience2 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -101,17 +101,11 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
         Self {
             noise: noise::Stereo::default(),
             gcount: 0,
-            p_l: buffer(old.as_deref_mut().map(|s| &mut s.p_l), 0.0, 32768),
-            p_r: buffer(old.map(|s| &mut s.p_r), 0.0, 32768),
+            p_l: vec![0.0; 32768].into_boxed_slice(),
+            p_r: vec![0.0; 32768].into_boxed_slice(),
             feedback_a: 0.0,
             feedback_b: 0.0,
         }
@@ -120,7 +114,12 @@ impl State {
 
 impl Kernel<4> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        self.noise = noise::Stereo::default();
+        self.gcount = 0;
+        self.p_l.fill(0.0);
+        self.p_r.fill(0.0);
+        self.feedback_a = 0.0;
+        self.feedback_b = 0.0;
     }
     fn render(
         &mut self,

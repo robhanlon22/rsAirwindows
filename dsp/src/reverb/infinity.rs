@@ -2,29 +2,13 @@
 //! feedback networks. Both generations use the same tap order within a
 //! group and the same three low-pass filters around the delay network.
 
-use super::{StereoDelay, four};
-use crate::{
-    biquad::TransposedState,
-    filters::{Coefficients, Lowpass},
-    math::infinity_feedback_gain,
-};
+use super::{StereoDelay, four, tone::Filters};
+use crate::math::infinity_feedback_gain;
 use std::array;
 
 type Frame = [f64; 2];
 const ALLPASS: [usize; 4] = [43, 41, 37, 31];
 const TAIL: [usize; 8] = [79, 73, 71, 67, 61, 59, 53, 47];
-
-#[derive(Debug, Default)]
-struct Filter {
-    coefficients: Coefficients,
-    channels: [TransposedState; 2],
-}
-
-impl Filter {
-    fn process(&mut self, frame: Frame) -> Frame {
-        array::from_fn(|i| self.channels[i].filter(frame[i], self.coefficients))
-    }
-}
 
 #[derive(Debug)]
 struct Allpasses {
@@ -104,11 +88,9 @@ impl Tail {
 
 #[derive(Debug, Default)]
 pub struct Network {
-    input: Filter,
+    filters: Filters,
     allpasses: Allpasses,
     tail: Tail,
-    before_decode: Filter,
-    after_decode: Filter,
 }
 
 impl Network {
@@ -122,17 +104,16 @@ impl Network {
             line.reset();
         }
         self.tail.feedback = [[0.0; 2]; 8];
-        self.input = Filter::default();
-        self.before_decode = Filter::default();
-        self.after_decode = Filter::default();
+        self.filters = Filters::default();
     }
 
     pub fn tune(&mut self, rate: f64, filter: f64, size: f64) {
         let cutoff = (filter.powf(2.0) * 9900.0 + 100.0) / rate;
-        self.input.coefficients = Coefficients::tune::<Lowpass>(cutoff, 0.6180339887498949);
-        self.before_decode.coefficients =
-            Coefficients::tune::<Lowpass>(cutoff, filter * 0.5 + 0.11803398874989485);
-        self.after_decode.coefficients = Coefficients::tune::<Lowpass>(cutoff, 0.5);
+        self.filters.tune(
+            cutoff,
+            0.6180339887498949,
+            filter * 0.5 + 0.11803398874989485,
+        );
         // Size automation changes the active lengths without clearing a
         // tail or rewinding a cursor that now lies past its shorter ring.
         self.allpasses.lengths = ALLPASS.map(|x| (x as f64 * size) as usize);
@@ -140,7 +121,7 @@ impl Network {
     }
 
     pub fn filter(&mut self, dry: Frame) -> Frame {
-        self.input.process(dry)
+        self.filters.input(dry)
     }
 
     pub fn diffuse(&mut self, input: Frame) -> [Frame; 4] {
@@ -155,9 +136,7 @@ impl Network {
         damping: [f64; 8],
     ) -> Frame {
         let tail = self.tail.process(sends, dry, feedback, damping);
-        let filtered = self.before_decode.process(tail);
-        let decoded = filtered.map(|x| x.clamp(-1.0, 1.0).asin());
-        self.after_decode.process(decoded)
+        self.filters.decode(tail)
     }
 }
 

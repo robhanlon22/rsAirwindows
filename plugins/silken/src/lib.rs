@@ -1,7 +1,7 @@
 //! Silken · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -83,16 +83,10 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
         Self {
-            fir_buffer_l: buffer(old.as_deref_mut().map(|s| &mut s.fir_buffer_l), 0.0, 32768),
-            fir_buffer_r: buffer(old.as_deref_mut().map(|s| &mut s.fir_buffer_r), 0.0, 32768),
-            fir: buffer(old.map(|s| &mut s.fir), 0.0, 1000),
+            fir_buffer_l: vec![0.0; 32768].into_boxed_slice(),
+            fir_buffer_r: vec![0.0; 32768].into_boxed_slice(),
+            fir: vec![0.0; 1000].into_boxed_slice(),
             fir_position: 0,
             firlast_sample_l: 0.0,
             firlast_sample_r: 0.0,
@@ -132,7 +126,13 @@ fn soften(previous: &mut f64, input: f64) -> f64 {
 
 impl Kernel<3> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        self.fir_buffer_l.fill(0.0);
+        self.fir_buffer_r.fill(0.0);
+        self.fir.fill(0.0);
+        self.fir_position = 0;
+        self.firlast_sample_l = 0.0;
+        self.firlast_sample_r = 0.0;
+        self.noise = noise::Stereo::default();
     }
 
     fn render(

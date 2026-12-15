@@ -1,7 +1,7 @@
 //! TapeDelay · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, noise, tape};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise, tape};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -32,7 +32,7 @@ struct Delay {
 impl Default for Delay {
     fn default() -> Self {
         Self {
-            frames: buffer(None, [0.0; 2], MAX_DELAY + 1),
+            frames: vec![[0.0; 2]; MAX_DELAY + 1].into_boxed_slice(),
             cursor: 0,
             end: 0,
             chase: 0,

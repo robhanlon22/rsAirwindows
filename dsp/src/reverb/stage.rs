@@ -104,19 +104,35 @@ pub struct Tuning {
     rate: Rate,
 }
 
-impl<V: Venue> Stage<V> {
-    pub fn new(mut old: Option<&mut Self>) -> Self {
+impl Drift {
+    fn feedback() -> Self {
         Self {
-            early: EarlyMatrix::initialize(V::LENGTHS, old.as_deref_mut().map(|s| &mut s.early)),
-            late: LateMatrix::initialize(V::LENGTHS, old.map(|s| &mut s.late)),
+            value: 0.0006,
+            timer: 0,
+        }
+    }
+}
+
+impl<V: Venue> Default for Stage<V> {
+    fn default() -> Self {
+        Self {
+            early: EarlyMatrix::new(V::LENGTHS),
+            late: LateMatrix::new(V::LENGTHS),
             rate: Default::default(),
             color: Default::default(),
-            feedback: Drift {
-                value: 0.0006,
-                timer: 0,
-            },
+            feedback: Drift::feedback(),
             venue: std::marker::PhantomData,
         }
+    }
+}
+
+impl<V: Venue> Stage<V> {
+    pub fn reset(&mut self) {
+        self.early.reset();
+        self.late.reset();
+        self.rate = Default::default();
+        self.color = Default::default();
+        self.feedback = Drift::feedback();
     }
 
     pub fn tune(&self, position: f32, regen: f32, rate: Rate) -> Tuning {

@@ -1,7 +1,12 @@
 //! BrightAmbience3 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, math, noise, resample};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision,
+    biquad::TransposedState,
+    filters::{Bandpass, Coefficients},
+    math, noise, resample,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -96,8 +101,7 @@ struct State {
     p_r: Box<[f64]>,
     feedback_a: f64,
     feedback_b: f64,
-    figure_l: [f64; 9],
-    figure_r: [f64; 9],
+    feedback_filter: [TransposedState; 2],
     smooth_l: [f64; 3],
     smooth_r: [f64; 3],
     interpolation: resample::Interpolator,
@@ -106,33 +110,33 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
-        let mut state = Self {
+        Self {
             gcount: 0,
-            p_l: buffer(old.as_deref_mut().map(|s| &mut s.p_l), 0.0, 32768),
-            p_r: buffer(old.map(|s| &mut s.p_r), 0.0, 32768),
+            p_l: vec![0.0; 32768].into_boxed_slice(),
+            p_r: vec![0.0; 32768].into_boxed_slice(),
             feedback_a: 0.0,
             feedback_b: 0.0,
-            figure_l: [0.0; 9],
-            figure_r: [0.0; 9],
+            feedback_filter: Default::default(),
             smooth_l: [0.0; 3],
             smooth_r: [0.0; 3],
             interpolation: resample::Interpolator::default(),
             noise: noise::Stereo::default(),
-        };
-        state.feedback_a = state.feedback_b;
-        state
+        }
     }
 }
 
 impl Kernel<4> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        self.gcount = 0;
+        self.p_l.fill(0.0);
+        self.p_r.fill(0.0);
+        self.feedback_a = 0.0;
+        self.feedback_b = 0.0;
+        self.feedback_filter = Default::default();
+        self.smooth_l = [0.0; 3];
+        self.smooth_r = [0.0; 3];
+        self.interpolation = resample::Interpolator::default();
+        self.noise = noise::Stereo::default();
     }
     fn render(
         &mut self,
@@ -160,32 +164,8 @@ impl Kernel<4> for State {
         }
         let feedback_amount = f64::from(control_feedback) * 0.25;
         let wet = f64::from(control_dry_wet);
-        self.figure_l[0] = {
-            self.figure_r[0] = 1000.0 / sample_rate;
-            self.figure_r[0]
-        };
-        self.figure_l[1] = {
-            self.figure_r[1] = f64::powf(f64::from(length) * 0.037 * feedback_amount, 2.0) + 0.01;
-            self.figure_r[1]
-        };
-        let k = f64::tan(std::f64::consts::PI * self.figure_r[0]);
-        let norm: f64 = 1.0 / (1.0 + k / self.figure_r[1] + k * k);
-        self.figure_l[2] = {
-            self.figure_r[2] = k / self.figure_r[1] * norm;
-            self.figure_r[2]
-        };
-        self.figure_l[4] = {
-            self.figure_r[4] = -self.figure_r[2];
-            self.figure_r[4]
-        };
-        self.figure_l[5] = {
-            self.figure_r[5] = 2.0 * (k * k - 1.0) * norm;
-            self.figure_r[5]
-        };
-        self.figure_l[6] = {
-            self.figure_r[6] = (1.0 - k / self.figure_r[1] + k * k) * norm;
-            self.figure_r[6]
-        };
+        let resonance = (f64::from(length) * 0.037 * feedback_amount).powf(2.0) + 0.01;
+        let tuning = Coefficients::tune::<Bandpass>(1000.0 / sample_rate, resonance);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*left_sample, *right_sample);
             let [mut input_sample_l, mut input_sample_r] = dry;
@@ -222,16 +202,14 @@ impl Kernel<4> for State {
                 }
                 input_sample_l = temp_l / f64::cbrt(f64::from(length));
                 input_sample_r = temp_r / f64::cbrt(f64::from(length));
-                let mut temp_sample: f64 = input_sample_l * self.figure_l[2] + self.figure_l[7];
-                self.figure_l[7] = -(temp_sample * self.figure_l[5]) + self.figure_l[8];
-                self.figure_l[8] =
-                    input_sample_l * self.figure_l[4] - temp_sample * self.figure_l[6];
-                self.feedback_a = f64::sin(temp_sample) * feedback_amount;
-                temp_sample = input_sample_r * self.figure_r[2] + self.figure_r[7];
-                self.figure_r[7] = -(temp_sample * self.figure_r[5]) + self.figure_r[8];
-                self.figure_r[8] =
-                    input_sample_r * self.figure_r[4] - temp_sample * self.figure_r[6];
-                self.feedback_b = f64::sin(temp_sample) * feedback_amount;
+                self.feedback_a = self.feedback_filter[0]
+                    .bandpass(input_sample_l, tuning)
+                    .sin()
+                    * feedback_amount;
+                self.feedback_b = self.feedback_filter[1]
+                    .bandpass(input_sample_r, tuning)
+                    .sin()
+                    * feedback_amount;
                 self.gcount -= 1;
                 self.interpolation.push([input_sample_l, input_sample_r]);
             }

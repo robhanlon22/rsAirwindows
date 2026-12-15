@@ -1,100 +1,10 @@
 //! Shared tape transport, emphasis, bias and magnetic response stages.
 
-use crate::{biquad, clip, noise};
-use std::f64::consts::{PI, TAU};
+use crate::{biquad, clip};
 
-/// Variable-delay read head. The mono processor uses just the current seed.
-/// Stereo chooses between two speeds using the other channel's sweep.
-#[derive(Debug)]
-pub struct Transport {
-    delay: Box<[f64]>,
-    cursor: usize,
-    phase: f64,
-    speed: f64,
-}
-
-impl Transport {
-    const LENGTH: usize = 1000;
-
-    pub fn initialize(old: Option<&mut Self>) -> Self {
-        Self {
-            delay: crate::buffer(old.map(|s| &mut s.delay), 0.0, Self::LENGTH),
-            cursor: 0,
-            phase: PI,
-            speed: 0.5,
-        }
-    }
-
-    #[inline]
-    fn read(&mut self, input: f64, flutter: &Flutter, next_speed: impl FnOnce() -> f64) -> f64 {
-        if flutter.depth == 0.0 {
-            return input;
-        }
-        self.delay[self.cursor] = input;
-        let offset = flutter.depth + flutter.depth * self.phase.sin();
-        self.phase += self.speed * flutter.frequency;
-        if self.phase > TAU {
-            self.phase -= TAU;
-            self.speed = next_speed();
-        }
-        let first = (self.cursor + offset.floor() as usize) % Self::LENGTH;
-        let second = (first + 1) % Self::LENGTH;
-        let fraction = offset - offset.floor();
-        self.cursor = if self.cursor == 0 {
-            Self::LENGTH - 1
-        } else {
-            self.cursor - 1
-        };
-        self.delay[first] * (1.0 - fraction) + self.delay[second] * fraction
-    }
-
-    fn stereo_speed(&self, seed: &mut u32) -> f64 {
-        let a = flutter_speed(*seed);
-        noise::xorshift(seed);
-        let b = flutter_speed(*seed);
-        let target = (self.phase + self.speed).sin();
-        if (a - target).abs() < (b - target).abs() {
-            a
-        } else {
-            b
-        }
-    }
-}
-
-fn flutter_speed(seed: u32) -> f64 {
-    0.24 + f64::from(seed) / noise::UINT_MAX * 0.74
-}
-
-#[derive(Debug)]
-pub struct Flutter {
-    depth: f64,
-    frequency: f64,
-}
-
-impl Flutter {
-    pub fn new(depth: f32, speed: f32, scale: f64) -> Self {
-        Self {
-            depth: (f64::from(depth).powf(6.0) * scale * 50.0).min(498.0),
-            frequency: 0.02 * f64::from(speed).powf(3.0) / scale,
-        }
-    }
-
-    pub fn mono(&self, head: &mut Transport, input: f64, seed: u32) -> f64 {
-        head.read(input, self, || flutter_speed(seed))
-    }
-
-    pub fn stereo(
-        &self,
-        [left, right]: &mut [Transport; 2],
-        input: [f64; 2],
-        noise: &mut noise::Stereo,
-    ) -> [f64; 2] {
-        // Right uses the already-advanced phase and speed of the left head.
-        let l = left.read(input[0], self, || right.stereo_speed(&mut noise.left));
-        let r = right.read(input[1], self, || left.stereo_speed(&mut noise.right));
-        [l, r]
-    }
-}
+pub mod tone;
+mod transport;
+pub use transport::{Flutter, LinkedFlutter, LinkedSettings, Transport};
 
 /// Nine progressively tighter slew limits, with low-level sticking below
 /// neutral bias. Bypassing the stage freezes its previous samples.
@@ -444,7 +354,7 @@ impl OxideResponse {
 impl Oxide {
     // The original rectifier reapplies the sign after saturation. Both
     // zeros take the negative branch, including a fully decayed tail.
-    fn saturate(sample: f64) -> f64 {
+    pub fn saturate(sample: f64) -> f64 {
         let magnitude = clip::sine(sample.abs());
         if sample > 0.0 { magnitude } else { -magnitude }
     }
@@ -482,35 +392,6 @@ mod tests {
         let saved = history.0;
         assert_eq!(Bias::new(0.5, 1.0).process(-0.75, &mut history), -0.75);
         assert_eq!(history.0, saved);
-    }
-
-    #[test]
-    fn transport_interpolates_across_the_ring_and_reuses_storage_on_reset() {
-        let mut head = Transport::initialize(None);
-        let storage = head.delay.as_ptr();
-        let flutter = Flutter {
-            depth: 0.5,
-            frequency: 0.0,
-        };
-        head.phase = 0.0;
-        assert_eq!(flutter.mono(&mut head, 1.0, 0), 0.5);
-        assert_eq!(flutter.mono(&mut head, 0.25, 0), 0.625);
-        let reset = Transport::initialize(Some(&mut head));
-        assert_eq!(reset.delay.as_ptr(), storage);
-        assert_eq!(reset.cursor, 0);
-        assert!(reset.delay.iter().all(|&x| x == 0.0));
-    }
-
-    #[test]
-    fn only_the_head_that_wraps_draws_an_extra_random_value() {
-        let mut heads = [Transport::initialize(None), Transport::initialize(None)];
-        let mut noise = noise::Stereo::default();
-        let mut next_left = noise.left;
-        let right = noise.right;
-        noise::xorshift(&mut next_left);
-        heads[0].phase = TAU;
-        Flutter::new(1.0, 1.0, 1.0).stereo(&mut heads, [0.0; 2], &mut noise);
-        assert_eq!((noise.left, noise.right), (next_left, right));
     }
 
     #[test]

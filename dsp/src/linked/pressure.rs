@@ -9,19 +9,61 @@ pub struct Envelope {
 
 impl Envelope {
     pub fn track(&mut self, power: f64, threshold: f64, release: f64, fastest: f64) -> f64 {
+        let target = (power > threshold).then(|| (threshold / power).max(threshold));
+        self.follow(power, target, release, fastest)
+    }
+
+    pub(super) fn gain(&self) -> f64 {
+        self.gain
+    }
+
+    /// A fixed detector and a moving limiter can request different attack
+    /// targets for the same input level. Both release towards unity.
+    pub(super) fn follow(
+        &mut self,
+        power: f64,
+        target: Option<f64>,
+        release: f64,
+        fastest: f64,
+    ) -> f64 {
+        self.smooth(target);
         let speed = self.speed;
-        if power > threshold {
+        // At high sample rates and maximum Speed, the target can be below one
+        // sample. Negative smoothing weights then amplify previous gain errors.
+        let next = speed * (speed - 1.0) + power * release + fastest;
+        self.speed = (next / speed).max(1.0);
+        self.gain
+    }
+
+    fn smooth(&mut self, target: Option<f64>) {
+        let speed = self.speed;
+        if let Some(target) = target {
             let attack = speed.sqrt();
-            let target = (threshold / power).max(threshold);
             self.gain = (self.gain * (attack - 1.0) + target) / attack;
         } else {
             let release = speed * speed;
             self.gain = (self.gain * (release - 1.0) + 1.0) / release;
         }
-        // At high sample rates and maximum Speed, the target can be below one
-        // sample. Negative smoothing weights then amplify previous gain errors.
-        let next = speed * (speed - 1.0) + power * release + fastest;
-        self.speed = (next / speed).max(1.0);
+    }
+
+    pub fn pop2() -> Self {
+        Self {
+            speed: 1000.0,
+            gain: 1.0,
+        }
+    }
+
+    /// Pop2 uses the release setting above threshold and caps the speed
+    /// only on that branch. Quieter samples use the attack setting.
+    pub fn track_pop2(&mut self, level: f64, threshold: f64, attack: f64, release: f64) -> f64 {
+        let target = (level > threshold).then(|| (threshold / level).max(threshold));
+        self.smooth(target);
+        let next = self.speed * (self.speed - 1.0);
+        self.speed = if target.is_some() {
+            ((next + release) / self.speed).min(release * 4.0)
+        } else {
+            (next + attack) / self.speed
+        };
         self.gain
     }
 }
@@ -50,16 +92,17 @@ pub struct PressureSettings {
     output: f64,
 }
 
+pub fn shape_gain(gain: f64, character: f64) -> f64 {
+    let shaped = if character >= 0.0 {
+        gain.powf(2.0)
+    } else {
+        gain.sqrt()
+    };
+    let amount = character.abs();
+    shaped * amount + gain * (1.0 - amount)
+}
+
 impl PressureSettings {
-    fn shape_gain(&self, gain: f64) -> f64 {
-        let shaped = if self.character >= 0.0 {
-            gain.powf(2.0)
-        } else {
-            gain.sqrt()
-        };
-        let amount = self.character.abs();
-        shaped * amount + gain * (1.0 - amount)
-    }
     fn saturate(&self, wet: f64) -> f64 {
         let signal = wet * self.output;
         let magnitude = if signal.abs() > crate::clip::SINE_LIMIT {
@@ -97,7 +140,7 @@ impl Dynamics<4> for Pressure4 {
         if N == 1 {
             self.lane ^= 1;
         }
-        let gain = s.shape_gain(gain);
+        let gain = shape_gain(gain, s.character);
         driven.map(|x| s.saturate(x * gain))
     }
 }

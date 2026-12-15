@@ -25,8 +25,8 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    eq: guitar::Stack<14>,
-    stages: [[purest::Compensation; 16]; 2],
+    eq: guitar::Stack<14, 14>,
+    stages: [[purest::Compensation; 14]; 2],
     finish: [purest::Compensation; 2],
 }
 
@@ -49,38 +49,23 @@ impl Kernel<10> for State {
         let scale = math::scale(rate);
         let frequency = 0.92 / scale + scale * 0.01;
         let tuning = 0.618 + scale * 0.0055;
-        let mut gains = [1.0; 15];
-        gains[1] = f64::from(params[0]) * 2.0;
-        let step = (f64::from(params[9]) + 0.5 - gains[1]) * 0.1;
-        for j in 1..15 {
-            gains[j] = (gains[1] + step * j as f64).max(0.0);
-        }
-        let mut drive = gains[1];
-        for (gain, &control) in gains[2..10].iter_mut().zip(&params[1..9]) {
-            *gain *= f64::from(control) + 0.5;
-            drive = drive.max(*gain);
-        }
-        let pad = if drive > 1.0 {
-            (1.0 / drive).sqrt()
-        } else {
-            1.0
-        };
+        let guitar::Deluxe { gains, drive, pad } =
+            guitar::Deluxe::tilted(params, f64::from(params[0]) * 2.0);
         let poles = 14;
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
-            let output = std::array::from_fn(|i| {
-                let mut sample = input[i];
-                for stage in 0..poles {
-                    let driven = sample * drive;
-                    let x = driven.clamp(-1.0, 1.0);
-                    sample = self.stages[i][stage].apply(driven, x - x * (x * 0.654) * (x * 0.654));
-                    sample = self
-                        .eq
-                        .equalize(i, stage, sample, &gains, frequency, tuning);
+            let mut frame = self.noise.input(*l, *r);
+            for stage in 0..poles {
+                for (ch, x) in frame.iter_mut().enumerate() {
+                    let driven = *x * drive;
+                    let limited = driven.clamp(-1.0, 1.0);
+                    let shaped = limited - limited * (limited * 0.654) * (limited * 0.654);
+                    *x = self.stages[ch][stage].apply(driven, shaped);
                 }
-                sample *= pad;
-                let shaped = self.finish[i].apply(sample, purest::channel(sample));
-                shaped * pad
+                frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
+            }
+            let output = std::array::from_fn(|ch| {
+                let x = frame[ch] * pad;
+                self.finish[ch].apply(x, purest::channel(x)) * pad
             });
             [*l, *r] = self.noise.output_decorrelated(output, precision);
         }

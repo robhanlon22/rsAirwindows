@@ -1,5 +1,8 @@
 //! The guitar models split each stage into successive residual bands.
 //! Keep the second position update, which uses the newly filtered sample.
+
+pub mod amp;
+
 #[derive(Debug, Clone, Copy, Default)]
 struct Pole {
     position: f64,
@@ -16,44 +19,112 @@ impl Pole {
     }
 }
 
+/// Each stage splits a stereo frame into residual bands. Adjacent poles
+/// use the same tuning with independent signal history.
 #[derive(Debug)]
-pub struct Stack<const N: usize> {
-    poles: Box<[[Pole; N]]>,
+pub struct Stack<const N: usize, const STAGES: usize = 20> {
+    stages: Box<[[[Pole; 2]; N]]>,
 }
 
-impl<const N: usize> Default for Stack<N> {
+impl<const N: usize, const STAGES: usize> Default for Stack<N, STAGES> {
     fn default() -> Self {
         Self {
-            poles: vec![[Pole::default(); N]; 40].into_boxed_slice(),
+            stages: vec![[[Pole::default(); 2]; N]; STAGES].into_boxed_slice(),
         }
     }
 }
-
-impl<const N: usize> Stack<N> {
+impl<const N: usize, const STAGES: usize> Stack<N, STAGES> {
     pub fn clear(&mut self) {
-        self.poles.fill([Pole::default(); N]);
+        self.stages.fill([[Pole::default(); 2]; N]);
     }
 
+    #[inline]
     pub fn equalize(
         &mut self,
-        i: usize,
         stage: usize,
-        mut sample: f64,
+        frame: [f64; 2],
+        gains: &[f64],
+        frequency: f64,
+        tuning: f64,
+    ) -> [f64; 2] {
+        self.shape(stage, frame, gains, frequency, tuning, |_, _, x| x)
+    }
+
+    /// Shape each partial sum before adding the next band. The final
+    /// gain applies to the low-frequency remainder after all N splits.
+    #[inline]
+    pub fn shape(
+        &mut self,
+        stage: usize,
+        mut frame: [f64; 2],
         gains: &[f64],
         mut frequency: f64,
         tuning: f64,
-    ) -> f64 {
-        let mut output = 0.0;
-        for (pole, gain) in self.poles[stage * 2 + i].iter_mut().zip(gains) {
-            let band = pole.process(sample, frequency);
-            output += (sample - band) * gain;
-            sample = band;
+        mut shape: impl FnMut(usize, usize, f64) -> f64,
+    ) -> [f64; 2] {
+        let mut sum = [0.0; 2];
+        for (band, (pair, &gain)) in self.stages[stage].iter_mut().zip(gains).enumerate() {
+            for ch in 0..2 {
+                let low = pair[ch].process(frame[ch], frequency);
+                sum[ch] = shape(ch, band, sum[ch] + (frame[ch] - low) * gain);
+                frame[ch] = low;
+            }
             frequency *= tuning;
         }
-        output + sample * gains[N]
+        std::array::from_fn(|ch| sum[ch] + frame[ch] * gains[N])
     }
 }
 
+#[derive(Debug)]
+pub struct Deluxe<const N: usize> {
+    pub drive: f64,
+    pub pad: f64,
+    pub gains: [f64; N],
+}
+
+impl Deluxe<13> {
+    /// PointyDeluxe and PunchyDeluxe use the strongest band for drive.
+    pub fn from_bands(params: &[f32; 10]) -> Self {
+        let mut gains = [1.0; 13];
+        let mut drive: f64 = 1.0;
+        let mut pad: f64 = 1.0;
+        for (gain, &control) in gains[1..11].iter_mut().zip(params) {
+            *gain = (f64::from(control) * 2.0).sqrt();
+            drive = drive.max(*gain);
+            pad = pad.min(*gain);
+        }
+        gains[0] = ((1.0 + gains[1]) * 0.5).min(gains[1]);
+        Self {
+            gains,
+            drive,
+            pad: pad.sqrt(),
+        }
+    }
+}
+
+impl Deluxe<15> {
+    /// Both second-generation models tilt the bands from the first updated
+    /// gain. They differ in how the top control sets the starting point.
+    pub fn tilted(params: &[f32; 10], top: f64) -> Self {
+        let mut gains = [1.0; 15];
+        let step = (f64::from(params[9]) + 0.5 - top) * 0.1;
+        gains[1] = (top + step).max(0.0);
+        for j in 2..15 {
+            gains[j] = (gains[1] + step * j as f64).max(0.0);
+        }
+        let mut drive = gains[1];
+        for (gain, &control) in gains[2..10].iter_mut().zip(&params[1..9]) {
+            *gain *= f64::from(control) + 0.5;
+            drive = drive.max(*gain);
+        }
+        let pad = if drive > 1.0 {
+            (1.0 / drive).sqrt()
+        } else {
+            1.0
+        };
+        Self { gains, drive, pad }
+    }
+}
 pub fn voicing(params: &[f32; 10]) -> [f64; 10] {
     let mut gains = [0.0; 10];
     for (pair, &control) in gains.chunks_exact_mut(2).zip(&params[1..6]) {
@@ -136,5 +207,35 @@ impl Gate {
         } else {
             x * self.level + (1.0 - x.abs().cos()).copysign(x) * (1.0 - self.level)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stack_clear_keeps_storage_and_erases_channel_history() {
+        let mut stack = Stack::<2, 3>::default();
+        let address = stack.stages.as_ptr();
+        let gains = [0.3, 0.7, 1.0];
+
+        let impulse = [0.0, 1.0];
+        let first = stack.equalize(2, impulse, &gains, 0.8, 0.65);
+        let [left, right] = stack.equalize(2, [0.0; 2], &gains, 0.8, 0.65);
+        assert_eq!(left, 0.0);
+        assert_ne!(right, 0.0);
+        stack.clear();
+        assert_eq!(stack.stages.as_ptr(), address);
+        assert_eq!(stack.equalize(2, impulse, &gains, 0.8, 0.65), first);
+    }
+
+    #[test]
+    fn tilted_bands_use_the_updated_first_gain() {
+        let mut params = [0.5; 10];
+        params[9] = 1.0;
+        let voicing = Deluxe::tilted(&params, 1.0);
+        assert_eq!(voicing.gains[1], 1.05);
+        assert_eq!(voicing.gains[2], 1.05 + 0.05 * 2.0);
     }
 }

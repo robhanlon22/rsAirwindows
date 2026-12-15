@@ -26,6 +26,9 @@ impl Cut {
         }
         for (section, coefficients) in self.0.iter_mut().zip(tuning.0) {
             input = section.filter::<false>(input, coefficients);
+            // Uneven blocks at opposing cutoffs can reinforce either bank.
+            // Limit each integrator pair before the next sample feeds it back.
+            section.bound::<16>();
         }
         input
     }
@@ -44,6 +47,7 @@ impl Slew {
                 break;
             }
             let filtered = self.sections[i].filter::<false>(frame, tuning.0[i]);
+            self.sections[i].bound::<4096>();
             let slope = std::array::from_fn(|ch| {
                 (filtered[ch] - self.previous[i][ch]) * std::f64::consts::LN_10
             });
@@ -52,6 +56,7 @@ impl Slew {
         }
         if levels[0] > 0.0 {
             let final_low = self.sections[3].filter::<false>(frame, tuning.0[3]);
+            self.sections[3].bound::<4096>();
             frame = crate::math::mix(frame, final_low, levels[0]);
         }
         frame.map(|x| x.clamp(-1.0, 1.0))
@@ -88,6 +93,13 @@ pub struct RampedSection {
 }
 
 impl RampedSection {
+    pub(crate) fn scale_history(&mut self, gain: f64) {
+        for channel in &mut self.section.history {
+            channel.z1 *= gain;
+            channel.z2 *= gain;
+        }
+    }
+
     /// Clear signal history without discarding the coefficient ramp.
     pub fn clear(&mut self) {
         self.section = Section::default();
@@ -158,7 +170,10 @@ impl AmpUltrasonic {
 
     #[inline]
     pub fn stage(&mut self, index: usize, input: Frame) -> Frame {
-        self.stages[index].filter::<false>(input, self.coefficients[index])
+        let stage = &mut self.stages[index];
+        let frame = stage.filter::<false>(input, self.coefficients[index]);
+        stage.bound::<64>();
+        frame
     }
 }
 

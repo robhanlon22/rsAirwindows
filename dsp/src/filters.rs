@@ -1,5 +1,11 @@
 //! Shared filter responses, coefficient ramps and signal paths for the
 //! X, Y, Z, Region, crossover and tone control families.
+//!
+//! Fast retuning can alternately reinforce the two feedback terms even
+//! when either setting alone is stable. Sections feeding an existing
+//! saturator allow 4096 times full scale in the feedback pair so normal
+//! resonant peaks, including the 96 kHz reference renders, pass unchanged.
+//! Other paths choose their bounds locally, before the next gain stage.
 use crate::{
     biquad::{Stereo, TransposedState},
     ramp::Ramp,
@@ -9,11 +15,14 @@ pub mod baxandall;
 pub mod classic;
 pub mod crossover;
 pub mod drive;
+pub mod holt;
 pub mod kalman;
 pub mod limits;
 pub mod parametric;
 pub mod regions;
 pub mod sections;
+pub mod srsly;
+pub mod svf;
 pub mod y;
 pub mod z;
 
@@ -79,6 +88,16 @@ impl Coefficients {
                 2.0 * (k * k - 1.0) * norm,
                 (1.0 - k / resonance + k * k) * norm,
             ],
+        }
+    }
+
+    /// Drive just the antisymmetric band-pass numerator. The poles stay fixed.
+    #[inline]
+    fn driven_bandpass(self, input: f64, drive: f64) -> Self {
+        let feed = (self.feedforward[0] * (1.0 + input * drive)).abs().min(1.0);
+        Self {
+            feedforward: [feed, 0.0, -feed],
+            feedback: self.feedback,
         }
     }
 

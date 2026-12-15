@@ -23,6 +23,10 @@ A shared stage should own the history it updates and make its timing clear. For 
 
 Keep [direct-form filters](dsp/src/filters/limits.rs) distinct from [transposed sections](dsp/src/biquad.rs). Specify whether a bypassed stage keeps running, freezes or clears its history. For a [delay](dsp/src/reverb/delay.rs), test the first impulse, wrap, retuning and reset. The processor decides when to advance noise, apply dither and interpolate controls.
 
+Allocate long histories when the effect is created and clear them in place in `reset`. Keep the cursor with the history unless several stages share a clock. [PowerSag](plugins/power_sag/src/lib.rs) advances its clock after each frame. [Logical4](plugins/logical4/src/lib.rs) advances before the frame, even when a stage is inactive. Both use the same [supply model](dsp/src/sag.rs).
+
+When testing moving poles, alternate short blocks of unequal length as well as full parameter sweeps. Listen for ringing after the control stops and check the tail numerically on silence. See [the retuning regressions](catalog/tests/retuning.rs). Avoid changing the output gain to hide a growing feedback term.
+
 Record a [Rust baseline](validation/README.md#comparing-rust-revisions) before changing shared code. Include every caller in the comparison, even if its own crate is unchanged. Keep a deliberate correction in a separate commit with a regression test.
 
 ## Declaring an effect

@@ -33,7 +33,7 @@ impl Kernel<2> for State {
         let settings = Shelves::decibels(sample_rate, treble, bass, 48.0);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let frame = self.tone.process::<true>(input, &settings);
+            let frame = self.tone.process(input, &settings);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

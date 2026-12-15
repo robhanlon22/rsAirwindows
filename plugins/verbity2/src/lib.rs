@@ -5,7 +5,6 @@ use airwindows_dsp::{
     Descriptor, Kernel, Parameter, Precision, math, noise, resample,
     reverb::{
         StereoDelay, diffuse_five,
-        render::WetDry,
         verbity::{Lowpass, Return},
     },
 };
@@ -135,7 +134,7 @@ impl Kernel<4> for State {
         let highpass = (0.007 + mulch * 0.022) / scale.sqrt();
         let depth = 0.07 + mulch * 0.4;
         let lengths = LENGTHS.map(|row| row.map(|x| (x as f64 * size) as usize));
-        let mix = WetDry::new(wetness);
+        let mix = airwindows_dsp::math::WetDry::new(wetness);
 
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);

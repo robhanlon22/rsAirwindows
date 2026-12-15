@@ -2,14 +2,18 @@
 //! Mono descriptors run two independent one-channel instances via Dual.
 use crate::{Kernel, MonoKernel, Precision, noise};
 
+pub mod butter;
 pub mod classic;
 pub mod curve;
+pub mod dub;
 pub mod dynamics;
 pub mod orbit_kick;
+pub mod podcast;
 pub mod pop;
 pub mod pressure;
 pub mod pyewacket;
 pub mod soft_gate;
+pub mod squish;
 pub mod surge;
 
 pub trait Dynamics<const P: usize>: Default + Send {

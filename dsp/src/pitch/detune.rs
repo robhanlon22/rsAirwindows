@@ -1,5 +1,5 @@
 //! The eight moving read heads used by StereoDoubler and Doublelay.
-use crate::propagation::{Air, tap};
+use crate::propagation::{Air, curved_tap};
 
 const WIDTH: usize = 2300;
 const OFFSET: f64 = 1100.0;
@@ -170,7 +170,7 @@ impl Voice {
         }
         // Candidate reads have no side effects. Until the next splice only
         // the active head contributes to the output.
-        let sample = |position| tap(&self.history, 0, position) / 2.0;
+        let sample = |position| curved_tap(position, |index| self.history[index]) / 2.0;
         if splice.weight[splice.active] > 0.0 {
             splice.mix(&read.map(sample))
         } else {

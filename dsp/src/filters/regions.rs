@@ -49,7 +49,39 @@ impl Region {
             let filtered = stage
                 .filter::<false>(input, band.tuning)
                 .map(|x| x / band.compensation);
+            stage.bound::<4096>();
             frame = math::mix(frame, filtered, band.mix);
+        }
+        frame
+    }
+}
+
+/// ZRegion2 ramps filter coefficients even when a section is bypassed.
+/// Drive and compensation change immediately. Inactive histories freeze.
+#[derive(Debug, Default)]
+pub struct RampedRegion([super::sections::RampedSection; 5]);
+impl RampedRegion {
+    pub fn tune(&mut self, bands: &Bands) {
+        for (stage, band) in self.0.iter_mut().zip(&bands.0) {
+            stage.coefficients.retune(band.tuning);
+        }
+    }
+    pub fn process(
+        &mut self,
+        mut frame: [f64; 2],
+        bands: &Bands,
+        poles: f64,
+        ramp: crate::ramp::Ramp,
+    ) -> [f64; 2] {
+        let [a, b, c, d] = math::stage_mix(poles);
+        for ((stage, band), level) in self.0.iter_mut().zip(&bands.0).zip([1.0, a, b, c, d]) {
+            if level <= 0.0 {
+                break;
+            }
+            let input = frame.map(|x| clip::sine(x * band.drive));
+            let filtered = stage.filter(input, ramp).map(|x| x / band.compensation);
+            stage.bound::<4096>();
+            frame = math::mix(frame, filtered, level);
         }
         frame
     }
@@ -79,6 +111,7 @@ impl Isolator {
             let mut frame = self.noise.input(*l, *r).map(f64::sin);
             for (stage, coeffs) in self.stages.iter_mut().zip(tuning) {
                 frame = stage.filter::<false>(frame, coeffs);
+                stage.bound::<4096>();
             }
             let output = if bypass {
                 dry

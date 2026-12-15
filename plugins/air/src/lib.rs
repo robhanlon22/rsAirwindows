@@ -1,7 +1,11 @@
 //! Air · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision,
+    air::{Pair, Triplet},
+    math, noise,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -24,53 +28,15 @@ struct State {
 }
 
 #[derive(Default)]
-struct Pair {
-    previous: f64,
-    even: f64,
-    odd: f64,
-    add_even: bool,
-}
-
-impl Pair {
-    fn process(&mut self, x: f64, level: f64, damping: f64) -> f64 {
-        let delta = self.previous - x;
-        self.previous = x;
-        let correction = if self.add_even {
-            self.even += delta;
-            self.odd -= delta;
-            self.even * level
-        } else {
-            self.odd += delta;
-            self.even -= delta;
-            self.odd * level
-        };
-        self.odd = (self.odd - (self.odd - self.even) / 256.0) / damping;
-        self.even = (self.even - (self.even - self.odd) / 256.0) / damping;
-        self.add_even = !self.add_even;
-        correction
-    }
-}
-
-#[derive(Default)]
 struct Channel {
     high: Pair,
     low: [Pair; 2],
-    triplet: [f64; 3],
-    history: [f64; 2],
-    phase: usize,
+    middle: Triplet,
 }
-
 impl Channel {
     fn process(&mut self, x: f64, [high, middle, low]: [f64; 3], damping: f64) -> f64 {
-        let delta = self.history[1] - x;
-        self.history = [x, self.history[0]];
-        self.triplet[self.phase] += delta;
-        self.triplet[(self.phase + 2) % 3] -= delta;
-        let mut correction = self.triplet[self.phase] * middle;
-        self.triplet = self.triplet.map(|v| v / damping);
-        self.phase = (self.phase + 1) % 3;
-        let bank = usize::from(self.high.add_even);
-        correction += self.low[bank].process(x, low, damping);
+        let mut correction = self.middle.process(x, middle, damping);
+        correction += self.low[self.high.bank()].process(x, low, damping);
         correction += self.high.process(x, high, damping);
         x + correction
     }

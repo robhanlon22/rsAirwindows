@@ -53,7 +53,7 @@ impl Kernel<3> for State {
                 .map(|x| (x * gain).clamp(-FRAC_PI_2, FRAC_PI_2).sin());
             let decoded = self
                 .tone
-                .process::<false>(encoded, &tone)
+                .process(encoded, &tone)
                 .map(|x| x.clamp(-0.99999, 0.99999).asin());
             let frame = self.cutter.process(decoded, &settings);
             [*l, *r] = self.noise.output(frame, precision);

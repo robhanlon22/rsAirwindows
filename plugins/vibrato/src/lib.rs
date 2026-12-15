@@ -1,7 +1,7 @@
 //! Vibrato · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, buffer, noise, propagation};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise, propagation};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -18,11 +18,9 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 
 #[derive(Debug)]
 struct State {
-    p_l: Box<[f64]>,
-    p_r: Box<[f64]>,
+    line: propagation::ModulatedDelay<8192>,
     sweep: f64,
     sweep_b: f64,
-    gcount: i32,
     air: [propagation::Air; 2],
     flip: bool,
     noise: noise::Stereo,
@@ -30,26 +28,14 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self::initialize(None)
-    }
-}
-
-impl State {
-    fn initialize(mut old: Option<&mut Self>) -> Self {
-        let mut state = Self {
-            p_l: buffer(old.as_deref_mut().map(|s| &mut s.p_l), 0.0, 16386),
-            p_r: buffer(old.map(|s| &mut s.p_r), 0.0, 16386),
-            sweep: 0.0,
-            sweep_b: 0.0,
-            gcount: 0,
+        Self {
+            line: Default::default(),
+            sweep: std::f64::consts::FRAC_PI_2,
+            sweep_b: std::f64::consts::FRAC_PI_2,
             air: Default::default(),
             flip: false,
             noise: noise::Stereo::default(),
-        };
-        state.sweep = std::f64::consts::PI / 2.0;
-        state.sweep_b = std::f64::consts::PI / 2.0;
-        state.flip = false;
-        state
+        }
     }
 }
 
@@ -70,20 +56,10 @@ impl State {
     }
 
     fn modulate(&mut self, dry: [f64; 2], depth: f64) -> [f64; 2] {
-        if self.gcount < 1 {
-            self.gcount = 8192;
-        }
+        let input = std::array::from_fn(|ch| self.air[ch].process(dry[ch], self.flip));
+        self.line.record(input);
         let offset = depth + depth * self.sweep.sin();
-        let write = self.gcount as usize;
-        let mut lines = [&mut self.p_l, &mut self.p_r];
-        let frame = std::array::from_fn(|ch| {
-            let input = self.air[ch].process(dry[ch], self.flip);
-            let history = &mut lines[ch];
-            history[write] = input;
-            history[write + 8192] = input;
-            propagation::tap(history, write, offset) * 0.5
-        });
-        self.gcount -= 1;
+        let frame = self.line.tap(offset).map(|x| x * 0.5);
         self.flip = !self.flip;
         frame
     }
@@ -91,7 +67,12 @@ impl State {
 
 impl Kernel<5> for State {
     fn reset(&mut self) {
-        *self = Self::initialize(Some(self));
+        self.line.reset();
+        self.sweep = std::f64::consts::FRAC_PI_2;
+        self.sweep_b = std::f64::consts::FRAC_PI_2;
+        self.air = Default::default();
+        self.flip = false;
+        self.noise = noise::Stereo::default();
     }
 
     fn render(

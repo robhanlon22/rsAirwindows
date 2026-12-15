@@ -38,7 +38,9 @@ impl Shape {
             }),
             Self::Notch(gain) => {
                 let driven = frame.map(|x| clip::sine(if first { x } else { x * gain }));
-                stage.filter::<false>(driven, coefficients)
+                let filtered = stage.filter::<false>(driven, coefficients);
+                stage.bound::<4096>();
+                filtered
             }
         }
     }

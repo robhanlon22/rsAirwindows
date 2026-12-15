@@ -37,7 +37,7 @@ impl Kernel<3> for State {
             let input = self.noise.input(*l, *r).map(|x| (x * gain).sin());
             let frame = self
                 .tone
-                .process::<false>(input, &settings)
+                .process(input, &settings)
                 .map(|x| x.clamp(-1.0, 1.0).asin());
             [*l, *r] = self.noise.output(frame, precision);
         }

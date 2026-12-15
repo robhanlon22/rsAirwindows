@@ -1,7 +1,7 @@
 //! PodcastDeluxe · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, linked::podcast, math, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor =
@@ -10,7 +10,7 @@ pub const DESCRIPTOR: Descriptor =
 struct Stage {
     history: [[f64; 2]; 101],
     cursor: usize,
-    gain: [f64; 2],
+    compressor: podcast::Stage,
 }
 impl Default for Stage {
     fn default() -> Self {
@@ -18,7 +18,7 @@ impl Default for Stage {
         Self {
             history: [[0.0; 2]; 101],
             cursor: 1,
-            gain: [2.0; 2],
+            compressor: Default::default(),
         }
     }
 }
@@ -37,18 +37,8 @@ impl Stage {
         self.cursor = next;
         output
     }
-    fn compress(&mut self, frame: [f64; 2], speed: f64, maximum: f64) -> [f64; 2] {
-        std::array::from_fn(|i| {
-            let x = frame[i] * self.gain[i];
-            let mut trigger = (x.abs() * 4.7).min(4.7).sin();
-            if trigger < 0.0 {
-                trigger *= 8.0;
-            }
-            self.gain[i] = (self.gain[i] + trigger.max(-4.2) / speed).min(maximum);
-            x
-        })
-    }
 }
+
 // The original output clipper never stores a new previous sample, so
 // every overload folds directly to the fixed inner level.
 fn fold_peak(x: f64) -> f64 {
@@ -77,21 +67,48 @@ impl Kernel<1> for State {
         let overallscale = math::scale(sample_rate);
 
         let compress = 1.0 + (f64::from(control_boost) * 0.8).powf(2.0);
-        let speed1 = 128.0 / compress.powf(2.0) * overallscale;
-        let speed2 = speed1 * 1.4;
-        let speed3 = speed2 * 1.5;
-        let speed4 = speed3 * 1.6;
-        let speeds = [speed4 * 1.7, speed4, speed3, speed2, speed1];
+        let speeds = podcast::speeds(128.0 / compress.powf(2.0) * overallscale);
         let delays = [23.0, 19.0, 17.0, 13.0, 11.0].map(|n| (n * overallscale) as usize);
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.input(*l, *r);
             for ((stage, delay), speed) in self.stages.iter_mut().zip(delays).zip(speeds) {
                 let shifted = stage.allpass(frame, delay);
-                frame = stage.compress(shifted, speed, compress);
+                frame = stage.compressor.process(shifted, speed, compress);
             }
             [*l, *r] = self
                 .noise
                 .output(frame.map(|x| fold_peak(x / compress)), precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overload_releases_to_quiet_audio_without_latching_or_inverting() {
+        let mut state = State::default();
+        let mut left = [4096.0; 4096];
+        let mut right = [-4096.0; 4096];
+        state.render(Precision::Double, 44100.0, &[1.0; 1], &mut left, &mut right);
+        left.fill(1e-8);
+        right.fill(-1e-8);
+        state.render(Precision::Double, 44100.0, &[1.0; 1], &mut left, &mut right);
+        assert!(
+            left[4095].abs() < 1e-5 && right[4095].abs() < 1e-5,
+            "quiet tail still clipped at {}, {}",
+            left[4095],
+            right[4095]
+        );
+        left.fill(0.125);
+        right.fill(-0.125);
+        state.render(Precision::Double, 44100.0, &[1.0; 1], &mut left, &mut right);
+        assert!(
+            left[4095] > 0.0 && right[4095] < 0.0,
+            "unexpected output {}, {}",
+            left[4095],
+            right[4095]
+        );
     }
 }

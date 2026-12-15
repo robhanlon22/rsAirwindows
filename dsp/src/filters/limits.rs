@@ -22,13 +22,24 @@ pub const SEVEN: [f64; 7] = [
 ];
 
 #[derive(Debug, Default)]
-pub(super) struct Direct {
+pub struct Direct {
     inputs: [[f64; 2]; 2],
     outputs: [[f64; 2]; 2],
 }
 
 impl Direct {
-    pub(super) fn filter<const CLIP: bool>(
+    /// A jump in cutoff can feed the two previous outputs back in phase.
+    /// Reduce that pair together, leaving the actual input history intact.
+    #[inline]
+    pub fn bound<const LIMIT: u16>(&mut self) {
+        let [recent, older] = &mut self.outputs;
+        for (a, b) in recent.iter_mut().zip(older) {
+            crate::biquad::bound_pair::<LIMIT>(a, b);
+        }
+    }
+
+    #[inline]
+    pub fn filter<const CLIP: bool>(
         &mut self,
         input: [f64; 2],
         coefficients: Coefficients,
@@ -41,7 +52,8 @@ impl Direct {
 
     /// A nonlinear section can send different levels to its feedback path
     /// and to the next section. Return (feedback, audible output) in that order.
-    pub(super) fn shaped(
+    #[inline]
+    pub(crate) fn shaped(
         &mut self,
         input: [f64; 2],
         coefficients: Coefficients,
@@ -141,5 +153,21 @@ impl<const N: usize> Default for LowpassBank<N> {
             stages: std::array::from_fn(|_| Section::default()),
             noise: noise::Stereo::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Direct;
+    #[test]
+    fn bounding_outputs_preserves_their_ratio_and_leaves_the_inputs_alone() {
+        let inputs = [[1024.0, -320.0], [51.0, -33.0]];
+        let mut history = Direct {
+            inputs,
+            outputs: [[128.0, 2.0], [-32.0, -1.0]],
+        };
+        history.bound::<64>();
+        assert_eq!(history.outputs, [[64.0, 2.0], [-16.0, -1.0]]);
+        assert_eq!(history.inputs, inputs);
     }
 }

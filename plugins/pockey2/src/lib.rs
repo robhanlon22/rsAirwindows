@@ -14,113 +14,91 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
+fn quantize(input: f64, levels: f64) -> f64 {
+    // The original compressor normalizes by ln(255), while the expansion
+    // uses base 256. Truncate the magnitude before restoring its sign.
+    let compressed = (1.0 + 255.0 * input.abs().min(1.0)).ln() / 255.0_f64.ln();
+    let step = (compressed * levels).floor() / levels;
+    let expanded = (256.0_f64.powf(step.min(1.0)) - 1.0) / 255.0;
+    expanded.copysign(input)
+}
+
+#[derive(Debug, Default)]
+struct Channel {
+    held: f64,
+    previous_input: f64,
+}
+
+impl Channel {
+    fn process(&mut self, input: f64, levels: f64, scale: f64, capture: bool) -> f64 {
+        let crushed = quantize(input, levels);
+        let change = (crushed - self.previous_input).abs();
+        self.previous_input = input;
+        let blur = (0.6180339887498949 - change * scale).max(0.0);
+        let previous = self.held;
+        if capture {
+            self.held = crushed;
+        }
+        self.held * blur + previous * (1.0 - blur)
+    }
+}
+
 #[derive(Debug, Default)]
 struct State {
-    last_sample_l: f64,
-    held_sample_l: f64,
-    previous_held_l: f64,
-    last_sample_r: f64,
-    held_sample_r: f64,
-    previous_held_r: f64,
-    position: f64,
+    channels: [Channel; 2],
+    remaining: usize,
     noise: noise::Stereo,
+}
+
+impl State {
+    fn capture(&mut self, period: usize) -> bool {
+        if self.remaining == 0 {
+            // Changes to DeFreq take effect at the next capture. Both zero
+            // and one sample periods capture every input.
+            self.remaining = period.saturating_sub(1);
+            true
+        } else {
+            self.remaining -= 1;
+            false
+        }
+    }
 }
 
 impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_de_freq, control_de_rez, control_dry_wet] = params;
-        let overallscale = math::scale(sample_rate);
-        let freq: i32 =
-            f64::floor(f64::powf(f64::from(control_de_freq), 3.0) * 32.0 * overallscale) as i32;
-        let rez: f64 = 4.0 + f64::from(control_de_rez) * 12.0;
-        let rez_factor: i32 = f64::powf(2.0, rez) as i32;
-        let wet = f64::from(control_dry_wet);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
-            input_sample_l = input_sample_l.clamp(-1.0, 1.0);
-            if input_sample_l > 0.0 {
-                input_sample_l = f64::ln(1.0 + 255.0 * f64::abs(input_sample_l)) / f64::ln(255.0);
-            }
-            if input_sample_l < 0.0 {
-                input_sample_l = -f64::ln(1.0 + 255.0 * f64::abs(input_sample_l)) / f64::ln(255.0);
-            }
-            input_sample_r = input_sample_r.clamp(-1.0, 1.0);
-            if input_sample_r > 0.0 {
-                input_sample_r = f64::ln(1.0 + 255.0 * f64::abs(input_sample_r)) / f64::ln(255.0);
-            }
-            if input_sample_r < 0.0 {
-                input_sample_r = -f64::ln(1.0 + 255.0 * f64::abs(input_sample_r)) / f64::ln(255.0);
-            }
-            input_sample_l *= f64::from(rez_factor);
-            input_sample_r *= f64::from(rez_factor);
-            if input_sample_l > 0.0 {
-                input_sample_l = f64::floor(input_sample_l);
-            }
-            if input_sample_l < 0.0 {
-                input_sample_l = -f64::floor(-input_sample_l);
-            }
-            if input_sample_r > 0.0 {
-                input_sample_r = f64::floor(input_sample_r);
-            }
-            if input_sample_r < 0.0 {
-                input_sample_r = -f64::floor(-input_sample_r);
-            }
-            input_sample_l /= f64::from(rez_factor);
-            input_sample_r /= f64::from(rez_factor);
-            input_sample_l = input_sample_l.clamp(-1.0, 1.0);
-            if input_sample_l > 0.0 {
-                input_sample_l = (f64::powf(256.0, f64::abs(input_sample_l)) - 1.0) / 255.0;
-            }
-            if input_sample_l < 0.0 {
-                input_sample_l = -(f64::powf(256.0, f64::abs(input_sample_l)) - 1.0) / 255.0;
-            }
-            input_sample_r = input_sample_r.clamp(-1.0, 1.0);
-            if input_sample_r > 0.0 {
-                input_sample_r = (f64::powf(256.0, f64::abs(input_sample_r)) - 1.0) / 255.0;
-            }
-            if input_sample_r < 0.0 {
-                input_sample_r = -(f64::powf(256.0, f64::abs(input_sample_r)) - 1.0) / 255.0;
-            }
-            let mut blur_l: f64 =
-                0.6180339887498949 - f64::abs(input_sample_l - self.last_sample_l) * overallscale;
-            if blur_l < 0.0 {
-                blur_l = 0.0;
-            }
-            let mut blur_r: f64 =
-                0.6180339887498949 - f64::abs(input_sample_r - self.last_sample_r) * overallscale;
-            if blur_r < 0.0 {
-                blur_r = 0.0;
-            }
-            if self.position < 1.0 {
-                self.position = f64::from(freq);
-                self.held_sample_l = input_sample_l;
-                self.held_sample_r = input_sample_r;
-            }
-            input_sample_l = self.held_sample_l;
-            input_sample_r = self.held_sample_r;
-            self.last_sample_l = dry_sample_l;
-            self.last_sample_r = dry_sample_r;
-            self.position -= 1.0;
-            input_sample_l = input_sample_l * blur_l + self.previous_held_l * (1.0 - blur_l);
-            input_sample_r = input_sample_r * blur_r + self.previous_held_r * (1.0 - blur_r);
-            self.previous_held_l = self.held_sample_l;
-            self.previous_held_r = self.held_sample_r;
-            let mixed = math::mix(
-                [dry_sample_l, dry_sample_r],
-                [input_sample_l, input_sample_r],
-                wet,
-            );
-            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
+        let [frequency, resolution, wet] = params.map(f64::from);
+        let scale = math::scale(rate);
+        let period = (frequency.powf(3.0) * 32.0 * scale).floor() as usize;
+        let levels = 2.0_f64.powf(4.0 + resolution * 12.0).trunc();
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let capture = self.capture(period);
+            let processed = std::array::from_fn(|ch| {
+                self.channels[ch].process(dry[ch], levels, scale, capture)
+            });
+            [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortening_the_period_preserves_the_active_hold() {
+        let mut state = State::default();
+        assert!(state.capture(3));
+        assert!(!state.capture(0));
+        assert!(!state.capture(1));
+        assert!(state.capture(0));
+        assert!(state.capture(1));
     }
 }

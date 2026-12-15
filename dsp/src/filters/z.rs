@@ -57,8 +57,7 @@ impl Settings {
 pub struct Filter<R> {
     stages: [Section; 4],
     previous: Settings,
-    dc: [f64; 2],
-    ultrasonic: [Stereo; 2],
+    output: Output,
     noise: noise::Stereo,
     response: std::marker::PhantomData<R>,
 }
@@ -86,6 +85,21 @@ impl<R> Filter<R> {
         }
         signal.map(|x| x / clip)
     }
+}
+
+/// DC blocker and two fixed ultrasonic filters around the Z-series shaper.
+/// This path uses transposed sections, unlike the original direct-form Z.
+#[derive(Debug, Default)]
+pub struct Output {
+    dc: [f64; 2],
+    ultrasonic: [Stereo; 2],
+    amount: f64,
+}
+impl Output {
+    pub fn tune(&mut self, rate: f64) {
+        self.amount = 0.00069 / math::scale(rate);
+        tune_pair(&mut self.ultrasonic, 15500.0 / rate, 0.935);
+    }
 
     fn remove_dc(&mut self, input: [f64; 2], amount: f64) -> [f64; 2] {
         std::array::from_fn(|i| {
@@ -98,10 +112,11 @@ impl<R> Filter<R> {
         })
     }
 
-    fn output_stage(&mut self, input: [f64; 2], gain: f64) -> [f64; 2] {
+    pub fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
+        let input = self.remove_dc(input, self.amount);
         let [pre, post] = &mut self.ultrasonic;
         let shaped = lowpass(pre, input).map(soft_clip);
-        lowpass(post, shaped).map(|x| x * gain)
+        lowpass(post, shaped)
     }
 }
 
@@ -119,16 +134,14 @@ impl<R: Tuning> Kernel<4> for Filter<R> {
         let target = Settings::new::<R>(frequency, params);
         let clip = R::clip_factor(control);
         let trim = 0.1 + 3.712 * frequency;
-        let dc_amount = 0.00069 / math::scale(rate);
-        tune_pair(&mut self.ultrasonic, 15500.0 / rate, 0.935);
+        self.output.tune(rate);
         for (l, r, ramp) in ramp::frames(left, right) {
             let dry = self.noise.input(*l, *r);
             let settings = self.previous.interpolate(target, ramp);
             let levels = math::stage_mix(settings.depth);
             let input = dry.map(|x| (x * settings.input).clamp(-1.0, 1.0) * trim);
             let filtered = self.cascade(input, settings.coefficients, levels, clip);
-            let centered = self.remove_dc(filtered, dc_amount);
-            let output = self.output_stage(centered, settings.output);
+            let output = self.output.process(filtered).map(|x| x * settings.output);
             [*l, *r] = self
                 .noise
                 .output(math::mix(dry, output, levels[0]), precision);

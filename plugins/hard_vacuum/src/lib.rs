@@ -1,11 +1,7 @@
 //! HardVacuum · Airwindows (MIT)
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::approx_constant,
-    reason = "Keep the rounded coefficients used by the original processor"
-)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clip, distortion, math, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -22,136 +18,70 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 
 #[derive(Debug, Default)]
 struct State {
+    previous: [f64; 2],
     noise: noise::Stereo,
-    last_sample_l: f64,
-    last_sample_r: f64,
+}
+
+struct Cascade {
+    stages: f64,
+    final_drive: f64,
+    warmth: f64,
+    aura: f64,
+}
+
+impl Cascade {
+    fn process(&self, previous: &mut f64, mut x: f64) -> f64 {
+        // Aura is measured once from the dry signal, even at zero drive.
+        let skew = distortion::skew(previous, x, self.aura);
+        let mut remaining = self.stages;
+        while remaining > 0.0 {
+            let drive = if remaining > 1.0 {
+                distortion::SKEW_GAIN
+            } else {
+                remaining * self.final_drive
+            };
+            let weight = if x > 0.0 {
+                drive - self.warmth
+            } else {
+                drive + self.warmth
+            };
+            let wet = distortion::rectify(x, skew, drive);
+            x = x * (1.0 - weight + skew) + wet * (weight + skew);
+            // Slew enters both weights and can amplify the previous peak
+            // four times. Keep the bound inside the wet cascade.
+            x = x.clamp(-16.0, 16.0);
+            remaining -= 1.0;
+        }
+        x
+    }
 }
 
 impl Kernel<5> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        _rate: f64,
         params: &[f32; 5],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[
-            control_drive,
-            control_warmth,
-            control_aura,
-            control_output,
-            control_dry_wet,
-        ] = params;
-        let mut multistage = f64::from(control_drive) * 2.0;
-        if multistage > 1.0 {
-            multistage *= multistage;
-        }
-        let mut countdown: f64;
-        let mut warmth = f64::from(control_warmth);
-        let invwarmth: f64 = 1.0 - warmth;
-        warmth /= 1.57079633;
-        let aura = f64::from(control_aura) * 3.1415926;
-        let out = f64::from(control_output);
-        let wet = f64::from(control_dry_wet);
-        let mut drive: f64;
-        let mut positive: f64;
-        let mut negative: f64;
-        let mut bridgerectifier_l: f64;
-        let mut bridgerectifier_r: f64;
-        let mut skew_l: f64;
-        let mut skew_r: f64;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*left_sample, *right_sample);
-            let [mut input_sample_l, mut input_sample_r] = dry;
-            skew_l = input_sample_l - self.last_sample_l;
-            skew_r = input_sample_r - self.last_sample_r;
-            self.last_sample_l = input_sample_l;
-            self.last_sample_r = input_sample_r;
-            bridgerectifier_l = f64::abs(skew_l);
-            bridgerectifier_r = f64::abs(skew_r);
-            if bridgerectifier_l > 3.1415926 {
-                bridgerectifier_l = 3.1415926;
-            }
-            if bridgerectifier_r > 3.1415926 {
-                bridgerectifier_r = 3.1415926;
-            }
-            bridgerectifier_l = f64::sin(bridgerectifier_l);
-            bridgerectifier_r = f64::sin(bridgerectifier_r);
-            if skew_l > 0.0 {
-                skew_l = bridgerectifier_l * aura;
+        let [drive, warmth, aura, output, wet] = params.map(f64::from);
+        let stages = drive * 2.0;
+        let cascade = Cascade {
+            stages: if stages > 1.0 {
+                stages * stages
             } else {
-                skew_l = -bridgerectifier_l * aura;
-            }
-            if skew_r > 0.0 {
-                skew_r = bridgerectifier_r * aura;
-            } else {
-                skew_r = -bridgerectifier_r * aura;
-            }
-            skew_l *= input_sample_l;
-            skew_r *= input_sample_r;
-            skew_l *= 1.557079633;
-            skew_r *= 1.557079633;
-            countdown = multistage;
-            while countdown > 0.0 {
-                if countdown > 1.0 {
-                    drive = 1.557079633;
-                } else {
-                    drive = countdown * (1.0 + 0.557079633 * invwarmth);
-                }
-                positive = drive - warmth;
-                negative = drive + warmth;
-                bridgerectifier_l = f64::abs(input_sample_l);
-                bridgerectifier_r = f64::abs(input_sample_r);
-                bridgerectifier_l += skew_l;
-                bridgerectifier_r += skew_r;
-                if bridgerectifier_l > 1.57079633 {
-                    bridgerectifier_l = 1.57079633;
-                }
-                if bridgerectifier_r > 1.57079633 {
-                    bridgerectifier_r = 1.57079633;
-                }
-                bridgerectifier_l = f64::sin(bridgerectifier_l);
-                bridgerectifier_r = f64::sin(bridgerectifier_r);
-                bridgerectifier_l *= drive;
-                bridgerectifier_r *= drive;
-                bridgerectifier_l += skew_l;
-                bridgerectifier_r += skew_r;
-                if bridgerectifier_l > 1.57079633 {
-                    bridgerectifier_l = 1.57079633;
-                }
-                if bridgerectifier_r > 1.57079633 {
-                    bridgerectifier_r = 1.57079633;
-                }
-                bridgerectifier_l = f64::sin(bridgerectifier_l);
-                bridgerectifier_r = f64::sin(bridgerectifier_r);
-                if input_sample_l > 0.0 {
-                    input_sample_l = input_sample_l * (1.0 - positive + skew_l)
-                        + bridgerectifier_l * (positive + skew_l);
-                } else {
-                    input_sample_l = input_sample_l * (1.0 - negative + skew_l)
-                        - bridgerectifier_l * (negative + skew_l);
-                }
-                if input_sample_r > 0.0 {
-                    input_sample_r = input_sample_r * (1.0 - positive + skew_r)
-                        + bridgerectifier_r * (positive + skew_r);
-                } else {
-                    input_sample_r = input_sample_r * (1.0 - negative + skew_r)
-                        - bridgerectifier_r * (negative + skew_r);
-                }
-                // Aura adds a slew term to both mix weights. At high drive
-                // it can multiply the previous stage's peak four times.
-                // Bound only the wet cascade, leaving the dry path intact.
-                input_sample_l = input_sample_l.clamp(-16.0, 16.0);
-                input_sample_r = input_sample_r.clamp(-16.0, 16.0);
-                countdown -= 1.0;
-            }
-            if out != 1.0 {
-                input_sample_l *= out;
-                input_sample_r *= out;
-            }
-            let mixed = math::mix(dry, [input_sample_l, input_sample_r], wet);
-            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
+                stages
+            },
+            final_drive: 1.0 + 0.557079633 * (1.0 - warmth),
+            warmth: warmth / clip::SINE_LIMIT,
+            aura: aura * distortion::SLEW_LIMIT,
+        };
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let processed =
+                std::array::from_fn(|ch| cascade.process(&mut self.previous[ch], dry[ch]) * output);
+            [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
         }
     }
 }

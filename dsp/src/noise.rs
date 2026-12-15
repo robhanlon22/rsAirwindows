@@ -212,13 +212,7 @@ impl Walk {
 }
 
 pub fn smoothing_weights(width: f64) -> [f64; 10] {
-    let length = width * 9.0 + 1.0;
-    let mut remaining = length;
-    std::array::from_fn(|_| {
-        let weight = remaining.min(1.0);
-        remaining -= weight;
-        weight / length
-    })
+    crate::vinyl::weights(width * 9.0 + 1.0)
 }
 
 #[cfg(test)]
