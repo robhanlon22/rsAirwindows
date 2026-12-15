@@ -1,0 +1,56 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-case-conflict
+      - id: check-merge-conflict
+        args: [--assume-in-merge]
+      - id: check-json
+      - id: check-toml
+      - id: check-yaml
+      # Keep upstream text byte-for-byte, including CRLF and the missing final newline.
+      - id: end-of-file-fixer
+        exclude: &upstream_text '^(Airwindopedia|what)\.txt$'
+      - id: trailing-whitespace
+        exclude: *upstream_text
+        args: [--markdown-linebreak-ext=md]
+
+  - repo: local
+    hooks:
+      # rustfmt must not follow mod declarations into unstaged files.
+      - id: rustfmt
+        name: rustfmt
+        language: system
+        entry: >-
+          sh -c 'PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin" exec rustfmt --edition 2024 --config skip_children=true "$@"' rustfmt
+        types: [rust]
+
+      # Prettier resolves ESM plugins from the checkout. Use the cached hook environment.
+      - id: prettier
+        name: Prettier (manual)
+        language: node
+        additional_dependencies: [prettier@3.10.3, prettier-plugin-astro@1.1.2]
+        entry: >-
+          sh -c 'exec prettier --plugin "$NODE_PATH/prettier-plugin-astro/dist/index.js" --write "$@"' prettier
+        args: [--single-quote, --print-width, '100', --trailing-comma, es5]
+        files: '^site/.*\.(astro|css|mjs|ts)$'
+        require_serial: true
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.1
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+        types_or: [python, pyi]
+        args: [--line-length=100]
+
+  - repo: https://github.com/scop/pre-commit-shfmt
+    rev: v3.12.0-2
+    hooks:
+      - id: shfmt
+        args: [-i, '4', -ci, -w]
+
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1-1
+    hooks:
+      - id: shellcheck

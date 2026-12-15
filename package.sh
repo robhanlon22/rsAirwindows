@@ -2,7 +2,10 @@
 # Build host tools against the full catalog, then compile separate Mac bundles.
 set -eu
 cd "$(dirname "$0")"
-test "$(uname -s)" = Darwin || { echo "Requires macOS" >&2; exit 1; }
+test "$(uname -s)" = Darwin || {
+    echo "Requires macOS" >&2
+    exit 1
+}
 cargo fetch --locked --target "$(uname -m | sed 's/^arm64$/aarch64/')-apple-darwin"
 ./check.sh
 cargo build --locked -p airwindows-package
