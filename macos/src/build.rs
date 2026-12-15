@@ -53,7 +53,9 @@ crate-type = ["cdylib"]
     let source = format!(
         r#"#![forbid(unsafe_code)]
 #![allow(dead_code, unused_imports, reason = "each standalone uses a subset of the DSP helpers")]
-include!("../../../../dsp/src/shared.rs");
+#[path = "../../../../dsp/src/shared.rs"]
+mod shared;
+pub use shared::*;
 
 #[path = "../../../../dsp/src/effects/{module}.rs"]
 mod selected;

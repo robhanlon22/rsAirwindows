@@ -4,7 +4,7 @@ Develop against this workspace. The original Airwindows repository is maintained
 
 For an upstream sync or a single-effect backport, use [`$airwindows-sync`](.agents/skills/airwindows-sync/SKILL.md). It includes a read-only inventory of changes between two upstream commits, the Rust porting workflow and the checks for both Mac plug-in formats.
 
-Run `./check.sh` before submitting changes. Use `./check.sh --format` to format the whole tree and run Clippy. Both the packaging scripts and [macOS CI](.github/workflows/rust.yml) enforce the same checks. The five crates share the [workspace lints](Cargo.toml), adapted from [BeautifulRust](https://github.com/morganlinton/BeautifulRust). Keep conversions that deliberately round or quantize a signal explicit. For an intentional exception, use a narrowly scoped `#[expect(..., reason = "...")]` and explain the behavior being preserved.
+Run `./check.sh` before submitting changes. Use `./check.sh --format` to format the whole tree and run Clippy. Both the packaging scripts and [macOS CI](.github/workflows/rust.yml) enforce the same checks. All five crates inherit Rust 2024 and the [workspace lints](Cargo.toml), adapted from [BeautifulRust](https://github.com/morganlinton/BeautifulRust). Keep conversions that deliberately round or quantize a signal explicit. For an intentional exception, use a narrowly scoped `#[expect(..., reason = "...")]` and explain the behavior being preserved.
 
 1. Locate the effect's module in [the catalog](dsp/src/effects/mod.rs). Keep the existing ID, parameter order and defaults stable for saved sessions. Put shared algorithms in the DSP crate and host-specific behavior in the adapter that owns it.
 2. Keep memory allocation out of rendering. Retain each effect's state across blocks and reuse its storage on reset. Avoid changing operation order or rounding without measuring both output precisions.
@@ -18,6 +18,8 @@ Use `render` to show the order of processing. Compute control mappings once per 
 Check the single and double paths before sharing them. Preserve the order of random draws, intermediate rounding, inactive delay histories and the starting values of parameter ramps. For a table conversion, check both channels and the final tap. CrickBass deliberately uses two different cabinets. Compare the previous and revised kernels on the same inputs across block boundaries, then run the [C++ comparisons](validation/README.md). Document any intentional differences and add a regression for the failing input.
 
 ## Declaring an effect
+
+In the [catalog](dsp/src/effects/mod.rs), declare the module with `mod` and put its filename stem in `MODULES` at the same position as its descriptor in `CATALOG`. Keep existing catalog order stable. The packager and the manual use this pairing to locate each processor. Ordinary module declarations let `cargo fmt` reach the entire DSP tree.
 
 Use the original, case-sensitive name in the descriptor so source lookups and bundle IDs remain stable. Use `Descriptor::plugin_name()` for host metadata and filenames. It adds `rs` once, so `Balanced` appears as `rsBalanced` under `rsAirwindows`.
 
@@ -55,6 +57,19 @@ When changing an effect, check its guide against the processing code.
 For new effects, add a summary, listening notes and a category. The
 [manual build instructions](site/README.md) explain how to check the
 catalog, preview the site and update the upstream references.
+
+## Pre-commit checks
+
+Install [pre-commit](https://pre-commit.com/) and run these commands once per clone from the repository root. The first command prepares the cached tools and installs the Git hook. Linked worktrees share it. Branches without the configuration still work.
+
+```sh
+pre-commit install --install-hooks --allow-missing-config
+pre-commit run --all-files
+```
+
+On commit, [the hook](.pre-commit-config.yaml) runs rustfmt directly on staged Rust files, Prettier on the manual, Ruff on Python, and shfmt and ShellCheck on shell scripts. It also checks JSON, TOML, YAML, whitespace, merge markers and filename case. If a formatter changes a file, review the diff, stage the intended edits and commit again.
+
+Use `cargo fmt` to format the whole Rust workspace. Clippy, builds and tests stay in the [local checks](#local-checks) and CI.
 
 ## Local checks
 

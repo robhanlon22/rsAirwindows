@@ -2,14 +2,8 @@
 set -eu
 cd "$(dirname "$0")"
 case "$*" in
-    "")
-        cargo fmt --all --check
-        rustfmt --edition 2024 --check dsp/src/shared.rs dsp/src/effects/*.rs
-        ;;
-    --format)
-        cargo fmt --all
-        rustfmt --edition 2024 dsp/src/shared.rs dsp/src/effects/*.rs
-        ;;
+    "") cargo fmt --all --check ;;
+    --format) cargo fmt --all ;;
     *)
         echo "Usage: ./check.sh [--format]" >&2
         exit 2
