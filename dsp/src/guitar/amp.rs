@@ -38,8 +38,9 @@ impl<const N: usize> Cabinet<N> {
     }
 }
 
-/// The stereo amps mix dry signal both before and after convolution. Only
-/// convolution and the second mix run at the reduced cabinet rate.
+/// The stereo amps blend the input before the cabinet and again at
+/// the output. Only the cabinet return needs rate conversion. Sampling
+/// the final dry path at the cabinet rate would skip host frames.
 #[derive(Debug, Default)]
 pub struct Cabinets<const N: usize> {
     pair: [Cabinet<N>; 2],
@@ -74,11 +75,12 @@ impl<const N: usize> Cabinets<N> {
                 let weight = random[ch] * mix.variation[ch];
                 let blended = colored * (1.0 - weight) + self.previous[ch] * weight;
                 self.previous[ch] = colored;
-                (blended * mix.wet + dry[ch] * (1.0 - mix.wet)) * mix.output
+                blended * mix.output
             });
             self.interpolation.push(frame);
         }
-        self.interpolation.frame()
+        let direct = dry.map(|sample| sample * mix.output);
+        math::mix(direct, self.interpolation.frame(), mix.wet)
     }
 }
 

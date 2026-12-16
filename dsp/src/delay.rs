@@ -18,6 +18,7 @@ pub struct Tap {
     fraction: f64,
     wet: f64,
     dry: f64,
+    dry_delay: usize,
 }
 
 impl Tap {
@@ -27,7 +28,16 @@ impl Tap {
             fraction,
             wet,
             dry: 1.0 - wet.abs(),
+            dry_delay: 0,
         }
+    }
+
+    /// Delay the unprocessed signal by the latency reported to the
+    /// host. The wet tap can then lead or lag this reference.
+    #[must_use]
+    pub fn with_dry_delay(mut self, frames: u32) -> Self {
+        self.dry_delay = (frames as usize).min(CAPACITY - 1);
+        self
     }
 }
 
@@ -55,7 +65,7 @@ impl Line {
         self.history.push(input);
         let delayed = self.history.at(tap.offset) * (1.0 - tap.fraction)
             + self.history.at(tap.offset + 1) * tap.fraction;
-        let mut output = delayed * tap.wet + input * tap.dry;
+        let mut output = delayed * tap.wet + self.history.at(tap.dry_delay) * tap.dry;
         noise::xorshift(&mut self.seed);
         if precision.is_single() {
             noise::dither(&mut output, self.seed, 5.5e-36);
