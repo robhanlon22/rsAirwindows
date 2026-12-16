@@ -13,7 +13,7 @@ pub const MAX_FRAMES: usize = 2048;
 pub use vst::Vst3;
 pub use vst::check_bundle as check_vst3;
 
-use airwindows_catalog::{CATALOG, MODULES};
+use airwindows_catalog::entries;
 use airwindows_dsp::Metadata;
 use std::{io, path::PathBuf};
 
@@ -21,15 +21,13 @@ use std::{io, path::PathBuf};
 /// Each format has its own directory so a build cannot replace the other one.
 fn binary(desc: &Metadata, format: &str, extension: &str) -> io::Result<PathBuf> {
     if let Some(root) = std::env::var_os("RSAIRWINDOWS_TEST_LIBS") {
-        let index = CATALOG
-            .iter()
-            .position(|item| item.id == desc.id)
+        let entry = entries()
+            .find(|entry| entry.metadata.id == desc.id)
             .ok_or_else(|| io::Error::other(format!("unknown effect {}", desc.name)))?;
-        let stem = MODULES[index];
         return Ok(PathBuf::from(root)
             .join(format)
             .join("debug")
-            .join(format!("librs_{stem}.dylib")));
+            .join(entry.library_name()));
     }
     let name = desc.plugin_name();
     let root = std::env::var_os("RSAIRWINDOWS_BUNDLES").map_or_else(

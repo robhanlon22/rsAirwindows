@@ -4,19 +4,18 @@
 use clap::{Parser, ValueEnum};
 use std::path::PathBuf;
 
-/// Build, sign and verify standalone Mac plug-ins.
+/// Select standalone Mac bundles by format, directory and effect.
 #[derive(Debug, Parser)]
-#[command(after_help = "Example: cargo xtask package both rsPurestGain")]
 pub struct Package {
-    /// Plug-in format to build.
+    /// Plug-in format.
     #[arg(value_enum, default_value = "both")]
     format: Format,
 
-    /// Output directory for bundles and ZIP archives.
+    /// Base directory for AU and VST3 bundles.
     #[arg(long, value_name = "DIR", default_value = "dist")]
     pub out: PathBuf,
 
-    /// Case-sensitive names with or without the rs prefix. Omit to build all effects.
+    /// Case-sensitive names with or without the rs prefix. Omit to select all effects.
     #[arg(value_name = "EFFECT")]
     pub effects: Vec<String>,
 }

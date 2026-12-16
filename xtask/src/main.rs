@@ -21,9 +21,11 @@ enum Task {
     },
     /// Run the sync, reference host, workspace and catalog exporter tests.
     Test,
-    /// Build, sign and verify standalone Mac plug-ins.
+    /// Build and sign standalone Mac plug-ins and check their contents.
+    #[command(after_help = "Example: cargo xtask package both rsPurestGain")]
     Package(Package),
     /// Compare existing local bundles with each effect’s Rust kernel.
+    #[command(after_help = "Example: cargo xtask verify both rsPurestGain")]
     Verify(Package),
 }
 
@@ -190,6 +192,12 @@ mod tests {
         for task in ["check", "test", "package", "verify"] {
             let err = Task::try_parse_from(["xtask", task, "--help"]).unwrap_err();
             assert_eq!(err.kind(), ErrorKind::DisplayHelp);
+            if matches!(task, "package" | "verify") {
+                assert!(
+                    err.to_string()
+                        .contains(&format!("cargo xtask {task} both rsPurestGain"))
+                );
+            }
         }
         assert!(matches!(
             Task::try_parse_from(["xtask", "check", "--format"]),

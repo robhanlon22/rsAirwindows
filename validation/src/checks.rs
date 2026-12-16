@@ -175,7 +175,9 @@ pub fn check_vst3(desc: &Descriptor) {
 }
 
 /// Exercise one plug-in in its own crate. Only the native tests require a
-/// prior package build. No release binary contains these checks.
+/// prior package build. Report each successful comparison to the verifier
+/// with the invoking package, format and plug-in name. No release binary
+/// contains these checks.
 #[macro_export]
 macro_rules! processor_tests {
     ($descriptor:ident) => {
@@ -196,12 +198,22 @@ macro_rules! processor_tests {
         #[ignore = "requires a locally built, signed AU"]
         fn native_au_matches_kernel() {
             $crate::checks::check_au(&$descriptor);
+            println!(
+                "Verified bundle {} au {}",
+                env!("CARGO_PKG_NAME"),
+                $descriptor.plugin_name()
+            );
         }
 
         #[test]
         #[ignore = "requires a locally built, signed VST3"]
         fn native_vst3_matches_kernel() {
             $crate::checks::check_vst3(&$descriptor);
+            println!(
+                "Verified bundle {} vst3 {}",
+                env!("CARGO_PKG_NAME"),
+                $descriptor.plugin_name()
+            );
         }
     };
 }

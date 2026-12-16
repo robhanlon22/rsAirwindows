@@ -1,40 +1,91 @@
-//! Run the independent per-effect checks against an existing, trusted package.
+//! Run independent checks against existing, trusted bundles.
 #![forbid(unsafe_code)]
 
 use airwindows_catalog::select;
 use clap::Parser;
-use std::{io, process::Command};
+use std::collections::BTreeSet;
+use std::io::{self, Write};
+use std::process::{Command, Stdio};
 use xtask::Package;
 
-fn command(args: &Package) -> io::Result<Command> {
-    let modules = select(&args.effects).map_err(io::Error::other)?;
-    let mut command = Command::new(env!("CARGO"));
-    command.args(["test", "--locked", "--release", "--lib", "--no-fail-fast"]);
-    // Every selected crate supplies its own Rust reference implementation.
-    // The verifier itself has no dependency on the processors.
-    for (_, module) in modules {
+struct Verification {
+    command: Command,
+    expected: BTreeSet<String>,
+}
+
+impl Verification {
+    fn new(args: &Package) -> io::Result<Self> {
+        let effects = select(&args.effects).map_err(io::Error::other)?;
+        let mut command = Command::new(env!("CARGO"));
+        command.args(["test", "--locked", "--release", "--lib", "--no-fail-fast"]);
+        let mut expected = BTreeSet::new();
+        for effect in effects {
+            let package = effect.package_name();
+            command.arg("--package").arg(&package);
+            for format in args.formats() {
+                expected.insert(format!(
+                    "{package} {format} {}",
+                    effect.metadata.plugin_name()
+                ));
+            }
+        }
+        // Successful tests print their own identity after the last comparison.
+        // Use captured output so parallel tests cannot interleave these lines.
+        command.args(["--", "--ignored", "--show-output", "--exact"]);
+        for format in args.formats() {
+            command.arg(format!("native_{format}_matches_kernel"));
+        }
         command
-            .arg("--package")
-            .arg(format!("rs-{}", module.replace('_', "-")));
+            .env_remove("RUST_TEST_NOCAPTURE")
+            .env_remove("RSAIRWINDOWS_TEST_LIBS")
+            .env("RSAIRWINDOWS_BUNDLES", std::path::absolute(&args.out)?);
+        Ok(Self { command, expected })
     }
-    command.args(["--", "--ignored", "--exact"]);
-    for format in args.formats() {
-        command.arg(format!("native_{format}_matches_kernel"));
+
+    // A filter matching no tests still exits successfully.
+    // Only inspect our own messages, never Cargo's summaries or progress text.
+    fn confirm(mut self, output: &str) -> io::Result<usize> {
+        let total = self.expected.len();
+        for check in output
+            .lines()
+            .filter_map(|line| line.strip_prefix("Verified bundle "))
+        {
+            if !self.expected.remove(check) {
+                return Err(io::Error::other(format!(
+                    "unexpected or repeated verification of {check}"
+                )));
+            }
+        }
+        if let Some(first) = self.expected.first() {
+            return Err(io::Error::other(format!(
+                "{} of {total} bundle checks missing, starting with {first}",
+                self.expected.len()
+            )));
+        }
+        Ok(total)
     }
-    command
-        .env_remove("RSAIRWINDOWS_TEST_LIBS")
-        .env("RSAIRWINDOWS_BUNDLES", std::path::absolute(&args.out)?);
-    Ok(command)
+
+    fn run(mut self) -> io::Result<()> {
+        let output = self.command.stderr(Stdio::inherit()).output()?;
+        if !output.status.success() {
+            io::stderr().write_all(&output.stdout)?;
+            return Err(io::Error::other(format!(
+                "bundle verification failed ({})",
+                output.status
+            )));
+        }
+        let count = self.confirm(&String::from_utf8_lossy(&output.stdout))?;
+        if count == 1 {
+            println!("Verified one native bundle against its Rust kernel.");
+        } else {
+            println!("Verified {count} native bundles against their Rust kernels.");
+        }
+        Ok(())
+    }
 }
 
 fn main() -> io::Result<()> {
-    let status = command(&Package::parse())?.status()?;
-    if !status.success() {
-        return Err(io::Error::other(format!(
-            "bundle verification failed ({status})"
-        )));
-    }
-    Ok(())
+    Verification::new(&Package::parse())?.run()
 }
 
 #[cfg(test)]
@@ -44,7 +95,7 @@ mod tests {
     #[test]
     fn selects_only_the_requested_kernels_and_adapters() -> io::Result<()> {
         let args = Package::parse_from(["verify", "au", "rsPurestGain", "Slew4"]);
-        let command = command(&args)?;
+        let command = Verification::new(&args)?.command;
         let args: Vec<_> = command.get_args().collect();
         assert!(
             args.ends_with(
@@ -55,6 +106,7 @@ mod tests {
                     "rs-slew4",
                     "--",
                     "--ignored",
+                    "--show-output",
                     "--exact",
                     "native_au_matches_kernel"
                 ]
@@ -65,11 +117,34 @@ mod tests {
     }
 
     #[test]
+    fn every_selected_format_must_report_once_for_the_right_effect() -> io::Result<()> {
+        let args = Package::parse_from(["verify", "both", "rsPurestGain"]);
+        let au = "Verified bundle rs-purest-gain au rsPurestGain\n";
+        let vst = "Verified bundle rs-purest-gain vst3 rsPurestGain\n";
+        let check = |output: &str| Verification::new(&args)?.confirm(output);
+        assert_eq!(check(&format!("{vst}unrelated output\n{au}"))?, 2);
+        for output in [
+            "running 0 tests\ntest result: ok. 0 passed".to_owned(),
+            au.to_owned(),
+            format!("{vst}{vst}"),
+            format!("{au}{vst}{au}"),
+            format!("{au}Verified bundle rs-purest-gain vst3 rsSlew4"),
+            format!("{au}Verified bundle rs-slew4 vst3 rsPurestGain"),
+        ] {
+            assert!(check(&output).is_err(), "{output}");
+        }
+        let only = Package::parse_from(["verify", "au", "PurestGain"]);
+        assert_eq!(Verification::new(&only)?.confirm(au)?, 1);
+        assert!(Verification::new(&only)?.confirm(vst).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn rejects_unknown_or_repeated_effects() {
         for names in [&["rsBadName"][..], &["Slew4", "rsSlew4"]] {
             let args =
                 Package::parse_from(["verify", "both"].into_iter().chain(names.iter().copied()));
-            assert!(command(&args).is_err());
+            assert!(Verification::new(&args).is_err());
         }
     }
 }
