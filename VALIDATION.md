@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## A closed reverb filter can hold a DC offset
+
+A half-scale pulse with Chamber's Liteness at 1, followed by Liteness at 0 and silence, left the output at −1 with Longness at zero. Closing Darkness on the first reflection held 0.125 instead. Reducing brightness to zero in Galactic or Galactic3 held an offset of about 0.003 or 0.00135 after 65,536 frames.
+
+The [native test](validation/host/tests/native/delay_history.rs) checks a smooth first step and a peak below 0.000001 in the last 1,024 of 8,192 quiet frames. The [shared filter](dsp/src/reverb/galactic.rs) uses the existing release near zero. The room feedback and delay lengths are unchanged. A separate test across six sample rates matched the previous builds bit for bit on 15,234,336 stereo frames outside the release region.
+
 ## Desk detector timing
 
 Desk4, TransDesk and TubeDesk wrote the first two frames to the same history slot at each wrap. Only one of the two levels would leave the detector. With two equal pulses one detector window apart, shifting one channel by a frame changed the second pulse by up to 0.0672 in Desk4, 0.00228 in TransDesk and 0.00023 in TubeDesk. The [native test](validation/host/tests/native/envelopes.rs) checks agreement within 0.000001 at startup and on two later wraps.

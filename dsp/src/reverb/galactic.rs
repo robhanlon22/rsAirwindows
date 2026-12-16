@@ -141,7 +141,7 @@ impl Vibrato {
 }
 
 pub fn lowpass(memory: &mut Frame, input: Frame, amount: f64) -> Frame {
-    *memory = array::from_fn(|ch| memory[ch] * (1.0 - amount) + input[ch] * amount);
+    *memory = array::from_fn(|ch| crate::math::one_pole(memory[ch], input[ch], amount));
     *memory
 }
 

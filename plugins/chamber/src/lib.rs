@@ -59,15 +59,15 @@ impl Kernel<5> for State {
     ) {
         let scale = math::scale(sample_rate);
         self.interpolation.configure(scale);
-        let [size, length, light, dark, mix] = params.map(f64::from);
+        let [controls @ .., wetness] = *params;
+        let [size, length, light, dark] = controls.map(f64::from);
         let size = size.powf(2.0) * 0.9 + 0.1;
         let regen = (1.0 - (1.0 - length).powf(6.0)) * 0.123;
         let highpass = light.powf(2.0) / scale.sqrt();
         let lowpass_amount = (1.0 - dark.powf(2.0)) / scale.sqrt();
         let damping = size * 0.381966011250105;
         let lengths = chamber_lengths((19900.0 * size) as usize, RATIO);
-        let wet_gain = (mix * 2.0).clamp(0.0, 1.0);
-        let dry_gain = (2.0 - mix * 2.0).clamp(0.0, 1.0);
+        let balance = math::WetDry::new(wetness);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let bass = lowpass(&mut self.input_high, dry, highpass);
@@ -80,7 +80,7 @@ impl Kernel<5> for State {
             }
             let wet = self.interpolation.frame();
             let wet = lowpass(&mut self.output_low, wet, lowpass_amount);
-            let mixed = std::array::from_fn(|ch| wet[ch] * wet_gain + dry[ch] * dry_gain);
+            let mixed = balance.mix(wet, dry);
             [*l, *r] = self.noise.output(mixed, precision);
         }
     }
