@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Dynamics3, ConsoleX3 and their mono versions** let the compressor release while the threshold is at bypass. Turning inverse compression back on after a long pause could produce a loud transient.
+- **Dynamics3, Dynamics4 and their mono versions** start with unity gain after reset. Previously full compression could mute the first sample.
 - **ConsoleX3Mono** fixes runaway gain on sustained negative signals. The compressor measures magnitude on each independent channel. Recheck levels in sessions that use this compressor, especially with a low threshold and a partial wet mix.
 - **BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp, MidAmp, CrickBass, ZAcidLowpass and ZOutputStage** reduce the hiss that high drive could bring up on a silent track.
 - **Chamber, Galactic and Galactic3** let a closed filter release the last sample. Moving Liteness or Darkness to an endpoint in Chamber could previously leave a full-scale DC offset even with Longness at zero. Both Galactic effects had a similar problem at minimum brightness.

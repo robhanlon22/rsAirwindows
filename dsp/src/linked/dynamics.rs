@@ -191,7 +191,7 @@ impl Timing {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Detector {
     history: History,
     phase: f64,
@@ -199,6 +199,19 @@ struct Detector {
     total: f64,
     gain: f64,
 }
+// The first sample is scaled by the preceding gain.
+impl Default for Detector {
+    fn default() -> Self {
+        Self {
+            history: History::default(),
+            phase: 0.0,
+            minimum: 0.0,
+            total: 0.0,
+            gain: 1.0,
+        }
+    }
+}
+
 impl Detector {
     fn track(&mut self, level: f64, s: &Timing) -> f64 {
         let target = level.min(s.limit * self.gain * GOLDEN);
@@ -241,6 +254,13 @@ impl Dynamics<4> for Dynamics3 {
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &Blend) -> [f64; N] {
         let threshold = s.timing.threshold;
         if threshold > 4.236 {
+            if self.0.phase != 0.0
+                || self.0.history.newest != 0.0
+                || self.0.history.middle != 0.0
+                || self.0.history.oldest != 0.0
+            {
+                self.0.track(0.0, &s.timing);
+            }
             return dry;
         }
         let driven = dry.map(|x| {

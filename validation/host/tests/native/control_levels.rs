@@ -264,3 +264,86 @@ fn console_x3_mono_detects_both_polarities() {
         assert!((l[0] - r[0]).abs() < 1e-6 && l[0].abs() < 0.001);
     }
 }
+
+#[test]
+fn dynamics_starts_at_unity_before_the_detector_sees_a_sample() {
+    for (name, controls) in [
+        ("Dynamics3", [0.25, 0., 0.5, 1.]),
+        ("Dynamics3Mono", [0.25, 0., 0.5, 1.]),
+        ("Dynamics4", [0.1, 1., 0., 0.5]),
+        ("Dynamics4Mono", [0.1, 1., 0., 0.5]),
+    ] {
+        let mut p = load_small(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            for rate in [44_100., 192_000.] {
+                p.reset();
+                let mut l = [0.125; 8];
+                let mut r = [-0.125; 8];
+                render(&mut p, rate, &controls, &mut l, &mut r);
+                for x in [l[0], -r[0]] {
+                    assert!((0.124..0.126).contains(&x), "{name} first sample {x}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn inverse_compression_forgets_old_gain_after_a_long_bypass() {
+    for name in ["Dynamics3", "Dynamics3Mono", "ConsoleX3", "ConsoleX3Mono"] {
+        let d = find(name);
+        let mut p = load_small(d);
+        let mut controls: Vec<_> = d.params.iter().map(|p| p.default).collect();
+        let threshold = if name.starts_with("Console") {
+            controls[13] = 0.5;
+            8
+        } else {
+            0
+        };
+        controls[threshold..threshold + 4].copy_from_slice(&[0.25, 0., 0.5, 0.]);
+        for render in [Vst3::process, Vst3::process_f32] {
+            let mut probe = |warm, frames| {
+                p.reset();
+                controls[threshold] = 0.25;
+                let mut l = [warm; 256];
+                let mut r = l;
+                render(&mut p, 44_100., &controls, &mut l, &mut r);
+                controls[threshold] = 1.0;
+                for start in (0..frames).step_by(257) {
+                    let n = (frames - start).min(257);
+                    render(
+                        &mut p,
+                        44_100.,
+                        &controls,
+                        &mut [0.; 257][..n],
+                        &mut [0.; 257][..n],
+                    );
+                }
+                controls[threshold] = 0.25;
+                let mut l = [0.00125; 1];
+                let mut r = l;
+                render(&mut p, 44_100., &controls, &mut l, &mut r);
+                [l[0], r[0]]
+            };
+            let early = probe(0.875, 128);
+            let middle = probe(0.875, 256);
+            let late = probe(0.875, 512);
+            for i in 0..2 {
+                assert!(
+                    early[i] > 0.1 && early[i] > middle[i] && middle[i] > late[i],
+                    "{name} release at 128, 256 and 512 frames: {early:?}, {middle:?}, {late:?}"
+                );
+            }
+            for gap in [2047, 2048, 8192] {
+                let hot = probe(0.875, gap);
+                let quiet = probe(0., gap);
+                for (x, y) in hot.into_iter().zip(quiet) {
+                    assert!(
+                        (x - y).abs() < 1e-6 && x.abs() < 0.002,
+                        "{name} after {gap} frames: {x} vs {y}"
+                    );
+                }
+            }
+        }
+    }
+}

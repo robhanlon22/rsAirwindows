@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Compressor startup and release
+
+The [native tests](validation/host/tests/native/control_levels.rs) check the first sample at 44.1 and 192 kHz in both host precisions. Dynamics3 and Dynamics4 used to return zero for the first 0.125 input at full compression. Both now return about 0.1247, including in the mono versions.
+
+A separate test drives Dynamics3 and ConsoleX3 with 256 samples at 0.875, puts the compressor in bypass, then sends 0.00125 with inverse compression. After 2,047 silent frames at 44.1 kHz, the old output was 1.077 in Dynamics3 and 0.630 in ConsoleX3. Both now agree with the quiet control run to within 0.000001. At 128, 256 and 512 frames the test also checks that the old gain releases gradually.
+
 ## ConsoleX3Mono compressor polarity
 
 With Thresh, Attack and Release at zero, Inv/Wet at 0.75 and Cha/Bus centered, a constant −0.5 input reached +21.21 after 8,192 frames at 44.1 kHz. The following 0.001 probe came back at 1.033. The mono detector had allowed a negative level into the gain calculation.

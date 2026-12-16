@@ -203,6 +203,9 @@ impl Compressor {
         levels: &Levels,
     ) -> [f64; N] {
         if settings.bypass {
+            if self.phase != 0.0 || self.points != [0.0; 3] {
+                self.detect(0.0, levels.threshold, settings);
+            }
             return input;
         }
         // Keep the detector, gain reduction and mix on the same sample clock.

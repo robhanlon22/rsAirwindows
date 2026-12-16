@@ -25,6 +25,10 @@ pub(super) fn for_processor(name: &str) -> impl Iterator<Item = &'static Edit> {
 
 fn block_state(name: &str) -> &'static [Edit] {
     match name {
+        "Dynamics3" | "Dynamics3Mono" | "Dynamics4" | "Dynamics4Mono" => &[(
+            "double bezRez =",
+            "if (!detectorReady) {bezComp[bez_comp] = 1.0; detectorReady = true;}\n double bezRez =",
+        )],
         // Both constructors already initialize chaseMax. A local with the
         // same name was shadowing the detector at the start of every call.
         "Surge" => &[("double chaseMax = 0.0;", "")],
