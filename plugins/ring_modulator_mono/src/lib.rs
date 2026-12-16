@@ -1,11 +1,9 @@
 //! RingModulatorMono · Airwindows (MIT)
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::approx_constant,
-    reason = "Keep the rounded coefficients used by the original processor"
-)]
 
-use airwindows_dsp::{Descriptor, MonoKernel, Parameter, Precision, math, noise, ramp};
+use airwindows_dsp::{
+    Descriptor, MonoKernel, Parameter, Precision, math, noise, ramp, ring::Carrier,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(
@@ -20,19 +18,17 @@ pub const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(
 
 #[derive(Debug)]
 struct State {
-    sine_pos: f64,
-    inc_a: f64,
-    inc_b: f64,
-    fpd: u32,
+    carrier: Carrier,
+    increment: ramp::Targets<1>,
+    seed: u32,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
-            sine_pos: 0.0,
-            inc_a: 0.0,
-            inc_b: 0.0,
-            fpd: 123456789,
+            carrier: Default::default(),
+            increment: Default::default(),
+            seed: 123_456_789,
         }
     }
 }
@@ -41,52 +37,26 @@ impl MonoKernel<3> for State {
     fn render_mono(
         &mut self,
         _precision: Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 3],
         samples: &mut [f64],
     ) {
-        let &[control_freq, control_soar, control_dry_wet] = params;
-        let overallscale = math::scale(sample_rate);
-        self.inc_a = self.inc_b;
-        self.inc_b = f64::powf(f64::from(control_freq), 5.0) / overallscale;
-        let soar: f64 = 0.3 - f64::from(control_soar) * 0.3;
-        let wet = f64::powf(f64::from(control_dry_wet), 2.0);
-        for (sample, ramp) in ramp::mono_frames(samples) {
-            let mut input_sample: f64 = noise::denormal(*sample, self.fpd);
-            let dry_sample: f64 = input_sample;
-            let inc: f64 = ramp.between(self.inc_a, self.inc_b);
-            self.sine_pos += inc;
-            if self.sine_pos > 6.283185307179586 {
-                self.sine_pos -= 6.283185307179586;
-            }
-            let sin_result = f64::sin(self.sine_pos);
-            let mut out: f64 = 0.0;
-            let mut sn_m = f64::abs(sin_result) + soar * soar;
-            let mut in_m = f64::abs(input_sample);
-            if in_m < sn_m {
-                in_m = f64::abs(sin_result);
-                sn_m = f64::abs(input_sample) + soar * soar;
-            }
-            if input_sample > 0.0 && sin_result > 0.0 {
-                out = f64::max(f64::sqrt(f64::abs(in_m) / sn_m) * sn_m - soar, 0.0);
-            }
-            if input_sample < 0.0 && sin_result > 0.0 {
-                out = f64::min(-f64::sqrt(f64::abs(in_m) / sn_m) * sn_m + soar, 0.0);
-            }
-            if input_sample > 0.0 && sin_result < 0.0 {
-                out = f64::min(-f64::sqrt(f64::abs(in_m) / sn_m) * sn_m + soar, 0.0);
-            }
-            if input_sample < 0.0 && sin_result < 0.0 {
-                out = f64::max(f64::sqrt(f64::abs(in_m) / sn_m) * sn_m - soar, 0.0);
-            }
-            input_sample = out;
+        let [frequency, soar, mix] = params.map(f64::from);
+        let increment = self
+            .increment
+            .update([frequency.powf(5.) / math::scale(rate)]);
+        let soar = 0.3 - soar * 0.3;
+        let wet = mix.powf(2.);
+        for (sample, step) in ramp::mono_frames(samples) {
+            let dry = noise::denormal(*sample, self.seed);
+            let [delta] = increment.at(step);
+            let mut output = self.carrier.process(dry, delta, soar);
             if wet != 1.0 {
-                input_sample = input_sample * wet + dry_sample * (1.0 - wet);
+                output = output * wet + dry * (1.0 - wet);
             }
-
-            noise::xorshift(&mut self.fpd);
-            noise::dither(&mut input_sample, self.fpd, 5.5e-36);
-            *sample = input_sample;
+            noise::xorshift(&mut self.seed);
+            noise::dither(&mut output, self.seed, 5.5e-36);
+            *sample = output;
         }
     }
 }

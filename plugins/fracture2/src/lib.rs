@@ -36,17 +36,6 @@ struct Controls {
     wet: f64,
 }
 
-impl Default for Controls {
-    fn default() -> Self {
-        Self {
-            density: 1.0,
-            threshold: 0.5,
-            output: 1.0,
-            wet: 1.0,
-        }
-    }
-}
-
 impl Controls {
     fn at(self, target: Self, ramp: ramp::Ramp) -> Self {
         // A rounding error in a constant gain can change the sign of
@@ -80,7 +69,7 @@ impl Controls {
 
 #[derive(Debug, Default)]
 struct State {
-    controls: Controls,
+    controls: Option<Controls>,
     noise: noise::Stereo,
 }
 
@@ -95,19 +84,19 @@ impl Kernel<5> for State {
     ) {
         let [drive, fracture, threshold, output, wet] = params.map(f64::from);
         let stages = (fracture * 8.0) as i32;
-        let previous = self.controls;
-        self.controls = Controls {
+        let target = Controls {
             density: drive * 10.0,
             threshold,
             output,
             wet,
         };
-        let constant = left.len() == 1 || previous == self.controls;
+        let previous = self.controls.replace(target).unwrap_or(target);
+        let constant = left.len() == 1 || previous == target;
         for (l, r, ramp) in ramp::frames(left, right) {
             let controls = if constant {
-                self.controls
+                target
             } else {
-                previous.at(self.controls, ramp)
+                previous.at(target, ramp)
             };
             let dry = self.noise.input(*l, *r);
             let shaped = dry.map(|x| controls.apply(x, stages));

@@ -21,7 +21,7 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 #[derive(Debug, Default)]
 struct State {
     channels: [Section; 2],
-    previous: Tuning,
+    previous: Option<Tuning>,
     noise: noise::Stereo,
 }
 
@@ -35,7 +35,7 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let target = Tuning::new(params.map(f64::from), math::scale(rate), 1.225);
-        let previous = std::mem::replace(&mut self.previous, target);
+        let previous = self.previous.replace(target).unwrap_or(target);
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);
             let tuning = previous.interpolate(target, ramp);

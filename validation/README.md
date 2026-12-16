@@ -87,6 +87,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | --- | --- |
 | [35 effects with three-frame interpolation](../VALIDATION.md#three-frame-reconstruction) | Put the one-third point in slot 1 and the two-thirds point in slot 2 on both channels. |
 | ADClip7 | Preserve the first clipped transient across startup and each write wrap. Allow headroom for the second difference in the Float32 enhancement history. |
+| AngleFilter, ChimeyGuitar, Dattorro, DeBez, DeRez3, Donut, Fracture2, Galactic2, Pear2, Pockey, PurestDualPan, RingModulator, RingModulatorMono, Stonefire, Suzan, TakeCare and ZAcidLowpass | Apply the original control calculations immediately on the first nonempty buffer. Preserve interpolation for subsequent blocks. |
 | AverMatrix | All ten taps contribute at maximum width. Dry gain stays at unity when the wet signal is inverted. |
 | BassAmp | The left filter adds its own correction term in both phases. Double precision uses the single-precision resonator weights, which sum to unity. |
 | BrightAmbience | Wrap after 12,680 samples so each reflection reads its intended input frame. |

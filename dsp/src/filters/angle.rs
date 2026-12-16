@@ -11,8 +11,14 @@ impl Pole {
     /// Keep the second position update, which uses the newly filtered sample.
     #[inline]
     pub fn filter(&mut self, input: f64, frequency: f64) -> f64 {
+        self.resonant(input, frequency, 1.0)
+    }
+
+    /// AngleFilter scales the predicted slope after advancing its integrator.
+    #[inline]
+    pub fn resonant(&mut self, input: f64, frequency: f64, resonance: f64) -> f64 {
         self.angle = self.angle * (1.0 - frequency) + (input - self.position) * frequency;
-        let prediction = (self.position + self.angle * frequency) * (1.0 - frequency);
+        let prediction = (self.position + self.angle * frequency * resonance) * (1.0 - frequency);
         let output = prediction + input * frequency;
         self.position = prediction + output * frequency;
         output

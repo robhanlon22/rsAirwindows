@@ -36,26 +36,15 @@ struct Settings {
     output: f64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
     eq: guitar::Stack<9>,
     channels: [Channel; 2],
-    speed: f64,
+    speed: ramp::Targets<1>,
     noise: noise::Stereo,
 }
 
 const INITIAL_SPEED: f64 = 0.0002;
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            eq: Default::default(),
-            channels: Default::default(),
-            speed: INITIAL_SPEED,
-            noise: Default::default(),
-        }
-    }
-}
 
 impl State {
     fn compress(&mut self, mut frame: [f64; 2], step: f64, settings: &Settings) -> [f64; 2] {
@@ -88,7 +77,7 @@ impl Kernel<10> for State {
         self.eq.clear();
         self.channels = Default::default();
         self.noise = Default::default();
-        self.speed = INITIAL_SPEED;
+        self.speed = Default::default();
     }
 
     fn render(
@@ -108,11 +97,11 @@ impl Kernel<10> for State {
             low: f64::from(params[7]).powf(scale + 3.0),
             output: f64::from(params[9]),
         };
-        let previous = self.speed;
-        self.speed = ((f64::from(params[8]).powf(4.0) * 0.5 + INITIAL_SPEED) / scale).min(1.0);
+        let step = ((f64::from(params[8]).powf(4.0) * 0.5 + INITIAL_SPEED) / scale).min(1.0);
         self.eq.prepare(settings.poles, left.len(), |_| {});
+        let speed = self.speed.update([step]);
         for (l, r, ramp) in ramp::frames(left, right) {
-            let step = ramp.between(previous, self.speed);
+            let [step] = speed.at(ramp);
             let input = self.noise.input(*l, *r);
             let output = self.compress(input, step, &settings);
             [*l, *r] = self.noise.output(output, precision);

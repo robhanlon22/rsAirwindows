@@ -228,7 +228,7 @@
   "Fracture2": "Keep Fractre at zero and increase Drive on a bass note until the peaks distort. Compare Thresh at zero and 1 to hear the peaks flatten or fold back, then add one Fractre stage at a time.",
   "FromTape": "Leave Louder and Output at 1 while you raise Softer to tame cymbal edges. Adjust Weight against a sustained bass note, then ease back Dry/Wet if the whole mix loses too much definition.",
   "Galactic": "Send two widely spaced chords into the reverb and listen to how much of the first survives the second. Lower Replace to hold more of the old chord, then raise Detune for movement in the sustained notes.",
-  "Galactic2": "Feed a quiet synth note into the fully wet return with Sustain at 0.5. Raise Darken to soften the high end and pull Sustain toward zero to clear the wash before a chord change.",
+  "Galactic2": "Set Wetness to 1 on a return track and send a short synth note. Listen for the space before the first reflection. Start with Sustain at 0.5, then raise Darken to soften the tail.",
   "Galactic3": "Lower Derez on a sustained keyboard part and listen for the space to grow as the reverb runs more slowly. Reduce Bigness to bring the reflections closer together while keeping the softer tone.",
   "GalacticVibe": "Raise Drift from zero on a held organ chord with Dry/Wet at 1. Listen to the pitch wander across the stereo field, then blend the original back in to hear the two pitches beat together.",
   "Gatelinked": "On a tom mic, set Threshold so each hit opens the gate. A peak on either channel opens both sides. Shorten Treble Sustain to reduce cymbal spill and leave Bass Sustain higher to keep the drum ringing.",

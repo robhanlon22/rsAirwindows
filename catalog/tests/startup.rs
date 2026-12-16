@@ -1,4 +1,4 @@
-//! Silence and pan must be correct on the first note in a loaded session.
+//! Loaded controls must take effect on the first note in a session.
 #![forbid(unsafe_code)]
 use airwindows_catalog::CATALOG;
 use airwindows_dsp::{Descriptor, Effect};
@@ -36,7 +36,7 @@ fn find(name: &str) -> &'static Descriptor {
     CATALOG
         .iter()
         .find(|d| d.name == name)
-        .expect("registered console")
+        .expect("registered processor")
 }
 
 fn render(
@@ -106,16 +106,94 @@ fn pan_and_fader_are_at_their_targets_from_the_first_sample() {
         if let Some(pan) = d.params.iter().position(|p| p.name == "Pan") {
             controls[pan] = 0.18;
         }
+        compare_block_sizes(d, &controls);
+    }
+}
+
+fn compare_block_sizes(d: &Descriptor, controls: &[f32]) {
+    let name = d.name;
+    for rate in [44_100., 192_000.] {
+        for single in [false, true] {
+            let full = render(&mut *(d.create)(), single, rate, controls, 512);
+            let split = render(&mut *(d.create)(), single, rate, controls, 1);
+            for (a, b) in full.iter().zip(&split) {
+                let mismatch = a
+                    .iter()
+                    .zip(b)
+                    .position(|(x, y)| !x.is_finite() || !y.is_finite() || (x - y).abs() > 1e-7);
+                assert_eq!(mismatch, None, "{name} single={single} at {rate} Hz");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_non_default_patch_starts_at_the_loaded_values() {
+    for name in [
+        "AngleFilter",
+        "ChimeyGuitar",
+        "Dattorro",
+        "DeBez",
+        "DeRez3",
+        "Donut",
+        "Fracture2",
+        "Galactic2",
+        "Pear2",
+        "Pockey",
+        "PurestDualPan",
+        "RingModulator",
+        "RingModulatorMono",
+        "Stonefire",
+        "Suzan",
+        "TakeCare",
+        "ZAcidLowpass",
+    ] {
+        let d = find(name);
+        let patch: Vec<_> = (0..d.params.len())
+            .map(|i| [0.39, 0.55, 0.27, 0.8, 0.59][i % 5])
+            .collect();
+        compare_block_sizes(d, &patch);
+    }
+}
+
+#[test]
+fn zero_output_and_full_reverb_do_not_leak_the_first_dry_note() {
+    for name in [
+        "Dattorro",
+        "Donut",
+        "Fracture2",
+        "Suzan",
+        "ZAcidLowpass",
+        "Galactic2",
+    ] {
+        let d = find(name);
+        let mut controls = settings(d);
+        if name == "Galactic2" {
+            let wet = d.params.iter().position(|p| p.name == "Wetness").unwrap();
+            controls[wet] = 1.;
+        } else {
+            let output = d.params.iter().position(|p| p.name == "Output").unwrap();
+            controls[output] = 0.;
+        }
         for rate in [44_100., 192_000.] {
             for single in [false, true] {
-                let full = render(&mut *(d.create)(), single, rate, &controls, 512);
-                let split = render(&mut *(d.create)(), single, rate, &controls, 1);
-                for (a, b) in full.iter().zip(&split) {
-                    let mismatch = a.iter().zip(b).position(|(x, y)| {
-                        !x.is_finite() || !y.is_finite() || (x - y).abs() > 1e-7
-                    });
-                    assert_eq!(mismatch, None, "{name} single={single} at {rate} Hz");
+                let mut fx = (d.create)();
+                let first = render(&mut *fx, single, rate, &controls, 512);
+                // Galactic2 can start returning reflections within a buffer.
+                let count = if name == "Galactic2" { 1 } else { 512 };
+                for channel in &first {
+                    assert!(
+                        channel[..count].iter().all(|x| x.abs() < 1e-6),
+                        "{name} at {rate} single={single}"
+                    );
                 }
+                render(&mut *fx, single, rate, &settings(d), 512);
+                fx.reset();
+                assert_eq!(
+                    first,
+                    render(&mut *fx, single, rate, &controls, 512),
+                    "{name} reset"
+                );
             }
         }
     }

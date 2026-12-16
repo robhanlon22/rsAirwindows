@@ -2,6 +2,15 @@
 
 use std::array;
 
+/// DeRez3 and DeBez each interpolate three captured points, then
+/// scale the sum differently. New samples enter at index zero.
+#[inline]
+pub fn quadratic_sum([newest, middle, oldest]: [f64; 3], phase: f64) -> f64 {
+    let early = oldest * (1.0 - phase) + middle * phase;
+    let late = middle * (1.0 - phase) + newest * phase;
+    middle + early * (1.0 - phase) + late * phase
+}
+
 #[derive(Debug)]
 pub struct Settings {
     rate: f64,

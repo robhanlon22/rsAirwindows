@@ -10,16 +10,6 @@ pub struct Tuning {
     pub output: f64,
 }
 
-impl Default for Tuning {
-    fn default() -> Self {
-        Self {
-            frequency: 0.5,
-            damping: 0.5,
-            output: 1.0,
-        }
-    }
-}
-
 impl Tuning {
     pub fn new([frequency, resonance, output]: [f64; 3], scale: f64, ceiling: f64) -> Self {
         let damping = (1.0 - resonance).powf(2.0).max(0.001);
@@ -93,7 +83,12 @@ mod tests {
             low: 0.25,
             band: 0.5,
         };
-        let low = section.step_with_band(0.0, Tuning::default(), -0.25);
+        let tuning = Tuning {
+            frequency: 0.5,
+            damping: 0.5,
+            output: 1.0,
+        };
+        let low = section.step_with_band(0.0, tuning, -0.25);
         assert_eq!(low, 0.125);
         assert_eq!(section.band(), 0.3125);
     }

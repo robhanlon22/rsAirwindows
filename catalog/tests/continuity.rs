@@ -175,10 +175,16 @@ fn changing_one_threshold_rearms_only_that_corner() {
 #[test]
 fn a_real_drive_change_still_ramps_across_the_block() {
     let mut effect = (rs_fracture2::DESCRIPTOR.create)();
+    let open = [0.125, 0., 0.5, 1., 1.];
+    let mut first = [0.125; 4];
+    effect.process(44_100., &open, &mut first, &mut [-0.125; 4]);
+    let gain = 10. * f64::from(open[0]);
+    assert_eq!(first, [(gain * 0.125).sin(); 4]);
+
     let mut l = [0.125; 4];
     let mut r = [-0.125; 4];
     effect.process(44_100., &[0., 0., 0.5, 1., 1.], &mut l, &mut r);
-    let expected = [0.75, 0.5, 0.25, 0.].map(|gain: f64| (gain * 0.125).sin());
+    let expected = [0.75, 0.5, 0.25, 0.].map(|fraction: f64| (gain * fraction * 0.125).sin());
     assert_eq!(l, expected);
     assert_eq!(r, expected.map(|x| -x));
 }

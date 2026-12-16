@@ -14,40 +14,43 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
-    last_sample_l: f64,
-    held_sample_l: f64,
-    last_soften_l: f64,
-    position_l: f64,
-    last_sample_r: f64,
-    held_sample_r: f64,
-    last_soften_r: f64,
-    position_r: f64,
-    freq_a: f64,
-    freq_b: f64,
-    rez_a: f64,
-    rez_b: f64,
+    controls: ramp::Targets<2>,
+    position: f64,
+    channels: [Channel; 2],
     noise: noise::Stereo,
 }
 
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            last_sample_l: 0.0,
-            held_sample_l: 0.0,
-            last_soften_l: 0.0,
-            position_l: 0.0,
-            last_sample_r: 0.0,
-            held_sample_r: 0.0,
-            last_soften_r: 0.0,
-            position_r: 0.0,
-            freq_a: 0.5,
-            freq_b: 0.5,
-            rez_a: 0.5,
-            rez_b: 0.5,
-            noise: noise::Stereo::default(),
-        }
+#[derive(Debug, Default)]
+struct Channel {
+    last_input: f64,
+    held: f64,
+    previous: f64,
+}
+
+impl Channel {
+    fn process(
+        &mut self,
+        input: f64,
+        advance: bool,
+        position: f64,
+        frequency: f64,
+        resolution: f64,
+    ) -> f64 {
+        let previous_hold = self.held;
+        let output = if advance {
+            let quantized = quantize_mu_law(input, resolution);
+            self.held = self.last_input * position + quantized * (1.0 - position);
+            self.held * (1.0 - position) + previous_hold * position
+        } else {
+            self.held
+        };
+        let weight = ((output - self.previous).abs() * frequency).min(0.5);
+        let softened = output * weight + self.previous * (1.0 - weight);
+        self.last_input = input;
+        self.previous = output;
+        softened
     }
 }
 
@@ -76,65 +79,23 @@ impl Kernel<3> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_de_freq, control_de_rez, control_dry_wet] = params;
-        let overallscale = math::scale(sample_rate);
-        let freq_min: f64 = 0.08 / overallscale;
-        self.freq_a = self.freq_b;
-        self.freq_b = f64::powf(1.0 - f64::from(control_de_freq), 3.0)
-            * (0.6180339887498949 - freq_min)
-            + freq_min;
-        self.rez_a = self.rez_b;
-        self.rez_b = f64::powf(f64::from(control_de_rez) * 0.6180339887498949, 3.0) + MIN_STEP;
-        let wet = f64::from(control_dry_wet);
-        for (left_sample, right_sample, ramp) in ramp::frames(left, right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
-            let freq: f64 = ramp.between(self.freq_a, self.freq_b);
-            let rez: f64 = ramp.between(self.rez_a, self.rez_b);
-            input_sample_l = quantize_mu_law(input_sample_l, rez);
-            input_sample_r = quantize_mu_law(input_sample_r, rez);
-            self.position_l += freq;
-            let mut output_sample: f64 = self.held_sample_l;
-            if self.position_l > 1.0 {
-                self.position_l -= 1.0;
-                self.held_sample_l =
-                    self.last_sample_l * self.position_l + input_sample_l * (1.0 - self.position_l);
-                output_sample =
-                    self.held_sample_l * (1.0 - self.position_l) + output_sample * self.position_l;
+        let [speed, bits, wet] = params.map(f64::from);
+        let floor = 0.08 / math::scale(sample_rate);
+        let frequency = (1.0 - speed).powf(3.0) * (0.6180339887498949 - floor) + floor;
+        let resolution = (bits * 0.6180339887498949).powf(3.0) + MIN_STEP;
+        let controls = self.controls.update([frequency, resolution]);
+        for (l, r, ramp) in ramp::frames(left, right) {
+            let input = self.noise.input(*l, *r);
+            let [frequency, resolution] = controls.at(ramp);
+            self.position += frequency;
+            let advance = self.position > 1.0;
+            if advance {
+                self.position -= 1.0;
             }
-            input_sample_l = output_sample;
-            let mut slew = f64::abs(input_sample_l - self.last_soften_l) * freq;
-            if slew > 0.5 {
-                slew = 0.5;
-            }
-            input_sample_l = input_sample_l * slew + self.last_soften_l * (1.0 - slew);
-            self.last_sample_l = dry_sample_l;
-            self.last_soften_l = output_sample;
-            self.position_r += freq;
-            output_sample = self.held_sample_r;
-            if self.position_r > 1.0 {
-                self.position_r -= 1.0;
-                self.held_sample_r =
-                    self.last_sample_r * self.position_r + input_sample_r * (1.0 - self.position_r);
-                output_sample =
-                    self.held_sample_r * (1.0 - self.position_r) + output_sample * self.position_r;
-            }
-            input_sample_r = output_sample;
-            slew = f64::abs(input_sample_r - self.last_soften_r) * freq;
-            if slew > 0.5 {
-                slew = 0.5;
-            }
-            input_sample_r = input_sample_r * slew + self.last_soften_r * (1.0 - slew);
-            self.last_sample_r = dry_sample_r;
-            self.last_soften_r = output_sample;
-            let mixed = math::mix(
-                [dry_sample_l, dry_sample_r],
-                [input_sample_l, input_sample_r],
-                wet,
-            );
-            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
+            let output = std::array::from_fn(|i| {
+                self.channels[i].process(input[i], advance, self.position, frequency, resolution)
+            });
+            [*l, *r] = self.noise.output(math::mix(input, output, wet), precision);
         }
     }
 }

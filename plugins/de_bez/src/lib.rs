@@ -1,7 +1,7 @@
 //! DeBez · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise, ramp};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, de_rez, noise, ramp};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -90,10 +90,7 @@ impl Channel {
     }
 
     fn reconstruct(&mut self, t: f64) -> f64 {
-        let [newest, middle, oldest] = self.points;
-        let early = oldest * (1.0 - t) + middle * t;
-        let late = middle * (1.0 - t) + newest * t;
-        let output = (middle + early * (1.0 - t) + late * t) * 0.125;
+        let output = de_rez::quadratic_sum(self.points, t) * 0.125;
         output + std::mem::replace(&mut self.previous_output, output)
     }
 }
@@ -102,9 +99,7 @@ impl Channel {
 struct State {
     channels: [Channel; 2],
     phase: f64,
-    step: f64,
-    resolution: f64,
-    mix: f64,
+    controls: ramp::Targets<3>,
     noise: noise::Stereo,
 }
 
@@ -113,9 +108,7 @@ impl Default for State {
         Self {
             channels: Default::default(),
             phase: 1.0,
-            step: 0.5,
-            resolution: 0.5,
-            mix: 1.0,
+            controls: Default::default(),
             noise: Default::default(),
         }
     }
@@ -133,22 +126,20 @@ impl Kernel<3> for State {
         let [frequency, resolution, mix] = params.map(|v| f64::from(v) * 2.0);
         let clock = Clock::new(frequency);
         // The step ramps over the block. The clock mode and trim switch immediately.
-        let old_step = std::mem::replace(&mut self.step, clock.step);
-        let old_resolution = std::mem::replace(&mut self.resolution, resolution);
-        let old_mix = std::mem::replace(&mut self.mix, mix);
+        let controls = self.controls.update([clock.step, resolution, mix]);
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);
-            let step = ramp.between(old_step, clock.step);
+            let [step, resolution, mix] = controls.at(ramp);
             for (channel, x) in self.channels.iter_mut().zip(input) {
                 channel.sum += x * step;
             }
             if clock.advance(&mut self.phase, step) {
-                let quantizer = Quantizer::new(ramp.between(old_resolution, resolution) - 1.0);
+                let quantizer = Quantizer::new(resolution - 1.0);
                 for channel in &mut self.channels {
                     channel.capture(&quantizer);
                 }
             }
-            let blend = ramp.between(old_mix, mix) - 1.0;
+            let blend = mix - 1.0;
             let dry = (1.0 - blend).clamp(0.0, 1.0);
             let wet = blend.clamp(-1.0, 1.0);
             let output = std::array::from_fn(|ch| {

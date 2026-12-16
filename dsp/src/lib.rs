@@ -95,6 +95,8 @@ pub mod resample;
 #[doc(hidden)]
 pub mod reverb;
 #[doc(hidden)]
+pub mod ring;
+#[doc(hidden)]
 pub mod routing;
 #[doc(hidden)]
 pub mod sag;

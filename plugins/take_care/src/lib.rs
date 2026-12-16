@@ -193,29 +193,13 @@ impl Modulation {
     }
 }
 
-struct Levels {
-    rate: f64,
-    gain: f64,
-    wet: f64,
-}
-
-impl Default for Levels {
-    fn default() -> Self {
-        Self {
-            rate: 0.5,
-            gain: 1.0,
-            wet: 1.0,
-        }
-    }
-}
-
 #[derive(Default)]
 struct State {
     diffuser: Diffuser,
     modulation: Modulation,
     sampler: Resampler,
     clip: [Lookahead; 2],
-    levels: Levels,
+    levels: ramp::Targets<3>,
     noise: noise::Stereo,
 }
 
@@ -257,19 +241,17 @@ impl Kernel<8> for State {
         let regen = f64::from(regen) * 0.0625;
         let target = (f64::from(buffer).powf(3.0) * 32510.0 + 256.0) as u32;
         let mut clock = Clock::new(rate, Some(math::scale(sample_rate)));
-        let previous = std::mem::replace(
-            &mut self.levels,
-            Levels {
-                rate: clock.step,
-                gain: f64::from(gain),
-                wet: 1.0 - (1.0 - f64::from(wet)).powf(2.0),
-            },
-        );
+        let levels = self.levels.update([
+            clock.step,
+            f64::from(gain),
+            1.0 - (1.0 - f64::from(wet)).powf(2.0),
+        ]);
         for (l, r, ramp) in ramp::frames(left, right) {
             let dry = self.noise.input(*l, *r);
             // The clock mode and interpolation trim belong to the block.
             // Only the rate itself follows the per-sample ramp.
-            clock.step = ramp.between(previous.rate, self.levels.rate);
+            let [step, gain, wet] = levels.at(ramp);
+            clock.step = step;
             if let Some(input) = self.sampler.accumulate(dry, &clock) {
                 let vibrato = &mut self.modulation;
                 vibrato.advance(speed, random, depth, self.noise.left);
@@ -279,8 +261,6 @@ impl Kernel<8> for State {
                 self.sampler
                     .push(array::from_fn(|ch| decode(&mut self.clip[ch], output[ch])));
             }
-            let gain = ramp.between(previous.gain, self.levels.gain);
-            let wet = ramp.between(previous.wet, self.levels.wet);
             let output = self.sampler.interpolate(&clock, -0.25).map(|x| x * gain);
             [*l, *r] = self.noise.output(math::mix(dry, output, wet), precision);
         }

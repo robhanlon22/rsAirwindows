@@ -2,9 +2,17 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## First note with a loaded preset
+
+The [startup tests](catalog/tests/startup.rs) check 17 more effects at non-default settings. With Output at zero, Dattorro, Donut, Fracture2, Suzan and ZAcidLowpass could pass part of a note. Galactic2 passed dry signal at full Wetness. The tests also check reset.
+
+I rendered 1,024 frames of a 997 Hz cosine at 0.125 peak and compared blocks of 32, 127 and 512 against one-frame calls. Across six rates and both precisions, 1,656 of 2,016 comparisons exceeded `1e-7` before the fix and none after. The largest difference fell from 1.2432 to less than `1.25e-13`. The highest peak in 180 muted cases fell from 0.12443 to less than `5.45e-8`. The same check on the first 1,024 frames of 36 full-wet Galactic2 renders went from 0.09357 to less than `5.45e-8`.
+
+Of 6,840 optimized renders, only 32 starts with 512-frame buffers at 88.2 kHz changed. The Rust snapshot uses a low compressor setting that leaves ChimeyGuitar's detectors inactive. The independent C++ preset exercises all 17 effects. In that test the old first-block behavior differed at 88.2 kHz for each effect in both available precisions. All other rates and all reported latencies matched.
+
 ## Console levels at playback start
 
-The [console tests](catalog/tests/console_startup.rs) cover 26 processors. A fader, input or master loaded at zero could pass audio for the duration of the first buffer. Repeating the test after reset exposed the same issue. The first level now initializes the ramp, and a later move from zero still takes a full block.
+The [console tests](catalog/tests/startup.rs) cover 26 processors. A fader, input or master loaded at zero could pass audio for the duration of the first buffer. Repeating the test after reset exposed the same issue. The first level now initializes the ramp, and a later move from zero still takes a full block.
 
 I compared one-frame calls with blocks of 32, 127 and 512 frames using a 997 Hz cosine at 0.125 peak. Four control sets, six rates and both precisions gave 3,744 comparisons. Previously 3,492 exceeded `1e-7`. The largest difference fell from 2.379 to `2.30e-14` or less. All 936 muted cases used to exceed `1e-6`. The largest remaining output was `5.45e-8` or less.
 
@@ -366,12 +374,12 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 | Optimized Rust path | Effects within 1e-7 | Exact effects | Cases | Stereo frames | Peak error |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Double plus AU-only kernels at native precision | 567/567 | 530 | 3,402 | 16,362,774 | 6.4449e-10 |
+| Double plus AU-only kernels at native precision | 567/567 | 527 | 3,402 | 16,362,774 | 6.4449e-10 |
 | Single | 540/540 | 537 | 3,240 | 15,639,768 | 2.9802e-8 |
 
 All 6,642 cases passed in the debug build. The peak errors were `7.9492e-13` in the double and AU profile and `2.8422e-14` in the single profile. The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 132 effects in the double and AU profile and 130 in the single profile, 136 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 147 effects in the double and AU profile and 144 in the single profile, 151 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

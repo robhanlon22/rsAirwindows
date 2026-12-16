@@ -27,20 +27,6 @@ struct Settings {
     output: f64,
 }
 
-impl Default for Settings {
-    fn default() -> Self {
-        // The very first block ramps from the raw factory controls.
-        Self {
-            cutoff: 0.5,
-            over: 0.0,
-            under: 1.0,
-            meltdown: 0.0,
-            drive: 0.1,
-            output: 1.0,
-        }
-    }
-}
-
 impl Settings {
     fn new(params: &[f32; 6], scale: f64) -> Self {
         let [cutoff, over, under, meltdown, input, output] = params.map(f64::from);
@@ -127,7 +113,7 @@ impl Split {
 
 #[derive(Debug, Default)]
 struct State {
-    previous: Settings,
+    previous: Option<Settings>,
     split: Split,
     output: drive::OutputStage,
     noise: noise::Stereo,
@@ -143,7 +129,7 @@ impl Kernel<6> for State {
         right: &mut [f64],
     ) {
         let target = Settings::new(params, math::scale(rate));
-        let previous = std::mem::replace(&mut self.previous, target);
+        let previous = self.previous.replace(target).unwrap_or(target);
         let tuning = drive::OutputTuning::new(rate, (15500.0, 0.935), 1.0);
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);
@@ -164,7 +150,14 @@ mod tests {
     #[test]
     fn cycle_accumulates_through_one_and_carries_the_remainder() {
         let mut split = Split::default();
-        let settings = Settings::default();
+        let settings = Settings {
+            cutoff: 0.5,
+            over: 0.0,
+            under: 1.0,
+            meltdown: 0.0,
+            drive: 0.1,
+            output: 1.0,
+        };
         split.process([1.0, 0.0], settings);
         split.process([2.0, 0.0], settings);
         assert_eq!(split.phase, 1.0);

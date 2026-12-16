@@ -323,7 +323,7 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             "bool hBypass;",
             "bool hBypass; unsigned idleH[28] = {}, idleL[28] = {}; bool controlsReady = false;",
         )),
-        "Console9ChannelMono" | "Console9BussMono" => {
+        _ if startup::mono_ramp(name) => {
             Some(("uint32_t fpd;", "uint32_t fpd; bool controlsReady = false;"))
         }
         _ if startup::block_ramp(name) => Some((
