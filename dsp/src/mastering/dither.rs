@@ -58,7 +58,10 @@ impl Dither {
                 quantize_with_noise(sample, offset)
             }
             Mode::Njad => (self.benford.quantize(sample * SCALE) / SCALE).clamp(-1.0, 1.0),
-            Mode::Bypass(precision) => float_dither(sample, seed, precision),
+            Mode::Bypass(precision) => {
+                noise::xorshift(seed);
+                noise::dither_at_precision(sample, *seed, precision)
+            }
         }
     }
 
@@ -118,18 +121,6 @@ fn triangular(seed: &mut u32) -> f64 {
 
 fn quantize_with_noise(sample: f64, offset: f64) -> f64 {
     (sample * SCALE + offset).floor() / SCALE
-}
-
-fn float_dither(sample: f64, seed: &mut u32, precision: Precision) -> f64 {
-    let (rounded, weight) = if precision.is_single() {
-        (f64::from(sample as f32), 5.5e-36)
-    } else {
-        (sample, 1.1e-44)
-    };
-    let exponent = noise::exponent(rounded);
-    noise::xorshift(seed);
-    sample
-        + (f64::from(*seed) - f64::from(i32::MAX)) * weight * 2.0_f64.powf(f64::from(exponent + 62))
 }
 
 #[cfg(test)]

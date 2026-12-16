@@ -40,7 +40,6 @@ impl Kernel<2> for State {
 
 fn round_at_offset(input: f64, offset: f64, blend: f64, seed: u32) -> f64 {
     let shifted = input + offset;
-    let exponent = noise::exponent(f64::from(shifted as f32));
-    let dither = f64::from(seed) * 3.4e-36 * 2.0_f64.powi(exponent + 62) * blend;
+    let dither = f64::from(seed) * 3.4e-36 * noise::float_dither_scale(shifted) * blend;
     f64::from((shifted + dither) as f32) - offset
 }

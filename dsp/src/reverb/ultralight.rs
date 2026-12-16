@@ -1,5 +1,4 @@
-//! Four-lane feedback network used by the first two Ultralight reverbs.
-//! Each delay advances one cursor for the stereo pair.
+//! Ultralight delay lines, predelay taps and the stereo feedback network.
 
 use std::{array, ops::Range};
 
@@ -7,25 +6,25 @@ type Frame = [f32; 2];
 type Lanes = [Frame; 4];
 
 #[derive(Debug)]
-pub struct Delay {
-    samples: Box<[Frame]>,
+pub struct Delay<const CHANNELS: usize = 2> {
+    samples: Box<[[f32; CHANNELS]]>,
     write: usize,
 }
 
-impl Delay {
+impl<const CHANNELS: usize> Delay<CHANNELS> {
     pub fn new(maximum: usize) -> Self {
         Self {
-            samples: vec![[0.0; 2]; maximum + 1].into_boxed_slice(),
+            samples: vec![[0.0; CHANNELS]; maximum + 1].into_boxed_slice(),
             write: 1,
         }
     }
 
     pub fn reset(&mut self) {
-        self.samples.fill([0.0; 2]);
+        self.samples.fill([0.0; CHANNELS]);
         self.write = 1;
     }
 
-    pub fn push(&mut self, frame: Frame, length: usize) -> Frame {
+    pub fn push(&mut self, frame: [f32; CHANNELS], length: usize) -> [f32; CHANNELS] {
         self.samples[self.write] = frame;
         self.write = if self.write >= length {
             0
@@ -37,7 +36,7 @@ impl Delay {
 
     // When automation shortens a delay beyond the current cursor, the
     // all-pass reads one ring length back before push wraps the cursor to zero.
-    fn read_ahead(&self, length: usize) -> Frame {
+    fn read_ahead(&self, length: usize) -> [f32; CHANNELS] {
         let next = if self.write >= length {
             self.write - length
         } else {
@@ -46,13 +45,15 @@ impl Delay {
         self.samples[next]
     }
 
-    pub fn allpass(&mut self, input: Frame, length: usize) -> Frame {
+    pub fn allpass(&mut self, input: [f32; CHANNELS], length: usize) -> [f32; CHANNELS] {
         let delayed = self.read_ahead(length);
         let write = array::from_fn(|ch| input[ch] - delayed[ch] * 0.5);
         let output = self.push(write, length);
         array::from_fn(|ch| write[ch] * 0.5 + output[ch])
     }
+}
 
+impl Delay<2> {
     fn excite(&mut self, input: Frame, feedback: Frame, furnished: bool) -> Frame {
         let length = self.samples.len() - 1;
         if !furnished {
@@ -66,6 +67,59 @@ impl Delay {
         });
         let output = self.push(write, length);
         array::from_fn(|ch| write[ch] * 0.5 + output[ch])
+    }
+}
+
+/// The last delay is the full predelay. Three successive square roots
+/// select the prime lengths for all-pass sections Q, R and S in that order.
+pub fn delay_lengths(control: f32) -> [usize; 4] {
+    const PRIME: [u16; 999] = crate::taps::Positions::OddPrimes.starting_at(3);
+    let mut index = control * 998.0;
+    let mut lengths = [0; 4];
+    lengths[3] = usize::from(PRIME[index as usize]);
+    for length in &mut lengths[..3] {
+        index = f64::from(index * 81.408).sqrt() as f32;
+        *length = usize::from(PRIME[index as usize]);
+    }
+    lengths
+}
+
+/// The main predelay feeds three all-passes in series.
+/// Ultralight2 runs a stereo pair and Ultralight3 sends a mono sum.
+#[derive(Debug)]
+pub struct Predelay<const CHANNELS: usize> {
+    lines: [Delay<CHANNELS>; 4],
+    previous: [[f32; CHANNELS]; 4],
+}
+
+impl<const CHANNELS: usize> Default for Predelay<CHANNELS> {
+    fn default() -> Self {
+        Self {
+            lines: delay_lengths(1.0).map(Delay::new),
+            previous: [[0.0; CHANNELS]; 4],
+        }
+    }
+}
+
+impl<const CHANNELS: usize> Predelay<CHANNELS> {
+    pub fn reset(&mut self) {
+        for line in &mut self.lines {
+            line.reset();
+        }
+        self.previous = [[0.0; CHANNELS]; 4];
+    }
+
+    pub fn process(&mut self, input: [f32; CHANNELS], lengths: [usize; 4]) -> [f32; CHANNELS] {
+        // Q, R and S each consume the next line's *previous* output.
+        let [q, r, s, t] = lengths;
+        let [_, last_r, last_s, last_t] = self.previous;
+        self.previous = [
+            self.lines[0].allpass(last_r, q),
+            self.lines[1].allpass(last_s, r),
+            self.lines[2].allpass(last_t, s),
+            self.lines[3].push(input, t),
+        ];
+        self.previous[0]
     }
 }
 
@@ -148,6 +202,24 @@ impl Room {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn predelay_taps_follow_q_r_s_t_order() {
+        assert_eq!(delay_lengths(0.0), [3, 3, 3, 3]);
+        assert_eq!(delay_lengths(0.54), [1297, 743, 571, 3907]);
+        assert_eq!(delay_lengths(1.0), [1873, 887, 617, 7919]);
+    }
+
+    #[test]
+    fn a_shorter_mono_predelay_reads_the_old_tail_before_wrapping() {
+        let mut line = Delay::<1>::new(10);
+        line.write = 9;
+        line.samples[6] = [0.25];
+        line.samples[0] = [0.125];
+        assert_eq!(line.allpass([1.0], 3), [0.5625]);
+        assert_eq!(line.samples[9], [0.875]);
+        assert_eq!(line.write, 0);
+    }
 
     #[test]
     fn shortening_an_allpass_preserves_the_pre_wrap_read() {

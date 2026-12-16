@@ -26,7 +26,7 @@ impl Kernel<1> for State {
         let single = precision.is_single();
         for (l, r) in left.iter_mut().zip(right) {
             let rounded = |x: f64| if single { f64::from(x as f32) } else { x };
-            let dry = self.noise.input(rounded(*l), rounded(*r));
+            let dry = self.noise.float_history_input(rounded(*l), rounded(*r));
             let frame =
                 std::array::from_fn(|ch| self.channels[ch].process(dry[ch], distance, precision));
             [*l, *r] = self

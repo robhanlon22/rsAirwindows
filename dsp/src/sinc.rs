@@ -1,8 +1,13 @@
-//! Windowed sinc used by PrimeFIR and Silken. Each plug-in owns its tap positions.
+//! Windowed sinc used by PrimeFIR and Silken.
 use std::sync::{Arc, Mutex, Weak};
 
 type Frame = [f64; 2];
 const TAPS: usize = 998;
+
+/// Sparse offsets for PrimeFIR.
+pub const PRIME: [u16; TAPS] = crate::taps::Positions::OddPrimes.starting_at(3);
+/// Silken uses all positive positions between odd primes, including 1 and 2.
+pub const UNPRIME: [u16; TAPS] = crate::taps::Positions::BetweenOddPrimes.starting_at(1);
 
 /// All possible window lengths fit in just under 4 MiB. The first instance
 /// builds the rows on the setup thread. Instances share them until the last

@@ -52,7 +52,7 @@ impl Kernel<3> for State {
         let range = range.powf(3.0) * SPAN as f64 * 0.12;
         let depth = range * wet;
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.float_history_input(*l, *r);
             self.delay.record(dry, wet);
             let mut sum = [0.0; 2];
             let head = self.delay.next_slot();

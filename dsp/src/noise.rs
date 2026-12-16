@@ -27,6 +27,22 @@ impl Stereo {
         [denormal(left, self.left), denormal(right, self.right)]
     }
 
+    /// Admit audio to a single-precision feedback network on either host path.
+    /// Leave 16 bits of headroom for unscaled sums and recirculation. Four
+    /// successive four-lane reflections alone can sum 256 contributions.
+    /// Reject a bad sample before it can poison the delay, one channel at a time.
+    #[inline]
+    pub fn float_history_input(&self, left: f64, right: f64) -> [f64; 2] {
+        let admit = |sample: f64| {
+            if sample.abs() <= f64::from(f32::MAX) / 65536.0 {
+                sample
+            } else {
+                0.0
+            }
+        };
+        self.input(admit(left), admit(right))
+    }
+
     /// High-gain stages can amplify the usual denormal guard to audible levels.
     /// Keep the same random sequence, with a floor well above f64 subnormals.
     #[inline]
@@ -63,6 +79,20 @@ impl Stereo {
         self.advance();
         decorrelate(self.left, &mut self.right);
         self.finish(frame, precision, 3.553e-44)
+    }
+
+    /// Some processors also dither double-precision hosts.
+    #[inline]
+    pub fn dither_both(
+        &mut self,
+        [left, right]: [f64; 2],
+        precision: crate::Precision,
+    ) -> [f64; 2] {
+        self.advance();
+        [
+            dither_at_precision(left, self.left, precision),
+            dither_at_precision(right, self.right, precision),
+        ]
     }
 
     #[inline]
@@ -122,12 +152,45 @@ pub fn decorrelate(left: u32, right: &mut u32) {
     }
 }
 
+// The smallest nonzero f64 has frexp exponent -1073. Adding 62
+// always gives a normal power of two, so only the upper end can overflow.
+#[inline]
+fn dither_scale(sample: f64) -> f64 {
+    let shift = exponent(sample) + 62;
+    if shift > 1023 {
+        return 0.0;
+    }
+    f64::from_bits(((shift + 1023) as u64) << 52)
+}
+
+/// Do not add noise at the last representable float or beyond it. Even
+/// a small positive draw can otherwise turn the largest float into infinity.
+#[inline]
+pub fn float_dither_scale(sample: f64) -> f64 {
+    let rounded = sample as f32;
+    if rounded.abs() < f32::MAX {
+        dither_scale(f64::from(rounded))
+    } else {
+        0.0
+    }
+}
+
+/// Apply dither at the actual host precision with an already advanced seed.
+#[inline]
+pub(crate) fn dither_at_precision(mut sample: f64, seed: u32, precision: crate::Precision) -> f64 {
+    if precision.is_single() {
+        dither(&mut sample, seed, 5.5e-36);
+    } else {
+        sample += (f64::from(seed) - f64::from(i32::MAX)) * 1.1e-44 * dither_scale(sample);
+    }
+    sample
+}
+
 /// Noise at the exponent of the value about to be rounded to a 32-bit host
 /// sample. The two dither weights come from different Airwindows generations.
 #[inline]
 pub fn dither(x: &mut f64, seed: u32, weight: f64) {
-    let e = exponent(f64::from(*x as f32));
-    *x += (f64::from(seed) - f64::from(i32::MAX)) * weight * (2.0_f64).powi(e + 62);
+    *x += (f64::from(seed) - f64::from(i32::MAX)) * weight * float_dither_scale(*x);
 }
 
 pub const DENORMAL_THRESHOLD: f64 = 1.18e-23;
@@ -242,6 +305,53 @@ pub fn smoothing_weights(width: f64) -> [f64; 10] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_headroom_is_checked_per_channel_before_denormal_protection() {
+        let noise = Stereo::default();
+        let edge = f64::from(f32::MAX) / 65536.;
+        assert_eq!(noise.float_history_input(edge, -edge), [edge, -edge]);
+        assert_eq!(
+            noise.float_history_input(edge * 2., -0.25),
+            noise.input(0., -0.25)
+        );
+        assert_eq!(
+            noise.float_history_input(0.5, -edge * 2.),
+            noise.input(0.5, 0.)
+        );
+    }
+
+    #[test]
+    fn power_of_two_dither_tracks_normal_and_subnormal_exponents() {
+        for biased in 0..=254u32 {
+            for fraction in [0, 1, 0x123456, 0x7ffffe, 0x7fffff] {
+                let x = f64::from(f32::from_bits((biased << 23) | fraction));
+                let scale = if x == f64::from(f32::MAX) {
+                    0.0
+                } else {
+                    2.0_f64.powi(exponent(x) + 62)
+                };
+                assert_eq!(float_dither_scale(x), scale);
+                assert_eq!(float_dither_scale(-x), scale);
+            }
+        }
+        for x in [f64::from_bits(1), f64::MIN_POSITIVE, 0., 0.125, 1., 1e200] {
+            assert_eq!(dither_scale(x), 2.0_f64.powf(f64::from(exponent(x) + 62)));
+        }
+        assert_eq!(dither_scale(f64::MAX), 0.);
+        assert_eq!(float_dither_scale(f64::MAX), 0.);
+    }
+
+    #[test]
+    fn an_oversized_double_still_advances_the_random_sequence() {
+        let mut noise = Stereo::default();
+        let mut reference = Stereo::default();
+        let large = f64::from(f32::MAX) * 16.;
+        let x = noise.output([large, -large], crate::Precision::Single);
+        assert_eq!(x, [large, -large]);
+        reference.advance();
+        assert_eq!([noise.left, noise.right], [reference.left, reference.right]);
+    }
 
     #[test]
     fn denormal_guard_reads_before_advancing_and_dither_reads_after() {

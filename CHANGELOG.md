@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Chorus**, **ChorusEnsemble**, **Ensemble**, **DustBunny**, **FastDistance2** and all three **Ultralight** versions now reject extreme samples before they can corrupt their single-precision histories. Dither skips values at the float limit. The Rust single-precision API silences an output that overflows during conversion, matching the plug-in hosts.
+
 - **Air3**, **Air4** and **Stonefire** soften extreme high-frequency peaks at high sample rates. **ConsoleHPre** now uses the same overload curve as ConsoleX2Pre. **BiquadStack** and **Parametric** apply it to the boosted bands before mixing them back into the dry signal. Leave headroom after these effects.
 - **ChromeOxide**, **Density3** and **Sweeten** limit the nonlinear terms that could multiply an already overloaded signal many times over. Check the tone of hot signals, particularly when pushing Intense in ChromeOxide.
 

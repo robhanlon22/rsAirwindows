@@ -71,7 +71,7 @@ impl Kernel<1> for State {
         let mask = bits.wrapping_mul(bits);
         let round = |x| clip::working_sample(x, precision);
         for (l, r) in left.iter_mut().zip(right) {
-            let [a, b] = self.noise.input(round(*l), round(*r));
+            let [a, b] = self.noise.float_history_input(round(*l), round(*r));
             *l = round(self.channels[0].process(round(a), mask, precision.is_single()));
             *r = round(self.channels[1].process(round(b), mask, precision.is_single()));
         }

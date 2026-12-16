@@ -2,6 +2,16 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Float range and feedback recovery
+
+The [float tests](catalog/tests/float_range.rs) exercise the largest finite 32-bit input, the next note, both channels and both host precisions. A separate offline check covered all 570 effects with four input and control patterns at 44.1 or 192 kHz. Each case ran for 96 blocks of 129 samples. The first two blocks included a spike or sustained overload, then silence and a 0.25 peak tone. Never route this signal to speakers.
+
+Before this change, 321 effects returned nonfinite samples on the single-precision path and ten on the double-precision path. Five still returned invalid samples in block 96. All 4,560 cases now produce finite samples. Finite samples can still be far above full scale.
+
+Eight processors with single-precision histories treat magnitudes above `f32::MAX / 65536` as silence on the affected channel. The limit leaves headroom for internal sums and recirculation. At the limit itself, 64 more runs of 512 blocks remained finite. The BitShiftGain regression also verifies that a valid double-precision result above the float range passes through unchanged.
+
+The prime and complementary tap positions are now calculated at compile time. All 4,157 entries matched the previous five tables, including repeated entries across plug-ins. Ultralight2 and Ultralight3 share predelay timing with separate stereo and mono storage. All 5,700 optimized renders matched the previous revision bit for bit, including latency and reset replay. Both precision paths passed the unchanged C++ reference cases.
+
 ## Resonant boosts and nonlinear overload
 
 The [overload tests](catalog/tests/overload.rs) cover both precisions, including dry and half-wet comparisons and a 0.25 peak input below the nonlinear guard thresholds. An offline sweep used 257-frame blocks, seven control settings, six signals and rates of 44.1 and 192 kHz. These are the highest measured absolute samples with a full-scale input.
