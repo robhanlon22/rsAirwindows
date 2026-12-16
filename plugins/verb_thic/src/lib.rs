@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::reverb;
+use airwindows_dsp::{console::purest, reverb};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -21,19 +21,6 @@ impl reverb::wide::Profile for Profile {
     const LENGTHS: [[usize; 4]; 4] = EARLY;
 
     fn shape(input: f64) -> f64 {
-        let mut sample = input.clamp(-2.032610446872596, 2.032610446872596);
-        let square = sample * sample;
-        let mut power = sample * square;
-        for coefficient in [
-            -0.125,
-            0.0078125,
-            -0.000244140625,
-            3.814697265625e-06,
-            -2.9802322387695312e-08,
-        ] {
-            sample += power * coefficient;
-            power *= square;
-        }
-        sample
+        purest::saturate(input)
     }
 }

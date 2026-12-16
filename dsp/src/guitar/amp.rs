@@ -117,7 +117,7 @@ pub fn geometry(rate: f64) -> [usize; 3] {
 
 #[derive(Debug)]
 struct Reflections {
-    lines: [[f64; 257]; 2],
+    lines: [[f64; 128]; 2],
     cursor: usize,
     phase: usize,
 }
@@ -125,7 +125,7 @@ struct Reflections {
 impl Default for Reflections {
     fn default() -> Self {
         Self {
-            lines: [[0.0; 257]; 2],
+            lines: [[0.0; 128]; 2],
             cursor: 0,
             phase: 0,
         }
@@ -134,15 +134,18 @@ impl Default for Reflections {
 
 impl Reflections {
     fn reflect<const TAPS: usize>(&mut self, input: f64, offsets: [usize; TAPS]) -> f64 {
-        // The two lines alternate but share a descending cursor. Preserve
-        // the original inclusive 128..=0 cycle and its 128-cell mirror.
+        // The two phases share a 129-step countdown. Cursor 128
+        // writes the mirror of slot zero. All taps are at most 127,
+        // so folding the mirror preserves both writes to that slot.
         let line = &mut self.lines[self.phase];
         let i = self.cursor;
-        line[i] = input;
-        line[i + 128] = input;
+        line[i % line.len()] = input;
         self.cursor = i.checked_sub(1).unwrap_or(128);
         self.phase ^= 1;
-        offsets.into_iter().map(|tap| line[i + tap]).sum()
+        offsets
+            .into_iter()
+            .map(|tap| line[(i + tap) % line.len()])
+            .sum()
     }
 }
 
@@ -397,6 +400,26 @@ mod tests {
                 assert!((tone.lowpass(1., rate) - expected).abs() < 1e-12);
             }
             assert_eq!(tone.lowpass(0.5, rate), 0.5 * full);
+        }
+    }
+
+    #[test]
+    fn all_speaker_taps_match_the_mirrored_lines_over_two_phase_cycles() {
+        for tap in 0..=127 {
+            let mut delay = Reflections::default();
+            let mut original = [[0.; 257]; 2];
+            for frame in 0..516 {
+                let input = (frame + 1) as f64;
+                let line = &mut original[frame % 2];
+                let cursor = (129 - frame % 129) % 129;
+                line[cursor] = input;
+                line[cursor + 128] = input;
+                assert_eq!(
+                    delay.reflect(input, [tap]),
+                    line[cursor + tap],
+                    "tap {tap}, frame {frame}"
+                );
+            }
         }
     }
 

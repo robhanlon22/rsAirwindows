@@ -1,6 +1,7 @@
 //! ConsoleH and ConsoleX2 decode, compress and finish their mixes alike.
 //! ConsoleH interleaves filter sections, just as ConsoleX does.
 use super::{
+    purest,
     strip::{LinearControl, Pan},
     x2::{Averages, Envelope},
 };
@@ -236,21 +237,6 @@ impl Slew {
     }
 }
 
-fn saturate(input: f64) -> f64 {
-    let mut sample = input.clamp(-2.032610446872596, 2.032610446872596);
-    let square = sample * sample;
-    let mut power = sample * square;
-    sample -= power * 0.125;
-    power *= square;
-    sample += power * 0.0078125;
-    power *= square;
-    sample -= power * 0.000244140625;
-    power *= square;
-    sample += power * 3.814697265625e-06;
-    power *= square;
-    sample - power * 2.9802322387695312e-08
-}
-
 #[derive(Debug)]
 pub struct Output {
     pan: Pan,
@@ -288,7 +274,8 @@ impl Output {
         let position = self.position;
         self.position = (position + 1) % 32;
         std::array::from_fn(|ch| {
-            saturate(self.channels[ch].darken(frame[ch], position, self.spacing, self.weight))
+            let darkened = self.channels[ch].darken(frame[ch], position, self.spacing, self.weight);
+            purest::saturate(darkened)
         })
     }
 }

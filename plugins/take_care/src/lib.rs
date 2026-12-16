@@ -64,7 +64,8 @@ impl Default for DelayGrid {
 
 impl DelayGrid {
     fn reset(&mut self) {
-        self.history.fill([[0.0; 2]; 9]);
+        // Growth clears each newly exposed cell before the first read.
+        self.history[..=INITIAL_LENGTH as usize].fill([[0.; 2]; 9]);
         self.cursor = 1;
         self.last = INITIAL_LENGTH;
     }
@@ -290,10 +291,16 @@ mod tests {
         grid.advance(6, 0.0, 0.0);
         assert_eq!((grid.last, grid.cursor), (4, 1));
         assert_eq!(grid.history[4][0][0], 0.);
+        let hidden = INITIAL_LENGTH as usize + 1;
+        grid.history[hidden][0][0] = 1.;
+        grid.history[hidden - 1][0][0] = 2.;
         grid.reset();
+        assert_eq!(grid.history[hidden - 1][0][0], 0.);
         assert_eq!((grid.last, grid.cursor), (INITIAL_LENGTH, 1));
         assert_eq!(grid.history.as_ptr(), storage);
         assert_eq!(grid.history[4][0][0], 0.0);
+        grid.advance(INITIAL_LENGTH + 1, 0., 0.);
+        assert_eq!(grid.history[hidden][0][0], 0.);
     }
 
     #[test]

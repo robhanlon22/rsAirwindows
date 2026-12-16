@@ -1,25 +1,26 @@
 //! Variable-speed read heads for the Flutter and ToTape families.
-use crate::noise;
+use crate::{delay::History, noise};
 use std::f64::consts::{PI, TAU};
 
 /// The write slot is delay zero. Positive offsets reach back through history
 /// and either interpolation tap can cross the end of the ring.
 #[derive(Debug)]
-struct Delay<const N: usize> {
+struct Delay {
     samples: Box<[f64]>,
     cursor: usize,
 }
 
-impl<const N: usize> Default for Delay<N> {
+impl Default for Delay {
     fn default() -> Self {
         Self {
-            samples: vec![0.0; N].into_boxed_slice(),
+            samples: vec![0.0; Self::LENGTH].into_boxed_slice(),
             cursor: 0,
         }
     }
 }
 
-impl<const N: usize> Delay<N> {
+impl Delay {
+    const LENGTH: usize = 1000;
     fn reset(&mut self) {
         self.samples.fill(0.0);
         self.cursor = 0;
@@ -28,15 +29,15 @@ impl<const N: usize> Delay<N> {
     fn push(&mut self, input: f64) {
         self.samples[self.cursor] = input;
         self.cursor = if self.cursor == 0 {
-            N - 1
+            Self::LENGTH - 1
         } else {
             self.cursor - 1
         };
     }
 
     fn process(&mut self, input: f64, offset: f64) -> f64 {
-        let first = (self.cursor + offset.floor() as usize) % N;
-        let second = (first + 1) % N;
+        let first = (self.cursor + offset.floor() as usize) % Self::LENGTH;
+        let second = (first + 1) % Self::LENGTH;
         let fraction = offset - offset.floor();
         self.push(input);
         self.samples[first] * (1.0 - fraction) + self.samples[second] * fraction
@@ -46,14 +47,16 @@ impl<const N: usize> Delay<N> {
 /// Flutter and ToTape6 share a phase, a smoothed speed and the left seed.
 /// Their sweep always restarts in the negative half of the sine wave.
 #[derive(Debug)]
-pub struct LinkedFlutter<const N: usize> {
-    delay: [Delay<N>; 2],
+pub struct LinkedFlutter {
+    // The phase stays in the negative half-cycle. Even at 192 kHz,
+    // 70 * 192000 / 44100 needs at most frames 304 and 305.
+    delay: History<[f64; 2], 512>,
     phase: f64,
     speed: f64,
     target: f64,
 }
 
-impl<const N: usize> Default for LinkedFlutter<N> {
+impl Default for LinkedFlutter {
     fn default() -> Self {
         Self {
             delay: Default::default(),
@@ -72,7 +75,9 @@ pub struct LinkedSettings {
 
 impl LinkedSettings {
     pub fn new(control: f32, scale: f64) -> Self {
-        let amount = f64::from(control).powf(2.0);
+        // Keep both interpolation taps in range for direct callers too.
+        let amount = f64::from(control.clamp(0.0, 1.0)).powf(2.0);
+        let scale = scale.clamp(1.0, crate::math::scale(192_000.0));
         Self {
             depth: amount * scale * 70.0,
             step: 0.0024 * amount / scale,
@@ -80,16 +85,15 @@ impl LinkedSettings {
     }
 }
 
-impl<const N: usize> LinkedFlutter<N> {
+impl LinkedFlutter {
     pub fn reset(&mut self) {
-        for line in &mut self.delay {
-            line.reset();
-        }
+        self.delay.reset();
         self.phase = PI;
         self.speed = 0.5;
         self.target = 0.5;
     }
 
+    #[inline(always)]
     pub fn process(&mut self, input: [f64; 2], seed: u32, settings: &LinkedSettings) -> [f64; 2] {
         let LinkedSettings { depth, step } = *settings;
         let offset = depth + depth * self.speed.powf(2.0) * self.phase.sin();
@@ -99,7 +103,15 @@ impl<const N: usize> LinkedFlutter<N> {
             self.phase -= PI;
             self.target = flutter_speed(seed);
         }
-        std::array::from_fn(|i| self.delay[i].process(input[i], offset))
+        // The sweep always leaves a following tap, even at maximum
+        // depth. Both channels read the same pair of frames.
+        self.delay.push(input);
+        let whole = offset.floor();
+        let fraction = offset - whole;
+        let age = whole as usize;
+        let a = self.delay.at(age);
+        let b = self.delay.at(age + 1);
+        std::array::from_fn(|i| a[i] * (1. - fraction) + b[i] * fraction)
     }
 }
 
@@ -107,7 +119,7 @@ impl<const N: usize> LinkedFlutter<N> {
 /// Stereo chooses between two speeds using the other channel's sweep.
 #[derive(Debug)]
 pub struct Transport {
-    delay: Delay<1000>,
+    delay: Delay,
     phase: f64,
     speed: f64,
 }
@@ -293,24 +305,35 @@ mod tests {
     }
 
     #[test]
+    fn linked_transport_interpolates_the_oldest_pair_across_wrap() {
+        let mut heads = LinkedFlutter::default();
+        let mut settings = LinkedSettings::new(1.0, crate::math::scale(192_000.0));
+        // Hold the head at the maximum offset while the tape moves.
+        settings.step = 0.0;
+        let depth = settings.depth;
+        assert_eq!(depth.floor(), 304.0);
+        for i in 1..=1024 {
+            let n = f64::from(i);
+            let frame = heads.process([n, -n], 0, &settings);
+            let expected = (n - depth).max(0.0);
+            assert!((frame[0] - expected).abs() < 1e-12);
+            assert!((frame[1] + expected).abs() < 1e-12);
+        }
+    }
+
+    #[test]
     fn linked_transport_restarts_at_pi_and_clears_both_histories() {
-        let mut heads = LinkedFlutter::<500>::default();
+        let mut heads = LinkedFlutter::default();
         let settings = LinkedSettings::new(1.0, 1.0);
+        let storage = heads.delay.as_slices().0.as_ptr();
         heads.phase = TAU;
         heads.process([1.0, -1.0], 1, &settings);
         assert!((PI..TAU).contains(&heads.phase));
-        let storage = heads.delay.each_ref().map(|line| line.samples.as_ptr());
         heads.reset();
-        assert_eq!(
-            storage,
-            heads.delay.each_ref().map(|line| line.samples.as_ptr())
-        );
         assert_eq!((heads.phase, heads.target, heads.speed), (PI, 0.5, 0.5));
-        assert!(
-            heads
-                .delay
-                .iter()
-                .all(|line| line.cursor == 0 && line.samples.iter().all(|&x| x == 0.0))
-        );
+        let (first, second) = heads.delay.as_slices();
+        assert!(second.is_empty());
+        assert_eq!(first.as_ptr(), storage);
+        assert!(first.iter().all(|&frame| frame == [0.; 2]));
     }
 }

@@ -16,7 +16,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    transport: tape::LinkedFlutter<500>,
+    transport: tape::LinkedFlutter,
     channels: [Channel; 2],
     bank: usize,
     noise: noise::Stereo,

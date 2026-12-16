@@ -78,6 +78,19 @@ struct State {
 }
 
 impl Kernel<4> for State {
+    fn reset(&mut self) {
+        for channel in &mut self.channels {
+            channel.valves = Default::default();
+            channel.tone = 0.;
+            channel.speaker = Default::default();
+            channel.previous = 0.;
+        }
+        self.ultrasonic = Default::default();
+        self.tone = Default::default();
+        self.cabinets = Default::default();
+        self.noise = Default::default();
+    }
+
     fn render(
         &mut self,
         precision: Precision,

@@ -12,6 +12,19 @@ use std::array;
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
+// Only SmpRate changes the delay lengths. Reserve enough for its
+// largest setting, regardless of the host's processing rate.
+const MAX_SCALE: f64 = 96.0 / 44.1;
+const DIFFUSERS: [usize; 2] = [2346, 1332];
+
+fn predelay(scale: f64) -> usize {
+    (STAGE_DELAYS[0] as f64 * (0.222 * scale)) as usize
+}
+
+fn room_length(nominal: usize, scale: f64) -> usize {
+    (nominal as f64 * (0.203 * scale)) as usize
+}
+
 /// Backward mono delay. Like the allpass cascade, it wraps from zero to
 /// the active end. Retuning keeps all history for later length changes.
 struct Delay {
@@ -32,10 +45,6 @@ impl Delay {
     fn reset(&mut self) {
         self.line.fill(0.0);
         self.cursor = 1;
-    }
-
-    fn tune(&mut self, scale: f64) {
-        self.end = ((self.line.len() - 1) as f64 * scale) as usize;
     }
 
     fn push(&mut self, input: f64) -> f64 {
@@ -65,13 +74,15 @@ struct Comb {
 }
 
 impl Comb {
-    fn new(max: usize) -> Self {
+    fn new(nominal: usize) -> Self {
+        let max = room_length(nominal, MAX_SCALE);
         Self {
             line: vec![0.0; max + 1].into_boxed_slice(),
             taps: [1, 2, 3],
             end: max,
             phase: 0.0,
-            speed: 1.0 / max as f64,
+            // Modulation follows the original unscaled line length.
+            speed: 1.0 / nominal as f64,
         }
     }
 
@@ -167,8 +178,8 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            predelay: array::from_fn(|_| Delay::new(STAGE_DELAYS[0])),
-            diffusion: [2346, 1332].map(Delay::new),
+            predelay: array::from_fn(|_| Delay::new(predelay(MAX_SCALE))),
+            diffusion: DIFFUSERS.map(|n| Delay::new(room_length(n, MAX_SCALE))),
             combs: STAGE_DELAYS.map(Comb::new),
             tone: Default::default(),
             feedback: [0.0; 2],
@@ -181,15 +192,14 @@ impl Default for State {
 
 impl State {
     fn tune(&mut self, scale: f64) {
-        let size = scale * 0.203;
         for delay in &mut self.predelay {
-            delay.tune(0.222 * scale);
+            delay.end = predelay(scale);
         }
-        for delay in &mut self.diffusion {
-            delay.tune(size);
+        for (delay, length) in self.diffusion.iter_mut().zip(DIFFUSERS) {
+            delay.end = room_length(length, scale);
         }
         for (comb, length) in self.combs.iter_mut().zip(STAGE_DELAYS) {
-            comb.end = (length as f64 * size) as usize;
+            comb.end = room_length(length, scale);
         }
     }
 
@@ -237,7 +247,7 @@ impl Kernel<6> for State {
             48.0 / 44.1,
             64.0 / 44.1,
             2.0,
-            96.0 / 44.1,
+            MAX_SCALE,
         ][MODES.index(mode)];
         self.tune(scale);
         let nonlinearity = (f64::from(nonlinear) * 2.0 - 1.0).powf(3.0);
@@ -269,7 +279,7 @@ impl Kernel<6> for State {
 
 #[cfg(test)]
 mod tests {
-    use super::{DESCRIPTOR, Delay, Detector};
+    use super::{DESCRIPTOR, Delay, Detector, MAX_SCALE, STAGE_DELAYS, State};
 
     #[test]
     fn decay_uses_the_last_complete_window_of_taps_and_returns() {
@@ -289,15 +299,28 @@ mod tests {
     }
 
     #[test]
+    fn the_longest_room_fits_and_keeps_nominal_modulation_speeds() {
+        let mut state = State::default();
+        state.tune(MAX_SCALE);
+        for delay in state.predelay.iter().chain(&state.diffusion) {
+            assert_eq!(delay.end + 1, delay.line.len());
+        }
+        for (comb, length) in state.combs.iter().zip(STAGE_DELAYS) {
+            assert_eq!(comb.end + 1, comb.line.len());
+            assert_eq!(comb.speed, 1. / length as f64);
+        }
+    }
+
+    #[test]
     fn retuning_a_reverse_delay_preserves_the_inactive_history() {
         let mut line = Delay::new(5);
         let storage = line.line.as_ptr();
         assert_eq!(line.push(1.0), 0.0);
         assert_eq!(line.push(2.0), 0.0);
-        line.tune(0.4);
+        line.end = 2;
         assert_eq!(line.push(3.0), 0.0);
         assert_eq!(line.push(4.0), 1.0);
-        line.tune(1.0);
+        line.end = 5;
         assert_eq!(line.push(5.0), 2.0);
         assert_eq!(line.push(6.0), 3.0);
         line.reset();

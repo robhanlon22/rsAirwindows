@@ -69,6 +69,13 @@ impl Discontinuity {
 }
 
 impl<const LENGTH: usize> Discontinuity<LENGTH> {
+    /// Reset in place, including when a console reopens its tape stage.
+    pub fn reset(&mut self) {
+        self.history.fill(ScaledFrame::default());
+        self.write = 1;
+        self.position = 0.;
+    }
+
     /// The short console and room taps use the same drive limit.
     #[inline]
     pub fn limited(&mut self, input: f64, gain: f64) -> f64 {

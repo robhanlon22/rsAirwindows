@@ -14,6 +14,21 @@ pub fn series<const N: usize>(input: f64, coefficients: [f64; N]) -> f64 {
     output
 }
 
+/// Shared saturation curve for the console return, PurestSaturation and VerbThic.
+#[inline]
+pub fn saturate(sample: f64) -> f64 {
+    series(
+        sample.clamp(-2.032610446872596, 2.032610446872596),
+        [
+            -0.125,
+            0.0078125,
+            -0.000244140625,
+            3.814697265625e-06,
+            -2.9802322387695312e-08,
+        ],
+    )
+}
+
 pub fn channel(input: f64) -> f64 {
     sine_series(input.clamp(-FRAC_PI_2, FRAC_PI_2))
 }
