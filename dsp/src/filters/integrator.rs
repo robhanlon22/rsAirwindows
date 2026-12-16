@@ -9,6 +9,7 @@ use crate::{biquad::bound_pair, ramp::Ramp};
 pub(crate) enum Pass {
     Low,
     High,
+    Band,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -31,6 +32,7 @@ impl Tuning {
         let norm = 1.0 / (1.0 + g / resonance + g * g);
         let coupling = g * norm;
         let low = g * g * norm;
+        let mut drive = [2.0 * coupling / scale, 2.0 * low / scale];
         let (direct, mix) = match pass {
             Pass::Low => (
                 low,
@@ -40,6 +42,15 @@ impl Tuning {
                 norm,
                 [-(g + resonance.recip()) * norm * scale, -norm * scale],
             ),
+            Pass::Band => {
+                // Split the band-pass gain 1/Q between drive and pickup.
+                // With sqrt(Q) makeup gain the pickup then stays bounded
+                // even when resonance drops in the middle of a note.
+                let level = resonance.sqrt();
+                drive = drive.map(|x| x / level);
+                let pickup = norm * scale / level;
+                (coupling / resonance, [pickup, -g * pickup])
+            }
         };
         Self {
             // The two integrators advance by twice the midpoint step.
@@ -47,7 +58,7 @@ impl Tuning {
             band: 2.0 * norm - 1.0,
             coupling: 2.0 * coupling,
             low: 1.0 - 2.0 * low,
-            drive: [2.0 * coupling / scale, 2.0 * low / scale],
+            drive,
             direct,
             mix,
         }
@@ -102,6 +113,29 @@ impl Stereo {
         for i in 0..2 {
             bound_pair::<LIMIT>(&mut self.band[i], &mut self.low[i]);
         }
+    }
+}
+
+/// Stereo band-pass with unity gain at its center frequency. The state
+/// uses the same units across changes in cutoff and resonance.
+#[derive(Debug, Default)]
+pub struct Resonator {
+    state: Stereo,
+    tuning: Tuning,
+}
+
+impl Resonator {
+    /// Set the center in cycles per sample (0 to 0.5 exclusive) and positive Q.
+    pub fn tune(&mut self, frequency: f64, q: f64) {
+        let g = (std::f64::consts::PI * frequency).tan();
+        self.tuning = Tuning::from_warped(g, q, Pass::Band);
+    }
+
+    #[inline]
+    pub fn filter(&mut self, input: [f64; 2]) -> [f64; 2] {
+        let output = self.state.filter(input, self.tuning);
+        self.state.bound::<64>();
+        output
     }
 }
 
@@ -165,16 +199,18 @@ impl<const N: usize> Bank<N> {
 mod tests {
     use super::*;
     use crate::{
-        filters::{Coefficients, Highpass, Lowpass, Section},
+        filters::{Bandpass, Coefficients, Highpass, Lowpass, Section},
         ramp,
     };
 
     #[test]
     fn constant_tunings_reproduce_the_direct_sections() {
-        for pass in [Pass::Low, Pass::High] {
+        for pass in [Pass::Low, Pass::High, Pass::Band] {
             for (cutoff, q) in [
                 (10. / 192000., 1.93185165),
                 (0.4, 0.2),
+                (0.0001, 0.0825),
+                (0.42, 8.33),
                 (0.4999, 4.46570214),
             ] {
                 let mut bank = Bank::<1>::default();
@@ -182,6 +218,7 @@ mod tests {
                 let expected = match pass {
                     Pass::Low => Coefficients::tune::<Lowpass>(cutoff, q),
                     Pass::High => Coefficients::tune::<Highpass>(cutoff, q),
+                    Pass::Band => Coefficients::tune::<Bandpass>(cutoff, q),
                 };
                 for len in [1, 513, 127, 4096] {
                     bank.tune(cutoff, [q], pass);
@@ -206,7 +243,7 @@ mod tests {
     #[test]
     fn retuning_cannot_increase_energy_on_silence() {
         let energy = |s: &Stereo, i: usize| s.band[i] * s.band[i] + s.low[i] * s.low[i];
-        for pass in [Pass::Low, Pass::High] {
+        for pass in [Pass::Low, Pass::High, Pass::Band] {
             for angle in 0..64 {
                 let (a, b) = (f64::from(angle) * 0.1).sin_cos();
                 let mut bank = Bank::<1>::default();

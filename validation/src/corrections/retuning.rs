@@ -7,6 +7,7 @@ pub(super) enum Filter {
     Isolator,
     Console,
     Shelves,
+    Preponderant,
 }
 
 pub(super) fn filter(name: &str) -> Option<Filter> {
@@ -14,6 +15,7 @@ pub(super) fn filter(name: &str) -> Option<Filter> {
         "Isolator2" | "Isolator3" => Some(Filter::Isolator),
         "ConsoleHBuss" | "ConsoleXBuss" => Some(Filter::Console),
         "Baxandall" | "Baxandall2" | "Baxandall3" | "DubPlate2" => Some(Filter::Shelves),
+        "Preponderant" => Some(Filter::Preponderant),
         _ => None,
     }
 }
@@ -23,6 +25,7 @@ impl Filter {
         let mut setup = String::new();
         match self {
             Self::Shelves => shelves(name, source, &mut setup)?,
+            Self::Preponderant => preponderant(name, source, &mut setup)?,
             Self::Isolator | Self::Console => {
                 setup.push_str(RAMP);
                 if matches!(self, Self::Isolator) {
@@ -196,6 +199,42 @@ fn shelves(name: &str, source: &str, setup: &mut String) -> io::Result<()> {
                 )
                     .expect("writing to a string cannot fail");
             }
+        }
+    }
+    Ok(())
+}
+
+// Solve the original three center frequencies directly. Rust prepares a
+// transition matrix once per block. Here each sample runs the integrators.
+fn preponderant(name: &str, source: &mut String, setup: &mut String) -> io::Result<()> {
+    setup.push_str(
+        r"
+    auto bandpass = [](double x, double* filter, int slot) {
+        const double g = tan(M_PI * filter[0]), q = filter[1];
+        const double unit = sqrt((1.0 + g*g) * q);
+        double& band = filter[slot];
+        double& low = filter[slot + 1];
+        const double b = band * unit, l = low * unit;
+        const double hp = (x - l - (g + 1.0/q) * b) / (1.0 + g/q + g*g);
+        const double bp = b + g*hp, lp = l + g*bp;
+        band = (2*bp - b) / unit;
+        low = (2*lp - l) / unit;
+        return bp / q;
+    };
+    ",
+    );
+    for band in ['A', 'B', 'C'] {
+        let f = format!("biquad{band}");
+        for (ch, slot, next) in [('L', 7, 8), ('R', 9, 10)] {
+            let input = format!("inputSample{ch}");
+            let temp = format!("tempSample{ch}");
+            let old = format!(
+                "{temp} = ({input} * {f}[2]) + {f}[{slot}];\n\t\t\
+                 {f}[{slot}] = -({temp} * {f}[5]) + {f}[{next}]; //BANDPASS form\n\t\t\
+                 {f}[{next}] = ({input} * {f}[4]) - ({temp} * {f}[6]);"
+            );
+            let new = format!("{temp} = bandpass({input}, {f}, {slot});");
+            replace(name, source, &old, 1, &new)?;
         }
     }
     Ok(())

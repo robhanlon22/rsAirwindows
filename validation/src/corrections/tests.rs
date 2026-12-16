@@ -613,3 +613,36 @@ fn host_mix_checks_both_dry_captures_and_the_precision_boundary() {
         assert!(apply(&mut broken).is_err());
     }
 }
+
+#[test]
+fn preponderant_needs_all_three_bands_in_both_precision_paths() {
+    use std::fmt::Write as _;
+
+    let name = "Preponderant";
+    let mut method = String::from("while (--sampleFrames >= 0) {\n");
+    for band in ['A', 'B', 'C'] {
+        for (ch, a, b) in [('L', 7, 8), ('R', 9, 10)] {
+            let f = format!("biquad{band}");
+            writeln!(
+                method,
+                "tempSample{ch} = (inputSample{ch} * {f}[2]) + {f}[{a}];\n\t\t\
+                 {f}[{a}] = -(tempSample{ch} * {f}[5]) + {f}[{b}]; //BANDPASS form\n\t\t\
+                 {f}[{b}] = (inputSample{ch} * {f}[4]) - (tempSample{ch} * {f}[6]);"
+            )
+            .unwrap();
+        }
+    }
+    method.push('}');
+    let mut source = paths(name, &method, &method);
+    apply_corrections(name, &mut source).unwrap();
+    assert_eq!(source.matches("= bandpass(inputSample").count(), 12);
+    let damaged = method.replace("biquadC[10]", "biquadC[8]");
+    for mut source in [
+        paths(name, &method, &damaged),
+        paths(name, &damaged, &method),
+    ] {
+        let pristine = source.clone();
+        assert!(apply_corrections(name, &mut source).is_err());
+        assert_eq!(source, pristine);
+    }
+}
