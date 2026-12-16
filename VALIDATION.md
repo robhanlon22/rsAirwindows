@@ -2,6 +2,11 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Trigger and clip tails
+
+- [LRConvolve3](validation/host/tests/native/envelopes.rs) used to hold the highest trigger indefinitely. With Smooth at maximum and a 0.5 carrier at 44.1 kHz, a single full-scale trigger left the output at 0.5 throughout the following silence. The gate now follows the decaying envelope. Its magnitude stays below 1e-10 after 128 silent frames with either input muted. The tests cover channel reversal and a host block boundary.
+- [ADClip7](validation/host/tests/native/delay_history.rs) used to hold the first bass tap at −0.00010227 in Clips mode with Enhance off. The test checks the initial fade, both filter states after 8,192 frames, and the return to Normal mode at 44.1 and 192 kHz. A separate impulse test still checks the active treble response across a wrap.
+
 ## DeBess and DeEss
 
 The [native checks](validation/host/tests/native/de_essers.rs) put a 0.5 sample through both phases, close the filter for 8,192 frames and raise Intense on a new note. At 44.1 kHz the first output used to be 0.49908 in DeBess and 0.24950 in DeEss. Both phases now match a fresh input to within 0.000001 at 44.1 and 192 kHz. DeEss uses the Freq setting to detect a closed filter. Peaks above unity can still reverse the filter weight.

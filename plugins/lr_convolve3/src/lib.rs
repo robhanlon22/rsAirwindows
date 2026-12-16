@@ -9,17 +9,19 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    iir_sample: f64,
+    envelope: f64,
     noise: noise::Stereo,
 }
 
 impl State {
     fn modulate(&mut self, carrier: f64, input: f64, smooth: f64) -> f64 {
         let level = input.abs();
-        self.iir_sample = self.iir_sample.max(level);
-        let envelope = self.iir_sample * smooth + level * (1.0 - smooth);
-        if envelope > 0.0 {
-            ((carrier.abs() / envelope).sqrt() * envelope).copysign(carrier)
+        // A rising edge sets the envelope immediately. Feed the release
+        // back so a transient can no longer hold the gate open.
+        let peak = self.envelope.max(level);
+        self.envelope = peak * smooth + level * (1.0 - smooth);
+        if self.envelope > 0.0 {
+            ((carrier.abs() / self.envelope).sqrt() * self.envelope).copysign(carrier)
         } else {
             carrier
         }
@@ -34,17 +36,14 @@ impl Kernel<2> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_smooth, control_channel] = params;
-        let overallscale = math::scale(sample_rate);
-        let smooth = f64::powf(f64::from(control_smooth), 4.0) * (0.5 / overallscale);
-        let channel = f64::from(control_channel);
+        let &[smooth, channel] = params;
+        let smooth = f64::from(smooth).powf(4.) * (0.5 / math::scale(sample_rate));
+        let swap = channel > 0.5;
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
-            let output = if channel > 0.5 {
-                self.modulate(input[1], input[0], smooth)
-            } else {
-                self.modulate(input[0], input[1], smooth)
-            };
+            // The square root lifts small denormal guards into the audio band.
+            let [left, right] = self.noise.high_gain_input(*l, *r);
+            let (carrier, trigger) = if swap { (right, left) } else { (left, right) };
+            let output = self.modulate(carrier, trigger, smooth);
             [*l, *r] = self.noise.output_decorrelated([output; 2], precision);
         }
     }

@@ -74,18 +74,23 @@ impl Channel {
         signed_sine(high, 1.0 - s.softness)
     }
     fn bass(&mut self, s: &Settings) {
-        if s.enhance {
-            for (offset, sign) in s.bass.into_iter().zip([-1.0, 1.0]) {
-                self.low *= s.subs;
-                for tap in TAPS {
-                    self.low += sign * f64::from(self.history.at(offset + tap));
-                }
-                self.low *= s.subs;
+        if !s.enhance {
+            // The input weights are zero. Only the second filter reaches
+            // Clips and feeds the next frame when Enhance reopens.
+            self.filters = self.filters.map(math::release);
+            self.low = signed_sine(self.filters[1], 1.) * 2.;
+            return;
+        }
+        for (offset, sign) in s.bass.into_iter().zip([-1.0, 1.0]) {
+            self.low *= s.subs;
+            for tap in TAPS {
+                self.low += sign * f64::from(self.history.at(offset + tap));
             }
+            self.low *= s.subs;
         }
         self.low = signed_sine(self.low, s.softness);
         for filter in &mut self.filters {
-            *filter = *filter * (1.0 - s.calibration) + self.low * s.calibration;
+            *filter = math::one_pole(*filter, self.low, s.calibration);
             self.low = signed_sine(*filter, 1.0);
         }
         self.low *= 2.0;
