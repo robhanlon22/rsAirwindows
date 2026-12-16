@@ -1,0 +1,135 @@
+//! A clipped signal, its dry path and the host must agree on which frame plays.
+use super::{find, load_small};
+use airwindows_host::Vst3;
+
+#[test]
+fn adclip8_keeps_every_frame_and_its_controls_through_mode_changes() {
+    let d = find("ADClip8");
+    assert_eq!(d.setup_parameter(), None);
+    let mut processor = load_small(d);
+    for process in [Vst3::process, Vst3::process_f32] {
+        for rate in [44100., 96000., 192000.] {
+            processor.reset();
+            let mut expected = [[0.; 2]; 6];
+            for i in 0..128 {
+                let mode = [0, 7, 1, 6, 2, 5, 3, 4][i % 8];
+                let boost = (i % 5) as f32 * 0.125;
+                let ceiling = (i % 3) as f32 * 0.5;
+                let controls = [boost, ceiling, d.menu_value(2, mode).unwrap() as f32];
+
+                // Keep the signal below every knee and slew limit. Only Clips
+                // needs above-threshold input to make its timing observable.
+                let level = if mode == 2 {
+                    1.25
+                } else {
+                    (i + 1) as f64 / 8192.0
+                };
+                let input = [level, -level * 0.875];
+                let db = f64::from(boost) * 18.0;
+                let gain = 10.0_f64.powf(db / 20.0);
+                let depth = mode.saturating_sub(1).max(1) as i32;
+                let output = input.map(|sample| {
+                    let value = match mode {
+                        1 => sample,
+                        2 => (sample * gain).abs() - 1.,
+                        _ => sample * (1. + (gain - 1.) / f64::from(depth)).powi(depth),
+                    };
+                    value * 1.618033988749894 * (1. + f64::from(ceiling) * 0.23594733) * 0.5
+                });
+                let [l, r] = std::mem::replace(&mut expected[i % 6], output);
+                let [mut left, mut right] = input.map(|sample| [sample]);
+                process(&mut processor, rate, &controls, &mut left, &mut right);
+                assert!(
+                    (left[0] - l).abs() < 2e-6 && (right[0] - r).abs() < 2e-6,
+                    "frame {i} at {rate} Hz: {left:?}, {right:?}, expected {l}, {r}"
+                );
+            }
+            assert_eq!(processor.latency(), 6);
+        }
+    }
+}
+
+#[test]
+fn adclip8_keeps_the_same_edges_when_a_host_splits_a_block() {
+    let d = find("ADClip8");
+    for process in [Vst3::process, Vst3::process_f32] {
+        let mut whole = load_small(d);
+        let mut split = load_small(d);
+        for mode in [7, 0, 4, 2, 6, 1, 3, 5, 7] {
+            let controls = [0.8, 0.7, d.menu_value(2, mode).unwrap() as f32];
+            let mut left: [f64; 67] = std::array::from_fn(|i| (i as f64 * 0.37).cos());
+            let mut right = left.map(|x| -0.625 * x);
+            let (mut l, mut r) = (left, right);
+            process(&mut whole, 48_000., &controls, &mut left, &mut right);
+            for (a, b) in l.chunks_mut(3).zip(r.chunks_mut(3)) {
+                process(&mut split, 48_000., &controls, a, b);
+            }
+            assert_eq!((left, right), (l, r), "mode {mode}");
+        }
+    }
+}
+
+#[test]
+fn adclip8_cannot_replay_a_note_from_an_inactive_stage() {
+    let mut processor = load_small(find("ADClip8"));
+    for process in [Vst3::process, Vst3::process_f32] {
+        for mode in [0., 0.3] {
+            processor.reset();
+            let deep = [0., 0.883, 1.];
+            process(
+                &mut processor,
+                48000.,
+                &deep,
+                &mut [0.2; 32],
+                &mut [-0.2; 32],
+            );
+            process(
+                &mut processor,
+                48000.,
+                &[0., 0.883, mode],
+                &mut [0.; 1024],
+                &mut [0.; 1024],
+            );
+            let mut left = [0.; 16];
+            let mut right = left;
+            process(&mut processor, 48000., &deep, &mut left, &mut right);
+            for sample in left.into_iter().chain(right) {
+                assert!(sample.abs() < 1e-6, "mode {mode} returned {sample}");
+            }
+        }
+    }
+}
+
+#[test]
+fn pop2_aligns_dry_and_wet_even_when_leaving_full_wet() {
+    let mut processor = load_small(find("Pop2"));
+    for process in [Vst3::process, Vst3::process_f32] {
+        for rate in [44100., 96000., 192000.] {
+            processor.reset();
+            let mut previous = 0.;
+            for wet in [1., 0., 0.5, 0.25, 0.75, 1.] {
+                // Unity below threshold. A one-frame mismatch would cancel
+                // this alternating signal at half mix.
+                let mut left: [f64; 17] =
+                    std::array::from_fn(|i| if i % 2 == 0 { 0.125 } else { -0.125 });
+                let mut right = left.map(|x| -0.5 * x);
+                let dry = left;
+                process(
+                    &mut processor,
+                    rate,
+                    &[0., 0., 0., 1., wet],
+                    &mut left,
+                    &mut right,
+                );
+                for ((l, r), input) in left.into_iter().zip(right).zip(dry) {
+                    assert!(
+                        (l - previous).abs() < 1e-6 && (r + previous * 0.5).abs() < 1e-6,
+                        "mix {wet} at {rate} Hz: {l}, {r}, expected left {previous}"
+                    );
+                    previous = input;
+                }
+            }
+            assert_eq!(processor.latency(), 1);
+        }
+    }
+}

@@ -12,4 +12,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::new("Ceiling", 0.883),
         Parameter::new("Mode", 0.0).menu(MODES),
     ],
-);
+)
+.with_latency(6);

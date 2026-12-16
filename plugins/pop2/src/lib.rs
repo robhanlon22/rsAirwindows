@@ -13,6 +13,7 @@ struct State {
     detectors: [[Envelope; 2]; 2],
     active: usize,
     clips: [clip::ClipOnly2; 2],
+    dry: [f64; 2],
 }
 
 impl Default for State {
@@ -22,6 +23,7 @@ impl Default for State {
             detectors: [[Envelope::pop2(); 2]; 2],
             active: 0,
             clips: Default::default(),
+            dry: [0.0; 2],
         }
     }
 }
@@ -51,7 +53,8 @@ impl Kernel<5> for State {
                 let gain = bank[i].track_pop2(input.abs(), threshold, attack, release);
                 self.clips[i].process(input * gain.powf(2.0) * makeup)
             });
-            // Only the wet path goes through the one-sample clipper.
+            // Track the clipper's pending frame even at full wet.
+            let dry = std::mem::replace(&mut self.dry, dry);
             [*l, *r] = self.noise.output(math::mix(dry, frame, wet), precision);
         }
     }

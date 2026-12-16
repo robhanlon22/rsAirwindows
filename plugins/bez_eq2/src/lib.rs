@@ -3,11 +3,12 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise};
+use airwindows_dsp::{Kernel, Precision, bez_eq::Interpolator, delay::History, math, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-use airwindows_dsp::bez_eq::Interpolator;
+// Each crossover delays by strictly less than half a period.
+const MAX_PERIOD: usize = 4096;
 
 struct Timing {
     step: f64,
@@ -16,7 +17,9 @@ struct Timing {
 }
 impl Timing {
     fn new(frequency: f64) -> Self {
-        let period = (1.0 / frequency.clamp(1e-5, 1.0)).floor().min(4096.0);
+        let period = (1.0 / frequency.clamp(1e-5, 1.0))
+            .floor()
+            .min(MAX_PERIOD as f64);
         let step = 1.0 / period;
         let trim = 1.0 - step * (period / (period + 1.0));
         Self {
@@ -27,55 +30,24 @@ impl Timing {
     }
 }
 
-struct Crossover {
-    filter: Interpolator,
-    frames: Box<[[f64; 2]]>,
-    cursor: usize,
-}
-
-impl Default for Crossover {
-    fn default() -> Self {
-        Self {
-            filter: Default::default(),
-            frames: vec![[0.0; 2]; 2049].into_boxed_slice(),
-            cursor: 1,
-        }
-    }
-}
-impl Crossover {
-    fn clear(&mut self) {
-        self.filter = Default::default();
-        self.frames.fill([0.0; 2]);
-        self.cursor = 1;
-    }
-
-    fn lowpass(&mut self, frame: [f64; 2], timing: &Timing) -> [f64; 2] {
-        self.filter.sample::<true>(frame, timing.step, timing.trim)
-    }
-
-    fn align(&mut self, frame: [f64; 2], timing: &Timing) -> [f64; 2] {
-        self.frames[self.cursor] = frame;
-        self.cursor += 1;
-        if self.cursor > timing.delay {
-            self.cursor = 0;
-        }
-        self.frames[self.cursor]
-    }
-}
-
 #[derive(Default)]
 struct State {
-    upper: Crossover,
-    lower: Crossover,
+    upper: Interpolator,
+    lower: Interpolator,
+    input: History<[f64; 2], MAX_PERIOD>,
+    low_mid: History<[f64; 2], { MAX_PERIOD / 2 }>,
     noise: noise::Stereo,
 }
 
 impl Kernel<5> for State {
     fn reset(&mut self) {
-        self.upper.clear();
-        self.lower.clear();
+        self.upper = Interpolator::default();
+        self.lower = Interpolator::default();
+        self.input.reset();
+        self.low_mid.reset();
         self.noise = Default::default();
     }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -91,16 +63,20 @@ impl Kernel<5> for State {
         let lower = Timing::new(lower.powf(2.0) / scale);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let mut middle = self.upper.lowpass(input, &upper);
-            let delayed = self.upper.align(input, &upper);
-            let low = self.lower.lowpass(middle, &lower);
-            if mid > 0.0001 {
-                for i in 0..2 {
-                    middle[i] += (delayed[i] - middle[i]) * (treble / mid);
-                }
-            }
-            let aligned = self.lower.align(middle, &lower);
-            let frame = std::array::from_fn(|i| low[i] * bass + (aligned[i] - low[i]) * mid);
+            let low_mid = self.upper.sample::<true>(input, upper.step, upper.trim);
+            let low = self.lower.sample::<true>(low_mid, lower.step, lower.trim);
+
+            // Store unscaled audio. A treble/mid ratio written here could
+            // amplify an old sample by thousands when Mid rose from near zero.
+            self.input.push(input);
+            self.low_mid.push(low_mid);
+            let dry = self.input.at(upper.delay + lower.delay);
+            let body = self.low_mid.at(lower.delay);
+            let frame = std::array::from_fn(|i| {
+                let high = dry[i] - body[i];
+                let middle = body[i] - low[i];
+                low[i] * bass + middle * mid + high * treble
+            });
             [*l, *r] = self.noise.output(frame, precision);
         }
     }
