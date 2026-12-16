@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     convolution::{History, consoles},
-    noise,
+    noise, stages,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -16,6 +16,7 @@ struct State {
     channels: [Channel; 2],
     bank: usize,
     noise: noise::Stereo,
+    color_idle: stages::Idle,
 }
 
 #[derive(Debug, Default)]
@@ -117,6 +118,11 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let settings = Settings::new(params);
+        if self.color_idle.resumed(settings.color > 0.0, left.len()) {
+            for channel in &mut self.channels {
+                channel.color = History::default();
+            }
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let seeds = [self.noise.left, self.noise.right];

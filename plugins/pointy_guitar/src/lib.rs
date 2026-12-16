@@ -10,7 +10,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    eq: guitar::Stack<9>,
+    eq: guitar::Stack<9, 16>,
     speaker: [guitar::Speaker; 2],
     gate: [guitar::Gate; 2],
 }
@@ -50,7 +50,7 @@ impl Kernel<10> for State {
         let tuning = 0.618033988749894;
         self.eq.prepare(poles, left, right, |_| {});
         for (l, r) in left.iter_mut().zip(right) {
-            let mut frame = self.noise.input(*l, *r);
+            let mut frame = self.noise.high_gain_input(*l, *r);
             for (gate, x) in self.gate.iter_mut().zip(frame) {
                 gate.track(x, threshold);
             }

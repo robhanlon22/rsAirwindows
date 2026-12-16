@@ -69,7 +69,7 @@ impl Filter {
 /// for all four stages. A short pause preserves both alternating histories.
 #[derive(Debug, Default)]
 pub struct Cascade {
-    depth: stages::Depth<4>,
+    depth: [stages::Depth<4>; 2],
     banks: [[[f64; 4]; 2]; 2],
     current: usize,
     noise: noise::Stereo,
@@ -94,13 +94,22 @@ impl Cascade {
         let tight = if tight < 0.0 { tight * 0.5 } else { tight };
         let levels = math::stage_mix::<4>(poles);
         let count = stages::count(&levels);
-        self.depth.advance(count, left.len(), |i| {
-            for bank in &mut self.banks {
-                for lane in bank {
-                    lane[i] = 0.;
-                }
+        // A one-frame automation interval can visit just one bank.
+        // Each bank ticks once per pair, independent of block boundaries.
+        for (index, depth) in self.depth.iter_mut().enumerate() {
+            let visits = if index == self.current {
+                left.len().div_ceil(2)
+            } else {
+                left.len() / 2
+            };
+            if visits > 0 {
+                depth.advance(count, 2 * visits, |i| {
+                    for lane in &mut self.banks[index] {
+                        lane[i] = 0.;
+                    }
+                });
             }
-        });
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let filtered = std::array::from_fn(|ch| {
@@ -128,6 +137,36 @@ impl Cascade {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retirement_follows_bank_visits_across_odd_block_boundaries() {
+        fn run(cascade: &mut Cascade, poles: f32, samples: &mut [f64]) {
+            let mut right = samples.to_vec();
+            cascade.process(
+                Precision::Double,
+                &[0.5, 0.5, poles, 1.],
+                samples,
+                &mut right,
+                |_, low| low,
+            );
+            assert_eq!(samples, right);
+        }
+        for split in [false, true] {
+            let mut cascade = Cascade::default();
+            run(&mut cascade, 0.25, &mut [1.; 2]);
+            run(&mut cascade, 0., &mut [-1.; 2047]);
+            // Bank 1 missed 1,023 ticks. Bank 0 missed 1,024.
+            let mut input = [1.; 2];
+            if split {
+                for sample in &mut input {
+                    run(&mut cascade, 0.25, std::slice::from_mut(sample));
+                }
+            } else {
+                run(&mut cascade, 0.25, &mut input);
+            }
+            assert_eq!(input, [0.75, 0.5]);
+        }
+    }
+
     #[test]
     fn inactive_poles_keep_both_interleaved_histories() {
         let mut cascade = Cascade::default();

@@ -408,10 +408,10 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
                 "slewR[x] = fabs(inputSampleR*0.5) < 1.18e-23 ? 0.0 : inputSampleR*0.5;",
             ),
         ],
-        "ChimeyGuitar" | "ChimeyDeluxe" | "ChimeyGuitar2" | "PointyDeluxe" | "PointyDeluxe2"
-        | "PunchyDeluxe" | "PunchyDeluxe2" | "ZLowpass" | "ZNotch" | "ZHighpass" | "ZBandpass"
-        | "XRegion" | "ZRegion" | "ZRegion2" | "ZBandpass2" | "ZHighpass2" | "ZLowpass2"
-        | "ZNotch2" => &[
+        "PointyGuitar" | "PunchyGuitar" | "ChimeyGuitar" | "ChimeyDeluxe" | "ChimeyGuitar2"
+        | "PointyDeluxe" | "PointyDeluxe2" | "PunchyDeluxe" | "PunchyDeluxe2" | "ZLowpass"
+        | "ZNotch" | "ZHighpass" | "ZBandpass" | "XRegion" | "ZRegion" | "ZRegion2"
+        | "ZBandpass2" | "ZHighpass2" | "ZLowpass2" | "ZNotch2" => &[
             (
                 "inputSampleL = fpdL * 1.18e-17;",
                 "inputSampleL = fpdL * 1.18e-37;",
@@ -610,6 +610,48 @@ fn channels(name: &str) -> &'static [Edit] {
 
 fn timing(name: &str) -> &'static [Edit] {
     match name {
+        "TapeDelay" => &[(
+            "maxdelay += 1; delay += 1;",
+            "maxdelay += 1; dL[maxdelay] = dR[maxdelay] = 0.0; delay += 1;",
+        )],
+        // Supply a hold for a positive onset without changing the counter
+        // that measures the actual negative part of the waveform.
+        "DigitalBlack" => &[
+            (
+                "if (gaterollerL < ZeroCrossL) gaterollerL = ZeroCrossL;",
+                "gaterollerL = fmax(gaterollerL, fmax(1.0, ZeroCrossL));",
+            ),
+            (
+                "if (gaterollerR < ZeroCrossR) gaterollerR = ZeroCrossR;",
+                "gaterollerR = fmax(gaterollerR, fmax(1.0, ZeroCrossR));",
+            ),
+        ],
+        "PointyGuitar" | "PunchyGuitar" => &[
+            (
+                "fabs(inputSampleL) > offthreshold",
+                "fabs(inputSampleL) > (ZeroCrossL <= 1 ? onthreshold : offthreshold)",
+            ),
+            (
+                "fabs(inputSampleR) > offthreshold",
+                "fabs(inputSampleR) > (ZeroCrossR <= 1 ? onthreshold : offthreshold)",
+            ),
+            (
+                "if (gaterollerL == 0.0) gaterollerL = ZeroCrossL;",
+                "if (gaterollerL == 0.0) gaterollerL = fmax(1.0, ZeroCrossL);",
+            ),
+            (
+                "if (gaterollerR == 0.0) gaterollerR = ZeroCrossR;",
+                "if (gaterollerR == 0.0) gaterollerR = fmax(1.0, ZeroCrossR);",
+            ),
+            (
+                "if (gaterollerL < ZeroCrossL) gaterollerL = ZeroCrossL;",
+                "if (ZeroCrossL <= 1 || gaterollerL < ZeroCrossL) gaterollerL = fmax(1.0, ZeroCrossL);",
+            ),
+            (
+                "if (gaterollerR < ZeroCrossR) gaterollerR = ZeroCrossR;",
+                "if (ZeroCrossR <= 1 || gaterollerR < ZeroCrossR) gaterollerR = fmax(1.0, ZeroCrossR);",
+            ),
+        ],
         "SampleUndelay" => &[
             ("count < 16385;", "count < 19302;"),
             (

@@ -2,6 +2,21 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Gate attacks, compressor recovery and a growing tape loop
+
+The [gate](validation/host/tests/native/control_levels.rs), [compressor](validation/host/tests/native/idle_stages.rs) and [delay](validation/host/tests/native/delay_history.rs) checks failed on the previous signed VST3 plug-ins. These values were measured offline at 44.1 kHz.
+
+- A positive 0.01 attack in DigitalBlack used to produce zero in double precision. It now passes at 0.01. A 12-frame attack in PointyGuitar and PunchyGuitar now passes with matching magnitudes for both signs, including a polarity change on the last sample. A separate test holds +0.044 at Gate 0.5 for 80 samples and checks the first negative sample for a dip.
+- With the gate open and the first seven controls at maximum, 100 frames at −0.25 followed by silence produced a peak above 0.028 in both guitars. After the first ten frames of the tail the new peaks were below 0.00000003 in both precisions.
+- After 8,192 frames with Compres zero, ChimeyGuitar reproduced a fresh attack at 0.2474 instead of 0.000028. ChimeyGuitar2 recovered to 0.8171. The regression tests both sides of the 2,048-frame boundary.
+- TapeDelay returned a stored 0.25 after the delay shrank by one sample and grew again, even with Feedbak off. Initializing each newly exposed slot prevents this and lets reset clear only slot zero in the delay line. The tone filter still resets its own history.
+
+## Filter banks across bypass
+
+The [idle-stage checks](validation/host/tests/native/idle_stages.rs) failed against the previous signed VST3s and passed after the changes. Switching Channel9 from Mackie to Neve at 44.1 kHz bypasses both ultrasonic filters. On returning after 2,048 silent frames, the peak from a 0.25 impulse fell from 0.0883 to below 0.000006. Restoring personality after the same gap left peaks below 0.00000006 in all eight responses. A 2,047-frame gap retained the original tails.
+
+Highpass2 and Lowpass2 alternate filter banks every sample. On a 0.5 impulse followed by 2,048 silent frames, one active frame in the opposite bank let the old impulse return at magnitude 0.125. The two banks now count missed visits independently. Tests cover both initial phases and both precisions. A [kernel test](dsp/src/adaptive_cut.rs) splits the first restored pair across two calls.
+
 ## Reset, storage and host processing
 
 The [native Rust comparison](validation/README.md#comparing-rust-revisions) matched all 6,840 renders before and after the reset, history and adapter changes. The comparison includes 570 processors, six sample rates and both precisions. The largest local stack reservation observed in the optimized arm64 VST3 reset functions fell from 16,448 bytes to 3,120. This measures the individual function on this build. Total thread stack use also depends on the caller and its callees.
@@ -799,7 +814,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 226 effects in the double and AU profile and 218 in the single profile, 230 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 227 effects in the double and AU profile and 219 in the single profile, 231 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

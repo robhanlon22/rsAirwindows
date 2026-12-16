@@ -472,6 +472,7 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
         "ADClip9",
         "TapeDelay",
         "TapeFat",
+        "DigitalBlack",
         "ButterComp",
         "ButterComp2",
         "CStrip",

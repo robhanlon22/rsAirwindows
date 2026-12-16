@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     console::{self, channel},
-    math, noise,
+    math, noise, stages,
 };
 use metadata::MODES;
 
@@ -18,6 +18,7 @@ struct State {
     bank: usize,
     bass: [[f64; 2]; 2],
     slew: [channel::Slew; 2],
+    filter_idle: stages::Idle,
     pre: console::Lowpass,
     post: console::Lowpass,
 }
@@ -38,6 +39,11 @@ impl Kernel<3> for State {
         let drive = channel::Drive::new(drive);
         let cutoff = model.cutoff / rate;
         let filter = cutoff < 0.49999;
+        // At lower rates some desks bypass both ultrasonic filters.
+        if self.filter_idle.resumed(filter, left.len()) {
+            self.pre = console::Lowpass::default();
+            self.post = console::Lowpass::default();
+        }
         if filter {
             self.pre.tune(cutoff, 1.618033988749895);
             self.post.tune(cutoff, 0.6180339887498949);

@@ -680,3 +680,37 @@ fn maximum_distance_releases_both_position_and_velocity() {
         }
     }
 }
+
+#[test]
+fn tape_delay_does_not_replay_a_removed_slot_on_growth() {
+    for process in [Vst3::process, Vst3::process_f32] {
+        let mut fx = load_small(find("TapeDelay"));
+        let mut run = |delay, input, frames| {
+            let mut l = [input; 1024];
+            let mut r = [input * -0.75; 1024];
+            process(
+                &mut fx,
+                44100.,
+                &[0., 1., delay, 0., 0.5, 0.],
+                &mut l[..frames],
+                &mut r[..frames],
+            );
+            [l[frames - 1], r[frames - 1]]
+        };
+        // Reach end 4 and prime the chase counter to exactly 9,000.
+        run(1., 0., 4);
+        for n in [1024, 1024, 202] {
+            run(0., 0., n);
+        }
+        run(4. / 44000., 0., 1);
+        run(4. / 44000., 0.25, 1);
+        run(0., 0., 1);
+        // Slot 4 is outside the loop. Grow it again away from the write head.
+        for _ in 0..8 {
+            run(3. / 44000., 0., 1024);
+        }
+        run(1., 0., 1);
+        let sample = run(4. / 44000., 0., 2);
+        assert!(sample.into_iter().all(|x| x.abs() < 1e-6), "{sample:?}");
+    }
+}
