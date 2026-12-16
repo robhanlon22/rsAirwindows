@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::convolution::{History, Tap, cabinets};
-use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, math, noise, resample};
+use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, math, noise, resample, sag};
 
 const MODES: Menu = Menu::new(&[
     "HPStack", "Vintage", "Boutiqe", "Large C", "Small C", "BassAmp",
@@ -104,9 +104,7 @@ struct Channel {
     post: [f64; 2],
     output: f64,
     cabinet: Cabinet,
-    envelope: [f64; 21],
-    position: usize,
-    level: f64,
+    envelope: sag::Envelope<10>,
     bass: [[f64; 2]; 2],
     differences: [f64; 2],
     previous_difference: f64,
@@ -121,16 +119,8 @@ impl Channel {
     }
 
     fn cabinet_response(&mut self, input: f64, settings: &Settings) -> f64 {
-        // The mirrored envelope shares its endpoints and counts from 10 down to 0.
-        let i = self.position;
-        self.envelope[i] = input.abs();
-        self.envelope[i + 10] = self.envelope[i];
-        self.position = i.checked_sub(1).unwrap_or(10);
-        let window = settings.window as f64;
-        self.level += self.envelope[i] / window;
-        self.level -= self.envelope[i + settings.window] / window;
-        self.level = (self.level - 0.0001).clamp(0.0, 13.0);
-        let amount = self.level / window * settings.dynamics;
+        let level = self.envelope.response(input, settings.window, 0.0001, 13.0);
+        let amount = level / settings.window as f64 * settings.dynamics;
         let response = self.cabinet.speaker(input, amount, settings.speaker);
         let mix = settings.intensity;
         (input * (1.0 - mix) + response * mix) / (1.0 + mix * 4.0)

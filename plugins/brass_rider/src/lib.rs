@@ -5,7 +5,7 @@
     reason = "Keep the rounded coefficients used by the original processor"
 )]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, delay::History, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -38,71 +38,72 @@ impl Detector {
         if delta > 3.1415 { 0.0 } else { delta.sin() }
     }
 }
-const SPAN: usize = 40000;
-struct Average {
-    history: Box<[f64]>,
+// Both stages see the left and right detector readings in succession.
+// One delayed reading must remove exactly what it added to the average.
+#[derive(Default)]
+struct Average<const N: usize> {
+    history: History<f64, N>,
     level: f64,
 }
-impl Default for Average {
-    fn default() -> Self {
-        Self {
-            history: vec![0.0; SPAN * 2 + 1].into_boxed_slice(),
-            level: 0.0,
-        }
-    }
-}
-impl Average {
+
+impl<const N: usize> Average<N> {
     fn reset(&mut self) {
-        self.history.fill(0.0);
-        self.level = 0.0;
+        self.history.reset();
+        self.level = 0.;
     }
-    fn follow(&mut self, x: f64, cursor: usize, delay: usize) -> f64 {
-        self.history[cursor] = x;
-        self.history[cursor + SPAN] = x;
-        self.level += x / (delay + 1) as f64;
-        self.level -= self.history[cursor + delay] / delay as f64;
+
+    #[inline]
+    fn follow(&mut self, x: f64) -> f64 {
+        let retired = self.history.push(x);
+        self.level += x / N as f64;
+        self.level -= retired / N as f64;
         self.level
     }
 }
+
 #[derive(Default)]
 struct State {
     detectors: [Detector; 2],
-    control: Average,
-    level: Average,
-    cursor: usize,
+    control: Average<13_500>,
+    gain_window: Average<16_700>,
     noise: noise::Stereo,
 }
+
+impl State {
+    fn gain(&mut self, input: [f64; 2], threshold: f64, wet: f64) -> f64 {
+        for (detector, x) in self.detectors.iter_mut().zip(input) {
+            let slew = detector.measure(x * threshold);
+            let response = self.control.follow(slew);
+            self.gain_window.follow(response * response * 16.);
+        }
+        // Wet limits the current output gain, never the rolling sum. A dry
+        // passage must not leave a negative balance as old readings retire.
+        self.gain_window.level.clamp(0., wet * 8.)
+    }
+}
+
 impl Kernel<2> for State {
     fn reset(&mut self) {
         self.detectors = Default::default();
         self.control.reset();
-        self.level.reset();
-        self.cursor = 0;
-        self.noise = Default::default();
+        self.gain_window.reset();
+        self.noise = noise::Stereo::default();
     }
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        _rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_thresh, control_dry_wet] = params;
-        let limit_out: f64 = f64::from(control_thresh * 16.0f32);
-
-        let wet = f64::from(control_dry_wet);
+        let &[threshold, mix] = params;
+        let threshold = f64::from(threshold * 16.0);
+        let wet = f64::from(mix);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            // Both detection passes feed the same two rolling windows in L/R order.
-            for (detector, x) in self.detectors.iter_mut().zip(dry) {
-                let slew = detector.measure(x * limit_out);
-                let gain = self.control.follow(slew, self.cursor, 13500);
-                let level = self.level.follow(gain * gain * 16.0, self.cursor, 16700);
-                self.level.level = level.min(wet * 8.0);
-                self.cursor = self.cursor.checked_sub(1).unwrap_or(SPAN);
-            }
-            let frame = dry.map(|x| x * (1.0 - wet) + x * self.level.level * wet * 16.0);
+            let gain = self.gain(dry, threshold, wet);
+            let frame = dry.map(|x| x * (1. - wet) + x * gain * wet * 16.);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

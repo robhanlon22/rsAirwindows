@@ -13,41 +13,88 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-const SPAN: usize = 16384;
+const SPAN: usize = 16_384;
 type Frame = [f64; 2];
 
-struct State {
-    history: Box<[Frame]>,
-    control: Frame,
-    cursor: usize,
-    noise: noise::Stereo,
+fn add([l, r]: Frame, [x, y]: Frame) -> Frame {
+    [l + x, r + y]
 }
 
-impl Default for State {
+/// A tree of sums over the most recent SPAN magnitudes. Every parent
+/// sums its two children. Replacing a leaf updates only its 14 ancestors.
+/// This lets Range jump on any sample without rescanning the audio or
+/// losing a quiet signal when a much louder one leaves the window.
+struct Levels {
+    sums: Box<[Frame]>,
+    next: usize,
+}
+
+impl Default for Levels {
     fn default() -> Self {
         Self {
-            history: vec![[0.0; 2]; SPAN + 1].into_boxed_slice(),
-            control: [0.0; 2],
-            cursor: 0,
-            noise: Default::default(),
+            sums: vec![[0.; 2]; 2 * SPAN].into_boxed_slice(),
+            next: 0,
         }
     }
 }
 
-impl State {
-    fn follow(&mut self, input: Frame, delay: usize) {
-        // Both endpoints are live. A full-span read at zero reaches
-        // the far endpoint, whereas at other slots it reads this write.
-        let read = self.cursor + delay;
-        let read = if read > SPAN { read - SPAN } else { read };
-        let level = input.map(f64::abs);
-        self.history[self.cursor] = level;
-        for (ch, value) in level.into_iter().enumerate() {
-            let sum = self.control[ch] + value - self.history[read][ch];
-            self.control[ch] = sum.clamp(0.0, delay as f64);
-        }
-        self.cursor = self.cursor.checked_sub(1).unwrap_or(SPAN);
+impl Levels {
+    fn reset(&mut self) {
+        self.next = 0;
+        self.sums.fill([0.; 2]);
     }
+
+    #[inline]
+    fn push(&mut self, frame: Frame) {
+        let mut node = SPAN + self.next;
+        self.sums[node] = frame.map(f64::abs);
+        self.next = (self.next + 1) % SPAN;
+        while node > 1 {
+            node /= 2;
+            self.sums[node] = add(self.sums[node * 2], self.sums[node * 2 + 1]);
+        }
+    }
+
+    // Take whole subtrees wherever they fit. Consume at most two
+    // unpaired nodes per level of the tree, including across a wrap.
+    #[inline]
+    fn range(&self, start: usize, end: usize) -> Frame {
+        let mut lo = SPAN + start;
+        let mut hi = SPAN + end;
+        let mut sum = [0.; 2];
+        while lo < hi {
+            if !lo.is_multiple_of(2) {
+                sum = add(sum, self.sums[lo]);
+                lo += 1;
+            }
+            if !hi.is_multiple_of(2) {
+                hi -= 1;
+                sum = add(sum, self.sums[hi]);
+            }
+            lo /= 2;
+            hi /= 2;
+        }
+        sum
+    }
+
+    fn recent(&self, count: usize) -> Frame {
+        if count == SPAN {
+            self.sums[1]
+        } else if count <= self.next {
+            self.range(self.next - count, self.next)
+        } else {
+            add(
+                self.range(SPAN + self.next - count, SPAN),
+                self.range(0, self.next),
+            )
+        }
+    }
+}
+
+#[derive(Default)]
+struct State {
+    levels: Levels,
+    noise: noise::Stereo,
 }
 
 fn sag(x: f64, level: f64, wet: f64) -> f64 {
@@ -60,10 +107,8 @@ fn sag(x: f64, level: f64, wet: f64) -> f64 {
 
 impl Kernel<2> for State {
     fn reset(&mut self) {
-        self.history.fill([0.0; 2]);
-        self.control = [0.0; 2];
-        self.cursor = 0;
-        self.noise = Default::default();
+        self.levels.reset();
+        self.noise = noise::Stereo::default();
     }
 
     fn render(
@@ -75,13 +120,16 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let [range, mix] = params.map(f64::from);
-        let delay = (range.powf(4.0) * 16383.0) as usize + 1;
+        let delay = (range.powf(4.0) * (SPAN - 1) as f64) as usize + 1;
         let scale = (delay as f64).sqrt();
         let wet = mix * 2.0 - 1.0;
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            self.follow(input, delay);
-            let frame = std::array::from_fn(|ch| sag(input[ch], self.control[ch] / scale, wet));
+            self.levels.push(input);
+            let sum = self.levels.recent(delay);
+            // Apply the original ceiling without discarding any history.
+            let frame =
+                std::array::from_fn(|ch| sag(input[ch], sum[ch].min(delay as f64) / scale, wet));
             [*l, *r] = self.noise.output(frame, precision);
         }
     }
@@ -89,15 +137,27 @@ impl Kernel<2> for State {
 
 #[cfg(test)]
 mod tests {
-    use super::{SPAN, State};
+    use super::*;
+
     #[test]
-    fn a_full_span_delay_keeps_the_two_endpoints_distinct() {
-        let mut state = State::default();
-        state.follow([0.75, -0.25], SPAN);
-        assert_eq!(state.control, [0.75, 0.25]);
-        state.follow([-0.125, 1.0], SPAN);
-        assert_eq!(state.control, [0.75, 0.25]);
-        assert_eq!(state.history[0], [0.75, 0.25]);
-        assert_eq!(state.history[SPAN], [0.125, 1.0]);
+    fn every_range_matches_a_direct_sum_before_and_after_wrap() {
+        let mut levels = Levels::default();
+        let mut audio = Vec::new();
+        for end in [105, SPAN, SPAN + 1, SPAN + 11_003, 2 * SPAN] {
+            for i in audio.len()..end {
+                let frame = [(i % 17) as f64 * 0.25, -((i % 5) as f64) * 0.125];
+                audio.push(frame);
+                levels.push(frame);
+            }
+            let mut expected = [0.; 2];
+            for width in 1..=SPAN {
+                if width <= audio.len() {
+                    expected = add(expected, audio[end - width].map(f64::abs));
+                }
+                assert_eq!(levels.recent(width), expected, "end {end} width {width}");
+            }
+        }
+        levels.reset();
+        assert_eq!(levels.recent(SPAN), [0.; 2]);
     }
 }

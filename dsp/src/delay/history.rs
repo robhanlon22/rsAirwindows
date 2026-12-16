@@ -25,10 +25,12 @@ impl<T: Copy + Default, const N: usize> History<T, N> {
         self.newest = 0;
     }
 
+    /// Return the frame that just left the history. Until N writes have
+    /// filled it, the retiring frame is the default value.
     #[inline]
-    pub fn push(&mut self, frame: T) {
+    pub fn push(&mut self, frame: T) -> T {
         self.newest = self.newest.checked_sub(1).unwrap_or(N - 1);
-        self.frames[self.newest] = frame;
+        std::mem::replace(&mut self.frames[self.newest], frame)
     }
 
     /// Read a frame without moving the write head.
@@ -37,6 +39,7 @@ impl<T: Copy + Default, const N: usize> History<T, N> {
     ///
     /// Panics if `delay` exceeds the oldest retained sample, `N - 1`.
     #[inline]
+    #[must_use]
     pub fn at(&self, delay: usize) -> T {
         assert!(delay < N, "tap exceeds history");
         self.frames[(self.newest + delay) % N]
@@ -50,10 +53,11 @@ mod tests {
     #[test]
     fn moving_taps_read_the_last_n_frames_across_every_wrap() {
         let mut history = History::<[i32; 2], 5>::default();
-        for newest in 1..=31 {
-            history.push([newest, -newest]);
+        for newest in 1_i32..=31 {
+            let previous = (newest - 5).max(0);
+            assert_eq!(history.push([newest, -newest]), [previous, -previous]);
             for delay in [4, 1, 0, 3, 2, 4] {
-                let expected = (newest - i32::try_from(delay).unwrap()).max(0);
+                let expected = (newest - i32::try_from(delay).expect("at most four frames")).max(0);
                 assert_eq!(history.at(delay), [expected, -expected]);
             }
         }

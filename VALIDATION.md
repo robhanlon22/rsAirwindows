@@ -2,6 +2,16 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Level detector windows
+
+[Independent tests](catalog/tests/envelopes.rs) check the recent input levels without relying on the C++ generator. Before the fixes, PowerSag2 at maximum Range and Inv/Wet returned a steady 0.5 input at 0.5. One step below maximum it returned about 0.0078. Now the longest window settles at 0.0078125. A Range change reads the new window on the first frame, including after overload.
+
+[PowerSag2](plugins/power_sag2/src/lib.rs) keeps a tree of stereo sums. Writing one frame updates 14 ancestors. A direct sum test checks every width from 1 to 16,384 before and after wrap. Storage rose from 256 to 512 KiB. In a local optimized benchmark at 192 kHz, alternating all controls between their endpoints took 0.88% of the available time for one-frame calls, up from 0.43%. For 32-frame calls the median was 0.39%, up from 0.15%.
+
+[BrassRider](plugins/brass_rider/src/lib.rs) now removes exactly what each reading added and limits gain at the output. A quiet probe of 0.001 after a dry passage previously returned −0.00262 with the detector disabled and the mix fully wet. It now stays below 0.0000001. PowerSag, Logical4, Cabs and BussColors4 use the same [leaky detector](dsp/src/sag.rs) with their own window sizes and discharge rates. Inactive Logical4 stages continue to advance their clocks.
+
+All four signal regressions failed before the changes and passed afterward. Only these six processors changed across 5,700 optimized renders. Every latency value matched. The 570-processor allocation test also passed during processing, automation and reset.
+
 ## Reflections and filter history
 
 The [delay tests](catalog/tests/delay_history.rs) failed in seven ways before these fixes. BrightAmbience returned no reflections when a click fell on its first frame or the old wrap point. Moving the click one frame later restored all 17 taps at minimum Sustain. The corrected processor returns 17 at each position. ADClip7 preserves the clipped attack for enhancement and keeps the Float32 second difference finite after maximum Boost. NodeDither subtracts the draw generated exactly 100 frames earlier at maximum Node and 44.1 kHz. At maximum Freq and 96 kHz, Hull counts the oldest sample once in its 2,001-frame average.
@@ -226,12 +236,12 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 | Optimized Rust path | Effects within 1e-7 | Exact effects | Cases | Stereo frames | Peak error |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Double plus AU-only kernels at native precision | 567/567 | 543 | 1,701 | 8,083,083 | 6.4449e-10 |
+| Double plus AU-only kernels at native precision | 567/567 | 542 | 1,701 | 8,083,083 | 6.4449e-10 |
 | Single | 540/540 | 539 | 1,620 | 7,721,580 | 2.9802e-8 |
 
-All 3,321 cases were exact in the debug build. The optimized build allows small rounding differences. The tests cover 44.1, 48 and 96 kHz with defaults, changed controls and automation between blocks.
+All 3,321 cases passed in the debug build. Only PowerSag2 had any rounding difference, with a peak of `2.2204e-16` between the tree of partial sums and the independent linear sum in the C++ test host. The tests cover 44.1, 48 and 96 kHz with defaults, changed controls and automation between blocks.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 55 effects in the double and AU profile and 56 in the single profile, 59 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 60 effects in the double and AU profile and 61 in the single profile, 64 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

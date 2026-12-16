@@ -6,6 +6,7 @@ const QUIET_RIGHT: (&str, &str) = ("inputSampleR = fpdR * 1.18e-17;", "inputSamp
 
 pub(super) fn for_processor(name: &str) -> impl Iterator<Item = &'static Edit> {
     [
+        envelopes(name),
         delays(name),
         quiet_inputs(name),
         signal_history(name),
@@ -17,6 +18,69 @@ pub(super) fn for_processor(name: &str) -> impl Iterator<Item = &'static Edit> {
     .into_iter()
     .flatten()
 }
+
+fn envelopes(name: &str) -> &'static [Edit] {
+    match name {
+        "Cabs" => &[(
+            "if (gcount < 0 || gcount > 10) gcount = 10;",
+            "if (gcount < 0 || gcount >= 10) gcount = 9;",
+        )],
+        "BussColors4" => &[(
+            "if (gcount < 0 || gcount > 44) gcount = 44;",
+            "if (gcount < 0 || gcount >= 44) gcount = 43;",
+        )],
+        "Logical4" => &[(
+            "if (gcount < 0 || gcount > 499) {gcount = 499;}",
+            "if (gcount < 0 || gcount >= 499) {gcount = 498;}",
+        )],
+        "PowerSag" => &[(
+            "if (gcount < 0 || gcount > 4000) {gcount = 4000;}",
+            "if (gcount < 0 || gcount >= 4000) {gcount = 3999;}",
+        )],
+        // Sum directly in the test host. This checks the optimized Rust
+        // tree independently, even when the active range changes.
+        "PowerSag2" => &[
+            ("controlL += dL[gcount];", "controlL = 0.0;"),
+            ("controlR += dR[gcount];", "controlR = 0.0;"),
+            (
+                "controlL -= dL[gcount+offset-((gcount+offset > 16384)?16384:0)];",
+                "for (int i=0; i<offset; ++i) controlL += dL[(gcount+i)%16385];",
+            ),
+            (
+                "controlR -= dR[gcount+offset-((gcount+offset > 16384)?16384:0)];",
+                "for (int i=0; i<offset; ++i) controlR += dR[(gcount+i)%16385];",
+            ),
+        ],
+        "BrassRider" => &[
+            (
+                "drySampleL * clamp * wet * 16.0",
+                "drySampleL * std::clamp(clamp,0.0,wet*8.0) * wet * 16.0",
+            ),
+            (
+                "drySampleR * clamp * wet * 16.0",
+                "drySampleR * std::clamp(clamp,0.0,wet*8.0) * wet * 16.0",
+            ),
+        ],
+        _ => &[],
+    }
+}
+
+/// The two channel passes update the same detector using the same statements.
+pub(super) const BRASS_WINDOWS: &[Edit] = &[
+    (
+        "if (gcount < 0 || gcount > 40000) {gcount = 40000;}",
+        "if (gcount < 0 || gcount >= 40000) {gcount = 39999;}",
+    ),
+    (
+        "control += (d[gcount] / (offsetA+1));",
+        "control += (d[gcount] / offsetA);",
+    ),
+    (
+        "clamp += (e[gcount] / (offsetB+1));",
+        "clamp += (e[gcount] / offsetB);",
+    ),
+    ("if (clamp > wet*8) clamp = wet*8;", ""),
+];
 
 fn delays(name: &str) -> &'static [Edit] {
     match name {
