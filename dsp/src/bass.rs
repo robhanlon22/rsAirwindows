@@ -1,4 +1,6 @@
-//! Level-dependent sub-bass cascade used in SubTight, consoles and reverbs.
+//! Sub-bass extraction and synthesis.
+
+pub mod resonance;
 
 /// Each stage inverts the lowest frequencies. The caller chooses polarity
 /// and gain for the bass path before mixing it with the original signal.

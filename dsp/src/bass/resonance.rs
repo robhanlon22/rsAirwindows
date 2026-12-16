@@ -1,0 +1,138 @@
+//! Octave divider and three-phase excitation shared by the bass synthesizers.
+use crate::{clip, math, noise};
+
+#[inline]
+pub fn lowpass(state: &mut f64, x: f64, amount: f64) -> f64 {
+    *state = noise::flush_tiny(*state * (1.0 - amount) + x * amount);
+    *state
+}
+
+#[inline]
+pub fn highpass(mut sample: f64, history: &mut [f64], cutoff: f64) -> f64 {
+    // The oscillator releases its long chains together when the gate
+    // closes. Leave the per-stage floor out of this serial dependency.
+    for low in history {
+        *low = *low * (1.0 - cutoff) + sample * cutoff;
+        sample -= *low;
+    }
+    sample
+}
+
+/// The sign of the rectified signal changes once per input period.
+/// Tracking and rectification can use different stages of the bass path.
+#[derive(Debug, Default)]
+pub struct Octave {
+    was_negative: bool,
+    positive: bool,
+}
+
+impl Octave {
+    #[inline]
+    pub fn track(&mut self, low: f64) {
+        if low > 0.0 && self.was_negative {
+            self.positive = !self.positive;
+        }
+        self.was_negative = low <= 0.0;
+    }
+
+    #[inline]
+    pub fn rectify(&self, input: f64) -> f64 {
+        if self.positive {
+            input.abs()
+        } else {
+            -input.abs()
+        }
+    }
+}
+
+/// Both voices use the same gate, phase and random spread. Each effect
+/// chooses which filters follow the gate and how to drive the octave.
+#[derive(Debug)]
+pub struct Oscillator {
+    gate: f64,
+    next: Option<usize>,
+}
+
+impl Default for Oscillator {
+    fn default() -> Self {
+        Self {
+            gate: 1.0,
+            next: None,
+        }
+    }
+}
+
+impl Oscillator {
+    /// Supply all feedback and output memories, excluding the detector's
+    /// own input filters. The first sample primes the filters without ringing.
+    #[inline]
+    pub fn advance<'a>(
+        &mut self,
+        sidechain: f64,
+        seed: u32,
+        history: impl IntoIterator<Item = &'a mut f64>,
+    ) -> Option<Excitation> {
+        self.gate = (self.gate + sidechain.abs() - 0.001).clamp(0.0, 1.0);
+        if self.gate < 0.5 {
+            // Start with zero slope halfway through release. Otherwise the
+            // slowest filters can excite the sub for seconds after a note.
+            let depth = 1.0 - 2.0 * self.gate;
+            let keep = 1.0 - depth * depth / 128.0;
+            for value in history {
+                *value = noise::flush_tiny(*value * keep);
+            }
+        }
+        let Some(active) = self.next else {
+            self.next = Some(0);
+            return None;
+        };
+        self.next = Some((active + 1) % 3);
+        let spread = f64::from(seed) / noise::UINT_MAX * 0.111;
+        let mut weights = [spread / 2.0; 3];
+        weights[active] = 1.0 - spread;
+        Some(Excitation {
+            active,
+            weights,
+            decay: (1.0 - self.gate) * 1e-5,
+        })
+    }
+}
+
+/// One sample's coefficients for the fundamental and the octave below.
+#[derive(Debug)]
+pub struct Excitation {
+    active: usize,
+    weights: [f64; 3],
+    decay: f64,
+}
+
+impl Excitation {
+    #[inline]
+    pub fn resonate(&self, bank: &mut [f64; 3], drive: f64, frequency: f64) -> f64 {
+        bank[self.active] += drive;
+        math::cubic_feedback(&mut bank[self.active], frequency);
+        let [a, b, c] = self.weights;
+        let mixed = a * bank[0] + b * bank[1] + c * bank[2];
+        // At minimum voicing the cubic damping nearly vanishes. Limit
+        // feedback before it excites the octave and stop decay at zero.
+        let limited = clip::soft_limit(mixed, 2.0);
+        let signal = (limited.abs() - self.decay).max(0.0).copysign(limited);
+        bank[self.active] = signal;
+        signal
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_crossings_divide_the_low_band_by_two() {
+        let mut octave = Octave::default();
+        let signs = [1.0, 0.0, 1.0, -1.0, 1.0].map(|low| {
+            octave.track(low);
+            octave.rectify(-1.0)
+        });
+        assert_eq!(signs, [-1.0, -1.0, 1.0, 1.0, -1.0]);
+    }
+}

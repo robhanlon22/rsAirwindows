@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **BassKit** releases both resonators and their filters when a note ends. Raising BassOut and SubOut after a note could produce a louder peak in the pause than during playback. High SubOut settings still need headroom.
+- **FathomFive** tapers the DC correction near silence. Quiet notes keep their polarity and the processor can settle to zero when Root Note and SubOctave are down.
+
 - **DubSub** now uses signed Grd/Out, BassOut and SubOut in both precisions. The fully wet default is silent. In existing 64-bit sessions, check all three controls before playback. Center mutes a band and turning left inverts it.
 - **DubSub and DubCenter** release the bass and octave when the gate closes. At minimum voicing a note could keep oscillating at extreme levels. The resonators now limit feedback internally. High drive and output settings can still clip downstream.
 - **VerbTiny** restores the missing 6.02 dB of wet gain in 64-bit sessions. Reduce the return before reopening a fully wet instance. **Lowpass2** now stays closed at zero cutoff regardless of Sft/Hrd in 64-bit hosts.

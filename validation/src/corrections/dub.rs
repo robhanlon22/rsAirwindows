@@ -5,7 +5,7 @@ use std::io;
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     let channels: &[&str] = match name {
         "DubSub" => &["L", "R"],
-        "DubCenter" => &[""],
+        "DubCenter" | "BassKit" => &[""],
         _ => return Ok(()),
     };
     for &side in channels {
@@ -13,7 +13,13 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         let phases = ["Head", "Sub"]
             .into_iter()
             .flat_map(|voice| ['A', 'B', 'C'].map(|phase| format!("iir{voice}Bump{phase}{side}")));
+        // BassKit's two detector poles (A and B) stay live. The next
+        // four belong to the sub path and release with the other poles.
+        let sub_filters = (if name == "BassKit" { "CDEF" } else { "" })
+            .chars()
+            .map(|letter| format!("iirDriveSample{letter}"));
         let states = filters
+            .chain(sub_filters)
             .chain(phases.clone())
             .map(|v| format!("&{v}"))
             .collect::<Vec<_>>()

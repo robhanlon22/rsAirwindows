@@ -111,6 +111,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | DeBess | The second phase checks its own gain ratio on each channel. |
 | DeRez and DeRez2 | Feed the original input to the sample clock. Even a tiny positive offset could round up to a full step while resolution was smoothing. |
 | Dirt, Edge, Highpass2 and Lowpass2 | Allow exactly zero cutoff and decay stored values. The two cascades also release when the input-dependent coefficient hits its floor. In Lowpass2 remove the extra absolute tightness from the double cutoff. |
+| BassKit | Apply the same bound and release as DubSub to the six phases and 30 filter memories. Keep the detector's two low-pass filters active. |
+| FathomFive | Reduce the DC correction to half the remaining amplitude as each channel approaches zero. |
 | DubSub and DubCenter | Apply signed outputs to both paths in DubSub. Limit each bass and sub phase above magnitude 2, decay toward zero without crossing it and fade all 26 filter memories and six phases together as the gate closes. |
 | DustBunny | The double path reads both masks from float words and uses the original float correction divisor. |
 | SubTight | Halve the retained bass history for each stage added when Steep increases. The new input has a separate trim. |

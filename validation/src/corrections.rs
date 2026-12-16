@@ -264,7 +264,7 @@ pub(super) fn correct_au(name: &str, source: &mut String) -> io::Result<()> {
 
 pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
     !profile.upstream
-        && (matches!(name, "DubSub" | "DubCenter")
+        && (matches!(name, "DubSub" | "DubCenter" | "BassKit")
             || precision::applies(name)
             || chase::applies(name)
             || cuts::filter(name).is_some()
