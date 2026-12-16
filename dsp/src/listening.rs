@@ -1,6 +1,4 @@
 //! Algorithms shared by Ditherbox and their standalone effects.
-//! Ditherbox shares its input history between Paul, SlewOnly and Silhouette,
-//! and alternates phase every frame even when HighGloss is inactive.
 
 use crate::{dither::Phase, noise};
 
@@ -30,8 +28,9 @@ impl HighGloss {
     }
 }
 
-pub fn slew_only(sample: f64, previous: &mut f64) -> f64 {
-    let delta = sample - std::mem::replace(previous, sample);
+/// Listen to the difference between two consecutive input samples.
+pub fn slew_only(sample: f64, previous: f64) -> f64 {
+    let delta = sample - previous;
     (delta * std::f64::consts::LN_10).clamp(-1.0, 1.0)
 }
 
@@ -41,11 +40,6 @@ pub struct SubsOnly {
 }
 
 impl SubsOnly {
-    // The headphone crossfeed in Monitoring reuses the first pole.
-    pub fn bass_history(&mut self) -> &mut f64 {
-        &mut self.stages[0]
-    }
-
     pub fn amount(rate: f64) -> f64 {
         (2250.0 / 44100.0) / crate::math::scale(rate)
     }
@@ -70,6 +64,7 @@ impl SubsOnly {
 
 #[derive(Debug, Default)]
 pub struct Silhouette {
+    previous_envelope: f64,
     previous_output: f64,
 }
 
@@ -79,14 +74,14 @@ impl Silhouette {
         (sample.abs() * HALF_PI).min(HALF_PI)
     }
 
-    pub fn process(&mut self, sample: f64, previous: &mut f64, seed: &mut u32) -> f64 {
+    pub fn process(&mut self, sample: f64, seed: &mut u32) -> f64 {
         // Two independent noise draws follow the current and previous envelopes.
         let envelope = 1.0 - Self::angle(sample).cos();
         let draw = |seed: u32| (f64::from(seed) / noise::UINT_MAX - 0.5) * 2.0;
         let current = draw(*seed) * envelope.abs();
         noise::xorshift(seed);
-        let smoothed = current + draw(*seed) * previous.abs();
-        *previous = if sample > 0.0 { envelope } else { -envelope };
+        let smoothed = current + draw(*seed) * self.previous_envelope;
+        self.previous_envelope = envelope;
 
         let magnitude = Self::angle(smoothed).sin();
         let shaped = if smoothed > 0.0 {

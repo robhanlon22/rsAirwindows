@@ -19,6 +19,7 @@ mod envelopes;
 mod float_range;
 mod idle_stages;
 mod independent;
+mod mode_changes;
 mod overload;
 mod precision;
 mod retuning;

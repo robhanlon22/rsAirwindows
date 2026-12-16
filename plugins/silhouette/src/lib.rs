@@ -11,7 +11,6 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct State {
     left: Silhouette,
     right: Silhouette,
-    previous: [f64; 2],
     noise: noise::Stereo,
 }
 
@@ -28,10 +27,8 @@ impl Kernel<1> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let processed = [
-                self.left
-                    .process(dry[0], &mut self.previous[0], &mut self.noise.left),
-                self.right
-                    .process(dry[1], &mut self.previous[1], &mut self.noise.right),
+                self.left.process(dry[0], &mut self.noise.left),
+                self.right.process(dry[1], &mut self.noise.right),
             ];
             [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
         }

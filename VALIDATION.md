@@ -2,6 +2,14 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Quantizer and monitor switches
+
+The [mode tests](validation/host/tests/native/mode_changes.rs) compare both channels across all 36 StudioTan transitions. With an input of 0.0125 the first output on switching from ST 24 to ST 16 reached 1.0. The pending sample now keeps its level. All six modes deliver the previous frame. With a constant 0.5 input for 524,288 frames, DMT 16 ended at 0.55499 before the feedback correction and 0.5 afterward. The tests also check steady signals and 20 Hz, 440 Hz and 22.05 kHz tones against the original delayed input.
+
+For Ditherbox I rendered all 625 pairs of menu choices in both precisions at six rates on digital silence. Of 7,500 switches, 24 reached full scale and 24 more exceeded 0.01. The new maximum was 0.00006104, two 16-bit steps. The three Monitoring versions also passed all 10,404 silent switches below 0.0001. After a note, a long pause in another mode and a return to Subs, Monitoring previously replayed a peak of 0.5666. The regression checks for peaks below 0.00001 in the first 2,048 frames after returning.
+
+All 984 fixed-setting renders for Ditherbox, the three Monitoring versions, SlewOnly and Silhouette matched the previous release sample for sample. This included ring wraps and resets. StudioTan intentionally changes the error feedback and NJAD timing. Both precisions of all seven processors matched the [corrected C++ hosts](validation/src/corrections/listening.rs) exactly.
+
 ## Host buffer checks
 
 With a short final output channel, the original [PurestGain](plugins/purest_gain/) and [ToTape9Mono](plugins/to_tape9_mono/) AUs called a deliberately unavailable input callback. The [native host](validation/host/src/au/native.rs) received `-10863` from the source instead of the expected format error `-10868`. Both rebuilt AUs returned the format error without reading input.
@@ -22,14 +30,7 @@ I first checked eight processors spanning fixed and variable latency, mono and s
 
 Each [processor test executable](validation/src/checks.rs) also compared the signed bundles with its own Rust kernel. All 1,140 checks passed. The [float comparison](validation/host/tests/formats.rs) found identical AU and VST3 sample bits before and after reset. The [native tests](validation/host/tests/native/) passed the seven-rate automation sweep and 512-block stress run. Apple’s `auval` passed all 570 installed Audio Units. These are offline checks and do not measure listening quality or DAW callback deadlines.
 
-All 6,642 corrected C++ reference cases passed with both debug libraries and signed release bundles at the existing absolute tolerance of `1e-7`. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
-
-| Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
-|---|---:|---:|---:|---:|
-| Debug | 541 | 3.6864e-11 | 530 | 4.8169e-8 |
-| Release | 521 | 6.4449e-10 | 529 | 4.8169e-8 |
-
-With the fork’s intentional signal corrections disabled, 166 effects in the first profile and 161 in the second exceeded tolerance, covering 171 distinct effects. The C++ harness retains the safety guards in both runs.
+Both the debug libraries and the signed release bundles passed the [C++ audio comparison](#c-audio-comparison).
 
 ## Silence and retuning in the console strips
 
@@ -524,14 +525,16 @@ The optimized Rust comparison against `67f84392c` found exactly 70 differences i
 
 The [reference harness](validation/README.md) uses deterministic seeds and initialized histories. It builds the original C++ in temporary test hosts with the documented corrections. Peak error is the largest absolute difference in sample value across both channels. An exact effect matched every sample in every tested case.
 
-| Optimized Rust path | Effects within 1e-7 | Exact effects | Cases | Stereo frames | Peak error |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Double plus AU-only kernels at native precision | 567/567 | 521 | 3,402 | 16,755,990 | 6.4449e-10 |
-| Single | 540/540 | 534 | 3,240 | 16,032,984 | 4.8169e-8 |
+Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 16,755,990 stereo frames. The single profile covers 3,240 cases and 16,032,984 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
 
-All 6,642 cases passed in the debug build. The peak errors were `3.6864e-11` in the double and AU profile and `4.8169e-8` in the single profile. The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
+| Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
+|---|---:|---:|---:|---:|
+| Debug | 541 | 3.6864e-11 | 530 | 4.8169e-8 |
+| Release | 521 | 6.4449e-10 | 529 | 4.8169e-8 |
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 166 effects in the double and AU profile and 161 in the single profile, 171 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
+
+A second comparison without the intentional signal corrections exceeded the tolerance on 170 effects in the double and AU profile and 165 in the single profile, 175 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

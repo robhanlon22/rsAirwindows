@@ -6,6 +6,7 @@ mod cuts;
 mod delays;
 mod dub;
 mod edits;
+mod listening;
 mod precision;
 mod startup;
 #[cfg(test)]
@@ -50,6 +51,12 @@ pub(super) fn check_occurrences(
             &format!("expected {count} occurrences of {marker:?}, found {found}"),
         ));
     }
+    Ok(())
+}
+
+fn replace(name: &str, source: &mut String, old: &str, count: usize, new: &str) -> io::Result<()> {
+    check_occurrences(name, source, old, count)?;
+    *source = source.replace(old, new);
     Ok(())
 }
 
@@ -160,6 +167,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     if matches!(name, "ConsoleR" | "ConsoleRMono") {
         limit_console_correction(name, source)?;
     }
+    listening::apply(name, source)?;
     dub::apply(name, source)?;
     chase::apply(name, source)?;
     crush::apply(name, source)?;
@@ -269,6 +277,7 @@ pub(super) fn correct_au(name: &str, source: &mut String) -> io::Result<()> {
 pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
     !profile.upstream
         && (matches!(name, "DubSub" | "DubCenter" | "BassKit")
+            || listening::applies(name)
             || precision::applies(name)
             || chase::applies(name)
             || crush::applies(name)
@@ -304,6 +313,18 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         // Prevent out-of-bounds writes even in the unmodified profile.
         "PunchyGuitar" => Some(("bip[bip_total][12]", "bip[bip_total][16]")),
         _ if profile.upstream => None,
+        "StudioTan" => Some((
+            "double lastSampleL;",
+            "double lastSampleL; double lastUnits = 8388608.0; int lastMode = -1; bool haveSample = false;",
+        )),
+        "Ditherbox" => Some((
+            "double lastSampleL;",
+            "double lastSampleL; double priorL = 0, priorR = 0, envelopeL = 0, envelopeR = 0; int lastMode = -1;",
+        )),
+        "Monitoring" | "Monitoring2" | "Monitoring3" => Some((
+            "int ax, bx, cx, dx;",
+            "int ax, bx, cx, dx; int lastMode = -1;",
+        )),
         // Initialize each instance once so its filters survive block boundaries.
         "Shape" | "PurestWarm2" => {
             Some(("double fixA[fix_total];", "double fixA[fix_total] = {};"))
