@@ -27,7 +27,10 @@ pub(super) fn filter(name: &str) -> Option<Filter> {
         "ConsoleHBuss" | "ConsoleXBuss" => Some(Filter::Console),
         "Baxandall" | "Baxandall2" | "Baxandall3" | "DubPlate2" => Some(Filter::Shelves),
         "Holt" | "Holt2" => Some(Filter::Holt),
-        "BiquadHiLo" | "BiquadPlus" | "BiquadNonLin" | "PitchDelay" | "TapeDelay2" | "ZRegion2" => {
+        "BiquadHiLo" | "BiquadPlus" | "BiquadNonLin" | "PitchDelay" | "TapeDelay2" | "ZRegion2"
+        | "BigAmp" | "FireAmp" | "LeadAmp" | "LilAmp" | "MidAmp" | "GrindAmp" | "CrickBass"
+        | "YBandpass" | "YLowpass" | "YHighpass" | "YNotch" | "YNotBandpass" | "YNotLowpass"
+        | "YNotHighpass" | "YNotNotch" | "ZBandpass2" | "ZHighpass2" | "ZLowpass2" | "ZNotch2" => {
             Some(Filter::Feedback)
         }
         "Dattorro" | "Donut" | "Suzan" => Some(Filter::Svf),

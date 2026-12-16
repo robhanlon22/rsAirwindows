@@ -113,3 +113,101 @@ fn zregion2_gain_cannot_amplify_the_silence_guard() {
         }
     }
 }
+
+#[test]
+fn moving_the_y_filters_cannot_excite_the_unconnected_channel() {
+    let settings = |freq| [0.1, freq, 1., 0.1, 1., 1.];
+    for name in [
+        "YLowpass",
+        "YHighpass",
+        "YBandpass",
+        "YNotch",
+        "YNotLowpass",
+        "YNotHighpass",
+        "YNotBandpass",
+        "YNotNotch",
+    ] {
+        alternate(name, 44_100., (67, settings(1.)), (5, settings(0.)));
+    }
+}
+
+// Both inputs stay silent. Some cabinet models combine their two
+// channels, so a note on the left can legitimately reach the right.
+fn quiet_alternation(name: &str, first: (usize, &[f32]), second: (usize, &[f32])) {
+    let mut p = load_small(find(name));
+    let mut l = [0.; 128];
+    let mut r = l;
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        for i in 0..512 {
+            for (len, params) in [first, second] {
+                let l = &mut l[..len];
+                let r = &mut r[..len];
+                l.fill(0.);
+                r.fill(0.);
+                render(&mut p, 44_100., params, l, r);
+                assert!(
+                    l.iter().chain(r.iter()).all(|x| x.abs() < 0.0001),
+                    "{name} cycle {i}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn moving_cutoff_and_high_gain_do_not_start_z2_on_silence() {
+    for name in ["ZLowpass2", "ZHighpass2", "ZBandpass2", "ZNotch2"] {
+        let tone = |freq| [0.1, freq, 1., 0.5];
+        quiet_alternation(name, (1, &tone(1.)), (1, &tone(0.)));
+        quiet_alternation(name, (3, &tone(1.)), (1, &tone(0.01)));
+        quiet_alternation(name, (67, &[1., 0.5, 1., 0.5]), (5, &[0., 0.5, 1., 0.5]));
+    }
+}
+
+#[test]
+fn alternating_tone_cannot_drive_an_idle_amp_cabinet() {
+    for name in [
+        "BigAmp", "FireAmp", "GrindAmp", "LeadAmp", "LilAmp", "MidAmp",
+    ] {
+        let tone = |freq| [0.5, freq, 0.8, 1.];
+        quiet_alternation(name, (7, &tone(1.)), (7, &tone(0.)));
+        quiet_alternation(name, (67, &tone(1.)), (5, &tone(0.)));
+        quiet_alternation(name, (11, &tone(0.7)), (1, &tone(0.25)));
+    }
+    quiet_alternation("CrickBass", (7, &[0.5, 1.]), (7, &[0.5, 0.]));
+}
+
+#[test]
+fn opening_the_power_stage_after_a_quiet_note_is_independent_of_block_splits() {
+    for name in ["FireAmp", "LeadAmp"] {
+        let mut p = load_small(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            for rate in [44_100., 48_000., 88_200., 96_000., 132_300., 192_000.] {
+                let mut tail = |blocks: &[usize]| {
+                    p.reset();
+                    let mut l =
+                        std::array::from_fn::<_, 1024, _>(|i| 0.00125 * (i as f64 * 0.371).sin());
+                    let mut r = [0.; 1024];
+                    r[1023] = 0.00125;
+                    render(&mut p, rate, &[1., 0., 1., 1.], &mut l, &mut r);
+                    l.fill(0.);
+                    r.fill(0.);
+                    let mut from = 0;
+                    for &size in blocks {
+                        let end = from + size;
+                        render(&mut p, rate, &[1.; 4], &mut l[from..end], &mut r[from..end]);
+                        from = end;
+                    }
+                    assert_eq!(from, l.len());
+                    let peak = l.iter().chain(&r).fold(0.0_f64, |m, v| m.max(v.abs()));
+                    assert!(peak < 0.1, "{name} at {rate}: {peak}");
+                    [l, r]
+                };
+                let one = tail(&[1024]);
+                let split = tail(&[1, 7, 31, 119, 512, 354]);
+                assert!(one == split, "{name} at {rate}");
+            }
+        }
+    }
+}

@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **BigAmp, CrickBass, FireAmp, GrindAmp, LeadAmp, LilAmp and MidAmp** keep the six internal filters stable during fast Tone changes. FireAmp and LeadAmp now open the power-stage tone filter over up to 8 ms to prevent a jump when the preamp is already driven. Lowering Tone still takes effect immediately.
+- **The Y and YNot filters, ZBandpass2, ZHighpass2, ZLowpass2 and ZNotch2** keep cutoff changes from generating sound on a silent channel. The four Z filters also reduce the noise fed into high gain.
+
 - **BiquadHiLo, BiquadNonLin, BiquadPlus, PitchDelay and TapeDelay2** keep a quick filter sweep from starting a loud oscillation on a quiet or silent track. BiquadNonLin now fades both outer taps when switching Type.
 - **ZRegion2** keeps a note’s tail from jumping in level as the bands move apart and reduces the noise that high gain could amplify on silence. Widely spaced bands with high Poles can still overload on live input.
 

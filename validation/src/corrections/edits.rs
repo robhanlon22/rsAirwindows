@@ -353,7 +353,7 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
             ),
         ],
         "ChimeyGuitar2" | "PointyDeluxe" | "PointyDeluxe2" | "PunchyDeluxe" | "PunchyDeluxe2"
-        | "ZRegion2" => &[
+        | "ZRegion2" | "ZBandpass2" | "ZHighpass2" | "ZLowpass2" | "ZNotch2" => &[
             (
                 "inputSampleL = fpdL * 1.18e-17;",
                 "inputSampleL = fpdL * 1.18e-37;",

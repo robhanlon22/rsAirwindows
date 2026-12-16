@@ -1,6 +1,6 @@
 //! Y filters compress the signal before the resonant section and expand
 //! it afterward. YNot switches settings immediately at a block boundary.
-use super::{Coefficients, Response, Section, lowpass, tune_pair};
+use super::{Coefficients, MovingSection, Response, lowpass, tune_pair};
 use crate::{Kernel, Precision, biquad::Stereo, math, noise, ramp};
 
 trait YResponse: Response {
@@ -63,7 +63,7 @@ fn shape(sample: f64, power: f64) -> f64 {
 pub struct Filter<R, const SMOOTH: bool> {
     previous: Option<Settings>,
     ultrasonic: [Stereo; 2],
-    resonant: Section,
+    resonant: MovingSection,
     noise: noise::Stereo,
     response: std::marker::PhantomData<R>,
 }
@@ -73,8 +73,9 @@ impl<R, const SMOOTH: bool> Filter<R, SMOOTH> {
         let [pre, post] = &mut self.ultrasonic;
         let input = lowpass(pre, dry.map(|x| x * settings.input));
         let encoded = input.map(|x| shape(x, settings.power));
-        let filtered = self.resonant.filter(encoded, settings.coefficients);
-        self.resonant.bound::<4096>();
+        self.resonant.retune(settings.coefficients);
+        let filtered = self.resonant.state.filter(encoded, settings.coefficients);
+        self.resonant.state.bound::<4096>();
         let decoded = filtered.map(|x| shape(x, 1.0 / settings.power) * settings.output);
         lowpass(post, decoded)
     }

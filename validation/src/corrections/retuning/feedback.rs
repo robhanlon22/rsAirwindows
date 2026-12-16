@@ -18,6 +18,33 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
         "TapeDelay2" | "PitchDelay" => transport(name, source)?,
         "ZRegion2" => regions(name, source, &mut setup)?,
+        _ if name.starts_with('Y') => {
+            let marker = "temp = (inputSampleL * biquad[biq_a0]) + biquad[biq_sL1];";
+            insert(name, source, marker, &stereo("biquad", 0))?;
+        }
+        _ if name.starts_with('Z') => {
+            for (i, suffix) in "ABCD".chars().enumerate() {
+                let bank = format!("biquad{suffix}");
+                band(name, source, &bank, i)?;
+            }
+        }
+        _ if name.ends_with("Amp") || name == "CrickBass" => {
+            if matches!(name, "FireAmp" | "LeadAmp") {
+                insert(
+                    name,
+                    source,
+                    "iirLowpassL = (iirLowpassL * (1.0 - toneEQ))",
+                    OPEN_TONE,
+                )?;
+            }
+            for (i, suffix) in "ABCDEF".chars().enumerate() {
+                let bank = format!("fix{suffix}");
+                let marker =
+                    format!("outSample = (inputSampleL * {bank}[fix_a0]) + {bank}[fix_sL1];");
+                check_occurrences(name, source, &marker, 1)?;
+                setup.push_str(&stereo(&bank, i));
+            }
+        }
         _ => unreachable!(),
     }
     insert(name, source, "while (--sampleFrames >= 0)", &setup)
@@ -30,9 +57,19 @@ fn insert(name: &str, source: &mut String, marker: &str, body: &str) -> io::Resu
 }
 
 fn stereo(bank: &str, slot: usize) -> String {
+    let tag = if bank.starts_with("fix") {
+        "fix"
+    } else {
+        "biq"
+    };
     format!(
-        "retune({slot}, {bank}[biq_b1], {bank}[biq_b2], {bank}[biq_sL1], {bank}[biq_sL2], {bank}[biq_sR1], {bank}[biq_sR2]);\n"
+        "retune({slot}, {bank}[{tag}_b1], {bank}[{tag}_b2], {bank}[{tag}_sL1], {bank}[{tag}_sL2], {bank}[{tag}_sR1], {bank}[{tag}_sR2]);\n"
     )
+}
+
+fn band(name: &str, source: &mut String, bank: &str, slot: usize) -> io::Result<()> {
+    let marker = format!("outSample = (inputSampleL * {bank}[biq_a0]) + {bank}[biq_sL1];");
+    insert(name, source, &marker, &stereo(bank, slot))
 }
 
 fn nonlinear_taps(name: &str, source: &mut String) -> io::Result<()> {
@@ -83,6 +120,13 @@ fn transport(name: &str, source: &mut String) -> io::Result<()> {
     Ok(())
 }
 
+// Both channels share the opening rate in the two power stages.
+const OPEN_TONE: &str = r"
+    static double position = B;
+    position = fmin(B, position + 1. / (0.008 * samplerate));
+    toneEQ = (position / samplerate) * 22050.;
+";
+
 const PROJECTION: &str = r"
     static bool active[6] = {};
     static double last1[6] = {}, last2[6] = {};
@@ -121,8 +165,7 @@ fn regions(name: &str, source: &mut String, setup: &mut String) -> io::Result<()
     let mut mapping = String::new();
     for (i, suffix) in ["", "A", "B", "C", "D"].into_iter().enumerate() {
         let bank = format!("biquad{suffix}");
-        let marker = format!("outSample = (inputSampleL * {bank}[biq_a0]) + {bank}[biq_sL1];");
-        insert(name, source, &marker, &stereo(&bank, i))?;
+        band(name, source, &bank, i)?;
         writeln!(
             setup,
             "{{clipFactor{suffix}, compensation{suffix}, tan(M_PI * {bank}[biq_freq])}},"

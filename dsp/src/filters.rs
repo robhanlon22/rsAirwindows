@@ -157,18 +157,34 @@ impl Section {
         std::array::from_fn(|i| self.history[i].filter(input[i], coefficients))
     }
 
-    /// In the second-generation Z filters both integrators see the clipped output.
-    #[inline]
-    fn filter_clipped(&mut self, input: [f64; 2], coefficients: Coefficients) -> [f64; 2] {
-        std::array::from_fn(|i| {
-            self.history[i].filter_with(input[i], coefficients, |x| x.clamp(-1.0, 1.0))
-        })
-    }
-
     fn bound<const LIMIT: u16>(&mut self) {
         for channel in &mut self.history {
             channel.bound::<LIMIT>();
         }
+    }
+}
+
+/// Keep the last poles with the samples they produced. When a cascade
+/// bypasses a stage, both can be suspended or cleared together.
+#[derive(Debug, Default)]
+struct MovingSection {
+    feedback: Feedback,
+    state: Section,
+}
+
+impl MovingSection {
+    #[inline]
+    fn retune(&mut self, coefficients: Coefficients) {
+        self.feedback.retune(coefficients, &mut self.state.history);
+    }
+
+    /// In the second-generation Z filters both integrators see the clipped output.
+    #[inline]
+    fn filter_clipped(&mut self, input: [f64; 2], coefficients: Coefficients) -> [f64; 2] {
+        self.retune(coefficients);
+        std::array::from_fn(|i| {
+            self.state.history[i].filter_with(input[i], coefficients, |x| x.clamp(-1.0, 1.0))
+        })
     }
 }
 

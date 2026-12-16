@@ -2,6 +2,22 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Y and Z2 filters and amplifier models
+
+The [native tests](validation/host/tests/native/silent_filters.rs) play silence through rapidly changing cutoffs and tone controls. All four regressions failed on the previous signed plug-ins. A separate sweep at 44.1 and 192 kHz alternated control values in short, uneven buffers. These counts measure how often **digital silence** produced a peak above 0.001.
+
+| Family | Previous count | Previous maximum | New count |
+| --- | ---: | ---: | ---: |
+| Eight Y filters, including YNot | 165 | 1.954 | 0 |
+| ZBandpass2, ZHighpass2, ZLowpass2 and ZNotch2 | 14 | 11.991 | 0 |
+| Six guitar amps and CrickBass | 22 | 0.819 | 0 |
+
+All 2,860 silent schedules passed. A further 4,972 cutoff and Tone schedules included maximum gain and resonance controls at 44.1, 48, 96 and 192 kHz. Their peaks stayed below 0.0005. CrickBass combines its inputs, so both received silence.
+
+In 8,208 separate runs the controls moved once after a 1,024-frame note. Of the 7,644 runs that started below 0.01, 432 previously produced a peak above 0.1 after the note. None did after the fix. In FireAmp and LeadAmp the preamp still runs with Tone at zero. Opening the power stage now takes up to 8 ms. An immediate move down and the initial setting are unchanged. At six sample rates in both precisions the opening produced identical audio in one 1,024-frame block and six uneven blocks.
+
+With controls held fixed, 59,651,640 stereo frames matched bit for bit. Z2 used nonzero input because its high input gain now gets a quieter silence guard. BigAmp and GrindAmp still exceeded 0.1 in 21 of 154 repeated automation tests across the seven amps with a live 0.00125 to −0.0025 input. FireAmp at high Gain and Output can still exceed full scale. Leave headroom.
+
 ## Moving biquads and delay filters
 
 Five [native tests](validation/host/tests/native/silent_filters.rs) failed on the old signed builds. One changes BiquadNonLin's Type while the filter is ringing. Another turns a quiet note into a delay repeat before changing the tone. At 44.1 and 192 kHz a separate sweep alternated 0.00125 and −0.0025 on the left, then fed silence. The right channel received only silence. These counts include the tail.
@@ -676,12 +692,12 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 515 | 3.6864e-11 | 526 | 4.8169e-8 |
-| Release | 495 | 6.4449e-10 | 525 | 4.8169e-8 |
+| Debug | 501 | 3.6864e-11 | 526 | 4.8169e-8 |
+| Release | 481 | 6.4449e-10 | 525 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 209 effects in the double and AU profile and 202 in the single profile, 213 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 213 effects in the double and AU profile and 206 in the single profile, 217 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 
