@@ -232,6 +232,40 @@ impl<const N: usize, const C: usize> DampedDepth<N, C> {
     }
 }
 
+/// Select a stereo cascade from the raw input before the noise guard.
+/// Track silence independently on the two sides.
+#[derive(Debug, Default)]
+pub struct StereoDepth<const N: usize> {
+    depth: DampedDepth<N, 2>,
+    silence: [SilentFrames; 2],
+}
+
+impl<const N: usize> StereoDepth<N> {
+    pub(crate) fn active_count(&self) -> usize {
+        self.depth.active_count()
+    }
+
+    /// Release the idle poles of each quiet channel when depth changes.
+    #[inline]
+    pub fn active<'a, T: Default>(
+        &mut self,
+        stages: &'a mut [[T; 2]; N],
+        count: usize,
+        [left, right]: [&[f64]; 2],
+        mut attenuate: impl FnMut(&mut T, f64),
+    ) -> &'a mut [[T; 2]] {
+        debug_assert_eq!(left.len(), right.len());
+        let quiet = [
+            self.silence[0].count_block(left),
+            self.silence[1].count_block(right),
+        ];
+        self.depth
+            .prepare(stages, count, left.len(), quiet, |pair, ch, gain| {
+                attenuate(&mut pair[ch], gain);
+            })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Depth, HISTORY_FRAMES, Idle, SilentFrames};

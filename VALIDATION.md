@@ -4,7 +4,7 @@ Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revis
 
 ## Intermittent filter depth
 
-The [filter test](validation/host/tests/native/console_filters.rs) holds the right channel at 0.125 while the left goes quiet. It restores full depth for one frame every 1,025 frames. This restarts the 2,048-frame idle timer before it can clear the previous note. After 64 cycles ConsoleX3 could still return 0.134 through the low-pass or 0.073 through the high-pass. Both versions now stay below 0.000001 and pass the next note.
+The [filter test](validation/host/tests/native/console_filters.rs) holds the right channel at 0.125 while the left goes quiet. It restores full depth for one frame every 1,025 frames. This restarts the 2,048-frame idle timer before it can clear the previous note. After 64 cycles ConsoleX3 could still return 0.134 through the low-pass or 0.073 through the high-pass. AngleFilter could reach 0.167 with its Poles control. AngleFilter and both versions of ConsoleX3 now stay below 0.000001 and pass the next note.
 
 The first 2,048 quiet frames keep their original tail. After that, skipped poles lose 1/128 of their state per quiet frame. Rust accumulates quiet time and applies the gain when the depth changes. The C++ comparison applies it once per frame. A unit test splits a 2,047-frame gap into 17 and 2,030 frames, reopens one pole and checks that the deeper pole expires on the next frame.
 

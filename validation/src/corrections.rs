@@ -383,6 +383,10 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         "Shape" | "PurestWarm2" => {
             Some(("double fixA[fix_total];", "double fixA[fix_total] = {};"))
         }
+        "AngleFilter" => Some((
+            "uint32_t fpdL;",
+            "uint32_t fpdL; bool controlsReady = false; unsigned idle[32] = {}, silenceL = 0, silenceR = 0;",
+        )),
         "ConsoleX3" | "ConsoleX3Mono" => Some((
             "bool hBypass;",
             "bool hBypass; unsigned idleH[28] = {}, idleL[28] = {}; bool controlsReady = false; unsigned silenceL = 0, silenceR = 0;",

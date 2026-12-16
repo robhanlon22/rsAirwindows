@@ -38,7 +38,8 @@ impl Pole {
         self.filter(input, frequency)
     }
 
-    pub(crate) fn attenuate(&mut self, gain: f64) {
+    /// Scale position and angle together so a dormant pole keeps its phase.
+    pub fn attenuate(&mut self, gain: f64) {
         self.position = crate::noise::flush_tiny(self.position * gain);
         self.angle = crate::noise::flush_tiny(self.angle * gain);
     }

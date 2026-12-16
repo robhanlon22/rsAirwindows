@@ -53,7 +53,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             states.into_iter().map(String::from),
         );
     }
-    if matches!(kind, Filter::Variable) {
+    if matches!(kind, Filter::Variable | Filter::Angle) {
         for ch in channels.chars() {
             let guard = format!("if (fabs(inputSample{ch})<1.18e-23)");
             let count = format!(
@@ -65,6 +65,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
     }
     if matches!(kind, Filter::Angle) {
+        retire_idle(name, source, "", channels, "poles*32", 32)?;
         for ch in channels.chars() {
             let angle = format!("iirAngle{ch}[count]");
             let marker = format!("{angle} = (");
@@ -112,7 +113,14 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             ]
         });
         let frequency = if matches!(kind, Filter::Variable) {
-            retire_idle(name, source, band, channels)?;
+            retire_idle(
+                name,
+                source,
+                &band.to_string(),
+                channels,
+                &format!("{band}poles"),
+                28,
+            )?;
             format!("bezier[bezier{band}Freq]")
         } else {
             format!("{}Freq", band.to_ascii_lowercase())
@@ -152,8 +160,15 @@ pub(super) fn discharge(
 }
 
 /// The test host counts each inactive frame directly. Rust uses timestamps.
-fn retire_idle(name: &str, source: &mut String, band: char, channels: &str) -> io::Result<()> {
-    let marker = format!("for(int count = 0; count < {band}poles; count++) {{");
+fn retire_idle(
+    name: &str,
+    source: &mut String,
+    band: &str,
+    channels: &str,
+    poles: &str,
+    capacity: usize,
+) -> io::Result<()> {
+    let marker = format!("for(int count = 0; count < {poles}; count++) {{");
     check_occurrences(name, source, &marker, 1)?;
     let mut clear = String::new();
     let mut release = String::new();
@@ -166,7 +181,7 @@ fn retire_idle(name: &str, source: &mut String, band: char, channels: &str) -> i
         }
     }
     let update = format!(
-        "for (int count={band}poles; count<28; ++count) {{
+        "for (int count=(int)ceil({poles}); count<{capacity}; ++count) {{
             if (idle{band}[count] >= 2048) continue;
             if (++idle{band}[count] == 2048) {{ {clear} }}
             else {{ {release} }}

@@ -6,7 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
-- **ConsoleX3 and ConsoleX3Mono** release inactive filter stages during sustained silence. Brief pulses of filter depth could keep bringing back an earlier note.
+- **Holt and Holt2** clear tiny filter values when repeated retuning would otherwise push unused stages into the subnormal range.
+- **AngleFilter, ConsoleX3 and ConsoleX3Mono** release inactive filter stages during sustained silence. Brief pulses of filter depth could keep bringing back an earlier note.
 - **ConsoleX3 and ConsoleX3Mono** keep the low-pass fully bypassed at its maximum cutoff. They also skip interpolation when the controls are stationary.
 - **Dynamics3, ConsoleX3 and their mono versions** let the compressor release while the threshold is at bypass. Turning inverse compression back on after a long pause could produce a loud transient. Inverse compression also uses a lower noise floor to avoid hiss on silent channels and after loud notes.
 - **Dynamics3, Dynamics4 and their mono versions** start with unity gain after reset. Previously full compression could mute the first sample.

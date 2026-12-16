@@ -303,6 +303,7 @@ fn bypassed_lowpass_is_independent_of_depth() {
 
 #[test]
 fn sparse_filter_depth_does_not_preserve_a_silent_note() {
+    check_skipped_poles("AngleFilter", 3, &mut [0.5, 0.5, 1., 1.]);
     for name in ["ConsoleX3", "ConsoleX3Mono"] {
         let mut controls: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
         controls[13] = 0.5; // Neutral channel/bus mode
