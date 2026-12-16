@@ -25,6 +25,10 @@ pub(super) fn for_processor(name: &str) -> impl Iterator<Item = &'static Edit> {
 
 fn block_state(name: &str) -> &'static [Edit] {
     match name {
+        "Dynamics3" | "Dynamics3Mono" | "Dynamics4" | "Dynamics4Mono" => &[(
+            "double bezRez =",
+            "if (!detectorReady) {bezComp[bez_comp] = 1.0; detectorReady = true;}\n double bezRez =",
+        )],
         // Both constructors already initialize chaseMax. A local with the
         // same name was shadowing the detector at the start of every call.
         "Surge" => &[("double chaseMax = 0.0;", "")],
@@ -415,6 +419,10 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         | "ADClip9" | "Pockey" | "Deckwrecka" | "ToTape5" | "XBandpass" | "RingModulator" => {
             &[QUIET_LEFT, QUIET_RIGHT]
         }
+        "Dynamics3Mono" | "ConsoleX3Mono" => &[(
+            "inputSampleL = fpd * 1.18e-17;",
+            "inputSampleL = fpd * 1.18e-37;",
+        )],
         "RingModulatorMono" => &[("inputSample = fpd * 1.18e-17;", "inputSample = 0.0;")],
         "Dirt" | "Edge" => &[(
             "if (iirAmount < 0.00000001)",
@@ -463,7 +471,7 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         | "ZNotch" | "ZHighpass" | "ZBandpass" | "XRegion" | "ZRegion" | "ZRegion2"
         | "ZBandpass2" | "ZHighpass2" | "ZLowpass2" | "ZNotch2" | "LRConvolve3" | "BigAmp"
         | "FireAmp" | "GrindAmp" | "LeadAmp" | "LilAmp" | "MidAmp" | "CrickBass"
-        | "ZOutputStage" | "ZAcidLowpass" => &[
+        | "ZOutputStage" | "ZAcidLowpass" | "Dynamics3" | "ConsoleX3" => &[
             (
                 "inputSampleL = fpdL * 1.18e-17;",
                 "inputSampleL = fpdL * 1.18e-37;",

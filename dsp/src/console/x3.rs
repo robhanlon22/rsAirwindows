@@ -1,24 +1,24 @@
 //! Three four-band EQ passes surround a compressor and a tape stage.
 //! Stereo links the detector across channels. Each mono instance uses
 //! its own detector and the original, stronger EQ curve.
-use super::Timing;
 use super::strip::{ControlHistory, Correction, Transfer};
+use super::{
+    Timing,
+    compressor::{self, Detector, Response},
+};
 use crate::filters::angle::{VariableCut, cutoffs};
 
 #[derive(Debug)]
 struct Compression {
-    attack: Timing,
-    release: f64,
+    response: Response,
     compress: bool,
     bypass: bool,
 }
 
 impl Compression {
     fn new(scale: f64, [threshold, attack, release, mix]: [f64; 4]) -> Self {
-        let (attack, release) = Timing::compressor(scale, attack, release);
         Self {
-            attack,
-            release,
+            response: Response::new(scale, attack, release),
             compress: mix > 0.499999,
             bypass: threshold > 0.9999,
         }
@@ -160,79 +160,6 @@ impl Equalizer {
     }
 }
 
-#[derive(Debug)]
-struct Compressor {
-    phase: f64,
-    points: [f64; 3],
-    envelope: f64,
-    sum: f64,
-    gain: f64,
-}
-// The first frame sees the previous gain before the detector updates it.
-impl Default for Compressor {
-    fn default() -> Self {
-        Self {
-            gain: 1.0,
-            phase: 0.0,
-            points: [0.0; 3],
-            envelope: 0.0,
-            sum: 0.0,
-        }
-    }
-}
-
-impl Compressor {
-    fn detect(&mut self, level: f64, threshold: f64, settings: &Compression) {
-        let control = level.min(threshold.sqrt() * self.gain * 0.6180339887498949);
-        self.envelope = (self.envelope - settings.release).max(control);
-        self.sum += self.envelope * settings.attack.step;
-        if settings.attack.tick(&mut self.phase) {
-            self.points.rotate_left(1);
-            self.points[2] = std::mem::take(&mut self.sum);
-        }
-        let [old, mid, new] = self.points;
-        let t = self.phase;
-        let value = mid + old * (1.0 - t) * (1.0 - t) + mid * 2.0 * (1.0 - t) * t + new * t * t;
-        self.gain = 1.0 - value.min(0.9999);
-    }
-
-    fn process<const N: usize>(
-        &mut self,
-        input: [f64; N],
-        settings: &Compression,
-        levels: &Levels,
-    ) -> [f64; N] {
-        if settings.bypass {
-            return input;
-        }
-        // Keep the detector, gain reduction and mix on the same sample clock.
-        let threshold = levels.threshold;
-        let scaled = input.map(|x| {
-            if settings.compress {
-                x * (self.gain / threshold)
-            } else {
-                x / threshold
-            }
-        });
-        let level = if N == 1 {
-            scaled[0].abs()
-        } else {
-            scaled[0].abs().max(scaled[1].abs())
-        };
-        self.detect(level, threshold, settings);
-        let dry = levels.dry;
-        let wet = 1.0 - dry;
-        std::array::from_fn(|i| {
-            let signal = if settings.compress {
-                scaled[i] * wet * self.gain * threshold
-            } else {
-                scaled[i] / (0.1 + threshold) * wet / self.gain
-            };
-            crate::clip::soft_saturate(signal) + input[i] * dry * (1.0 - self.gain * wet)
-        })
-    }
-}
-
 #[derive(Debug, Default)]
 struct Channel {
     transfer: Transfer,
@@ -269,7 +196,7 @@ impl Channel {
 #[derive(Debug)]
 pub struct Strip<const N: usize> {
     smoother: Option<Smoother>,
-    compressor: Compressor,
+    compressor: Detector,
     channels: [Channel; N],
 }
 
@@ -277,7 +204,7 @@ impl<const N: usize> Default for Strip<N> {
     fn default() -> Self {
         Self {
             smoother: None,
-            compressor: Compressor::default(),
+            compressor: Detector::default(),
             channels: std::array::from_fn(|_| Channel::default()),
         }
     }
@@ -286,7 +213,7 @@ impl<const N: usize> Default for Strip<N> {
 impl<const N: usize> Strip<N> {
     pub fn reset(&mut self) {
         self.smoother = None;
-        self.compressor = Compressor::default();
+        self.compressor = Detector::default();
         for channel in &mut self.channels {
             channel.transfer = Transfer::default();
             channel.eq = Default::default();
@@ -335,8 +262,8 @@ impl<const N: usize> Strip<N> {
                 }
             }),
             width: [b - a, c - b, d - c].map(|width| 0.84 + width * 0.1666666),
-            threshold: (threshold + 0.6180339887498949).powf(2.0) * 1.618033988749895,
-            dry: (1.0 - (mix - 0.5).abs() * 2.0).powf(1.618033988749895),
+            threshold: compressor::threshold(threshold),
+            dry: compressor::dry_mix(mix),
             tape: tape * 3.0 + 1.0,
             lowpass,
             highpass,
@@ -362,9 +289,19 @@ impl<const N: usize> Strip<N> {
             .get_or_insert_with(|| Smoother::new(&settings.targets));
         let levels = smoother.advance(settings);
         let input = std::array::from_fn(|i| self.channels[i].input(frame[i], &levels, settings));
-        let processed: [f64; N] = self
-            .compressor
-            .process(input, &settings.compression, &levels);
+        let comp = &settings.compression;
+        let processed: [f64; N] = if comp.bypass {
+            self.compressor.release(&comp.response);
+            input
+        } else {
+            self.compressor.process_frame_peak(
+                input,
+                &comp.response,
+                levels.threshold,
+                levels.dry,
+                comp.compress,
+            )
+        };
         std::array::from_fn(|i| {
             self.channels[i].output(processed[i], &levels, settings, levels.output[i])
         })

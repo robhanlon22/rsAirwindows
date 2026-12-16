@@ -2,6 +2,7 @@
 //! so a processor can put a fader or an ultrasonic filter on either side.
 pub mod buss;
 pub mod channel;
+pub(crate) mod compressor;
 pub mod curve;
 pub mod desk;
 pub mod h;
@@ -48,12 +49,6 @@ impl Timing {
 
     fn smoothing(scale: f64, smooth: f64) -> Self {
         Self::new((((1.0 - smooth) * 0.25).powf(3.0) / scale).max(1e-5))
-    }
-
-    fn compressor(scale: f64, attack: f64, release: f64) -> (Self, f64) {
-        let rate = 2.0 / scale.powf(0.5 - (scale - 1.0) * 0.0375);
-        let speed = |x: f64, floor: f64| (((1.0 - x) * 0.4).powf(4.0) / scale).max(floor) / rate;
-        (Self::new(speed(attack, 0.0001)), speed(release, 1e-5))
     }
 
     fn tick(self, phase: &mut f64) -> bool {

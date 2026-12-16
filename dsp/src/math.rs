@@ -3,6 +3,12 @@ pub fn scale(sample_rate: f64) -> f64 {
     (1.0 / 44100.0) * sample_rate
 }
 
+/// Largest magnitude across the channels of a single frame.
+#[inline]
+pub(crate) fn peak<const N: usize>(frame: [f64; N]) -> f64 {
+    frame.into_iter().map(f64::abs).fold(0.0, f64::max)
+}
+
 /// Feedback release for a quiet input, independently on each channel.
 /// The peak decays over about 12 ms so zero crossings leave the feedback
 /// alone. Below one 16-bit step, gradually favor the incoming signal.

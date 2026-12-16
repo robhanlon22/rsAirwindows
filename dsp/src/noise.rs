@@ -47,14 +47,10 @@ impl Stereo {
     /// Keep the same random sequence, with a floor well above f64 subnormals.
     #[inline]
     pub fn high_gain_input(&self, left: f64, right: f64) -> [f64; 2] {
-        let guard = |sample: f64, seed: u32| {
-            if sample.abs() < DENORMAL_THRESHOLD {
-                f64::from(seed) * 1.18e-37
-            } else {
-                sample
-            }
-        };
-        [guard(left, self.left), guard(right, self.right)]
+        [
+            high_gain_denormal(left, self.left),
+            high_gain_denormal(right, self.right),
+        ]
     }
 
     // Both host precisions advance the generators, even when no noise is added.
@@ -216,6 +212,17 @@ pub fn flush_tiny(sample: f64) -> f64 {
 pub fn denormal(sample: f64, seed: u32) -> f64 {
     if sample.abs() < DENORMAL_THRESHOLD {
         f64::from(seed) * 1.18e-17
+    } else {
+        sample
+    }
+}
+
+/// Use a lower noise floor before a stage with extreme gain.
+/// Read the same seed as the standard guard, without advancing it.
+#[inline]
+pub fn high_gain_denormal(sample: f64, seed: u32) -> f64 {
+    if sample.abs() < DENORMAL_THRESHOLD {
+        f64::from(seed) * 1.18e-37
     } else {
         sample
     }
