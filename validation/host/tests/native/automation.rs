@@ -1,5 +1,5 @@
 //! Automation, overload recovery and latency regressions.
-use super::{find, load, load_small};
+use super::{find, load, load_small, render_in_blocks};
 use airwindows_catalog::CATALOG;
 use airwindows_host::Vst3;
 
@@ -663,6 +663,83 @@ fn a_quiet_pockey_channel_stays_quiet_while_the_other_is_driven() {
             render(&mut p, 44_100., &[0., level, 1.], &mut l, &mut r);
             assert!(l.iter().any(|x| x.abs() > 0.01));
             assert!(r.iter().all(|x| x.abs() < 1e-7), "DeRez {level}");
+        }
+    }
+}
+
+#[test]
+fn stationary_clocks_capture_the_same_frame_across_block_sizes() {
+    for (name, settings, rate, frames, width, trigger) in [
+        ("DeBez", &[0.234375, 0.5, 1.][..], 44_100., 12, 12, 0),
+        ("DeRez3", &[0.875, 1., 1.], 44_100., 540, 30, 511),
+        ("Pockey", &[1., 0., 1.], 44_100., 78, 3, 74),
+        // Set the cutoff to a sixth of a cycle per sample.
+        (
+            "ZAcidLowpass",
+            &[0.703125, 0., 1., 1., 0.1, 1.],
+            47_933.629_035_869_13,
+            24,
+            3,
+            5,
+        ),
+    ] {
+        for single in [false, true] {
+            let run = |n| {
+                let mut l = vec![0.; frames];
+                let mut r = l.clone();
+                l[trigger] = 0.5;
+                r[0] = -0.25;
+                render_in_blocks(find(name), settings, single, rate, n, &mut l, &mut r);
+                [l, r]
+            };
+            let split = run(1);
+            let grouped = run(width);
+            for (a, b) in split.iter().zip(&grouped) {
+                for (i, (x, y)) in a.iter().zip(b).enumerate() {
+                    assert!(
+                        (x - y).abs() < 1e-12,
+                        "{name} single={single} frame {i}: {x} vs {y}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn take_care_preserves_the_tick_before_a_rate_change() {
+    let mut p = load_small(find("TakeCare"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        let mut run = |width| {
+            p.reset();
+            let mut settings = [0., 0., 0., 0., 0.0546875, 0., 1., 1.];
+            let mut l = vec![0.; 14_368];
+            let mut r = l.clone();
+            l[0] = 0.5;
+            r[0] = -0.25;
+            // Four ticks at 1/9. Both schedules then change the rate
+            // over one frame and run until the first return.
+            for i in (0..28).step_by(width) {
+                render(
+                    &mut p,
+                    44_100.,
+                    &settings,
+                    &mut l[i..i + width],
+                    &mut r[i..i + width],
+                );
+            }
+            settings[4] = 0.5;
+            render(&mut p, 44_100., &settings, &mut l[28..29], &mut r[28..29]);
+            for (x, y) in l[29..].chunks_mut(512).zip(r[29..].chunks_mut(512)) {
+                render(&mut p, 44_100., &settings, x, y);
+            }
+            [l, r]
+        };
+        let split = run(1);
+        let grouped = run(28);
+        for (a, b) in split.iter().zip(grouped) {
+            assert!(a[14_358].abs() > 1e-4);
+            assert!(a.iter().eq(&b), "TakeCare moved the first echo");
         }
     }
 }

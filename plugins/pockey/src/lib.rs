@@ -79,7 +79,7 @@ impl Kernel<3> for State {
         let controls = self.controls.update([frequency, resolution]);
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = [*l, *r].map(noise::flush_tiny);
-            let [frequency, resolution] = controls.at(ramp);
+            let [frequency, resolution] = controls.at_or_hold(ramp);
             self.position += frequency;
             let advance = self.position > 1.0;
             if advance {

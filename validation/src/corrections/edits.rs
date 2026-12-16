@@ -57,20 +57,6 @@ fn block_state(name: &str) -> &'static [Edit] {
             ("countdown--; //every buffer we'll do one of the recalculations for prime buffer sizes",
              "countdown--; pendingStages--; }"),
         ],
-        "ChimeyGuitar" => &[(
-             "double bezRez = (bezRezA*temp)+(bezRezB*(1.0-temp));",
-             "double bezRez = bezRezA == bezRezB ? bezRezB : (bezRezA*temp)+(bezRezB*(1.0-temp));",
-        )],
-        "Fracture2" => &[
-            ("double density = (densityA*temp)+(densityB*(1.0-temp));",
-            "double density = densityA == densityB ? densityA : (densityA*temp)+(densityB*(1.0-temp));"),
-            ("double threshold = (thresholdA*temp)+(thresholdB*(1.0-temp));",
-            "double threshold = thresholdA == thresholdB ? thresholdA : (thresholdA*temp)+(thresholdB*(1.0-temp));"),
-            ("double output = (outputA*temp)+(outputB*(1.0-temp));",
-            "double output = outputA == outputB ? outputA : (outputA*temp)+(outputB*(1.0-temp));"),
-            ("double wet = (wetA*temp)+(wetB*(1.0-temp));",
-            "double wet = wetA == wetB ? wetA : (wetA*temp)+(wetB*(1.0-temp));"),
-        ],
         // Use the existing per-lane limit fields for the next target.
         // Re-arm only the polarity whose threshold changed.
         "OneCornerClip" => &[

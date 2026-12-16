@@ -32,9 +32,14 @@ impl Settings {
         }
     }
 
+    fn trim(self) -> f64 {
+        let half = self.cutoff * 0.5;
+        1.0 - half.powf(1.0 / half)
+    }
+
     fn interpolate(self, target: Self, ramp: ramp::Ramp) -> Self {
         Self {
-            cutoff: ramp.between(self.cutoff, target.cutoff),
+            cutoff: ramp.between_or_hold(self.cutoff, target.cutoff),
             over: ramp.between(self.over, target.over),
             under: ramp.between(self.under, target.under),
             meltdown: ramp.between(self.meltdown, target.meltdown),
@@ -89,14 +94,13 @@ impl Default for Split {
 }
 
 impl Split {
-    fn process(&mut self, input: [f64; 2], settings: Settings) -> [f64; 2] {
+    fn process(&mut self, input: [f64; 2], settings: Settings, trim: f64) -> [f64; 2] {
         self.phase += settings.cutoff;
         let advance = self.phase > 1.0;
         if advance {
             self.phase -= 1.0;
         }
-        let half = settings.cutoff * 0.5;
-        let t = self.phase * (1.0 - half.powf(1.0 / half));
+        let t = self.phase * trim;
         std::array::from_fn(|ch| self.curves[ch].sample(input[ch], settings, advance, t))
     }
 }
@@ -120,11 +124,13 @@ impl Kernel<6> for State {
     ) {
         let target = Settings::new(params, math::scale(rate));
         let previous = self.previous.replace(target).unwrap_or(target);
+        let fixed_trim = (previous.cutoff == target.cutoff).then(|| target.trim());
         let tuning = drive::OutputTuning::new(rate, (15500.0, 0.935), 1.0);
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);
             let settings = previous.interpolate(target, ramp);
-            let driven = self.split.process(input, settings);
+            let trim = fixed_trim.unwrap_or_else(|| settings.trim());
+            let driven = self.split.process(input, settings, trim);
             let shaped = self.output.process(driven, &tuning, drive::quintic);
             [*l, *r] = self
                 .noise
@@ -148,11 +154,11 @@ mod tests {
             drive: 0.1,
             output: 1.0,
         };
-        split.process([1.0, 0.0], settings);
-        split.process([2.0, 0.0], settings);
+        split.process([1.0, 0.0], settings, settings.trim());
+        split.process([2.0, 0.0], settings, settings.trim());
         assert_eq!(split.phase, 1.0);
         assert_eq!(split.curves[0].points, [0.5, 0.0, 0.0, 0.0]);
-        split.process([3.0, 0.0], settings);
+        split.process([3.0, 0.0], settings, settings.trim());
         assert_eq!(split.phase, 0.5);
         assert_eq!(split.curves[0].points, [2.5, 0.5, 0.0, 0.0]);
         assert_eq!(split.curves[1].points, [0.0; 4]);

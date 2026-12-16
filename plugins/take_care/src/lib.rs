@@ -236,7 +236,7 @@ impl Kernel<8> for State {
             let dry = self.noise.input(*l, *r);
             // The clock mode and interpolation trim belong to the block.
             // Only the rate itself follows the per-sample ramp.
-            let [step, gain, wet] = levels.at(ramp);
+            let [step, gain, wet] = levels.at_or_hold(ramp);
             clock.step = step;
             if let Some(input) = self.sampler.accumulate(dry, &clock) {
                 let vibrato = &mut self.modulation;
