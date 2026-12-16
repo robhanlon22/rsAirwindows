@@ -1,0 +1,100 @@
+//! A control move at the end of a note must not magnify old filter or
+//! delay samples. Exercise the two channels with different spectra.
+use super::{find, load_small};
+use airwindows_host::Vst3;
+
+fn check_tail(name: &str, control: &str, limit: f64) {
+    let d = find(name);
+    let mut plugin = load_small(d);
+    let index = d
+        .params
+        .iter()
+        .position(|p| p.name == control)
+        .expect("control");
+    let mut values: Vec<_> = d.params.iter().map(|p| p.default).collect();
+    for process in [Vst3::process, Vst3::process_f32] {
+        for rate in [44_100., 48_000., 88_200., 96_000., 132_300., 192_000.] {
+            // Test just inside the range as well as hard bypass. Include
+            // rises and cuts, excluding holds at the maximum shelf boost.
+            for (start, end) in [
+                (0., 1.),
+                (0.000051, 1.),
+                (0.01, 1.),
+                (0.5, 1.),
+                (0.999949, 0.),
+                (1., 0.000051),
+                (1., 0.5),
+            ] {
+                plugin.reset();
+                let mut left = [0.; 1024];
+                let mut right = left;
+                for (i, (l, r)) in left.iter_mut().zip(&mut right).enumerate() {
+                    if i < 512 {
+                        *l = (i as f64 * 0.028).sin() * 0.125;
+                        *r = -*l * 0.5;
+                    } else {
+                        *l = if i % 2 == 1 { 0.125 } else { -0.125 };
+                        *r = (i as f64 * 0.19).sin() * 0.08;
+                    }
+                }
+                values[index] = start;
+                process(&mut plugin, rate, &values, &mut left, &mut right);
+                left.fill(0.);
+                right.fill(0.);
+                values[index] = end;
+                process(&mut plugin, rate, &values, &mut left, &mut right);
+                for sample in left.into_iter().chain(right) {
+                    assert!(
+                        sample.abs() < limit,
+                        "{name} {control} {start} -> {end} at {rate} Hz returned {sample} on silence"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn changing_drive_does_not_amplify_a_delayed_note() {
+    for name in [
+        "Discontinuity",
+        "Distance3",
+        "ConsoleXChannel",
+        "ConsoleXPre",
+        "ConsoleXBuss",
+    ] {
+        check_tail(name, "Top dB", 0.125);
+    }
+    for name in [
+        "Discontapeity",
+        "ConsoleHChannel",
+        "ConsoleHPre",
+        "ConsoleX2Channel",
+        "ConsoleX2Pre",
+    ] {
+        check_tail(name, "More", 0.3);
+    }
+}
+
+#[test]
+fn moving_a_crossover_does_not_pump_the_filters() {
+    for (name, control) in [
+        ("Isolator2", "Freq"),
+        ("Isolator3", "Iso"),
+        ("Isolator3", "Q"),
+        ("ConsoleHBuss", "Hipass"),
+        ("ConsoleHBuss", "Lowpass"),
+        ("ConsoleXBuss", "Highpas"),
+        ("ConsoleXBuss", "Lowpass"),
+    ] {
+        check_tail(name, control, 0.2);
+    }
+}
+
+#[test]
+fn a_shelf_boost_does_not_retroactively_boost_the_other_bank() {
+    for name in ["Baxandall", "Baxandall2", "Baxandall3", "DubPlate2"] {
+        check_tail(name, "Bass", 0.25);
+        check_tail(name, "Treble", 0.25);
+    }
+}

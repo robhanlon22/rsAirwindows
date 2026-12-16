@@ -1,7 +1,51 @@
 //! Shared nonlinear delay and distance stages.
+
+/// A sample written in drive units. Convert from the original gain only
+/// when a read head crosses a change in level.
+#[derive(Clone, Copy, Debug)]
+pub struct ScaledFrame<const CHANNELS: usize> {
+    pub frame: [f64; CHANNELS],
+    scale: f64,
+}
+
+impl<const CHANNELS: usize> Default for ScaledFrame<CHANNELS> {
+    fn default() -> Self {
+        Self {
+            frame: [0.0; CHANNELS],
+            scale: 1.0,
+        }
+    }
+}
+
+impl<const CHANNELS: usize> ScaledFrame<CHANNELS> {
+    /// Record audio that already includes the given positive gain.
+    #[inline]
+    pub fn new(frame: [f64; CHANNELS], scale: f64) -> Self {
+        debug_assert!(scale > 0.0 && scale.is_finite());
+        Self { frame, scale }
+    }
+
+    /// Update a filter history in place when the gain changes.
+    pub fn rescale(&mut self, scale: f64) {
+        if self.scale != scale {
+            *self = Self::new(std::array::from_fn(|i| self.read(i, scale)), scale);
+        }
+    }
+
+    #[inline]
+    pub fn read(self, channel: usize, scale: f64) -> f64 {
+        let sample = self.frame[channel];
+        if self.scale == scale {
+            sample
+        } else {
+            (sample / self.scale) * scale
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Discontinuity<const LENGTH: usize = 90> {
-    history: [f64; LENGTH],
+    history: [ScaledFrame<1>; LENGTH],
     write: usize,
     position: f64,
 }
@@ -10,7 +54,7 @@ impl<const LENGTH: usize> Default for Discontinuity<LENGTH> {
     fn default() -> Self {
         const { assert!(LENGTH >= 2) };
         Self {
-            history: [0.0; LENGTH],
+            history: [ScaledFrame::default(); LENGTH],
             write: 1,
             position: 0.0,
         }
@@ -18,24 +62,33 @@ impl<const LENGTH: usize> Default for Discontinuity<LENGTH> {
 }
 
 impl Discontinuity {
-    pub fn gain(control: f32, sample_rate: f64) -> f64 {
-        let reference = f64::from(control) * 70.0 + 70.0;
+    pub fn gain(control: impl Into<f64>, sample_rate: f64) -> f64 {
+        let reference = control.into() * 70.0 + 70.0;
         7.5e-08 * 10.0f64.powf(reference / 20.0) * crate::math::scale(sample_rate)
     }
 }
 
 impl<const LENGTH: usize> Discontinuity<LENGTH> {
+    /// The short console and room taps use the same drive limit.
+    #[inline]
+    pub fn limited(&mut self, input: f64, gain: f64) -> f64 {
+        self.process_scaled((input * gain).clamp(-0.222, 0.222), gain) / gain
+    }
+
     /// Stop at one revolution. Discontapeity drives this tap directly,
     /// whereas the shorter console and room delays limit their input first.
-    pub fn process(&mut self, input: f64) -> f64 {
-        self.history[self.write] = input;
+    /// Input and output use the same positive gain.
+    #[inline]
+    pub fn process_scaled(&mut self, input: f64, gain: f64) -> f64 {
+        self.history[self.write] = ScaledFrame::new([input], gain);
         self.position = (self.position * 0.5 + (input * (input * 0.25 - 0.5) * 0.5).abs()).min(1.0);
         let offset = self.position * LENGTH as f64;
         let fraction = offset - offset.floor();
         let first = (self.write + LENGTH - offset as usize) % LENGTH;
         let second = (first + LENGTH - 1) % LENGTH;
         self.write = (self.write + 1) % LENGTH;
-        self.history[first] * (1.0 - fraction) + self.history[second] * fraction
+        self.history[first].read(0, gain) * (1.0 - fraction)
+            + self.history[second].read(0, gain) * fraction
     }
 }
 
@@ -71,10 +124,25 @@ impl FastDistance {
 mod tests {
     use super::*;
     #[test]
+    fn both_taps_recover_the_written_level_before_interpolation() {
+        let mut delay = Discontinuity::<8>::default();
+        // Pick a position that reads half of each previous tap after
+        // the next input of zero halves it.
+        delay.history[7] = ScaledFrame::new([0.25], 0.5);
+        delay.history[6] = ScaledFrame::new([-0.25], 1.);
+        for gain in [0.00001, 1., 3.] {
+            delay.position = 3.0 / 8.;
+            delay.write = 0;
+            let actual = delay.process_scaled(0., gain) / gain;
+            assert!((actual - 0.125).abs() < 1e-15);
+        }
+    }
+
+    #[test]
     fn driven_delay_stops_at_one_turn() {
         let mut delay = Discontinuity::<256>::default();
         for x in [1000.0, -500.0, 20.0] {
-            assert_eq!(delay.process(x), x);
+            assert_eq!(delay.process_scaled(x, 1.), x);
         }
         assert_eq!(delay.position, 1.0);
     }

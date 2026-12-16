@@ -5,15 +5,17 @@ use super::{
     x2::{Averages, Envelope},
 };
 use crate::{
-    filters::{Coefficients, Highpass, Lowpass, Response, limits::THREE, sections::RampedSection},
+    filters::{
+        integrator::{Bank, Pass},
+        limits::THREE,
+    },
     ramp,
 };
 
 #[derive(Debug, Default)]
 struct Cut {
-    stages: [RampedSection; 3],
+    bank: Bank<3>,
     engaged: bool,
-    retune: super::strip::Retune,
 }
 
 /// Position of a filter section in the buss signal path.
@@ -26,15 +28,9 @@ pub enum Stage {
 }
 
 impl Cut {
-    fn tune<R: Response>(&mut self, frequency: f64, engaged: bool) {
+    fn tune(&mut self, frequency: f64, engaged: bool, pass: Pass) {
         self.engaged = engaged;
-        let gain = self.retune.gain(frequency);
-        for (stage, q) in self.stages.iter_mut().zip(THREE) {
-            if gain < 1.0 {
-                stage.scale_history(gain);
-            }
-            stage.retune(Coefficients::tune::<R>(frequency, q));
-        }
+        self.bank.tune(frequency, THREE, pass);
     }
 
     fn process<const LIMIT: u16>(
@@ -43,17 +39,14 @@ impl Cut {
         input: [f64; 2],
         ramp: ramp::Ramp,
     ) -> [f64; 2] {
-        if matches!(position, Stage::Input) {
-            self.retune.advance();
-        }
-        let stage = &mut self.stages[position as usize];
+        let index = position as usize;
         if !self.engaged {
-            // The ramp keeps following the control even when the signal bypasses this cut.
-            stage.clear();
+            // Keep following the frequency control while bypassed.
+            self.bank.stages[index] = Default::default();
             return input;
         }
-        let filtered = stage.filter(input, ramp);
-        stage.bound::<LIMIT>();
+        let filtered = self.bank.filter(index, input, ramp);
+        self.bank.stages[index].bound::<LIMIT>();
         filtered
     }
 }
@@ -68,9 +61,9 @@ impl Cuts {
     fn tune(&mut self, highpass: f64, lowpass: f64, lowpass_enabled: bool, rate: f64) {
         let cutoff = |x: f64| ((x.powf(3.0) * 24000.0 + 10.0) / rate).min(0.495);
         self.highpass
-            .tune::<Highpass>(cutoff(highpass), highpass != 0.0);
+            .tune(cutoff(highpass), highpass != 0.0, Pass::High);
         self.lowpass
-            .tune::<Lowpass>(cutoff(lowpass), lowpass_enabled);
+            .tune(cutoff(lowpass), lowpass_enabled, Pass::Low);
     }
 
     pub fn tune_h(&mut self, highpass: f64, lowpass: f64, rate: f64) {

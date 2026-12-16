@@ -28,7 +28,7 @@ impl Kernel<1> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let output = std::array::from_fn(|i| {
-                let delayed = self.heads[i].process(dry[i] * drive);
+                let delayed = self.heads[i].process_scaled(dry[i] * drive, drive);
                 clip::soft_saturate(delayed / drive * gain) * 0.9239
             });
             [*l, *r] = self.noise.output(output, precision);

@@ -1,5 +1,7 @@
 //! Low- and high-pass banks, first-difference shaping and moving biquads.
-use super::{CoefficientRamp, Coefficients, Lowpass, Response, Section, limits::Direct};
+use super::{
+    CoefficientRamp, Coefficients, Lowpass, Response, Section, integrator, limits::Direct,
+};
 use crate::{ramp::Ramp, stages};
 
 type Frame = [f64; 2];
@@ -91,13 +93,6 @@ impl RampedSection {
         self.coefficients.retune(target);
     }
 
-    pub(crate) fn scale_history(&mut self, gain: f64) {
-        for channel in &mut self.section.history {
-            channel.z1 *= gain;
-            channel.z2 *= gain;
-        }
-    }
-
     /// Clear signal history without discarding the coefficient ramp.
     pub fn clear(&mut self) {
         self.section = Section::default();
@@ -116,34 +111,25 @@ impl RampedSection {
 
 /// The seven low-pass stages in Isolator2 and Isolator3.
 #[derive(Debug, Default)]
-pub struct IsolatorBank([RampedSection; 7]);
+pub struct IsolatorBank(integrator::Bank<7>);
 
 impl IsolatorBank {
     pub fn tune(&mut self, cutoff: f64, boost: f64) {
-        for (stage, q) in self.0.iter_mut().zip(super::limits::SEVEN) {
-            stage.retune(Coefficients::tune::<Lowpass>(cutoff, q * boost));
-        }
+        self.0.tune(
+            cutoff,
+            super::limits::SEVEN.map(|q| q * boost),
+            integrator::Pass::Low,
+        );
     }
 
     #[inline]
-    pub fn filter(&mut self, mut frame: Frame, ramp: Ramp) -> Frame {
-        for stage in &mut self.0 {
-            // Both endpoints are low-pass (or zero at startup). Only the
-            // first numerator coefficient needs to be interpolated.
-            let CoefficientRamp { start, end, .. } = &stage.coefficients;
-            let gain = ramp.between(start.feedforward[0], end.feedforward[0]);
-            let coefficients = Coefficients {
-                feedforward: [gain, 2.0 * gain, gain],
-                feedback: std::array::from_fn(|i| ramp.between(start.feedback[i], end.feedback[i])),
-            };
-            frame = stage.section.filter(frame, coefficients);
-        }
-        frame
+    pub fn filter(&mut self, frame: Frame, ramp: Ramp) -> Frame {
+        self.0.cascade(frame, ramp)
     }
 
     #[inline]
     pub fn bound<const LIMIT: u16>(&mut self) {
-        for stage in &mut self.0 {
+        for stage in &mut self.0.stages {
             stage.bound::<LIMIT>();
         }
     }
@@ -178,23 +164,23 @@ mod tests {
     use crate::ramp;
 
     #[test]
-    fn isolator_matches_full_interpolation_from_startup_in_both_directions() {
-        let mut bank = super::IsolatorBank::default();
-        let mut reference: [RampedSection; 7] = Default::default();
+    fn fixed_isolator_matches_the_original_seven_biquads() {
         for (cutoff, boost) in [(0.4999, 1.0), (0.00025, 2.0), (0.193, 1.25)] {
+            let mut bank = super::IsolatorBank::default();
             bank.tune(cutoff, boost);
-            for (stage, tuned) in reference.iter_mut().zip(&bank.0) {
-                stage.coefficients = tuned.coefficients;
+            let mut reference: [RampedSection; 7] = Default::default();
+            for (stage, q) in reference.iter_mut().zip(crate::filters::limits::SEVEN) {
+                stage.retune(Coefficients::tune::<Lowpass>(cutoff, q * boost));
             }
-            for (_, _, step) in ramp::frames(&mut [0.0; 127], &mut [0.0; 127]) {
-                let input = [0.75, -0.123];
+            for (i, (_, step)) in ramp::mono_frames(&mut vec![0.; 8192]).enumerate() {
+                let input = [if i == 0 { 1. } else { 0. }, (i as f64 * 0.017).sin() * 0.5];
+                let actual = bank.filter(input, step);
                 let expected = reference
                     .iter_mut()
-                    .fold(input, |frame, stage| stage.filter(frame, step));
-                assert_eq!(
-                    bank.filter(input, step).map(f64::to_bits),
-                    expected.map(f64::to_bits)
-                );
+                    .fold(input, |x, stage| stage.filter(x, step));
+                for (x, y) in actual.into_iter().zip(expected) {
+                    assert!((x - y).abs() < 1e-8, "{cutoff} {boost} {i}: {x} vs {y}");
+                }
             }
         }
     }

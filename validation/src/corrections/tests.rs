@@ -505,3 +505,47 @@ fn quantizer_and_monitor_corrections_require_the_original_control_paths() {
     let mut reversed = paths("Ditherbox", "case 14: case 12:", "case 12: case 14:");
     assert!(apply_corrections("Ditherbox", &mut reversed).is_err());
 }
+
+#[test]
+fn shelf_correction_checks_every_state_in_each_method() {
+    use std::fmt::Write as _;
+
+    let name = "Baxandall2";
+    let mut method = String::from(
+        "double trebleGain = 1.; double bassGain = 1.;\nwhile (--sampleFrames >= 0) {\n",
+    );
+    for band in ["treble", "bass"] {
+        for bank in ['A', 'B'] {
+            for ch in ['L', 'R'] {
+                for index in [7, 8] {
+                    writeln!(
+                        method,
+                        "{band}{bank}{ch}[{index}] = (inputSample{ch} * 0.5);"
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+    method.push('}');
+    assert!(needs_correction(name, Profile::default()));
+    assert!(!needs_correction(
+        name,
+        Profile {
+            upstream: true,
+            ..Profile::default()
+        }
+    ));
+    let mut all = paths(name, &method, &method);
+    apply_corrections(name, &mut all).unwrap();
+    assert_eq!(all.matches("static Shelf ").count(), 16);
+    let missing = method.replace("bassBR[8]", "bassBR[7]");
+    for mut input in [
+        paths(name, &missing, &method),
+        paths(name, &method, &missing),
+    ] {
+        let original = input.clone();
+        assert!(apply_corrections(name, &mut input).is_err());
+        assert_eq!(input, original);
+    }
+}

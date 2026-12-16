@@ -6,6 +6,10 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Isolator2, Isolator3, ConsoleHBuss and ConsoleXBuss** keep filter energy under control during fast sweeps. A cutoff change at the end of a note could produce a burst hundreds of times above full scale. The filters retain their response at fixed settings.
+- **Baxandall, Baxandall2, Baxandall3 and DubPlate2** keep the two alternating filter banks at the correct level when a shelf moves. Baxandall2 still offers up to 24 dB of boost. Leave room for peaks.
+- **Discontinuity, Distance3, ConsoleXChannel, ConsoleXPre, ConsoleXBuss, kCathedral3 and kGuitarHall** preserve the level of delayed samples when Top dB changes. Lowering it used to amplify an earlier sample by the entire gain change. The same fix applies to More in **Discontapeity, ConsoleHChannel, ConsoleHPre, ConsoleX2Channel and ConsoleX2Pre**.
+
 - **BezEQ2** no longer amplifies delayed highs when Mid rises from near zero. The previous build could emit a sample thousands of times above full scale. Mid at zero now leaves Treble audible. Recheck presets that used the old shared mute. Moving the crossovers can no longer bring back audio from a previous delay setting.
 
 - **ADClip8** reports six samples of latency in every mode. Changing Mode can no longer drop frames or replay a note from a deeper clipping stage. Boost, Atten and Ceiling follow the frame that entered the plug-in. Mode remains automatable.

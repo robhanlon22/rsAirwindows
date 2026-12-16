@@ -143,6 +143,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ChorusEnsemble | Limit the four read heads to the most recent write when Range is short. |
 | StereoEnsemble | Move the read taps while the twelve original buffers keep their full lengths. Rust reads the same taps from one stereo history. |
 | TakeCare | Start each newly exposed slot at zero. Interpolate across the end of the ring using both neighboring samples. |
+| Isolator2, Isolator3, ConsoleHBuss and ConsoleXBuss | Solve both trapezoidal filters independently on each sample. Interpolate their outputs and normalized integrator values. Rust instead interpolates the precomputed coefficients that update the integrators. |
+| Baxandall, Baxandall2, Baxandall3 and DubPlate2 | Keep the original biquads and convert the sum and difference of their two state values when the shelf changes. Reduce stored levels on a gain increase. Rust uses normalized integrators throughout. |
+| Discontinuity, Distance3, ConsoleXChannel, ConsoleXPre, ConsoleXBuss, kCathedral3, kGuitarHall, Discontapeity, ConsoleHChannel, ConsoleHPre, ConsoleX2Channel and ConsoleX2Pre | Convert every delay line when Top dB or More changes. Rust converts the two samples at each read head before interpolation. |
 | Disintegrate | Retain the full read window at short BufSize, retire idle layers and release a closed output filter. Preserve levels when Top dB changes. The reference converts the full buffer, while Rust converts only the taps it reads. |
 | Distance | Rescale the last sample and slope by the ratio of the new slew scale to the previous one. The two postfilters already store unscaled audio. |
 | Distance2 | Remove the zero-input response of the asymmetric drive after matching its slew limits, gain and smoothing. |

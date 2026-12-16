@@ -16,31 +16,7 @@ const LIMIT: f64 = 0.222;
 const HISTORY: usize = (LIMIT * (0.5 + LIMIT * 0.25) * MAX_LENGTH as f64) as usize + 2;
 type Frame = [f64; 2];
 
-/// Top dB affects both channels. Record its scale once per frame and
-/// convert only the samples that the moving read heads actually visit.
-#[derive(Debug, Clone, Copy)]
-struct Tap {
-    frame: Frame,
-    scale: f64,
-}
-impl Default for Tap {
-    fn default() -> Self {
-        Self {
-            frame: [0.; 2],
-            scale: 1.,
-        }
-    }
-}
-impl Tap {
-    fn read(self, ch: usize, scale: f64) -> f64 {
-        let sample = self.frame[ch];
-        if self.scale == scale {
-            sample
-        } else {
-            (sample / self.scale) * scale
-        }
-    }
-}
+type Tap = airwindows_dsp::propagation::ScaledFrame<2>;
 
 struct Settings {
     gain: f64,
@@ -75,10 +51,7 @@ impl Layer {
     }
     fn process(&mut self, input: Frame, settings: &Settings) -> Frame {
         let frame = input.map(|sample| (sample * settings.boost).clamp(-LIMIT, LIMIT));
-        self.taps.push(Tap {
-            frame,
-            scale: settings.gain,
-        });
+        self.taps.push(Tap::new(frame, settings.gain));
         std::array::from_fn(|ch| {
             let offset = self.motion[ch].advance(frame[ch], settings);
             let age = offset as usize;
@@ -147,10 +120,7 @@ impl Kernel<5> for State {
         };
         self.depth
             .advance(layers, left.len(), |i| self.layers[i].reset());
-        if self.output.scale != gain {
-            self.output.frame = std::array::from_fn(|i| self.output.read(i, gain));
-            self.output.scale = gain;
-        }
+        self.output.rescale(gain);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let processed = self.process(dry, &settings);

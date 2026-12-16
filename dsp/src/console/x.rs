@@ -6,6 +6,7 @@ use crate::{
     biquad::TransposedState,
     filters::{Coefficients, Highpass, Lowpass, kalman, limits::THREE, parametric},
     math, noise,
+    propagation::Discontinuity,
     ramp::Ramp,
 };
 use std::f64::consts::FRAC_PI_2;
@@ -257,41 +258,6 @@ impl Faders {
     }
 }
 
-const DELAY: i32 = 90;
-
-#[derive(Debug)]
-struct TopDb {
-    samples: [f64; DELAY as usize],
-    cursor: i32,
-    position: f64,
-}
-
-impl Default for TopDb {
-    fn default() -> Self {
-        Self {
-            samples: [0.0; DELAY as usize],
-            cursor: 1,
-            position: 0.0,
-        }
-    }
-}
-
-impl TopDb {
-    fn process(&mut self, sample: f64, gain: f64) -> f64 {
-        let x = (sample * gain).clamp(-0.222, 0.222);
-        self.samples[self.cursor as usize] = x;
-        self.position = self.position * 0.5 + (x * (x * 0.25 - 0.5) * 0.5).abs();
-        let delay = self.position * f64::from(DELAY);
-        let offset = delay.floor() as i32;
-        let fraction = delay - f64::from(offset);
-        let read = self.cursor - offset;
-        let first = self.samples[read.rem_euclid(DELAY) as usize];
-        let second = self.samples[(read - 1).rem_euclid(DELAY) as usize];
-        self.cursor = (self.cursor + 1) % DELAY;
-        (first * (1.0 - fraction) + second * fraction) / gain
-    }
-}
-
 #[derive(Debug)]
 pub struct Block {
     air: air::Tuning,
@@ -321,7 +287,7 @@ pub struct Mixer {
     fire: Dynamics,
     stone: Dynamics,
     faders: Faders,
-    top_db: [TopDb; 2],
+    top_db: [Discontinuity; 2],
 }
 
 impl Mixer {
@@ -389,7 +355,6 @@ impl Mixer {
         self.faders.stone.set(stone * 2.0);
         self.faders.pan.set(pan);
         self.faders.output.set(fader * 2.0);
-        let reference = top_db * 70.0 + 70.0;
         Block {
             air: air::Tuning::new(scale),
             range: 1.0 - range.powf(2.0) / scale,
@@ -403,7 +368,7 @@ impl Mixer {
                 [sg_threshold, sg_ratio, sg_sustain, sg_release],
                 scale,
             ),
-            top_db: 7.5e-08 * 10.0_f64.powf(reference / 20.0) * scale,
+            top_db: Discontinuity::gain(top_db, rate),
         }
     }
 
@@ -451,7 +416,7 @@ impl Mixer {
     #[inline(always)]
     fn finish(&mut self, mix: [f64; 2], ramp: Ramp, block: &Block, trim: f64) -> [f64; 2] {
         let frame = self.faders.apply(mix, ramp, trim);
-        std::array::from_fn(|i| self.top_db[i].process(frame[i], block.top_db))
+        std::array::from_fn(|i| self.top_db[i].limited(frame[i], block.top_db))
     }
 
     #[inline(always)]
