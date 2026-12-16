@@ -134,6 +134,12 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
             *source = source.replace(&marker, &format!("(randy * 0.5 * {channel}"));
         }
     }
+    if name == "BrassRider" {
+        for &(marker, replacement) in edits::BRASS_WINDOWS {
+            check_occurrences(name, source, marker, 2)?;
+            *source = source.replace(marker, replacement);
+        }
+    }
     if MATRIX_REVERBS.contains(&name) {
         repair_matrix_stage(name, source)?;
     }

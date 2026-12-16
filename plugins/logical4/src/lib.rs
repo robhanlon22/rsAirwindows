@@ -31,6 +31,30 @@ struct Response {
     rate: f64,
 }
 
+impl Response {
+    fn stages(speed: f32, scale: f64) -> [Self; 3] {
+        let attack = 10.0 / (f64::from(speed * speed) * 99.0 + 1.0).sqrt();
+        let first = 0.000782 * attack / scale;
+        let second = 0.000819 * attack / scale;
+        let third = 0.000857 / scale;
+        // The third stage applies attack only to its new contribution.
+        [
+            Response {
+                retention: 1.0 - first,
+                rate: first,
+            },
+            Response {
+                retention: 1.0 - second,
+                rate: second,
+            },
+            Response {
+                retention: 1.0 - third,
+                rate: third * attack,
+            },
+        ]
+    }
+}
+
 struct Detector {
     target: f64,
     previous: f64,
@@ -64,9 +88,9 @@ struct Channel {
 impl Default for Channel {
     fn default() -> Self {
         Self {
-            supply: Default::default(),
-            positive: Default::default(),
-            negative: Default::default(),
+            supply: sag::Supply::default(),
+            positive: Detector::default(),
+            negative: Detector::default(),
             gains: [[1.0; 2]; 2],
         }
     }
@@ -74,14 +98,14 @@ impl Default for Channel {
 impl Channel {
     fn reset(&mut self) {
         self.supply.reset();
-        self.positive = Default::default();
-        self.negative = Default::default();
+        self.positive = Detector::default();
+        self.negative = Detector::default();
         self.gains = [[1.0; 2]; 2];
     }
-    fn sag(&mut self, x: f64, cursor: usize, delay: usize) -> f64 {
+    fn sag(&mut self, x: f64, delay: usize) -> f64 {
         let [[ap, an], [bp, bn]] = self.gains;
         let intensity = 0.0445556 - (ap + bp + an + bn) * 0.0033002236853241027;
-        self.supply.apply(x, cursor, delay, intensity)
+        self.supply.apply(x, delay, intensity)
     }
     fn compress(&mut self, x: f64, other: &mut Channel, lane: usize, response: &Response) -> f64 {
         let (positive, pos_mix) = self.positive.follow(x, response.rate);
@@ -102,7 +126,6 @@ impl Channel {
 struct State {
     stages: [[Channel; 2]; 3],
     lane: usize,
-    cursor: usize,
     noise: noise::Stereo,
 }
 impl Kernel<5> for State {
@@ -111,8 +134,7 @@ impl Kernel<5> for State {
             channel.reset();
         }
         self.lane = 0;
-        self.cursor = 0;
-        self.noise = Default::default();
+        self.noise = noise::Stereo::default();
     }
     fn render(
         &mut self,
@@ -126,46 +148,30 @@ impl Kernel<5> for State {
         let scale = math::scale(rate);
         let drive = 10.0_f64.powf(-(f64::from(threshold) * 40.0 - 20.0) / 20.0);
         let output = 10.0_f64.powf((f64::from(makeup) * 40.0 - 20.0) / 20.0);
-        let attack = 10.0 / (f64::from(speed * speed) * 99.0 + 1.0).sqrt();
-        let a = 0.000782 * attack / scale;
-        let b = 0.000819 * attack / scale;
-        let c = 0.000857 / scale;
-        // The third stage applies attack only to its new contribution.
-        let responses = [
-            Response {
-                retention: 1.0 - a,
-                rate: a,
-            },
-            Response {
-                retention: 1.0 - b,
-                rate: b,
-            },
-            Response {
-                retention: 1.0 - c,
-                rate: c * attack,
-            },
-        ];
+        let responses = Response::stages(speed, scale);
         let delay = ((2.42 * scale) as usize).clamp(1, 498);
         let depth = ((f64::from(ratio * ratio) * 15.0 + 1.0).sqrt() - 1.0).clamp(0.0, 2.99999);
         let last = depth as usize;
         let blend = depth.fract();
         for (l, r) in left.iter_mut().zip(right) {
-            self.cursor = self.cursor.checked_sub(1).unwrap_or(SPAN);
             let mut frame = self.noise.input(*l, *r);
             let dry = frame.map(|v| f64::from(v as f32));
             let mut previous = dry;
             let mut current = dry;
-            for (i, [a, b]) in self.stages[..=last].iter_mut().enumerate() {
+            for (i, [left_channel, right_channel]) in self.stages[..=last].iter_mut().enumerate() {
                 let gain = if i == 0 { drive } else { 1.0 };
-                let x = a.sag(frame[0], self.cursor, delay) * gain;
-                let y = b.sag(frame[1], self.cursor, delay) * gain;
+                let left_input = left_channel.sag(frame[0], delay) * gain;
+                let right_input = right_channel.sag(frame[1], delay) * gain;
                 // Both sag calculations precede the cross-linked gain updates.
                 frame = [
-                    a.compress(x, b, self.lane, &responses[i]),
-                    b.compress(y, a, self.lane, &responses[i]),
+                    left_channel.compress(left_input, right_channel, self.lane, &responses[i]),
+                    right_channel.compress(right_input, left_channel, self.lane, &responses[i]),
                 ];
                 previous = current;
                 current = frame.map(|v| v / drive);
+            }
+            for channel in self.stages[last + 1..].iter_mut().flatten() {
+                channel.supply.skip();
             }
             self.lane ^= 1;
             let processed = std::array::from_fn(|i| {

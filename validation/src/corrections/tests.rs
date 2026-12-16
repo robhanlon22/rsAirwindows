@@ -1,4 +1,5 @@
 use super::*;
+
 #[test]
 fn only_corrected_profiles_patch_both_precision_paths() {
     let name = "EveryConsole";
@@ -66,10 +67,12 @@ fn logical4_keeps_left_and_right_detectors_independent() {
         "\t\t\t\tcalcpos = pow((1.0/targetposCR),2);"
     );
     let left = right.replace("targetposCR", "targetposCL");
-    let method = format!("{left}\n{right}");
+    let counter = "if (gcount < 0 || gcount > 499) {gcount = 499;}";
+    let method = format!("{counter}\n{left}\n{right}");
     let mut source = paths("Logical4", &method, &method);
     apply_corrections("Logical4", &mut source)
         .expect("both right detector updates must be present");
+    assert_eq!(source.matches("gcount >= 499) {gcount = 498;}").count(), 2);
     assert_eq!(source.matches(&left).count(), 2);
     assert_eq!(source.matches("targetposCR +=").count(), 2);
 }

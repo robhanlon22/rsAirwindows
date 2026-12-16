@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **BrassRider** can no longer invert the signal after a dry passage. Dry/Wet now limits the output gain without changing the detector history. Recheck levels on sessions that automate the mix.
+- **PowerSag2** now tracks the full 16,384-sample window at maximum Range. Sustained sounds can be much quieter at that setting. Changing Range uses the actual recent samples. **PowerSag**, **Logical4**, **Cabs** and **BussColors4** now retire each level reading once as their buffers wrap.
 - **Melt** and **PurestEcho** no longer drop a sample at startup and on each delay wrap. Existing sessions may sound different, especially on transients. Melt also recovers from sustained overload that could turn its damping into runaway feedback.
 - The Rust processing API treats subnormal input as silence at the selected precision, matching the AU and VST3 adapters. This stops **DeRez**, **DeRez2** and **DitherMeDiskers** from turning those values into quantization steps.
 - AU and VST3 now ignore redundant control changes when dividing a render into blocks. A later VST3 bypass point can no longer change the sound before that point. A direct AU write supersedes an earlier queued write to the same control at frame zero.

@@ -14,7 +14,6 @@ const SPAN: usize = 4000;
 #[derive(Default)]
 struct State {
     supplies: [sag::Supply<SPAN>; 2],
-    cursor: usize,
     noise: noise::Stereo,
 }
 
@@ -23,8 +22,7 @@ impl Kernel<2> for State {
         for supply in &mut self.supplies {
             supply.reset();
         }
-        self.noise = Default::default();
-        self.cursor = 0;
+        self.noise = noise::Stereo::default();
     }
 
     fn render(
@@ -40,10 +38,8 @@ impl Kernel<2> for State {
         let delay = (speed.powf(2.0) * 3900.0) as usize + 1;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let frame = std::array::from_fn(|ch| {
-                self.supplies[ch].apply(dry[ch], self.cursor, delay, intensity)
-            });
-            self.cursor = self.cursor.checked_sub(1).unwrap_or(SPAN);
+            let frame =
+                std::array::from_fn(|ch| self.supplies[ch].apply(dry[ch], delay, intensity));
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

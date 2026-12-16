@@ -1,7 +1,7 @@
 //! BussColors4 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, clip, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, clip, math, noise, sag};
 
 const MODES: Menu = Menu::new(&[
     "Dark", "Rock", "Lush", "Vibe", "Holo", "Punch", "Steel", "Tube",
@@ -81,9 +81,7 @@ impl Settings {
 
 struct Channel {
     history: [f64; 154], // the direct sample plus 34 taps at 4.5x spacing
-    envelope: [f64; 89],
-    position: usize,
-    control: f64,
+    envelope: sag::Envelope<44>,
     slow_level: f64,
 }
 
@@ -91,9 +89,7 @@ impl Default for Channel {
     fn default() -> Self {
         Self {
             history: [0.0; 154],
-            envelope: [0.0; 89],
-            position: 0,
-            control: 0.0,
+            envelope: sag::Envelope::default(),
             slow_level: 0.0,
         }
     }
@@ -111,17 +107,9 @@ impl Channel {
         if sample > 0.0 { shaped } else { -shaped }
     }
 
-    // Keep the original inclusive 44..0 traversal, including the shared
-    // endpoint of the mirrored level history.
     fn response_level(&mut self, sample: f64, window: usize) -> f64 {
-        let i = self.position;
-        self.envelope[i] = sample.abs();
-        self.envelope[i + 44] = self.envelope[i];
-        self.control += self.envelope[i] / window as f64;
-        self.control -= self.envelope[i + window] / window as f64;
-        self.control = (self.control - 1e-6).clamp(0.0, 100.0);
-        self.position = i.checked_sub(1).unwrap_or(44);
-        self.control / window as f64 * (2.5 + self.slow_level)
+        let level = self.envelope.response(sample, window, 1e-6, 100.);
+        level / window as f64 * (2.5 + self.slow_level)
     }
 
     fn convolve(&mut self, sample: f64, level: f64, settings: &Settings) -> f64 {
