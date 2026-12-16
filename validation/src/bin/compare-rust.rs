@@ -43,7 +43,7 @@ fn main() -> io::Result<()> {
     let run = Run::parse();
     let selected: Vec<_> = select(&run.effects)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?
-        .map(|(desc, _)| desc)
+        .map(|entry| entry.metadata)
         .collect();
     let index = run.directory.join("catalog.txt");
     let names = selected

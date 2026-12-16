@@ -1,4 +1,5 @@
 //! Build isolated AU and VST3 libraries and audit their compiler inputs.
+use airwindows_catalog::Entry;
 use std::env;
 use std::fs;
 use std::io;
@@ -26,11 +27,10 @@ fn standalone_flags(root: &Path, home: &Path, encoded: &str, plain: &str) -> Str
 
 // A feature applies to all selected packages in this one Cargo invocation.
 // Separate target directories prevent the second format replacing the first.
-fn select_targets(command: &mut Command, modules: &[&str], format: &str) {
+fn select_targets(command: &mut Command, effects: &[Entry], format: &str) {
     command.args(["--lib", "--no-default-features", "--features", format]);
-    for module in modules {
-        let package = format!("rs-{}", module.replace('_', "-"));
-        command.arg("--package").arg(package);
+    for effect in effects {
+        command.arg("--package").arg(effect.package_name());
     }
 }
 
@@ -41,19 +41,19 @@ pub(super) struct Artifacts {
 }
 
 impl Artifacts {
-    pub(super) fn binary(&self, module: &str, format: &str) -> PathBuf {
+    pub(super) fn binary(&self, effect: Entry, format: &str) -> PathBuf {
         self.root
             .join(format)
             .join(&self.target)
             .join("plugin")
-            .join(format!("librs_{module}.dylib"))
+            .join(effect.library_name())
     }
 }
 
 pub(super) fn compile(
     root: &Path,
     work: &Path,
-    modules: &[&str],
+    effects: &[Entry],
     formats: &[&str],
 ) -> io::Result<Artifacts> {
     let target = format!("{}-apple-darwin", env::consts::ARCH);
@@ -79,7 +79,7 @@ pub(super) fn compile(
                 "--target-dir",
             ])
             .arg(work.join(format));
-        select_targets(&mut command, modules, format);
+        select_targets(&mut command, effects, format);
         if !command.status()?.success() {
             return Err(io::Error::other(format!(
                 "standalone {format} compilation failed"
@@ -157,7 +157,10 @@ mod tests {
     #[test]
     fn selects_only_requested_packages_and_formats() {
         let mut command = Command::new("cargo");
-        select_targets(&mut command, &["purest_gain", "slew4"], "au");
+        let effects: Vec<_> = airwindows_catalog::select(&["PurestGain".into(), "Slew4".into()])
+            .expect("known effect names")
+            .collect();
+        select_targets(&mut command, &effects, "au");
         assert!(command.get_args().eq([
             "--lib",
             "--no-default-features",
@@ -173,11 +176,11 @@ mod tests {
             target: "aarch64-apple-darwin".into(),
         };
         assert_eq!(
-            artifacts.binary("slew4", "au"),
+            artifacts.binary(effects[1], "au"),
             Path::new("target/standalone/au/aarch64-apple-darwin/plugin/librs_slew4.dylib")
         );
         assert_eq!(
-            artifacts.binary("slew4", "vst3"),
+            artifacts.binary(effects[1], "vst3"),
             Path::new("target/standalone/vst3/aarch64-apple-darwin/plugin/librs_slew4.dylib")
         );
     }

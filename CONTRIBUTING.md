@@ -4,7 +4,7 @@ Develop against this workspace. The original Airwindows repository is maintained
 
 For an upstream sync or a single-effect backport, use [`$airwindows-sync`](.agents/skills/airwindows-sync/SKILL.md). It includes a read-only inventory of changes between two upstream commits, the Rust porting workflow and the checks for both Mac plug-in formats.
 
-Run `cargo xtask` to list the [workspace tasks](xtask/src/main.rs). The runner uses the pinned Rust toolchain and needs no separate installation. Append `--help` to a task to see its options. Both packaging and [macOS CI](.github/workflows/rust.yml) run `cargo xtask check` to check formatting and run Clippy. Use `cargo xtask check --format` to apply formatting first.
+Run `cargo xtask` to list the [workspace tasks](xtask/src/main.rs). The runner uses the pinned Rust toolchain and needs no separate installation. Append `--help` to a task to see its options. Run `cargo xtask check` for the same formatting and Clippy checks as [macOS CI](.github/workflows/rust.yml). Use `cargo xtask check --format` to apply formatting first.
 
 All crates inherit Rust 2024 and the [workspace lints](Cargo.toml), adapted from [BeautifulRust](https://github.com/morganlinton/BeautifulRust). Keep conversions that deliberately round or quantize a signal explicit. For an intentional exception, use a narrowly scoped `#[expect(..., reason = "...")]` and explain the behavior being preserved.
 
@@ -36,7 +36,7 @@ Use [PurestGain](plugins/purest_gain/) as a template. The effect owns its signal
 1. Create `plugins/<stem>/` using snake case for the directory (`purest_gain`) and hyphens for the package name (`rs-purest-gain`). Copy the [manifest](plugins/purest_gain/Cargo.toml) and set the package name. The library is a `cdylib` with optional `au` and `vst3` features.
 2. In [src/metadata.rs](plugins/purest_gain/src/metadata.rs), define `METADATA` with the canonical upstream name, a unique six-byte ID, ordered controls and latency. Keep any display and menu selectors here so the kernel and both hosts use the same mappings. `Metadata::plugin_name()` adds the `rs` prefix.
 3. In [src/lib.rs](plugins/purest_gain/src/lib.rs), declare the plug-in once with [`airwindows_dsp::plugin!`](dsp/src/descriptor.rs). Pass `stereo` for `Kernel<N>` or `mono` for `MonoKernel<N>`, the kernel type and the metadata. The mono adapter runs one history per channel. [SampleUndelay](plugins/sample_undelay/src/lib.rs) shows how to use `Dual` for a stereo host with a one-channel kernel.
-4. Register the metadata module by path in the [catalog](catalog/src/lib.rs). Add the module name to `MODULES` and its `METADATA` to `CATALOG` at the same index. Preserve the existing order. The catalog depends only on `airwindows-dsp`.
+4. Register the metadata module by path in the [catalog](catalog/src/lib.rs). Add the module name once in `catalog!(...)`. Each entry uses that name for the crate directory and reads `METADATA` from the same module. Preserve the existing order. The catalog depends only on `airwindows-dsp`.
 5. Update the [catalog completeness test](catalog/tests/catalog.rs) and [document the effect](#update-the-plug-in-manual). Run `cargo check -p rs-purest-gain --lib` with the new package name to update `Cargo.lock` before the locked checks.
 
 For example, [Balanced](plugins/balanced/src/metadata.rs) shares the `shift` function between the readout and the kernel. Its [library](plugins/balanced/src/lib.rs) binds the control count and channel layout at compile time.
@@ -135,7 +135,8 @@ STRESS_BLOCKS=512 cargo test --locked --release -p airwindows-host --tests -- --
 `cargo xtask verify` opens the bundles built by `cargo xtask package`. Pass
 the same format, output directory and effect names to both commands.
 Each effect’s test executable compares its kernel with the AU and both VST3
-precisions, including a reset and replay. The [integration tests](validation/host/tests/)
+precisions, including a reset and replay. The verifier requires one successful
+comparison per selected plug-in and format. The [integration tests](validation/host/tests/)
 load native binaries directly for automation, signal and overload checks.
 Use the [test processors](validation/src/fixtures.rs) to exercise an adapter
 in isolation. Put regressions that depend on a particular effect in its

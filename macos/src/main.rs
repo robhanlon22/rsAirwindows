@@ -4,8 +4,7 @@
 mod build;
 mod bundle;
 
-use airwindows_catalog::{CATALOG, select};
-use airwindows_dsp::Metadata;
+use airwindows_catalog::{CATALOG, Entry, select};
 use clap::Parser;
 use std::collections::HashSet;
 use std::fs;
@@ -18,7 +17,7 @@ use xtask::Package;
 struct Selection {
     formats: &'static [&'static str],
     out: PathBuf,
-    effects: Vec<(&'static Metadata, &'static str)>,
+    effects: Vec<Entry>,
 }
 
 impl Selection {
@@ -26,9 +25,7 @@ impl Selection {
         let formats = args.formats();
         // A trailing slash can cause lstat to follow the final link.
         let out = args.out.components().collect();
-        let effects = select(&args.effects)
-            .map_err(|error| Error::other(error.to_string()))?
-            .collect();
+        let effects = select(&args.effects).map_err(Error::other)?.collect();
         Ok(Self {
             formats,
             out,
@@ -49,16 +46,16 @@ impl Selection {
                 .chunks(self.effects.len().div_ceil(workers))
                 .map(|chunk| {
                     scope.spawn(move || -> io::Result<()> {
-                        for &(desc, module) in chunk {
+                        for &effect in chunk {
                             for &format in self.formats {
-                                let binary = binaries.binary(module, format);
-                                build::audit(root, &binary, module, format)?;
+                                let binary = binaries.binary(effect, format);
+                                build::audit(root, &binary, effect.module, format)?;
                                 bundle::package(
                                     root,
                                     &binary,
                                     &staging.join(format),
                                     format,
-                                    desc,
+                                    effect.metadata,
                                 )?;
                             }
                         }
@@ -109,7 +106,8 @@ impl Selection {
                 }
             };
             let mut names = Vec::with_capacity(self.effects.len());
-            for &(desc, _) in &self.effects {
+            for effect in &self.effects {
+                let desc = effect.metadata;
                 let name = format!("{}.{extension}", desc.plugin_name());
                 let identifier = format!("rs.com.airwindows.{namespace}.{}", desc.name);
                 check_bundle(&directory.join(&name), &identifier)?;
@@ -307,12 +305,7 @@ fn main() -> io::Result<()> {
     let work = root.join("target/standalone");
     fs::create_dir_all(&work)?;
     let _lock = lock_build(&work)?;
-    let modules: Vec<_> = selection
-        .effects
-        .iter()
-        .map(|(_, module)| *module)
-        .collect();
-    let binaries = build::compile(&root, &work, &modules, selection.formats)?;
+    let binaries = build::compile(&root, &work, &selection.effects, selection.formats)?;
     fs::create_dir_all(&selection.out)?;
     with_staging(&selection.out, |staging| {
         selection.stage(&root, &binaries, staging)?;
@@ -539,7 +532,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(one.effects.len(), 1);
-        assert_eq!(one.effects[0].1, "slew4");
+        assert_eq!(one.effects[0].module, "slew4");
         assert_eq!(one.formats, ["au"]);
         assert_eq!(one.out, Path::new("build here"));
         for args in [

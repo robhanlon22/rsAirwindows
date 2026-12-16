@@ -40,7 +40,7 @@ cargo run --locked --release -p airwindows-validation --bin compare-rust -- chec
 cargo run --locked --release -p airwindows-validation --bin compare-rust -- check target/before --timings
 ```
 
-For a second check, run `cargo xtask verify both` on the same selection after building both formats. Each processor crate supplies its own independent Rust kernel. The verifier compares it with the AU and VST3 at the same frame boundaries, taking the adapters’ signed-zero and subnormal handling into account.
+For a second check, run `cargo xtask verify both` on the same selection after building both formats. Each processor crate supplies its own independent Rust kernel. The verifier compares it with the AU and VST3 at the same frame boundaries, taking the adapters’ signed-zero and subnormal handling into account. After the last comparison, each test reports its package, format and plug-in name. The verifier rejects missing, unexpected or duplicate results. A full run confirms 1,140 bundles.
 
 A full check compares catalog order, identity, channel layout, control count, reported latency and the exact output bits for both channels. Both host precision paths run at 44.1, 48, 88.2, 96, 132.3 and 192 kHz. The 88.2 kHz case starts with a 512-frame buffer and a fixed preset. The other cases start with one frame at the catalog defaults. An asymmetric impulse and silence precede automated controls, noise and silent blocks. Record a new baseline with both revisions using the same version of the tool when the schedule changes. Each run compares the whole sequence after reset with the fresh instance. Block sizes range from 1 to 2,048 frames. Both revisions receive identical boundaries because changing the block size can itself change the sound.
 

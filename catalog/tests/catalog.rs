@@ -1,6 +1,6 @@
 //! Check metadata without loading native processors.
 #![forbid(unsafe_code)]
-use airwindows_catalog::{CATALOG, MODULES};
+use airwindows_catalog::{CATALOG, entries};
 use std::collections::HashSet;
 
 #[test]
@@ -17,11 +17,12 @@ fn plugin_names_are_unambiguous_with_and_without_the_prefix() {
 
 #[test]
 fn crate_directories_match_the_packaged_effects_in_order() {
-    assert_eq!(MODULES.len(), CATALOG.len());
-    for (module, desc) in MODULES.iter().zip(CATALOG) {
+    assert_eq!(entries().len(), CATALOG.len());
+    for entry in entries() {
+        let module = entry.module;
         assert_eq!(
             module.replace('_', ""),
-            desc.name.to_ascii_lowercase(),
+            entry.metadata.name.to_ascii_lowercase(),
             "{module}"
         );
     }
@@ -30,7 +31,7 @@ fn crate_directories_match_the_packaged_effects_in_order() {
 #[test]
 fn every_plugin_crate_is_registered() -> std::io::Result<()> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins");
-    let mut expected: HashSet<_> = MODULES.iter().copied().collect();
+    let mut expected: HashSet<_> = entries().map(|entry| entry.module).collect();
     for entry in std::fs::read_dir(root)? {
         let dir = entry?.path();
         if dir.join("Cargo.toml").is_file() {

@@ -1,18 +1,14 @@
 //! Export the host-facing effect catalog as JSON for the documentation site.
 #![forbid(unsafe_code)]
 
-use airwindows_catalog::{CATALOG, MODULES};
+use airwindows_catalog::entries;
 use airwindows_dsp::Metadata;
 use std::fmt::Write;
 
 const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
 
 fn main() {
-    assert_eq!(CATALOG.len(), MODULES.len());
-    let effects = CATALOG
-        .iter()
-        .zip(MODULES)
-        .map(|(desc, module)| effect(desc, module));
+    let effects = entries().map(|entry| effect(entry.metadata, entry.module));
     println!("{}", array(effects));
 }
 
@@ -102,6 +98,7 @@ fn quote(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use airwindows_catalog::CATALOG;
 
     #[test]
     fn strings_keep_unicode_and_escape_json_control_characters() {
