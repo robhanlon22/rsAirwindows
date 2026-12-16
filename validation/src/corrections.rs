@@ -134,6 +134,9 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
             *source = source.replace(&marker, &format!("(randy * 0.5 * {channel}"));
         }
     }
+    if name == "PocketVerbs" {
+        preserve_unchanged_delays(source)?;
+    }
     if name == "BrassRider" {
         for &(marker, replacement) in edits::BRASS_WINDOWS {
             check_occurrences(name, source, marker, 2)?;
@@ -149,6 +152,23 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
         if edited {
             *source = source.replacen(old, new, 1);
         }
+    }
+    Ok(())
+}
+
+// The C++ host still clears the played suffix explicitly when the
+// selected delay changes. Each channel has its own switch statement.
+fn preserve_unchanged_delays(source: &mut String) -> io::Result<()> {
+    for stage in 'A'..='Z' {
+        let limit = format!("if (delay{stage} > maxdelay{stage}) delay{stage} = maxdelay{stage};");
+        check_occurrences("PocketVerbs", source, &limit, 2)?;
+        for channel in ['L', 'R'] {
+            let clear =
+                format!("{limit} //insanitycheck\n\t\t\t\tfor(count = alp{stage}{channel};");
+            check_occurrences("PocketVerbs", source, &clear, 1)?;
+        }
+        let guarded = format!("{limit} if (delay{stage} == previousDelay) break;");
+        *source = source.replace(&limit, &guarded);
     }
     Ok(())
 }
@@ -246,6 +266,7 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         "Shape" | "PurestWarm2" => {
             Some(("double fixA[fix_total];", "double fixA[fix_total] = {};"))
         }
+        "PocketVerbs" => Some(("int countdown;", "int countdown; int pendingStages = 0;")),
         "OneCornerClip" => Some((
             "double lastSampleL;",
             "double lastSampleL; double previousPos = 0.0, previousNeg = 0.0;",

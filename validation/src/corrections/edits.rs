@@ -28,6 +28,34 @@ fn block_state(name: &str) -> &'static [Edit] {
         "Surge" => &[("double chaseMax = 0.0;", "")],
         "SurgeMono" => &[("Float64 chaseMax = 0.0;", "")],
         "kCosmos" => &[("double feedbackSum = 0.0;", "")],
+        // Move both original tap calculations inside the sample loop.
+        "ResEQ" => &[
+            ("while (--sampleFrames >= 0)\n    {", ""),
+            ("//each process frame", "while (--sampleFrames >= 0) {\n    //each process frame"),
+        ],
+        // Keep both full switch statements and the original divisor search.
+        // The first frame sets all lengths. Size automation schedules one
+        // stage per sample without restarting at Z on every new target.
+        "PocketVerbs" => &[
+            ("while (--sampleFrames >= 0)\n    {", ""),
+            ("if (savedRoomsize != roomsize) {savedRoomsize = roomsize; countdown = 26;}",
+             "if (roomsize > 1.0) roomsize = 1.0;
+              bool starting = savedRoomsize < 0.0;
+              if (savedRoomsize != roomsize) {savedRoomsize = roomsize; pendingStages = 26;}
+              while (--sampleFrames >= 0) {
+                wetness = wetnesstarget;
+                int steps = starting ? 26 : 1;
+                starting = false;
+                while (pendingStages > 0 && steps-- > 0) {
+                    if (countdown < 1) countdown = 26;
+                    const int delays[] = {delayA, delayB, delayC, delayD, delayE, delayF,
+                        delayG, delayH, delayI, delayJ, delayK, delayL, delayM,
+                        delayN, delayO, delayP, delayQ, delayR, delayS, delayT,
+                        delayU, delayV, delayW, delayX, delayY, delayZ};
+                    int previousDelay = delays[countdown - 1];"),
+            ("countdown--; //every buffer we'll do one of the recalculations for prime buffer sizes",
+             "countdown--; pendingStages--; }"),
+        ],
         "Fracture2" => &[
             ("double density = (densityA*temp)+(densityB*(1.0-temp));",
             "double density = densityA == densityB ? densityA : (densityA*temp)+(densityB*(1.0-temp));"),
@@ -448,10 +476,6 @@ fn channels(name: &str) -> &'static [Edit] {
         "ConsoleX3" | "ConsoleX3Mono" => &[(
             "if (!compBypass) {",
             "if (!compBypass && bezThresh > 0.0) {",
-        )],
-        "PocketVerbs" => &[(
-            "while (--sampleFrames >= 0)\n    {",
-            "while (--sampleFrames >= 0)\n    {\n        wetness = wetnesstarget;",
         )],
         // Third compressor stage, right positive detector. Include the
         // corresponding read to distinguish the left update above it.

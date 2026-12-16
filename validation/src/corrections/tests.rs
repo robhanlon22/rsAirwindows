@@ -187,3 +187,23 @@ fn third_points_are_reordered_once_per_channel_and_method() {
     assert!(apply_corrections("Air2", &mut changed).is_err());
     assert_eq!(changed, paths("Air2", &incomplete, method));
 }
+
+#[test]
+fn room_length_checks_cover_each_channel_before_clearing_history() {
+    use std::fmt::Write;
+
+    let mut source = String::new();
+    for stage in 'A'..='Z' {
+        for lane in ['L', 'R'] {
+            writeln!(
+                source,
+                "if (delay{stage} > maxdelay{stage}) delay{stage} = maxdelay{stage}; //insanitycheck\n\t\t\t\tfor(count = alp{stage}{lane};"
+            ).unwrap();
+        }
+    }
+    // Two occurrences in the same channel cannot cover a missing clear.
+    let mut bad = source.replace("alpZR;", "alpZL;");
+    assert!(preserve_unchanged_delays(&mut bad).is_err());
+    preserve_unchanged_delays(&mut source).unwrap();
+    assert_eq!(source.matches("== previousDelay) break;").count(), 52);
+}

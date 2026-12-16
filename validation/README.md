@@ -52,6 +52,7 @@ The three additional processors have independent sound and timing requirements. 
 | --- | --- | --- |
 | ClipOnly3 | rsClipOnly3Mod | Clipping transitions at each lookahead length, with Moving Ceiling off and on. |
 | Mackity | rsMadoggy | Both input models, gain and oversampling from 1× to 8×. Verify the reported and bypass delays after setup changes. |
+| ResEQ | Compute the next two response coefficients per audio frame. The reference repeats the calculation even after the response settles. |
 | Slew4 | rsSlew4Mod | Independent channel depths, alias suppression and impulse alignment across the 88.2 kHz oversampling switch. |
 
 ## What the test checks
@@ -117,12 +118,13 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | NodeDither | Keep every random draw until it reaches the selected offset, including the first one after each wrap. |
 | NotJustAnotherDither | The 32-bit path returns each channel's selected quantized value. |
 | OneCornerClip | Keep each corner target until its threshold changes or the signal leaves that corner. Recognize unity gain and default Voicing at the control’s single precision. |
-| PocketVerbs | Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. |
+| PocketVerbs | Set all delays before the first sample. Subsequent Size changes retune one stage per frame without restarting the sweep. Clear the played suffix of each delay only if its length changes. Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. |
 | PowerSag | Wrap the supply detector after exactly 4,000 steps. |
 | PowerSag2 | Sum the selected number of recent magnitudes directly and apply the detector ceiling only to the result. |
 | PurestEcho | Wrap the write cursor after exactly 32,701 frames. The previous extra step overwrote the first frame at startup and once per revolution. |
 | RawGlitters and RawTimbers | Use the current quantizer scale for all three samples, preventing spikes when Quant or DeRez changes. |
 | PurestWarm2 and Shape | Initialize the low-pass filter history to zero on construction and carry it across block boundaries. |
+| ResEQ | Compute the next two response coefficients per audio frame. The reference repeats the calculation even after the response settles. |
 | Slew4 | Each channel interpolates using its own filter depth. |
 | SoftClock3 | Recompute swing from Flavor each block, including blocks where the tempo is unchanged. |
 | StarChild and StarChild2 | Retune the taps only when the spacing or count changes. Preserve the original clock and the reset at the bottom of the pitch sweep. Use a 32,768-frame history for its full travel. |
