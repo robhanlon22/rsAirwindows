@@ -68,7 +68,7 @@ Each processor receives asymmetric impulses, two tones per channel and a silent 
 
 The [shared rate list](src/lib.rs) also drives the Rust comparison and the two native hosts. Regenerate old reference files with `make-reference`. The comparator checks the number and order of the rates before accepting a run.
 
-Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. Cases last 4,463 frames except for kAlienSpaceship, kCathedral4, kCathedral5, kCosmos, kStation and VerbSixes. Their additional 16 silent blocks bring each case to 37,231 frames to capture late reflections.
+Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. PitchDelay uses maximum Time, Regen at 0.9 and centered Pitch to catch the second repeat. Most cases last 4,463 frames. PitchDelay, NonlinearSpace, kAlienSpaceship, kCathedral4, kCathedral5, kCosmos, kStation and VerbSixes get 16 more silent blocks for 37,231 frames in total.
 
 The comparator rejects mismatched defaults, nonfinite samples and absolute errors above `1e-7` on either channel. It reports the first differing frame and largest error for each failed case. Some long delays and timers outlast these tests. The comparison covers processor behavior for the given inputs. It does not exercise plug-in loading, DAW automation or every possible parameter combination.
 
@@ -126,15 +126,17 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Hull | At maximum depth the long average uses 2,001 distinct frames. The temporary C++ host mirrors the full window. |
 | kAlienSpaceship, kCathedral5 and kStation | The right reverb accumulator combines the current and previous right samples. |
 | kAlienSpaceship, kBeyond, kCathedral4, kCathedral5, kCyberCity, kGuitarHall2, kRockstar, kRockstar2, kStation, kWoodRoom, VerbSixes and VerbSevens | Each right-channel delay advances once per reverb sample. The fifth stage advances ZA instead of advancing ZB twice. |
-| kCosmos | Retain the feedback sum between calls so the return gain follows the previous sample. |
+| kCosmos | Start the clock at the loaded Derez setting and hold an unchanged step exactly. Retain the feedback sum between calls so the return gain follows the previous sample. |
 | Isolator2, Isolator3, YBandpass, YHighpass, YLowpass, YNotch, ZBandpass2, ZHighpass2, ZLowpass2, ZNotch2 and ZRegion2 | Use the upstream target coefficients, trims and blend on the first block. Keep the interpolation between later targets. |
 | Logical4 | Match the detector clock to the 499-step history. Update the positive right detector in the third stage before reading it. Leave the left detector alone. |
 | Mastering, Mastering2 and MasteringMono | NJAD returns each channel's selected 24-bit sample. Mastering and Mastering2 also map the six Dither menu entries to processing modes 1 through 6, from Dark to Bypass. MasteringMono advances the generator after each PaulDither draw. The original AU reused the same value, making the difference between successive draws zero after the first sample. |
 | Melt | Match the 16,000-sample cursor period to the mirrored writes. Keep feedback damping between zero and one and retire an overflowing accumulator on the affected channel. |
 | Meltdown | Divide the current frame number by the peak position in floating point on each channel. Exclude samples below the denormal threshold from both the peak scan and the wet gain path. |
 | NodeDither | Keep every random draw until it reaches the selected offset, including the first one after each wrap. |
+| NonlinearSpace | Latch the sum of the last 256 frames for the feedback calculation. A host buffer boundary no longer resets the sum. |
 | NotJustAnotherDither | The 32-bit path returns each channel's selected quantized value. |
 | OneCornerClip | Keep each corner target until its threshold changes or the signal leaves that corner. Recognize unity gain and default Voicing at the control’s single precision. |
+| PitchDelay | Calculate each channel's feedback gain at its record head using the last crossfade. |
 | PocketVerbs | Set all delays before the first sample. Subsequent Size changes retune one stage per frame without restarting the sweep. Clear the played suffix of each delay only if its length changes. Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. |
 | Point | At center match both detector pairs, return the trimmed sample and pass exact dry audio at 0 dB. For expansion ratios above 2 use 4 minus 4 divided by the ratio. |
 | PowerSag | Wrap the supply detector after exactly 4,000 steps. |

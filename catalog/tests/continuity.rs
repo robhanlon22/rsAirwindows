@@ -142,12 +142,28 @@ fn fracture_does_not_modulate_steady_drive() {
 }
 
 #[test]
-fn reverb_feedback_keeps_the_previous_return_level() {
-    check(
-        &rs_k_cosmos::DESCRIPTOR,
-        44_100.,
-        &[0.5, 1., 0.5, 0.5, 0., 0.5],
-    );
+fn reverb_clock_starts_at_the_preset_and_keeps_the_last_return_level() {
+    let passage = Passage::from_start(&rs_k_cosmos::DESCRIPTOR);
+    passage.check(&[(24 * 1024, &[0.5, 1., 0.5, 0.5, 0., 0.5])]);
+    passage.check(&[(32 * 1024, &[0.77, 0.6, 0.4, 0.8, 0., 1.])]);
+}
+
+#[test]
+fn pitch_feedback_follows_the_taps_between_repeats() {
+    Passage {
+        effect: &rs_pitch_delay::DESCRIPTOR,
+        rate: 48_000.,
+        intro: None,
+    }
+    .check(&[(65_536, &[0.77, 1., 0.5, 0.02, 0.5, 1.])]);
+}
+
+#[test]
+fn hall_detects_the_same_energy_across_calls_and_nonlin_moves() {
+    Passage::from_start(&rs_nonlinear_space::DESCRIPTOR).check(&[
+        (9_347, &[0.3, 0.5, 0.5, 0.5, 1., 1.]),
+        (16_384, &[0.3, 0.5, 0.5, 0.5, 0., 1.]),
+    ]);
 }
 
 #[test]

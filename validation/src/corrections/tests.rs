@@ -372,3 +372,27 @@ fn all_four_chorus_heads_are_checked_in_both_paths() {
     assert!(apply_corrections(name, &mut broken).is_err());
     assert_eq!(broken, original);
 }
+
+#[test]
+fn detector_changes_require_both_paths_and_preserve_the_raw_profile() {
+    for name in ["PitchDelay", "NonlinearSpace", "kCosmos"] {
+        assert!(needs_correction(name, Profile::default()));
+        assert!(!needs_correction(
+            name,
+            Profile {
+                upstream: true,
+                ..Profile::default()
+            }
+        ));
+        let method = edits::for_processor(name)
+            .map(|&(marker, _)| marker)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut source = paths(name, &method, &method);
+        apply_corrections(name, &mut source).expect("both processing methods are present");
+        let mut broken = paths(name, &method, "");
+        let original = broken.clone();
+        assert!(apply_corrections(name, &mut broken).is_err());
+        assert_eq!(broken, original);
+    }
+}

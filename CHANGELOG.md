@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **PitchDelay** updates Regen as the heads move. **kCosmos** starts the reverb clock at the loaded Derez setting. Changing the host buffer size could change repeats or the first reflections at steady settings.
+- **NonlinearSpace** measures 256 frames at a time. At Nonlin 0 the decay is unchanged. Check existing sessions with positive or negative Nonlin if they used a different buffer size.
+
 - **Golem** records each microphone separately, including at zero Offset. **Wider** keeps recording the side signal when Width and Center match. Check any automation that crosses these settings.
 - **ChorusEnsemble** no longer repeats a hit about 185 ms later at 44.1 kHz when Range is near zero. **StereoEnsemble** reads all twelve taps from one stereo history, so increasing Depth can no longer bring back an old note.
 - **TakeCare** interpolates across the buffer boundary and clears newly opened slots as Buffer grows. **Disintegrate** keeps recent samples as BufSize changes, retires idle layers after 2,048 frames and lets a closed Filter release DC.

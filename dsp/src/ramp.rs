@@ -12,6 +12,17 @@ impl Ramp {
         // Keep this form to preserve rounding in automated filter coefficients.
         previous * self.remaining + target * (1.0 - self.remaining)
     }
+
+    /// Hold an unchanged phase increment or gain exactly. Rounding in a
+    /// constant ramp can move a delay tick or a phase wrap by a whole frame.
+    #[inline]
+    pub fn between_or_hold(self, previous: f64, target: f64) -> f64 {
+        if previous == target {
+            target
+        } else {
+            self.between(previous, target)
+        }
+    }
 }
 
 #[inline]

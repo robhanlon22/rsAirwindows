@@ -192,7 +192,7 @@ struct State {
     room: Room,
     clock: Accumulator,
     previous: Frame,
-    step: f64,
+    step: Option<f64>,
     noise: noise::Stereo,
 }
 
@@ -201,7 +201,7 @@ impl Kernel<6> for State {
         self.room.reset();
         self.clock = Accumulator::default();
         self.previous = [0.0; 2];
-        self.step = 0.0;
+        self.step = None;
         self.noise = noise::Stereo::default();
     }
 
@@ -215,7 +215,6 @@ impl Kernel<6> for State {
     ) {
         let &[regen, derez, tone, early, predelay, wet] = params;
         let scale = math::scale(rate);
-        let previous_step = self.step;
         let stepped = f64::from(derez) > 0.9999;
         let reset = if stepped {
             PhaseReset::Restart
@@ -223,15 +222,16 @@ impl Kernel<6> for State {
             PhaseReset::Carry
         };
         let desired = f64::from(derez) / scale;
-        self.step = if stepped {
+        let target = if stepped {
             1.0 / f64::from((1.0 / desired) as i32)
         } else {
             let remainder = (scale - 1.0) * 0.0375;
             desired / (2.0 / scale.powf(0.5 - remainder))
         }
         .clamp(0.0005, 1.0);
+        let previous = self.step.replace(target).unwrap_or(target);
         let block = Block {
-            predelay: Predelay::length(predelay, &Clock::legacy(self.step)),
+            predelay: Predelay::length(predelay, &Clock::legacy(target)),
             filter: Filter::new(tone),
             tone,
             early_mix: f64::from(early),
@@ -240,7 +240,7 @@ impl Kernel<6> for State {
         let wet = f64::from(wet);
         for (l, r, ramp) in ramp::frames(left, right) {
             let dry = self.noise.input(*l, *r);
-            let step = ramp.between(previous_step, self.step);
+            let step = ramp.between_or_hold(previous, target);
             let pair = [dry[0] + self.previous[0], dry[1] + self.previous[1]];
             self.previous = dry;
             if let Some(input) = self.clock.accumulate(pair, step, 1.0, reset) {

@@ -2,6 +2,23 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Repeat timing and decay
+
+[The continuity tests](catalog/tests/continuity.rs) compare a render in 1,024-frame calls with splits of 1, 31 and 257 frames. The first differences before the fixes landed at frame 2,536 in NonlinearSpace, 3,417 in kCosmos and 21,965 in PitchDelay.
+
+For longer tests I rendered two tones per channel followed by silence for a total of 65,536 frames. Each processor ran at six rates, six settings and both precisions. The table gives the largest absolute difference when only the buffer size changed.
+
+| Processor | Reference buffer | Other buffers | Differences above 1e-7 before | Peak difference before | After |
+| --- | ---: | --- | ---: | ---: | ---: |
+| PitchDelay | 1 | 32, 127, 512, 2,048 | 224/288 | 0.712 | 0 |
+| TapeDelay2 | 1 | 32, 127, 512, 2,048 | 0/288 | 0 | 0 |
+| NonlinearSpace | 256 | 1, 32, 127, 512, 2,048 | 300/360 | 3.800 | 0 |
+| kCosmos | 256 | 1, 32, 127, 512, 2,048 | 360/360 | 0.512 | 0 |
+
+After reset, all 432 NonlinearSpace renders matched the old 256-frame render bit for bit. With the other controls at default and Nonlin fully positive, the final 16,384 frames at 44.1 kHz measured 0.103 RMS. The old one-frame and 2,048-frame results were 0.042 and 0.227.
+
+Across 6,840 optimized renders, 19 changed in PitchDelay, NonlinearSpace and kCosmos. All reported latencies matched. A separate 570-processor sweep found 37 remaining differences above 1e-7 in ConsoleR, ConsoleRMono, Dynamics4Mono and Meltdown. Those processors measure the peak of the host block. Their behavior is unchanged.
+
 ## Delay history under automation
 
 The [delay tests](catalog/tests/delay_history.rs) check what happens at zero offset, at a change of direction and when a short delay grows again. In Golem I switched between microphones and moved away from zero Offset. In Wider I moved Center away from Width. The controls after the switch matched a second instance that had used the new delay all along. All 1,728 comparisons at six rates and both precisions now match exactly. Previously, Golem could read the opposite channel or lose the previous note, and Wider could lose a side transient. The largest differences were 0.405 and 0.476 respectively.
@@ -408,12 +425,12 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 | Optimized Rust path | Effects within 1e-7 | Exact effects | Cases | Stereo frames | Peak error |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Double plus AU-only kernels at native precision | 567/567 | 527 | 3,402 | 16,362,774 | 6.4449e-10 |
-| Single | 540/540 | 537 | 3,240 | 15,639,768 | 2.9802e-8 |
+| Double plus AU-only kernels at native precision | 567/567 | 527 | 3,402 | 16,755,990 | 6.4449e-10 |
+| Single | 540/540 | 537 | 3,240 | 16,032,984 | 2.9802e-8 |
 
 All 6,642 cases passed in the debug build. The peak errors were `7.9492e-13` in the double and AU profile and `2.8422e-14` in the single profile. The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 154 effects in the double and AU profile and 151 in the single profile, 158 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 156 effects in the double and AU profile and 153 in the single profile, 160 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 
