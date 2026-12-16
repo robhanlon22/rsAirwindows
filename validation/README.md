@@ -98,7 +98,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Compresaturator | The 32-bit path updates each compression envelope separately before advancing the buffer index. It keeps its original cubic range control and dither. |
 | ConsoleR, ConsoleRMono and RetroBass | Taper the release of the stored low-frequency signal to zero at a coefficient of 0.00002. |
 | ConsoleX2Pre | Keep the final gain linear through magnitude 8. Above it, keep the sign and use 16 minus 64 divided by the magnitude. |
-| ConsoleX3 and ConsoleX3Mono | The compressor waits for a positive smoothed threshold before dividing by it, preventing a startup pulse. |
+| ConsoleR, ConsoleX3, their mono versions, the four PurestConsole4 variants, Spiral3, TapeHack3 and Weave | Seed all three history points and the current control value at startup. Start the compressors at unity gain. |
+| ConsoleX3 and ConsoleX3Mono | Follow the smoothed threshold and dry mix at each sample, including the threshold used to limit the detector. |
+| ConsoleR and ConsoleRMono | Clamp the difference between the dry and shaped signals to ±1 before updating the console correction history, in both modes. |
 | Creature and XLowpass | Preserve digital silence on input so the feedback stages cannot start oscillating from denormal noise. Both clear tiny values in the cascade. On sustained silence XLowpass gradually reduces excess loop gain. |
 | DeBess | The second phase checks its own gain ratio on each channel. |
 | DeRez and DeRez2 | Feed the original input to the sample clock. Even a tiny positive offset could round up to a full step while resolution was smoothing. |

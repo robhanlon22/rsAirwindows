@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **ConsoleR**, **ConsoleX3**, their mono versions, all four **PurestConsole4** variants, **Spiral3** and **Weave** now pass the first note after loading or resetting. **TapeHack3** starts at the selected wet mix. Smooth still affects later moves. Recheck the opening transient of existing sessions, especially at high Smooth settings.
+- **ConsoleX3** and **ConsoleX3Mono** now follow the compressor threshold and mix at each sample. Changing a host’s buffer size could previously change the compression, even with the controls held still.
+
 - **AngleEQ**, **Air4**, **Kalman**, the guitar amp models and effects with adjustable one-pole filters now let go of the last note when a cutoff moves almost to zero. This also fixes a DC offset on the next note in **Density**, **Drive**, **Highpass**, **Hermepass** and **Mastering2**, among others. **Noise** fades the previous filter output when lowering HighCut would trap it. Maximum Decay still sustains the generator.
 
 - **Chorus**, **ChorusEnsemble**, **Ensemble**, **DustBunny**, **FastDistance2** and all three **Ultralight** versions now reject extreme samples before they can corrupt their single-precision histories. Dither skips values at the float limit. The Rust single-precision API silences an output that overflows during conversion, matching the plug-in hosts.
@@ -102,7 +105,7 @@ The [three variants](README.md#fork-variants) bring the catalog to 570 standalon
 | Compresaturator | The 32-bit path updates the two channel envelopes independently before advancing the buffer index. |
 | AverMatrix | Maximum width uses all ten taps. Inverting the wet signal leaves the dry gain at unity. |
 | BassAmp, DeBess | BassAmp applies the left channel's own filter correction in both phases. DeBess checks the correct second-phase gain ratio on each channel. |
-| ConsoleX3, ConsoleX3Mono | The compressor waits for a positive threshold before dividing, removing a startup pulse. |
+| ConsoleX3, ConsoleX3Mono | The compressor starts at unity gain with the selected threshold, removing a startup pulse. |
 | ZHighpass | The 64-bit input trim applies once. |
 | NotJustAnotherDither | The 32-bit path returns each channel's selected quantized sample. |
 | Mastering, Mastering2, MasteringMono | NJAD now outputs the selected 24-bit sample on each channel. Mastering and Mastering2 also correct a one-position offset between the Dither menu and the processor. |

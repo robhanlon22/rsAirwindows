@@ -2,6 +2,7 @@
 //! The original checkout is always read-only.
 mod cuts;
 mod edits;
+mod startup;
 #[cfg(test)]
 mod tests;
 
@@ -147,13 +148,34 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     if MATRIX_REVERBS.contains(&name) {
         repair_matrix_stage(name, source)?;
     }
+    if matches!(name, "ConsoleR" | "ConsoleRMono") {
+        limit_console_correction(name, source)?;
+    }
     cuts::apply(name, source)?;
+    startup::apply(name, source)?;
     correct_filters(name, source)?;
     for &(old, new) in edits::for_processor(name) {
         check_occurrences(name, source, old, usize::from(edited))?;
         if edited {
             *source = source.replacen(old, new, 1);
         }
+    }
+    Ok(())
+}
+
+// A full-level first block can reach the existing post-EQ headroom guard.
+// Both bus decoding and channel encoding write the same derivative history.
+fn limit_console_correction(name: &str, source: &mut String) -> io::Result<()> {
+    let channels = if name == "ConsoleRMono" { "L" } else { "LR" };
+    for channel in channels.chars() {
+        let history = format!("bip[bip_dv{channel}A]");
+        let delta = format!("dry{channel} - inputSample{channel}");
+        let assignment = format!("{history} = {delta};");
+        check_occurrences(name, source, &assignment, 2)?;
+        *source = source.replace(
+            &assignment,
+            &format!("{history} = std::clamp({delta}, -1.0, 1.0);"),
+        );
     }
     Ok(())
 }
@@ -239,6 +261,7 @@ pub(super) fn correct_compresaturator(source: &mut String) -> io::Result<()> {
 pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
     !profile.upstream
         && (cuts::filter(name).is_some()
+            || startup::controls(name).is_some()
             || edits::for_processor(name).next().is_some()
             || MATRIX_REVERBS.contains(&name))
 }
@@ -272,7 +295,11 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         }
         "ConsoleX3" | "ConsoleX3Mono" => Some((
             "bool hBypass;",
-            "bool hBypass; unsigned idleH[28] = {}, idleL[28] = {};",
+            "bool hBypass; unsigned idleH[28] = {}, idleL[28] = {}; bool controlsReady = false;",
+        )),
+        _ if startup::controls(name).is_some() => Some((
+            "double bezier[bezier_total];",
+            "double bezier[bezier_total]; bool controlsReady = false;",
         )),
         "PocketVerbs" => Some(("int countdown;", "int countdown; int pendingStages = 0;")),
         "OneCornerClip" => Some((

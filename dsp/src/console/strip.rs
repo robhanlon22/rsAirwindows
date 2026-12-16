@@ -31,7 +31,7 @@ impl Retune {
 }
 
 /// Control points for one quadratic smoothing cycle and its current output.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(super) struct ControlHistory {
     target: f64,
     previous: f64,

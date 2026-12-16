@@ -54,12 +54,10 @@ impl MonoKernel<21> for State {
         samples: &mut [f64],
     ) {
         let [controls @ .., fader] = *params;
-        let mut settings = self
-            .strip
-            .settings(rate, &controls, [f64::from(fader).powf(2.0); 2]);
+        let settings = Strip::<1>::settings(rate, &controls, [f64::from(fader).powf(2.0); 2]);
         for x in samples {
             let input = noise::denormal(*x, self.seed);
-            [*x] = self.strip.process([input], &mut settings);
+            [*x] = self.strip.process([input], &settings);
             // The mono processor adds its tiny dither in both host formats.
             noise::xorshift(&mut self.seed);
             noise::dither(x, self.seed, 3.553e-44);

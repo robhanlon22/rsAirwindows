@@ -258,7 +258,7 @@ fn malformed_blocks_do_not_modify_audio_or_advance_state() {
 }
 
 #[test]
-fn console_x3_waits_for_a_valid_compressor_threshold() {
+fn console_x3_compression_stays_quiet_on_startup() {
     for name in ["ConsoleX3", "ConsoleX3Mono"] {
         let d = find(name);
         let mut params: Vec<_> = d.params.iter().map(|p| p.default).collect();

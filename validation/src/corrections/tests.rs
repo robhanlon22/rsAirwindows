@@ -238,7 +238,43 @@ fn filter_reference_requires_both_precision_paths() {
 #[test]
 fn mono_bass_correction_never_writes_a_right_channel() {
     let mut source = "rbSampleL = (rbSampleL * feedback);".to_owned();
-    correct_au("ConsoleRMono", &mut source).expect("one mono history");
+    cuts::apply("ConsoleRMono", &mut source).expect("one mono history");
     assert!(source.contains("rbSampleL * keep"));
     assert!(!source.contains("rbSampleR"));
+}
+
+#[test]
+fn control_startup_requires_every_history_in_each_method() {
+    let name = "PurestConsole4";
+    let cycle = "if (bezier[bezier_cycle] > bezierTrim) {bezier[bezier_cycle] = 0.0;";
+    let end = "//end expensive control calculations";
+    let left = "bezier[bezierGainL_C] = bezier[bezierGainL_B];";
+    let right = "bezier[bezierGainR_C] = bezier[bezierGainR_B];";
+    let method = format!("{cycle}{left}{right}{end}\n}}");
+    let mut source = paths(name, &method, &method);
+    apply_corrections(name, &mut source).expect("both channels");
+    assert_eq!(source.matches("controlsReady = true;").count(), 2);
+    assert_eq!(source.matches("bezier_cycle == 2 * 4").count(), 2);
+    let missing = method.replace(right, "");
+    let mut broken = paths(name, &method, &missing);
+    assert!(apply_corrections(name, &mut broken).is_err());
+
+    let mut mono = missing;
+    correct_au("PurestConsole4Mono", &mut mono).expect("one channel");
+    assert!(mono.contains("bezier_cycle == 1 * 4"));
+}
+
+#[test]
+fn console_correction_checks_both_sides_of_the_mode_switch() {
+    let left = "bip[bip_dvLA] = dryL - inputSampleL;";
+    let right = "bip[bip_dvRA] = dryR - inputSampleR;";
+    let mut mono = left.repeat(2);
+    limit_console_correction("ConsoleRMono", &mut mono).expect("mono encode and decode");
+    assert_eq!(mono.matches("std::clamp").count(), 2);
+
+    let mut stereo = format!("{left}{right}").repeat(2);
+    limit_console_correction("ConsoleR", &mut stereo).expect("stereo encode and decode");
+    assert_eq!(stereo.matches("std::clamp").count(), 4);
+    let mut missing = format!("{left}{right}{left}");
+    assert!(limit_console_correction("ConsoleR", &mut missing).is_err());
 }

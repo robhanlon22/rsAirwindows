@@ -9,25 +9,18 @@ use crate::filters::angle::{VariableCut, cutoffs};
 struct Compression {
     attack: Timing,
     release: f64,
-    threshold: f64,
-    dry: f64,
     compress: bool,
     bypass: bool,
-    limit: f64,
 }
+
 impl Compression {
-    fn new(scale: f64, [threshold, attack, release, mix]: [f64; 4], previous: &Levels) -> Self {
+    fn new(scale: f64, [threshold, attack, release, mix]: [f64; 4]) -> Self {
         let (attack, release) = Timing::compressor(scale, attack, release);
-        // The threshold and dry mix latch once per block. The detector limit
-        // starts at unity again until the next control cycle completes.
         Self {
             attack,
             release,
-            threshold: previous.threshold,
-            dry: previous.dry,
             compress: mix > 0.499999,
-            bypass: threshold > 0.9999 || previous.threshold <= 0.0,
-            limit: 1.0,
+            bypass: threshold > 0.9999,
         }
     }
 }
@@ -107,27 +100,29 @@ pub struct Settings {
     high_poles: usize,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Smoother {
     slots: [ControlHistory; 14],
     phase: f64,
 }
 impl Smoother {
-    fn levels(&self) -> Levels {
-        Levels::from_values(self.slots.map(ControlHistory::output))
+    fn new(initial: &Levels) -> Self {
+        Self {
+            slots: initial.values().map(ControlHistory::new),
+            phase: 0.0,
+        }
     }
 
-    fn advance(&mut self, settings: &mut Settings) -> Levels {
+    fn advance(&mut self, settings: &Settings) -> Levels {
         if settings.smoothing.tick(&mut self.phase) {
             for (slot, target) in self.slots.iter_mut().zip(settings.targets.values()) {
                 slot.latch(target);
             }
-            settings.compression.limit = settings.targets.threshold.sqrt();
         }
         for slot in &mut self.slots {
             slot.interpolate(self.phase);
         }
-        self.levels()
+        Levels::from_values(self.slots.map(ControlHistory::output))
     }
 }
 
@@ -165,7 +160,7 @@ impl Equalizer {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Compressor {
     phase: f64,
     points: [f64; 3],
@@ -173,9 +168,22 @@ struct Compressor {
     sum: f64,
     gain: f64,
 }
+// The first frame sees the previous gain before the detector updates it.
+impl Default for Compressor {
+    fn default() -> Self {
+        Self {
+            gain: 1.0,
+            phase: 0.0,
+            points: [0.0; 3],
+            envelope: 0.0,
+            sum: 0.0,
+        }
+    }
+}
+
 impl Compressor {
-    fn detect(&mut self, level: f64, settings: &Compression) {
-        let control = level.min(settings.limit * self.gain * 0.6180339887498949);
+    fn detect(&mut self, level: f64, threshold: f64, settings: &Compression) {
+        let control = level.min(threshold.sqrt() * self.gain * 0.6180339887498949);
         self.envelope = (self.envelope - settings.release).max(control);
         self.sum += self.envelope * settings.attack.step;
         if settings.attack.tick(&mut self.phase) {
@@ -188,11 +196,17 @@ impl Compressor {
         self.gain = 1.0 - value.min(0.9999);
     }
 
-    fn process<const N: usize>(&mut self, input: [f64; N], settings: &Compression) -> [f64; N] {
+    fn process<const N: usize>(
+        &mut self,
+        input: [f64; N],
+        settings: &Compression,
+        levels: &Levels,
+    ) -> [f64; N] {
         if settings.bypass {
             return input;
         }
-        let threshold = settings.threshold;
+        // Keep the detector, gain reduction and mix on the same sample clock.
+        let threshold = levels.threshold;
         let scaled = input.map(|x| {
             if settings.compress {
                 x * (self.gain / threshold)
@@ -205,8 +219,8 @@ impl Compressor {
         } else {
             scaled[0].abs().max(scaled[1].abs())
         };
-        self.detect(level, settings);
-        let dry = settings.dry;
+        self.detect(level, threshold, settings);
+        let dry = levels.dry;
         let wet = 1.0 - dry;
         std::array::from_fn(|i| {
             let signal = if settings.compress {
@@ -254,7 +268,7 @@ impl Channel {
 
 #[derive(Debug)]
 pub struct Strip<const N: usize> {
-    smoother: Smoother,
+    smoother: Option<Smoother>,
     compressor: Compressor,
     channels: [Channel; N],
 }
@@ -262,15 +276,15 @@ pub struct Strip<const N: usize> {
 impl<const N: usize> Default for Strip<N> {
     fn default() -> Self {
         Self {
-            smoother: Default::default(),
-            compressor: Default::default(),
+            smoother: None,
+            compressor: Compressor::default(),
             channels: std::array::from_fn(|_| Channel::default()),
         }
     }
 }
 
 impl<const N: usize> Strip<N> {
-    pub fn settings(&self, rate: f64, controls: &[f32; 20], output: [f64; 2]) -> Settings {
+    pub fn settings(rate: f64, controls: &[f32; 20], output: [f64; 2]) -> Settings {
         let [
             high,
             upper,
@@ -322,11 +336,7 @@ impl<const N: usize> Strip<N> {
             targets,
             smoothing: Timing::smoothing(scale, smooth),
             crossovers: [top, middle, bottom].map(|x| Timing::new(x / scale)),
-            compression: Compression::new(
-                scale,
-                [threshold, attack, release, mix],
-                &self.smoother.levels(),
-            ),
+            compression: Compression::new(scale, [threshold, attack, release, mix]),
             input: input * 2.0,
             mode,
             tape: tape >= 0.0001,
@@ -335,10 +345,15 @@ impl<const N: usize> Strip<N> {
         }
     }
 
-    pub fn process(&mut self, frame: [f64; N], settings: &mut Settings) -> [f64; N] {
-        let levels = self.smoother.advance(settings);
+    pub fn process(&mut self, frame: [f64; N], settings: &Settings) -> [f64; N] {
+        let smoother = self
+            .smoother
+            .get_or_insert_with(|| Smoother::new(&settings.targets));
+        let levels = smoother.advance(settings);
         let input = std::array::from_fn(|i| self.channels[i].input(frame[i], &levels, settings));
-        let processed: [f64; N] = self.compressor.process(input, &settings.compression);
+        let processed: [f64; N] = self
+            .compressor
+            .process(input, &settings.compression, &levels);
         std::array::from_fn(|i| {
             self.channels[i].output(processed[i], &levels, settings, levels.output[i])
         })

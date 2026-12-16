@@ -58,11 +58,11 @@ struct Band {
 }
 
 impl Band {
-    fn new(frequency: f64) -> Self {
+    fn new(tuning: &Tuning) -> Self {
         Self {
-            frequency: ControlHistory::new(frequency),
-            q: ControlHistory::new(0.25),
-            gain: ControlHistory::default(),
+            frequency: ControlHistory::new(tuning.frequency),
+            q: ControlHistory::new(tuning.q),
+            gain: ControlHistory::new(tuning.gain),
         }
     }
 
@@ -75,15 +75,26 @@ impl Band {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Compressor {
-    threshold: ControlHistory,
-    ratio: ControlHistory,
     envelope: f64,
     peak: f64,
     sum: f64,
     history: [f64; 3],
     phase: f64,
+}
+
+// The first frame sees the previous gain before the detector updates it.
+impl Default for Compressor {
+    fn default() -> Self {
+        Self {
+            envelope: 1.0,
+            peak: 0.0,
+            sum: 0.0,
+            history: [0.0; 3],
+            phase: 0.0,
+        }
+    }
 }
 
 impl Compressor {
@@ -106,11 +117,10 @@ impl Compressor {
         &mut self,
         frame: [f64; N],
         block: &Block<N>,
-        phase: f64,
         drive: f64,
+        threshold: f64,
+        ratio: f64,
     ) -> [f64; N] {
-        let threshold = self.threshold.follow(block.threshold, phase);
-        let ratio = self.ratio.follow(block.ratio, phase);
         // The input sees the previous envelope. Both mix terms use the new one.
         let input_gain = self.envelope / threshold;
         self.follow(block, drive, threshold);
@@ -127,42 +137,61 @@ struct Channel {
     transfer: Transfer,
     bass: RetroBass,
     eq: Equalizer,
-    gain: ControlHistory,
+}
+
+#[derive(Debug)]
+struct Smoother<const N: usize> {
+    phase: f64,
+    highpass: ControlHistory,
+    drive: ControlHistory,
+    threshold: ControlHistory,
+    ratio: ControlHistory,
+    bands: [Band; 3],
+    gain: [ControlHistory; N],
+}
+
+impl<const N: usize> Smoother<N> {
+    fn new(initial: &Block<N>) -> Self {
+        Self {
+            phase: 0.0,
+            highpass: ControlHistory::new(initial.highpass),
+            drive: ControlHistory::new(initial.drive),
+            threshold: ControlHistory::new(initial.threshold),
+            ratio: ControlHistory::new(initial.ratio),
+            bands: initial.eq.bands.each_ref().map(Band::new),
+            gain: initial.gain.map(ControlHistory::new),
+        }
+    }
 }
 
 #[derive(Debug)]
 pub struct Processor<const N: usize> {
     channels: [Channel; N],
-    phase: f64,
-    highpass: ControlHistory,
-    drive: ControlHistory,
     compressor: Compressor,
-    bands: [Band; 3],
+    smoother: Option<Smoother<N>>,
 }
 
 impl<const N: usize> Default for Processor<N> {
     fn default() -> Self {
         Self {
             channels: std::array::from_fn(|_| Channel::default()),
-            phase: 0.0,
-            highpass: ControlHistory::default(),
-            drive: ControlHistory::default(),
-            compressor: Compressor {
-                threshold: ControlHistory::new(2.0),
-                ..Compressor::default()
-            },
-            bands: [0.75, 0.025, 5e-5].map(Band::new),
+            compressor: Compressor::default(),
+            smoother: None,
         }
     }
 }
 
 impl<const N: usize> Processor<N> {
     pub fn process(&mut self, frame: [f64; N], block: &Block<N>) -> [f64; N] {
-        block.smoothing.tick(&mut self.phase);
-        let highpass = self.highpass.follow(block.highpass, self.phase);
-        let drive = self.drive.follow(block.drive, self.phase);
+        let controls = self.smoother.get_or_insert_with(|| Smoother::new(block));
+        block.smoothing.tick(&mut controls.phase);
+        let phase = controls.phase;
+        let highpass = controls.highpass.follow(block.highpass, phase);
+        let drive = controls.drive.follow(block.drive, phase);
+        let threshold = controls.threshold.follow(block.threshold, phase);
+        let ratio = controls.ratio.follow(block.ratio, phase);
         let tuning = mid_bump::Settings {
-            bands: std::array::from_fn(|i| self.bands[i].next(&block.eq.bands[i], self.phase)),
+            bands: std::array::from_fn(|i| controls.bands[i].next(&block.eq.bands[i], phase)),
             ..block.eq
         };
         let bus = block.mode > 0.5;
@@ -177,12 +206,14 @@ impl<const N: usize> Processor<N> {
             };
             ch.bass.process(x, highpass)
         });
-        let compressed = self.compressor.process(filtered, block, self.phase, drive);
+        let compressed = self
+            .compressor
+            .process(filtered, block, drive, threshold, ratio);
         std::array::from_fn(|i| {
             let ch = &mut self.channels[i];
             let saturated = ch.transfer.drive(compressed[i] * drive);
             let equalized = ch.eq.process(saturated, &tuning);
-            let output = equalized * ch.gain.follow(block.gain[i], self.phase);
+            let output = equalized * controls.gain[i].follow(block.gain[i], phase);
             if bus {
                 output
             } else {
