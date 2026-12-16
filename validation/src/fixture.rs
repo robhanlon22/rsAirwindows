@@ -1,5 +1,6 @@
 //! Decode a complete C++ reference before starting either host. A damaged
 //! block must not count as a bypassed render or an empty comparison.
+use super::RenderMode;
 use airwindows_dsp::Metadata;
 use airwindows_host::MAX_FRAMES;
 use std::io::{self, Read};
@@ -87,6 +88,32 @@ pub(super) struct Block {
     pub params: Vec<f32>,
     pub input: [Vec<f64>; 2],
     pub expected: [Vec<f64>; 2],
+}
+
+// Counts and defaults alone cannot distinguish many processors or
+// the two VST precisions. Validate the source before decoding any audio.
+pub(super) fn payload<'a>(
+    file: &'a [u8],
+    name: &str,
+    mode: RenderMode,
+    upstream: bool,
+) -> io::Result<&'a [u8]> {
+    let host = match mode {
+        RenderMode::Single => "vst32",
+        RenderMode::Double => "vst64",
+        RenderMode::AudioUnit => "au",
+    };
+    let source = if upstream { "upstream" } else { "corrected" };
+    let expected = format!("AWREF1 {host} {source} {name}\n");
+    file.strip_prefix(expected.as_bytes()).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "expected reference header {:?}. Run make-reference again with the same flags.",
+                expected.trim_end()
+            ),
+        )
+    })
 }
 
 pub(super) fn parse(effect: &Metadata, data: &[u8], rates: &[u32]) -> io::Result<Vec<Case>> {

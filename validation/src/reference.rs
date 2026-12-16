@@ -134,7 +134,8 @@ fn write_au(
     };
     writeln!(
         calls,
-        "render<{adapter}, ref_{name}::kNumberOfParameters>(\"{name}\");"
+        "render<{adapter}, ref_{name}::kNumberOfParameters>(\"{name}\", \"signals\", {});",
+        profile.upstream
     )
 }
 
@@ -184,8 +185,8 @@ fn write_vst(
     };
     writeln!(
         calls,
-        "render<ref_{name}::{name}, ref_{name}::kNumParameters, {}>(\"{name}\", \"{signal}\");",
-        profile.single
+        "render<ref_{name}::{name}, ref_{name}::kNumParameters, {}>(\"{name}\", \"{signal}\", {});",
+        profile.single, profile.upstream
     )
 }
 

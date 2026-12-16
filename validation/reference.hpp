@@ -61,8 +61,20 @@ template <typename T> void read(FILE *in, T *data, size_t count = 1) {
 
 static std::string testCase;
 
+// AU-only adapters round their inputs before processing. Record that
+// distinction even though they share the double-precision file layout.
+template <class T>
+constexpr bool isAudioUnit = requires(double **input) { T::roundInputs(input, 1); };
+
+template <class T, bool single>
+std::string referenceHeader(const char *name, bool upstream) {
+    static_assert(!(isAudioUnit<T> && single));
+    const char *mode = isAudioUnit<T> ? "au" : single ? "vst32" : "vst64";
+    return std::string("AWREF1 ") + mode + (upstream ? " upstream " : " corrected ") + name + "\n";
+}
+
 template <class T, uint32_t count, bool single = false>
-void render(const char *name, const char *signal = "signals") {
+void render(const char *name, const char *signal, bool upstream) {
     std::fprintf(stderr, "%s\n", name);
     auto input = std::fopen((std::string(signal) + "_" + testCase + ".dat").c_str(), "rb");
     bool first = testCase == "0";
@@ -72,6 +84,8 @@ void render(const char *name, const char *signal = "signals") {
     uint32_t cases;
     read(input, &cases);
     if (first) {
+        const auto header = referenceHeader<T, single>(name, upstream);
+        write(output, header.data(), header.size());
         write(output, &cases);
         constexpr auto size = count;
         write(output, &size);
@@ -116,7 +130,7 @@ void render(const char *name, const char *signal = "signals") {
             plugin->processReplacing(src, dst, frames);
             for (int ch = 0; ch < 2; ch++) std::copy_n(dst[ch], frames, out[ch]);
         } else {
-            if constexpr (requires { plugin->roundInputs(in, frames); }) plugin->roundInputs(in, frames);
+            if constexpr (isAudioUnit<T>) T::roundInputs(in, frames);
             for (auto p : in) write(output, p, frames);
             plugin->processDoubleReplacing(in, out, frames);
         }

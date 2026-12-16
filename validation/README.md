@@ -19,7 +19,9 @@ The comparator loads trusted local bundles from `dist/`. For a custom package di
 | 27 effects available only as Mac Audio Units | AU float and VST3 double rounded to float |
 | 540 VST single-precision effects (`--f32`) | AU float and VST3 float, including dither |
 
-The reference files contain the samples actually sent to the original processors, their normalized controls and the rendered outputs. Each mono channel gets its own AU instance. The comparator checks every path in the table against the same samples. The reported error is the largest across all paths for the case.
+Each file begins with a line such as `AWREF1 vst64 corrected LeftoMono`. It identifies the original processor, the rendering path (`vst32`, `vst64` or `au`) and the profile (`upstream` or `corrected`). The comparator checks all three before loading that plug-in. Regenerate files that predate this header.
+
+The rest of the file contains the samples actually sent to the original processors, their normalized controls and the rendered outputs. Each mono channel gets its own AU instance. The comparator checks every path in the table against the same samples. The reported error is the largest across all paths for the case.
 
 The C++ hosts run as separate processes and keep a cache per profile in `target/`. After editing the Rust DSP, **rebuild the affected bundles** and rerun the comparison. Regenerate references after changing upstream, the input signals, the C++ host or its corrections. For a focused comparison, pass the effect names to both `cargo xtask package both` and the comparator after `--`.
 
