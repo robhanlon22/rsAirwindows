@@ -2,6 +2,14 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## GlitchShifter and TripleSpread
+
+The [pitch tests](validation/host/tests/native/pitch.rs) check centered impulses, retuning into silence, overload and splice timing. All five failed on the preceding release and passed on the corrected one. In a separate sweep, 48 of 48 centered impulses produced a second attack above 0.1 in the previous build. None did after the fix. After 68,000 silent frames at maximum Tighten, widening the window replayed the old note in 96 of 144 trials. The new maximum was 5e-8.
+
+On alternating input at 44.1 kHz with feedback off, the former output reached ±4 in 36 of 240 trials at 0.125 and 134 of 240 at 0.9. Maximum levels including the return to silence were 0.149 and 1.068 in the new build. These are measured peaks for the tested signals.
+
+A 220 Hz sine at 0.25 tested all 25 Note positions, Trim endpoints and opposing Spread voices. In 1,056 steady sections at six rates in both precisions, the frequency from rising zero crossings was within 0.00002 Hz of the target. The largest step during the later part of those renders fell from 0.363 to 0.046. Short windows still produce the intended audible splices.
+
 ## Pitch splices and feedback
 
 The [modulation tests](validation/host/tests/native/modulation.rs) check delay timing, read-head changes, alternating input and maximum feedback. At 44.1 kHz with Detune centered, a 0.25 impulse used to produce two peaks, 0.244 at frame 1 and 0.264 at frame 2,300. The new reader produced one peak of 0.218 at frame 1. In 360 Doublelay checks with independent delays, every first attack stayed on time. The largest peak from 1,800 internal frames after each attack to the end of the render fell from 0.2643 to below 1e-7.
@@ -10,7 +18,7 @@ On a sine peaking at 0.25 with a period of 250 internal frames, the largest sing
 
 A separate sweep applied a half-second note at 0.125 and measured Doublelay for five seconds. The 972 cases included DC, a single impulse, tones from 20 Hz through 10 kHz and an alternating input at 44.1 kHz. The previous maximum exceeded 2,000 during silence. With a 5 Hz low cut and a soft knee on the return, the largest peak was 0.835. Feedback can still sustain pitched echoes at maximum.
 
-Across the nine effects sharing the pre-emphasis filter, the largest peak in the first 1,024 silent frames after a control change fell from 13.642 to 0.503 in 4,608 checks. Different input levels or settings can produce higher peaks. GlitchShifter and TripleSpread can still reach their output limit with sustained alternating input.
+Across the nine effects sharing the pre-emphasis filter, the largest peak in the first 1,024 silent frames after a control change fell from 13.642 to 0.503 in 4,608 checks. Different input levels or settings can produce higher peaks.
 
 ## DeCrackle timing and polarity
 
@@ -494,7 +502,7 @@ A separate sweep of all 567 effects used 60 blocks per precision at 47,999.75, 4
 | [ChannelX](plugins/channel_x/src/lib.rs) | Sustained overload leaves no runaway bass history. A 128× impulse at partial drive previously overflowed on the next single-precision sample. |
 | [kChamberAR](plugins/k_chamber_ar/src/lib.rs) | The old predelay accessed frame 57,598 in a 48,015-frame buffer. The new tests check both precisions up to the rate transition, reset storage reuse and a wrap less than one floating-point step from the end. |
 | [TapeDelay](plugins/tape_delay/src/lib.rs) | Extending the delay repeats the read position. Shortening it writes to both positions across a wrap. |
-| [GlitchShifter and TripleSpread](dsp/src/pitch.rs) | Extreme delay values wrap in the same way in debug and release. |
+| [GlitchShifter and TripleSpread](dsp/src/pitch.rs) | Use wider arithmetic for 24-bit taps and bound the feedback sample before storing it. |
 
 ### First 220 effects
 

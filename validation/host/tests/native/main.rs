@@ -25,6 +25,7 @@ mod independent;
 mod mode_changes;
 mod modulation;
 mod overload;
+mod pitch;
 mod precision;
 mod retuning;
 mod startup;

@@ -559,3 +559,31 @@ fn shelf_correction_checks_every_state_in_each_method() {
         assert_eq!(input, original);
     }
 }
+
+#[test]
+fn both_pitch_directions_and_splice_sites_are_required() {
+    let name = "TripleSpread";
+    let mut method =
+        String::from("if (lastwidth != width) {} positionL -= speed; positionR += speed;");
+    for side in ['L', 'R'] {
+        use std::fmt::Write as _;
+        let splice = format!("position{side} = offset{side}[best]-sincezerocross{side};");
+        writeln!(method,
+        "p{side}[count+width] = p{side}[count] = (int)((inputSample{side}*8388352.0)); {splice} {splice} temp{side} /= 2;"
+        ).expect("String writer");
+    }
+    method.push_str("fourthtempL = thirdtempL;");
+    let mut valid = method.clone();
+    shift::apply(name, &mut valid).expect("both pitch directions present");
+    assert!(valid.contains("{speed, -speed}"));
+    for broken in [
+        method.replace("positionR += speed;", "positionR -= speed;"),
+        method.replacen("offsetL[best]", "offsetR[best]", 1),
+        method.replacen("lastwidth", "width", 1),
+        method.replace("tempR /= 2;", "tempL /= 2;"),
+    ] {
+        let mut source = broken.clone();
+        assert!(shift::apply(name, &mut source).is_err());
+        assert_eq!(broken, source);
+    }
+}

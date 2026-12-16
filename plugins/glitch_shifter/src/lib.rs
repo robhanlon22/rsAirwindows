@@ -26,12 +26,12 @@ impl Kernel<5> for State {
         right: &mut [f64],
     ) {
         let &[note, trim, tightness, feedback, mix] = params;
-        let note = (f64::from(note) * 24.999) as i32 - 12;
+        let semitones = metadata::semitones(f64::from(note));
         let trim = f64::from(trim) * 2.0 - 1.0;
-        let mut speed = (1.0 / 12.0) * f64::from(note) + trim;
-        if speed < 0.0 {
-            speed *= 0.5;
-        }
+        // Preserve the continuous Trim response at Note zero. Multiplying
+        // ratios keeps that bend independent of the selected interval.
+        let bend = 1.0 + if trim < 0.0 { trim * 0.5 } else { trim };
+        let speed = (semitones / 12.).exp2() * bend - 1.;
         let tuning = Tuning {
             speeds: [speed; 2],
             tightness,

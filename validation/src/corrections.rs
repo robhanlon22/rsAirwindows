@@ -11,6 +11,7 @@ mod listening;
 mod modulation;
 mod precision;
 mod retuning;
+mod shift;
 mod startup;
 #[cfg(test)]
 mod tests;
@@ -184,6 +185,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     }
     if modulation::applies(name) {
         modulation::apply(name, source)?;
+        shift::apply(name, source)?;
     }
     if let Some(correct) = delays::for_processor(name) {
         correct(source)?;

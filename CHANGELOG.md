@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **GlitchShifter and TripleSpread** keep a single attack at neutral pitch and no longer replay old notes when Tighten changes. Both readers follow fractional delays continuously. Loud high notes could trigger an escalating prediction even with feedback off. Overloaded taps now soften above full scale.
+- **GlitchShifter** tunes Note in equal semitones. Trim keeps its original response with Note at zero and bends the selected interval by the same ratio at every Note. At the lowest settings playback slows to a quarter speed. Recheck existing pitch automation and feedback tails.
+
 - **StereoDoubler and Doublelay** play one attack per voice at startup. With Detune centered, an unintended second copy could appear about 52 ms later at 44.1 kHz. A pitch change now fades between two complete taps. The rising voice still starts later than the falling voice when Detune is off center.
 - **Doublelay** rejects DC in the feedback loop and softens loud returns. Full Feedbk with short delays could turn a quiet input into a growing tone or offset. Check existing sessions that use long feedback tails.
 - **Chorus, ChorusEnsemble, Doublelay, Ensemble, GlitchShifter, StereoChorus, StereoDoubler, TripleSpread and Vibrato** use less high-frequency boost near Nyquist. The former boost could leave a DC offset after a loud high note or cause a burst when moving Dry/Wet.
@@ -202,7 +205,6 @@ These processors now report the one sample they hold for clipping or quantizatio
 - **PurestConsole3Channel**, **PurestConsole3Buss** and the corresponding **EveryConsole** modes bound their ninth-order curves. **PurestWarm3**, **RetroBass**, **ConsoleR** and **ConsoleRMono** share ChannelX’s bounded bias curve. **HardVacuum** limits the wet signal between drive stages. These guards change the sound when those stages overload.
 - **StereoChorus** uses a wider accumulator for interpolation. Adjacent delay samples with opposite polarities could wrap the correction or panic in debug builds.
 - **BassKit, Deckwrecka and DubSub2** contain runaway bass feedback after extreme transients. **Channel8, Channel9 and ChannelX** clear the affected filter history if overload would make the bass filter unstable. ChannelX also bounds the bias and drive stages to prevent infinite 32-bit output after a large impulse.
-- **GlitchShifter and TripleSpread** use explicit wrapping arithmetic for fixed-width sample calculations. This keeps the optimized result and prevents integer overflow panics in debug builds.
 - **PunchyGuitar** now allocates history for all 16 stages. The old 12-stage buffer was too short even at the default setting.
 - Delay lines in the **ConsoleH, ConsoleX and ConsoleX2** families, **Distance3, Discontapeity, Discontinuity, kCathedral3 and kGuitarHall** wrap negative buffer positions safely.
 - **Ditherbox, NotJustAnotherCD, Righteous4 and StudioTan** handle out-of-range values during leading-digit conversion.
