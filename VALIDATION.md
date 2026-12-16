@@ -2,6 +2,14 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Dry signal timing
+
+The [dry signal tests](validation/host/tests/native/dry_paths.rs) check the first frames after changing Dry/Wet, keep the effect running during dry passages and verify SampleUndelay against the latency it reports. All three failed with the previous build.
+
+In separate signed renders, six amps and both doublers received impulses at every phase of the internal clock. At 88.2–192 kHz, 480 of 720 dry impulses disappeared and the others returned with the wrong timing or amplitude. The new build passed all 720 and all 80 checks at 44.1 and 48 kHz. The maximum error was below 6e-8 after accounting for Output. All 320 fully wet renders matched bit for bit. The largest difference in the amp automation schedules at 44.1 and 48 kHz was 4.45e-16.
+
+SampleUndelay passed 2,700 checks at nine rates, including 46,560 Hz. Each case exercised two impulses across a buffer wrap with one of five mix settings. The previous build failed all 1,620 checks with a dry contribution. At 46,560 Hz it also returned the fully wet zero offset one frame early. The maximum corrected error was below 6e-8.
+
 ## GlitchShifter and TripleSpread
 
 The [pitch tests](validation/host/tests/native/pitch.rs) check centered impulses, retuning into silence, overload and splice timing. All five failed on the preceding release and passed on the corrected one. In a separate sweep, 48 of 48 centered impulses produced a second attack above 0.1 in the previous build. None did after the fix. After 68,000 silent frames at maximum Tighten, widening the window replayed the old note in 96 of 144 trials. The new maximum was 5e-8.
@@ -593,7 +601,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 187 effects in the double and AU profile and 182 in the single profile, 192 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 188 effects in the double and AU profile and 182 in the single profile, 193 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

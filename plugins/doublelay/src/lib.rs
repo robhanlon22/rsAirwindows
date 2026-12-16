@@ -93,10 +93,10 @@ impl Kernel<5> for State {
                     self.voices[0].process(a, speed_l),
                     self.voices[1].process(b, speed_r),
                 ];
-                self.interpolation
-                    .push(math::mix(dry, self.feedback.previous, wet));
+                self.interpolation.push(self.feedback.previous);
             }
-            [*l, *r] = self.noise.output(self.interpolation.frame(), precision);
+            let frame = math::mix(dry, self.interpolation.frame(), wet);
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

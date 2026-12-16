@@ -7,16 +7,16 @@ use airwindows_dsp::{
     MonoKernel,
     delay::{Line, Tap},
 };
-use metadata::{milliseconds, samples};
+use metadata::{compensation, milliseconds, samples};
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::Dual<State>, metadata::METADATA);
 
 fn delay_tap(params: &[f32; 4], rate: f64) -> Tap {
     // Host compensation subtracts 50 ms, giving the dial its negative range.
     let [coarse, fine, fraction, mix] = params.map(f64::from);
-    let delayed = (50.0 + milliseconds(coarse)) * (44.1 * airwindows_dsp::math::scale(rate));
+    let delayed = metadata::delay_frames(rate, milliseconds(coarse));
     let wet = f64::from((mix * 2.0 - 1.0) as f32);
-    Tap::new(delayed + samples(fine), fraction, wet)
+    Tap::new(delayed + samples(fine), fraction, wet).with_dry_delay(compensation(rate))
 }
 
 struct State(Line);

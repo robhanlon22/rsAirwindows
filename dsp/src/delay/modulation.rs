@@ -38,6 +38,20 @@ pub(crate) fn curved_tap(fraction: f64, [a, b, c]: [f64; 3]) -> f64 {
     a * (1.0 - fraction) + b + c * fraction - (a - b - (b - c)) / 50.0
 }
 
+/// Scale used by the integer pitch and chorus delays.
+pub const TAP_SCALE: f64 = 8_388_352.0;
+
+/// Sum a curved tap before its final division by two. The pitch
+/// readers truncate that division and StereoChorus keeps the fraction.
+/// Widen first so opposite limits cannot wrap the curvature correction.
+#[inline]
+pub fn integer_tap_sum(fraction: f64, [a, b, c]: [i32; 3]) -> i64 {
+    let curve = (i64::from(a) - 2 * i64::from(b) + i64::from(c)) / 50;
+    let first = (f64::from(a) * (1.0 - fraction)) as i64;
+    let last = (f64::from(c) * fraction) as i64;
+    first + i64::from(b) + last - curve
+}
+
 /// The two alternating accumulators carry opposite signs. Updating them
 /// from the same preceding frame cancels their common DC component and
 /// needs only one difference per channel.

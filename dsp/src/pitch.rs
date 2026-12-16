@@ -4,11 +4,13 @@ pub mod detune;
 
 use crate::{
     Precision, clip,
-    delay::{History, modulation::Emphasis},
+    delay::{
+        History,
+        modulation::{Emphasis, TAP_SCALE, integer_tap_sum},
+    },
     math, noise,
 };
 
-const SCALE: f64 = 8_388_352.0;
 const MAX_WIDTH: usize = 65_536;
 const CROSSINGS: usize = 256;
 // Note and Trim together span two octaves each way. At the oldest
@@ -47,7 +49,7 @@ impl Channel {
     }
 
     fn record(&mut self, input: f64, feedback: f64) {
-        let sample = (input * SCALE + f64::from(self.output[0]) * feedback) as i32;
+        let sample = (input * TAP_SCALE + f64::from(self.output[0]) * feedback) as i32;
         self.clock = self.clock.wrapping_add(1);
         if crossed(self.line.at(0), sample) {
             self.crossings.push(self.clock);
@@ -113,18 +115,13 @@ impl Channel {
     }
 
     fn read(&self) -> i32 {
-        // Increasing delay always moves toward older samples. Preserve
-        // the individual 24-bit truncations and widen before summing.
+        // Increasing delay always moves toward older samples.
         let age = self.position as usize;
-        let fraction = self.position.fract();
-        let [a, b, c] = [age, age + 1, age + 2].map(|index| self.line.at(index));
-        let curve = (i64::from(a) - 2 * i64::from(b) + i64::from(c)) / 50;
-        let first = (f64::from(a) * (1. - fraction)) as i64;
-        let last = (f64::from(c) * fraction) as i64;
-        let sample = (first + i64::from(b) + last - curve) / 2;
+        let samples = [age, age + 1, age + 2].map(|index| self.line.at(index));
+        let sample = integer_tap_sum(self.position.fract(), samples) / 2;
         // Extrapolating from the previous two outputs during overload
         // can grow without bound, even with no feedback.
-        clip::soft_limit(sample as f64, SCALE) as i32
+        clip::soft_limit(sample as f64, TAP_SCALE) as i32
     }
 
     fn shift(&mut self, width: usize, speed: f64, bias: f64) -> f64 {
@@ -142,7 +139,7 @@ impl Channel {
                 .filter(|age| *age < width)
         };
         self.output = [sample, last, previous];
-        f64::from(sample) / SCALE
+        f64::from(sample) / TAP_SCALE
     }
 }
 
@@ -232,7 +229,7 @@ mod tests {
                 channel.position = position;
                 let sample = channel.read();
                 assert_eq!(sample.signum(), extreme.signum());
-                assert!((SCALE..2. * SCALE).contains(&f64::from(sample.abs())));
+                assert!((TAP_SCALE..2. * TAP_SCALE).contains(&f64::from(sample.abs())));
             }
         }
     }

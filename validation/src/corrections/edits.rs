@@ -581,6 +581,26 @@ fn channels(name: &str) -> &'static [Edit] {
 
 fn timing(name: &str) -> &'static [Edit] {
     match name {
+        "SampleUndelay" => &[
+            ("count < 16385;", "count < 19302;"),
+            (
+                "(50.0 + GetParameter( kParam_One )) * (44.1*overallscale)",
+                "(50.0 + GetParameter( kParam_One )) * GetSampleRate() / 1000.0",
+            ),
+            (
+                "if (offset > 16380) offset = 16380;",
+                "if (offset > 19300) offset = 19300;",
+            ),
+            ("int maxtime = 16382;", "int maxtime = 19301;"),
+            (
+                "double drySample = inputSample;",
+                "const int hostDelay = int(GetSampleRate()/20.0);",
+            ),
+            (
+                "p[count] = inputSample;",
+                "p[count] = inputSample; double drySample = p[(count+hostDelay)%(maxtime+1)];",
+            ),
+        ],
         // Keep the C++ rings and both interpolators. Read the dry and
         // low-mid taps at their combined ages before applying any gain.
         "BezEQ2" => &[

@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp, MidAmp, Doublelay and StereoDoubler** mix the dry signal at the host rate. At 88.2 kHz and above, the dry path could miss short attacks and turn high notes into lower tones. The six amp models still apply Output to both paths. Recheck parallel mixes at high rates.
+- **SampleUndelay** now delays the dry signal by the 50 ms reported to the host. With delay compensation on, blending in dry no longer adds a copy 50 ms early. The zero offset also stays aligned at rates such as 46,560 Hz.
+
 - **GlitchShifter and TripleSpread** keep a single attack at neutral pitch and no longer replay old notes when Tighten changes. Both readers follow fractional delays continuously. Loud high notes could trigger an escalating prediction even with feedback off. Overloaded taps now soften above full scale.
 - **GlitchShifter** tunes Note in equal semitones. Trim keeps its original response with Note at zero and bends the selected interval by the same ratio at every Note. At the lowest settings playback slows to a quarter speed. Recheck existing pitch automation and feedback tails.
 

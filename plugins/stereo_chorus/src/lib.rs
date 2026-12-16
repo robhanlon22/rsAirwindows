@@ -7,7 +7,7 @@ use airwindows_dsp::{
     Kernel, Precision,
     delay::{
         History,
-        modulation::{Emphasis, advance_phase},
+        modulation::{Emphasis, TAP_SCALE, advance_phase, integer_tap_sum},
     },
     math, noise, resample,
 };
@@ -19,7 +19,6 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 // 2 / (60 * 0.32^10) frames, plus two samples for the curvature.
 type Line = History<[i32; 2], 4096>;
 const START: [f64; 2] = [PI / 2.7, PI];
-const QUANTIZE: f64 = 8388352.;
 
 #[derive(Debug)]
 struct State {
@@ -43,19 +42,14 @@ impl Default for State {
 
 fn tap(line: &Line, ch: usize, offset: f64) -> f64 {
     let index = offset as usize;
-    let fraction = offset.fract();
-    // Adjacent taps can hit opposite i32 limits. Widen before subtracting
-    // and retain the integer truncation of each weighted sample.
-    let [a, b, c] = [index, index + 1, index + 2].map(|i| i64::from(line.at(i)[ch]));
-    let weighted = (a as f64 * (1. - fraction)) as i64 + b + (c as f64 * fraction) as i64;
-    let correction = ((a - b) - (b - c)) / 50;
-    (weighted - correction) as f64 / (2. * QUANTIZE)
+    let samples = [index, index + 1, index + 2].map(|i| line.at(i)[ch]);
+    integer_tap_sum(offset.fract(), samples) as f64 / (2. * TAP_SCALE)
 }
 
 impl State {
     fn tick(&mut self, input: [f64; 2], speed: f64, depth: f64) {
         let bright = self.emphasis.process(input);
-        self.line.push(bright.map(|x| (x * QUANTIZE) as i32));
+        self.line.push(bright.map(|x| (x * TAP_SCALE) as i32));
         let frame = std::array::from_fn(|ch| {
             let offset = depth + depth * self.sweep[ch].sin();
             advance_phase(&mut self.sweep[ch], speed);

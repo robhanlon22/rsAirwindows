@@ -587,3 +587,29 @@ fn both_pitch_directions_and_splice_sites_are_required() {
         assert_eq!(broken, source);
     }
 }
+
+#[test]
+fn host_mix_checks_both_dry_captures_and_the_precision_boundary() {
+    let name = "Doublelay";
+    let method = "cycle++; double drySampleL = inputSampleL; double drySampleR = inputSampleR;
+        inputSampleL = (inputSampleL * wet) + (drySampleL * (1.0-wet));
+        inputSampleR = (inputSampleR * wet) + (drySampleR * (1.0-wet));
+        //begin 32 bit stereo floating point dither";
+    let apply = |source: &mut String| {
+        host_mix::for_processor(name)
+            .expect("doubler")
+            .apply(name, source, Path::Single)
+    };
+    let mut ok = method.to_owned();
+    apply(&mut ok).expect("complete mix");
+    let (capture, blend) = ok.split_once("cycle++;").expect("internal clock");
+    assert_eq!(capture.matches("double drySample").count(), 2);
+    assert_eq!(blend.matches("1.0-wet").count(), 2);
+    for mut broken in [
+        method.replace("drySampleR", "drySampleL"),
+        method.replace("32 bit", "64 bit"),
+        method.replace("cycle++;", "cycle++; cycle++;"),
+    ] {
+        assert!(apply(&mut broken).is_err());
+    }
+}

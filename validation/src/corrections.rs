@@ -6,6 +6,7 @@ mod cuts;
 mod delays;
 mod dub;
 mod edits;
+mod host_mix;
 mod levels;
 mod listening;
 mod modulation;
@@ -187,6 +188,9 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
         modulation::apply(name, source)?;
         shift::apply(name, source)?;
     }
+    if let Some(mix) = host_mix::for_processor(name) {
+        mix.apply(name, source, path)?;
+    }
     if let Some(correct) = delays::for_processor(name) {
         correct(source)?;
     }
@@ -293,6 +297,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
         && (matches!(name, "DubSub" | "DubCenter" | "BassKit")
             || listening::applies(name)
             || modulation::applies(name)
+            || host_mix::for_processor(name).is_some()
             || precision::applies(name)
             || chase::applies(name)
             || crush::applies(name)
@@ -330,6 +335,7 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         // Prevent out-of-bounds writes even in the unmodified profile.
         "PunchyGuitar" => Some(("bip[bip_total][12]", "bip[bip_total][16]")),
         _ if profile.upstream => None,
+        "SampleUndelay" => Some(("double p[16386];", "double p[19302];")),
         "ADClip8" => Some((
             "double lastSampleL[8];",
             r"double lastSampleL[8];
