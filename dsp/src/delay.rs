@@ -1,6 +1,7 @@
 //! Multi-tap histories, sample compensation and backward-moving delay transports.
 
 mod history;
+pub mod modulation;
 pub mod transport;
 
 pub use history::History;

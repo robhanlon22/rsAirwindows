@@ -112,7 +112,11 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | DeRez and DeRez2 | Feed the original input to the sample clock. Even a tiny positive offset could round up to a full step while resolution was smoothing. |
 | Dirt, Edge, Highpass2 and Lowpass2 | Allow exactly zero cutoff and decay stored values. The two cascades also release when the input-dependent coefficient hits its floor. |
 | SubTight | Halve the retained bass history for each stage added when Steep increases. The new input has a separate trim. |
-| Disintegrate | Preserve delay and output filter levels when Top dB changes. The offline reference converts the whole delay buffer while Rust converts only the taps it reads. |
+| Golem and Wider | Write both microphones in Golem and the side in Wider on every frame, including zero offset. |
+| ChorusEnsemble | Limit the four read heads to the most recent write when Range is short. |
+| StereoEnsemble | Move the read taps while the twelve original buffers keep their full lengths. Rust reads the same taps from one stereo history. |
+| TakeCare | Start each newly exposed slot at zero. Interpolate across the end of the ring using both neighboring samples. |
+| Disintegrate | Retain the full read window at short BufSize, retire idle layers and release a closed output filter. Preserve levels when Top dB changes. The reference converts the full buffer, while Rust converts only the taps it reads. |
 | Distance | Rescale the last sample and slope by the ratio of the new slew scale to the previous one. The two postfilters already store unscaled audio. |
 | Distance2 | Remove the zero-input response of the asymmetric drive after matching its slew limits, gain and smoothing. |
 | EveryConsole | Scale the normalized selector before the integer conversion so all twelve consoles are audible. |

@@ -2,6 +2,7 @@
 //! The original checkout is always read-only.
 mod chase;
 mod cuts;
+mod delays;
 mod edits;
 mod startup;
 #[cfg(test)]
@@ -157,6 +158,9 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     }
     chase::apply(name, source)?;
     cuts::apply(name, source)?;
+    if let Some(correct) = delays::for_processor(name) {
+        correct(source)?;
+    }
     startup::apply(name, source)?;
     correct_filters(name, source)?;
     for &(old, new) in edits::for_processor(name) {
@@ -289,6 +293,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
     !profile.upstream
         && (chase::applies(name)
             || cuts::filter(name).is_some()
+            || delays::for_processor(name).is_some()
             || startup::controls(name).is_some()
             || startup::block_ramp(name)
             || edits::for_processor(name).next().is_some()

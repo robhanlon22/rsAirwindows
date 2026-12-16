@@ -2,6 +2,16 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Delay history under automation
+
+The [delay tests](catalog/tests/delay_history.rs) check what happens at zero offset, at a change of direction and when a short delay grows again. In Golem I switched between microphones and moved away from zero Offset. In Wider I moved Center away from Width. The controls after the switch matched a second instance that had used the new delay all along. All 1,728 comparisons at six rates and both precisions now match exactly. Previously, Golem could read the opposite channel or lose the previous note, and Wider could lose a side transient. The largest differences were 0.405 and 0.476 respectively.
+
+With ChorusEnsemble fully wet and Range at 0, 0.015 or 0.04, a 0.25 click produced a second hit near sample 8,175 in all 540 checks. The largest late peak fell from 0.2443 to below 0.000438. Another 360 cases at 0.1 and 0.5 had no such repeat in either build.
+
+I compared pairs of renders with and without an earlier note in Golem, Wider, StereoEnsemble, Disintegrate and TakeCare. After 65,536 silent frames, 360 of 528 pairs had differed by more than `1e-7`. All now match exactly. Reopening Buffer in TakeCare after 1,048,576 silent frames with Regen off previously returned up to 0.4621. All 48 cases now match the silent control. At maximum Filter, Disintegrate still holds the first sample, then releases its output. A 0.5 test signal previously stayed at 0.5 through 131,072 silent frames.
+
+The optimized comparison found 64 changed renders across these six processors. The other 6,776 matched bit for bit, including the related changes in ADT, Chorus, CStrip, Ensemble, StereoChorus and Vibrato. Latencies matched throughout. The C++ comparison keeps the original write directions and independent delay arrays where the Rust code uses one stereo history.
+
 ## Bass gain and reactivated stages
 
 The [SubTight regression](catalog/tests/idle_stages.rs) raises Steep from minimum to maximum at the end of a 54 Hz tone with Trim at its default. At 44.1 kHz in double precision, a 0.0001-peak tone left a peak of 1.109 in the silence that followed. The new peak is below 0.000026. At 0.1 input the peak fell from 4.0 to 0.0272 or less. Each additional stage doubles the small-signal gain at DC. The input already accounts for the selected slope. Stored audio now loses a factor of two for each added stage.
@@ -403,7 +413,7 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 All 6,642 cases passed in the debug build. The peak errors were `7.9492e-13` in the double and AU profile and `2.8422e-14` in the single profile. The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 153 effects in the double and AU profile and 150 in the single profile, 157 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 154 effects in the double and AU profile and 151 in the single profile, 158 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

@@ -2,8 +2,12 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, math, noise, propagation::ChorusLine,
+    Descriptor, Kernel, Parameter, Precision,
+    delay::modulation::{ChorusLine, advance_phase},
+    math, noise,
 };
+
+use std::f64::consts::FRAC_PI_2;
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -18,8 +22,9 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
         Parameter::new("Dry/Wet", 1.0),
     ],
 );
-use std::f64::consts::{FRAC_PI_2, TAU};
-const SPAN: usize = 32767;
+// The 48th voice reads at most 49 * 0.002 / 0.4^10 frames back,
+// plus the two older samples for interpolation.
+const SPAN: usize = 1024;
 
 #[derive(Debug)]
 struct State {
@@ -65,21 +70,14 @@ impl Kernel<4> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.float_history_input(*l, *r);
             let mut sum = self.delay.record(dry, f64::from(brighten));
-            let head = self.delay.current();
             for (&(start, phase, step), sweep) in active.iter().zip(&mut self.sweep) {
-                head.add(&mut sum, start + depth * (*sweep + phase).sin());
-                advance(sweep, step);
+                self.delay
+                    .add(&mut sum, start + depth * (*sweep + phase).sin());
+                advance_phase(sweep, step);
             }
             let mixed = math::mix(dry, sum.map(|x| x / volume), f64::from(wet));
 
             [*l, *r] = self.noise.output(mixed, precision);
         }
-    }
-}
-
-fn advance(phase: &mut f64, speed: f64) {
-    *phase += speed;
-    if *phase > TAU {
-        *phase -= TAU;
     }
 }

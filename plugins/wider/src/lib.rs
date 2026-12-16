@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, alignment, clip, math, noise, routing,
+    Descriptor, Kernel, Parameter, Precision, clip, delay::History, math, noise, routing,
 };
 
 /// Host metadata and constructor for this processor.
@@ -18,7 +18,7 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 
 #[derive(Default)]
 struct State {
-    delay: alignment::Delay<1>,
+    delay: History<[f64; 1], 64>,
     noise: noise::Stereo,
 }
 fn shape(sample: f64, drive: f64) -> f64 {
@@ -41,7 +41,7 @@ fn shape(sample: f64, drive: f64) -> f64 {
 
 impl Kernel<3> for State {
     fn reset(&mut self) {
-        self.delay.clear();
+        self.delay.reset();
         self.noise = Default::default();
     }
     fn render(
@@ -56,14 +56,14 @@ impl Kernel<3> for State {
         let side_drive = width * 2.0 - 1.0;
         let mid_drive = center * 2.0 - 1.0;
         // Raising the difference to an even power always delays the side.
-        let offset = -(((side_drive - mid_drive) / 2.0).sin().powf(4.0) * 20.0 * math::scale(rate));
+        // Maximum delay at 192 kHz is under 44 frames.
+        let offset = ((side_drive - mid_drive) / 2.).sin().powf(4.) * 20. * math::scale(rate);
         let wet = wet * 0.5;
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let [mid, side] = routing::sum_difference(input);
-            let [mid, side] = self
-                .delay
-                .align([shape(mid, mid_drive), shape(side, side_drive)], offset);
+            let mid = shape(mid, mid_drive);
+            let [side] = self.delay.push_delayed([shape(side, side_drive)], offset);
             let frame = [
                 input[0] * (1.0 - wet) + (mid + side) * wet,
                 input[1] * (1.0 - wet) + (mid - side) * wet,

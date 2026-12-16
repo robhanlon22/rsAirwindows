@@ -214,3 +214,153 @@ fn star_child_does_not_restart_the_pitch_sweep_at_each_block() {
         }
     }
 }
+
+#[test]
+fn golem_uses_the_correct_microphone_after_crossing_or_leaving_zero() {
+    for (phase, frames) in [(0., 30), (0.45, 700)] {
+        for (from, to, expected) in [
+            (0., 1., 0.125),
+            (1., 0., -0.0625),
+            (0.5, 1., 0.125),
+            (0.5, 0., -0.0625),
+        ] {
+            let mut fx = (rs_golem::DESCRIPTOR.create)();
+            let mut l = vec![0.25; frames];
+            let mut r = vec![-0.125; frames];
+            fx.process(44_100., &[0.5, from, phase], &mut l, &mut r);
+            l.fill(0.);
+            r.fill(0.);
+            fx.process(44_100., &[0.5, to, phase], &mut l, &mut r);
+            for sample in l.into_iter().chain(r) {
+                assert!(
+                    (sample - expected).abs() < 1e-7,
+                    "{from} to {to} gave {sample}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn equal_width_and_center_still_record_the_side_signal() {
+    // Width stays fixed so changing only Center does not alter the
+    // recorded side signal. The first delayed side must be identical.
+    let start = |center| {
+        let mut fx = (rs_wider::DESCRIPTOR.create)();
+        fx.process(
+            44_100.,
+            &[1., center, 1.],
+            &mut [0.125; 64],
+            &mut [-0.125; 64],
+        );
+        let mut l = [0.; 64];
+        let mut r = l;
+        fx.process(44_100., &[1., 0., 1.], &mut l, &mut r);
+        (l, r)
+    };
+    let steady = start(0.);
+    assert!(steady.0[0] > 0.1);
+    assert_eq!(start(1.), steady);
+}
+
+#[test]
+fn chorus_ensemble_has_no_full_buffer_echo_at_short_ranges() {
+    for range in [0., 0.04] {
+        let mut l = vec![0.; 8200];
+        let mut r = l.clone();
+        l[0] = 0.25;
+        r[0] = -0.125;
+        render(
+            &rs_chorus_ensemble::DESCRIPTOR,
+            &[0., range, 1.],
+            false,
+            44_100.,
+            127,
+            &mut l,
+            &mut r,
+        );
+        assert!(l[..8].iter().any(|x| x.abs() > 0.1));
+        let echo = l[8170..]
+            .iter()
+            .chain(&r[8170..])
+            .map(|x| x.abs())
+            .fold(0., f64::max);
+        assert!(
+            echo < 0.001,
+            "Range {range} returned {echo} after 8,175 frames"
+        );
+    }
+}
+
+#[test]
+fn longer_delays_do_not_reveal_a_previous_note_after_silence() {
+    // Disable regeneration. The remaining delay times are shorter
+    // than the silent interval, even with a full buffer.
+    for (desc, active, index) in [
+        (&rs_stereo_ensemble::DESCRIPTOR, &[1., 1.][..], 0),
+        (&rs_disintegrate::DESCRIPTOR, &[1., 1., 1., 0.77, 1.], 2),
+        (
+            &rs_take_care::DESCRIPTOR,
+            &[0.15, 0.5, 0.5, 0., 0.5, 1., 1., 1.],
+            5,
+        ),
+    ] {
+        let render_tail = |peak: f64| {
+            let mut effect = (desc.create)();
+            let mut l = [0.; 1024];
+            let mut r = l;
+            for block in 0..8 {
+                for i in 0..l.len() {
+                    let t = std::f64::consts::TAU * ((block * 1024 + i) as f64) / 44_100.;
+                    l[i] = peak * (997. * t).cos();
+                    r[i] = -peak * (251. * t).sin();
+                }
+                effect.process(44_100., active, &mut l, &mut r);
+            }
+            let mut quiet = active.to_vec();
+            quiet[index] = 0.;
+            let mut output = Vec::new();
+            for block in 0..100 {
+                l.fill(0.);
+                r.fill(0.);
+                let params = if block < 64 { &quiet[..] } else { active };
+                effect.process(44_100., params, &mut l, &mut r);
+                if block >= 64 {
+                    output.extend(l);
+                    output.extend(r);
+                }
+            }
+            output
+        };
+        let clean = render_tail(0.);
+        let previous = render_tail(0.38);
+        let peak = previous
+            .iter()
+            .zip(clean)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0., f64::max);
+        assert!(
+            peak < 1e-6,
+            "{} returned {peak} from an old note",
+            desc.name
+        );
+    }
+}
+#[test]
+fn disintegrate_releases_dc_when_the_output_filter_closes() {
+    for filter in [1., 0.999999] {
+        let mut fx = (rs_disintegrate::DESCRIPTOR.create)();
+        let mut controls = [0.5, 0.5, 0., 0.5, 1.];
+        let mut l = [0.5; 512];
+        let mut r = [-0.25; 512];
+        fx.process(44_100., &controls, &mut l, &mut r);
+        controls[3] = filter;
+        for _ in 0..256 {
+            l.fill(0.);
+            r.fill(0.);
+            fx.process(44_100., &controls, &mut l, &mut r);
+        }
+        let peak = l.into_iter().chain(r).map(f64::abs).fold(0., f64::max);
+        assert!(peak < 1e-6, "filter {filter} held {peak}");
+    }
+}
