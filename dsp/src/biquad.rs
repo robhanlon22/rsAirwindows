@@ -129,6 +129,33 @@ impl Stereo {
     }
 }
 
+/// The 25 kHz low-pass before the waveshapers in Shape and PurestWarm2.
+/// Changing host block size must not restart its integrators.
+#[derive(Debug, Default)]
+pub struct Ultrasonic {
+    cutoff: f64,
+    section: Stereo,
+}
+
+impl Ultrasonic {
+    #[expect(
+        clippy::approx_constant,
+        reason = "Preserve the original rounded Butterworth resonance"
+    )]
+    pub fn configure(&mut self, rate: f64) {
+        let cutoff = (25_000.0 / rate).min(0.49);
+        if self.cutoff != cutoff {
+            self.cutoff = cutoff;
+            self.section.retune_lowpass::<8, 16>(cutoff, 0.70710678);
+        }
+    }
+
+    #[inline]
+    pub fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
+        self.section.frame(input)
+    }
+}
+
 /// Seven low-pass sections with a waveshaper between each pair in Dirt and Edge.
 #[derive(Debug, Default)]
 pub struct DriveBank {

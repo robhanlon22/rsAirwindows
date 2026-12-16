@@ -28,33 +28,60 @@ fn phase(mut sample: f64, stages: i32) -> f64 {
     sample
 }
 
-#[derive(Debug)]
-struct State {
-    density_a: f64,
-    density_b: f64,
-    threshold_a: f64,
-    threshold_b: f64,
-    output_a: f64,
-    output_b: f64,
-    wet_a: f64,
-    wet_b: f64,
-    noise: noise::Stereo,
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Controls {
+    density: f64,
+    threshold: f64,
+    output: f64,
+    wet: f64,
 }
 
-impl Default for State {
+impl Default for Controls {
     fn default() -> Self {
         Self {
-            density_a: 1.0,
-            density_b: 1.0,
-            threshold_a: 0.5,
-            threshold_b: 0.5,
-            output_a: 1.0,
-            output_b: 1.0,
-            wet_a: 1.0,
-            wet_b: 1.0,
-            noise: noise::Stereo::default(),
+            density: 1.0,
+            threshold: 0.5,
+            output: 1.0,
+            wet: 1.0,
         }
     }
+}
+
+impl Controls {
+    fn at(self, target: Self, ramp: ramp::Ramp) -> Self {
+        // A rounding error in a constant gain can change the sign of
+        // the final sine after eight rounds of phase multiplication.
+        let interpolate = |from, to| {
+            if from == to {
+                to
+            } else {
+                ramp.between(from, to)
+            }
+        };
+        Self {
+            density: interpolate(self.density, target.density),
+            threshold: interpolate(self.threshold, target.threshold),
+            output: interpolate(self.output, target.output),
+            wet: interpolate(self.wet, target.wet),
+        }
+    }
+
+    fn apply(self, input: f64, stages: i32) -> f64 {
+        let angle = phase(input * self.density, stages);
+        let wave = angle.sin();
+        let shaped = if angle.abs() > std::f64::consts::FRAC_PI_2 {
+            wave * self.threshold + (1.0 - self.threshold).copysign(angle)
+        } else {
+            wave
+        };
+        shaped * self.output
+    }
+}
+
+#[derive(Debug, Default)]
+struct State {
+    controls: Controls,
+    noise: noise::Stereo,
 }
 
 impl Kernel<5> for State {
@@ -66,49 +93,27 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[
-            control_drive,
-            control_fractre,
-            control_thresh,
-            control_output,
-            control_dry_wet,
-        ] = params;
-        self.density_a = self.density_b;
-        self.density_b = f64::from(control_drive) * 10.0;
-        let stages: i32 = (f64::from(control_fractre) * 8.0) as i32;
-        self.threshold_a = self.threshold_b;
-        self.threshold_b = f64::from(control_thresh);
-        self.output_a = self.output_b;
-        self.output_b = f64::from(control_output);
-        self.wet_a = self.wet_b;
-        self.wet_b = f64::from(control_dry_wet);
-        for (left_sample, right_sample, ramp) in ramp::frames(left, right) {
-            let dry = self.noise.input(*left_sample, *right_sample);
-            let [mut input_sample_l, mut input_sample_r] = dry;
-            let density: f64 = ramp.between(self.density_a, self.density_b);
-            let threshold: f64 = ramp.between(self.threshold_a, self.threshold_b);
-            let output: f64 = ramp.between(self.output_a, self.output_b);
-            let wet: f64 = ramp.between(self.wet_a, self.wet_b);
-            input_sample_l = phase(input_sample_l * density, stages);
-            input_sample_r = phase(input_sample_r * density, stages);
-            if input_sample_l > std::f64::consts::FRAC_PI_2 {
-                input_sample_l = f64::sin(input_sample_l) * threshold + 1.0 * (1.0 - threshold);
-            } else if input_sample_l < -std::f64::consts::FRAC_PI_2 {
-                input_sample_l = f64::sin(input_sample_l) * threshold + -(1.0 - threshold);
+        let [drive, fracture, threshold, output, wet] = params.map(f64::from);
+        let stages = (fracture * 8.0) as i32;
+        let previous = self.controls;
+        self.controls = Controls {
+            density: drive * 10.0,
+            threshold,
+            output,
+            wet,
+        };
+        let constant = left.len() == 1 || previous == self.controls;
+        for (l, r, ramp) in ramp::frames(left, right) {
+            let controls = if constant {
+                self.controls
             } else {
-                input_sample_l = f64::sin(input_sample_l);
-            }
-            if input_sample_r > std::f64::consts::FRAC_PI_2 {
-                input_sample_r = f64::sin(input_sample_r) * threshold + 1.0 * (1.0 - threshold);
-            } else if input_sample_r < -std::f64::consts::FRAC_PI_2 {
-                input_sample_r = f64::sin(input_sample_r) * threshold + -(1.0 - threshold);
-            } else {
-                input_sample_r = f64::sin(input_sample_r);
-            }
-            input_sample_l *= output;
-            input_sample_r *= output;
-            let mixed = math::mix(dry, [input_sample_l, input_sample_r], wet);
-            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
+                previous.at(self.controls, ramp)
+            };
+            let dry = self.noise.input(*l, *r);
+            let shaped = dry.map(|x| controls.apply(x, stages));
+            [*l, *r] = self
+                .noise
+                .output(math::mix(dry, shaped, controls.wet), precision);
         }
     }
 }
