@@ -48,8 +48,12 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify both rsPurestGain'
     <h2 id="local-checks">Test a change</h2>
     <p>
       Follow <a href={url('start/')}>Get started</a> to set up your Mac. Each effect is a separate
-      Cargo package. From the repository root, check just the PurestGain processor and its shared
-      DSP helpers.
+      Cargo package. Its{' '}
+      <a href={api + 'macro.plugin.html'}>
+        <code>plugin!</code>
+      </a>{' '}
+      declaration connects the kernel and metadata to both host formats and the shared tests. From
+      the repository root, check just the PurestGain processor and its shared DSP helpers.
     </p>
     <Copy command="cargo check --locked -p rs-purest-gain --lib" />
     <p>

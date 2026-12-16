@@ -5,26 +5,14 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Precision,
+    Kernel, Precision,
     oversampling::{Oversampler, slew_latency},
     slew::{self, Curvature, MAX_DEPTH},
 };
 use metadata::{Bandwidth, LOOKAHEAD, MAX_RADIUS};
 use std::f64::consts::PI;
 
-/// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
-
-#[cfg(not(test))]
-mod entry {
-    #[cfg(feature = "au")]
-    airwindows_au::export!(super::DESCRIPTOR);
-    #[cfg(feature = "vst3")]
-    airwindows_vst3::export!(super::DESCRIPTOR);
-}
-
-#[cfg(test)]
-airwindows_validation::processor_tests!(DESCRIPTOR);
+airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 const MAX_TAPS: usize = 2 * MAX_RADIUS + 1;
 const MAX_DELAY: usize = LOOKAHEAD + slew_latency(2) + MAX_RADIUS;

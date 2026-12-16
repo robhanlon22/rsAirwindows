@@ -212,6 +212,7 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 ### Build and verification
 
+- One [`plugin!` declaration](CONTRIBUTING.md#declaring-an-effect) per effect now defines the processor descriptor, AU and VST3 entry points and shared tests.
 - Each effect is a standalone `cdylib`. The AU and VST3 builds use separate features and output directories. The [catalog](catalog/src/lib.rs) shares the effect’s metadata with the adapters, packaging tool and manual. Rust callers now read `Metadata` from `CATALOG`. The constructor belongs to the effect crate.
 - `cargo xtask verify` compares signed bundles with each effect’s Rust kernel. Signal, automation, reset and C++ reference tests now exercise native binaries. Record a new [VST3 baseline](validation/README.md#comparing-rust-revisions) for revision comparisons.
 - Packaging checks exported symbols and cleans incomplete builds after failures. The reference reader rejects invalid blocks and sample rates before loading plug-ins.

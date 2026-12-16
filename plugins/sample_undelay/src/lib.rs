@@ -4,25 +4,12 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Descriptor, MonoKernel,
+    MonoKernel,
     delay::{Line, Tap},
 };
 use metadata::{milliseconds, samples};
 
-/// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor =
-    Descriptor::stereo::<airwindows_dsp::Dual<State>, _>(metadata::METADATA);
-
-#[cfg(not(test))]
-mod entry {
-    #[cfg(feature = "au")]
-    airwindows_au::export!(super::DESCRIPTOR);
-    #[cfg(feature = "vst3")]
-    airwindows_vst3::export!(super::DESCRIPTOR);
-}
-
-#[cfg(test)]
-airwindows_validation::processor_tests!(DESCRIPTOR);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::Dual<State>, metadata::METADATA);
 
 fn delay_tap(params: &[f32; 4], rate: f64) -> Tap {
     // Host compensation subtracts 50 ms, giving the dial its negative range.

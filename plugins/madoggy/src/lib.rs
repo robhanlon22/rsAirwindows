@@ -6,7 +6,7 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Precision,
+    Kernel, Precision,
     console::{Lowpass, channel::highpass, mackity_gain, mackity_saturate},
     math,
     oversampling::{Oversampler, drive_latency},
@@ -16,19 +16,7 @@ use metadata::{INPUT, QUALITY};
 
 const MAX_DELAY: usize = drive_latency(3);
 
-/// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
-
-#[cfg(not(test))]
-mod entry {
-    #[cfg(feature = "au")]
-    airwindows_au::export!(super::DESCRIPTOR);
-    #[cfg(feature = "vst3")]
-    airwindows_vst3::export!(super::DESCRIPTOR);
-}
-
-#[cfg(test)]
-airwindows_validation::processor_tests!(DESCRIPTOR);
+airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 // One leg of the balanced line input, MS1202 Rev K sheet 7-1. R107 sees
 // the unconnected mic input through R103 and its phantom feed, R101.

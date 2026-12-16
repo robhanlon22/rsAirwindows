@@ -37,6 +37,34 @@ pub struct Descriptor {
     pub create: fn() -> Box<dyn Effect>,
 }
 
+/// Declare a plug-in's [`Descriptor`], enabled host entry points and processor tests.
+///
+/// Call once in the effect crate, for example
+/// `airwindows_dsp::plugin!(stereo, State, metadata::METADATA);`.
+/// Use `stereo` for [`Kernel`] or `mono` for [`MonoKernel`]. The descriptor checks
+/// the channel layout and parameter count at compile time. Each host feature
+/// selects its own adapter. Test builds use the same descriptor without exporting
+/// native symbols.
+#[macro_export]
+macro_rules! plugin {
+    ($layout:ident, $kernel:ty, $metadata:expr $(,)?) => {
+        /// Host metadata and constructor for this processor.
+        pub const DESCRIPTOR: $crate::Descriptor =
+            $crate::Descriptor::$layout::<$kernel, _>($metadata);
+
+        #[cfg(not(test))]
+        mod entry {
+            #[cfg(feature = "au")]
+            ::airwindows_au::export!(super::DESCRIPTOR);
+            #[cfg(feature = "vst3")]
+            ::airwindows_vst3::export!(super::DESCRIPTOR);
+        }
+
+        #[cfg(test)]
+        ::airwindows_validation::processor_tests!(DESCRIPTOR);
+    };
+}
+
 impl std::ops::Deref for Descriptor {
     type Target = Metadata;
 

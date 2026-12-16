@@ -4,7 +4,7 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Precision,
+    Kernel, Precision,
     convolution::{History, Tap, cabinets},
     math, noise, resample, sag,
 };
@@ -21,19 +21,7 @@ const SPEAKERS: [&[Tap]; 6] = [
 
 type Cabinet = History<{ cabinets::LARGE_COMBO.len() }>;
 
-/// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
-
-#[cfg(not(test))]
-mod entry {
-    #[cfg(feature = "au")]
-    airwindows_au::export!(super::DESCRIPTOR);
-    #[cfg(feature = "vst3")]
-    airwindows_vst3::export!(super::DESCRIPTOR);
-}
-
-#[cfg(test)]
-airwindows_validation::processor_tests!(DESCRIPTOR);
+airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 struct Slew {
     rise: f64,

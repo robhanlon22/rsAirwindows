@@ -3,21 +3,9 @@
 
 mod metadata;
 
-use airwindows_dsp::{Descriptor, Kernel, Precision, monitor::Monitor, quantize::Benford};
+use airwindows_dsp::{Kernel, Precision, monitor::Monitor, quantize::Benford};
 
-/// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<Monitoring, _>(metadata::METADATA);
-
-#[cfg(not(test))]
-mod entry {
-    #[cfg(feature = "au")]
-    airwindows_au::export!(super::DESCRIPTOR);
-    #[cfg(feature = "vst3")]
-    airwindows_vst3::export!(super::DESCRIPTOR);
-}
-
-#[cfg(test)]
-airwindows_validation::processor_tests!(DESCRIPTOR);
+airwindows_dsp::plugin!(stereo, Monitoring, metadata::METADATA);
 
 #[derive(Default)]
 struct Monitoring(Monitor<Benford>);

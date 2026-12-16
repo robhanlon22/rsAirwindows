@@ -3,24 +3,9 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Descriptor,
-    linked::{Dynamics, Stereo, curve::Follower},
-};
+use airwindows_dsp::linked::{Dynamics, Stereo, curve::Follower};
 
-/// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<Stereo<Recurve>, _>(metadata::METADATA);
-
-#[cfg(not(test))]
-mod entry {
-    #[cfg(feature = "au")]
-    airwindows_au::export!(super::DESCRIPTOR);
-    #[cfg(feature = "vst3")]
-    airwindows_vst3::export!(super::DESCRIPTOR);
-}
-
-#[cfg(test)]
-airwindows_validation::processor_tests!(DESCRIPTOR);
+airwindows_dsp::plugin!(stereo, Stereo<Recurve>, metadata::METADATA);
 
 #[derive(Default)]
 struct Recurve(Follower<2>);
