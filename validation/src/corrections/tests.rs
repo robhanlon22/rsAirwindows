@@ -164,3 +164,26 @@ fn check_each_precision_even_when_protecting_unmodified_references() {
     let mut changed = paths(name, &digit.repeat(5), &digit.repeat(3));
     assert!(clamp_digits(name, &mut changed).is_err());
 }
+
+#[test]
+fn third_points_are_reordered_once_per_channel_and_method() {
+    let method = "lastRefL[2] = (lastRefL[0]+lastRefL[0]+inputSampleL)/3;
+        lastRefL[1] = (lastRefL[0]+inputSampleL+inputSampleL)/3;
+        lastRefR[2] = (lastRefR[0]+lastRefR[0]+inputSampleR)/3;
+        lastRefR[1] = (lastRefR[0]+inputSampleR+inputSampleR)/3;";
+    let mut source = paths("Air2", method, method);
+    apply_corrections("Air2", &mut source).expect("both ramps must be complete");
+    for channel in ['L', 'R'] {
+        let slot = format!("lastRef{channel}");
+        let first = format!("{slot}[1] = ({slot}[0]+{slot}[0]+inputSample{channel})/3;");
+        let second =
+            format!("{slot}[2] = ({slot}[0]+inputSample{channel}+inputSample{channel})/3;");
+        assert_eq!(source.matches(&first).count(), 2);
+        assert_eq!(source.matches(&second).count(), 2);
+    }
+
+    let incomplete = method.replace("lastRefR[1] =", "lastRefR[2] =");
+    let mut changed = paths("Air2", &incomplete, method);
+    assert!(apply_corrections("Air2", &mut changed).is_err());
+    assert_eq!(changed, paths("Air2", &incomplete, method));
+}

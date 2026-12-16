@@ -1,12 +1,10 @@
 //! Compare Rust processor output with independently rendered C++ reference blocks.
 #![forbid(unsafe_code)]
 
-mod profile;
-
 use airwindows_catalog::CATALOG;
 use airwindows_dsp::Descriptor;
+use airwindows_validation::{Profile, RATES, path_error};
 use clap::Parser;
-use profile::{Profile, path_error};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read, Write};
@@ -114,7 +112,7 @@ struct Stats {
     failed: usize,
 }
 
-fn compare(effect: &Descriptor, data: &[u8], mode: RenderMode) -> io::Result<Stats> {
+fn compare(effect: &Descriptor, data: &[u8], mode: RenderMode, rates: &[u32]) -> io::Result<Stats> {
     let mut src = Reference(data);
     let cases = src.count()?;
     let count = src.count()?;
@@ -124,13 +122,22 @@ fn compare(effect: &Descriptor, data: &[u8], mode: RenderMode) -> io::Result<Sta
             effect.params.len()
         )));
     }
+    if cases != rates.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "expected {} rates, found {cases}. Run make-reference again.",
+                rates.len()
+            ),
+        ));
+    }
     let mut stats = Stats::default();
-    for case in 0..cases {
+    for (case, &expected) in rates.iter().enumerate() {
         let rate = src.word()?;
-        if !(44_100..=192_000).contains(&rate) {
+        if rate != expected {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("case {case} has unsupported sample rate {rate} Hz"),
+                format!("case {case} has sample rate {rate} Hz, expected {expected} Hz"),
             ));
         }
         let blocks = src.count()?;
@@ -314,7 +321,7 @@ fn main() -> io::Result<ExitCode> {
             RenderMode::Double
         };
         // Isolate each processor so one panic still leaves a full failure report.
-        match std::panic::catch_unwind(|| compare(effect, &data, mode)) {
+        match std::panic::catch_unwind(|| compare(effect, &data, mode, &RATES)) {
             Ok(Ok(stats)) => {
                 total.cases += stats.cases;
                 total.frames += stats.frames;
@@ -430,6 +437,24 @@ mod tests {
         }
     }
 
+    fn check_block(effect: &Descriptor, data: &[u8], mode: RenderMode) -> io::Result<super::Stats> {
+        compare(effect, data, mode, &[44_100])
+    }
+
+    #[test]
+    fn outdated_or_repeated_rates_cannot_count_as_full_coverage() {
+        let data = fixture(0.25);
+        let err = compare(mono(), &data, RenderMode::Double, &super::RATES)
+            .expect_err("a previous reference file needs regeneration");
+        assert!(err.to_string().contains("make-reference"));
+        let mut repeated = data.clone();
+        repeated[..4].copy_from_slice(&2u32.to_le_bytes());
+        repeated.extend_from_slice(&data[8..]);
+        let err = compare(mono(), &repeated, RenderMode::Double, &[44_100, 132_300])
+            .expect_err("the second case must exercise the three-frame clock");
+        assert!(err.to_string().contains("132300"));
+    }
+
     // One one-frame block in the host's binary format.
     fn fixture(right_output: f64) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -455,7 +480,7 @@ mod tests {
         // processor rejects the block and leaves both samples untouched.
         let mut data = fixture(-0.5);
         data[8..12].copy_from_slice(&0_u32.to_le_bytes());
-        let error = compare(mono(), &data, RenderMode::Double)
+        let error = check_block(mono(), &data, RenderMode::Double)
             .expect_err("unrendered samples must not count toward validation");
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
@@ -478,7 +503,7 @@ mod tests {
                 data.extend(sample.to_le_bytes());
             }
         }
-        let error = compare(effect, &data, RenderMode::Double)
+        let error = check_block(effect, &data, RenderMode::Double)
             .expect_err("nonfinite automation must not pass as a dry signal");
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
@@ -494,7 +519,7 @@ mod tests {
         empty[12..16].copy_from_slice(&2_u32.to_le_bytes());
         empty.extend(0_u32.to_le_bytes());
         for data in [invalid_audio(f64::NAN), invalid_audio(f64::MAX), empty] {
-            let error = compare(mono(), &data, RenderMode::Single)
+            let error = check_block(mono(), &data, RenderMode::Single)
                 .expect_err("every host block must contain valid inputs");
             assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         }
@@ -507,11 +532,11 @@ mod tests {
             RenderMode::Double,
             RenderMode::AudioUnit,
         ] {
-            let passing = compare(mono(), &fixture(0.25), mode)
+            let passing = check_block(mono(), &fixture(0.25), mode)
                 .expect("the fixture contains a complete stereo block");
             assert_eq!((passing.frames, passing.failed, passing.peak), (1, 0, 0.0));
             for bad_sample in [-0.5, f64::INFINITY, f64::NAN] {
-                let failing = compare(mono(), &fixture(bad_sample), mode).expect(
+                let failing = check_block(mono(), &fixture(bad_sample), mode).expect(
                     "an incorrect sample should count as a difference, not a malformed block",
                 );
                 assert_eq!(failing.failed, 1);
@@ -522,18 +547,18 @@ mod tests {
     #[test]
     fn requires_a_complete_fixture_with_the_expected_parameter_count() {
         let mut data = fixture(0.25);
-        assert!(compare(mono(), &data[..data.len() - 1], RenderMode::Double).is_err());
+        assert!(check_block(mono(), &data[..data.len() - 1], RenderMode::Double).is_err());
         let with_params = CATALOG
             .iter()
             .find(|d| !d.params.is_empty())
             .expect("the catalog contains a parameterized effect");
-        assert!(compare(with_params, &data, RenderMode::Double).is_err());
+        assert!(check_block(with_params, &data, RenderMode::Double).is_err());
         let mut truncated = data.clone();
         truncated[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
-        let error = compare(mono(), &truncated, RenderMode::Double)
+        let error = check_block(mono(), &truncated, RenderMode::Double)
             .expect_err("an impossible frame count must fail before allocating");
         assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
         data.push(0);
-        assert!(compare(mono(), &data, RenderMode::Double).is_err());
+        assert!(check_block(mono(), &data, RenderMode::Double).is_err());
     }
 }

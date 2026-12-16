@@ -230,18 +230,33 @@ A local comparison against the preceding Rust release checked 780,643 displays a
 
 The unmodified previous release and the updated processors produced identical sample bits across 47,808,576 stereo frames in 168,192 blocks. The comparison covered all 567 effects, both precisions, changing control values and resets at 44.1, 48, 96 and 192 kHz. It also checked IDs, control order, names, defaults, channel layouts and latency.
 
+## Three-frame reconstruction
+
+At rates from 132.3 kHz to just below 176.4 kHz, these processors compute one new value for every three host frames. A rising signal from 0 to 12 used to produce 0, 8, 4, 12. The [interpolator](dsp/src/resample.rs) now produces 0, 4, 8, 12. It also keeps the last DSP output separate from the intermediate frames. Switching back to a longer period cannot bring back audio from the old ramp or the extra averaging stages.
+
+The change applies to the following processors.
+
+- Air2, Energy2 and IronOxideClassic2
+- BigAmp, Cabs, CrickBass, FireAmp, GrindAmp, LeadAmp, LilAmp and MidAmp
+- Doublelay, PitchDelay, StarChild2, StereoChorus, StereoDoubler, StereoEnsemble and TapeDelay2
+- BrightAmbience3, Chamber, Chamber2, ClearCoat, CloudCoat, Galactic, Galactic2, MV2, Verbity, Verbity2, kCathedral, kCathedral2, kChamberAR and kPlateA through kPlateD
+
+The [BrightAmbience3 regression](plugins/bright_ambience3/src/lib.rs) uses a single reflection, full wet, no feedback and 127-frame blocks. At 132.3 kHz with a 1 kHz sine, the 43.1 and 45.1 kHz images fell from −43.0 and −43.7 dB to −73.6 and −75.5 dB relative to the input. The 1 kHz output stayed within 0.03 dB of the input. The regression also covers 144 kHz, both channels and both precisions.
+
+The optimized Rust comparison against `67f84392c` found exactly 70 differences in 5,700 renders. Only the 132.3 kHz cases changed for the 35 effects above. All reported latencies and the remaining 5,630 renders matched bit for bit.
+
 ## C++ audio comparison
 
 The [reference harness](validation/README.md) uses deterministic seeds and initialized histories. It builds the original C++ in temporary test hosts with the documented corrections. Peak error is the largest absolute difference in sample value across both channels. An exact effect matched every sample in every tested case.
 
 | Optimized Rust path | Effects within 1e-7 | Exact effects | Cases | Stereo frames | Peak error |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Double plus AU-only kernels at native precision | 567/567 | 542 | 1,701 | 8,083,083 | 6.4449e-10 |
-| Single | 540/540 | 539 | 1,620 | 7,721,580 | 2.9802e-8 |
+| Double plus AU-only kernels at native precision | 567/567 | 542 | 2,835 | 13,471,805 | 6.4449e-10 |
+| Single | 540/540 | 539 | 2,700 | 12,869,300 | 2.9802e-8 |
 
-All 3,321 cases passed in the debug build. Only PowerSag2 had any rounding difference, with a peak of `2.2204e-16` between the tree of partial sums and the independent linear sum in the C++ test host. The tests cover 44.1, 48 and 96 kHz with defaults, changed controls and automation between blocks.
+All 5,535 cases passed in the debug build. Only PowerSag2 had any rounding difference, with a peak of `2.2204e-16` between the tree of partial sums and the independent linear sum in the C++ test host. The tests cover 44.1 kHz with defaults, 48, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 60 effects in the double and AU profile and 61 in the single profile, 64 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 82 effects in the double and AU profile and 83 in the single profile, 86 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

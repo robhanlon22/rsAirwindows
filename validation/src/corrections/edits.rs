@@ -6,6 +6,7 @@ const QUIET_RIGHT: (&str, &str) = ("inputSampleR = fpdR * 1.18e-17;", "inputSamp
 
 pub(super) fn for_processor(name: &str) -> impl Iterator<Item = &'static Edit> {
     [
+        reconstruction(name),
         envelopes(name),
         delays(name),
         quiet_inputs(name),
@@ -17,6 +18,38 @@ pub(super) fn for_processor(name: &str) -> impl Iterator<Item = &'static Edit> {
     ]
     .into_iter()
     .flatten()
+}
+
+// Upstream writes the two-thirds point into the first slot, but
+// the host reads the slots forward. Only these 35 processors use
+// the shared three-frame linear ramp.
+fn reconstruction(name: &str) -> &'static [Edit] {
+    match name {
+        "Air2" | "BigAmp" | "BrightAmbience3" | "Cabs" | "Chamber" | "Chamber2" | "ClearCoat"
+        | "CloudCoat" | "CrickBass" | "Doublelay" | "Energy2" | "FireAmp" | "Galactic"
+        | "Galactic2" | "GrindAmp" | "IronOxideClassic2" | "LeadAmp" | "LilAmp" | "MV2"
+        | "MidAmp" | "PitchDelay" | "StarChild2" | "StereoChorus" | "StereoDoubler"
+        | "StereoEnsemble" | "TapeDelay2" | "Verbity" | "Verbity2" | "kCathedral"
+        | "kCathedral2" | "kChamberAR" | "kPlateA" | "kPlateB" | "kPlateC" | "kPlateD" => &[
+            (
+                "lastRefL[2] = (lastRefL[0]+lastRefL[0]+inputSampleL)/3;",
+                "lastRefL[1] = (lastRefL[0]+lastRefL[0]+inputSampleL)/3;",
+            ),
+            (
+                "lastRefL[1] = (lastRefL[0]+inputSampleL+inputSampleL)/3;",
+                "lastRefL[2] = (lastRefL[0]+inputSampleL+inputSampleL)/3;",
+            ),
+            (
+                "lastRefR[2] = (lastRefR[0]+lastRefR[0]+inputSampleR)/3;",
+                "lastRefR[1] = (lastRefR[0]+lastRefR[0]+inputSampleR)/3;",
+            ),
+            (
+                "lastRefR[1] = (lastRefR[0]+inputSampleR+inputSampleR)/3;",
+                "lastRefR[2] = (lastRefR[0]+inputSampleR+inputSampleR)/3;",
+            ),
+        ],
+        _ => &[],
+    }
 }
 
 fn envelopes(name: &str) -> &'static [Edit] {

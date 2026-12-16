@@ -1,8 +1,12 @@
 //! Reconstruct the host-rate signal for processors that run once every 1–4 frames.
 
+/// Linear interpolation between successive DSP frames. Call [`Self::advance`]
+/// once per host frame, [`Self::push`] when it returns true, then read
+/// [`Self::frame`]. The full-rate path has no interpolation delay.
 #[derive(Debug)]
 pub struct Interpolator {
-    frames: [[f64; 2]; 5],
+    frames: [[f64; 2]; 4],
+    endpoint: [f64; 2],
     position: usize,
     period: usize,
 }
@@ -11,7 +15,8 @@ impl Default for Interpolator {
     fn default() -> Self {
         // Until the first rate change, every host frame is a DSP frame.
         Self {
-            frames: [[0.0; 2]; 5],
+            frames: [[0.0; 2]; 4],
+            endpoint: [0.; 2],
             position: 0,
             period: 1,
         }
@@ -21,8 +26,14 @@ impl Default for Interpolator {
 impl Interpolator {
     /// A shorter period can start while the old cycle is still in progress.
     pub fn configure(&mut self, scale: f64) -> i32 {
-        self.period = (scale.floor() as usize).clamp(1, 4);
-        self.position = self.position.min(self.period - 1);
+        let period = (scale.floor() as usize).clamp(1, 4);
+        if period != self.period {
+            // The last DSP output is valid at any rate. Intermediate
+            // frames from the previous time grid are no longer valid.
+            self.frames.fill(self.endpoint);
+            self.period = period;
+            self.position = self.position.min(period - 1);
+        }
         self.period as i32
     }
 
@@ -40,13 +51,14 @@ impl Interpolator {
 
     #[inline]
     pub fn push(&mut self, next: [f64; 2]) {
+        let previous = std::mem::replace(&mut self.endpoint, next);
         if self.period == 1 {
             self.frames[0] = next;
             return;
         }
-        self.frames[0] = self.frames[self.period];
+        self.frames[0] = previous;
         for (channel, sample) in next.into_iter().enumerate() {
-            let start = self.frames[0][channel];
+            let start = previous[channel];
             match self.period {
                 4 => {
                     let middle = (start + sample) / 2.0;
@@ -55,28 +67,63 @@ impl Interpolator {
                     self.frames[3][channel] = (middle + sample) / 2.0;
                 }
                 3 => {
-                    // The original reads the two-thirds slot first.
-                    self.frames[1][channel] = (start + sample + sample) / 3.0;
-                    self.frames[2][channel] = (start + start + sample) / 3.0;
+                    self.frames[1][channel] = (start + start + sample) / 3.0;
+                    self.frames[2][channel] = (start + sample + sample) / 3.0;
                 }
                 _ => self.frames[1][channel] = (start + sample) / 2.0,
             }
         }
-        self.frames[self.period] = next;
     }
 
     #[inline]
     pub fn frame(&self) -> [f64; 2] {
         self.frames[self.position]
     }
+}
 
-    /// Optional cascaded pair averages, one for every extra frame of spacing.
-    #[inline]
-    pub fn smooth(&self, mut sample: f64, history: &mut [f64; 3]) -> f64 {
-        for previous in history[..self.period - 1].iter_mut().rev() {
-            sample = (sample + std::mem::replace(previous, sample)) * 0.5;
+/// Reconstruct the wet signal and apply one two-point average per extra
+/// host frame. The filter stages and the interpolation clock change rate
+/// together so a dormant stage cannot replay an earlier signal.
+#[derive(Debug, Default)]
+pub struct Smoothed {
+    clock: Interpolator,
+    stages: [[f64; 2]; 3],
+}
+
+impl Smoothed {
+    pub fn configure(&mut self, scale: f64) {
+        let previous = self.clock.period;
+        self.clock.configure(scale);
+        if self.clock.period != previous {
+            self.stages.fill(self.clock.endpoint);
         }
-        sample
+    }
+
+    #[inline]
+    pub fn advance(&mut self) -> bool {
+        self.clock.advance()
+    }
+
+    #[inline]
+    pub fn push(&mut self, next: [f64; 2]) {
+        self.clock.push(next);
+    }
+
+    /// CrickBass takes its combo cabinet before the averages.
+    #[inline]
+    pub fn unfiltered(&self) -> [f64; 2] {
+        self.clock.frame()
+    }
+
+    /// Advance the averages exactly once per host frame.
+    #[inline]
+    pub fn frame(&mut self) -> [f64; 2] {
+        let mut frame = self.clock.frame();
+        for previous in &mut self.stages[..self.clock.period - 1] {
+            let delayed = std::mem::replace(previous, frame);
+            frame = [(frame[0] + delayed[0]) * 0.5, (frame[1] + delayed[1]) * 0.5];
+        }
+        frame
     }
 }
 
@@ -87,19 +134,19 @@ mod tests {
     #[test]
     fn default_clock_runs_at_the_host_rate() {
         let mut clock = Interpolator::default();
-        assert_eq!(clock.smooth(0.25, &mut [0.0; 3]), 0.25);
         for _ in 0..8 {
             assert!(clock.advance());
             clock.push([0.5, -0.25]);
             assert_eq!(clock.frame(), [0.5, -0.25]);
         }
     }
+
     #[test]
-    fn reconstructs_both_channels_in_the_original_phase_order() {
+    fn reconstructs_both_channels_in_time_order() {
         for (period, expected) in [
             (1, &[12.0][..]),
             (2, &[0.0, 6.0]),
-            (3, &[0.0, 8.0, 4.0]),
+            (3, &[0.0, 4.0, 8.0]),
             (4, &[0.0, 3.0, 6.0, 9.0]),
         ] {
             let mut clock = Interpolator::default();
@@ -133,14 +180,80 @@ mod tests {
     }
 
     #[test]
-    fn smoothing_reuses_the_correct_histories_after_a_rate_change() {
+    fn pair_averages_follow_the_causal_ramp_across_block_boundaries() {
+        let mut playback = Smoothed::default();
+        // In groups of three the ramp is 0, 0, 0, 4, 8, 12, 12, …
+        for (i, expected) in [0., 0., 0., 1., 4., 8., 11., 12.].into_iter().enumerate() {
+            playback.configure(3.);
+            if playback.advance() {
+                playback.push([12., -24.]);
+            }
+            if i == 3 {
+                assert_eq!(playback.unfiltered(), [4., -8.]);
+            }
+            assert_eq!(playback.frame(), [expected, -2. * expected]);
+        }
+    }
+
+    #[test]
+    fn stale_pair_averages_cannot_bleed_into_a_new_period() {
+        for prior in 1..=4 {
+            for next in 1..=4 {
+                let mut playback = Smoothed::default();
+                for (period, level) in [(4, 8.), (prior, 0.25)] {
+                    playback.configure(f64::from(period));
+                    for _ in 0..24 {
+                        if playback.advance() {
+                            playback.push([level, -level]);
+                        }
+                        playback.frame();
+                    }
+                }
+                playback.configure(f64::from(next));
+                for _ in 0..12 {
+                    if playback.advance() {
+                        playback.push([0.25, -0.25]);
+                    }
+                    assert_eq!(playback.frame(), [0.25, -0.25]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn thirds_stay_in_time_order_on_a_descending_ramp() {
         let mut clock = Interpolator::default();
-        let mut state = [0.; 3];
-        clock.configure(4.0);
-        assert_eq!(clock.smooth(8., &mut state), 1.);
-        assert_eq!(state, [2., 4., 8.]);
-        clock.configure(2.0);
-        assert_eq!(clock.smooth(4., &mut state), 3.);
-        assert_eq!(state, [4., 4., 8.]);
+        clock.configure(3.);
+        for n in 0..18 {
+            if clock.advance() {
+                let v = f64::from(n + 1);
+                clock.push([-v, 2. * v]);
+            }
+            let v = (f64::from(n) - 2.).max(0.);
+            assert_eq!(clock.frame(), [-v, 2. * v]);
+        }
+    }
+
+    #[test]
+    fn returning_to_a_longer_cycle_cannot_resurrect_an_old_frame() {
+        for period in [2., 3., 4.] {
+            let mut clock = Interpolator::default();
+            clock.configure(period);
+            for _ in 0..12 {
+                if clock.advance() {
+                    clock.push([1., -2.]);
+                }
+            }
+            clock.configure(1.);
+            assert!(clock.advance());
+            clock.push([0., 0.]);
+            clock.configure(period);
+            for _ in 0..12 {
+                if clock.advance() {
+                    clock.push([0., 0.]);
+                }
+                assert_eq!(clock.frame(), [0., 0.]);
+            }
+        }
     }
 }

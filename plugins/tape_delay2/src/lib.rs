@@ -2,8 +2,9 @@
 #![forbid(unsafe_code)]
 use airwindows_dsp::{
     Descriptor, Kernel, Parameter, Precision,
-    delay::transport::{Playback, Track, Tuning},
+    delay::transport::{Track, Tuning},
     math, noise,
+    resample::Smoothed,
 };
 use std::f64::consts::TAU;
 
@@ -25,7 +26,7 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 struct State {
     tracks: [Track; 2],
     phase: [f64; 2],
-    playback: Playback,
+    playback: Smoothed,
     noise: noise::Stereo,
 }
 

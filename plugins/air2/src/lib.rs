@@ -23,7 +23,7 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 #[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
-    interpolation: resample::Interpolator,
+    interpolation: resample::Smoothed,
     channels: [Channel; 2],
 }
 
@@ -32,7 +32,6 @@ struct Channel {
     hiss: Pair,
     glitter: Triplet,
     air: [Pair; 2],
-    smooth: [f64; 3],
 }
 
 #[derive(Debug)]
@@ -126,13 +125,8 @@ impl Kernel<5> for State {
                     std::array::from_fn(|ch| self.channels[ch].correction(input[ch], &settings));
                 self.interpolation.push(correction);
             }
-            let frame = self.interpolation.frame();
-            let output = std::array::from_fn(|ch| {
-                let wet = self
-                    .interpolation
-                    .smooth(frame[ch], &mut self.channels[ch].smooth);
-                wet + input[ch] * settings.dry
-            });
+            let wet = self.interpolation.frame();
+            let output = std::array::from_fn(|ch| wet[ch] + input[ch] * settings.dry);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

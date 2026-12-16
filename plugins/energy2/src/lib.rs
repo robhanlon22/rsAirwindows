@@ -126,8 +126,7 @@ impl Bands {
 #[derive(Debug, Default)]
 struct State {
     bands: Bands,
-    interpolation: resample::Interpolator,
-    smooth: [[f64; 3]; 2],
+    interpolation: resample::Smoothed,
     noise: noise::Stereo,
 }
 
@@ -150,11 +149,8 @@ impl Kernel<9> for State {
                 let correction = self.bands.correction(dry, &levels);
                 self.interpolation.push(correction.map(|x| x * mix));
             }
-            let [a, b] = self.interpolation.frame();
-            let output = [
-                self.interpolation.smooth(a, &mut self.smooth[0]) + dry[0],
-                self.interpolation.smooth(b, &mut self.smooth[1]) + dry[1],
-            ];
+            let [left, right] = self.interpolation.frame();
+            let output = [left + dry[0], right + dry[1]];
             [*l, *r] = self.noise.output(output, precision);
         }
     }

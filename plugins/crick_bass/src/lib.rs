@@ -3,7 +3,7 @@
 
 use airwindows_dsp::{
     Descriptor, Kernel, Parameter, Precision, clip, convolution::cabinets,
-    filters::sections::AmpUltrasonic, guitar::amp, math, noise, resample::Interpolator,
+    filters::sections::AmpUltrasonic, guitar::amp, math, noise, resample::Smoothed,
 };
 
 /// Host metadata and constructor for this processor.
@@ -20,8 +20,7 @@ struct State {
     ultrasonic: AmpUltrasonic,
     bass_cab: amp::Cabinet<{ cabinets::BASS_AMP.len() }>,
     combo_cab: amp::Cabinet<{ cabinets::SMALL_COMBO.len() }>,
-    interpolation: Interpolator,
-    smooth: [f64; 3],
+    interpolation: Smoothed,
     clip: clip::ClipOnly2,
     noise: noise::Stereo,
 }
@@ -62,8 +61,9 @@ impl State {
                 self.combo_cab.color(combo, cabinets::SMALL_COMBO),
             ]);
         }
-        let [bass, combo] = self.interpolation.frame();
-        let bass = self.interpolation.smooth(bass, &mut self.smooth);
+        // Only the bass cabinet goes through the extra averaging stages.
+        let combo = self.interpolation.unfiltered()[1];
+        let bass = self.interpolation.frame()[0];
         self.clip.process(bass * 0.5 + combo * 0.5)
     }
 }

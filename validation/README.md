@@ -12,7 +12,7 @@ cargo run -p airwindows-validation --release -- --f32
 
 The first comparison uses the 540 original VST double-precision processors and the 27 additional Mac Audio Unit kernels. The Audio Unit kernels use their native 32-bit input and output format. The second comparison uses all 540 original VST single-precision processors and the corresponding Rust single-precision paths, including dither where present. Each reference captures the audio actually supplied to the original processor, the normalized parameter values and the output.
 
-The C++ test hosts run as separate processes. Neither their code nor the original processors are linked into the Rust binaries. Each profile has a separate cache under `target/`. After changes to Rust code, rerun just the comparison commands. Add effect names after `--` for a narrower comparison.
+The C++ test hosts run as separate processes. Neither their code nor the original processors are linked into the Rust binaries. Each profile has a separate cache under `target/`. When only the Rust DSP changes, rerun just the comparison commands. Regenerate each affected profile after changing the test signals, reference host or corrections. Add effect names after `--` for a narrower comparison.
 
 ## Comparing Rust revisions
 
@@ -63,8 +63,11 @@ Each processor receives asymmetric impulses, two tones per channel and a silent 
 | 44.1 kHz | Constructor defaults, also compared against the catalog |
 | 48 kHz | Fixed non-default values |
 | 96 kHz | Different settings at each block boundary |
+| 132.3 and 192 kHz | Repeat the 48 kHz settings to exercise three- and four-frame interpolation |
 
-The 48 kHz test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. Cases last 4,463 frames except for kAlienSpaceship, kCathedral4, kCathedral5, kStation and VerbSixes. Their additional 16 silent blocks bring each case to 37,231 frames to capture late reflections.
+The [shared rate list](src/lib.rs) also drives the Rust comparison and the two native hosts. Regenerate old reference files with `make-reference`. The comparator checks the number and order of the rates before accepting a run.
+
+Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. Cases last 4,463 frames except for kAlienSpaceship, kCathedral4, kCathedral5, kStation and VerbSixes. Their additional 16 silent blocks bring each case to 37,231 frames to capture late reflections.
 
 The comparator rejects mismatched defaults, nonfinite samples and absolute errors above `1e-7` on either channel. It reports the first differing frame and largest error for each failed case. Some long delays and timers outlast these tests. The comparison covers processor behavior for the given inputs. It does not exercise plug-in loading, DAW automation or every possible parameter combination.
 
@@ -81,6 +84,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 
 | Processor | Corrected behavior |
 | --- | --- |
+| [35 effects with three-frame interpolation](../VALIDATION.md#three-frame-reconstruction) | Put the one-third point in slot 1 and the two-thirds point in slot 2 on both channels. |
 | ADClip7 | Preserve the first clipped transient across startup and each write wrap. Allow headroom for the second difference in the Float32 enhancement history. |
 | AverMatrix | All ten taps contribute at maximum width. Dry gain stays at unity when the wet signal is inverted. |
 | BassAmp | The left filter adds its own correction term in both phases. Double precision uses the single-precision resonator weights, which sum to unity. |

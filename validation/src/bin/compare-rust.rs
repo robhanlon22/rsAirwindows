@@ -10,7 +10,8 @@ use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-const RATES: [u32; 5] = [44_100, 48_000, 96_000, 132_300, 192_000];
+use airwindows_validation::RATES;
+
 const SIZES: [usize; 8] = [1, 17, 64, 127, 257, 512, 1024, 2048];
 
 #[derive(Clone, Copy, Debug, ValueEnum)]

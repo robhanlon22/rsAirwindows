@@ -10,7 +10,7 @@ use std::mem;
 use crate::{
     convolution::{History, Tap},
     math, noise,
-    resample::Interpolator,
+    resample::Smoothed,
 };
 
 pub use crate::clip::SINE_LIMIT as LIMIT;
@@ -44,8 +44,7 @@ impl<const N: usize> Cabinet<N> {
 pub struct Cabinets<const N: usize> {
     pair: [Cabinet<N>; 2],
     previous: [f64; 2],
-    smooth: [[f64; 3]; 2],
-    interpolation: Interpolator,
+    interpolation: Smoothed,
 }
 
 #[derive(Debug)]
@@ -79,8 +78,7 @@ impl<const N: usize> Cabinets<N> {
             });
             self.interpolation.push(frame);
         }
-        let frame = self.interpolation.frame();
-        std::array::from_fn(|ch| self.interpolation.smooth(frame[ch], &mut self.smooth[ch]))
+        self.interpolation.frame()
     }
 }
 
