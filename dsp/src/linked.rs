@@ -1,6 +1,6 @@
 //! Mono and stereo editions share controls and an envelope per frame.
 //! Mono descriptors run two independent one-channel instances via Dual.
-use crate::{Kernel, MonoKernel, Precision, noise};
+use crate::{Kernel, MonoKernel, Precision, math::peak, noise};
 
 pub mod butter;
 pub mod classic;
@@ -22,10 +22,6 @@ pub trait Dynamics<const P: usize>: Default + Send {
     fn begin_block<const N: usize>(&mut self, _channels: [&[f64]; N]) {}
     fn prepare<const N: usize>(&mut self, rate: f64, params: &[f32; P]) -> Self::Settings;
     fn process<const N: usize>(&mut self, dry: [f64; N], settings: &Self::Settings) -> [f64; N];
-}
-
-fn peak<const N: usize>(frame: [f64; N]) -> f64 {
-    frame.into_iter().map(f64::abs).fold(0.0, f64::max)
 }
 
 // A few mono plug-ins store the transformed control as a float.
