@@ -10,13 +10,11 @@
 > ❤️ **[Support Chris on Patreon](https://www.patreon.com/airwindows)**
 > to help him keep developing and sharing Airwindows.
 >
-> <ul>
->   <li>🌐 <a href="https://www.airwindows.com/">Airwindows</a></li>
->   <li>🎥 <a href="https://www.youtube.com/user/airwindows">YouTube</a></li>
->   <li>🦋 <a href="https://bsky.app/profile/airwindows.com">Bluesky</a></li>
->   <li>💻 <a href="https://github.com/airwindows">GitHub</a></li>
->   <li>🎵 <a href="https://airwindows.bandcamp.com/">Bandcamp</a></li>
-> </ul>
+> - 🌐 [Official site](https://www.airwindows.com/)
+> - 🎥 [YouTube](https://www.youtube.com/user/airwindows)
+> - 🦋 [Bluesky](https://bsky.app/profile/airwindows.com)
+> - 💻 [GitHub](https://github.com/airwindows)
+> - 🎵 [Bandcamp](https://airwindows.bandcamp.com/)
 
 rsAirwindows is a Rust port of Chris Johnson’s [Airwindows](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e)
 with **570 audio effects** for macOS. It includes the full 567-effect Mac
