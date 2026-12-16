@@ -305,13 +305,19 @@ fn first_filter_response_checks_each_method_before_editing() {
 }
 
 #[test]
-fn mono_console_uses_its_own_frame_counter() {
-    let mut source =
+fn mono_ramps_use_the_au_frame_counter() {
+    for name in [
+        "Console9ChannelMono",
+        "Console9BussMono",
+        "RingModulatorMono",
+    ] {
+        let mut source =
         "while (nSampleFrames-- > 0) { double temp = (double)nSampleFrames/inFramesToProcess; }"
             .to_owned();
-    correct_au("Console9ChannelMono", &mut source).expect("mono AU");
-    assert!(source.contains("controlsReady || nSampleFrames > 0;"));
-    assert!(source.contains("interpolate ? (double)nSampleFrames/inFramesToProcess : 0.0;"));
+        correct_au(name, &mut source).expect("mono AU");
+        assert!(source.contains("controlsReady || nSampleFrames > 0;"));
+        assert!(source.contains("interpolate ? (double)nSampleFrames/inFramesToProcess : 0.0;"));
+    }
 }
 
 #[test]

@@ -35,6 +35,33 @@ pub fn mono_frames(samples: &mut [f64]) -> impl Iterator<Item = (&mut f64, Ramp)
         }))
 }
 
+/// The most recent block targets. The first call supplies both endpoints
+/// so loading a preset cannot turn into a fade from the factory values.
+#[derive(Debug, Default)]
+pub struct Targets<const N: usize>(Option<[f64; N]>);
+
+impl<const N: usize> Targets<N> {
+    pub fn update(&mut self, target: [f64; N]) -> Block<N> {
+        let start = self.0.replace(target).unwrap_or(target);
+        Block { start, target }
+    }
+}
+
+/// An immutable set of endpoints for the current render.
+#[derive(Debug)]
+#[must_use]
+pub struct Block<const N: usize> {
+    start: [f64; N],
+    target: [f64; N],
+}
+
+impl<const N: usize> Block<N> {
+    #[inline]
+    pub fn at(&self, frame: Ramp) -> [f64; N] {
+        std::array::from_fn(|i| frame.between(self.start[i], self.target[i]))
+    }
+}
+
 /// Ramps span block boundaries. Repeated values must not restart them.
 #[derive(Debug, Default)]
 pub struct Smoother {
@@ -72,7 +99,23 @@ impl Smoother {
 
 #[cfg(test)]
 mod tests {
-    use super::{Smoother, frames};
+    use super::{Smoother, Targets, frames, mono_frames};
+
+    #[test]
+    fn the_loaded_values_are_immediate_and_later_moves_ramp_from_zero() {
+        let mut controls = Targets::default();
+        let mut render = |values| {
+            let block = controls.update(values);
+            let mut output = [[0.; 2]; 2];
+            for (slot, (_, frame)) in output.iter_mut().zip(mono_frames(&mut [0.; 2])) {
+                *slot = block.at(frame);
+            }
+            output
+        };
+        assert_eq!(render([1., 0.]), [[1., 0.]; 2]);
+        assert_eq!(render([0., 0.5]), [[0.5, 0.25], [0., 0.5]]);
+        assert_eq!(render([0.5, 1.]), [[0.25, 0.75], [0.5, 1.]]);
+    }
 
     #[test]
     fn fixed_duration_fades_continue_across_blocks_and_reverse_from_the_current_value() {

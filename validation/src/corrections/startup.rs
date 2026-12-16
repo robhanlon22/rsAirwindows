@@ -19,57 +19,78 @@ pub(super) fn controls(name: &str) -> Option<usize> {
     })
 }
 
-pub(super) fn block_ramp(name: &str) -> bool {
+pub(super) fn mono_ramp(name: &str) -> bool {
     matches!(
         name,
-        "Isolator2"
-            | "Isolator3"
-            | "YBandpass"
-            | "YHighpass"
-            | "YLowpass"
-            | "YNotch"
-            | "ZBandpass2"
-            | "ZHighpass2"
-            | "ZLowpass2"
-            | "ZNotch2"
-            | "ZRegion2"
-            | "Console6Channel"
-            | "Console8ChannelOut"
-            | "Console8SubOut"
-            | "Console8BussOut"
-            | "Console8LiteChannel"
-            | "Console8LiteBuss"
-            | "Console9Channel"
-            | "Console9ChannelMono"
-            | "Console9Buss"
-            | "Console9BussMono"
-            | "ConsoleLAChannel"
-            | "ConsoleLABuss"
-            | "ConsoleMCChannel"
-            | "ConsoleMCBuss"
-            | "ConsoleMDChannel"
-            | "ConsoleMDBuss"
-            | "ConsoleXChannel"
-            | "ConsoleXBuss"
-            | "ConsoleXPre"
-            | "ConsoleHChannel"
-            | "ConsoleHBuss"
-            | "ConsoleHPre"
-            | "ConsoleX2Channel"
-            | "ConsoleX2Buss"
-            | "ConsoleX2Pre"
-            | "X2Buss"
+        "Console9ChannelMono" | "Console9BussMono" | "RingModulatorMono"
     )
+}
+
+pub(super) fn block_ramp(name: &str) -> bool {
+    mono_ramp(name)
+        || matches!(
+            name,
+            "AngleFilter"
+                | "ChimeyGuitar"
+                | "Console6Channel"
+                | "Console8BussOut"
+                | "Console8ChannelOut"
+                | "Console8LiteBuss"
+                | "Console8LiteChannel"
+                | "Console8SubOut"
+                | "Console9Buss"
+                | "Console9Channel"
+                | "ConsoleHBuss"
+                | "ConsoleHChannel"
+                | "ConsoleHPre"
+                | "ConsoleLABuss"
+                | "ConsoleLAChannel"
+                | "ConsoleMCBuss"
+                | "ConsoleMCChannel"
+                | "ConsoleMDBuss"
+                | "ConsoleMDChannel"
+                | "ConsoleX2Buss"
+                | "ConsoleX2Channel"
+                | "ConsoleX2Pre"
+                | "ConsoleXBuss"
+                | "ConsoleXChannel"
+                | "ConsoleXPre"
+                | "Dattorro"
+                | "DeBez"
+                | "DeRez3"
+                | "Donut"
+                | "Fracture2"
+                | "Galactic2"
+                | "Isolator2"
+                | "Isolator3"
+                | "Pear2"
+                | "Pockey"
+                | "PurestDualPan"
+                | "RingModulator"
+                | "Stonefire"
+                | "Suzan"
+                | "TakeCare"
+                | "X2Buss"
+                | "YBandpass"
+                | "YHighpass"
+                | "YLowpass"
+                | "YNotch"
+                | "ZAcidLowpass"
+                | "ZBandpass2"
+                | "ZHighpass2"
+                | "ZLowpass2"
+                | "ZNotch2"
+                | "ZRegion2"
+        )
 }
 
 /// The first render has no preceding block. Use the response computed
 /// by the original plug-in, then restore its usual interpolation.
 fn first_response(name: &str, source: &mut String) -> io::Result<()> {
-    let (sample_loop, frames) = match name {
-        "Console9ChannelMono" | "Console9BussMono" => {
-            ("while (nSampleFrames-- > 0)", "nSampleFrames")
-        }
-        _ => ("while (--sampleFrames >= 0)", "sampleFrames"),
+    let (sample_loop, frames) = if mono_ramp(name) {
+        ("while (nSampleFrames-- > 0)", "nSampleFrames")
+    } else {
+        ("while (--sampleFrames >= 0)", "sampleFrames")
     };
     let position = format!("(double){frames}/inFramesToProcess");
     let start = unique_offset(name, source, sample_loop)?;

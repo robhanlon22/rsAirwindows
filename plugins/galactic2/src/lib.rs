@@ -145,8 +145,7 @@ struct State {
     tank: Tank,
     interpolation: Interpolator,
     final_output: Damping,
-    drive: f64,
-    wet: f64,
+    levels: ramp::Targets<2>,
     noise: noise::Stereo,
 }
 
@@ -157,8 +156,7 @@ impl Default for State {
             tank: Tank::default(),
             interpolation: Interpolator::default(),
             final_output: Damping::default(),
-            drive: 1.0,
-            wet: 0.25,
+            levels: Default::default(),
             noise: noise::Stereo::default(),
         }
     }
@@ -170,8 +168,7 @@ impl Kernel<4> for State {
         self.tank = Tank::default();
         self.interpolation = Interpolator::default();
         self.final_output = Damping::default();
-        self.drive = 1.0;
-        self.wet = 0.25;
+        self.levels = Default::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -188,10 +185,11 @@ impl Kernel<4> for State {
         let drive = drive.powf(4.0);
         let regen = (1.0 - (1.0 - sustain).powf(4.0)) * 0.063;
         let wet = 1.0 - (1.0 - wetness).powf(4.0);
+        let levels = self.levels.update([drive, wet]);
         for (l, r, ramp) in ramp::frames(left, right) {
+            let [gain, mix] = levels.at(ramp);
             let dry = self.noise.input(*l, *r);
             if self.interpolation.advance() {
-                let gain = ramp.between(self.drive, drive);
                 let input = if gain < 1.0 {
                     dry.map(|x| x * gain)
                 } else {
@@ -202,14 +200,11 @@ impl Kernel<4> for State {
             }
             let decoded = self.interpolation.frame().map(decode);
             let effect = self.final_output.process(decoded, darken, OUTPUT);
-            let mix = ramp.between(self.wet, wet);
             let output = std::array::from_fn(|ch| {
                 (effect[ch] * mix + dry[ch] * (1.0 - mix)).clamp(-2.0, 2.0)
             });
             [*l, *r] = self.noise.output(output, precision);
         }
-        self.drive = drive;
-        self.wet = wet;
     }
 }
 

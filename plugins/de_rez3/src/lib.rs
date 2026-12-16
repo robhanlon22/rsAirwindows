@@ -1,7 +1,7 @@
 //! DeRez3 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise, ramp};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, de_rez, math, noise, ramp};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -14,41 +14,38 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-const BEZ_AL: usize = 0;
-const BEZ_BL: usize = 1;
-const BEZ_CL: usize = 2;
-const BEZ_SAMP_L: usize = 5;
-const BEZ_AR: usize = 6;
-const BEZ_BR: usize = 7;
-const BEZ_CR: usize = 8;
-const BEZ_SAMP_R: usize = 11;
-const BEZ_CYCLE: usize = 12;
 #[derive(Debug)]
 struct State {
-    rez_a: f64,
-    rez_b: f64,
-    bit_a: f64,
-    bit_b: f64,
-    wet_a: f64,
-    wet_b: f64,
-    bez: [f64; 13],
+    controls: ramp::Targets<3>,
+    phase: f64,
+    points: [[f64; 3]; 2],
     noise: noise::Stereo,
 }
 
 impl Default for State {
     fn default() -> Self {
-        let mut state = Self {
-            rez_a: 1.0,
-            rez_b: 1.0,
-            bit_a: 1.0,
-            bit_b: 1.0,
-            wet_a: 1.0,
-            wet_b: 1.0,
-            bez: [0.0; 13],
-            noise: noise::Stereo::default(),
-        };
-        state.bez[BEZ_CYCLE] = 1.0;
-        state
+        Self {
+            controls: Default::default(),
+            phase: 1.0,
+            points: [[0.; 3]; 2],
+            noise: Default::default(),
+        }
+    }
+}
+
+impl State {
+    /// Capture an instantaneous sample on each wrap. Unlike DeBez,
+    /// this version does not average the samples between captures.
+    fn advance(&mut self, input: [f64; 2], step: f64, bits: f64) {
+        self.phase += step.max(0.0005);
+        if self.phase > 1.0 {
+            self.phase -= 1.0;
+            let scale = 2.0_f64.powf(bits);
+            for (points, x) in self.points.iter_mut().zip(input) {
+                let quantized = (x * scale + 0.5 / scale).floor() / scale;
+                *points = [quantized, points[0], points[1]];
+            }
+        }
     }
 }
 
@@ -56,73 +53,28 @@ impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_rate_val, control_rez, control_dry_wet] = params;
-        let overallscale = math::scale(sample_rate);
-        self.rez_a = self.rez_b;
-        self.rez_b = f64::powf(f64::from(control_rate_val), 3.0) / overallscale;
-        self.bit_a = self.bit_b;
-        self.bit_b = f64::from(control_rez) * 15.0 + 1.0;
-        self.wet_a = self.wet_b;
-        self.wet_b = f64::from(control_dry_wet) * 2.0;
-        for (left_sample, right_sample, ramp) in ramp::frames(left, right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let dry_sample_l: f64 = input_sample_l;
-            let dry_sample_r: f64 = input_sample_r;
-            let mut rez: f64 = ramp.between(self.rez_a, self.rez_b);
-            let bit: f64 = ramp.between(self.bit_a, self.bit_b);
-            let mut wet: f64 = ramp.between(self.wet_a, self.wet_b);
-            if rez < 0.0005 {
-                rez = 0.0005;
-            }
-            let bit_factor = f64::powf(2.0, bit);
-            let mut dry: f64 = 2.0 - wet;
-            wet = wet.clamp(0.0, 1.0);
-            dry = dry.clamp(0.0, 1.0);
-            input_sample_l *= bit_factor;
-            input_sample_l = f64::floor(input_sample_l + 0.5 / bit_factor);
-            input_sample_l /= bit_factor;
-            input_sample_r *= bit_factor;
-            input_sample_r = f64::floor(input_sample_r + 0.5 / bit_factor);
-            input_sample_r /= bit_factor;
-            self.bez[BEZ_CYCLE] += rez;
-            self.bez[BEZ_SAMP_L] += input_sample_l * rez;
-            self.bez[BEZ_SAMP_R] += input_sample_r * rez;
-            if self.bez[BEZ_CYCLE] > 1.0 {
-                self.bez[BEZ_CYCLE] -= 1.0;
-                self.bez[BEZ_CL] = self.bez[BEZ_BL];
-                self.bez[BEZ_BL] = self.bez[BEZ_AL];
-                self.bez[BEZ_AL] = input_sample_l;
-                self.bez[BEZ_SAMP_L] = 0.0;
-                self.bez[BEZ_CR] = self.bez[BEZ_BR];
-                self.bez[BEZ_BR] = self.bez[BEZ_AR];
-                self.bez[BEZ_AR] = input_sample_r;
-                self.bez[BEZ_SAMP_R] = 0.0;
-            }
-            let cbl: f64 = self.bez[BEZ_CL] * (1.0 - self.bez[BEZ_CYCLE])
-                + self.bez[BEZ_BL] * self.bez[BEZ_CYCLE];
-            let cbr: f64 = self.bez[BEZ_CR] * (1.0 - self.bez[BEZ_CYCLE])
-                + self.bez[BEZ_BR] * self.bez[BEZ_CYCLE];
-            let bal: f64 = self.bez[BEZ_BL] * (1.0 - self.bez[BEZ_CYCLE])
-                + self.bez[BEZ_AL] * self.bez[BEZ_CYCLE];
-            let bar: f64 = self.bez[BEZ_BR] * (1.0 - self.bez[BEZ_CYCLE])
-                + self.bez[BEZ_AR] * self.bez[BEZ_CYCLE];
-            let cbal: f64 =
-                (self.bez[BEZ_BL] + cbl * (1.0 - self.bez[BEZ_CYCLE]) + bal * self.bez[BEZ_CYCLE])
-                    * 0.5;
-            let cbar: f64 =
-                (self.bez[BEZ_BR] + cbr * (1.0 - self.bez[BEZ_CYCLE]) + bar * self.bez[BEZ_CYCLE])
-                    * 0.5;
-            input_sample_l = wet * cbal + dry * dry_sample_l;
-            input_sample_r = wet * cbar + dry * dry_sample_r;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let [speed, resolution, mix] = params.map(f64::from);
+        let controls = self.controls.update([
+            speed.powf(3.0) / math::scale(rate),
+            resolution * 15.0 + 1.0,
+            mix * 2.0,
+        ]);
+        for (l, r, ramp) in ramp::frames(left, right) {
+            let input = self.noise.input(*l, *r);
+            let [step, bits, mix] = controls.at(ramp);
+            self.advance(input, step, bits);
+            let dry = (2.0 - mix).clamp(0.0, 1.0);
+            let wet = mix.clamp(0.0, 1.0);
+            let output = std::array::from_fn(|i| {
+                let value = de_rez::quadratic_sum(self.points[i], self.phase) * 0.5;
+                wet * value + dry * input[i]
+            });
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

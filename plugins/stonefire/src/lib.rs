@@ -17,21 +17,11 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
     channels: [Channel; 2],
-    gains: [f64; 3],
+    gains: ramp::Targets<3>,
     noise: noise::Stereo,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            channels: Default::default(),
-            gains: [1.0; 3],
-            noise: Default::default(),
-        }
-    }
 }
 
 #[derive(Debug, Default)]
@@ -77,14 +67,14 @@ impl Kernel<4> for State {
         let scale = math::scale(sample_rate);
         let tuning = air::Tuning::new(scale);
         let exponent = 3.0 + scale.sqrt();
-        let previous = self.gains;
-        self.gains = [air, fire, stone].map(|x| f64::from(x) * 2.0);
+        let levels = self
+            .gains
+            .update([air, fire, stone].map(|x| f64::from(x) * 2.0));
         let range = 1.0 - f64::from(range).powf(2.0);
         for (l, r, ramp) in ramp::frames(left, right) {
             let dry = self.noise.input(*l, *r);
-            let gains = std::array::from_fn(|i| {
-                gain(ramp.between(previous[i], self.gains[i]), i, exponent)
-            });
+            let linear = levels.at(ramp);
+            let gains = std::array::from_fn(|i| gain(linear[i], i, exponent));
             let frame =
                 std::array::from_fn(|i| self.channels[i].process(dry[i], &tuning, range, gains));
             [*l, *r] = self.noise.output(frame, precision);

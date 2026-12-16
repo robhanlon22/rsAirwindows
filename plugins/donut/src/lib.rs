@@ -55,7 +55,7 @@ impl Channel {
 #[derive(Debug, Default)]
 struct State {
     channels: [Channel; 2],
-    previous: Tuning,
+    previous: Option<Tuning>,
     noise: noise::Stereo,
 }
 
@@ -87,7 +87,7 @@ impl Kernel<7> for State {
             range: [0.004 / scale, MAX_FREQUENCY],
         };
         let target = Tuning::new([frequency, resonance, output], scale, MAX_FREQUENCY);
-        let previous = std::mem::replace(&mut self.previous, target);
+        let previous = self.previous.replace(target).unwrap_or(target);
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);
             let tuning = previous.interpolate(target, ramp);

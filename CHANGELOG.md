@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Dattorro**, **Donut**, **Fracture2**, **Suzan** and **ZAcidLowpass** no longer let the first note through with Output at zero. **Galactic2** starts fully wet when set that way.
+- **AngleFilter**, **ChimeyGuitar**, **DeBez**, **DeRez3**, **Pear2**, **Pockey**, **PurestDualPan**, **RingModulator**, **RingModulatorMono**, **Stonefire** and **TakeCare** start with the controls saved in the session. Previously the first buffer could change the attack, stereo placement or timing. Later control changes still glide.
+
 - **Console6Channel**, the five **Console8** outputs and Lite processors, **Console9** including mono, **ConsoleLA**, **ConsoleMC**, **ConsoleMD**, **ConsoleH**, **ConsoleX**, **ConsoleX2** and **X2Buss** now honor a muted preset from the first frame. Pan and gain start at the loaded settings. Later fader rides still glide.
 - **X2Buss** now accepts an ordinary mix in both precisions. Its 64-bit path used to apply an extra console decoder. Recheck levels and compression on existing 64-bit tracks. A quarter-scale click is now 3.72 dB louder at default settings. The difference depends on the input level. **ConsoleX2Buss** still decodes signals from **ConsoleX2Channel**.
 

@@ -1,7 +1,9 @@
 //! AngleFilter · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise, ramp};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision, filters::angle::Pole, math, noise, ramp,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -15,111 +17,42 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
-    primary_a: f64,
-    primary_b: f64,
-    secondary_a: f64,
-    secondary_b: f64,
-    tertiary_a: f64,
-    tertiary_b: f64,
-    iir_position_l: [f64; 37],
-    iir_angle_l: [f64; 37],
-    iir_position_r: [f64; 37],
-    iir_angle_r: [f64; 37],
+    controls: ramp::Targets<3>,
+    poles: [[Pole; 2]; 32],
     noise: noise::Stereo,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        let mut state = Self {
-            primary_a: 0.0,
-            primary_b: 0.0,
-            secondary_a: 0.0,
-            secondary_b: 0.0,
-            tertiary_a: 0.0,
-            tertiary_b: 0.0,
-            iir_position_l: [0.0; 37],
-            iir_angle_l: [0.0; 37],
-            iir_position_r: [0.0; 37],
-            iir_angle_r: [0.0; 37],
-            noise: noise::Stereo::default(),
-        };
-        state.primary_a = state.primary_b;
-        state.secondary_b = 0.0;
-        state.secondary_a = state.secondary_b;
-        state.tertiary_b = 0.0;
-        state.tertiary_a = state.tertiary_b;
-        state
-    }
 }
 
 impl Kernel<4> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_freq, control_hard, control_reso, control_poles] = params;
-        let overallscale = math::scale(sample_rate);
-        self.primary_a = self.primary_b;
-        self.primary_b = f64::powf(f64::from(control_freq), overallscale + 2.0);
-        self.secondary_a = self.secondary_b;
-        self.secondary_b = f64::from(control_hard);
-        self.tertiary_a = self.tertiary_b;
-        self.tertiary_b = f64::min(self.primary_b + f64::from(control_reso), 1.0);
-        let poles = f64::from(control_poles);
-        for (left_sample, right_sample, ramp) in ramp::frames(left, right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let primary: f64 = ramp.between(self.primary_a, self.primary_b);
-            let secondary: f64 = ramp.between(self.secondary_a, self.secondary_b);
-            let tertiary: f64 = ramp.between(self.tertiary_a, self.tertiary_b);
-            // Keep the pole coefficient within its full-scale modulation
-            // range, allowing the original overshoot up to 1.5. Beyond
-            // that range the angle and position can amplify each other.
-            let max_ft = (primary + 0.5).max(1.0);
-            {
-                let mut count: i32 = 0;
-                while f64::from(count) < poles * 32.0 {
-                    let mut ft: f64 =
-                        (primary + input_sample_l.abs() * (secondary - 0.5)).clamp(0.0, max_ft);
-                    let mut fr: f64 = ft * (1.0 - tertiary) + tertiary;
-                    self.iir_angle_l[count as usize] = self.iir_angle_l[count as usize]
-                        * (1.0 - ft)
-                        + (input_sample_l - self.iir_position_l[count as usize]) * ft;
-                    input_sample_l = (self.iir_position_l[count as usize]
-                        + self.iir_angle_l[count as usize] * ft * fr)
-                        * (1.0 - ft)
-                        + input_sample_l * ft;
-                    self.iir_position_l[count as usize] = (self.iir_position_l[count as usize]
-                        + self.iir_angle_l[count as usize] * ft * fr)
-                        * (1.0 - ft)
-                        + input_sample_l * ft;
-                    ft = (primary + input_sample_r.abs() * (secondary - 0.5)).clamp(0.0, max_ft);
-                    fr = ft * (1.0 - tertiary) + tertiary;
-                    self.iir_angle_r[count as usize] = self.iir_angle_r[count as usize]
-                        * (1.0 - ft)
-                        + (input_sample_r - self.iir_position_r[count as usize]) * ft;
-                    input_sample_r = (self.iir_position_r[count as usize]
-                        + self.iir_angle_r[count as usize] * ft * fr)
-                        * (1.0 - ft)
-                        + input_sample_r * ft;
-                    self.iir_position_r[count as usize] = (self.iir_position_r[count as usize]
-                        + self.iir_angle_r[count as usize] * ft * fr)
-                        * (1.0 - ft)
-                        + input_sample_r * ft;
-                    count += 1;
+        let [frequency, hardness, resonance, poles] = params.map(f64::from);
+        let cutoff = frequency.powf(math::scale(rate) + 2.0);
+        let controls = self
+            .controls
+            .update([cutoff, hardness, (cutoff + resonance).min(1.0)]);
+        let count = (poles * 32.0).ceil() as usize;
+        for (l, r, step) in ramp::frames(left, right) {
+            let mut frame = self.noise.input(*l, *r);
+            let [base, hardness, resonance] = controls.at(step);
+            // Keep modulation within the range of a full-scale input.
+            // Larger values can make the position and angle reinforce one another.
+            let limit = (base + 0.5).max(1.0);
+            for stage in &mut self.poles[..count] {
+                for (pole, sample) in stage.iter_mut().zip(&mut frame) {
+                    let frequency = (base + sample.abs() * (hardness - 0.5)).clamp(0., limit);
+                    let feedback = frequency * (1. - resonance) + resonance;
+                    *sample = pole.resonant(*sample, frequency, feedback);
                 }
             }
-            input_sample_l = f64::sin(input_sample_l);
-            input_sample_r = f64::sin(input_sample_r);
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+            [*l, *r] = self.noise.output(frame.map(f64::sin), precision);
         }
     }
 }
