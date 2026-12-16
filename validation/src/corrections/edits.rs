@@ -76,6 +76,11 @@ fn block_state(name: &str) -> &'static [Edit] {
 
 fn feedback(name: &str) -> &'static [Edit] {
     match name {
+        "TakeCare" => &[(
+            "vibDepth = (vibDepth*0.99)+(targetDepth*0.01);",
+            "vibDepth = (vibDepth*0.99)+(targetDepth*0.01);
+        if (vibDepth < 2.*std::numeric_limits<double>::min()) vibDepth=0.;",
+        )],
         "FathomFive" => &[
             (
                 "if (iirSampleLA > 0) iirSampleLA -= dcblock;\n\t\telse iirSampleLA += dcblock;",

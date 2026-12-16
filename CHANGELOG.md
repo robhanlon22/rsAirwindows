@@ -6,6 +6,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **TakeCare** lets the modulation settle fully when Depth reaches zero. The oscillator keeps moving so that raising Depth again starts at the right phase.
 - **DeBez, DeRez3, Pockey, TakeCare and ZAcidLowpass** keep the same sample timing across buffer sizes when the controls are steady. Previously a rounding error could move a capture or an echo by one frame.
 - **TapeDelay2** keeps Flutter moving after a large input spike. The oscillator now wraps even if the input advances it by several cycles at once.
 - **PitchDelay** shares its moving heads across both channels while keeping their echoes independent. **TapeDelay2** skips the flutter calculation at zero depth. Both delays retune their filters only when the tape moves.
