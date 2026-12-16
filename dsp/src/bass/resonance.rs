@@ -45,6 +45,42 @@ impl Octave {
     }
 }
 
+/// Weights for one update of a three-phase filter. Blend in A, B, C
+/// order even when B or C is active so all callers round the same way.
+#[derive(Debug)]
+pub struct Phase {
+    active: usize,
+    weights: [f64; 3],
+}
+
+impl Phase {
+    #[inline]
+    pub fn new(active: usize, spread: f64) -> Self {
+        let mut weights = [spread / 2.0; 3];
+        weights[active] = 1.0 - spread;
+        Self { active, weights }
+    }
+
+    pub(crate) fn active(&self) -> usize {
+        self.active
+    }
+
+    #[inline]
+    pub(crate) fn mix(&self, bank: &[f64; 3]) -> f64 {
+        let [a, b, c] = self.weights;
+        a * bank[0] + b * bank[1] + c * bank[2]
+    }
+
+    #[inline]
+    pub fn drive(&self, bank: &mut [f64; 3], input: f64, frequency: f64) -> f64 {
+        bank[self.active] += input;
+        math::cubic_feedback(&mut bank[self.active], frequency);
+        let mixed = self.mix(bank);
+        bank[self.active] = mixed;
+        mixed
+    }
+}
+
 /// Both voices use the same gate, phase and random spread. Each effect
 /// chooses which filters follow the gate and how to drive the octave.
 #[derive(Debug)]
@@ -88,11 +124,8 @@ impl Oscillator {
         };
         self.next = Some((active + 1) % 3);
         let spread = f64::from(seed) / noise::UINT_MAX * 0.111;
-        let mut weights = [spread / 2.0; 3];
-        weights[active] = 1.0 - spread;
         Some(Excitation {
-            active,
-            weights,
+            phase: Phase::new(active, spread),
             decay: (1.0 - self.gate) * 1e-5,
         })
     }
@@ -101,23 +134,19 @@ impl Oscillator {
 /// One sample's coefficients for the fundamental and the octave below.
 #[derive(Debug)]
 pub struct Excitation {
-    active: usize,
-    weights: [f64; 3],
+    phase: Phase,
     decay: f64,
 }
 
 impl Excitation {
     #[inline]
     pub fn resonate(&self, bank: &mut [f64; 3], drive: f64, frequency: f64) -> f64 {
-        bank[self.active] += drive;
-        math::cubic_feedback(&mut bank[self.active], frequency);
-        let [a, b, c] = self.weights;
-        let mixed = a * bank[0] + b * bank[1] + c * bank[2];
+        let mixed = self.phase.drive(bank, drive, frequency);
         // At minimum voicing the cubic damping nearly vanishes. Limit
         // feedback before it excites the octave and stop decay at zero.
         let limited = clip::soft_limit(mixed, 2.0);
         let signal = (limited.abs() - self.decay).max(0.0).copysign(limited);
-        bank[self.active] = signal;
+        bank[self.phase.active] = signal;
         signal
     }
 }

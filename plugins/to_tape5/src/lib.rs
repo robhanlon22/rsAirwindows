@@ -1,7 +1,9 @@
 //! ToTape5 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clip, math, noise, tape::tone};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision, bass::Subsonic, clip, math, noise, stages, tape::tone,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -86,15 +88,22 @@ impl Flutter {
 struct HeadDelay {
     // floor(1.3 * 2.2 * 192000 / 44100) = 12, inclusive.
     history: [f64; 13],
+    depth: stages::Depth<13>,
     cursor: usize,
 }
 
 impl HeadDelay {
+    fn retune(&mut self, last: usize, frames: usize) {
+        // Preserve quick changes in Fatter while retiring slots that have
+        // stayed outside the delay long enough to hold a previous note.
+        self.depth.active(&mut self.history, last + 1, frames);
+    }
+
     fn process(&mut self, head: f64, last: usize) -> f64 {
         // Retuning can leave the old write slot beyond the new end. Wrap just
         // the read head, retaining the write for when the delay grows again.
         let next = self.cursor.checked_sub(1).unwrap_or(last).min(last);
-        let stored = head - self.history[next] * HEAD_GAIN;
+        let stored = noise::flush_tiny(head - self.history[next] * HEAD_GAIN);
         self.history[self.cursor] = stored;
         self.cursor = next;
         // At length zero the return is the sample we just wrote.
@@ -108,10 +117,12 @@ struct Channel {
     head: [f64; 3],
     delay: HeadDelay,
     boost: f64,
-    low: tone::Subsonic,
+    low: Subsonic,
 }
 
 struct Tone {
+    scale: f64,
+    gain: f64,
     head_gain: f64,
     head_frequency: f64,
     delay: usize,
@@ -121,6 +132,9 @@ struct Tone {
 
 impl Channel {
     fn process(&mut self, input: f64, roll: &tone::Roll, tone: &Tone) -> f64 {
+        self.low
+            .release(input, tone.scale, [&mut self.head, &mut self.mid]);
+        let input = input * tone.gain;
         let loss = roll.highs(input, &mut self.mid);
         let saturated = clip::sine(input - loss) * HEAD_GAIN;
         let resonance = roll.resonance(input, &mut self.head, tone.head_frequency);
@@ -142,12 +156,13 @@ impl Kernel<6> for State {
     ) {
         let [louder, softer, fatter, flutter, output, wet] = params.map(f64::from);
         let scale = math::scale(sample_rate);
-        let gain = (louder + 1.0).powf(3.0);
         let soften = softer.powf(2.0);
         let spread = 0.06 + soften / 10.0;
         let roll_amount = (1.0 - soften * 0.45) / scale;
         let head = fatter.powf(2.0);
         let tone = Tone {
+            scale,
+            gain: (louder + 1.0).powf(3.0),
             head_gain: head * head.abs(),
             head_frequency: 0.044 / scale,
             delay: ((head + 0.3) * 2.2 * scale).floor() as usize,
@@ -160,14 +175,16 @@ impl Kernel<6> for State {
             step: 0.005 / scale,
             acceleration: 0.0006 * depth / scale,
         };
+        for channel in &mut self.channels {
+            channel.delay.retune(tone.delay, left.len());
+        }
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = [*l, *r].map(noise::flush_tiny);
             let random = f64::from(self.noise.left) / noise::UINT_MAX;
             let input = self.flutter.process(dry, random, &motion);
             let roll = tone::Roll::new(self.bank, random * spread, roll_amount);
-            let frame = std::array::from_fn(|i| {
-                self.channels[i].process(input[i] * gain, &roll, &tone) * output
-            });
+            let frame =
+                std::array::from_fn(|i| self.channels[i].process(input[i], &roll, &tone) * output);
             self.bank = (self.bank + 1) % 3;
             [*l, *r] = self.noise.output(math::mix(dry, frame, wet), precision);
         }
@@ -190,6 +207,18 @@ mod tests {
         let mut zero = HeadDelay::default();
         assert_eq!(zero.process(1.0, 0), 2.0);
         assert_eq!(zero.process(0.0, 0), -2.0 * HEAD_GAIN);
+    }
+
+    #[test]
+    fn a_shorter_head_delay_retires_only_inactive_slots() {
+        let mut delay = HeadDelay::default();
+        delay.retune(12, 1);
+        delay.history.fill(0.25);
+        delay.retune(2, 1024);
+        delay.retune(5, 1024);
+        delay.retune(12, 1);
+        assert_eq!(delay.history[..6], [0.25; 6]);
+        assert_eq!(delay.history[6..], [0.; 7]);
     }
 
     #[test]

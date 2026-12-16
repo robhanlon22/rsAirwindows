@@ -1,7 +1,7 @@
 //! Deckwrecka · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clip, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, bass::Subsonic, clip, math, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor =
@@ -26,7 +26,7 @@ impl Default for State {
 #[derive(Default)]
 struct Channel {
     bumps: [f64; 3],
-    highpass: [f64; 26],
+    dc: Subsonic,
 }
 
 fn random_drive(seed: &mut u32, amount: f64) -> f64 {
@@ -45,17 +45,6 @@ impl Channel {
         math::cubic_feedback(x, frequency);
         self.bumps[0] + self.bumps[1] + self.bumps[2]
     }
-
-    fn remove_dc(&mut self, bump: f64, amount: f64) -> f64 {
-        let mut sample = bump;
-        let mut correction = 0.0;
-        for stage in &mut self.highpass {
-            *stage = *stage * (1.0 - amount) + sample * amount;
-            sample -= *stage;
-            correction += *stage;
-        }
-        bump - correction
-    }
 }
 
 impl Kernel<1> for State {
@@ -70,15 +59,18 @@ impl Kernel<1> for State {
         let scale = math::scale(rate);
         let wreck = f64::from(params[0]).powf(2.0);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = [*l, *r].map(noise::flush_tiny);
             let drive = [
                 random_drive(&mut self.noise.left, wreck),
                 random_drive(&mut self.noise.right, wreck),
             ];
             let frame = std::array::from_fn(|i| {
                 let channel = &mut self.channels[i];
+                channel
+                    .dc
+                    .release(input[i] * wreck, scale, [&mut channel.bumps]);
                 let bump = channel.excite(self.phase, input[i] * drive[i], 0.01 / scale);
-                let ac = channel.remove_dc(bump, 1.4e-6 / scale) * (1.0 - wreck / 2.0);
+                let ac = channel.dc.remove(bump, 1.4e-6 / scale, 0.) * (1.0 - wreck / 2.0);
                 let level = ac.abs().min(clip::SINE_LIMIT).sin();
                 let clipped = if ac > 0.0 { level } else { -level };
                 input[i] * (1.0 - wreck) + clipped * wreck
