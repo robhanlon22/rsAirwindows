@@ -581,6 +581,106 @@ fn channels(name: &str) -> &'static [Edit] {
 
 fn timing(name: &str) -> &'static [Edit] {
     match name {
+        // Keep the C++ rings and both interpolators. Read the dry and
+        // low-mid taps at their combined ages before applying any gain.
+        "BezEQ2" => &[
+            (
+                "countA++; if (countA < 0 || countA > midDelay) countA = 0;",
+                "int dry = (countA + predelay - midDelay - bassDelay) % predelay; countA = (countA+1) % predelay;",
+            ),
+            ("aL[countA-((countA > midDelay)?midDelay+1:0)]", "aL[dry]"),
+            ("aR[countA-((countA > midDelay)?midDelay+1:0)]", "aR[dry]"),
+            ("double trebleL = inputSampleL - midL;", ""),
+            ("double trebleR = inputSampleR - midR;", ""),
+            (
+                "if (midGain > 0.0001) {\n\t\t\tmidL += (trebleL*(trebleGain/midGain));\n\t\t\tmidR += (trebleR*(trebleGain/midGain));\n\t\t}",
+                "",
+            ),
+            (
+                "countB++; if (countB < 0 || countB > bassDelay) countB = 0;",
+                "int body = (countB + predelay - bassDelay) % predelay; countB = (countB+1) % predelay;",
+            ),
+            (
+                "bL[countB-((countB > bassDelay)?bassDelay+1:0)]",
+                "bL[body]",
+            ),
+            (
+                "bR[countB-((countB > bassDelay)?bassDelay+1:0)]",
+                "bR[body]",
+            ),
+            (
+                "midL -= bassL;",
+                "double trebleL = inputSampleL - midL; midL -= bassL;",
+            ),
+            (
+                "midR -= bassR;",
+                "double trebleR = inputSampleR - midR; midR -= bassR;",
+            ),
+            (
+                "+ (midL*midGain);",
+                "+ (midL*midGain) + (trebleL*trebleGain);",
+            ),
+            (
+                "+ (midR*midGain);",
+                "+ (midR*midGain) + (trebleR*trebleGain);",
+            ),
+        ],
+        "Pop2" => &[
+            (
+                "double drySampleL = inputSampleL;",
+                "double drySampleL = pendingL; pendingL = inputSampleL;",
+            ),
+            (
+                "double drySampleR = inputSampleR;",
+                "double drySampleR = pendingR; pendingR = inputSampleR;",
+            ),
+        ],
+        // Keep the original cascaded clippers and independent overshoot
+        // monitor. Index the control history by the age of each sample.
+        "ADClip8" => &[
+            (
+                "for (int stage = 0; stage < stageSetting; stage++) {",
+                r"for (int age = 6; age > 0; --age) history[age] = history[age-1];
+                history[0] = {mode, mode == 3 ? 0 : stageSetting, inputGain, ceiling, 0., 0.};
+                for (int stage = 0; stage < 6; stage++) {
+                    double priorL = delayL[stage], priorR = delayR[stage];
+                    delayL[stage] = inputSampleL; delayR[stage] = inputSampleR;
+                    double inputGain = history[stage].gain;",
+            ),
+            (
+                "//same as slew clippage",
+                "if (stage >= history[stage].stages) inputSampleL = inputSampleR = 0.;",
+            ),
+            (
+                "lastSampleR[stage] = intermediateR[0][stage];",
+                r"lastSampleR[stage] = intermediateR[0][stage];
+                if (stage >= history[stage+1].stages) {
+                    inputSampleL = priorL; inputSampleR = priorR;
+                }",
+            ),
+            (
+                "switch (mode)",
+                r"history[0].overL = overshootL; history[0].overR = overshootR;
+                overshootL = history[6].overL; overshootR = history[6].overR;
+                switch (history[6].mode)",
+            ),
+            (
+                "inputSampleL /= inputGain;",
+                "inputSampleL /= history[6].gain;",
+            ),
+            (
+                "inputSampleR /= inputGain;",
+                "inputSampleR /= history[6].gain;",
+            ),
+            (
+                "inputSampleL *= ceiling;",
+                "inputSampleL *= history[6].ceiling;",
+            ),
+            (
+                "inputSampleR *= ceiling;",
+                "inputSampleR *= history[6].ceiling;",
+            ),
+        ],
         // A gate with no preceding negative half-cycle needs a hold time.
         // The timing ring must also receive samples at zero delay.
         "CStrip" => &[

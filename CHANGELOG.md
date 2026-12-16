@@ -6,6 +6,11 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **BezEQ2** no longer amplifies delayed highs when Mid rises from near zero. The previous build could emit a sample thousands of times above full scale. Mid at zero now leaves Treble audible. Recheck presets that used the old shared mute. Moving the crossovers can no longer bring back audio from a previous delay setting.
+
+- **ADClip8** reports six samples of latency in every mode. Changing Mode can no longer drop frames or replay a note from a deeper clipping stage. Boost, Atten and Ceiling follow the frame that entered the plug-in. Mode remains automatable.
+- **Pop2** delays the dry signal by one sample to line up with the clipped signal. Half mixes now retain high frequencies. The host sees one sample of latency, including at full dry.
+
 - **StudioTan** keeps the pending audio at its original level when switching between 16 and 24 bits. A quiet input could cause a full-scale click. ST and DMT now measure rounding error against the original sample, so DMT no longer drifts on steady signals. All six modes report one sample of latency. NJAD now plays one sample later to stay aligned with ST and DMT.
 - **Ditherbox** no longer sends a stored Paul dither value into SlewOnly or Silhouette. Switching modes on silence could produce a full-scale click. **Monitoring**, **Monitoring2** and **Monitoring3** also use consecutive input samples for Slew and clear inactive listening paths when selected again.
 

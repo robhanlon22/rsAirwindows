@@ -313,6 +313,17 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         // Prevent out-of-bounds writes even in the unmodified profile.
         "PunchyGuitar" => Some(("bip[bip_total][12]", "bip[bip_total][16]")),
         _ if profile.upstream => None,
+        "ADClip8" => Some((
+            "double lastSampleL[8];",
+            r"double lastSampleL[8];
+            struct Controls { int mode, stages; double gain, ceiling, overL, overR; };
+            Controls history[7] = {};
+            double delayL[6] = {}, delayR[6] = {};",
+        )),
+        "Pop2" => Some((
+            "double lastSampleL;",
+            "double lastSampleL; double pendingL = 0, pendingR = 0;",
+        )),
         "StudioTan" => Some((
             "double lastSampleL;",
             "double lastSampleL; double lastUnits = 8388608.0; int lastMode = -1; bool haveSample = false;",

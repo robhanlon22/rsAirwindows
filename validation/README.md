@@ -102,6 +102,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | StudioTan | Rescale both stored taps when the word length changes, start each quantizer with zero error, use the preceding sample in all modes and measure error against that sample before shaping. |
 | Ditherbox | Separate Paul’s random draws from the input and envelope. Clear the bass and silhouette filters on entry. |
 | Monitoring, Monitoring2 and Monitoring3 | Use adjacent input samples for Slew. Reset inactive listening paths on entry and preserve the headphone history across Cans levels. |
+| BezEQ2 | Keep the full delay arrays and both interpolators. Read unscaled audio at the two crossover delays before applying the three independent band gains. |
+| ADClip8 | Retain the six C++ clipping stages and overshoot calculation. Delay the output of shorter paths and apply controls according to the age of each frame. |
+| Pop2 | Keep the previous dry sample at every mix setting, including full wet. |
 | ADClip7 | Preserve the first clipped transient across startup and each write wrap. Allow headroom for the second difference in the Float32 enhancement history. |
 | AngleFilter, ChimeyGuitar, Dattorro, DeBez, DeRez3, Donut, Fracture2, Galactic2, Pear2, Pockey, PurestDualPan, RingModulator, RingModulatorMono, Stonefire, Suzan, TakeCare and ZAcidLowpass | Apply the original control calculations immediately on the first nonempty buffer. Preserve interpolation for subsequent blocks. |
 | AverMatrix | All ten taps contribute at maximum width. A short average still records the nine preceding samples. Dry gain stays at unity when the wet signal is inverted. |

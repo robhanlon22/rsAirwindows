@@ -2,6 +2,20 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## BezEQ2 band levels
+
+The [delay tests](validation/host/tests/native/delay_history.rs) change Mid from just above the original division threshold to full gain. I also checked 72 switches with a 0.125 alternating input followed by silence, six rates and both precisions. The largest absolute sample on raising Mid fell from 5,446.596 to 0.250431. Setting Mid to zero still passes highs. The first sample now survives with both crossovers at their shortest delays.
+
+After a 0.1 note and 16,384 silent frames at shorter delay settings, 48 crossover changes previously recalled the note. In the new builds every return matched a silence-only render. Both precisions matched the corrected C++ reference exactly. With equal gains the two crossover delays still add. At 44.1 kHz the default is seven samples. The extremes are zero and 4,094 samples. The host receives no fixed compensation for this variable delay.
+
+## Clipper timing and dry paths
+
+The [timing tests](validation/host/tests/native/clip_timing.rs) send different controls on successive frames, switch clipping depth after a note and compare whole blocks to three-frame chunks. ADClip8 previously reported zero latency. Its actual delays in menu order were 1, 1, 0, 2, 3, 4, 5 and 6 frames. After a 0.2 note in Apothes and 32,000 silent frames in Normal, returning to Apothes replayed five frames at 0.19551. The rebuilt output matched the silence-only control.
+
+Pop2 used to split a 0.125 impulse into two samples of about 0.0625 at half mix with Compres at zero and Drive at one. At these settings the dry and wet paths now agree. The test checks every sample of an alternating signal across five mix settings.
+
+All 108 impulse comparisons in both precisions at six rates agreed with host latency. After alignment, all 216 double-precision renders at fixed controls matched the old audio exactly. The 48 float renders without a timing shift also matched exactly. The other 168 use a different point in the float dither sequence. On the overdriven test signal the largest difference was 0.00000191. The [corrected C++ comparisons](validation/README.md#auditing-behavior-changes) passed all 24 cases with a peak difference of 2.23e-16 or less.
+
 ## Quantizer and monitor switches
 
 The [mode tests](validation/host/tests/native/mode_changes.rs) compare both channels across all 36 StudioTan transitions. With an input of 0.0125 the first output on switching from ST 24 to ST 16 reached 1.0. The pending sample now keeps its level. All six modes deliver the previous frame. With a constant 0.5 input for 524,288 frames, DMT 16 ended at 0.55499 before the feedback correction and 0.5 afterward. The tests also check steady signals and 20 Hz, 440 Hz and 22.05 kHz tones against the original delayed input.
@@ -534,7 +548,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 170 effects in the double and AU profile and 165 in the single profile, 175 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 173 effects in the double and AU profile and 168 in the single profile, 178 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

@@ -1,6 +1,7 @@
 //! Boundary impulses and fixed-control renders exercise delay history and timing.
-use super::{find, load};
+use super::{find, load, load_small};
 use airwindows_dsp::{Metadata, noise, quantize};
+use airwindows_host::Vst3;
 
 fn render(
     desc: &Metadata,
@@ -296,10 +297,17 @@ fn chorus_ensemble_has_no_full_buffer_echo_at_short_ranges() {
 fn longer_delays_do_not_reveal_a_previous_note_after_silence() {
     // Disable regeneration. The remaining delay times are shorter
     // than the silent interval, even with a full buffer.
-    for (desc, active, index) in [
-        (find("StereoEnsemble"), &[1., 1.][..], 0),
-        (find("Disintegrate"), &[1., 1., 1., 0.77, 1.], 2),
-        (find("TakeCare"), &[0.15, 0.5, 0.5, 0., 0.5, 1., 1., 1.], 5),
+    for (desc, active, index, short) in [
+        (find("StereoEnsemble"), &[1., 1.][..], 0, 0.),
+        (find("BezEQ2"), &[0.5, 0.005, 0.5, 1., 0.5], 1, 1.),
+        (find("BezEQ2"), &[0.5, 1., 0.5, 0.075, 0.5], 3, 1.),
+        (find("Disintegrate"), &[1., 1., 1., 0.77, 1.], 2, 0.),
+        (
+            find("TakeCare"),
+            &[0.15, 0.5, 0.5, 0., 0.5, 1., 1., 1.],
+            5,
+            0.,
+        ),
     ] {
         let render_tail = |peak: f64| {
             let mut effect = load(desc);
@@ -314,7 +322,7 @@ fn longer_delays_do_not_reveal_a_previous_note_after_silence() {
                 effect.process(44_100., active, &mut l, &mut r);
             }
             let mut quiet = active.to_vec();
-            quiet[index] = 0.;
+            quiet[index] = short;
             let mut output = Vec::new();
             for block in 0..100 {
                 l.fill(0.);
@@ -358,5 +366,73 @@ fn disintegrate_releases_dc_when_the_output_filter_closes() {
         }
         let peak = l.into_iter().chain(r).map(f64::abs).fold(0., f64::max);
         assert!(peak < 1e-6, "filter {filter} held {peak}");
+    }
+}
+
+#[test]
+fn bez_eq2_raising_mid_cannot_amplify_queued_highs() {
+    let mut effect = load_small(find("BezEQ2"));
+    for process in [Vst3::process, Vst3::process_f32] {
+        for rate in [44_100., 88_200., 192_000.] {
+            for mid in [0., 0.000051, 0.001, 0.01] {
+                effect.reset();
+                let mut left: [f64; 1024] =
+                    std::array::from_fn(|i| if i % 2 == 0 { 0.125 } else { -0.125 });
+                let mut right = left.map(|x| -x * 0.5);
+                process(
+                    &mut effect,
+                    rate,
+                    &[1., 0.75, mid, 0.25, 0.],
+                    &mut left,
+                    &mut right,
+                );
+                // A zero Mid gain must still leave the high band audible.
+                assert!(left[900..].iter().any(|x| x.abs() > 0.1));
+                left.fill(0.);
+                right.fill(0.);
+                process(
+                    &mut effect,
+                    rate,
+                    &[1., 0.75, 1., 0.25, 0.],
+                    &mut left,
+                    &mut right,
+                );
+                let peak = left
+                    .into_iter()
+                    .chain(right)
+                    .map(f64::abs)
+                    .fold(0., f64::max);
+                assert!(peak < 0.5, "Mid {mid} at {rate} Hz reached {peak}");
+            }
+        }
+    }
+}
+
+#[test]
+fn bez_eq2_preserves_the_first_frame_at_equal_gains() {
+    // At 44.1 kHz the two crossover delays span 0 through 2,047 frames each.
+    for (upper, lower, delay) in [(1., 1., 0), (0.75, 0.25, 7), (0., 0., 4094)] {
+        for single in [false, true] {
+            let mut left = vec![0.; 8192];
+            let mut right = left.clone();
+            left[0] = 0.25;
+            right[0] = -0.125;
+            render(
+                find("BezEQ2"),
+                &[0.5, upper, 0.5, lower, 0.5],
+                single,
+                44_100.,
+                127,
+                &mut left,
+                &mut right,
+            );
+            for (i, (l, r)) in left.into_iter().zip(right).enumerate() {
+                let expected = if i == delay { 0.25 } else { 0. };
+                assert!(
+                    (l - expected).abs() < 1e-6 && (r + 0.5 * expected).abs() < 1e-6,
+                    "delay {delay}, frame {i}: {l}, {r}"
+                );
+            }
+        }
     }
 }

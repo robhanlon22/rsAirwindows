@@ -450,8 +450,15 @@ fn all_four_chorus_heads_are_checked_in_both_paths() {
 }
 
 #[test]
-fn detector_changes_require_both_paths_and_preserve_the_raw_profile() {
-    for name in ["PitchDelay", "NonlinearSpace", "kCosmos"] {
+fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile() {
+    for name in [
+        "PitchDelay",
+        "NonlinearSpace",
+        "kCosmos",
+        "BezEQ2",
+        "Pop2",
+        "ADClip8",
+    ] {
         assert!(needs_correction(name, Profile::default()));
         assert!(!needs_correction(
             name,

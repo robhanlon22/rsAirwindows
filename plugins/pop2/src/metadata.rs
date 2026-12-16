@@ -10,4 +10,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::new("Drive", 0.5),
         Parameter::new("Dry/Wet", 1.0),
     ],
-);
+)
+.with_latency(1);
