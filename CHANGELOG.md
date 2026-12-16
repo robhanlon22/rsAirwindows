@@ -154,6 +154,7 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 ### Host behavior
 
+- **VST3** applies a loaded preset at the next audio block. Automation still queued in the current block could previously override the new preset’s bypass switch and cause a sudden jump in level. Latency queries and session saves see the loaded settings immediately.
 - **AUv2** accepts immediate edits outside rendering even when the queue for future changes is full. If a batch needs more slots than remain, the entire batch is rejected.
 - **VST3** accepts Unicode parameter edits, including narrow spaces before units, and keeps complete characters when shortening labels.
 - Menu text edits and bypass delay reservations use the same choices as the processor, including menus with uneven thresholds. A fixed delay now replaces any earlier setup or rate rule.

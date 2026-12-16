@@ -1,5 +1,8 @@
 //! Atomically published parameter values and versioned VST3 state chunks.
 
+mod presets;
+
+pub(crate) use presets::{ActivePreset, Presets};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use airwindows_dsp::Descriptor;

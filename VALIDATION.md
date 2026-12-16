@@ -2,6 +2,14 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Preset changes during VST3 automation
+
+[Steinberg's guidance](https://forums.steinberg.net/t/clarification-about-icomponent-setstate-and-icomponent-getstate/201878) allows the host to continue processing audio while the UI loads a preset. The [handoff tests](vst3/src/state/presets.rs) cover repeated loads, a failed load, saving before playback, and a preset arriving between two automation intervals. Another test races 4,096 loads against 4,096 reads of a multi-control preset. The audio thread takes a single preset for the block. Switching slots and rendering with the new preset caused no measured Rust allocation or free.
+
+A local native host paused an offline BitShiftGain render while fetching the bypass queue for frame 53 of 257. It loaded a preset with four bits of gain and bypass enabled. The in-flight block still contained an echo of the old bypass value. Previously the left channel jumped from 0.125 to 2.0 and the right from −0.0625 to −1.0. The next block stayed amplified and a saved session had lost the bypass setting.
+
+With the fix both blocks kept the original samples and the saved chunk matched the loaded bytes. The test covered separate 32-bit buffers and in-place 64-bit buffers at all five reference rates. Stream reads transferred up to three bytes and writes up to five bytes per call. It simulated one exact overlap without relying on a thread race.
+
 ## Almost closed filters
 
 The [cutoff tests](catalog/tests/closed_filters.rs) check a move from fully open to zero or a small positive value. The new cases exercise 44 control settings at two rates and both precisions. A separate sweep of 43 of these settings at eight positive values used 512 driven frames followed by 131,072 silent frames. In the final 4,096 frames, 696 of 1,376 cases exceeded a peak of 0.0002 before the fix and 94 after. Repeating those 94 cases with 2,097,152 silent frames left eight over threshold, all in Noise with sustained generation enabled.

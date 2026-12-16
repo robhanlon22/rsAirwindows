@@ -6,7 +6,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use airwindows_dsp::{Descriptor, Effect, bypass::DryDelay};
 
-use crate::state::State;
+use crate::state::{ActivePreset, State};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Precision {
@@ -47,6 +47,7 @@ struct ActiveEffect {
 }
 
 pub(crate) struct Engine {
+    pub(crate) preset: ActivePreset,
     active: Option<ActiveEffect>,
     rate: f64,
     pub(crate) precision: Precision,
@@ -64,6 +65,7 @@ pub(crate) struct Engine {
 impl Engine {
     pub(crate) fn new(desc: &Descriptor) -> Self {
         Self {
+            preset: ActivePreset::default(),
             active: None,
             rate: 44_100.0,
             precision: Precision::Single,
