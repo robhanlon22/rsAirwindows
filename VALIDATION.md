@@ -2,6 +2,24 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Bass and tape filters after automation
+
+The [subsonic tests](catalog/tests/subsonic.rs) cover sustained notes, clearing and reopening controls, and a quiet signal after a loud note. The 26 filter memories now decay with the resonators as the input envelope drops below one 16-bit step. FromTape also releases nearly closed filters while audio is playing. ToTape5 ages unused head delay slots after 2,048 frames.
+
+For the 192 kHz cases below I compared 16,384 frames of stereo audio followed by 131,072 silent frames against a silent run with identical controls. The tones peaked at 0.8 on the left and 0.66 on the right.
+
+| Change during silence | Previous peak difference from silence |
+| --- | ---: |
+| BassAmp, restore Dub and Sub | 1.091 |
+| Deckwrecka, restore Wreck | 0.053 |
+| FromTape, keep Weight at maximum | 0.921 |
+| FromTape, keep Softer at maximum | 0.252 |
+| ToTape5, restore Fatter | 0.720 |
+
+Across 80 comparisons at 44.1 and 192 kHz, both precisions and five settings per effect, the difference was below 1e-12 over the last 4,096 frames of the pause and the following 8,192 frames. In a separate 192 kHz test at maximum settings, ToTape5's output on a 0.00001-peak tone after a loud note fell from 0.0666 to 0.00184. The same quiet tone without the preceding note peaked at 0.00183. Extreme settings still need headroom. With a 0.9-peak signal ToTape5 reached 12.19 both before and after the change.
+
+All 240 comparisons across five buffer sizes, six rates and two precisions matched exactly. The 48 optimized renders that changed all belonged to these four processors. No latency changed.
+
 ## Bass resonance after a note
 
 The [bass tests](catalog/tests/bass.rs) cover sustained bass, raising the output as a note ends, quiet opposite inputs and closing both FathomFive inputs. I also compared a 32,768-frame signal followed by 262,144 silent frames with an otherwise identical silent run. Each processor ran with seven control patterns, two levels, two rates and both precisions.
@@ -451,12 +469,12 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 | Optimized Rust path | Effects within 1e-7 | Exact effects | Cases | Stereo frames | Peak error |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Double plus AU-only kernels at native precision | 567/567 | 527 | 3,402 | 16,755,990 | 6.4449e-10 |
-| Single | 540/540 | 537 | 3,240 | 16,032,984 | 2.9802e-8 |
+| Double plus AU-only kernels at native precision | 567/567 | 525 | 3,402 | 16,755,990 | 6.4449e-10 |
+| Single | 540/540 | 535 | 3,240 | 16,032,984 | 2.9802e-8 |
 
-All 6,642 cases passed in the debug build. The peak errors were `7.9492e-13` in the double and AU profile and `2.8422e-14` in the single profile. The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
+All 6,642 cases passed in the debug build. The peak errors were `3.6864e-11` in the double and AU profile and `9.8304e-12` in the single profile. The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 162 effects in the double and AU profile and 158 in the single profile, 167 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 164 effects in the double and AU profile and 160 in the single profile, 169 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

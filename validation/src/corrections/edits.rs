@@ -309,6 +309,7 @@ fn delays(name: &str) -> &'static [Edit] {
 
 fn quiet_inputs(name: &str) -> &'static [Edit] {
     match name {
+        "Deckwrecka" | "ToTape5" => &[QUIET_LEFT, QUIET_RIGHT],
         "Dirt" | "Edge" => &[(
             "if (iirAmount < 0.00000001)",
             "if (iirAmount > 0.0 && iirAmount < 0.00000001)",

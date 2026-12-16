@@ -1,41 +1,30 @@
 //! Interleaved tone and head stages shared by FromTape and ToTape5.
-use crate::{clip, math};
+use crate::{bass::resonance::Phase, clip, math, noise};
 
 /// All three banks contribute to the new value, always in A, B, C order.
 #[derive(Debug)]
 pub struct Roll {
-    active: usize,
-    weights: [f64; 3],
+    phase: Phase,
     amount: f64,
 }
 
 impl Roll {
     pub fn new(active: usize, spread: f64, amount: f64) -> Self {
-        let mut weights = [spread / 2.0; 3];
-        weights[active] = 1.0 - spread;
         Self {
-            active,
-            weights,
+            phase: Phase::new(active, spread),
             amount,
         }
     }
 
-    fn blend(&self, bank: &mut [f64; 3]) -> f64 {
-        let [a, b, c] = self.weights;
-        let mixed = a * bank[0] + b * bank[1] + c * bank[2];
-        bank[self.active] = mixed;
-        mixed
-    }
-
     pub fn highs(&self, input: f64, mid: &mut [f64; 3]) -> f64 {
-        mid[self.active] = mid[self.active] * (1.0 - self.amount) + input * self.amount;
-        loss(input - self.blend(mid))
+        let active = self.phase.active();
+        mid[active] = math::one_pole(mid[active], input, self.amount);
+        mid[active] = noise::flush_tiny(self.phase.mix(mid));
+        loss(input - mid[active])
     }
 
     pub fn resonance(&self, input: f64, head: &mut [f64; 3], frequency: f64) -> f64 {
-        head[self.active] += input * 0.05;
-        math::cubic_feedback(&mut head[self.active], frequency);
-        self.blend(head);
+        self.phase.drive(head, input * 0.05, frequency);
         head[0] + head[1] + head[2]
     }
 }
@@ -46,19 +35,18 @@ pub fn loss(highs: f64) -> f64 {
     (1.0 - angle.cos()).copysign(highs)
 }
 
-#[derive(Debug, Default)]
-pub struct Subsonic([f64; 26]);
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl Subsonic {
-    /// Accumulate the removed bass in series with any prior correction.
-    /// Subtracting each stage directly from the output changes rounding.
-    pub fn remove(&mut self, input: f64, amount: f64, mut correction: f64) -> f64 {
-        let mut residual = input;
-        for low in &mut self.0 {
-            *low = *low * (1.0 - amount) + residual * amount;
-            residual -= *low;
-            correction += *low;
+    #[test]
+    fn the_tape_roll_off_settles_before_its_state_goes_subnormal() {
+        let mut mid = [0.25; 3];
+        for n in 0..4096 {
+            let roll = Roll::new(n % 3, 0.06, 0.55);
+            roll.highs(0., &mut mid);
+            assert!(mid.iter().all(|x| !x.is_subnormal()), "frame {n}, {mid:?}");
         }
-        input - correction
+        assert_eq!(mid, [0.; 3]);
     }
 }

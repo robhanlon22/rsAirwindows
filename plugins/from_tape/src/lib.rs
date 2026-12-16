@@ -1,7 +1,9 @@
 //! FromTape · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise, tape::tone};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision, bass::Subsonic, math, noise, tape::tone,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -25,7 +27,7 @@ struct State {
 
 #[derive(Debug, Default)]
 struct Channel {
-    low: tone::Subsonic,
+    low: Subsonic,
     mid: [f64; 3],
 }
 
@@ -48,7 +50,9 @@ impl Kernel<5> for State {
             let roll = tone::Roll::new(self.bank, spread, cutoff);
             let frame = std::array::from_fn(|i| {
                 let ch = &mut self.channels[i];
-                let sample = ch.low.remove(dry[i] * (louder * 2.0), amount, 0.0);
+                let input = dry[i] * (louder * 2.);
+                ch.low.release(input, scale, [&mut ch.mid]);
+                let sample = ch.low.remove_variable(input, amount);
                 (sample - roll.highs(sample, &mut ch.mid)) * (output * 2.0)
             });
             self.bank = (self.bank + 1) % 3;
