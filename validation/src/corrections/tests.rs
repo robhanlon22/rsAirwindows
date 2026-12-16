@@ -97,19 +97,75 @@ fn compressor_edits_require_ordered_markers() {
     let end = "if (output < 1.0)";
     let name = "Compresaturator";
     let mut malformed = paths(name, &format!("{end} {start}"), &format!("{start} {end}"));
-    assert!(correct_compresaturator(&mut malformed).is_err());
+    assert!(apply_corrections(name, &mut malformed).is_err());
 
     let double = format!("{start} dCount--; {end}");
     let mut source = paths(
         name,
-        &format!("cubic {start} //end pad R\n{end} dither"),
+        &format!("int widestRange = C*C*C*5000; {start} //end pad R\n{end} dither"),
         &double,
     );
-    correct_compresaturator(&mut source).expect("both ordered envelope blocks are present");
+    apply_corrections(name, &mut source).expect("both ordered envelope blocks are present");
     assert_eq!(
         source,
-        paths(name, &format!("cubic {double} dither"), &double)
+        paths(
+            name,
+            &format!("int widestRange = C*C*5000; {double} dither"),
+            &double
+        )
     );
+}
+
+#[test]
+fn gain_and_word_size_corrections_touch_only_the_affected_method() {
+    let single = "double drySampleL = inputSampleL;\nif (inputgain != 1.0)";
+    let mut source = paths("Tape", single, single);
+    apply_corrections("Tape", &mut source).expect("both Tape methods are present");
+    let (_, updated, original) = vst_methods("Tape", &source).expect("distinct methods");
+    assert!(updated.contains("if (inputgain < 1.0)"));
+    assert!(updated.contains("if (inputgain > 1.0)"));
+    assert!(original.contains(single));
+
+    let original = "iirAmount += fabs(tight);";
+    let mut single = original.to_owned();
+    let mut double = single.clone();
+    precision::apply("Lowpass2", &mut single, &mut double).expect("the offset is present");
+    assert_eq!(single, original);
+    assert!(double.is_empty());
+
+    let mut missing = paths("DustBunny", "double inputSampleL;", "double inputSampleR;");
+    let before = missing.clone();
+    assert!(apply_corrections("DustBunny", &mut missing).is_err());
+    assert_eq!(missing, before);
+}
+
+#[test]
+fn bass_release_requires_every_phase_in_both_methods() {
+    use std::fmt::Write as _;
+    let mut method = String::from("clamp *= 0.00001;\n");
+    for voice in ["iirHeadBump", "iirSubBump"] {
+        for phase in ['A', 'B', 'C'] {
+            let x = format!("{voice}{phase}");
+            writeln!(
+                method,
+                "if ({x} > 0) {x} -= clamp;\nif ({x} < 0) {x} += clamp;"
+            )
+            .expect("write the reference method");
+        }
+    }
+    let mut source = paths("DubCenter", &method, &method);
+    apply_corrections("DubCenter", &mut source).expect("all six phases are present");
+    assert_eq!(source.matches("copysign(fmax").count(), 12);
+    assert_eq!(source.matches("&iirSampleZ").count(), 2);
+
+    let mut incomplete = paths(
+        "DubCenter",
+        &method,
+        &method.replace("iirSubBumpB", "other"),
+    );
+    let before = incomplete.clone();
+    assert!(apply_corrections("DubCenter", &mut incomplete).is_err());
+    assert_eq!(incomplete, before);
 }
 
 fn paths(name: &str, single: &str, double: &str) -> String {

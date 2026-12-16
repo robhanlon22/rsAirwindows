@@ -11,12 +11,17 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
         Parameter::new("Drive", 0.5).linear(-12.0, 12.0).unit("dB"),
         Parameter::new("Clamp", 0.5).linear(0.0, 100.0).unit("%"),
         Parameter::new("Expand", 0.5)
-            .curve(|x| x * x * 5000.0)
+            .curve(|x| expansion_samples(x as f32) as f64)
             .unit("sa"),
         Parameter::new("Output", 1.0),
         Parameter::new("Dry/Wet", 1.0),
     ],
 );
+
+// The control is evaluated in float before truncation on both paths.
+fn expansion_samples(control: f32) -> usize {
+    ((control * control * 5000.0) as usize).max(50)
+}
 
 #[derive(Debug, Default)]
 struct State {
@@ -107,16 +112,8 @@ struct Settings {
 }
 
 impl Settings {
-    fn new(&[drive, clamp, expand, output, wet]: &[f32; 5], precision: Precision) -> Self {
-        // The original float path cubes expansion, the double path squares it.
-        // Both round the control arithmetic to float before truncation.
-        let squared = expand * expand;
-        let curve = if precision.is_single() {
-            squared * expand
-        } else {
-            squared
-        };
-        let width = ((curve * 5000.0) as usize).max(50);
+    fn new(&[drive, clamp, expand, output, wet]: &[f32; 5]) -> Self {
+        let width = expansion_samples(expand);
         let amount = f64::from(clamp) * 2.0;
         Self {
             drive: 10.0_f64.powf((f64::from(drive) * 24.0 - 12.0) / 20.0),
@@ -149,7 +146,7 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let settings = Settings::new(params, precision);
+        let settings = Settings::new(params);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let seeds = [self.noise.left, self.noise.right];

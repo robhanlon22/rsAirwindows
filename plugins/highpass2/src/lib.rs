@@ -27,15 +27,7 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [cutoff, tight, poles, wet] = params.map(f64::from);
-        let tight = tight * 2.0 - 1.0;
-
-        self.0.process(
-            precision,
-            [cutoff, tight, poles, wet],
-            left,
-            right,
-            |x, low| x - low,
-        );
+        self.0
+            .process(precision, params, left, right, |x, low| x - low);
     }
 }

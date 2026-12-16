@@ -27,20 +27,6 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [cutoff, tight, poles, wet] = params.map(f64::from);
-        let tight = tight * 2.0 - 1.0;
-        // Only the double-precision Lowpass2 path adds the tightness offset.
-        let cutoff = if precision.is_single() {
-            cutoff
-        } else {
-            cutoff + tight.abs()
-        };
-        self.0.process(
-            precision,
-            [cutoff, tight, poles, wet],
-            left,
-            right,
-            |_, low| low,
-        );
+        self.0.process(precision, params, left, right, |_, low| low);
     }
 }

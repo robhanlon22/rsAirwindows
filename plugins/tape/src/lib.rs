@@ -128,16 +128,15 @@ impl Kernel<2> for State {
         let scale = math::scale(rate);
         let gain = 10_f64.powf((f64::from(params[0]) - 0.5) * 24.0 / 20.0);
         let bump = f64::from(params[1]) * 0.1;
-        // The double path attenuates before the filters. Single applies all
-        // slam changes between the two nonlinear stages.
-        let attenuate = !precision.is_single() && gain < 1.0;
-        let drive = if attenuate { 1.0 } else { gain };
+        // Cut before the head bump and the residual split. Boost only
+        // the filtered signal so the extra gain stays inside saturation.
+        let drive = gain.max(1.0);
         for path in &mut self.paths {
             path.tune(scale);
         }
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let dry = if attenuate {
+            let dry = if gain < 1.0 {
                 input.map(|x| x * gain)
             } else {
                 input

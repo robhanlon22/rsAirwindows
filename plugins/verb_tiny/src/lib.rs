@@ -1,7 +1,7 @@
 //! VerbTiny · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Parameter, Precision, reverb};
+use airwindows_dsp::{Descriptor, Parameter, reverb};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -28,8 +28,4 @@ type State = reverb::wide::Room<Profile>;
 
 impl reverb::wide::Profile for Profile {
     const LENGTHS: [[usize; 4]; 4] = EARLY;
-    // The float path uses twice the gain of the original double path.
-    fn gain(precision: Precision) -> f64 {
-        if precision.is_single() { 0.5 } else { 0.25 }
-    }
 }
