@@ -103,6 +103,10 @@ All 570 Audio Units passed Apple’s `auval` on Apple silicon. The native
 effects at 44.1, 48, 88.2, 96, 132.3 and 192 kHz. See the [test results and limits](VALIDATION.md)
 and [how to compare renders with Airwindows](validation/README.md).
 
+To compare both local bundles with the Rust processor, run
+`cargo xtask verify both rsPurestGain` after building it. Omit the name
+to verify the full catalog. Verification leaves installed plug-ins alone.
+
 The [local checks](CONTRIBUTING.md#local-checks) run the same tests as
 [CI](.github/workflows/rust.yml). The [release checks](CONTRIBUTING.md#release-checks)
 also cover long renders, automation and the packaged plug-ins.

@@ -1,22 +1,24 @@
 //! Channel4 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::console::channel;
-use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, math, noise};
+mod metadata;
 
-const MODES: Menu = Menu::new(&["Neve", "API", "SSL"]);
+use airwindows_dsp::{Descriptor, Kernel, Precision, console::channel, math, noise};
+use metadata::MODES;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Channel4",
-    "rscha4",
-    &[
-        Parameter::new("Console Type", 0.0).menu(MODES),
-        Parameter::new("Drive", 0.0)
-            .curve(|x| (x * 100.0).trunc())
-            .unit("%"),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State {

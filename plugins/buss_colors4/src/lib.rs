@@ -1,27 +1,24 @@
 //! BussColors4 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, clip, math, noise, sag};
+mod metadata;
 
-const MODES: Menu = Menu::new(&[
-    "Dark", "Rock", "Lush", "Vibe", "Holo", "Punch", "Steel", "Tube",
-]);
+use airwindows_dsp::{Descriptor, Kernel, Precision, clip, math, noise, sag};
+use metadata::MODES;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "BussColors4",
-    "rsbsc4",
-    &[
-        Parameter::new("Color", 0.0).menu(MODES),
-        Parameter::new("Input Trim", 0.5)
-            .linear(-18.0, 18.0)
-            .unit("dB"),
-        Parameter::new("Output Trim", 0.5)
-            .linear(-18.0, 18.0)
-            .unit("dB"),
-        Parameter::new("Dry/Wet", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 use airwindows_dsp::convolution::{Tap, consoles};
 

@@ -1,22 +1,23 @@
 //! TexturizeMS · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::texture;
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, noise, texture};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "TexturizeMS",
-    "rstexu",
-    &[
-        Parameter::new("BrightM", 0.5),
-        Parameter::new("PunchyM", 0.5),
-        Parameter::new("DryWetM", 0.5),
-        Parameter::new("BrightS", 0.5),
-        Parameter::new("PunchyS", 0.5),
-        Parameter::new("DryWetS", 0.5),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State {

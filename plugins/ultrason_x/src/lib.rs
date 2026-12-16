@@ -1,16 +1,24 @@
 //! UltrasonX · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, biquad, filters, noise};
+mod metadata;
 
-const MODES: Menu = Menu::new(&["Reso A", "Reso B", "Reso C", "Reso D", "Reso E"]);
+use airwindows_dsp::{Descriptor, Kernel, Precision, biquad, filters, noise};
+use metadata::MODES;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "UltrasonX",
-    "rsultx",
-    &[Parameter::new("Q", 0.5).menu(MODES)],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State {

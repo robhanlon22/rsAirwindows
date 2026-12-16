@@ -1,19 +1,27 @@
 //! StudioTan · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Kernel, Menu, Parameter,
+    Descriptor, Kernel,
     quantize::{self, Benford},
 };
-
-const MODES: Menu = Menu::new(&["ST 24", "DMT 24", "NJAD 24", "ST 16", "DMT 16", "NJAD 16"]);
+use metadata::MODES;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "StudioTan",
-    "rsstan",
-    &[Parameter::new("Quantzr", 0.0).menu(MODES)],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct Channel {

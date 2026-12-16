@@ -1,8 +1,10 @@
 //! kChamberAR · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, biquad,
+    Descriptor, Kernel, Precision, biquad,
     console::curve::zero_channel,
     linked::curve::gain_delta,
     math, noise,
@@ -11,17 +13,18 @@ use airwindows_dsp::{
 };
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "kChamberAR",
-    "rskcha",
-    &[
-        Parameter::new("Input", 1.0),
-        Parameter::new("Delay", 0.5),
-        Parameter::new("Regen", 0.0),
-        Parameter::new("Low Cut", 0.0),
-        Parameter::new("Wetness", 0.5),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 type Frame = [f64; 2];
 const EARLY: [[usize; 3]; 3] = [[17, 503, 43], [71, 653, 353], [641, 5, 439]];

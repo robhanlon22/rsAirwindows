@@ -1,23 +1,26 @@
 //! MatrixVerb · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::reverb::modulated::{Settings, Tank};
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision};
+mod metadata;
+
+use airwindows_dsp::{
+    Descriptor, Kernel, Precision,
+    reverb::modulated::{Settings, Tank},
+};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "MatrixVerb",
-    "rsmxvb",
-    &[
-        Parameter::new("Filter", 1.0),
-        Parameter::new("Damping", 0.0),
-        Parameter::new("Speed", 0.0),
-        Parameter::new("Vibrato", 0.0),
-        Parameter::new("RmSize", 0.5),
-        Parameter::new("Flavor", 0.5),
-        Parameter::new("Dry/Wet", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State(Tank);

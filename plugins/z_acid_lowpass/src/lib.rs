@@ -1,21 +1,23 @@
 //! ZAcidLowpass · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, filters::drive, math, noise, ramp};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, filters::drive, math, noise, ramp};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "ZAcidLowpass",
-    "rszacd",
-    &[
-        Parameter::new("Cutoff", 0.5),
-        Parameter::new("Over", 0.0),
-        Parameter::new("Under", 1.0),
-        Parameter::new("Meltdwn", 0.0),
-        Parameter::new("Drive", 0.1),
-        Parameter::new("Output", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug, Clone, Copy)]
 struct Settings {

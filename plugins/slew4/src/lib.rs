@@ -4,12 +4,23 @@
 //! Each channel computes and applies its own fractional filter depth.
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise, slew};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, noise, slew};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor =
-    Descriptor::stereo::<State, _>("Slew4", "rsslw4", &[Parameter::new("Compres", 0.5)])
-        .with_latency(2);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 // Preserve Airwindows' rounded reciprocals for the 2, 4, …, 18 tap windows.
 const GAINS: [f64; slew::MAX_DEPTH] = [

@@ -1,28 +1,23 @@
 //! Pafnuty · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, harmonics, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, harmonics, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Pafnuty",
-    "rsnuty",
-    &[
-        Parameter::new("Second", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Third", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Fourth", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Fifth", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Sixth", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Seventh", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Eighth", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Ninth", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Tenth", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Elevnth", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Twelvth", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Thirtnh", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Inv/Wet", 1.0).linear(-1.0, 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State {

@@ -1,37 +1,24 @@
 //! EveryConsole · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::console::curve;
-use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, noise};
+mod metadata;
 
-const CONSOLE_TYPES: Menu = Menu::new(&[
-    "Retro Ch",
-    "Retro Bs",
-    "Sin() Ch",
-    "aSin() Bs",
-    "C6 Ch",
-    "C6 Bs",
-    "C7 Ch",
-    "C7 Bs",
-    "BShift Ch",
-    "BShift Bs",
-    "CZero Ch",
-    "CZero Bs",
-]);
-
-const IN_TRIM: Parameter = Parameter::new("InTrim", 0.5).linear(0.0, 2.0);
-const OUT_TRIM: Parameter = Parameter::new("OutTrim", 0.5).linear(0.0, 2.0);
+use airwindows_dsp::{Descriptor, Kernel, Precision, console::curve, noise};
+use metadata::{CONSOLE_TYPES, IN_TRIM, OUT_TRIM};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "EveryConsole",
-    "rsevcs",
-    &[
-        Parameter::new("ConType", 0.0).menu(CONSOLE_TYPES),
-        IN_TRIM,
-        OUT_TRIM,
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State {

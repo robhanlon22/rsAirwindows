@@ -1,21 +1,23 @@
 //! ADT · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, delay::modulation, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, delay::modulation, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "ADT",
-    "rsaadt",
-    &[
-        Parameter::new("Headrm", 0.5).linear(0.0, 2.0),
-        Parameter::new("A Delay", 0.5),
-        Parameter::new("A Level", 0.5).linear(-1.0, 1.0),
-        Parameter::new("B Delay", 0.5),
-        Parameter::new("B Level", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Output", 0.5).linear(0.0, 2.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug)]
 struct State {

@@ -1,21 +1,23 @@
 //! Desk4 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, console::desk, math, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, console::desk, math, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Desk4",
-    "rsdkti",
-    &[
-        Parameter::new("Overdrive", 0.27),
-        Parameter::new("Hi Choke", 0.18),
-        Parameter::new("Power Sag", 0.26),
-        Parameter::new("Frequency", 0.54),
-        Parameter::new("Output Trim", 0.84),
-        Parameter::new("Dry/Wet", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug, Default)]
 struct State {

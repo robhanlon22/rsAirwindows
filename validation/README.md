@@ -4,30 +4,43 @@ Run from the workspace root on macOS with the [pinned Rust toolchain](../rust-to
 
 ```sh
 git worktree add --detach ../upstream 6d87013e5091dbc907af7d62ab9451c0afb44b6e
+cargo xtask package both
 cargo run -p airwindows-validation --bin make-reference -- ../upstream
 cargo run -p airwindows-validation --release
 cargo run -p airwindows-validation --bin make-reference -- --f32 ../upstream
 cargo run -p airwindows-validation --release -- --f32
 ```
 
-The first comparison uses the 540 original VST double-precision processors and the 27 additional Mac Audio Unit kernels. The Audio Unit kernels use their native 32-bit input and output format. The second comparison uses all 540 original VST single-precision processors and the corresponding Rust single-precision paths, including dither where present. Each reference captures the audio actually supplied to the original processor, the normalized parameter values and the output.
+The comparator loads trusted local bundles from `dist/`. For a custom package directory, set `RSAIRWINDOWS_BUNDLES` to its absolute path. It never installs plug-ins or reads the system plug-in directory.
 
-The C++ test hosts run as separate processes. Neither their code nor the original processors are linked into the Rust binaries. Each profile has a separate cache under `target/`. When only the Rust DSP changes, rerun just the comparison commands. Regenerate each affected profile after changing the test signals, reference host or corrections. Add effect names after `--` for a narrower comparison.
+| C++ reference | Native Rust paths |
+|---|---|
+| 540 VST double-precision effects | VST3 double |
+| 27 effects available only as Mac Audio Units | AU float and VST3 double rounded to float |
+| 540 VST single-precision effects (`--f32`) | AU float and VST3 float, including dither |
+
+The reference files contain the samples actually sent to the original processors, their normalized controls and the rendered outputs. Each mono channel gets its own AU instance. The comparator checks every path in the table against the same samples. The reported error is the largest across all paths for the case.
+
+The C++ hosts run as separate processes and keep a cache per profile in `target/`. After editing the Rust DSP, **rebuild the affected bundles** and rerun the comparison. Regenerate references after changing upstream, the input signals, the C++ host or its corrections. For a focused comparison, pass the effect names to both `cargo xtask package both` and the comparator after `--`.
 
 ## Comparing Rust revisions
 
-Use the [Rust comparator](src/bin/compare-rust.rs) when changing how a processor is organized. Before editing the DSP, record a reference on the same Mac and pinned toolchain you will use for the check. Choose a new directory outside the checkout or under `target/`. The full recording takes about 3 GB. No audio files go in Git.
+The [Rust comparator](src/bin/compare-rust.rs) measures the VST3 binary, including the host’s precision conversions and reported latency. The `vst3-1` recording format distinguishes native output from earlier direct-processor recordings. Use matching native baselines on both revisions. Before editing the DSP, record a reference on the same Mac and pinned toolchain you will use for the check. Choose a new directory outside the checkout or under `target/`. The full recording takes about 3 GB. No audio files go in Git.
 
 ```sh
+cargo xtask package vst3
 cargo run --locked --release -p airwindows-validation --bin compare-rust -- record target/before --timings
 ```
 
-After the change, run the same build with `check`. You can check one processor from a full recording while iterating. Keep `catalog.txt` with the binaries. Even a focused check uses it to confirm that recording and reset replay finished.
+After the change, rebuild the same plug-ins and run `check`. You can check one processor from a full recording while iterating. Keep `catalog.txt` with the binaries. Even a focused check uses it to confirm that recording and reset replay finished.
 
 ```sh
+cargo xtask package vst3
 cargo run --locked --release -p airwindows-validation --bin compare-rust -- check target/before ConsoleXChannel
 cargo run --locked --release -p airwindows-validation --bin compare-rust -- check target/before --timings
 ```
+
+For a second check, run `cargo xtask verify both` on the same selection after building both formats. Each processor crate supplies its own independent Rust kernel. The verifier compares it with the AU and VST3 at the same frame boundaries, taking the adapters’ signed-zero and subnormal handling into account.
 
 A full check compares catalog order, identity, channel layout, control count, reported latency and the exact output bits for both channels. Both host precision paths run at 44.1, 48, 88.2, 96, 132.3 and 192 kHz. The 88.2 kHz case starts with a 512-frame buffer and a fixed preset. The other cases start with one frame at the catalog defaults. An asymmetric impulse and silence precede automated controls, noise and silent blocks. Record a new baseline with both revisions using the same version of the tool when the schedule changes. Each run compares the whole sequence after reset with the fresh instance. Block sizes range from 1 to 2,048 frames. Both revisions receive identical boundaries because changing the block size can itself change the sound.
 
@@ -38,13 +51,13 @@ cargo run --locked --release -p airwindows-validation --bin compare-rust -- reco
 cargo run --locked --release -p airwindows-validation --bin compare-rust -- check target/tails --blocks 640 Doublelay kCosmos
 ```
 
-`--timings` measures the processor calls on the first pass, excluding setup, file I/O and reset replay. Alternate multiple runs of both builds with the machine otherwise idle. To measure with the bundle compiler settings, replace `--release` with `--profile plugin` on both sides. These timings don't measure host overhead or real-time deadlines. Run the [allocation test](../catalog/tests/realtime.rs) and [channel tests](../catalog/tests/independent.rs) as part of `cargo xtask test`.
+`--timings` measures the processor calls on the first pass, excluding setup, file I/O and reset replay. Alternate multiple runs of both builds with the machine otherwise idle. To measure with the bundle compiler settings, replace `--release` with `--profile plugin` on both sides. These timings don't measure host overhead or real-time deadlines. Run the [allocation test](../validation/src/checks.rs) and [channel tests](../validation/host/tests/native/independent.rs) as part of `cargo xtask test`.
 
 If a bug fix changes samples, give it a failing regression and compare with upstream. Capture a new Rust reference after that fix and before restructuring the corrected path.
 
 ## Fork variants
 
-The full double/AU comparison requires one reference for each of the 567 Rust descriptors without a parent. The single-precision run covers the VST subset. Both profiles reject duplicate reference names and reject fork variants as comparison targets, including with `--upstream`. Use canonical upstream names for focused comparisons, for example `cargo run --locked --release -p airwindows-validation -- ClipOnly3 Mackity Slew4`.
+The full double/AU comparison requires one reference for each of the 567 catalog entries without a parent. The single-precision run covers the VST subset. Both profiles reject duplicate reference names and reject fork variants as comparison targets, including with `--upstream`. Use canonical upstream names for focused comparisons, for example `cargo run --locked --release -p airwindows-validation -- ClipOnly3 Mackity Slew4`.
 
 The three additional processors have independent sound and timing requirements. When a parent changes, run `cargo xtask test` and the [native host checks](../README.md#verify) for the parent and its variant. Compare variant renders to their own baselines at matching controls and sample rates. Record any deliberate differences separately from the C++ pass counts.
 
@@ -89,8 +102,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ADClip7 | Preserve the first clipped transient across startup and each write wrap. Allow headroom for the second difference in the Float32 enhancement history. |
 | AngleFilter, ChimeyGuitar, Dattorro, DeBez, DeRez3, Donut, Fracture2, Galactic2, Pear2, Pockey, PurestDualPan, RingModulator, RingModulatorMono, Stonefire, Suzan, TakeCare and ZAcidLowpass | Apply the original control calculations immediately on the first nonempty buffer. Preserve interpolation for subsequent blocks. |
 | AverMatrix | All ten taps contribute at maximum width. A short average still records the nine preceding samples. Dry gain stays at unity when the wet signal is inverted. |
-| ToTape9Mono | Apply Input once before emphasis. The upstream mono AU also applies it after hysteresis. Compare the two [input gain curves](../catalog/tests/precision.rs) with Flutter and HeadBmp off. |
-| Deckwrecka and ToTape5 | Keep digital silence at zero before the resonators so the original positive denormal guard cannot drive the low end. Long releases and reopening controls are covered by the [subsonic tests](../catalog/tests/subsonic.rs). |
+| ToTape9Mono | Apply Input once before emphasis. The upstream mono AU also applies it after hysteresis. Compare the two [input gain curves](../validation/host/tests/native/precision.rs) with Flutter and HeadBmp off. |
+| Deckwrecka and ToTape5 | Keep digital silence at zero before the resonators so the original positive denormal guard cannot drive the low end. Long releases and reopening controls are covered by the [subsonic tests](../validation/host/tests/native/subsonic.rs). |
 | BassAmp | The left filter adds its own correction term in both phases. Double precision uses the single-precision resonator weights, which sum to unity. |
 | BrightAmbience | Wrap after 12,680 samples so each reflection reads its intended input frame. |
 | BrassRider | Remove each detector reading with the same weight it had on entry. Clamp the gain only at the output and wrap the shared clock after 40,000 updates. |

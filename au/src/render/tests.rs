@@ -42,10 +42,7 @@ const START: AudioTimeStamp = AudioTimeStamp {
 };
 
 fn setup() -> (Plugin, Kernel, Setup) {
-    let desc = crate::CATALOG
-        .iter()
-        .find(|d| d.name == "Slew4")
-        .expect("Slew4");
+    let desc = &crate::fixtures::slew4::DESCRIPTOR;
     let unit = Plugin::new(desc, u32::from_be_bytes(*b"slw4"));
     let mut setup = Setup::default();
     setup.set_source(Source::Callback(Handler {

@@ -6,13 +6,10 @@ version = 4
 name = "airwindows-au"
 version = "0.1.0"
 dependencies = [
- "airwindows-catalog",
  "airwindows-dsp",
  "airwindows-validation",
  "allocation-counter",
  "atomic_refcell",
- "clap",
- "libloading",
  "objc2-audio-toolbox",
  "objc2-core-audio-types",
  "objc2-core-foundation",
@@ -23,582 +20,24 @@ name = "airwindows-catalog"
 version = "0.1.0"
 dependencies = [
  "airwindows-dsp",
- "allocation-counter",
- "rs-a-quick-voice-clip",
- "rs-acceleration",
- "rs-acceleration2",
- "rs-ad-clip7",
- "rs-ad-clip8",
- "rs-ad-clip9",
- "rs-adt",
- "rs-air",
- "rs-air2",
- "rs-air3",
- "rs-air4",
- "rs-angle-eq",
- "rs-angle-filter",
- "rs-apicolypse",
- "rs-atmosphere-buss",
- "rs-atmosphere-channel",
- "rs-aura",
- "rs-auto-pan",
- "rs-aver-matrix",
- "rs-average",
- "rs-balanced",
- "rs-bass-amp",
- "rs-bass-drive",
- "rs-bass-kit",
- "rs-baxandall",
- "rs-baxandall2",
- "rs-baxandall3",
- "rs-beam",
- "rs-bez-eq",
- "rs-bez-eq2",
- "rs-bez-eq3",
- "rs-bez-eq4",
- "rs-bezi-comp",
- "rs-bezi-comp-mono",
- "rs-big-amp",
- "rs-biquad",
- "rs-biquad-double",
- "rs-biquad-hi-lo",
- "rs-biquad-non-lin",
- "rs-biquad-one-half",
- "rs-biquad-plus",
- "rs-biquad-stack",
- "rs-biquad-stereo",
- "rs-biquad-triple",
- "rs-biquad2",
- "rs-bit-dual-pan",
- "rs-bit-glitter",
- "rs-bit-shift-gain",
- "rs-bit-shift-pan",
- "rs-bite",
- "rs-block-party",
- "rs-brass-rider",
- "rs-bright-ambience",
- "rs-bright-ambience2",
- "rs-bright-ambience3",
- "rs-build-atpdf",
- "rs-buss-colors4",
- "rs-butter-comp",
- "rs-butter-comp2",
- "rs-c-strip",
- "rs-c-strip2",
- "rs-c5-raw-buss",
- "rs-c5-raw-channel",
- "rs-cabs",
- "rs-cabs2",
- "rs-calibre",
- "rs-cans",
- "rs-cans-aw",
- "rs-capacitor",
- "rs-capacitor2",
- "rs-chamber",
- "rs-chamber2",
- "rs-channel-x",
- "rs-channel4",
- "rs-channel5",
- "rs-channel6",
- "rs-channel7",
- "rs-channel8",
- "rs-channel9",
- "rs-chimey-deluxe",
- "rs-chimey-guitar",
- "rs-chimey-guitar2",
- "rs-chorus",
- "rs-chorus-ensemble",
- "rs-chrome-oxide",
- "rs-cider",
- "rs-clear-coat",
- "rs-clip-only",
- "rs-clip-only2",
- "rs-clip-only3",
- "rs-clip-only3-mod",
- "rs-clip-softly",
- "rs-cloud-coat",
- "rs-coils",
- "rs-coils2",
- "rs-cojones",
- "rs-compresaturator",
- "rs-console-h-buss",
- "rs-console-h-channel",
- "rs-console-h-pre",
- "rs-console-la-buss",
- "rs-console-la-channel",
- "rs-console-mc-buss",
- "rs-console-mc-channel",
- "rs-console-md-buss",
- "rs-console-md-channel",
- "rs-console-r",
- "rs-console-r-mono",
- "rs-console-x-buss",
- "rs-console-x-channel",
- "rs-console-x-pre",
- "rs-console-x2-buss",
- "rs-console-x2-channel",
- "rs-console-x2-pre",
- "rs-console-x3",
- "rs-console-x3-mono",
- "rs-console0-buss",
- "rs-console0-channel",
- "rs-console4-buss",
- "rs-console4-channel",
- "rs-console5-buss",
- "rs-console5-channel",
- "rs-console5-dark-ch",
- "rs-console6-buss",
- "rs-console6-channel",
- "rs-console7-buss",
- "rs-console7-cascade",
- "rs-console7-channel",
- "rs-console7-crunch",
- "rs-console8-buss-hype",
- "rs-console8-buss-in",
- "rs-console8-buss-out",
- "rs-console8-channel-hype",
- "rs-console8-channel-in",
- "rs-console8-channel-out",
- "rs-console8-lite-buss",
- "rs-console8-lite-channel",
- "rs-console8-sub-hype",
- "rs-console8-sub-in",
- "rs-console8-sub-out",
- "rs-console9-buss",
- "rs-console9-buss-mono",
- "rs-console9-channel",
- "rs-console9-channel-mono",
- "rs-content-hide-d",
- "rs-cream-coat",
- "rs-creature",
- "rs-crick-bass",
- "rs-crunch-coat",
- "rs-crunchy-groove-wear",
- "rs-crystal",
- "rs-curve",
- "rs-curvemono",
- "rs-dark",
- "rs-dark-noise",
- "rs-dattorro",
- "rs-dc-voltage",
- "rs-de-bess",
- "rs-de-bez",
- "rs-de-crackle",
- "rs-de-ess",
- "rs-de-hiss",
- "rs-de-noise",
- "rs-de-rez",
- "rs-de-rez2",
- "rs-de-rez3",
- "rs-de-rez4",
- "rs-de-rez5",
- "rs-deckwrecka",
- "rs-density",
- "rs-density2",
- "rs-density3",
- "rs-desk",
- "rs-desk4",
- "rs-digital-black",
- "rs-dirt",
- "rs-discontapeity",
- "rs-discontinuity",
- "rs-disintegrate",
- "rs-distance",
- "rs-distance2",
- "rs-distance3",
- "rs-distortion",
- "rs-dither-float",
- "rs-dither-me-diskers",
- "rs-dither-me-timbers",
- "rs-ditherbox",
- "rs-donut",
- "rs-double-paul",
- "rs-doublelay",
- "rs-drive",
- "rs-drum-slam",
- "rs-dub-center",
- "rs-dub-plate",
- "rs-dub-plate2",
- "rs-dub-sub",
- "rs-dub-sub2",
- "rs-dubly",
- "rs-dubly2",
- "rs-dubly3",
- "rs-dust-bunny",
- "rs-dynamics",
- "rs-dynamics-mono",
- "rs-dynamics2",
- "rs-dynamics2-mono",
- "rs-dynamics3",
- "rs-dynamics3-mono",
- "rs-dynamics4",
- "rs-dynamics4-mono",
- "rs-dyno",
- "rs-echojam",
- "rs-ed-is-dim",
- "rs-edge",
- "rs-elation",
- "rs-electro-hat",
- "rs-elliptical",
- "rs-energy",
- "rs-energy2",
- "rs-ensemble",
- "rs-eq",
- "rs-every-console",
- "rs-every-slew",
- "rs-every-trim",
- "rs-exciter",
- "rs-facet",
- "rs-fast-distance",
- "rs-fast-distance2",
- "rs-fat-eq",
- "rs-fathom-five",
- "rs-final-clip",
- "rs-fire-amp",
- "rs-flipity",
- "rs-floor",
- "rs-flutter",
- "rs-flutter2",
- "rs-focus",
- "rs-fracture",
- "rs-fracture2",
- "rs-from-tape",
- "rs-galactic",
- "rs-galactic-vibe",
- "rs-galactic2",
- "rs-galactic3",
- "rs-gatelinked",
- "rs-gatelope",
- "rs-glitch-shifter",
- "rs-golden-slew",
- "rs-golem",
- "rs-grind-amp",
- "rs-gringer",
- "rs-groove-wear",
- "rs-guitar-conditioner",
- "rs-hard-vacuum",
- "rs-herme-trim",
- "rs-hermepass",
- "rs-high-gloss-dither",
- "rs-high-impact",
- "rs-highpass",
- "rs-highpass2",
- "rs-hip-crush",
- "rs-holt",
- "rs-holt2",
- "rs-hombre",
- "rs-huge",
- "rs-hull",
- "rs-hull2",
- "rs-hype",
- "rs-hypersoft",
- "rs-hyperson-x",
- "rs-hypersonic",
- "rs-infinity",
- "rs-infinity2",
- "rs-inflamer",
- "rs-infrasonic",
- "rs-interstage",
- "rs-iron-oxide-classic",
- "rs-iron-oxide-classic2",
- "rs-iron-oxide5",
- "rs-isolator",
- "rs-isolator2",
- "rs-isolator3",
- "rs-k-alien-spaceship",
- "rs-k-beyond",
- "rs-k-cathedral",
- "rs-k-cathedral2",
- "rs-k-cathedral3",
- "rs-k-cathedral4",
- "rs-k-cathedral5",
- "rs-k-chamber-ar",
- "rs-k-cosmos",
- "rs-k-cyber-city",
- "rs-k-guitar-hall",
- "rs-k-guitar-hall2",
- "rs-k-plate-a",
- "rs-k-plate-b",
- "rs-k-plate-c",
- "rs-k-plate-d",
- "rs-k-plate140",
- "rs-k-plate240",
- "rs-k-rockstar",
- "rs-k-rockstar2",
- "rs-k-station",
- "rs-k-wood-room",
- "rs-kalman",
- "rs-lead-amp",
- "rs-lefto-mono",
- "rs-lil-amp",
- "rs-logical4",
- "rs-longhand",
- "rs-loud",
- "rs-lowpass",
- "rs-lowpass2",
- "rs-lr-convolve",
- "rs-lr-convolve2",
- "rs-lr-convolve3",
- "rs-lr-flip-timer",
- "rs-luxor",
- "rs-mack-eq",
- "rs-mackity",
- "rs-madoggy",
- "rs-mastering",
- "rs-mastering-mono",
- "rs-mastering2",
- "rs-matrix-verb",
- "rs-melt",
- "rs-meltdown",
- "rs-mid-amp",
- "rs-mid-bump",
- "rs-mid-side",
- "rs-mo-noam",
- "rs-mojo",
- "rs-monitoring",
- "rs-monitoring2",
- "rs-monitoring3",
- "rs-ms-flip-timer",
- "rs-multi-band-distortion",
- "rs-mv",
- "rs-mv2",
- "rs-naturalize-dither",
- "rs-nc-seventeen",
- "rs-neverland",
- "rs-nikola",
- "rs-node-dither",
- "rs-noise",
- "rs-nonlinear-space",
- "rs-not-just-another-cd",
- "rs-not-just-another-dither",
- "rs-one-corner-clip",
- "rs-orbit-kick",
- "rs-orbit-kick-mono",
- "rs-overheads",
- "rs-pafnuty",
- "rs-pafnuty2",
- "rs-parametric",
- "rs-paul-dither",
- "rs-paul-wide",
- "rs-pd-buss",
- "rs-pd-channel",
- "rs-peaks-only",
- "rs-pear",
- "rs-pear-eq",
- "rs-pear-lite-eq",
- "rs-pear2",
- "rs-phase-nudge",
- "rs-pitch-delay",
- "rs-pitch-nasty",
- "rs-platinum-slew",
- "rs-pocket-verbs",
- "rs-pockey",
- "rs-pockey2",
- "rs-podcast",
- "rs-podcast-deluxe",
- "rs-point",
- "rs-pointy-deluxe",
- "rs-pointy-deluxe2",
- "rs-pointy-guitar",
- "rs-pop",
- "rs-pop2",
- "rs-pop3",
- "rs-pop3-mono",
- "rs-power-sag",
- "rs-power-sag2",
- "rs-precious",
- "rs-preponderant",
- "rs-pressure4",
- "rs-pressure4-mono",
- "rs-pressure5",
- "rs-pressure6",
- "rs-pressure6-mono",
- "rs-prime-fir",
- "rs-punchy-deluxe",
- "rs-punchy-deluxe2",
- "rs-punchy-guitar",
- "rs-purest-air",
- "rs-purest-console-buss",
- "rs-purest-console-channel",
- "rs-purest-console2-buss",
- "rs-purest-console2-channel",
- "rs-purest-console3-buss",
- "rs-purest-console3-channel",
- "rs-purest-console4",
- "rs-purest-console4-buss",
- "rs-purest-console4-channel",
- "rs-purest-console4-mono",
- "rs-purest-drive",
- "rs-purest-dual-pan",
- "rs-purest-echo",
- "rs-purest-fade",
- "rs-purest-gain",
- "rs-purest-saturation",
- "rs-purest-squish",
- "rs-purest-warm",
- "rs-purest-warm2",
- "rs-purest-warm3",
- "rs-pyewacket",
- "rs-pyewacket-mono",
- "rs-raw-glitters",
- "rs-raw-timbers",
- "rs-recurve",
- "rs-remap",
- "rs-res-eq",
- "rs-res-eq2",
- "rs-retro-bass",
- "rs-reverb",
- "rs-righteous4",
- "rs-righto-mono",
- "rs-ring-modulator",
- "rs-ring-modulator-mono",
- "rs-sample-delay",
- "rs-sample-undelay",
- "rs-shape",
- "rs-short-buss",
- "rs-side-dull",
- "rs-sidepass",
- "rs-silhouette",
- "rs-silken",
- "rs-sinew",
- "rs-single-ended-triode",
- "rs-slew",
- "rs-slew-only",
- "rs-slew-sonic",
- "rs-slew2",
- "rs-slew3",
- "rs-slew4",
- "rs-slew4-mod",
- "rs-smooth",
- "rs-smooth-eq",
- "rs-smooth-eq2",
- "rs-smooth-eq3",
- "rs-soft-clock",
- "rs-soft-clock2",
- "rs-soft-clock3",
- "rs-soft-gate",
- "rs-soft-gate-mono",
- "rs-spatialize-dither",
- "rs-spiral",
- "rs-spiral2",
- "rs-spiral3",
- "rs-square-root",
- "rs-srsly",
- "rs-srsly2",
- "rs-srsly3",
- "rs-star-child",
- "rs-star-child2",
- "rs-stereo-chorus",
- "rs-stereo-doubler",
- "rs-stereo-ensemble",
- "rs-stereo-fx",
- "rs-stone-fire-comp",
- "rs-stonefire",
- "rs-studio-tan",
- "rs-sub-tight",
- "rs-subs-only",
- "rs-surge",
- "rs-surge-mono",
- "rs-surge-tide",
- "rs-surge-tide-mono",
- "rs-suzan",
- "rs-sweet-wide",
- "rs-sweeten",
- "rs-swell",
- "rs-take-care",
- "rs-tape",
- "rs-tape-bias",
- "rs-tape-delay",
- "rs-tape-delay2",
- "rs-tape-dither",
- "rs-tape-dust",
- "rs-tape-dust-fix",
- "rs-tape-fat",
- "rs-tape-hack",
- "rs-tape-hack2",
- "rs-tape-hack3",
- "rs-texturize",
- "rs-texturize-ms",
- "rs-thunder",
- "rs-to-tape5",
- "rs-to-tape6",
- "rs-to-tape7",
- "rs-to-tape7-mono",
- "rs-to-tape8",
- "rs-to-tape8-mono",
- "rs-to-tape9",
- "rs-to-tape9-mono",
- "rs-to-vinyl4",
- "rs-tone-slant",
- "rs-tpdf-dither",
- "rs-tpdf-wide",
- "rs-trans-desk",
- "rs-tremo-square",
- "rs-tremolo",
- "rs-trianglizer",
- "rs-triple-spread",
- "rs-tube",
- "rs-tube-desk",
- "rs-tube2",
- "rs-u-law-decode",
- "rs-u-law-encode",
- "rs-ultralight",
- "rs-ultralight2",
- "rs-ultralight3",
- "rs-ultrason-x",
- "rs-ultrasonic",
- "rs-ultrasonic-lite",
- "rs-ultrasonic-med",
- "rs-un-box",
- "rs-vari-mu",
- "rs-verb-sevens",
- "rs-verb-sixes",
- "rs-verb-thic",
- "rs-verb-tiny",
- "rs-verbity",
- "rs-verbity2",
- "rs-vibrato",
- "rs-vinyl-dither",
- "rs-voice-of-the-starship",
- "rs-voice-trick",
- "rs-weave",
- "rs-weight",
- "rs-wider",
- "rs-wolfbot",
- "rs-wooden-box",
- "rs-wooden-chest",
- "rs-x-bandpass",
- "rs-x-highpass",
- "rs-x-lowpass",
- "rs-x-notch",
- "rs-x-region",
- "rs-x2-buss",
- "rs-y-bandpass",
- "rs-y-highpass",
- "rs-y-lowpass",
- "rs-y-not-bandpass",
- "rs-y-not-highpass",
- "rs-y-not-lowpass",
- "rs-y-not-notch",
- "rs-y-notch",
- "rs-z-acid-lowpass",
- "rs-z-bandpass",
- "rs-z-bandpass2",
- "rs-z-highpass",
- "rs-z-highpass2",
- "rs-z-lowpass",
- "rs-z-lowpass2",
- "rs-z-notch",
- "rs-z-notch2",
- "rs-z-output-stage",
- "rs-z-region",
- "rs-z-region2",
- "rs-zoom",
 ]
 
 [[package]]
 name = "airwindows-dsp"
 version = "0.1.0"
+
+[[package]]
+name = "airwindows-host"
+version = "0.1.0"
+dependencies = [
+ "airwindows-catalog",
+ "airwindows-dsp",
+ "libloading",
+ "objc2-audio-toolbox",
+ "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "vst3",
+]
 
 [[package]]
 name = "airwindows-package"
@@ -616,6 +55,7 @@ version = "0.1.0"
 dependencies = [
  "airwindows-catalog",
  "airwindows-dsp",
+ "airwindows-host",
  "clap",
 ]
 
@@ -628,8 +68,6 @@ dependencies = [
  "airwindows-validation",
  "allocation-counter",
  "atomic_refcell",
- "clap",
- "libloading",
  "vst3",
 ]
 
@@ -879,7 +317,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -888,7 +328,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -897,7 +339,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -906,7 +350,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -915,7 +361,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -924,7 +372,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -933,7 +383,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -942,7 +394,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -951,7 +405,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -960,7 +416,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -969,7 +427,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -978,7 +438,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -987,7 +449,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -996,7 +460,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1005,7 +471,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1014,7 +482,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1023,7 +493,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1032,7 +504,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1041,7 +515,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1050,7 +526,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1059,7 +537,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1068,7 +548,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1077,7 +559,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1086,7 +570,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1095,7 +581,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1104,7 +592,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1113,7 +603,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1122,7 +614,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1131,7 +625,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1140,7 +636,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1149,7 +647,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1158,7 +658,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1167,7 +669,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1176,7 +680,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1185,7 +691,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1194,7 +702,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1203,7 +713,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1212,7 +724,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1221,7 +735,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1230,7 +746,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1239,7 +757,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1248,7 +768,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1257,7 +779,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1266,7 +790,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1275,7 +801,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1284,7 +812,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1293,7 +823,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1302,7 +834,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1311,7 +845,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1320,7 +856,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1329,7 +867,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1338,7 +878,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1347,7 +889,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1356,7 +900,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1365,7 +911,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1374,7 +922,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1383,7 +933,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1392,7 +944,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1401,7 +955,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1410,7 +966,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1419,7 +977,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1428,7 +988,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1437,7 +999,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1446,7 +1010,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1455,7 +1021,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1464,7 +1032,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1473,7 +1043,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1482,7 +1054,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1491,7 +1065,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1500,7 +1076,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1509,7 +1087,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1518,7 +1098,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1527,7 +1109,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1536,7 +1120,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1545,7 +1131,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1554,7 +1142,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1563,7 +1153,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1572,7 +1164,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1581,7 +1175,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1590,7 +1186,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1599,7 +1197,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1608,7 +1208,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1617,7 +1219,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1626,7 +1230,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1635,7 +1241,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1644,7 +1252,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1653,7 +1263,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1662,7 +1274,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1671,7 +1285,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1680,7 +1296,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1689,7 +1307,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1698,7 +1318,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1707,7 +1329,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1716,7 +1340,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1725,7 +1351,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1734,7 +1362,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1743,7 +1373,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1752,7 +1384,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1761,7 +1395,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1770,7 +1406,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1779,7 +1417,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1788,7 +1428,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1797,7 +1439,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1806,7 +1450,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1815,7 +1461,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1824,7 +1472,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1833,7 +1483,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1842,7 +1494,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1851,7 +1505,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1860,7 +1516,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1869,7 +1527,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1878,7 +1538,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1887,7 +1549,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1896,7 +1560,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1905,7 +1571,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1914,7 +1582,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1923,7 +1593,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1932,7 +1604,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1941,7 +1615,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1950,7 +1626,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1959,7 +1637,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1968,7 +1648,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1977,7 +1659,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1986,7 +1670,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -1995,7 +1681,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2004,7 +1692,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2013,7 +1703,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2022,7 +1714,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2031,7 +1725,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2040,7 +1736,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2049,7 +1747,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2058,7 +1758,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2067,7 +1769,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2076,7 +1780,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2085,7 +1791,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2094,7 +1802,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2103,7 +1813,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2112,7 +1824,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2121,7 +1835,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2130,7 +1846,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2139,7 +1857,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2148,7 +1868,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2157,7 +1879,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2166,7 +1890,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2175,7 +1901,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2184,7 +1912,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2193,7 +1923,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2202,7 +1934,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2211,7 +1945,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2220,7 +1956,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2229,7 +1967,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2238,7 +1978,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2247,7 +1989,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2256,7 +2000,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2265,7 +2011,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2274,7 +2022,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2283,7 +2033,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2292,7 +2044,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2301,7 +2055,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2310,7 +2066,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2319,7 +2077,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2328,7 +2088,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2337,7 +2099,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2346,7 +2110,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2355,7 +2121,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2364,7 +2132,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2373,7 +2143,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2382,7 +2154,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2391,7 +2165,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2400,7 +2176,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2409,7 +2187,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2418,7 +2198,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2427,7 +2209,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2436,7 +2220,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2445,7 +2231,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2454,7 +2242,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2463,7 +2253,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2472,7 +2264,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2481,7 +2275,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2490,7 +2286,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2499,7 +2297,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2508,7 +2308,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2517,7 +2319,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2526,7 +2330,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2535,7 +2341,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2544,7 +2352,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2553,7 +2363,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2562,7 +2374,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2571,7 +2385,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2580,7 +2396,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2589,7 +2407,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2598,7 +2418,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2607,7 +2429,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2616,7 +2440,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2625,7 +2451,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2634,7 +2462,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2643,7 +2473,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2652,7 +2484,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2661,7 +2495,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2670,7 +2506,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2679,7 +2517,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2688,7 +2528,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2697,7 +2539,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2706,7 +2550,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2715,7 +2561,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2724,7 +2572,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2733,7 +2583,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2742,7 +2594,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2751,7 +2605,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2760,7 +2616,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2769,7 +2627,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2778,7 +2638,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2787,7 +2649,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2796,7 +2660,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2805,7 +2671,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2814,7 +2682,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2823,7 +2693,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2832,7 +2704,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2841,7 +2715,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2850,7 +2726,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2859,7 +2737,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2868,7 +2748,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2877,7 +2759,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2886,7 +2770,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2895,7 +2781,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2904,7 +2792,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2913,7 +2803,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2922,7 +2814,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2931,7 +2825,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2940,7 +2836,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2949,7 +2847,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2958,7 +2858,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2967,7 +2869,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2976,7 +2880,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2985,7 +2891,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -2994,7 +2902,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3003,7 +2913,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3012,7 +2924,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3021,7 +2935,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3030,7 +2946,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3039,7 +2957,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3048,7 +2968,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3057,7 +2979,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3066,7 +2990,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3075,7 +3001,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3084,7 +3012,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3093,7 +3023,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3102,7 +3034,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3111,7 +3045,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3120,7 +3056,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3129,7 +3067,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3138,7 +3078,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3147,7 +3089,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3156,7 +3100,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3165,7 +3111,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3174,7 +3122,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3183,7 +3133,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3192,7 +3144,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3201,7 +3155,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3210,7 +3166,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3219,7 +3177,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3228,7 +3188,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3237,7 +3199,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3246,7 +3210,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3255,7 +3221,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3264,7 +3232,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3273,7 +3243,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3282,7 +3254,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3291,7 +3265,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3300,7 +3276,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3309,7 +3287,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3318,7 +3298,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3327,7 +3309,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3336,7 +3320,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3345,7 +3331,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3354,7 +3342,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3363,7 +3353,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3372,7 +3364,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3381,7 +3375,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3390,7 +3386,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3399,7 +3397,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3408,7 +3408,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3417,7 +3419,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3426,7 +3430,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3435,7 +3441,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3444,7 +3452,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3453,7 +3463,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3462,7 +3474,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3471,7 +3485,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3480,7 +3496,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3489,7 +3507,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3498,7 +3518,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3507,7 +3529,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3516,7 +3540,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3525,7 +3551,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3534,7 +3562,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3543,7 +3573,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3552,7 +3584,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3561,7 +3595,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3570,7 +3606,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3579,7 +3617,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3588,7 +3628,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3597,7 +3639,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3606,7 +3650,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3615,7 +3661,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3624,7 +3672,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3633,7 +3683,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3642,7 +3694,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3651,7 +3705,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3660,7 +3716,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3669,7 +3727,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3678,7 +3738,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3687,7 +3749,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3696,7 +3760,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3705,7 +3771,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3714,7 +3782,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3723,7 +3793,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3732,7 +3804,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3741,7 +3815,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3750,7 +3826,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3759,7 +3837,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3768,7 +3848,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3777,7 +3859,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3786,7 +3870,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3795,7 +3881,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3804,7 +3892,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3813,7 +3903,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3822,7 +3914,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3831,7 +3925,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3840,7 +3936,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3849,7 +3947,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3858,7 +3958,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3867,7 +3969,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3876,7 +3980,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3885,7 +3991,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3894,7 +4002,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3903,7 +4013,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3912,7 +4024,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3921,7 +4035,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3930,7 +4046,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3939,7 +4057,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3948,7 +4068,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3957,7 +4079,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3966,7 +4090,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3975,7 +4101,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3984,7 +4112,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -3993,7 +4123,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4002,7 +4134,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4011,7 +4145,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4020,7 +4156,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4029,7 +4167,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4038,7 +4178,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4047,7 +4189,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4056,7 +4200,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4065,7 +4211,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4074,7 +4222,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4083,7 +4233,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4092,7 +4244,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4101,7 +4255,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4110,7 +4266,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4119,7 +4277,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4128,7 +4288,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4137,7 +4299,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4146,7 +4310,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4155,7 +4321,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4164,7 +4332,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4173,7 +4343,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4182,7 +4354,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4191,7 +4365,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4200,7 +4376,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4209,7 +4387,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4218,7 +4398,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4227,7 +4409,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4236,7 +4420,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4245,7 +4431,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4254,7 +4442,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4263,7 +4453,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4272,7 +4464,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4281,7 +4475,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4290,7 +4486,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4299,7 +4497,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4308,7 +4508,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4317,7 +4519,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4326,7 +4530,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4335,7 +4541,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4344,7 +4552,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4353,7 +4563,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4362,7 +4574,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4371,7 +4585,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4380,7 +4596,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4389,7 +4607,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4398,7 +4618,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4407,7 +4629,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4416,7 +4640,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4425,7 +4651,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4434,7 +4662,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4443,7 +4673,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4452,7 +4684,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4461,7 +4695,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4470,7 +4706,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4479,7 +4717,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4488,7 +4728,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4497,7 +4739,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4506,7 +4750,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4515,7 +4761,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4524,7 +4772,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4533,7 +4783,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4542,7 +4794,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4551,7 +4805,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4560,7 +4816,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4569,7 +4827,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4578,7 +4838,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4587,7 +4849,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4596,7 +4860,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4605,7 +4871,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4614,7 +4882,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4623,7 +4893,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4632,7 +4904,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4641,7 +4915,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4650,7 +4926,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4659,7 +4937,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4668,7 +4948,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4677,7 +4959,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4686,7 +4970,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4695,7 +4981,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4704,7 +4992,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4713,7 +5003,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4722,7 +5014,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4731,7 +5025,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4740,7 +5036,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4749,7 +5047,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4758,7 +5058,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4767,7 +5069,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4776,7 +5080,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4785,7 +5091,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4794,7 +5102,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4803,7 +5113,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4812,7 +5124,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4821,7 +5135,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4830,7 +5146,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4839,7 +5157,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4848,7 +5168,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4857,7 +5179,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4866,7 +5190,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4875,7 +5201,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4884,7 +5212,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4893,7 +5223,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4902,7 +5234,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4911,7 +5245,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4920,7 +5256,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4929,7 +5267,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4938,7 +5278,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4947,7 +5289,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4956,7 +5300,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4965,7 +5311,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4974,7 +5322,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4983,7 +5333,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -4992,7 +5344,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5001,7 +5355,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5010,7 +5366,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5019,7 +5377,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5028,7 +5388,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5037,7 +5399,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5046,7 +5410,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5055,7 +5421,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5064,7 +5432,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5073,7 +5443,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5082,7 +5454,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5091,7 +5465,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5100,7 +5476,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5109,7 +5487,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5118,7 +5498,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5127,7 +5509,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5136,7 +5520,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5145,7 +5531,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5154,7 +5542,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5163,7 +5553,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5172,7 +5564,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5181,7 +5575,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5190,7 +5586,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5199,7 +5597,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5208,7 +5608,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5217,7 +5619,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5226,7 +5630,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5235,7 +5641,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5244,7 +5652,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5253,7 +5663,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5262,7 +5674,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5271,7 +5685,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5280,7 +5696,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5289,7 +5707,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5298,7 +5718,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5307,7 +5729,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5316,7 +5740,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5325,7 +5751,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5334,7 +5762,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5343,7 +5773,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5352,7 +5784,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5361,7 +5795,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5370,7 +5806,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5379,7 +5817,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5388,7 +5828,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5397,7 +5839,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5406,7 +5850,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5415,7 +5861,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5424,7 +5872,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5433,7 +5883,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5442,7 +5894,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5451,7 +5905,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5460,7 +5916,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5469,7 +5927,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5478,7 +5938,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5487,7 +5949,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5496,7 +5960,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5505,7 +5971,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5514,7 +5982,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5523,7 +5993,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5532,7 +6004,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5541,7 +6015,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5550,7 +6026,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5559,7 +6037,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5568,7 +6048,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5577,7 +6059,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5586,7 +6070,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5595,7 +6081,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5604,7 +6092,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5613,7 +6103,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5622,7 +6114,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5631,7 +6125,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5640,7 +6136,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5649,7 +6147,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5658,7 +6158,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5667,7 +6169,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5676,7 +6180,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5685,7 +6191,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5694,7 +6202,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5703,7 +6213,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5712,7 +6224,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5721,7 +6235,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5730,7 +6246,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5739,7 +6257,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5748,7 +6268,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5757,7 +6279,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5766,7 +6290,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5775,7 +6301,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5784,7 +6312,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5793,7 +6323,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5802,7 +6334,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5811,7 +6345,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5820,7 +6356,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5829,7 +6367,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5838,7 +6378,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5847,7 +6389,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5856,7 +6400,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5865,7 +6411,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5874,7 +6422,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5883,7 +6433,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5892,7 +6444,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5901,7 +6455,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5910,7 +6466,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5919,7 +6477,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5928,7 +6488,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5937,7 +6499,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5946,7 +6510,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5955,7 +6521,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5964,7 +6532,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5973,7 +6543,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5982,7 +6554,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -5991,7 +6565,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]
@@ -6000,7 +6576,9 @@ version = "0.1.0"
 dependencies = [
  "airwindows-au",
  "airwindows-dsp",
+ "airwindows-validation",
  "airwindows-vst3",
+ "allocation-counter",
 ]
 
 [[package]]

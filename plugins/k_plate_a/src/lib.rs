@@ -1,25 +1,26 @@
 //! kPlateA · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Parameter,
+    Descriptor,
     plate::{Classic, ClassicTuning, Drive},
 };
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<Classic<Tuning>, _>(
-    "kPlateA",
-    "rskpla",
-    &[
-        Parameter::new("InputPad", 1.0),
-        Parameter::new("Damping", 0.5).linear(0.0, 10.0),
-        Parameter::new("Low Cut", 1.0).linear(0.0, 3.0),
-        Parameter::new("Predelay", 0.0)
-            .curve(|x| x.powi(2) * 0.5)
-            .unit("sec"),
-        Parameter::new("Wetness", 0.25),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<Classic<Tuning>, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 struct Tuning;
 

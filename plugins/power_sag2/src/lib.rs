@@ -1,17 +1,23 @@
 //! PowerSag2 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "PowerSag2",
-    "rspsah",
-    &[
-        Parameter::new("Range", 0.3),
-        Parameter::new("Inv/Wet", 0.5).linear(-1.0, 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 const SPAN: usize = 16_384;
 type Frame = [f64; 2];

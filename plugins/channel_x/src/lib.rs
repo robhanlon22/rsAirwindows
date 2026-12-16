@@ -5,23 +5,28 @@
     reason = "Keep the rounded coefficients used by the original processor"
 )]
 
-use airwindows_dsp::console::{channel, purest};
-use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, console, math, noise};
+mod metadata;
 
-const MODES: Menu = Menu::new(&["Neve", "API", "SSL", "Teac", "Mackie"]);
+use airwindows_dsp::{
+    Descriptor, Kernel, Precision,
+    console::{self, channel, purest},
+    math, noise,
+};
+use metadata::MODES;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "ChannelX",
-    "rschaX",
-    &[
-        Parameter::new("Console Type", 0.0).menu(MODES),
-        Parameter::new("Drive", 0.0)
-            .curve(|x| (x * 200.0).trunc())
-            .unit("%"),
-        Parameter::new("Output", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State {

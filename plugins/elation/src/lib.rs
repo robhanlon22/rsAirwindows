@@ -1,20 +1,27 @@
 //! Elation · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::convolution::{History, consoles};
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
+mod metadata;
+
+use airwindows_dsp::{
+    Descriptor, Kernel, Precision,
+    convolution::{History, consoles},
+    noise,
+};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Elation",
-    "rselat",
-    &[
-        Parameter::new("Dry/Wet", 1.0),
-        Parameter::new("Persnlty", 0.3333333).linear(0.0, 3.0),
-        Parameter::new("Drive", 0.3333333).linear(0.0, 3.0),
-        Parameter::new("Output", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug, Default)]
 struct State {

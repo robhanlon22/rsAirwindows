@@ -1,23 +1,26 @@
 //! GlitchShifter · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::pitch::{Shifter, Tuning};
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision};
+mod metadata;
+
+use airwindows_dsp::{
+    Descriptor, Kernel, Precision,
+    pitch::{Shifter, Tuning},
+};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "GlitchShifter",
-    "rsglit",
-    &[
-        Parameter::new("Note", 0.5)
-            .curve(|x| (x * 24.999).trunc() - 12.0)
-            .unit("semi"),
-        Parameter::new("Trim", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Tighten", 0.5),
-        Parameter::new("Feedbck", 0.0),
-        Parameter::new("Dry/Wet", 0.5),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State(Shifter);

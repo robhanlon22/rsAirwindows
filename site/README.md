@@ -26,7 +26,7 @@ For layout work, run `npm run dev` in this directory. Restart it after changing 
 4. Check the category in the Airwindopedia index. For missing entries use the supplemental assignments in [catalog.mjs](scripts/catalog.mjs). Mono versions and fork variants can inherit the base effect’s category. The Recommended filter reads [what.txt](../what.txt).
 5. Run `npm run catalog` here to check coverage. Inspect the page in a full preview, including its control order, defaults, latency and related effects. Follow **Rust source** to confirm the link opens the right effect crate.
 
-The [Rust exporter](../catalog/examples/export_catalog.rs) reads the same descriptors as the host adapters. Correct inaccurate control metadata in the effect crate and test the display round trip. The [changelog](../CHANGELOG.md) supplies the release notes directly.
+The [Rust exporter](../catalog/src/bin/export_catalog.rs) reads the same metadata modules as the host adapters. Correct inaccurate control metadata in the effect crate and test the display round trip. The [changelog](../CHANGELOG.md) supplies the release notes directly.
 
 ## Publish
 

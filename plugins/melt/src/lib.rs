@@ -1,19 +1,23 @@
 //! Melt · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, delay::History, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, delay::History, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Melt",
-    "rsmelt",
-    &[
-        Parameter::new("Depth", 0.25),
-        Parameter::new("Range", 0.75),
-        Parameter::new("Output", 1.0),
-        Parameter::new("Dry/Wet", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 // At the maximum Range the last active tap is floor(113 * 141.5) = 15989.
 // The power-of-two ring leaves room for that delay and the current sample.

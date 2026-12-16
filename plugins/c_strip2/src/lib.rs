@@ -1,29 +1,23 @@
 //! CStrip2 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clip, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, clip, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "CStrip2",
-    "rscst2",
-    &[
-        Parameter::new("Treble", 0.5).linear(-12.0, 12.0).unit("dB"),
-        Parameter::new("Mid", 0.5).linear(-12.0, 12.0).unit("dB"),
-        Parameter::new("Bass", 0.5).linear(-12.0, 12.0).unit("dB"),
-        Parameter::new("TrebFrq", 0.5)
-            .curve(|x| x * x * 15.0 + 1.0)
-            .unit("kHz"),
-        Parameter::new("BassFrq", 0.5)
-            .curve(|x| x * x * 1570.0 + 30.0)
-            .unit("Hz"),
-        Parameter::new("LowCap", 1.0),
-        Parameter::new("HiCap", 0.0),
-        Parameter::new("Compres", 0.0),
-        Parameter::new("CompSpd", 0.0),
-        Parameter::new("Output", 0.33),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 use airwindows_dsp::{
     capacitor::Bank,

@@ -1,21 +1,30 @@
 //! SlewSonic · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::filters::{
-    Lowpass,
-    sections::{Slew, Tuning},
+mod metadata;
+
+use airwindows_dsp::{
+    Descriptor, Kernel, Precision,
+    filters::{
+        Lowpass,
+        sections::{Slew, Tuning},
+    },
+    math, noise,
 };
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "SlewSonic",
-    "rsslsn",
-    &[
-        Parameter::new("Mute", 0.5).linear(5.0, 25.0).unit("kHz"),
-        Parameter::new("Bright", 0.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State {

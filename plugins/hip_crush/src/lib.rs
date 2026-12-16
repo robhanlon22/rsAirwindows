@@ -1,25 +1,23 @@
 //! HipCrush · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, filters::crush, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, filters::crush, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "HipCrush",
-    "rshpch",
-    &[
-        Parameter::new("Hi Freq", 0.5).unit("High"),
-        Parameter::new("High", 0.0),
-        Parameter::new("HiCrush", 0.5),
-        Parameter::new("MidFreq", 0.5).unit("Mid"),
-        Parameter::new("Mid", 0.0),
-        Parameter::new("MdCrush", 0.5),
-        Parameter::new("Lo Freq", 0.5).unit("Low"),
-        Parameter::new("Low", 0.0),
-        Parameter::new("LoCrush", 0.5),
-        Parameter::new("Dry/Wet", 1.0).unit("Wet"),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug, Default)]
 struct State {

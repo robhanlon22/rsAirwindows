@@ -1,23 +1,24 @@
 //! NodeDither · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{
-    Descriptor, Kernel, Menu, Parameter, Precision, delay::History, math, noise, quantize,
-};
+mod metadata;
 
-const MODES: Menu = Menu::new(&["Out", "In"]);
+use airwindows_dsp::{Descriptor, Kernel, Precision, delay::History, math, noise, quantize};
+use metadata::MODES;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "NodeDither",
-    "rsnode",
-    &[
-        Parameter::new("Node", 0.04)
-            .curve(|x| f64::from((x as f32 * 100.0).floor()))
-            .unit("samples"),
-        Parameter::new("Phase", 0.0).menu(MODES),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 // Maximum Node at 192 kHz reaches 435 samples back.
 const HISTORY: usize = 512;

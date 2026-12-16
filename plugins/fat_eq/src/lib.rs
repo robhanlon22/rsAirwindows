@@ -1,21 +1,23 @@
 //! FatEQ · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clip, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, clip, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "FatEQ",
-    "rsfatq",
-    &[
-        Parameter::new("High", 0.5),
-        Parameter::new("HMid", 0.5),
-        Parameter::new("LMid", 0.5),
-        Parameter::new("Bass", 0.5),
-        Parameter::new("Out", 1.0),
-    ],
-)
-.with_latency(1);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 use airwindows_dsp::pear::{Pole, frequencies};
 use std::f64::consts::{FRAC_PI_2, PI};

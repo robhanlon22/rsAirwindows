@@ -1,25 +1,23 @@
 //! ChimeyGuitar · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, bezi, guitar, math, noise, ramp};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, bezi, guitar, math, noise, ramp};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "ChimeyGuitar",
-    "rscgtr",
-    &[
-        Parameter::new("Compres", 0.5),
-        Parameter::new("Presnce", 0.8),
-        Parameter::new("High", 0.7),
-        Parameter::new("Mid", 0.5),
-        Parameter::new("Low", 0.7),
-        Parameter::new("Sub", 0.4),
-        Parameter::new("HSpeakr", 0.8),
-        Parameter::new("LSpeakr", 0.4),
-        Parameter::new("Speed", 0.3),
-        Parameter::new("Output", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug, Default)]
 struct Channel {

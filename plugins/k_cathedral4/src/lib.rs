@@ -1,15 +1,29 @@
 //! kCathedral4 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::reverb::{
-    Diffusion, Early,
-    render::{PREDELAY_CONTROLS, PearChain, PredelayedRoom},
+mod metadata;
+
+use airwindows_dsp::{
+    Descriptor, Kernel, Precision,
+    reverb::{
+        Diffusion, Early,
+        render::{PearChain, PredelayedRoom},
+    },
 };
-use airwindows_dsp::{Descriptor, Kernel, Precision};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor =
-    Descriptor::stereo::<State, _>("kCathedral4", "rskctk", PREDELAY_CONTROLS);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 const LATE: [[usize; 6]; 6] = [
     [102, 444, 1196, 273, 655, 99],

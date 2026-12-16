@@ -1,22 +1,28 @@
 //! Balanced · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, noise};
+use metadata::shift;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Balanced",
-    "rsbala",
-    &[Parameter::new("BitShift", 0.0).curve(shift).unit("bits")],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
-}
-
-fn shift(value: f64) -> f64 {
-    (value * 8.0).trunc()
 }
 
 impl Kernel<1> for State {

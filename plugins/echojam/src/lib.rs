@@ -1,20 +1,26 @@
 //! Echojam · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::reverb::four::{Resonance, Resonator};
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math};
+mod metadata;
+
+use airwindows_dsp::{
+    Descriptor, Kernel, Precision, math,
+    reverb::four::{Resonance, Resonator},
+};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Echojam",
-    "rsecho",
-    &[
-        Parameter::new("Select", 0.5).curve(|x| (x * 16.999).trunc()),
-        Parameter::new("Regen", 0.5),
-        Parameter::new("Speed", 0.5),
-        Parameter::new("Dry/Wet", 0.5),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 const PRESETS: [[usize; 16]; 17] = [
     [

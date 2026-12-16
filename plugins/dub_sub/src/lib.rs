@@ -1,25 +1,23 @@
 //! DubSub · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, linked::dub, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, linked::dub, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "DubSub",
-    "rsdbsb",
-    &[
-        Parameter::new("TGrind", 0.9),
-        Parameter::new("Grd/Out", 0.5).linear(-1.0, 1.0),
-        Parameter::new("XOver", 0.74),
-        Parameter::new("BsDrive", 1.0),
-        Parameter::new("BsVoice", 0.95),
-        Parameter::new("BassOut", 0.5).linear(-1.0, 1.0),
-        Parameter::new("SbDrive", 0.2),
-        Parameter::new("SbVoice", 0.2),
-        Parameter::new("SubOut", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Dry/Wet", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug)]
 struct State {

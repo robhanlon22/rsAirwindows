@@ -1,8 +1,10 @@
 //! kCosmos · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, math, noise, ramp,
+    Descriptor, Kernel, Precision, math, noise, ramp,
     reverb::{
         Banks, Clock, PhaseReset, delay_banks, diffuse_five,
         render::{Accumulator, Predelay},
@@ -11,18 +13,18 @@ use airwindows_dsp::{
 };
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "kCosmos",
-    "rskcsm",
-    &[
-        Parameter::new("Regen", 0.5),
-        Parameter::new("Derez", 1.0),
-        Parameter::new("Filter", 0.5),
-        Parameter::new("EarlyRF", 0.5),
-        Parameter::new("Predlay", 0.0),
-        Parameter::new("Dry/Wet", 0.5),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 type Frame = [f64; 2];
 type Row = [f64; 5];

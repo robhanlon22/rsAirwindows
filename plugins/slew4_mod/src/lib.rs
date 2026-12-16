@@ -2,63 +2,49 @@
 //! passes through the anti-aliasing and ultrasonic filters.
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::oversampling::{Oversampler, slew_latency};
-use airwindows_dsp::slew::{self, Curvature, MAX_DEPTH};
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision};
+mod metadata;
+
+use airwindows_dsp::{
+    Descriptor, Kernel, Precision,
+    oversampling::{Oversampler, slew_latency},
+    slew::{self, Curvature, MAX_DEPTH},
+};
+use metadata::{Bandwidth, LOOKAHEAD, MAX_RADIUS};
 use std::f64::consts::PI;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor =
-    Descriptor::stereo::<State, _>("Slew4Mod", "rsS4md", &[Parameter::new("Compres", 0.5)])
-        .variant_of("Slew4")
-        .with_rate_dependent_latency(latency, 91);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
 
-const LOOKAHEAD: usize = 2;
-// At 192 kHz the 10 kHz transition needs a 107-tap linear-phase filter.
-const MAX_RADIUS: usize = 53;
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
+
 const MAX_TAPS: usize = 2 * MAX_RADIUS + 1;
 const MAX_DELAY: usize = LOOKAHEAD + slew_latency(2) + MAX_RADIUS;
 
-struct Bandwidth {
-    stages: usize,
-    radius: usize,
-    cutoff: f64,
-}
-
 impl Bandwidth {
-    fn new(rate: f64) -> Self {
-        let pass = 18_000.0_f64.min(rate * 0.397);
-        let stop = 28_000.0_f64.min(rate * 0.494);
-        Self {
-            stages: if rate < 88_200.0 { 2 } else { 1 },
-            radius: (2.75 * rate / (stop - pass)).ceil().min(MAX_RADIUS as f64) as usize,
-            cutoff: (pass + stop) / (2.0 * rate),
-        }
-    }
-
-    fn delay(&self) -> usize {
-        LOOKAHEAD + slew_latency(self.stages) + self.radius
-    }
-
     // A Blackman-windowed sinc. Generate only the center and one wing,
     // then normalize both sides of the symmetric impulse response together.
-    fn lowpass(&self) -> [f64; MAX_RADIUS + 1] {
+    fn lowpass(&self, cutoff: f64) -> [f64; MAX_RADIUS + 1] {
         let mut taps = [0.0; MAX_RADIUS + 1];
-        taps[0] = 2.0 * self.cutoff;
+        taps[0] = 2.0 * cutoff;
         let mut gain = taps[0];
         for (i, tap) in taps[..=self.radius].iter_mut().enumerate().skip(1) {
             let angle = PI * i as f64;
             let phase = angle / self.radius as f64;
             let window = 0.42 + 0.50 * phase.cos() + 0.08 * (2.0 * phase).cos();
-            *tap = window * (2.0 * self.cutoff * angle).sin() / angle;
+            *tap = window * (2.0 * cutoff * angle).sin() / angle;
             gain += 2.0 * *tap;
         }
         taps.map(|tap| tap / gain)
     }
-}
-
-fn latency(rate: f64) -> u32 {
-    Bandwidth::new(rate).delay() as u32
 }
 
 struct Tuning {
@@ -71,13 +57,13 @@ struct Tuning {
 
 impl Tuning {
     fn new(rate: f64) -> Self {
-        let band = Bandwidth::new(rate);
+        let (band, cutoff) = Bandwidth::design(rate);
         Self {
             rate,
             stages: band.stages,
             delay: band.delay(),
             radius: band.radius,
-            taps: band.lowpass(),
+            taps: band.lowpass(cutoff),
         }
     }
 }

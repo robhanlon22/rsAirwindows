@@ -1,0 +1,650 @@
+//! Automation, overload recovery and latency regressions.
+use super::{find, load, load_small};
+use airwindows_catalog::CATALOG;
+
+#[derive(Clone, Copy, Debug)]
+enum Sweep {
+    Maximum,
+    Minimum,
+    Midpoint,
+    Alternating,
+    Inverse,
+    Flip,
+    RandomEnds,
+    Random,
+    Defaults,
+    Hold,
+}
+
+fn exercise(
+    name: &str,
+    rate: u32,
+    sweep: Sweep,
+    amplitude: f64,
+    blocks: usize,
+    single: bool,
+    limit: f64,
+) {
+    use Sweep::*;
+    let d = find(name);
+    let mut processor = load_small(d);
+    let mut params = vec![0.0; d.params.len()];
+    let mut seed = 1973u32;
+    let mut draw = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        f64::from(seed) / f64::from(u32::MAX)
+    };
+    let mut frames = 0;
+    for block in 0..blocks {
+        for (i, param) in params.iter_mut().enumerate() {
+            *param = match sweep {
+                Maximum => 1.0,
+                Minimum => 0.0,
+                Midpoint => 0.5,
+                Alternating => (i % 2) as f32,
+                Inverse => ((i + 1) % 2) as f32,
+                Flip => ((i + block) % 2) as f32,
+                RandomEnds => f32::from(draw() >= 0.5),
+                Random => draw() as f32,
+                Defaults => d.params[i].default,
+                Hold => f32::from((block / 16) % 2 == 0),
+            };
+        }
+        let short = matches!(sweep, Flip | RandomEnds | Random | Defaults | Hold) && block % 4 == 0;
+        let len = if short { 1 } else { 257 };
+        let mut left = [0.0; 257];
+        let mut right = left;
+        for i in 0..len {
+            let frame = frames + i;
+            let x = match (frame / 1024) % 5 {
+                0 if frame % 2 == 0 => 1.0,
+                0 => -1.0,
+                1 => 0.0,
+                2 => 1.0,
+                3 => (frame as f64 * 0.105).sin(),
+                _ => draw() * 2.0 - 1.0,
+            };
+            left[i] = x * amplitude;
+            if frame % 7 != 1 {
+                right[i] = (draw() * 2.0 - 1.0) * amplitude;
+            }
+        }
+        let (l, r) = (&mut left[..len], &mut right[..len]);
+        if single {
+            processor.process_f32(rate.into(), &params, l, r);
+        } else {
+            processor.process(rate.into(), &params, l, r);
+        }
+        for sample in l.iter().chain(r.iter()) {
+            assert!(
+                sample.abs() < limit,
+                "{name} {rate} Hz {sweep:?} single={single} block {block} produced {sample}"
+            );
+        }
+        frames += len;
+    }
+}
+
+#[test]
+fn feedback_remains_bounded_through_abrupt_retuning() {
+    use Sweep::*;
+    for (name, rate, sweep, blocks) in [
+        ("Baxandall2", 192000, RandomEnds, 1024),
+        ("BiquadNonLin", 44100, Hold, 256),
+        ("Capacitor2", 44100, Maximum, 64),
+        ("ConsoleR", 48000, RandomEnds, 64),
+        ("ConsoleX2Pre", 192000, Flip, 1024),
+        ("ConsoleXBuss", 48000, RandomEnds, 1024),
+        ("DubCenter", 44100, RandomEnds, 64),
+        ("DubSub", 44100, RandomEnds, 64),
+        ("Edge", 44100, Flip, 512),
+        ("Isolator2", 44100, Flip, 64),
+        ("MidBump", 88200, RandomEnds, 1024),
+        ("PitchDelay", 88200, Flip, 512),
+        ("Preponderant", 44100, RandomEnds, 1024),
+        ("SmoothEQ", 44100, Flip, 64),
+        ("SmoothEQ2", 192000, Flip, 1024),
+        ("TapeDelay", 44100, Alternating, 64),
+        ("TapeDelay2", 44100, RandomEnds, 512),
+    ] {
+        for single in [false, true] {
+            exercise(name, rate, sweep, 1.0, blocks, single, 4096.0);
+        }
+    }
+}
+
+#[test]
+fn overloaded_nonlinear_stages_recover() {
+    use Sweep::*;
+    for (name, rate, sweep) in [
+        ("AngleFilter", 44100, Maximum),
+        ("BiquadStack", 44100, RandomEnds),
+        ("ConsoleRMono", 96000, RandomEnds),
+        ("DeEss", 44100, Midpoint),
+        ("Fracture2", 44100, Maximum),
+        ("Parametric", 48000, RandomEnds),
+        ("PointyGuitar", 132300, RandomEnds),
+        ("Verbity2", 44100, Alternating),
+    ] {
+        for single in [false, true] {
+            exercise(name, rate, sweep, 2.0, 96, single, 4096.0);
+        }
+    }
+}
+
+#[test]
+fn res_eq_default_mix_and_bypass_share_the_current_frame() {
+    let d = find("ResEQ");
+    let params: Vec<_> = d.params.iter().map(|p| p.default).collect();
+    let input_l = [0.5, -0.25, 0.125, 0.375];
+    let input_r = [-0.125, 0.25, -0.375, 0.5];
+    for rate in [44100.0, 48000.0, 96000.0, 192000.0] {
+        let (mut left, mut right) = (input_l, input_r);
+        load(d).process(rate, &params, &mut left, &mut right);
+        assert_eq!((left, right), (input_l, input_r));
+        let mut bypass = airwindows_dsp::bypass::DryDelay::new(d.latency_at(rate));
+        bypass.capture(&input_l, &input_r, |i, frame| {
+            assert_eq!(frame, [left[i], right[i]]);
+        });
+    }
+}
+
+#[test]
+fn one_sample_lookahead_matches_bypass_across_blocks() {
+    for name in [
+        "ClipOnly",
+        "ClipOnly2",
+        "ClipOnly3",
+        "ClipSoftly",
+        "FinalClip",
+        "ADClip9",
+        "BeziComp",
+        "BeziCompMono",
+        "Console8BussOut",
+        "Console8LiteBuss",
+        "DitherMeDiskers",
+        "DitherMeTimbers",
+        "FatEQ",
+        "Isolator3",
+        "Mastering",
+        "Mastering2",
+        "MasteringMono",
+        "PointyDeluxe",
+        "Pressure5",
+        "PunchyDeluxe2",
+        "ToTape7",
+        "ToTape7Mono",
+        "ToTape8",
+        "ToTape8Mono",
+        "ToTape9",
+        "ToTape9Mono",
+        "X2Buss",
+    ] {
+        let d = find(name);
+        // Isolate the fixed output stage from the tape speed modulation.
+        let params: Vec<_> = d
+            .params
+            .iter()
+            .map(|p| if p.name == "Flutter" { 0.0 } else { p.default })
+            .collect();
+        for rate in [44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0] {
+            for single in [false, true] {
+                let mut processor = load(d);
+                let mut bypass = airwindows_dsp::bypass::DryDelay::new(d.latency_at(rate));
+                let mut left = [0.0; 33];
+                let mut right = left;
+                left[31] = 0.125;
+                right[31] = -0.125;
+                bypass.advance(&left[..32], &right[..32]);
+                for (l, r) in left.chunks_mut(32).zip(right.chunks_mut(32)) {
+                    if single {
+                        processor.process_f32(rate, &params, l, r);
+                    } else {
+                        processor.process(rate, &params, l, r);
+                    }
+                }
+                // Allow one 16-bit quantization step before the impulse arrives.
+                for channel in [&left, &right] {
+                    assert!(channel[31].abs() <= 1.0 / 32768.0, "{name} at {rate} Hz");
+                    assert!(channel[32].abs() > 1e-4, "{name} at {rate} Hz");
+                }
+                bypass.capture(&[0.0], &[0.0], |_, frame| {
+                    assert_eq!(frame, [0.125, -0.125], "{name} at {rate} Hz");
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn raw_quantizers_report_the_delayed_middle_sample() {
+    for d in [find("RawGlitters"), find("RawTimbers")] {
+        for rate in [44100.0, 192000.0] {
+            assert_eq!(d.latency_at(rate), 1);
+            let mut left = [0.25, 0.0];
+            let mut right = [-0.25, 0.0];
+            load(d).process(rate, &[1.0, 0.0], &mut left, &mut right);
+            let step = 1.0 / 8_388_608.0;
+            assert!(left[0].abs() <= step && right[0].abs() <= step);
+            assert!((left[1] - 0.25).abs() <= step && (right[1] + 0.25).abs() <= step);
+        }
+    }
+}
+
+#[test]
+fn chebyshev_overload_preserves_the_direct_signal() {
+    for d in [find("Huge"), find("Pafnuty"), find("Pafnuty2")] {
+        let params = vec![1.0; d.params.len()];
+        let render = |input: f64| {
+            let mut left = [input; 8];
+            let mut right = [-input; 8];
+            load(d).process(44100.0, &params, &mut left, &mut right);
+            [left, right]
+        };
+        let normal = render(1.0);
+        let hot = render(2.0);
+        for (channel, extra) in [(0, 1.0), (1, -1.0)] {
+            for i in 0..8 {
+                assert!(
+                    (hot[channel][i] - normal[channel][i] - extra).abs() < 1e-12,
+                    "{}",
+                    d.name
+                );
+            }
+        }
+    }
+}
+
+/// The catalog includes intentional gains as high as 65536 (BitShiftGain).
+/// Allow a factor of two above its peak with 2x input. The targeted tests
+/// above use a tighter threshold for the feedback and overload regressions.
+#[test]
+#[ignore = "extended seven-rate sweep over the entire catalog"]
+fn sweep_entire_catalog() {
+    use Sweep::*;
+    let sweeps = [
+        Maximum,
+        Minimum,
+        Midpoint,
+        Alternating,
+        Inverse,
+        Flip,
+        RandomEnds,
+        Random,
+        Defaults,
+        Hold,
+    ];
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    std::thread::scope(|scope| {
+        for worker in 0..workers {
+            scope.spawn(move || {
+                for d in CATALOG.iter().skip(worker).step_by(workers) {
+                    for rate in [44100, 48000, 88200, 96000, 132300, 176400, 192000] {
+                        for sweep in sweeps {
+                            for single in [false, true] {
+                                for (amplitude, blocks) in [(1.0, 64), (2.0, 96)] {
+                                    exercise(
+                                        d.name, rate, sweep, amplitude, blocks, single, 262144.0,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn plate_tails_survive_overload_and_maximum_predelay() {
+    for single in [false, true] {
+        for name in ["kPlateA", "kPlateB", "kPlateC", "kPlateD"] {
+            // At 64 kHz the half-second predelay needs 32,000 frames.
+            exercise(name, 64_000, Sweep::Maximum, 0.25, 140, single, 100.0);
+        }
+        for name in ["kPlate140", "kPlate240"] {
+            let mut processor = load(find(name));
+            let params = [1.0, 0.5, 1.0, 0.0, 1.0];
+            let mut left = vec![2048.0; 8192];
+            let mut right = left.clone();
+            // Check recovery without resetting the tank between blocks.
+            for _ in 0..2 {
+                if single {
+                    processor.process_f32(44100.0, &params, &mut left, &mut right);
+                } else {
+                    processor.process(44100.0, &params, &mut left, &mut right);
+                }
+                assert!(left.iter().chain(&right).all(|x| x.is_finite()), "{name}");
+                left.fill(0.0);
+                right.fill(0.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn extreme_inputs_do_not_stall_the_reducer_or_overflow_distance() {
+    let peak = f64::from(f32::MAX);
+    for (name, params) in [
+        ("DeRez", &[1.0, 0.0][..]),
+        ("DeRez2", &[1.0, 0.0, 1.0, 1.0]),
+        ("FastDistance", &[0.0]),
+        ("Ultralight2", &[0.0; 6]),
+    ] {
+        assert_eq!(find(name).params.len(), params.len());
+        for single in [false, true] {
+            let mut processor = load(find(name));
+            // Hold the same peak on one side and alternate signs on the other.
+            let mut left = [peak; 256];
+            let mut right = left;
+            for sample in right.iter_mut().step_by(2) {
+                *sample = -peak;
+            }
+            if single {
+                processor.process_f32(48000.0, params, &mut left, &mut right);
+            } else {
+                processor.process(48000.0, params, &mut left, &mut right);
+            }
+            assert!(left.iter().chain(&right).all(|x| x.is_finite()), "{name}");
+        }
+    }
+}
+
+#[test]
+fn shape_keeps_filter_history_across_host_buffers() {
+    for single in [false, true] {
+        let mut shape = load(find("Shape"));
+        let mut render = |split| {
+            shape.reset();
+            let mut left = [0.25; 64];
+            let mut right = [-0.125; 64];
+            let mut process = |l: &mut [f64], r: &mut [f64]| {
+                if single {
+                    shape.process_f32(96000.0, &[0.2, 0.4], l, r);
+                } else {
+                    shape.process(96000.0, &[0.2, 0.4], l, r);
+                }
+            };
+            if split {
+                process(&mut left[..23], &mut right[..23]);
+                process(&mut left[23..], &mut right[23..]);
+            } else {
+                process(&mut left, &mut right);
+            }
+            (left, right)
+        };
+        let (l, r) = render(false);
+        let (other_l, other_r) = render(true);
+        assert_ne!(l[0], l[23]);
+        assert_eq!(&l[23..], &other_l[23..]);
+        assert_eq!(&r[23..], &other_r[23..]);
+    }
+}
+
+#[test]
+fn highpass_and_lowpass_dither_the_returned_float_samples() {
+    for (name, cutoff) in [("Highpass", 0.0), ("Lowpass", 1.0)] {
+        let mut filter = load(find(name));
+        let mut left = [0.25; 64];
+        let mut right = [-0.125; 64];
+        let controls = [cutoff, 0.5, 1.0];
+        filter.process(44100.0, &controls, &mut left, &mut right);
+        assert_eq!(left, [0.25; 64]);
+        assert_eq!(right, [-0.125; 64]);
+        filter.reset();
+        filter.process_f32(44100.0, &controls, &mut left, &mut right);
+        for (samples, input) in [(left, 0.25), (right, -0.125)] {
+            assert!(
+                samples.iter().any(|&x| x != input),
+                "{name} discarded dither"
+            );
+            assert!(
+                samples
+                    .iter()
+                    .all(|x| (x - input).abs() <= 2.0 * input.abs() * f64::from(f32::EPSILON))
+            );
+        }
+    }
+}
+
+#[test]
+fn bass_feedback_recovers_from_an_overloaded_transient() {
+    for (name, peak) in [("BassKit", 4096.0), ("Deckwrecka", 32.0), ("DubSub2", 64.0)] {
+        let descriptor = find(name);
+        let params = vec![1.0; descriptor.params.len()];
+        for single in [false, true] {
+            let mut processor = load(descriptor);
+            let mut left = [0.0; 2048];
+            let mut right = [0.0; 2048];
+            left[0] = peak;
+            right[0] = peak;
+            for _ in 0..2 {
+                if single {
+                    processor.process_f32(44100.0, &params, &mut left, &mut right);
+                } else {
+                    processor.process(44100.0, &params, &mut left, &mut right);
+                }
+                assert!(
+                    left.iter()
+                        .chain(&right)
+                        .all(|x| x.is_finite() && x.abs() <= 8192.0),
+                    "{name} left unstable feedback in the next samples"
+                );
+                left.fill(0.0);
+                right.fill(0.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn rapid_cutoff_switches_do_not_amplify_dirt_filter_history() {
+    for single in [false, true] {
+        let mut processor = load(find("Dirt"));
+        // Switch again before the filter has settled.
+        for block in 0..24 {
+            let cutoff = f32::from(block % 2 == 0);
+            let params = [1.0, cutoff, 1.0, 1.0, 1.0];
+            let mut left = [1.0; 11];
+            let mut right = [-1.0; 11];
+            if single {
+                processor.process_f32(44100., &params, &mut left, &mut right);
+            } else {
+                processor.process(44100., &params, &mut left, &mut right);
+            }
+            assert!(left.iter().chain(&right).all(|x| x.abs() < 16.0));
+        }
+    }
+}
+
+#[test]
+fn extreme_levels_and_polarity_changes_cannot_poison_later_blocks() {
+    // Hold a DC level, reverse polarity every sample, then let the state
+    // decay. Check the wet signal and history without a reset between phases.
+    for (name, peak, limit) in [
+        ("Console8BussHype", 64.0, 128.0),
+        ("Console8BussIn", 64.0, 128.0),
+        ("Console8ChannelHype", 64.0, 128.0),
+        ("Console8ChannelIn", 64.0, 128.0),
+        ("Console8LiteBuss", 64.0, 128.0),
+        ("Console8LiteChannel", 64.0, 128.0),
+        ("Console8SubHype", 64.0, 128.0),
+        ("Console8SubIn", 64.0, 128.0),
+        ("ToTape5", 64.0, 128.0),
+        ("FatEQ", 64.0, 1.0),
+        ("HardVacuum", 1.0, 16.001),
+        ("PurestConsole3Buss", 64.0, 32.001),
+        ("PurestConsole3Channel", 64.0, 2.0),
+        ("PurestWarm3", 8.0, 32.0),
+        ("RetroBass", 8.0, 256.0),
+        ("ConsoleR", 8.0, 128.0),
+        ("ConsoleRMono", 8.0, 128.0),
+    ] {
+        let desc = find(name);
+        let params = match name {
+            "FatEQ" => vec![0., 0., 0., 0., 1.],
+            "ConsoleR" | "ConsoleRMono" => vec![0.5; desc.params.len()],
+            _ => vec![1.0; desc.params.len()],
+        };
+        for single in [false, true] {
+            let mut processor = load(desc);
+            for block in 0..24 {
+                let mut left: [f64; 256] = std::array::from_fn(|i| match block {
+                    0..=4 => peak,
+                    5..=10 if i % 2 == 0 => peak,
+                    5..=10 => -peak,
+                    _ => 0.0,
+                });
+                let mut right = left.map(|x| -x);
+                if single {
+                    processor.process_f32(44100., &params, &mut left, &mut right);
+                } else {
+                    processor.process(44100., &params, &mut left, &mut right);
+                }
+                for sample in left.iter().chain(&right) {
+                    assert!(
+                        sample.abs() <= limit,
+                        "{name} single={single} block={block} produced {sample}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn thunder_survives_overload_on_the_sides_and_in_the_center() {
+    for rate in [44_100.0, 192_000.0] {
+        for single in [false, true] {
+            for right in [-3072.0, 4096.0] {
+                let mut processor = load(find("Thunder"));
+                for block in 0..4 {
+                    let mut l = [if block == 0 { 4096.0 } else { 0.0 }; 1024];
+                    let mut r = [if block == 0 { right } else { 0.0 }; 1024];
+                    if single {
+                        processor.process_f32(rate, &[1.0, 1.0], &mut l, &mut r);
+                    } else {
+                        processor.process(rate, &[1.0, 1.0], &mut l, &mut r);
+                    }
+                    let limit = if block == 0 { 32768.0 } else { 1.0 };
+                    for x in l.into_iter().chain(r) {
+                        assert!(
+                            x.abs() < limit,
+                            "rate={rate} single={single} block={block} sample={x}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn one_corner_clip_full_voicing_cannot_latch_a_negative_sample_on_silence() {
+    for single in [false, true] {
+        let mut processor = load(find("OneCornerClip"));
+        for block in 0..3 {
+            let mut l = [if block == 0 { -0.03 } else { 0.0 }; 1024];
+            let mut r = l;
+            let params = [1.0, f32::from(block == 0), 1.0, 1.0, 1.0];
+            if single {
+                processor.process_f32(44_100.0, &params, &mut l, &mut r);
+            } else {
+                processor.process(44_100.0, &params, &mut l, &mut r);
+            }
+            if block == 2 {
+                assert!(
+                    l[1023].abs() < 1e-6 && r[1023].abs() < 1e-6,
+                    "single={single} last samples {}, {}",
+                    l[1023],
+                    r[1023]
+                );
+            }
+        }
+    }
+}
+
+/// Test each lane separately. Processing a live channel must not inject the
+/// denormal guard into its silent neighbour, even with every gain at maximum.
+#[test]
+fn high_gain_and_bias_do_not_excite_silent_channels() {
+    for name in [
+        "ChimeyGuitar2",
+        "Creature",
+        "XLowpass",
+        "Distance2",
+        "PointyDeluxe",
+        "PointyDeluxe2",
+        "PunchyDeluxe",
+        "PunchyDeluxe2",
+    ] {
+        let desc = find(name);
+        let controls = if name == "ChimeyGuitar2" {
+            // Fully closing the speaker filter would mask the compressor gain.
+            let mut params: Vec<_> = desc.params.iter().map(|p| p.default).collect();
+            params[0] = 0.95;
+            params
+        } else {
+            vec![1.0; desc.params.len()]
+        };
+        for rate in [44_100.0, 192_000.0] {
+            for single in [false, true] {
+                let mut processor = load(desc);
+                for side in 0..2 {
+                    processor.reset();
+                    let mut peak = 0.0_f64;
+                    for block in 0..16 {
+                        let mut lanes = [[0.0; 256]; 2];
+                        // Start in silence, then drive the opposite channel.
+                        if block >= 4 {
+                            lanes[1 - side][0] = 0.5;
+                        }
+                        let [left, right] = &mut lanes;
+                        if single {
+                            processor.process_f32(rate, &controls, left, right);
+                        } else {
+                            processor.process(rate, &controls, left, right);
+                        }
+                        for sample in lanes[side] {
+                            assert!(sample.is_finite());
+                            peak = peak.max(sample.abs());
+                        }
+                    }
+                    assert!(
+                        peak < 1e-7,
+                        "{name} rate={rate} single={single} side={side} silent peak {peak}"
+                    );
+                }
+            }
+        }
+    }
+}
+#[test]
+fn changing_resolution_cannot_quantize_silence_to_a_full_step() {
+    for name in ["DeRez", "DeRez2"] {
+        let desc = find(name);
+        for single in [false, true] {
+            for initial in [0.0, 1.0] {
+                let mut processor = load(desc);
+                for resolution in [initial, 0.0, 1.0] {
+                    let controls = [1.0, resolution, 1.0, 1.0];
+                    let params = &controls[..desc.params.len()];
+                    let mut left = vec![0.0; 4096];
+                    let mut right = vec![0.0; 4096];
+                    if single {
+                        processor.process_f32(44_100.0, params, &mut left, &mut right);
+                    } else {
+                        processor.process(44_100.0, params, &mut left, &mut right);
+                    }
+                    for sample in left.into_iter().chain(right) {
+                        assert!(
+                            sample.abs() < 1e-7,
+                            "{name} single={single} initial={initial} resolution={resolution} sample={sample}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

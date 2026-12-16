@@ -1,28 +1,23 @@
 //! ToTape7Mono · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, MonoKernel, Parameter, Precision, clip, math, tape};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, MonoKernel, Precision, clip, math, tape};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(
-    "ToTape7Mono",
-    "rstt7m",
-    &[
-        Parameter::new("EncAmt", 0.5),
-        Parameter::new("EncFreq", 0.5),
-        Parameter::new("TapeDrv", 0.5),
-        Parameter::new("Flutter", 0.5),
-        Parameter::new("FlutSpd", 0.5),
-        Parameter::new("Bias", 0.5),
-        Parameter::new("HeadBmp", 0.5),
-        Parameter::new("HeadFrq", 0.142_857_15)
-            .linear(25.0, 200.0)
-            .unit("Hz"),
-        Parameter::new("DecAmt", 0.5),
-        Parameter::new("DecFreq", 0.5),
-    ],
-)
-.with_latency(1);
+pub const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug, Default)]
 struct State {

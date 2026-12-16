@@ -3,7 +3,7 @@
 use std::ffi::c_char;
 use std::ptr;
 
-use airwindows_dsp::Descriptor;
+use airwindows_dsp::Metadata;
 use vst3::Steinberg::Vst::{
     IComponentHandler, IConnectionPoint, IConnectionPointTrait, IEditController,
     IEditControllerTrait, IHostApplication, IMessage, ParameterInfo,
@@ -24,7 +24,7 @@ pub(crate) struct Controller {
 }
 
 impl Controller {
-    pub(crate) fn new(desc: &'static Descriptor) -> Self {
+    pub(crate) fn new(desc: &'static Metadata) -> Self {
         Self {
             state: State::new(desc),
             connection: Connection::default(),
@@ -367,20 +367,12 @@ mod tests {
 
     #[test]
     fn plain_menu_index_can_select_a_narrow_bin() {
-        use airwindows_dsp::{Kernel, Menu, Parameter, Precision};
-
-        #[derive(Default)]
-        struct Passthrough;
-
-        impl Kernel<1> for Passthrough {
-            fn render(&mut self, _: Precision, _: f64, _: &[f32; 1], _: &mut [f64], _: &mut [f64]) {
-            }
-        }
+        use airwindows_dsp::{Menu, Parameter};
 
         const MENU: Menu = Menu::with_selector(&["Low", "Mid", "High"], |x, _| {
             usize::from(x >= 0.8) + usize::from(x >= 0.9)
         });
-        const DESC: Descriptor = Descriptor::stereo::<Passthrough, _>(
+        const DESC: Metadata = Metadata::stereo(
             "Example",
             "rsexam",
             &[Parameter::new("Mode", 0.0).menu(MENU)],

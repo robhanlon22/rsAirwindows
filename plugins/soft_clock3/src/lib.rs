@@ -1,32 +1,24 @@
 //! SoftClock3 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clock, math};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, clock, math};
+use metadata::triplet;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "SoftClock3",
-    "rssfc3",
-    &[
-        Parameter::new("Tempo", 0.2).curve(clock::tempo).unit("bpm"),
-        Parameter::new("Count", 0.2).menu(clock::COUNTS),
-        Parameter::new("Tuple", 0.2)
-            .curve(clock::subdivision)
-            .unit("th note"),
-        Parameter::new("Triplet", 0.0).curve(triplet),
-        Parameter::new("Flavor", 0.5),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
 
-// The original processor switches at half a scaled unit. Apply the
-// threshold at control precision for both playback and the host readout.
-fn triplet(x: f64) -> f64 {
-    if f64::from(x as f32) * 1.99 > 0.5 {
-        1.0
-    } else {
-        0.0
-    }
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
 }
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State {

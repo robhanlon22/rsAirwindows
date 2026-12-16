@@ -23,6 +23,8 @@ enum Task {
     Test,
     /// Build, sign and verify standalone Mac plug-ins.
     Package(Package),
+    /// Compare existing local bundles with each effect’s Rust kernel.
+    Verify(Package),
 }
 
 fn main() -> ExitCode {
@@ -43,7 +45,8 @@ fn dispatch() -> io::Result<()> {
     match Task::parse() {
         Task::Check { format } => check(format),
         Task::Test => test(),
-        Task::Package(_) => package(),
+        Task::Package(_) => package("airwindows-package"),
+        Task::Verify(_) => package("verify"),
     }
 }
 
@@ -96,33 +99,48 @@ fn test() -> io::Result<()> {
         "target/host_test",
     ]))?;
     run(&mut Command::new("target/host_test"))?;
-    // The two cdylib examples per effect are plug-in entry points. Clippy
-    // checks them, but linking every debug bundle adds no test coverage.
-    cargo(&[
-        "test",
-        "--locked",
-        "--workspace",
-        "--all-features",
-        "--tests",
-    ])?;
-    cargo(&["test", "--locked", "--workspace", "--all-features", "--doc"])?;
-    cargo(&[
-        "test",
-        "--locked",
-        "-p",
-        "airwindows-catalog",
-        "--example",
-        "export_catalog",
-    ])
+    let root = env::current_dir()?.join("target/native-tests");
+    for format in ["au", "vst3"] {
+        run(Command::new(env!("CARGO"))
+            .args([
+                "build",
+                "--locked",
+                "--lib",
+                "--no-default-features",
+                "--features",
+                format,
+                "--package",
+                "rs-*",
+                "--target-dir",
+            ])
+            .arg(root.join(format)))?;
+    }
+    run(Command::new(env!("CARGO"))
+        .args([
+            "test",
+            "--locked",
+            "--workspace",
+            "--all-features",
+            "--tests",
+        ])
+        .env("RSAIRWINDOWS_TEST_LIBS", root))?;
+    cargo(&["test", "--locked", "--workspace", "--all-features", "--doc"])
 }
 
-fn package() -> io::Result<()> {
+fn package(binary: &str) -> io::Result<()> {
     if !cfg!(target_os = "macos") {
         return Err(Error::other("packaging requires macOS"));
     }
-    check(false)?;
     run(Command::new(env!("CARGO"))
-        .args(["run", "--locked", "-p", "airwindows-package", "--"])
+        .args([
+            "run",
+            "--locked",
+            "-p",
+            "airwindows-package",
+            "--bin",
+            binary,
+            "--",
+        ])
         // Forward the original package arguments, including non-UTF-8 paths.
         .args(env::args_os().skip(2)))
 }
@@ -133,7 +151,7 @@ mod tests {
     use clap::error::ErrorKind;
 
     #[test]
-    fn runner_parses_package_options_before_checking_the_workspace() {
+    fn runner_preserves_effect_names_and_custom_output_directory() {
         let command = Task::try_parse_from([
             "xtask",
             "package",
@@ -169,7 +187,7 @@ mod tests {
 
     #[test]
     fn each_task_has_help_and_only_check_accepts_format() {
-        for task in ["check", "test", "package"] {
+        for task in ["check", "test", "package", "verify"] {
             let err = Task::try_parse_from(["xtask", task, "--help"]).unwrap_err();
             assert_eq!(err.kind(), ErrorKind::DisplayHelp);
         }

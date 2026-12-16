@@ -1,24 +1,28 @@
 //! ConsoleLAChannel · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, bass, bit_shift,
+    Descriptor, Kernel, Precision, bass, bit_shift,
     console::{curve, m, strip::LinearControl},
     math, noise, ramp,
 };
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "ConsoleLAChannel",
-    "rsclac",
-    &[
-        Parameter::new("Treble", 0.5),
-        Parameter::new("Mid", 0.5),
-        Parameter::new("Bass", 0.5),
-        Parameter::new("Pan", 0.5),
-        Parameter::new("Fader", 0.5),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
+
 use std::f64::consts::FRAC_PI_2;
 
 // A mirrored 16-frame ring keeps every supported window contiguous

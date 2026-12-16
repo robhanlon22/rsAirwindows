@@ -1,31 +1,23 @@
 //! IronOxide5 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::tape;
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, math, noise, tape};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "IronOxide5",
-    "rsfeob",
-    &[
-        Parameter::new("Input Trim", 0.5)
-            .linear(-18.0, 18.0)
-            .unit("dB"),
-        Parameter::new("Tape High", 0.562_341_33)
-            .curve(|x| x * x * x * x * 148.5 + 1.5)
-            .unit("ips"),
-        Parameter::new("Tape Low", 0.562_341_33)
-            .curve(|x| x * x * x * x * 148.5 + 1.5)
-            .unit("ips"),
-        Parameter::new("Flutter", 0.5),
-        Parameter::new("Noise", 0.5),
-        Parameter::new("Output Trim", 0.5)
-            .linear(-18.0, 18.0)
-            .unit("dB"),
-        Parameter::new("Inv/Dry/Wet", 1.0).linear(-1.0, 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State {

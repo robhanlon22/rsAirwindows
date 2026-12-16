@@ -10,16 +10,22 @@ and verify the bundles, then exercise them with the native host.
 ```sh
 cargo xtask package au
 cargo test --locked -p airwindows-au
-cargo run --release --locked -p airwindows-au --example au_host
+cargo xtask verify au
 ```
 
-By default the host expects every catalog effect in `dist/au`. To test a
-subset, pass the directory followed by plug-in names. The original
-case-sensitive names also work. Passing only a directory tests the full catalog there.
+To verify selected bundles in `dist/au/`, give the verifier the same
+format and effect names you built. Original case-sensitive names also work.
+For custom output, pass the same `--out DIR` to both commands.
 
 ```sh
-cargo run --release --locked -p airwindows-au --example au_host -- dist/au rsSlew4 rsSampleUndelay
+cargo xtask package au rsSlew4 rsSampleUndelay
+cargo xtask verify au rsSlew4 rsSampleUndelay
 ```
+
+The [native host](../validation/host/src/au.rs)
+loads each trusted local bundle in the corresponding effect’s test executable.
+It compares 64 variable-size blocks with the Rust kernel and repeats the
+sequence after resetting both instances.
 
 The host checks that each manifest declares one effect and its factory
 rejects every other catalog subtype. It registers components only in the

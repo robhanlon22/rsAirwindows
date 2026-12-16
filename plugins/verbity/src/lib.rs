@@ -1,28 +1,31 @@
 //! Verbity · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, math, noise, resample,
+    Descriptor, Kernel, Precision, math, noise, resample,
     reverb::{
         StereoDelay,
         four::diffuse,
         verbity::{Lowpass, Return},
     },
 };
-
 use std::array;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Verbity",
-    "rsvbty",
-    &[
-        Parameter::new("Bigness", 0.25),
-        Parameter::new("Longness", 0.0),
-        Parameter::new("Darkness", 0.25),
-        Parameter::new("Wetness", 0.25),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 type Frame = [f64; 2];
 

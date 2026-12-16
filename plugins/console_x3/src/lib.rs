@@ -1,38 +1,27 @@
 //! ConsoleX3 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::console::x3::Strip;
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, console, noise};
+mod metadata;
+
+use airwindows_dsp::{
+    Descriptor, Kernel, Precision,
+    console::{self, x3::Strip},
+    noise,
+};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "ConsoleX3",
-    "rscx3a",
-    &[
-        Parameter::new("High", 0.5).unit("eq"),
-        Parameter::new("HMid", 0.5),
-        Parameter::new("LMid", 0.5),
-        Parameter::new("Bass", 0.5),
-        Parameter::new("HighF", 0.5).unit("freq"),
-        Parameter::new("HMidF", 0.5),
-        Parameter::new("LMidF", 0.5),
-        Parameter::new("BassF", 0.5),
-        Parameter::new("Thresh", 1.0).unit("comp"),
-        Parameter::new("Attack", 0.382),
-        Parameter::new("Release", 0.618),
-        Parameter::new("Inv/Wet", 1.0),
-        Parameter::new("Input", 0.5).unit("trim"),
-        Parameter::new("Cha/Bus", 0.0).unit("mode"),
-        Parameter::new("Smooth", 0.5),
-        Parameter::new("More", 0.0).unit("tape"),
-        Parameter::new("Lowpass", 1.0),
-        Parameter::new("LowpasQ", 0.0),
-        Parameter::new("Hipass", 0.0),
-        Parameter::new("HipassQ", 0.0),
-        Parameter::new("Pan", 0.5).unit("pan"),
-        Parameter::new("Fader", 1.0).unit("fader"),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State {

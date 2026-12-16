@@ -25,40 +25,31 @@ Keep [direct-form filters](dsp/src/filters/limits.rs) distinct from [transposed 
 
 Allocate long histories when the effect is created and clear them in place in `reset`. Keep the cursor with the history unless several stages share a clock. [PowerSag](plugins/power_sag/src/lib.rs) advances its clock after each frame. [Logical4](plugins/logical4/src/lib.rs) advances before the frame, even when a stage is inactive. Both use the same [supply model](dsp/src/sag.rs).
 
-When testing moving poles, alternate short blocks of unequal length as well as full parameter sweeps. Listen for ringing after the control stops and check the tail numerically on silence. See [the retuning regressions](catalog/tests/retuning.rs). Avoid changing the output gain to hide a growing feedback term.
+When testing moving poles, alternate short blocks of unequal length as well as full parameter sweeps. Listen for ringing after the control stops and check the tail numerically on silence. See [the retuning regressions](validation/host/tests/native/retuning.rs). Avoid changing the output gain to hide a growing feedback term.
 
 Record a [Rust baseline](validation/README.md#comparing-rust-revisions) before changing shared code. Include every caller in the comparison, even if its own crate is unchanged. Keep a deliberate correction in a separate commit with a regression test.
 
 ## Declaring an effect
 
-Each processor is a workspace member. Plug-ins use the shared types and algorithms in `airwindows-dsp`. The `airwindows-catalog` crate collects their descriptors for the packager, test hosts and manual. Use [PurestGain](plugins/purest_gain/) as a template.
+Use [PurestGain](plugins/purest_gain/) as a template. The effect owns its signal chain. The catalog and the plug-in compile the same small metadata module. Reading the catalog never constructs a processor.
 
-1. In `plugins/<stem>/`, create `Cargo.toml` and `src/lib.rs`. Use snake case for the directory (`purest_gain`) and hyphens in the package name (`rs-purest-gain`). The library depends on `airwindows-dsp`. Keep the descriptor, controls and processing state in this crate.
-2. In the [manifest](plugins/purest_gain/Cargo.toml), declare two `cdylib` example targets named `<stem>_au` and `<stem>_vst3`. The [AU](plugins/purest_gain/examples/au.rs) and [VST3](plugins/purest_gain/examples/vst3.rs) entry points each export the same `rs_purest_gain::DESCRIPTOR` through their adapter. Keep the full catalog and other effects out of the plug-in dependency graph.
-3. Add a path dependency to [catalog/Cargo.toml](catalog/Cargo.toml). In the [catalog](catalog/src/lib.rs), put the directory name (`"purest_gain"`) in `MODULES` and its descriptor (`rs_purest_gain::DESCRIPTOR`) at the same index in `CATALOG`. Preserve existing order. The manual and packager use this pairing to locate the processor.
-4. Choose a unique six-character ID, update the [catalog completeness test](catalog/tests/catalog.rs) and [document the effect](#update-the-plug-in-manual). Run `cargo check -p rs-purest-gain --lib` with the new package name to check that processor and update `Cargo.lock` before running the locked checks.
+1. Create `plugins/<stem>/` using snake case for the directory (`purest_gain`) and hyphens for the package name (`rs-purest-gain`). Copy the [manifest](plugins/purest_gain/Cargo.toml) and set the package name. The library is a `cdylib` with optional `au` and `vst3` features.
+2. In [src/metadata.rs](plugins/purest_gain/src/metadata.rs), define `METADATA` with the canonical upstream name, a unique six-byte ID, ordered controls and latency. Keep any display and menu selectors here so the kernel and both hosts use the same mappings. `Metadata::plugin_name()` adds the `rs` prefix.
+3. In [src/lib.rs](plugins/purest_gain/src/lib.rs), bind the metadata to the processor. Keep the feature-gated entry points, `processor_tests!` invocation and direct regression tests in the crate. Use `Descriptor::stereo` with `Kernel<N>` and `Descriptor::mono` with `MonoKernel<N>`. The mono adapter runs one history per channel. [SampleUndelay](plugins/sample_undelay/src/lib.rs) shows how to use `Dual` for a stereo host with a one-channel kernel.
+4. Register the metadata module by path in the [catalog](catalog/src/lib.rs). Add the module name to `MODULES` and its `METADATA` to `CATALOG` at the same index. Preserve the existing order. The catalog depends only on `airwindows-dsp`.
+5. Update the [catalog completeness test](catalog/tests/catalog.rs) and [document the effect](#update-the-plug-in-manual). Run `cargo check -p rs-purest-gain --lib` with the new package name to update `Cargo.lock` before the locked checks.
 
-Use the original, case-sensitive name in the descriptor so source lookups and bundle IDs remain stable. Use `Descriptor::plugin_name()` for host metadata and filenames. It adds `rs` once, so `Balanced` appears as `rsBalanced` under `rsAirwindows`.
-
-Pair `Descriptor::stereo` with `Kernel<N>` and `Descriptor::mono` with `MonoKernel<N>`. A mono kernel receives one slice in `render_mono`. The stereo host runs a separate instance per channel. [SampleUndelay](plugins/sample_undelay/src/lib.rs) keeps a stereo descriptor and wraps its one-channel kernel in `Dual`. Let Rust infer the number of controls. For example, the Balanced effect uses this declaration.
+For example, [Balanced](plugins/balanced/src/metadata.rs) shares the `shift` function between the readout and the kernel. Its [library](plugins/balanced/src/lib.rs) binds the control count and channel layout at compile time.
 
 ```rust
-use airwindows_dsp::{Descriptor, Parameter};
-
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Balanced",
-    "rsbala",
-    &[Parameter::new("BitShift", 0.0)
-        .curve(|x| (x * 8.0).trunc())
-        .unit("bits")],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
 ```
 
 The [Balanced kernel](plugins/balanced/src/lib.rs) implements `Kernel<1>` for `State`. Its `render` method takes `params: &[f32; 1]` and the current `airwindows_dsp::Precision`. The compiler checks that the parameter count matches the descriptor. For multiple controls, destructure the array in catalog order, as in [BitShiftPan](plugins/bit_shift_pan/src/lib.rs). The processor validates the host's dynamic parameter list before calling the kernel.
 
 Append fork variants after the upstream entries and use `.variant_of("Parent")` with the upstream catalog name. Preserve the parent’s ID and behavior. Update the [sync inventory](.agents/skills/airwindows-sync/scripts/upstream_delta.py) and its tests. Compare the variant to its own renders and verify that the parent still passes the C++ comparisons.
 
-Use `.with_latency(samples)` for fixed latency and `.with_rate_dependent_latency` for sample-rate changes. A non-automatable menu that changes the delay can use `.with_setup_latency`, as in [Madoggy](plugins/madoggy/src/lib.rs). Use the kernel’s menu selector to compute the delay. The adapters reserve the maximum dry history at setup and read the current delay from `configured_latency`. Test any new latency through both host adapters, including a bypass change partway through a block. For the standard dither paths, use `noise::Stereo::input` before processing and `output` or `output_decorrelated` afterward. Keep any processor-specific noise draws in their original order.
+Use `.with_latency(samples)` for fixed latency and `.with_rate_dependent_latency` for sample-rate changes. A non-automatable menu that changes the delay can use `.with_setup_latency`, as in [Madoggy](plugins/madoggy/src/metadata.rs). Use the kernel’s menu selector to compute the delay. The adapters reserve the maximum dry history at setup and read the current delay from `configured_latency`. Test any new latency through both host adapters, including a bypass change partway through a block. For the standard dither paths, use `noise::Stereo::input` before processing and `output` or `output_decorrelated` afterward. Keep any processor-specific noise draws in their original order.
 
 ## Declaring controls
 
@@ -66,7 +57,7 @@ Keep the label, normalized default, unit and scale together in the effect. A pla
 
 - Use `.linear(min, max)` for an increasing range. [PurestGain](plugins/purest_gain/src/lib.rs) uses `GAIN.plain(x)` in the kernel to reuse its declared dB range. Use `.decibels()` when the normalized value is an amplitude and zero means silence.
 - Use `.curve(function)` for a monotone nonlinear or stepped readout. The text parser inverts the curve, choosing the center of a step when several values have the same label. [SampleUndelay](plugins/sample_undelay/src/lib.rs) shares its rounding functions between readouts and DSP. Preserve the original arithmetic order and precision when a processor uses a different intermediate representation.
-- Declare a `const` menu and pass it to `.menu(...)`. Select the mode in the kernel with the same menu's `.index(control)`, as in [EveryConsole](plugins/every_console/src/lib.rs). `Menu::new` uses the original VST bins. `Menu::indexed` rounds a one-based Float32 index. `Menu::with_selector` supports other thresholds. Each entry needs a distinct, nonempty label. Custom selectors must visit every choice in order as the control increases. Use `Descriptor::menu_value` for the reverse mapping. With uneven thresholds, dividing a choice by the number of steps can select a different entry.
+- Declare a `const` menu and pass it to `.menu(...)`. Select the mode in the kernel with the same menu's `.index(control)`, as in [EveryConsole](plugins/every_console/src/lib.rs). `Menu::new` uses the original VST bins. `Menu::indexed` rounds a one-based Float32 index. `Menu::with_selector` supports other thresholds. Each entry needs a distinct, nonempty label. Custom selectors must visit every choice in order as the control increases. Use `Metadata::menu_value` for the reverse mapping. With uneven thresholds, dividing a choice by the number of steps can select a different entry.
 
 Run `cargo test --locked -p airwindows-catalog --test display` for catalog round trips. Cover unusual transitions at adjacent Float32 values and check that typing the displayed value preserves the audible setting.
 
@@ -94,8 +85,12 @@ Use `cargo fmt` to format the whole Rust workspace. Clippy, builds and tests sta
 
 Run these from the repository root before opening a pull request. They match
 the [macOS workflow](.github/workflows/rust.yml). `cargo xtask test` runs
-the Python sync tests, the C++ reference host tests, the Rust workspace
-tests and the manual’s catalog exporter tests. Building the manual also
+the Python sync tests and the C++ reference host tests. It builds both sets of
+native test libraries in `target/native-tests/` and runs the workspace tests
+and catalog exporter tests against the checkout. Use `cargo xtask test` on a
+fresh clone. Running native tests directly with `cargo test` expects bundles
+in `dist/` unless `RSAIRWINDOWS_TEST_LIBS` points at the absolute path to
+the test libraries. CI also packages and verifies eight effects. Building the manual
 requires Node.js 26 and npm.
 
 ```sh
@@ -131,18 +126,22 @@ changed, see the [AU](au/README.md) and [VST3](vst3/README.md) examples.
 
 ```sh
 cargo xtask package
-STRESS_BLOCKS=512 cargo test --locked --workspace --release --tests
-cargo test --locked --release -p airwindows-catalog --test automation -- --ignored
-cargo run --locked --release -p airwindows-au --example au_host
-cargo run --locked --release -p airwindows-vst3 --example check_vst3
+cargo xtask verify
+STRESS_BLOCKS=512 cargo test --locked --release -p airwindows-host --tests -- --include-ignored
 ```
 
+`cargo xtask verify` opens the bundles built by `cargo xtask package`. Pass
+the same format, output directory and effect names to both commands.
+Each effect’s test executable compares its kernel with the AU and both VST3
+precisions, including a reset and replay. The [integration tests](validation/host/tests/)
+load native binaries directly for automation, signal and overload checks.
+
 The [runner and packager](xtask/src/lib.rs) share the package arguments.
-Keep command-line dependencies in the tools or the test hosts’ dev-dependencies.
-The [packager](macos/src/build.rs) builds only the requested AU and VST3
-targets from the effect crates. The `plugin` profile uses full link-time
-optimization and one code generation unit. Before [signing](macos/src/bundle.rs),
-the packager checks the compiler’s dependency list for other processors.
+The [packager](macos/src/build.rs) selects one feature at a time and writes
+separate `target/standalone/au/` and `target/standalone/vst3/` artifacts.
+`--all-features` checks both adapters together in CI. The `plugin` profile
+uses full link-time optimization and one code generation unit. The packager
+checks compiler inputs and exported symbols before [signing](macos/src/bundle.rs).
 
 For comparisons against the pinned Airwindows sources, follow the
 [validation instructions](validation/README.md). The [validation record](VALIDATION.md)

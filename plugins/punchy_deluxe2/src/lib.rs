@@ -1,28 +1,23 @@
 //! PunchyDeluxe2 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, clip, console::purest, guitar, math, noise,
-};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, clip, console::purest, guitar, math, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "PunchyDeluxe2",
-    "rspdx2",
-    &[
-        Parameter::new("Top", 0.5),
-        Parameter::new("Fizz", 0.5),
-        Parameter::new("Pick", 0.5),
-        Parameter::new("Satan", 0.5),
-        Parameter::new("Danger", 0.5),
-        Parameter::new("Crtical", 0.5),
-        Parameter::new("H Meat", 0.5),
-        Parameter::new("L Meat", 0.5),
-        Parameter::new("Swing", 0.5),
-        Parameter::new("Bottom", 0.5),
-    ],
-)
-.with_latency(1);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 const STAGES: usize = 9;
 #[derive(Debug, Default)]

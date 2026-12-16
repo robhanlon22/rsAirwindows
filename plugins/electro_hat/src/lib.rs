@@ -1,22 +1,24 @@
 //! ElectroHat · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, math, noise};
+mod metadata;
 
-const MODES: Menu = Menu::new(&["Syn Hat", "Electro", "Dense", "606 St", "808 St", "909 St"]);
+use airwindows_dsp::{Descriptor, Kernel, Precision, math, noise};
+use metadata::MODES;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "ElectroHat",
-    "rselec",
-    &[
-        Parameter::new("HiHat", 0.0).menu(MODES),
-        Parameter::new("Trim", 0.5),
-        Parameter::new("Bright", 1.0),
-        Parameter::new("Output", 0.1),
-        Parameter::new("Dry/Wet", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug)]
 struct Pattern {

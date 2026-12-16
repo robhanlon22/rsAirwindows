@@ -5,7 +5,7 @@ mod presets;
 pub(crate) use presets::{ActivePreset, Presets};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use airwindows_dsp::Descriptor;
+use airwindows_dsp::Metadata;
 use vst3::ComRef;
 use vst3::Steinberg::{
     IBStream, IBStreamTrait, TUID, kInvalidArgument, kResultFalse, kResultOk, tresult,
@@ -27,12 +27,12 @@ const AWAITING_ECHO: u64 = 1 << 32;
 /// request a snapshot concurrently with processing, so neither path borrows
 /// the other's memory. The audio thread never waits for a state operation.
 pub(crate) struct State {
-    pub(crate) desc: &'static Descriptor,
+    pub(crate) desc: &'static Metadata,
     values: Box<[AtomicU64]>,
 }
 
 impl State {
-    pub(crate) fn new(desc: &'static Descriptor) -> Self {
+    pub(crate) fn new(desc: &'static Metadata) -> Self {
         let values = desc
             .params
             .iter()

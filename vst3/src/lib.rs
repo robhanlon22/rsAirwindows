@@ -15,7 +15,7 @@ mod state;
 use std::ffi::{c_char, c_void};
 use std::ptr;
 
-use airwindows_dsp::{Descriptor, VENDOR};
+use airwindows_dsp::{Descriptor, Metadata, VENDOR};
 #[doc(hidden)]
 pub use vst3::Steinberg::IPluginFactory;
 use vst3::Steinberg::{
@@ -60,12 +60,12 @@ enum Role {
 }
 
 impl Role {
-    fn id(self, desc: &Descriptor) -> TUID {
+    fn id(self, desc: &Metadata) -> TUID {
         let mut id = match self {
             Self::Processor => *b"rs____.audioProc",
             Self::Controller => *b"rs____.paramCtrl",
         };
-        // Descriptor construction verifies the six-byte rs-prefixed fourCC.
+        // Metadata construction verifies the six-byte rs-prefixed fourCC.
         id[..6].copy_from_slice(desc.id.as_bytes());
         id.map(|b| b as c_char)
     }
@@ -79,20 +79,18 @@ impl Class for Factory {
     type Interfaces = (IPluginFactory2,);
 }
 
-impl Factory {
-    fn class_info(&self, index: i32) -> Option<PClassInfo> {
-        let (role, category) = match index {
-            0 => (Role::Processor, COMPONENT),
-            1 => (Role::Controller, CONTROLLER),
-            _ => return None,
-        };
-        Some(PClassInfo {
-            cid: role.id(self.desc),
-            name: ascii(&self.desc.plugin_name()),
-            category: ascii(category),
-            cardinality: PClassInfo_::ClassCardinality_::kManyInstances as i32,
-        })
-    }
+fn class_info(desc: &Metadata, index: i32) -> Option<PClassInfo> {
+    let (role, category) = match index {
+        0 => (Role::Processor, COMPONENT),
+        1 => (Role::Controller, CONTROLLER),
+        _ => return None,
+    };
+    Some(PClassInfo {
+        cid: role.id(desc),
+        name: ascii(&desc.plugin_name()),
+        category: ascii(category),
+        cardinality: PClassInfo_::ClassCardinality_::kManyInstances as i32,
+    })
 }
 
 impl IPluginFactoryTrait for Factory {
@@ -116,7 +114,7 @@ impl IPluginFactoryTrait for Factory {
     }
 
     unsafe fn getClassInfo(&self, index: i32, info: *mut PClassInfo) -> tresult {
-        let Some(class) = self.class_info(index) else {
+        let Some(class) = class_info(self.desc, index) else {
             return kInvalidArgument;
         };
         if info.is_null() {
@@ -169,7 +167,7 @@ impl IPluginFactoryTrait for Factory {
 
 impl IPluginFactory2Trait for Factory {
     unsafe fn getClassInfo2(&self, index: i32, info: *mut PClassInfo2) -> tresult {
-        let Some(class) = self.class_info(index) else {
+        let Some(class) = class_info(self.desc, index) else {
             return kInvalidArgument;
         };
         if info.is_null() {
@@ -226,6 +224,9 @@ pub fn factory(desc: &'static Descriptor) -> *mut IPluginFactory {
 }
 
 #[cfg(test)]
+pub mod fixtures;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use airwindows_catalog::CATALOG;
@@ -240,13 +241,11 @@ mod tests {
     #[test]
     fn factory_indices_match_class_ids_and_exclude_out_of_range_values() {
         for desc in CATALOG {
-            let factory = Factory { desc };
-            assert!(factory.class_info(-1).is_none());
-            assert!(factory.class_info(2).is_none());
+            assert!(class_info(desc, -1).is_none());
+            assert!(class_info(desc, 2).is_none());
             for (index, role) in [(0, Role::Processor), (1, Role::Controller)] {
-                let info = factory
-                    .class_info(index)
-                    .expect("every effect must expose both VST3 classes");
+                let info =
+                    class_info(desc, index).expect("every effect must expose both VST3 classes");
                 assert_eq!(info.cid, role.id(desc), "{} {role:?}", desc.name);
                 let name = format!("rs{}", desc.name);
                 assert!(name.len() < info.name.len());

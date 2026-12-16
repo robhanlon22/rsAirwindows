@@ -2,9 +2,26 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Standalone library migration
+
+The metadata-only catalog produced the same 411,554 bytes of JSON as `c0a54b34e`. Neither the documentation exporter nor the packaging tool depends on a processor crate. Each of the 570 AU libraries and 570 VST3 libraries had only the expected [compiler inputs](macos/src/build.rs) and [exports](macos/src/bundle.rs). Both archives matched the staged binaries.
+
+I first checked eight processors spanning fixed and variable latency, mono and stereo, clipping, gain, silence and controls with discrete choices. I then compared all 570 AU and VST3 bundles to the previous Rust implementations. The [schedule](validation/src/schedule.rs) exercised 64 blocks per rate at 44.1, 48, 88.2, 96, 132.3 and 192 kHz, followed by reset and replay. All 10,260 streams matched the previous processors at the host boundary. In the 6,840 VST3 streams, the existing adapter converted 2,025,224 negative zeros and 32,562 subnormals to positive zero. This explained every difference from the raw Rust sample bits. Reported latency matched on every block.
+
+Each [processor test executable](validation/src/checks.rs) also compared the signed bundles with its own Rust kernel. All 1,140 checks passed. The [float comparison](validation/host/tests/formats.rs) found identical AU and VST3 sample bits before and after reset. The [native tests](validation/host/tests/native/) passed the seven-rate automation sweep and 512-block stress run. Apple’s `auval` passed all 570 installed Audio Units. These are offline checks and do not measure listening quality or DAW callback deadlines.
+
+All 6,642 corrected C++ reference cases passed with both debug libraries and signed release bundles at the existing absolute tolerance of `1e-7`. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
+
+| Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
+|---|---:|---:|---:|---:|
+| Debug | 541 | 3.6864e-11 | 530 | 4.8169e-8 |
+| Release | 521 | 6.4449e-10 | 529 | 4.8169e-8 |
+
+With the fork’s intentional signal corrections disabled, 166 effects in the first profile and 161 in the second exceeded tolerance, covering 171 distinct effects. The C++ harness retains the safety guards in both runs.
+
 ## Silence and retuning in the console strips
 
-The [console tests](catalog/tests/console_history.rs) exercise flat EQ, tape bypass, crossfades, frequency steps and digital silence on one or both channels. In a separate set of 320 renders at 44.1 and 192 kHz in both precisions, one instance played a note and another received silence. After 65,536 silent frames the largest difference as controls returned fell from 10.489 to below 0.000000056. The largest absolute peak during that return was below 0.0000008. A further 48 cases set both low frequency controls to 0, 0.00001 or 0.005. The largest difference on reopening fell from 3.449 to below 0.000000001. An audible cutoff still allows the filter to ring.
+The [console tests](validation/host/tests/native/console_history.rs) exercise flat EQ, tape bypass, crossfades, frequency steps and digital silence on one or both channels. In a separate set of 320 renders at 44.1 and 192 kHz in both precisions, one instance played a note and another received silence. After 65,536 silent frames the largest difference as controls returned fell from 10.489 to below 0.000000056. The largest absolute peak during that return was below 0.0000008. A further 48 cases set both low frequency controls to 0, 0.00001 or 0.005. The largest difference on reopening fell from 3.449 to below 0.000000001. An audible cutoff still allows the filter to ring.
 
 At positive Crush settings, rounding down even a tiny negative sample can produce a whole quantizer step. The [Crush bank](dsp/src/filters/crush.rs) checks the original input separately for each channel. Once the signal drops below the input guard, it waits 256 frames and fades the quantized drive over 512 frames. The output resonator finishes ringing. The first real sample immediately restores the full drive. Low-level noise on a recording can still become loud.
 
@@ -14,7 +31,7 @@ Against the previous build, 84 of 6,840 optimized renders changed, confined to H
 
 ## Tape controls across pauses and changes in drive
 
-The [tape tests](catalog/tests/tape_decay.rs) play a note, turn a stage off for 65,536 silent frames and restore it with silence still coming in. In a separate render at 44.1 and 192 kHz I compared both precisions against an instance that received silence throughout.
+The [tape tests](validation/host/tests/native/tape_decay.rs) play a note, turn a stage off for 65,536 silent frames and restore it with silence still coming in. In a separate render at 44.1 and 192 kHz I compared both precisions against an instance that received silence throughout.
 
 | Control restored | Largest difference before the fix |
 | --- | ---: |
@@ -28,11 +45,11 @@ All 112 off-and-on comparisons matched the silent control for the next 4,096 fra
 
 At minimum Bias each stage could hold a small DC offset as the new sample's weight fell toward zero. Below one 16-bit step the blend now follows the input more closely. In 336 comparisons of the six tape processors and TapeBias, I varied Bias, rate, precision and the signal after a loud note. After 65,536 frames the difference from an unprimed processor fell from 0.000114 to below 1e-12 on silence and on a 0.00001-peak signal. Stronger signals can still exhibit the long decay of underbias.
 
-The [gain regression](catalog/tests/precision.rs) compares the left channel of ToTape9 and ToTape9Mono with Flutter and HeadBmp off. Only the upstream mono AU applied Input a second time after hysteresis. With a 0.001-peak signal at 48 kHz, removing that stage changed RMS level by +27.96 dB at 0.1, +12.04 dB at 0.25, 0 dB at 0.5 and −12.04 dB at 1. These are signal-dependent changes. Across 360 mono and stereo comparisons of versions 7–9, the largest difference after the fix was below 5.45e-8.
+The [gain regression](validation/host/tests/native/precision.rs) compares the left channel of ToTape9 and ToTape9Mono with Flutter and HeadBmp off. Only the upstream mono AU applied Input a second time after hysteresis. With a 0.001-peak signal at 48 kHz, removing that stage changed RMS level by +27.96 dB at 0.1, +12.04 dB at 0.25, 0 dB at 0.5 and −12.04 dB at 1. These are signal-dependent changes. Across 360 mono and stereo comparisons of versions 7–9, the largest difference after the fix was below 5.45e-8.
 
 ## Bass and tape filters after automation
 
-The [subsonic tests](catalog/tests/subsonic.rs) cover sustained notes, clearing and reopening controls, and a quiet signal after a loud note. The 26 filter memories now decay with the resonators as the input envelope drops below one 16-bit step. FromTape also releases nearly closed filters while audio is playing. ToTape5 ages unused head delay slots after 2,048 frames.
+The [subsonic tests](validation/host/tests/native/subsonic.rs) cover sustained notes, clearing and reopening controls, and a quiet signal after a loud note. The 26 filter memories now decay with the resonators as the input envelope drops below one 16-bit step. FromTape also releases nearly closed filters while audio is playing. ToTape5 ages unused head delay slots after 2,048 frames.
 
 For the 192 kHz cases below I compared 16,384 frames of stereo audio followed by 131,072 silent frames against a silent run with identical controls. The tones peaked at 0.8 on the left and 0.66 on the right.
 
@@ -50,7 +67,7 @@ All 240 comparisons across five buffer sizes, six rates and two precisions match
 
 ## Bass resonance after a note
 
-The [bass tests](catalog/tests/bass.rs) cover sustained bass, raising the output as a note ends, quiet opposite inputs and closing both FathomFive inputs. I also compared a 32,768-frame signal followed by 262,144 silent frames with an otherwise identical silent run. Each processor ran with seven control patterns, two levels, two rates and both precisions.
+The [bass tests](validation/host/tests/native/bass.rs) cover sustained bass, raising the output as a note ends, quiet opposite inputs and closing both FathomFive inputs. I also compared a 32,768-frame signal followed by 262,144 silent frames with an otherwise identical silent run. Each processor ran with seven control patterns, two levels, two rates and both precisions.
 
 - **BassKit** could get louder during the pause. At 192 kHz the 0.9-peak signal played at the defaults. On the first silent block I set Drive, BassOut and SubOut to maximum and Voicing to minimum. The peak during the pause fell from 13.25 to 3.26. All 56 runs matched the silent comparison from frame 16,384 of the pause. The highest peak across all settings was 4.60.
 - **FathomFive** stepped past zero each time the DC correction exceeded the remaining signal. At 44.1 kHz and maximum controls, a silent run still produced a peak of 0.000614 in the last 16,384 of 524,288 frames after a 16,384-frame lead-in. Tapering the step and clearing tiny filter histories brought that peak to zero. The largest difference from the silent comparison after 16,384 frames in the 56 runs was below 0.000000005.
@@ -59,7 +76,7 @@ In 6,840 optimized renders, only the 24 BassKit and FathomFive cases changed. Du
 
 ## Control behavior in 32-bit and 64-bit sessions
 
-Six [precision tests](catalog/tests/precision.rs) and a [bass release test](catalog/tests/bass.rs) failed on the previous code. I also compared the output of both precisions on the same float inputs in 257-frame calls, with 11 settings, six rates and two levels per processor. Of 1,188 comparisons, 636 previously differed by more than 0.00001. None do now. The largest remaining absolute difference was 0.00000128. DustBunny matched bit for bit. Highpass2 and VerbThic were included as checks on the shared code.
+Six [precision tests](validation/host/tests/native/precision.rs) and a [bass release test](validation/host/tests/native/bass.rs) failed on the previous code. I also compared the output of both precisions on the same float inputs in 257-frame calls, with 11 settings, six rates and two levels per processor. Of 1,188 comparisons, 636 previously differed by more than 0.00001. None do now. The largest remaining absolute difference was 0.00000128. DustBunny matched bit for bit. Highpass2 and VerbThic were included as checks on the shared code.
 
 | Processor | Symptom | Change |
 | --- | --- | --- |
@@ -76,7 +93,7 @@ Only 54 of 6,840 optimized renders changed across the seven affected processors.
 
 ## Repeat timing and decay
 
-[The continuity tests](catalog/tests/continuity.rs) compare a render in 1,024-frame calls with splits of 1, 31 and 257 frames. The first differences before the fixes landed at frame 2,536 in NonlinearSpace, 3,417 in kCosmos and 21,965 in PitchDelay.
+[The continuity tests](validation/host/tests/native/continuity.rs) compare a render in 1,024-frame calls with splits of 1, 31 and 257 frames. The first differences before the fixes landed at frame 2,536 in NonlinearSpace, 3,417 in kCosmos and 21,965 in PitchDelay.
 
 For longer tests I rendered two tones per channel followed by silence for a total of 65,536 frames. Each processor ran at six rates, six settings and both precisions. The table gives the largest absolute difference when only the buffer size changed.
 
@@ -93,7 +110,7 @@ Across 6,840 optimized renders, 19 changed in PitchDelay, NonlinearSpace and kCo
 
 ## Delay history under automation
 
-The [delay tests](catalog/tests/delay_history.rs) check what happens at zero offset, at a change of direction and when a short delay grows again. In Golem I switched between microphones and moved away from zero Offset. In Wider I moved Center away from Width. The controls after the switch matched a second instance that had used the new delay all along. All 1,728 comparisons at six rates and both precisions now match exactly. Previously, Golem could read the opposite channel or lose the previous note, and Wider could lose a side transient. The largest differences were 0.405 and 0.476 respectively.
+The [delay tests](validation/host/tests/native/delay_history.rs) check what happens at zero offset, at a change of direction and when a short delay grows again. In Golem I switched between microphones and moved away from zero Offset. In Wider I moved Center away from Width. The controls after the switch matched a second instance that had used the new delay all along. All 1,728 comparisons at six rates and both precisions now match exactly. Previously, Golem could read the opposite channel or lose the previous note, and Wider could lose a side transient. The largest differences were 0.405 and 0.476 respectively.
 
 With ChorusEnsemble fully wet and Range at 0, 0.015 or 0.04, a 0.25 click produced a second hit near sample 8,175 in all 540 checks. The largest late peak fell from 0.2443 to below 0.000438. Another 360 cases at 0.1 and 0.5 had no such repeat in either build.
 
@@ -103,21 +120,21 @@ The optimized comparison found 64 changed renders across these six processors. T
 
 ## Bass gain and reactivated stages
 
-The [SubTight regression](catalog/tests/idle_stages.rs) raises Steep from minimum to maximum at the end of a 54 Hz tone with Trim at its default. At 44.1 kHz in double precision, a 0.0001-peak tone left a peak of 1.109 in the silence that followed. The new peak is below 0.000026. At 0.1 input the peak fell from 4.0 to 0.0272 or less. Each additional stage doubles the small-signal gain at DC. The input already accounts for the selected slope. Stored audio now loses a factor of two for each added stage.
+The [SubTight regression](validation/host/tests/native/idle_stages.rs) raises Steep from minimum to maximum at the end of a 54 Hz tone with Trim at its default. At 44.1 kHz in double precision, a 0.0001-peak tone left a peak of 1.109 in the silence that followed. The new peak is below 0.000026. At 0.1 input the peak fell from 4.0 to 0.0272 or less. Each additional stage doubles the small-signal gain at DC. The input already accounts for the selected slope. Stored audio now loses a factor of two for each added stage.
 
 I compared 2,592 runs at six rates in both precisions with blocks of 1, 7, 32, 127, 512 and 1,024 frames. The control stayed at maximum, alternated endpoints, swept or jumped to pseudorandom settings. All 648 fixed runs had identical peaks and energy. At default Trim with 0.1-peak input, 192 of 216 moving runs exceeded full scale before the change and none after it. The new maximum was 0.2893 or less. At maximum Trim, 50 of 216 moving runs still exceeded full scale. Both fixed and moving settings reached 2.928 in this test.
 
-Across 1,440 [depth and window comparisons](catalog/tests/idle_stages.rs) in 14 processors, I compared the same render with and without a previous note. After 16,384 silent frames, 1,408 differences exceeded `1e-7`. The new maximum is below `5.42e-8`. All 288 separate [BiquadHiLo comparisons](plugins/biquad_hi_lo/src/lib.rs) now match exactly. The previous peaks were 0.5636 for the high-pass and 0.4807 for the low-pass. A short bypass still clears just the first of the three sections.
+Across 1,440 [depth and window comparisons](validation/host/tests/native/idle_stages.rs) in 14 processors, I compared the same render with and without a previous note. After 16,384 silent frames, 1,408 differences exceeded `1e-7`. The new maximum is below `5.42e-8`. All 288 separate [BiquadHiLo comparisons](plugins/biquad_hi_lo/src/lib.rs) now match exactly. The previous peaks were 0.5636 for the high-pass and 0.4807 for the low-pass. A short bypass still clears just the first of the three sections.
 
 The shared bass filter clears its remaining state before reaching subnormal values. In the optimized ClearCoat comparison, 64 samples at 192 kHz in double precision changed from at most `3.17e-321` in magnitude to zero. The console and plate renders matched bit for bit. In total, 181 of 6,840 renders changed across 16 processors. Latencies matched throughout.
 
 ## Smoothing and inactive filter stages
 
-I compared one uninterrupted call per control change against calls of 1, 32, 127 and 512 frames. The signal and automation were identical at six rates in both precisions. In Capacitor, Capacitor2, VoiceTrick and Tremolo, 48 of 192 starts and 576 of 672 later moves differed by more than `1e-7`. The largest difference was 0.08365 or less. All 864 comparisons now match exactly. The [continuity tests](catalog/tests/continuity.rs) check both the loaded settings and later changes.
+I compared one uninterrupted call per control change against calls of 1, 32, 127 and 512 frames. The signal and automation were identical at six rates in both precisions. In Capacitor, Capacitor2, VoiceTrick and Tremolo, 48 of 192 starts and 576 of 672 later moves differed by more than `1e-7`. The largest difference was 0.08365 or less. All 864 comparisons now match exactly. The [continuity tests](validation/host/tests/native/continuity.rs) check both the loaded settings and later changes.
 
-I also closed a cutoff while a signal was still playing and then rendered 131,072 silent frames. Across AngleFilter, the two Capacitors and VoiceTrick, all 288 cases previously held a peak above `1e-7` in the last 4,096 frames. The highest peak fell from 0.125 to below `5.45e-8`. In 72 additional [CStrip2 cutoff tests](catalog/tests/closed_filters.rs), the largest peak fell from 0.29236 to below `5.45e-8`.
+I also closed a cutoff while a signal was still playing and then rendered 131,072 silent frames. Across AngleFilter, the two Capacitors and VoiceTrick, all 288 cases previously held a peak above `1e-7` in the last 4,096 frames. The highest peak fell from 0.125 to below `5.45e-8`. In 72 additional [CStrip2 cutoff tests](validation/host/tests/native/closed_filters.rs), the largest peak fell from 0.29236 to below `5.45e-8`.
 
-In the [idle history tests](catalog/tests/idle_stages.rs), a stage can pause briefly and still resume with the same feedback. After 2,048 inactive frames, the stage discards its history on re-entry. Each stage has its own timer. ZRegion2 keeps interpolating its tuning even while a section is idle.
+In the [idle history tests](validation/host/tests/native/idle_stages.rs), a stage can pause briefly and still resume with the same feedback. After 2,048 inactive frames, the stage discards its history on re-entry. Each stage has its own timer. ZRegion2 keeps interpolating its tuning even while a section is idle.
 
 For the 15 X and Z filters, I compared runs with and without a previous note, varying the reduced depth, the first block length, the sample rate and the precision. Restoring full depth after 16,384 silent frames produced a difference above 0.001 in 1,406 of 1,440 cases. Now none exceed that level. The largest difference fell from 1.455 to 0.000525 or less. After 131,072 silent frames the maximum was below `6.70e-12`. The still-active DC blockers can ring longer than the bypassed stages.
 
@@ -127,7 +144,7 @@ Of 6,840 optimized renders, only the 276 cases for these 23 processors changed. 
 
 ## First note with a loaded preset
 
-The [startup tests](catalog/tests/startup.rs) check 17 more effects at non-default settings. With Output at zero, Dattorro, Donut, Fracture2, Suzan and ZAcidLowpass could pass part of a note. Galactic2 passed dry signal at full Wetness. The tests also check reset.
+The [startup tests](validation/host/tests/native/startup.rs) check 17 more effects at non-default settings. With Output at zero, Dattorro, Donut, Fracture2, Suzan and ZAcidLowpass could pass part of a note. Galactic2 passed dry signal at full Wetness. The tests also check reset.
 
 I rendered 1,024 frames of a 997 Hz cosine at 0.125 peak and compared blocks of 32, 127 and 512 against one-frame calls. Across six rates and both precisions, 1,656 of 2,016 comparisons exceeded `1e-7` before the fix and none after. The largest difference fell from 1.2432 to less than `1.25e-13`. The highest peak in 180 muted cases fell from 0.12443 to less than `5.45e-8`. The same check on the first 1,024 frames of 36 full-wet Galactic2 renders went from 0.09357 to less than `5.45e-8`.
 
@@ -135,7 +152,7 @@ Of 6,840 optimized renders, only 32 starts with 512-frame buffers at 88.2 kHz ch
 
 ## Console levels at playback start
 
-The [console tests](catalog/tests/startup.rs) cover 26 processors. A fader, input or master loaded at zero could pass audio for the duration of the first buffer. Repeating the test after reset exposed the same issue. The first level now initializes the ramp, and a later move from zero still takes a full block.
+The [console tests](validation/host/tests/native/startup.rs) cover 26 processors. A fader, input or master loaded at zero could pass audio for the duration of the first buffer. Repeating the test after reset exposed the same issue. The first level now initializes the ramp, and a later move from zero still takes a full block.
 
 I compared one-frame calls with blocks of 32, 127 and 512 frames using a 997 Hz cosine at 0.125 peak. Four control sets, six rates and both precisions gave 3,744 comparisons. Previously 3,492 exceeded `1e-7`. The largest difference fell from 2.379 to `2.30e-14` or less. All 936 muted cases used to exceed `1e-6`. The largest remaining output was `5.45e-8` or less.
 
@@ -145,7 +162,7 @@ Of 6,840 optimized renders, only the 52 starts with 512-frame buffers for these 
 
 ## First buffer of a filter
 
-The [filter regression](catalog/tests/retuning.rs) sends a click at the first frame after a reset. Previously the response depended on the first buffer length. At 44.1 kHz, a 0.125 click through YLowpass peaked at 0.02003 with one-frame calls and 0.00000272 with 256-frame calls. The output now peaks at 0.02003 in both cases.
+The [filter regression](validation/host/tests/native/retuning.rs) sends a click at the first frame after a reset. Previously the response depended on the first buffer length. At 44.1 kHz, a 0.125 click through YLowpass peaked at 0.02003 with one-frame calls and 0.00000272 with 256-frame calls. The output now peaks at 0.02003 in both cases.
 
 A separate sweep tested Isolator2, Isolator3, the four smoothed Y filters and the five second-generation Z filters. It compared an impulse and a 997 Hz cosine with one-frame calls against blocks of 32, 127, 256, 512 and 2,048 frames. With default and alternate controls, both precisions and five rates, 2,100 of 2,200 comparisons exceeded `1e-7` before the fix. None do now. The largest difference fell from 0.7933 to `7.46e-9` or less. Interpolating equal coefficients can still round the last bit differently.
 
@@ -153,7 +170,7 @@ The previous Rust and C++ comparisons started every render with a single frame, 
 
 ## First notes and console compression
 
-The [startup regressions](catalog/tests/console_filters.rs) check an immediate transient, the first transient after reset, and opening a fader that starts at zero. At 44.1 and 192 kHz a 0.125 click vanished on startup in ConsoleR, ConsoleX3, their mono versions, all four PurestConsole4 variants, Spiral3 and Weave. TapeHack3 passed the dry click even at full wet. With initial control histories set from the first block, the left channel of ConsoleR now starts at 0.1941 and ConsoleX3 at 0.1946. Both match the click after silence. Later fader changes still follow the smoothing clock.
+The [startup regressions](validation/host/tests/native/console_filters.rs) check an immediate transient, the first transient after reset, and opening a fader that starts at zero. At 44.1 and 192 kHz a 0.125 click vanished on startup in ConsoleR, ConsoleX3, their mono versions, all four PurestConsole4 variants, Spiral3 and Weave. TapeHack3 passed the dry click even at full wet. With initial control histories set from the first block, the left channel of ConsoleR now starts at 0.1941 and ConsoleX3 at 0.1946. Both match the click after silence. Later fader changes still follow the smoothing clock.
 
 A separate comparison gave ConsoleX3 and ConsoleX3Mono 16,384 silent frames, then a cosine at 0.92 peak. Identical signals and controls were split into blocks of 1, 32, 127 or 512 samples and compared with blocks of 2,048. The largest sample difference was 0.8092 with fixed controls and 1.0029 with automation. All 384 comparisons now match exactly at 44.1 and 192 kHz in both precisions. The detector, threshold and mix use the same per-sample control values. ConsoleR still uses the peak of each input block by design.
 
@@ -169,7 +186,7 @@ With the fix both blocks kept the original samples and the saved chunk matched t
 
 ## Almost closed filters
 
-The [cutoff tests](catalog/tests/closed_filters.rs) check a move from fully open to zero or a small positive value. The new cases exercise 44 control settings at two rates and both precisions. A separate sweep of 43 of these settings at eight positive values used 512 driven frames followed by 131,072 silent frames. In the final 4,096 frames, 696 of 1,376 cases exceeded a peak of 0.0002 before the fix and 94 after. Repeating those 94 cases with 2,097,152 silent frames left eight over threshold, all in Noise with sustained generation enabled.
+The [cutoff tests](validation/host/tests/native/closed_filters.rs) check a move from fully open to zero or a small positive value. The new cases exercise 44 control settings at two rates and both precisions. A separate sweep of 43 of these settings at eight positive values used 512 driven frames followed by 131,072 silent frames. In the final 4,096 frames, 696 of 1,376 cases exceeded a peak of 0.0002 before the fix and 94 after. Repeating those 94 cases with 2,097,152 silent frames left eight over threshold, all in Noise with sustained generation enabled.
 
 To separate new noise from old filter history, two instances received the same signal and random sequence. One started with HighCut at 1 and moved to 0.01. The other stayed at 0.01. With maximum Decay, the difference after 131,072 silent frames fell from 0.043945 to less than 0.000000072. All five standard Noise renders match the C++ output exactly.
 
@@ -179,7 +196,7 @@ At 132.3 kHz, the old C++ fixtures for ChimeyGuitar, ChimeyGuitar2, PointyGuitar
 
 ## Float range and feedback recovery
 
-The [float tests](catalog/tests/float_range.rs) exercise the largest finite 32-bit input, the next note, both channels and both host precisions. A separate offline check covered all 570 effects with four input and control patterns at 44.1 or 192 kHz. Each case ran for 96 blocks of 129 samples. The first two blocks included a spike or sustained overload, then silence and a 0.25 peak tone. Never route this signal to speakers.
+The [float tests](validation/host/tests/native/float_range.rs) exercise the largest finite 32-bit input, the next note, both channels and both host precisions. A separate offline check covered all 570 effects with four input and control patterns at 44.1 or 192 kHz. Each case ran for 96 blocks of 129 samples. The first two blocks included a spike or sustained overload, then silence and a 0.25 peak tone. Never route this signal to speakers.
 
 Before this change, 321 effects returned nonfinite samples on the single-precision path and ten on the double-precision path. Five still returned invalid samples in block 96. All 4,560 cases now produce finite samples. Finite samples can still be far above full scale.
 
@@ -189,7 +206,7 @@ The prime and complementary tap positions are now calculated at compile time. Al
 
 ## Resonant boosts and nonlinear overload
 
-The [overload tests](catalog/tests/overload.rs) cover both precisions, including dry and half-wet comparisons and a 0.25 peak input below the nonlinear guard thresholds. An offline sweep used 257-frame blocks, seven control settings, six signals and rates of 44.1 and 192 kHz. These are the highest measured absolute samples with a full-scale input.
+The [overload tests](validation/host/tests/native/overload.rs) cover both precisions, including dry and half-wet comparisons and a 0.25 peak input below the nonlinear guard thresholds. An offline sweep used 257-frame blocks, seven control settings, six signals and rates of 44.1 and 192 kHz. These are the highest measured absolute samples with a full-scale input.
 
 | Processor | Before | After | Worst trigger |
 | --- | ---: | ---: | --- |
@@ -206,7 +223,7 @@ After 32 driven blocks and 992 silent blocks, the highest remaining peak through
 
 ## Cutoff automation and idle poles
 
-At 192 kHz, the [filter tests](catalog/tests/console_filters.rs) feed a steady level, lower the cutoff and switch to silence or a tone. With Hipass at 0.001, Cabs2 still added −0.5 to a 0.125 peak tone after 65,536 frames. At Lowpass 0.01, the output stayed at +0.5. In a longer run of the same test across ten processors and both precisions, the largest silent peak in the last 2,048 frames was below 0.000000082. The largest offset on the tone after moving the high-pass control was below 0.000000001.
+At 192 kHz, the [filter tests](validation/host/tests/native/console_filters.rs) feed a steady level, lower the cutoff and switch to silence or a tone. With Hipass at 0.001, Cabs2 still added −0.5 to a 0.125 peak tone after 65,536 frames. At Lowpass 0.01, the output stayed at +0.5. In a longer run of the same test across ten processors and both precisions, the largest silent peak in the last 2,048 frames was below 0.000000082. The largest offset on the tone after moving the high-pass control was below 0.000000001.
 
 Raising LowpasQ or HipassQ after 16,384 silent frames in ConsoleX3 and ConsoleX3Mono could replay a peak of 0.677. The new peak was below 0.00000009. [Stage tests](dsp/src/filters/angle.rs) check that 2,047 idle frames preserve the history and 2,048 retire it.
 
@@ -216,7 +233,7 @@ In the optimized comparison, 86 of 5,700 renders changed across nine processors.
 
 ## Expansion and stacked gain
 
-The [overload tests](catalog/tests/overload.rs) cover the first transient, reset, moderate expansion, clean trim and returning to center for a single frame with either detector active. At 44.1 kHz, with a first input of 0.25, 0 dB trim, maximum Point and minimum Reaction Speed, Point produced 249.997 before the change and 0.999 after it. With the same input and maximum Trim, four EQ boosts, minimum Thresh, maximum Attack and maximum Fader, ConsoleX2Pre produced 1,152 before and 15.944 after.
+The [overload tests](validation/host/tests/native/overload.rs) cover the first transient, reset, moderate expansion, clean trim and returning to center for a single frame with either detector active. At 44.1 kHz, with a first input of 0.25, 0 dB trim, maximum Point and minimum Reaction Speed, Point produced 249.997 before the change and 0.999 after it. With the same input and maximum Trim, four EQ boosts, minimum Thresh, maximum Attack and maximum Fader, ConsoleX2Pre produced 1,152 before and 15.944 after.
 
 The shared [curve](dsp/src/clip.rs) stays linear up to a positive knee, then approaches twice the knee with matching slope at the join. Point applies it to the detector ratio with a knee of 2. ConsoleX2Pre applies it to the signed output with a knee of 8. These are deliberate changes to high-gain sounds. **Neither guarantees output below full scale.**
 
@@ -224,7 +241,7 @@ In an offline stress test at 44.1, 96 and 192 kHz, blocks of 1 to 257 frames alt
 
 ## Retuning across host buffers
 
-ResEQ and PocketVerbs used to count host calls to update their response. In [the same passage](catalog/tests/continuity.rs) played in one-frame and 1,024-frame blocks, the first differences occurred at offsets 3 and 4. All three new tests failed against the previous revision. Both precisions now match exactly with 1, 31, 257 and 1,024 frames, including Size moves during a pending change in each of the six reverb modes.
+ResEQ and PocketVerbs used to count host calls to update their response. In [the same passage](validation/host/tests/native/continuity.rs) played in one-frame and 1,024-frame blocks, the first differences occurred at offsets 3 and 4. All three new tests failed against the previous revision. Both precisions now match exactly with 1, 31, 257 and 1,024 frames, including Size moves during a pending change in each of the six reverb modes.
 
 - [ResEQ](plugins/res_eq/src/lib.rs) updates two taps per sample and finishes all 59 in 30 frames. A unit impulse checks each active coefficient from startup through the final reflection. The cursor continues to rotate when the response is current.
 - [PocketVerbs](plugins/pocket_verbs/src/lib.rs) initializes every delay before writing the first note. Later changes visit one stage per sample from Z to A. The lookup table matches the original divisor search for every starting length in each stage. The [reverse allpass test](dsp/src/reverb/delay.rs) compares 80,000 frames of rapid changes and resets against physically clearing the played suffix. It includes repeated lengths, which preserve the full tail.
@@ -242,7 +259,7 @@ Only the 20 optimized renders of these two processors changed across five rates 
 
 ## Block continuity
 
-[These tests](catalog/tests/continuity.rs) send two different tones to each channel with one silent block between phrases. After a common first block, they compare 1,024-frame buffers with chunks of 1, 31 and 257 frames at steady settings. All six processors now return identical samples in each precision. Genuine changes to Fracture2 Drive still ramp across the block.
+[These tests](validation/host/tests/native/continuity.rs) send two different tones to each channel with one silent block between phrases. After a common first block, they compare 1,024-frame buffers with chunks of 1, 31 and 257 frames at steady settings. All six processors now return identical samples in each precision. Genuine changes to Fracture2 Drive still ramp across the block.
 
 In a separate 24-block comparison, switching from 1,024 frames to one changed Surge and SurgeMono by as much as 1.94 at 44.1 kHz and PurestWarm2 by 0.54 at 192 kHz. The first kCosmos difference above the C++ tolerance at 44.1 kHz fell on frame 15,503, beyond the old test. Its reference now includes 32,768 extra frames of decay.
 
@@ -250,7 +267,7 @@ Of 5,700 optimized renders at five rates, 46 changed across kCosmos, OneCornerCl
 
 ## Level detector windows
 
-[Independent tests](catalog/tests/envelopes.rs) check the recent input levels without relying on the C++ generator. Before the fixes, PowerSag2 at maximum Range and Inv/Wet returned a steady 0.5 input at 0.5. One step below maximum it returned about 0.0078. Now the longest window settles at 0.0078125. A Range change reads the new window on the first frame, including after overload.
+[Independent tests](validation/host/tests/native/envelopes.rs) check the recent input levels without relying on the C++ generator. Before the fixes, PowerSag2 at maximum Range and Inv/Wet returned a steady 0.5 input at 0.5. One step below maximum it returned about 0.0078. Now the longest window settles at 0.0078125. A Range change reads the new window on the first frame, including after overload.
 
 [PowerSag2](plugins/power_sag2/src/lib.rs) keeps a tree of stereo sums. Writing one frame updates 14 ancestors. A direct sum test checks every width from 1 to 16,384 before and after wrap. Storage rose from 256 to 512 KiB. In a local optimized benchmark at 192 kHz, alternating all controls between their endpoints took 0.88% of the available time for one-frame calls, up from 0.43%. For 32-frame calls the median was 0.39%, up from 0.15%.
 
@@ -260,7 +277,7 @@ All four signal regressions failed before the changes and passed afterward. Only
 
 ## Reflections and filter history
 
-The [delay tests](catalog/tests/delay_history.rs) failed in seven ways before these fixes. BrightAmbience returned no reflections when a click fell on its first frame or the old wrap point. Moving the click one frame later restored all 17 taps at minimum Sustain. The corrected processor returns 17 at each position. ADClip7 preserves the clipped attack for enhancement and keeps the Float32 second difference finite after maximum Boost. NodeDither subtracts the draw generated exactly 100 frames earlier at maximum Node and 44.1 kHz. At maximum Freq and 96 kHz, Hull counts the oldest sample once in its 2,001-frame average.
+The [delay tests](validation/host/tests/native/delay_history.rs) failed in seven ways before these fixes. BrightAmbience returned no reflections when a click fell on its first frame or the old wrap point. Moving the click one frame later restored all 17 taps at minimum Sustain. The corrected processor returns 17 at each position. ADClip7 preserves the clipped attack for enhancement and keeps the Float32 second difference finite after maximum Boost. NodeDither subtracts the draw generated exactly 100 frames earlier at maximum Node and 44.1 kHz. At maximum Freq and 96 kHz, Hull counts the oldest sample once in its 2,001-frame average.
 
 The two StarChild processors used to retune at each host block. On a 48,000-frame sine input at 44.1 kHz, the difference between 32- and 1,024-frame blocks peaked at 0.092 with Sustain at zero and Grain and Dry/Wet at maximum. The same comparison now gives zero. The tests also compare 31- and 1,024-frame renders in both precisions at 44.1 and 132.3 kHz, and follow the sweep through both turns.
 
@@ -276,7 +293,7 @@ Melt could also turn attenuation into positive feedback. With the same settings 
 
 Against `eb6fc24cf`, the optimized Rust comparison changed only Melt and PurestEcho in 5,700 renders at five rates. All latency values and the other 568 processors matched bit for bit, including SampleDelay and SampleUndelay, which also use the shared [history](dsp/src/delay/history.rs).
 
-A separate sweep compared silence with the smallest positive and negative subnormal at each input precision. It covered 570 processors at 44.1 and 192 kHz with defaults, minimum, midpoint and maximum controls. Previously 24 cases differed by more than 0.000001, including a 0.217 step in DeRez. No cases exceeded that threshold after the [Rust entry points](dsp/src/processor.rs) adopted the same precision checks as the plug-in hosts. The [quantizer tests](catalog/tests/catalog.rs) also check exact output bits.
+A separate sweep compared silence with the smallest positive and negative subnormal at each input precision. It covered 570 processors at 44.1 and 192 kHz with defaults, minimum, midpoint and maximum controls. Previously 24 cases differed by more than 0.000001, including a 0.217 step in DeRez. No cases exceeded that threshold after the [Rust entry points](dsp/src/processor.rs) adopted the same precision checks as the plug-in hosts. The [quantizer tests](validation/host/tests/native/catalog.rs) also check exact output bits.
 
 ## Window automation in PrimeFIR and Silken
 
@@ -303,13 +320,13 @@ Before refreshing the [corrected C++ fixtures](validation/README.md#auditing-beh
 
 | Probe | Observed before the fix | Required result |
 | --- | --- | --- |
-| [Close a filter](catalog/tests/closed_filters.rs) after 512 frames of a half-scale signal | Lowpass2 held 0.346 at an extreme tightness setting. XLowpass repeated an alternating 0.364 at 44.1 kHz. | The last 512 of 16,384 silent frames peak below 0.0002 on both channels at 44.1 and 192 kHz. |
-| [Reopen a stage](catalog/tests/idle_stages.rs) or [close a tape filter](catalog/tests/tape_decay.rs) | Inactive poles could replay an earlier note. Tape emphasis could keep the last low band audible. | A long pause retires dormant stages. Endpoint changes let stored samples decay. |
-| [Start in silence, then drive the other channel](catalog/tests/automation.rs) | Creature reached 0.997 on silence at maximum Drive and Depth. Distance2 produced a 0.123 offset at maximum settings. | The silent channel stays below `1e-7` in both precisions. |
-| [Overload Thunder](catalog/tests/automation.rs) and [Galactic2](plugins/galactic2/src/lib.rs) | Extreme input sent a cubic resonator or feedback filter out of range. | The internal histories stay finite and recover on silence. |
+| [Close a filter](validation/host/tests/native/closed_filters.rs) after 512 frames of a half-scale signal | Lowpass2 held 0.346 at an extreme tightness setting. XLowpass repeated an alternating 0.364 at 44.1 kHz. | The last 512 of 16,384 silent frames peak below 0.0002 on both channels at 44.1 and 192 kHz. |
+| [Reopen a stage](validation/host/tests/native/idle_stages.rs) or [close a tape filter](validation/host/tests/native/tape_decay.rs) | Inactive poles could replay an earlier note. Tape emphasis could keep the last low band audible. | A long pause retires dormant stages. Endpoint changes let stored samples decay. |
+| [Start in silence, then drive the other channel](validation/host/tests/native/automation.rs) | Creature reached 0.997 on silence at maximum Drive and Depth. Distance2 produced a 0.123 offset at maximum settings. | The silent channel stays below `1e-7` in both precisions. |
+| [Overload Thunder](validation/host/tests/native/automation.rs) and [Galactic2](plugins/galactic2/src/lib.rs) | Extreme input sent a cubic resonator or feedback filter out of range. | The internal histories stay finite and recover on silence. |
 | [Repeat an AU value](au/src/kernel.rs) or [schedule VST3 bypass](vst3/src/engine.rs) during a BiquadPlus sweep | A future event shortened the smoothing interval and changed earlier samples. | The wet signal matches an uninterrupted render until an actual control change. |
 
-The [allocation check](catalog/tests/realtime.rs) covers first use, reset, menu changes and one-frame calls at 192 kHz. The [AU](au/src/render/tests.rs) and [VST3](vst3/src/processor.rs) tests also count allocations and frees on host render paths. These checks measure Rust heap activity on the calling thread.
+The [allocation check](validation/src/checks.rs) covers first use, reset, menu changes and one-frame calls at 192 kHz. The [AU](au/src/render/tests.rs) and [VST3](vst3/src/processor.rs) tests also count allocations and frees on host render paths. These checks measure Rust heap activity on the calling thread.
 
 In a local timing probe, repeated one-frame calls at maximum settings used 11% of one sample period for PrimeFIR and 12% for Silken, down from 128% and 138%. Changing both frequency and window on every sample still cost 88% and 71% respectively. Alternating extreme settings took Echojam from 133% to 2% and CreamCoat from 60% to under 1%. These are medians of batches at 192 kHz with no host overhead. They provide no worst-case deadline guarantee.
 
@@ -330,9 +347,9 @@ The [control tests](dsp/src/descriptor.rs) also exercise a three-choice menu who
 Compared with `6526feccc` on the same Mac and toolchain. The [Rust comparator](validation/README.md#comparing-rust-revisions) ran both precisions at 44.1, 48, 96, 132.3 and 192 kHz. Each case covered 32,400 stereo frames and a complete replay after reset. Catalog order and metadata matched.
 
 - **565 of 570** matched bit for bit. BiquadDouble, BiquadStereo, BiquadTriple, Isolator and Isolator3 differed when automated feedback reached the new limits. Removing only those limits in a temporary copy reproduced the original five renders exactly. The optimized build showed the same five differences.
-- **80 longer cases** matched bit for bit over 324,000 frames each, including pitch splices, tape and amplifier histories, console filters and reverb tails. The [channel independence](catalog/tests/independent.rs) and [allocation](catalog/tests/realtime.rs) checks passed.
+- **80 longer cases** matched bit for bit over 324,000 frames each, including pitch splices, tape and amplifier histories, console filters and reverb tails. The [channel independence](validation/host/tests/native/independent.rs) and [allocation](validation/src/checks.rs) checks passed.
 - **All 3,321 upstream cases** passed at the existing `1e-7` tolerance. Peak absolute error was `6.45e-10` or less across 567 double/AU processors and `2.99e-8` or less across 540 single-precision processors. These signals do not exercise every correction.
-- The [seven-rate sweep](catalog/tests/automation.rs) passed 159,600 combinations. The [retuning regressions](catalog/tests/retuning.rs) also exercise half-scale input with 11-frame blocks and unequal intervals between cutoff changes. With the previous code, 28 processors returned nonfinite samples in the 11-frame test. These are numerical checks. The outputs can exceed full scale.
+- The [seven-rate sweep](validation/host/tests/native/automation.rs) passed 159,600 combinations. The [retuning regressions](validation/host/tests/native/retuning.rs) also exercise half-scale input with 11-frame blocks and unequal intervals between cutoff changes. With the previous code, 28 processors returned nonfinite samples in the 11-frame test. These are numerical checks. The outputs can exceed full scale.
 
 At 44.1 kHz, playing 88,199 frames with Time at zero and then one frame at a normalized `0.0005` stalled PitchDelay and TapeDelay2. Both now return on that frame. The [wrap test](dsp/src/delay.rs) checks the exact slots crossed when adding the delay length rounds up to the end of the buffer.
 
@@ -340,23 +357,23 @@ At 44.1 kHz, playing 88,199 frames with Time at zero and then one frame at a nor
 
 ## DSP state and signal paths
 
-The [hall regression](catalog/tests/cathedral.rs) feeds 8,192 frames at ±4,096 into a fully wet processor at 44.1 kHz, followed by six silent blocks without reset. On `672df5072`, kCathedral, kCathedral2 and kGuitarHall produced nonfinite samples that persisted into silence. Bounding the gain in each sub-bass stage fixed all three in both precisions. This test uses an extreme overload.
+The [hall regression](validation/host/tests/native/cathedral.rs) feeds 8,192 frames at ±4,096 into a fully wet processor at 44.1 kHz, followed by six silent blocks without reset. On `672df5072`, kCathedral, kCathedral2 and kGuitarHall produced nonfinite samples that persisted into silence. Bounding the gain in each sub-bass stage fixed all three in both precisions. This test uses an extreme overload.
 
 After isolating those fixes, the [Rust comparison](validation/README.md#comparing-rust-revisions) matched the earlier implementation bit for bit across all 570 processors. Each precision and sample rate covered 32,400 stereo frames plus a replay after reset. The run checked reported latency and both output channels at 44.1, 48, 96, 132.3 and 192 kHz. Longer runs of 324,000 frames per case matched for 38 effects, including the detuners, consoles and reverb tails.
 
-The [independence test](catalog/tests/independent.rs) changed each input separately on all 24 mono processors and SampleUndelay. The opposite channel remained bit-identical through automation and silence. SampleUndelay’s impulse matched its reported delay at all five rates. The allocation test and the seven-rate automation sweep also passed.
+The [independence test](validation/host/tests/native/independent.rs) changed each input separately on all 24 mono processors and SampleUndelay. The opposite channel remained bit-identical through automation and silence. SampleUndelay’s impulse matched its reported delay at all five rates. The allocation test and the seven-rate automation sweep also passed.
 
 ## Plug-in crate migration
 
-Compared all 570 processors with `8de4f87bb`, the last revision before the crate split. The exported catalog matched byte for byte. Each processor rendered three consecutive 257-frame stereo blocks at 44.1 and 96 kHz in both precisions. The first block used the defaults and the next two used different control values. Every output sample matched bit for bit. The separate [seven-rate sweep](catalog/tests/automation.rs) also passed.
+Compared all 570 processors with `8de4f87bb`, the last revision before the crate split. The exported catalog matched byte for byte. Each processor rendered three consecutive 257-frame stereo blocks at 44.1 and 96 kHz in both precisions. The first block used the defaults and the next two used different control values. Every output sample matched bit for bit. The separate [seven-rate sweep](validation/host/tests/native/automation.rs) also passed.
 
 The clean Apple Silicon build produced 570 AUv2 and 570 VST3 bundles. Each compiler input list identified one plug-in crate and the requested format entry point. Every executable exported only the expected factory or bundle symbols and matched its copy in the ZIP. Both native hosts passed all 570 effects at 44.1, 48, 96 and 192 kHz. VST3 covered both precisions. The hosts loaded the builds without installing them.
 
 ## Realtime and overload checks
 
-The [allocation test](catalog/tests/realtime.rs) measured no Rust heap allocations or frees on the calling thread across all 570 processors. It starts after construction and covers the first block, both precision paths, control changes and reset. It does not measure host allocations, operating system calls or deadlines in a DAW.
+The [allocation test](validation/src/checks.rs) measured no Rust heap allocations or frees on the calling thread across all 570 processors. It starts after construction and covers the first block, both precision paths, control changes and reset. It does not measure host allocations, operating system calls or deadlines in a DAW.
 
-The [signal regressions](catalog/tests/automation.rs) switch Dirt’s cutoff every 11 samples and follow a sustained level with polarity reversals and silence. At 44.1 kHz the old Dirt output exceeded 10²⁶ times full scale in this test. The new peak was below 1.5. Console8, FatEQ and ToTape5 returned finite samples throughout the overload and subsequent silence.
+The [signal regressions](validation/host/tests/native/automation.rs) switch Dirt’s cutoff every 11 samples and follow a sustained level with polarity reversals and silence. At 44.1 kHz the old Dirt output exceeded 10²⁶ times full scale in this test. The new peak was below 1.5. Console8, FatEQ and ToTape5 returned finite samples throughout the overload and subsequent silence.
 
 [Distance](plugins/distance/src/lib.rs) stores the detector’s last sample and slope in units set by the Distance control. At 44.1 kHz the endpoints differ by a factor of 161. The automated 96 kHz comparison now uses the [corrected detector](validation/README.md#auditing-behavior-changes). The largest absolute difference from the unmodified upstream version was 0.107 in both precisions.
 
@@ -405,11 +422,11 @@ A separate sweep of all 567 effects used 60 blocks per precision at 47,999.75, 4
 
 | Regression | What the test checks |
 | --- | --- |
-| [Highpass, Lowpass and Shape](catalog/tests/automation.rs) | The returned single-precision samples carry dither. Splitting a buffer at frame 23 keeps Shape's filter response continuous. |
+| [Highpass, Lowpass and Shape](validation/host/tests/native/automation.rs) | The returned single-precision samples carry dither. Splitting a buffer at frame 23 keeps Shape's filter response continuous. |
 | [Logical4](plugins/logical4/src/lib.rs) | The positive detectors in the third compressor stage track their own inputs. |
 | [Meltdown](plugins/meltdown/src/lib.rs) | Each channel approaches its peak at a different frame. Silence around a peak of `1e-12` stays quiet, including in the next block. |
 | [SoftClock3](plugins/soft_clock3/src/lib.rs) | Changing Flavor updates swing at constant tempo. |
-| [Bass feedback](catalog/tests/automation.rs) | BassKit, Deckwrecka and DubSub2 survive a transient and the following silent buffer in both precisions. |
+| [Bass feedback](validation/host/tests/native/automation.rs) | BassKit, Deckwrecka and DubSub2 survive a transient and the following silent buffer in both precisions. |
 | [ChannelX](plugins/channel_x/src/lib.rs) | Sustained overload leaves no runaway bass history. A 128× impulse at partial drive previously overflowed on the next single-precision sample. |
 | [kChamberAR](plugins/k_chamber_ar/src/lib.rs) | The old predelay accessed frame 57,598 in a 48,015-frame buffer. The new tests check both precisions up to the rate transition, reset storage reuse and a wrap less than one floating-point step from the end. |
 | [TapeDelay](plugins/tape_delay/src/lib.rs) | Extending the delay repeats the read position. Shortening it writes to both positions across a wrap. |
@@ -423,7 +440,7 @@ A separate pass against the unmodified Rust baseline found differences only in C
 
 The full comparison used 192 variable-length blocks per precision at each of 44.1, 48, 88.2, 96, 132.3, 144, 176.4 and 192 kHz. It exercised silence, impulses, fixed levels, asymmetric noise, defaults, control endpoints, automation and resets. It also checked catalog order, IDs, channel layouts, defaults, selected display values and latency.
 
-The [automation regressions](catalog/tests/automation.rs) also exercise the plate, quantizer and distance fixes through the public processing interface in both precisions. Separate tests isolate each stage.
+The [automation regressions](validation/host/tests/native/automation.rs) also exercise the plate, quantizer and distance fixes through the public processing interface in both precisions. Separate tests isolate each stage.
 
 | Regression | What the test checks |
 | --- | --- |
@@ -448,7 +465,7 @@ Both native hosts passed all 567 effects at 44.1, 48, 96 and 192 kHz. VST3 cover
 
 ## One-sample lookahead
 
-The [timing regression](catalog/tests/automation.rs) sends an impulse on the last frame of a block. In [27 effects](CHANGELOG.md#one-sample-lookahead) the processed impulse reached the next block while bypass advanced a sample early. Both paths now deliver the impulse on the first frame of the next block. The test covers both precisions and six rates from 44.1 to 192 kHz with tape flutter disabled.
+The [timing regression](validation/host/tests/native/automation.rs) sends an impulse on the last frame of a block. In [27 effects](CHANGELOG.md#one-sample-lookahead) the processed impulse reached the next block while bypass advanced a sample early. Both paths now deliver the impulse on the first frame of the next block. The test covers both precisions and six rates from 44.1 to 192 kHz with tape flutter disabled.
 
 ## AU graph and ResEQ regressions
 
@@ -460,11 +477,11 @@ The [changelog](CHANGELOG.md) lists the behavior changes. The following checks r
 | Connect two instances at 48 kHz, set only the destination output rate, then try source bus 1 | The destination accepted a nonexistent output bus | Reject bus 1, keep bus 0 connected, initialize and render at 48 kHz |
 | Compare ResEQ's default dry mix with host-compensated bypass | VST3 reported one sample of latency and bypass started with silence | Both paths return the current input sample |
 
-The [AU cache tests](au/src/render/tests.rs) count upstream pulls and check retries, output ownership, automation, resets, source changes, frame counts and timestamp validity. The [connection tests](au/src/properties.rs) exercise incompatible formats, failed and short property reads, live replacement and disconnection. The [ResEQ regression](catalog/tests/automation.rs) checks both channels at four sample rates.
+The [AU cache tests](au/src/render/tests.rs) count upstream pulls and check retries, output ownership, automation, resets, source changes, frame counts and timestamp validity. The [connection tests](au/src/properties.rs) exercise incompatible formats, failed and short property reads, live replacement and disconnection. The [ResEQ regression](validation/host/tests/native/automation.rs) checks both channels at four sample rates.
 
 ## Host names
 
-The [catalog test](catalog/tests/catalog.rs) checks that each plug-in name is exactly `rs` plus its upstream name, with no collisions across either spelling. The packager and both native test hosts rejected a selection containing both `rsSlew4` and `Slew4`. The [AU host](au/examples/au_host.rs) detected the old component name in the previous Slew4 release. The [VST3 host](vst3/examples/check_vst3.rs) detected the old factory vendor in that release.
+The [catalog test](catalog/tests/catalog.rs) checks that each plug-in name is exactly `rs` plus its upstream name, with no collisions across either spelling. The packager and both native test hosts rejected a selection containing both `rsSlew4` and `Slew4`. The [AU host](validation/host/src/au.rs) detected the old component name in the previous Slew4 release. The [VST3 host](validation/host/src/vst.rs) detected the old factory vendor in that release.
 
 For an upgrade test, Ableton Live 12 Suite's plug-in scanner first indexed all 567 previous VST3 bundles under `Airwindows` in a temporary directory and database. After replacing those bundles in place and rescanning the same paths, all 567 were enabled under `rsAirwindows`. Every effect had the expected prefix and the same device ID it had before the upgrade.
 
@@ -504,21 +521,21 @@ All 6,642 cases passed in the debug build. The peak errors were `3.6864e-11` in 
 
 A second comparison without the intentional signal corrections exceeded the tolerance on 166 effects in the double and AU profile and 161 in the single profile, 171 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
-The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
+The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 
 ## Rust cleanup
 
 A local comparison against the preceding standalone release matched bit for bit across 42,860,664 stereo frames for all 567 effects. The test changed controls between variable-length blocks, reset each instance and used both precisions at 44.1, 48, 96 and 192 kHz. It also checked catalog order, names, IDs, layouts, controls, display strings and latency. A longer comparison of TakeCare, Pear and the ten effects with rewritten gain calculations matched another 27,942,912 stereo frames.
 
-A separate [BitShiftPan regression](catalog/tests/catalog.rs) exercises a value outside that comparison. At zero volume with pan set to `1e-12`, a right input of 0.5 previously produced 2.0 in the optimized build. The attenuation step count overflowed when combined with the volume setting. The [shared gain calculation](dsp/src/bit_shift.rs) now caps attenuation before the integer conversion. Both channels stay silent.
+A separate [BitShiftPan regression](validation/host/tests/native/catalog.rs) exercises a value outside that comparison. At zero volume with pan set to `1e-12`, a right input of 0.5 previously produced 2.0 in the optimized build. The attenuation step count overflowed when combined with the volume setting. The [shared gain calculation](dsp/src/bit_shift.rs) now caps attenuation before the integer conversion. Both channels stay silent.
 
 At the time of this cleanup, the workspace check reached 608 distinct Rust source files, including the macro-loaded DSP modules. In a temporary checkout, rustfmt caught formatting errors in an effect and a shared helper. Clippy blocked a Slew4 package build when a different effect contained `dbg!`. Declaring a three-control kernel with a two-control descriptor failed at compile time. The restored checkout passed.
 
 ## Bug fixes and stress tests
 
-The [automation regression tests](catalog/tests/automation.rs) reproduce failures in 25 processors from the previous standalone build. The stimuli include alternating full-scale samples, silence, DC, sine waves and noise. Rapid parameter changes include one-frame blocks. The targeted cases include 17 tests at full scale and eight at twice full scale, each run in both precisions. All 25 exceeded the test threshold on the previous build.
+The [automation regression tests](validation/host/tests/native/automation.rs) reproduce failures in 25 processors from the previous standalone build. The stimuli include alternating full-scale samples, silence, DC, sine waves and noise. Rapid parameter changes include one-frame blocks. The targeted cases include 17 tests at full scale and eight at twice full scale, each run in both precisions. All 25 exceeded the test threshold on the previous build.
 
-The additional full-catalog sweep (`cargo test --release --locked -p airwindows-catalog --test automation -- --ignored`) covers 567 effects, seven rates from 44.1 to 192 kHz, both precisions, ten parameter patterns and two input levels. It runs 64 blocks at full scale and 96 at twice full scale. All 158,760 runs passed without a panic, a nonfinite sample or a peak at or above 262,144. This is a numerical stability check. The broad threshold allows for BitShiftGain's intentional 65,536× gain. Output can still substantially exceed full scale.
+The additional full-catalog sweep (`cargo test --release --locked -p airwindows-host --test native -- --ignored`) covers 567 effects, seven rates from 44.1 to 192 kHz, both precisions, ten parameter patterns and two input levels. It runs 64 blocks at full scale and 96 at twice full scale. All 158,760 runs passed without a panic, a nonfinite sample or a peak at or above 262,144. This is a numerical stability check. The broad threshold allows for BitShiftGain's intentional 65,536× gain. Output can still substantially exceed full scale.
 
 | Area | Changes |
 | --- | --- |

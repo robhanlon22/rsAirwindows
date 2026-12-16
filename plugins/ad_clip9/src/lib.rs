@@ -1,27 +1,28 @@
 //! ADClip9 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Kernel, Menu, Parameter,
+    Descriptor, Kernel,
     clip::{Lookahead, SlewLimits},
     noise,
 };
-
-const MODES: Menu = Menu::new(&["Boost", "Match", "ClipOnly"]);
+use metadata::MODES;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "ADClip9",
-    "rsadct",
-    &[
-        Parameter::new("Boost", 0.0).linear(0.0, 18.0).unit("dB"),
-        Parameter::new("Match", 0.0).linear(0.0, 18.0).unit("dB"),
-        Parameter::new("Noise", 0.7),
-        Parameter::new("Ceiling", 0.75),
-        Parameter::new("Mode", 0.0).menu(MODES),
-    ],
-)
-.with_latency(1);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug, Default)]
 struct State {

@@ -307,10 +307,7 @@ mod tests {
     use super::*;
 
     fn slew() -> (Controls, Kernel) {
-        let desc = airwindows_catalog::CATALOG
-            .iter()
-            .find(|d| d.name == "Slew4")
-            .expect("test catalog must include Slew4");
+        let desc = &crate::fixtures::slew4::DESCRIPTOR;
         (Controls::new(desc), Kernel::new(desc, 8, 48_000.0))
     }
 
@@ -349,10 +346,7 @@ mod tests {
 
     #[test]
     fn redundant_automation_does_not_shorten_a_filter_sweep() -> Status {
-        let desc = airwindows_catalog::CATALOG
-            .iter()
-            .find(|d| d.name == "BiquadPlus")
-            .expect("BiquadPlus");
+        let desc = &crate::fixtures::biquad_plus::DESCRIPTOR;
         let render = |events: &[(usize, usize, f32)]| -> Result<_, i32> {
             let controls = Controls::new(desc);
             let mut kernel = Kernel::new(desc, 32, 48_000.0);

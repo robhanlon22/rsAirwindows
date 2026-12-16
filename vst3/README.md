@@ -12,16 +12,22 @@ signature. The test host loads the binaries directly without installation.
 ```sh
 cargo xtask package vst3
 cargo test --locked -p airwindows-vst3
-cargo run --release --locked -p airwindows-vst3 --example check_vst3
+cargo xtask verify vst3
 ```
 
-The first optional argument to `check_vst3` is the directory containing the
-bundles. It defaults to `dist/vst3`. Omit effect names to require every bundle,
-or list plug-in names to check a subset. The original case-sensitive names also work.
+To verify selected bundles in `dist/vst3/`, give the verifier the same
+format and effect names you built. Original case-sensitive names also work.
+For custom output, pass the same `--out DIR` to both commands.
 
 ```sh
-cargo run --release --locked -p airwindows-vst3 --example check_vst3 -- dist/vst3 rsPocketVerbs rsSlew4
+cargo xtask package vst3 rsPocketVerbs rsSlew4
+cargo xtask verify vst3 rsPocketVerbs rsSlew4
 ```
+
+The [native host](../validation/host/src/vst.rs)
+loads each trusted local bundle in the corresponding effect’s test executable.
+It compares 64 variable-size blocks with the Rust kernel and repeats the
+sequence after resetting both instances.
 
 The host checks names, vendor and class IDs through both factory interfaces.
 Each factory must expose only its own processor and controller and reject

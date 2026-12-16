@@ -1,18 +1,23 @@
 //! SurgeTideMono · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Parameter,
+    Descriptor,
     linked::{Mono, surge::Tide},
 };
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::mono::<Mono<Tide>, _>(
-    "SurgeTideMono",
-    "rssurm",
-    &[
-        Parameter::new("Surge Node", 0.5),
-        Parameter::new("Surge Rate", 0.3),
-        Parameter::new("Dry/Wet", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::mono::<Mono<Tide>, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);

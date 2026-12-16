@@ -1,11 +1,26 @@
 //! VerbSevens · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::reverb::matrix::{LateMatrix, Topology};
-use airwindows_dsp::{Descriptor, Kernel, Precision, noise};
+mod metadata;
+
+use airwindows_dsp::{
+    Descriptor, Kernel, Precision, noise,
+    reverb::matrix::{LateMatrix, Topology},
+};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>("VerbSevens", "rsvsev", &[]);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 use airwindows_dsp::reverb::{
     Banks, PhaseReset, delay_banks,

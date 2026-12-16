@@ -1,8 +1,10 @@
 //! Doublelay · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision,
+    Descriptor, Kernel, Precision,
     delay::modulation::Emphasis,
     math, noise,
     pitch::detune::{Voice, speeds},
@@ -10,17 +12,18 @@ use airwindows_dsp::{
 };
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Doublelay",
-    "rsdbla",
-    &[
-        Parameter::new("Detune", 0.2).linear(-1.0, 1.0),
-        Parameter::new("Delay L", 0.1).unit("sec"),
-        Parameter::new("Delay R", 0.2).unit("sec"),
-        Parameter::new("Feedbk", 0.0),
-        Parameter::new("Dry/Wet", 0.6),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 const DELAY_FRAMES: usize = 48005;
 

@@ -71,7 +71,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 - The Rust processing API treats subnormal input as silence at the selected precision, matching the AU and VST3 adapters. This stops **DeRez**, **DeRez2** and **DitherMeDiskers** from turning those values into quantization steps.
 - AU and VST3 now ignore redundant control changes when dividing a render into blocks. A later VST3 bypass point can no longer change the sound before that point. A direct AU write supersedes an earlier queued write to the same control at frame zero.
 - **Thunder** and **Galactic2** recover from sustained overload without poisoning their feedback histories. **BassAmp** now uses the stable channel weights from its single-precision path in double precision too.
-- **Distance2** cancels its own control-dependent offset. **OneCornerClip** no longer holds a clipped sample through silence after a polarity reversal at full Voicing or a zero threshold. **Cans**, **Texturize**, **TexturizeMS**, the [tape processors](catalog/tests/tape_decay.rs) and [filters](catalog/tests/closed_filters.rs) release held samples on silence. **AngleEQ** and the guitar processors discard dormant filter history after 2,048 idle frames.
+- **Distance2** cancels its own control-dependent offset. **OneCornerClip** no longer holds a clipped sample through silence after a polarity reversal at full Voicing or a zero threshold. **Cans**, **Texturize**, **TexturizeMS**, the [tape processors](validation/host/tests/native/tape_decay.rs) and [filters](validation/host/tests/native/closed_filters.rs) release held samples on silence. **AngleEQ** and the guitar processors discard dormant filter history after 2,048 idle frames.
 - **Creature**, **XLowpass**, **ChimeyGuitar2**, both **PointyDeluxe** and both **PunchyDeluxe** models no longer amplify the denormal guard into audible sound on silent channels. XLowpass also reduces excess feedback on sustained silence. **DeRez** and **DeRez2** no longer round injected noise up to a quantization step. VST3 filters subnormal 32-bit inputs before widening them.
 - **PrimeFIR** and **Silken** prepare their window tables at setup, reducing CPU use when automating Window. Instances of the same plug-in share the tables. Room changes in **Echojam** and **CreamCoat** clear delay slots as needed, avoiding a full buffer clear on a single audio frame.
 
@@ -85,12 +85,12 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 - **DeHiss** carries the previous slope across host blocks. A quiet transition no longer depends on whether it straddles a block boundary.
 - **Podcast and PodcastDeluxe** recover from loud passages that could push a gain stage through zero and leave quiet speech distorted. **Compresaturator** keeps its detector finite when an extreme sample would overflow the single-precision history.
 - **NonlinearSpace** limits what it writes back into the combs. Sustained overload or rapid changes to the room settings could otherwise produce a tail many orders of magnitude louder than the input.
-- Rapid automation could produce runaway gain or nonfinite samples in [these filters, amps and reverbs](catalog/tests/retuning.rs), as well as Acceleration2, BiquadHiLo, ConsoleH, ConsoleX, Dattorro, Donut, Holt and Suzan. The fixes act on each stage’s internal history. Resonant peaks can still exceed full scale.
+- Rapid automation could produce runaway gain or nonfinite samples in [these filters, amps and reverbs](validation/host/tests/native/retuning.rs), as well as Acceleration2, BiquadHiLo, ConsoleH, ConsoleX, Dattorro, Donut, Holt and Suzan. The fixes act on each stage’s internal history. Resonant peaks can still exceed full scale.
 - The plug-ins now reset their delay storage in place. Related processors share filter banks, pitch and tape transports, gain detectors and console stages. Plug-in names, IDs, controls and session formats are unchanged.
 
 ### Reverb overload
 
-- **kCathedral, kCathedral2 and kGuitarHall** now limit gain in their sub-bass histories. Previously, a sustained extreme overload could make the reverb return nonfinite even after the input fell silent. The [regression test](catalog/tests/cathedral.rs) exercises both precisions without resetting the tail.
+- **kCathedral, kCathedral2 and kGuitarHall** now limit gain in their sub-bass histories. Previously, a sustained extreme overload could make the reverb return nonfinite even after the input fell silent. The [regression test](validation/host/tests/native/cathedral.rs) exercises both precisions without resetting the tail.
 
 ### Three new fork variants
 
@@ -212,17 +212,20 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 ### Build and verification
 
+- Each effect is a standalone `cdylib`. The AU and VST3 builds use separate features and output directories. The [catalog](catalog/src/lib.rs) shares the effect’s metadata with the adapters, packaging tool and manual. Rust callers now read `Metadata` from `CATALOG`. The constructor belongs to the effect crate.
+- `cargo xtask verify` compares signed bundles with each effect’s Rust kernel. Signal, automation, reset and C++ reference tests now exercise native binaries. Record a new [VST3 baseline](validation/README.md#comparing-rust-revisions) for revision comparisons.
+- Packaging checks exported symbols and cleans incomplete builds after failures. The reference reader rejects invalid blocks and sample rates before loading plug-ins.
+
 - The packager and test hosts now use the same plug-in name lookup. Packaging checks that each compiler input belongs to the checkout and reports lock contention separately from file errors.
 - The comparison tools reject malformed audio blocks, invalid rates or controls, duplicate requests and incomplete recordings. Both recorders publish their lists of effects only after all renders succeed.
 
-- Each effect now has its own [Cargo package](plugins/purest_gain/Cargo.toml) with a processor library and AU and VST3 targets. The packager builds these targets directly. Rust callers now import [`airwindows_catalog::CATALOG`](catalog/src/lib.rs) in place of `airwindows_dsp::CATALOG`. Use `cargo check --locked -p rs-purest-gain --lib` to check a single processor.
 - Added command-specific `--help` and argument validation to the runner, packager, reference tools and native test hosts. Packaging rejects missing or repeated `--out` values before starting a build.
 - Replaced the shell scripts with `cargo xtask check`, `cargo xtask test` and `cargo xtask package`. The packager reads binaries from the selected target’s build directory so a Cargo target override cannot select a stale build.
 
-- Added a [catalog-wide allocation test](catalog/tests/realtime.rs) for rendering and resetting processors. The counting allocator is confined to the test binary.
+- Added a [per-processor allocation test](validation/src/checks.rs) for rendering and resetting processors. The counting allocator is confined to the test binary.
 - Replaced combined binaries with one optimized processor per bundle. The packager uses full link-time optimization and dead stripping, checks each compiler input list, strips local build paths, signs each bundle ad hoc and verifies the archives.
 - Added selective builds and native tests accepting either spelling of each effect name. Fixed standalone module-name collisions with Biquad, Noise and Reverb. Each selection ZIP contains only the selected effects and notices.
 - Check all requested outputs for symlinks, unrelated files, conflicting bundle IDs and incompatible ZIPs before replacing any bundle. Retry temporary-directory cleanup once if Finder creates a file during removal.
 - Shared Rust modules now handle processing, noise and dither, delay storage, reverb networks, gain calculations and bypass. Resets reuse allocations. PocketVerbs shares delay storage across modes and TakeCare shares a cursor across 18 delay paths. The DSP and packaging crates forbid unsafe Rust.
-- Pinned the Rust toolchain and added rustfmt and Clippy checks to packaging and macOS CI, with explicit Rust modules so `cargo fmt` reaches every effect. Added native host tests, automation stress tests and a reproducible [C++ comparison harness](validation/README.md). See [validation results](VALIDATION.md) for coverage and limits.
+- Pinned the Rust toolchain and added rustfmt and Clippy checks to the local runner and macOS CI, with explicit Rust modules so `cargo fmt` reaches every effect. Added native host tests, automation stress tests and a reproducible [C++ comparison harness](validation/README.md). See [validation results](VALIDATION.md) for coverage and limits.
 - Cached Cargo dependencies and compiled workspace artifacts in macOS CI. PR updates run one check and supersede older runs on the same PR. Push checks run only on `main`.
