@@ -418,11 +418,7 @@ fn mono_tape_keeps_the_drive_before_emphasis() {
 
 #[test]
 fn mono_ramps_use_the_au_frame_counter() {
-    for name in [
-        "Console9ChannelMono",
-        "Console9BussMono",
-        "RingModulatorMono",
-    ] {
+    for name in ["Console9ChannelMono", "Console9BussMono"] {
         let mut source =
         "while (nSampleFrames-- > 0) { double temp = (double)nSampleFrames/inFramesToProcess; }"
             .to_owned();
@@ -430,6 +426,22 @@ fn mono_ramps_use_the_au_frame_counter() {
         assert!(source.contains("controlsReady || nSampleFrames > 0;"));
         assert!(source.contains("interpolate ? (double)nSampleFrames/inFramesToProcess : 0.0;"));
     }
+}
+
+#[test]
+fn mono_ring_keeps_its_au_clock_and_zero_input() {
+    let method = "while (nSampleFrames-- > 0) {
+        if (fabs(inputSample)<1.18e-23) inputSample = fpd * 1.18e-17;
+        double temp = (double)nSampleFrames/inFramesToProcess;
+        double inc = (incA*temp)+(incB*(1.0-temp));
+    }";
+    let mut source = method.to_owned();
+    correct_au("RingModulatorMono", &mut source).expect("mono AU");
+    assert!(source.contains("interpolate ? (double)nSampleFrames/inFramesToProcess : 0.0;"));
+    assert!(source.contains("inputSample = 0.0;"));
+    assert!(source.contains("incA == incB ? incB"));
+    let mut missing = method.replace("fpd * 1.18e-17", "0.");
+    assert!(correct_au("RingModulatorMono", &mut missing).is_err());
 }
 
 #[test]

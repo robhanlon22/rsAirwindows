@@ -1,5 +1,7 @@
 //! Leaky level detectors for dynamic cabinet responses and supply sag.
 
+use crate::delay::History;
+
 /// The power supply and cabinet processors add the newest magnitude, remove
 /// the one a window ago, then discharge by a fixed amount. Read the retiring
 /// value before overwriting its slot so the full window is usable.
@@ -68,14 +70,45 @@ impl<const N: usize> Supply<N> {
     #[inline]
     pub fn apply(&mut self, x: f64, delay: usize, intensity: f64) -> f64 {
         let demand = self.envelope.demand(x.abs() * intensity, delay, 1e-6);
-        let gain = if demand > 1.0 {
-            (1.0 - (demand - 1.0)).max(0.5)
-        } else {
-            1.0
-        };
-        self.envelope.value = demand.clamp(0.0, 1.0);
-        color(x, (1.0 - self.envelope.value) * 2.0 - 1.0) * gain
+        saturate(x, demand, &mut self.envelope.value)
     }
+}
+
+/// Both channels draw from the same window of time. Their supply levels
+/// are independent, including when only one side overloads.
+#[derive(Debug, Default)]
+pub struct StereoSupply<const N: usize> {
+    history: History<[f64; 2], N>,
+    levels: [f64; 2],
+}
+
+impl<const N: usize> StereoSupply<N> {
+    pub fn reset(&mut self) {
+        self.history.reset();
+        self.levels = [0.; 2];
+    }
+
+    #[inline]
+    pub fn apply(&mut self, frame: [f64; 2], window: usize, intensity: f64) -> [f64; 2] {
+        let window = window.clamp(1, N);
+        // Before the push, delay zero holds the preceding sample.
+        let retired = self.history.at(window - 1);
+        let incoming = frame.map(|x| x.abs() * intensity);
+        self.history.push(incoming);
+        let divisor = window as f64;
+        std::array::from_fn(|i| {
+            let level = &mut self.levels[i];
+            let demand = *level + incoming[i] / divisor - retired[i] / divisor - 1e-6;
+            saturate(frame[i], demand, level)
+        })
+    }
+}
+
+#[inline]
+fn saturate(x: f64, demand: f64, level: &mut f64) -> f64 {
+    let gain = (1.0 - (demand - 1.0).max(0.)).max(0.5);
+    *level = demand.clamp(0.0, 1.0);
+    color(x, (1.0 - *level) * 2.0 - 1.0) * gain
 }
 
 fn color(x: f64, thickness: f64) -> f64 {
@@ -86,11 +119,7 @@ fn color(x: f64, thickness: f64) -> f64 {
         1.0 - level.cos()
     };
     let wet = thickness.abs();
-    if x > 0.0 {
-        x * (1.0 - wet) + bridge * wet
-    } else {
-        x * (1.0 - wet) - bridge * wet
-    }
+    x * (1.0 - wet) + bridge.copysign(x) * wet
 }
 
 #[cfg(test)]
@@ -124,6 +153,28 @@ mod tests {
             check_envelope::<44>(width, 1e-6, 100.);
         }
         check_envelope::<4>(4, 0., 1.);
+    }
+
+    #[test]
+    fn stereo_supply_tracks_two_independent_detectors_through_wrap_and_reset() {
+        const N: usize = 7;
+        let mut stereo = StereoSupply::<N>::default();
+        for pass in 0..=N {
+            stereo.reset();
+            let mut mono: [Supply<N>; 2] = Default::default();
+            for i in 0..4 * N + 1 {
+                let window = if pass == 0 { i % N + 1 } else { pass };
+                let intensity = [0.1, 2.0, 0.0, 1.5, 4.0][i % 5];
+                let frame = [
+                    if i % N == 0 { 1.0 } else { -0.125 },
+                    if i % 4 == 1 { -0.75 } else { 0.0 },
+                ];
+                let expected =
+                    std::array::from_fn(|ch| mono[ch].apply(frame[ch], window, intensity));
+                assert_eq!(stereo.apply(frame, window, intensity), expected);
+                assert_eq!(stereo.levels, mono.each_ref().map(|m| m.envelope.value));
+            }
+        }
     }
 
     #[test]

@@ -3,7 +3,10 @@
 
 mod metadata;
 
-use airwindows_dsp::{MonoKernel, Precision, math, noise, ramp, ring::Carrier};
+use airwindows_dsp::{
+    MonoKernel, Precision, math, noise, ramp,
+    ring::{Carrier, Mix},
+};
 
 airwindows_dsp::plugin!(mono, State, metadata::METADATA);
 
@@ -36,15 +39,10 @@ impl MonoKernel<3> for State {
         let increment = self
             .increment
             .update([frequency.powf(5.) / math::scale(rate)]);
-        let soar = 0.3 - soar * 0.3;
-        let wet = mix.powf(2.);
+        let mix = Mix::new(soar, mix);
         for (sample, step) in ramp::mono_frames(samples) {
-            let dry = noise::denormal(*sample, self.seed);
-            let [delta] = increment.at(step);
-            let mut output = self.carrier.process(dry, delta, soar);
-            if wet != 1.0 {
-                output = output * wet + dry * (1.0 - wet);
-            }
+            let [delta] = increment.at_or_hold(step);
+            let mut output = self.carrier.process(*sample, delta, mix);
             noise::xorshift(&mut self.seed);
             noise::dither(&mut output, self.seed, 5.5e-36);
             *sample = output;

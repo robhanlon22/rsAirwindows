@@ -98,6 +98,45 @@ pub fn mix(dry: [f64; 2], processed: [f64; 2], wet: f64) -> [f64; 2] {
     }
 }
 
+/// A signed geometric mean with the Soar control shared by
+/// SquareRoot, SweetWide and LRConvolve2.
+#[derive(Clone, Copy, Debug)]
+pub struct Soar {
+    threshold: f64,
+    bias: f64,
+}
+
+impl Soar {
+    pub fn new(control: f64) -> Self {
+        let threshold = 0.3 - control * 0.3;
+        Self {
+            threshold,
+            bias: threshold * threshold,
+        }
+    }
+
+    #[inline]
+    pub fn level(self, input: f64) -> f64 {
+        input.abs() + self.bias
+    }
+
+    /// Match a sample to a positive reference level. Keep the order of
+    /// division and multiplication in the original transfer curve.
+    #[inline]
+    pub fn match_level(self, input: f64, reference: f64) -> f64 {
+        if input == 0. {
+            return 0.;
+        }
+        let level = self.level(input);
+        let magnitude = (reference / level).sqrt() * level - self.threshold;
+        if magnitude > 0. {
+            magnitude.copysign(input)
+        } else {
+            0.
+        }
+    }
+}
+
 /// The center of this control plays both signals at unity. The first half
 /// fades in the effect, the second half fades out the direct signal.
 #[derive(Debug)]
@@ -118,5 +157,27 @@ impl WetDry {
     #[inline]
     pub fn mix(&self, wet: [f64; 2], dry: [f64; 2]) -> [f64; 2] {
         std::array::from_fn(|ch| wet[ch] * self.wet + dry[ch] * self.dry)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Soar;
+
+    #[test]
+    fn soar_preserves_sign_and_stops_at_zero() {
+        let full = Soar::new(1.0);
+        for x in [-0.25, 0.25] {
+            assert_eq!(full.match_level(x, 1.0), x * 2.0);
+            assert_eq!(full.match_level(x, 0.0), 0.0);
+        }
+        let gated = Soar::new(0.0);
+        for x in [-0.25, 0.25] {
+            assert_eq!(gated.match_level(x, gated.level(0.01)), 0.0);
+        }
+        // Bias alone can exceed the threshold next to a loud sample.
+        for curve in [full, gated] {
+            assert_eq!(curve.match_level(0.0, curve.level(1.0)), 0.0);
+        }
     }
 }

@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise};
+use airwindows_dsp::{Kernel, Precision, math::Soar, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -12,16 +12,15 @@ struct State {
     noise: noise::Stereo,
 }
 
-fn gated_mean([l, r]: [f64; 2], soar: f64) -> f64 {
-    let a = l.abs() + soar * soar;
-    let b = r.abs() + soar * soar;
-    let level = (b / a).sqrt() * a;
-    if (l < 0.0) == (r < 0.0) {
-        (level - soar).max(0.0)
-    } else {
-        (-level + soar).min(0.0)
+fn gated_mean([l, r]: [f64; 2], soar: Soar) -> f64 {
+    // Both inputs contribute their sign. A missing input has no polarity.
+    if r == 0. {
+        return 0.;
     }
+    let input = if r < 0. { -l } else { l };
+    soar.match_level(input, soar.level(r))
 }
+
 impl Kernel<1> for State {
     fn render(
         &mut self,
@@ -31,10 +30,9 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_soar] = params;
-        let soar: f64 = 0.3 - f64::from(control_soar) * 0.3;
+        let soar = Soar::new(f64::from(params[0]));
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = [*l, *r].map(noise::flush_tiny);
             let output = gated_mean(input, soar);
             [*l, *r] = self.noise.output([output; 2], precision);
         }

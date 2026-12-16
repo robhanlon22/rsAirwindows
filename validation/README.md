@@ -108,6 +108,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | BezEQ2 | Keep the full delay arrays and both interpolators. Read unscaled audio at the two crossover delays before applying the three independent band gains. |
 | ADClip9 | Use the preceding frame’s drive for Match and ClipOnly. Limit the lift of the pending sample to ClipOnly3’s ceiling divided by its threshold. Keep silence exact before clipping. |
 | PurestGain and PurestFade | Finish both ramps when they stop moving on the way to unity. Stop a fade to zero before double underflow. Preserve float silence after rounding without skipping the random draw. |
+| LRConvolve, LRConvolve2, SquareRoot and SweetWide | Keep zero input at zero so a square root cannot amplify the denormal guard. |
+| RingModulator and RingModulatorMono | Keep a silent input at zero before applying the square root. Use the exact carrier increment whenever Freq stays fixed. |
 | Pockey | Remove the tiny positive input on silence before µ-law encoding. Keep the original quantization loop and held samples. |
 | ADClip8 | Retain the six C++ clipping stages and overshoot calculation. Delay the output of shorter paths and apply controls according to the age of each frame. |
 | Pop2 | Keep the previous dry sample at every mix setting, including full wet. |
@@ -202,6 +204,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | PitchDelay | Calculate each channel's feedback gain at its record head using the last crossfade. |
 | PocketVerbs | Set all delays before the first sample. Subsequent Size changes retune one stage per frame without restarting the sweep. Clear the played suffix of each delay only if its length changes. Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. |
 | Point | At center match both detector pairs, return the trimmed sample and pass exact dry audio at 0 dB. For expansion ratios above 2 use 4 minus 4 divided by the ratio. |
+| Desk4, TransDesk and TubeDesk | Advance the supply detector by one slot per sample, including the wrap. |
 | PowerSag | Wrap the supply detector after exactly 4,000 steps. |
 | PowerSag2 | Sum the selected number of recent magnitudes directly and apply the detector ceiling only to the result. |
 | PurestEcho | Wrap the write cursor after exactly 32,701 frames. The previous extra step overwrote the first frame at startup and once per revolution. |

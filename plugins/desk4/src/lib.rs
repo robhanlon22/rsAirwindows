@@ -3,20 +3,21 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, console::desk, math, noise};
+use airwindows_dsp::{Kernel, Precision, console::desk, math, noise, sag::StereoSupply};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    sag: desk::Envelope<4900>,
+    // The longest window is floor(940.00001 * 192000 / 44100) = 4092.
+    supply: StereoSupply<4096>,
     channels: [desk::Desk; 2],
     noise: noise::Stereo,
 }
 
 impl Kernel<6> for State {
     fn reset(&mut self) {
-        self.sag.clear();
+        self.supply.reset();
         self.channels = Default::default();
         self.noise = Default::default();
     }
@@ -41,10 +42,10 @@ impl Kernel<6> for State {
         let trim = drive * 2.0 + 1.0;
         let intensity = sag.powf(6.0) * 15.0 + 0.0001;
         let depth = frequency.powf(4.0) * 940.0 + 1e-5;
-        let delay = ((depth * scale) as usize).clamp(1, 4880);
+        let delay = (depth * scale) as usize;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let saturated = self.sag.apply(dry, delay, intensity);
+            let saturated = self.supply.apply(dry, delay, intensity);
             let frame = std::array::from_fn(|i| {
                 self.channels[i].process(dry[i], saturated[i], &response) * trim * output
             });

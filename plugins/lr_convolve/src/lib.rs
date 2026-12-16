@@ -30,7 +30,7 @@ impl Kernel<0> for State {
         right: &mut [f64],
     ) {
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = [*l, *r].map(noise::flush_tiny);
             let output = signed_mean(input);
             [*l, *r] = self.noise.output([output; 2], precision);
         }

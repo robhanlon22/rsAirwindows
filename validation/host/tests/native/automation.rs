@@ -743,3 +743,126 @@ fn take_care_preserves_the_tick_before_a_rate_change() {
         }
     }
 }
+
+#[test]
+fn stationary_ring_carriers_keep_the_same_polarity_and_level() {
+    for (name, controls) in [
+        ("RingModulator", &[1., 1., 0., 1.][..]),
+        ("RingModulatorMono", &[1., 0., 1.]),
+    ] {
+        let mut p = load_small(find(name));
+        for process in [Vst3::process, Vst3::process_f32] {
+            // The two magnitudes nearly tie. Even one bit of phase drift
+            // can change which signal receives the bias.
+            for (rate, width, input) in [
+                (48_000., 7, 0.381_820_263_073_520_24),
+                (51_419.590_513_424_88, 5, 0.375),
+            ] {
+                let mut render = |n| {
+                    p.reset();
+                    let mut l = vec![input; 2 * width];
+                    let mut r = vec![-input; 2 * width];
+                    for (x, y) in l.chunks_mut(n).zip(r.chunks_mut(n)) {
+                        process(&mut p, rate, controls, x, y);
+                    }
+                    [l, r]
+                };
+                let split = render(1);
+                assert!(split[0].iter().any(|x| x.abs() > 0.05));
+                assert_eq!(split, render(width), "{name} at {rate} Hz");
+            }
+        }
+    }
+}
+
+#[test]
+fn ring_silence_and_dry_mix_keep_the_carrier_and_dither_in_step() {
+    for (name, controls) in [
+        ("RingModulator", &[1., 1., 1., 1.][..]),
+        ("RingModulatorMono", &[1., 1., 1.]),
+    ] {
+        let mut p = load_small(find(name));
+        for process in [Vst3::process, Vst3::process_f32] {
+            let mut run = |input, wet| {
+                p.reset();
+                let mut settings = controls.to_vec();
+                *settings.last_mut().unwrap() = wet;
+                let mut left = [input; 128];
+                let mut right = [0.; 128];
+                process(&mut p, 44_100., &settings, &mut left, &mut right);
+                assert!(
+                    right.iter().all(|x| x.abs() < 1e-7),
+                    "{name} excited a silent channel"
+                );
+                if input == 0. {
+                    assert!(left.iter().all(|x| x.abs() < 1e-7));
+                }
+                if wet == 0. {
+                    assert!(left.iter().all(|x| (*x - input).abs() < 1e-6));
+                }
+                left.fill(0.5);
+                right.fill(-0.5);
+                process(&mut p, 44_100., controls, &mut left, &mut right);
+                [left, right]
+            };
+            let active = run(0.25, 1.);
+            assert!(active[0].iter().any(|x| x.abs() > 0.5));
+            assert_eq!(active, run(0., 1.));
+            assert_eq!(active, run(-0.25, 0.));
+        }
+    }
+}
+
+#[test]
+fn a_square_root_cannot_turn_denormal_noise_into_a_signal() {
+    for (name, controls) in [
+        ("LRConvolve", &[][..]),
+        ("LRConvolve2", &[0.]),
+        ("LRConvolve2", &[1.]),
+        ("SweetWide", &[0., 0.]),
+        ("SweetWide", &[1., 1.]),
+        ("SquareRoot", &[1., 1., 1., 1.]),
+    ] {
+        let mut p = load_small(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            for side in 0..2 {
+                p.reset();
+                let mut lanes = [[0.; 128]; 2];
+                // A silent channel used to take the positive branch even
+                // when the only real signal was in the opposite channel.
+                for chunk in lanes[1 - side].chunks_exact_mut(4) {
+                    chunk.copy_from_slice(&[1., 0., -1., 0.]);
+                }
+                let [l, r] = &mut lanes;
+                render(&mut p, 44_100., controls, l, r);
+                assert!(
+                    lanes[side].iter().all(|x| x.abs() < 1e-7),
+                    "{name} {controls:?} side {side}"
+                );
+                if matches!(name, "LRConvolve" | "LRConvolve2") {
+                    assert!(lanes[1 - side].iter().all(|x| x.abs() < 1e-7));
+                } else {
+                    assert!(lanes[1 - side][0] > 0.4);
+                    assert!(lanes[1 - side][2] < -0.4);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn convolution_retains_the_sign_of_both_inputs() {
+    for (name, controls) in [("LRConvolve", &[][..]), ("LRConvolve2", &[1.])] {
+        let mut p = load_small(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            let mut l = [1., 1., -1., -1.];
+            let mut r = [0.25, -0.25, 0.25, -0.25];
+            render(&mut p, 44_100., controls, &mut l, &mut r);
+            for ch in [l, r] {
+                for (sample, expected) in ch.into_iter().zip([0.5, -0.5, -0.5, 0.5]) {
+                    assert!((sample - expected).abs() < 1e-6, "{name}: {sample}");
+                }
+            }
+        }
+    }
+}

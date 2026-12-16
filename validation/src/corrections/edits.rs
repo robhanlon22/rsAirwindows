@@ -278,6 +278,18 @@ fn envelopes(name: &str) -> &'static [Edit] {
             "if (gcount < 0 || gcount > 499) {gcount = 499;}",
             "if (gcount < 0 || gcount >= 499) {gcount = 498;}",
         )],
+        "TransDesk" => &[(
+            "if (gcount < 0 || gcount > 9) {gcount = 9;}",
+            "if (gcount < 0 || gcount >= 9) {gcount = 8;}",
+        )],
+        "TubeDesk" => &[(
+            "if (gcount < 0 || gcount > 2450) {gcount = 2450;}",
+            "if (gcount < 0 || gcount >= 2450) {gcount = 2449;}",
+        )],
+        "Desk4" => &[(
+            "if (gcount < 0 || gcount > 4900) {gcount = 4900;}",
+            "if (gcount < 0 || gcount >= 4900) {gcount = 4899;}",
+        )],
         "PowerSag" => &[(
             "if (gcount < 0 || gcount > 4000) {gcount = 4000;}",
             "if (gcount < 0 || gcount >= 4000) {gcount = 3999;}",
@@ -395,9 +407,11 @@ fn delays(name: &str) -> &'static [Edit] {
 
 fn quiet_inputs(name: &str) -> &'static [Edit] {
     match name {
-        "TapeDelay" | "TapeFat" | "ADClip9" | "Pockey" | "Deckwrecka" | "ToTape5" | "XBandpass" => {
+        "LRConvolve" | "LRConvolve2" | "SquareRoot" | "SweetWide" | "TapeDelay" | "TapeFat"
+        | "ADClip9" | "Pockey" | "Deckwrecka" | "ToTape5" | "XBandpass" | "RingModulator" => {
             &[QUIET_LEFT, QUIET_RIGHT]
         }
+        "RingModulatorMono" => &[("inputSample = fpd * 1.18e-17;", "inputSample = 0.0;")],
         "Dirt" | "Edge" => &[(
             "if (iirAmount < 0.00000001)",
             "if (iirAmount > 0.0 && iirAmount < 0.00000001)",

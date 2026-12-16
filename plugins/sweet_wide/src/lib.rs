@@ -3,23 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise};
+use airwindows_dsp::{Kernel, Precision, math::Soar, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-}
-
-fn match_magnitude(input: f64, own: f64, other: f64, soar: f64) -> f64 {
-    if input > 0.0 {
-        ((other / own).sqrt() * own - soar).max(0.0)
-    } else if input < 0.0 {
-        (-(other / own).sqrt() * own + soar).min(0.0)
-    } else {
-        0.0
-    }
 }
 
 impl Kernel<2> for State {
@@ -32,15 +22,18 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let [soar, width] = params.map(f64::from);
-        let soar = 0.3 - soar * 0.3;
+        let soar = Soar::new(soar);
         let blend = -(width - 0.5);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
-            let levels = input.map(|x| x.abs() + soar * soar);
-            let frame = std::array::from_fn(|i| {
-                let matched = match_magnitude(input[i], levels[i], levels[1 - i], soar);
-                matched * blend + input[i] * (1.0 - blend)
-            });
+            let input = [*l, *r].map(noise::flush_tiny);
+            let frame = if blend == 0. {
+                input
+            } else {
+                std::array::from_fn(|i| {
+                    let matched = soar.match_level(input[i], soar.level(input[1 - i]));
+                    matched * blend + input[i] * (1. - blend)
+                })
+            };
             [*l, *r] = self.noise.output(frame, precision);
         }
     }
