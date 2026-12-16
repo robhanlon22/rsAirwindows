@@ -102,7 +102,7 @@ impl VariableCut {
     }
 
     fn bypass(&mut self) {
-        if self.depth.is_active() {
+        if self.depth.active_count() != 0 {
             *self = Self::default();
         }
     }

@@ -4,28 +4,6 @@ use super::{curve, strip::LinearControl};
 use crate::{bit_shift, clip, math, pear::Pole, ramp::Ramp, slew};
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 
-/// ConsoleLA adds this bass signal in Channel and subtracts it in Buss.
-/// ConsoleMCBuss subtracts the output from a fourth stage.
-#[derive(Debug)]
-pub struct SubFilter<const N: usize>([[f64; 2]; N]);
-
-impl<const N: usize> Default for SubFilter<N> {
-    fn default() -> Self {
-        Self([[0.0; 2]; N])
-    }
-}
-
-impl<const N: usize> SubFilter<N> {
-    pub fn process(&mut self, input: [f64; 2], trim: f64) -> [f64; 2] {
-        let mut bass = input.map(|x| x * trim);
-        for [left, right] in &mut self.0 {
-            bass[0] = math::bass_stage(left, bass[0]);
-            bass[1] = math::bass_stage(right, bass[1]);
-        }
-        bass.map(|sample| sample.clamp(-0.25, 0.25) * 16.0)
-    }
-}
-
 /// ConsoleMC and ConsoleMD share a decoder, a slew limit and a master
 /// gain applied before and after each stage.
 #[derive(Debug, Default)]

@@ -1,4 +1,5 @@
-//! Fractional moving averages of sample-to-sample velocity.
+//! Fractional moving averages of audio or sample-to-sample velocity.
+use crate::{Precision, noise, stages};
 pub fn weights<const N: usize>(width: f64) -> [f64; N] {
     window(width, width)
 }
@@ -56,20 +57,38 @@ where
     }
 }
 
+/// GrooveWear and CrunchyGrooveWear differ in the blend at each stage.
 #[derive(Debug, Default)]
-pub struct Wear([[Groove<20>; 2]; 4]);
+pub struct Wear {
+    stages: [[Groove<20>; 2]; 4],
+    depth: stages::Depth<4>,
+    noise: noise::Stereo,
+}
+
 impl Wear {
-    pub fn process(&mut self, mut frame: [f64; 2], weights: &[f64; 20], mix: [f64; 4]) -> [f64; 2] {
-        for (stage, wet) in self.0.iter_mut().zip(mix) {
-            if wet > 0.0 {
+    pub fn process(
+        &mut self,
+        precision: Precision,
+        wear: f64,
+        mix: [f64; 4],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let weights = weights(wear.powf(2.0) * 19.0 + 1.0);
+        let stages = self
+            .depth
+            .active(&mut self.stages, stages::count(&mix), left.len());
+        for (l, r) in left.iter_mut().zip(right) {
+            let mut frame = self.noise.input(*l, *r);
+            for (stage, wet) in stages.iter_mut().zip(mix) {
                 frame = std::array::from_fn(|i| {
                     let dry = frame[i];
-                    let worn = dry - stage[i].correction(dry, weights);
-                    worn * wet + dry * (1.0 - wet)
+                    let worn = dry - stage[i].correction(dry, &weights);
+                    worn * wet + dry * (1. - wet)
                 });
             }
+            [*l, *r] = self.noise.output(frame, precision);
         }
-        frame
     }
 }
 

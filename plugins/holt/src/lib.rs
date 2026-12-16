@@ -34,7 +34,8 @@ impl Kernel<5> for State {
         right: &mut [f64],
     ) {
         let [frequency, resonance, poles, output, wet] = params.map(f64::from);
-        self.forecast.tune(frequency, resonance, poles, 1e-05);
+        self.forecast
+            .tune(frequency, resonance, poles, 1e-05, left.len());
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let processed = self

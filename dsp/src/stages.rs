@@ -45,8 +45,9 @@ impl<const N: usize> Default for Depth<N> {
 }
 
 impl<const N: usize> Depth<N> {
-    pub(crate) fn is_active(&self) -> bool {
-        self.active != 0
+    /// Number of stages in the last block, or zero before the first block.
+    pub fn active_count(&self) -> usize {
+        self.active
     }
 
     /// Select a prefix of independently resettable stages for this block.

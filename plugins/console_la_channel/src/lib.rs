@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, bit_shift,
+    Descriptor, Kernel, Parameter, Precision, bass, bit_shift,
     console::{curve, m, strip::LinearControl},
     math, noise, ramp,
 };
@@ -120,7 +120,7 @@ impl Equalizer {
 struct State {
     noise: noise::Stereo,
     eq: Equalizer,
-    sub: m::SubFilter<3>,
+    sub: bass::Filter<3>,
     mid: LinearControl,
     bass: LinearControl,
     gain: LinearControl,

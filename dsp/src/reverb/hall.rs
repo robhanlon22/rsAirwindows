@@ -21,11 +21,8 @@ pub trait Profile: Send {
 #[derive(Debug, Default)]
 pub struct Bass([f64; 3]);
 impl Bass {
-    pub fn extract(&mut self, mut sample: f64) -> f64 {
-        for state in &mut self.0 {
-            sample = crate::math::bass_stage(state, sample);
-        }
-        (-sample).clamp(-0.25, 0.25)
+    pub fn extract(&mut self, sample: f64) -> f64 {
+        -crate::bass::extract(sample, &mut self.0)
     }
 }
 

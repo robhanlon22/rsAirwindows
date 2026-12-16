@@ -3,6 +3,7 @@
 
 use airwindows_dsp::{
     Descriptor, Kernel, Parameter, Precision, filters::angle::Pole, math, noise, ramp,
+    stages::Depth,
 };
 
 /// Host metadata and constructor for this processor.
@@ -19,6 +20,7 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 
 #[derive(Debug, Default)]
 struct State {
+    depth: Depth<32>,
     controls: ramp::Targets<3>,
     poles: [[Pole; 2]; 32],
     noise: noise::Stereo,
@@ -39,13 +41,14 @@ impl Kernel<4> for State {
             .controls
             .update([cutoff, hardness, (cutoff + resonance).min(1.0)]);
         let count = (poles * 32.0).ceil() as usize;
+        let stages = self.depth.active(&mut self.poles, count, left.len());
         for (l, r, step) in ramp::frames(left, right) {
             let mut frame = self.noise.input(*l, *r);
             let [base, hardness, resonance] = controls.at(step);
             // Keep modulation within the range of a full-scale input.
             // Larger values can make the position and angle reinforce one another.
             let limit = (base + 0.5).max(1.0);
-            for stage in &mut self.poles[..count] {
+            for stage in stages.iter_mut() {
                 for (pole, sample) in stage.iter_mut().zip(&mut frame) {
                     let frequency = (base + sample.abs() * (hardness - 0.5)).clamp(0., limit);
                     let feedback = frequency * (1. - resonance) + resonance;

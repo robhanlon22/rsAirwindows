@@ -88,7 +88,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | [35 effects with three-frame interpolation](../VALIDATION.md#three-frame-reconstruction) | Put the one-third point in slot 1 and the two-thirds point in slot 2 on both channels. |
 | ADClip7 | Preserve the first clipped transient across startup and each write wrap. Allow headroom for the second difference in the Float32 enhancement history. |
 | AngleFilter, ChimeyGuitar, Dattorro, DeBez, DeRez3, Donut, Fracture2, Galactic2, Pear2, Pockey, PurestDualPan, RingModulator, RingModulatorMono, Stonefire, Suzan, TakeCare and ZAcidLowpass | Apply the original control calculations immediately on the first nonempty buffer. Preserve interpolation for subsequent blocks. |
-| AverMatrix | All ten taps contribute at maximum width. Dry gain stays at unity when the wet signal is inverted. |
+| AverMatrix | All ten taps contribute at maximum width. A short average still records the nine preceding samples. Dry gain stays at unity when the wet signal is inverted. |
 | BassAmp | The left filter adds its own correction term in both phases. Double precision uses the single-precision resonator weights, which sum to unity. |
 | BrightAmbience | Wrap after 12,680 samples so each reflection reads its intended input frame. |
 | BrassRider | Remove each detector reading with the same weight it had on entry. Clamp the gain only at the output and wrap the shared clock after 40,000 updates. |
@@ -111,6 +111,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | DeBess | The second phase checks its own gain ratio on each channel. |
 | DeRez and DeRez2 | Feed the original input to the sample clock. Even a tiny positive offset could round up to a full step while resolution was smoothing. |
 | Dirt, Edge, Highpass2 and Lowpass2 | Allow exactly zero cutoff and decay stored values. The two cascades also release when the input-dependent coefficient hits its floor. |
+| SubTight | Halve the retained bass history for each stage added when Steep increases. The new input has a separate trim. |
 | Disintegrate | Preserve delay and output filter levels when Top dB changes. The offline reference converts the whole delay buffer while Rust converts only the taps it reads. |
 | Distance | Rescale the last sample and slope by the ratio of the new slew scale to the previous one. The two postfilters already store unscaled audio. |
 | Distance2 | Remove the zero-input response of the asymmetric drive after matching its slew limits, gain and smoothing. |
