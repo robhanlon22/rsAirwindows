@@ -1,8 +1,24 @@
 # rsAirwindows for macOS
 
+> [!IMPORTANT]
+> 🧪 **rsAirwindows is an experimental, independent Rust port.**
+>
+> **Chris Johnson is the creative genius behind Airwindows. All credit goes to him.**
+> Everything new and interesting about these plug-ins comes from Chris.
+> This repository is an exercise in porting his work to Rust.
+>
+> ❤️ **[Support Chris on Patreon](https://www.patreon.com/airwindows)**
+> to help him keep developing and sharing Airwindows.
+>
+> - 🌐 [Official site](https://www.airwindows.com/)
+> - 🎥 [YouTube](https://www.youtube.com/user/airwindows)
+> - 🦋 [Bluesky](https://bsky.app/profile/airwindows.com)
+> - 💻 [GitHub](https://github.com/airwindows)
+> - 🎵 [Bandcamp](https://airwindows.bandcamp.com/)
+
 rsAirwindows is a Rust port of Chris Johnson’s [Airwindows](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e)
 with **570 audio effects** for macOS. It includes the full 567-effect Mac
-catalog, [bug fixes](CHANGELOG.md) and [three new variants](#fork-variants).
+catalog, [bug fixes](CHANGELOG.md) and [three fork variants](#fork-variants).
 
 Choose the effects you want and build them as Audio Units (AUv2), VST3
 plug-ins or both. Each plug-in contains one processor and uses your host’s
