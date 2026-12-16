@@ -10,7 +10,7 @@ mod metadata;
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 use airwindows_dsp::filters::{
-    Lowpass,
+    classic::Mode,
     drive::{ZFilter, ZTuning},
 };
 
@@ -20,7 +20,7 @@ type State = ZFilter<Profile>;
 struct Profile;
 
 impl ZTuning for Profile {
-    type Response = Lowpass;
+    const MODE: Mode = Mode::Lowpass;
 
     const RESONANCE: f64 = 0.7071;
 

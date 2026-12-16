@@ -6,7 +6,7 @@ mod metadata;
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 use airwindows_dsp::filters::{
-    Lowpass,
+    classic::Mode,
     drive::{Shape, XFilter, XTuning},
 };
 
@@ -16,7 +16,7 @@ type State = XFilter<Profile>;
 struct Profile;
 
 impl XTuning for Profile {
-    type Response = Lowpass;
+    const MODE: Mode = Mode::Lowpass;
     const EXACT_SILENCE: bool = true;
 
     fn tune(rate: f64, freq: f32, nuke: f32) -> (f64, Shape) {

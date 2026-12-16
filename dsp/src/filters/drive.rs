@@ -1,6 +1,8 @@
 //! Direct-form X and Z cascades keep feedback across brief depth changes.
-use super::{Coefficients, Lowpass, Response, limits::Direct};
+mod history;
+use super::{Coefficients, Lowpass, classic::Mode, limits::Direct, retune::Tuning};
 use crate::{Kernel, Precision, clip, math, noise, stages};
+use history::{History, Levels};
 use std::marker::PhantomData;
 
 #[derive(Debug)]
@@ -48,10 +50,10 @@ impl Shape {
 }
 
 pub trait XTuning: Default + Send {
-    type Response: Response;
+    const MODE: Mode;
 
-    /// Resonant feedback in XLowpass can sustain an oscillation from the
-    /// denormal guard alone.
+    /// In the resonant low-pass and band-pass, the denormal guard
+    /// can excite an audible tone even on an unconnected channel.
     const EXACT_SILENCE: bool = false;
 
     fn tune(rate: f64, freq: f32, nuke: f32) -> (f64, Shape);
@@ -64,6 +66,7 @@ pub struct XFilter<R> {
     silent_frames: [u16; 2],
     noise: noise::Stereo,
     response: PhantomData<R>,
+    history: History,
 }
 
 impl<R: XTuning> XFilter<R> {
@@ -100,8 +103,13 @@ impl<R: XTuning> Kernel<4> for XFilter<R> {
         let &[gain, freq, nuke, wet] = params;
         let gain = (f64::from(gain) + 0.5).powf(4.0);
         let (frequency, shape) = R::tune(rate, freq, nuke);
-        let coeff = Coefficients::tune::<R::Response>(frequency, super::REGION_Q);
         let mixes = math::stage_mix::<4>(f64::from(nuke));
+        let coeff = self.history.prepare(
+            Tuning::new(R::MODE, frequency, super::REGION_Q),
+            Levels::x(&shape),
+            &mut self.stages,
+            &mixes,
+        );
         let count = 1 + stages::count(&mixes);
         self.depth
             .advance(count, left.len(), |i| self.stages[i] = Direct::default());
@@ -200,7 +208,7 @@ pub fn quintic(x: f64) -> f64 {
 }
 
 pub trait ZTuning: Default + Send {
-    type Response: Response;
+    const MODE: Mode;
 
     fn saturate(x: f64) -> f64 {
         quintic(x)
@@ -218,6 +226,7 @@ pub struct ZFilter<R> {
     output: OutputStage,
     noise: noise::Stereo,
     response: PhantomData<R>,
+    history: History,
 }
 impl<R: ZTuning> Kernel<4> for ZFilter<R> {
     fn render(
@@ -231,10 +240,15 @@ impl<R: ZTuning> Kernel<4> for ZFilter<R> {
         let [input, freq, output, poles] = params.map(f64::from);
         let gain = input_gain(input);
         let (frequency, clip) = R::cutoff_and_clip(rate, freq);
-        let coeff = Coefficients::tune::<R::Response>(frequency, R::RESONANCE);
         let trim = 0.1 + 3.712 * frequency;
         let [wet, b, c, d] = math::stage_mix(poles.powf(2.0));
         let additional = [b, c, d];
+        let coeff = self.history.prepare(
+            Tuning::new(R::MODE, frequency, R::RESONANCE),
+            Levels::z(trim, clip),
+            &mut self.stages,
+            &additional,
+        );
         let count = 1 + stages::count(&additional);
         let stages = self.depth.active(&mut self.stages, count, left.len());
         let tuning = OutputTuning::new(rate, R::OUTPUT_FILTER, output * 10.0);

@@ -18,6 +18,7 @@ mod control_tails;
 mod decrackle;
 mod delay_history;
 mod display;
+mod driven_filters;
 mod dry_paths;
 mod envelopes;
 mod float_range;

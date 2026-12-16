@@ -6,7 +6,7 @@ mod metadata;
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 use airwindows_dsp::filters::{
-    Notch,
+    classic::Mode,
     drive::{ZFilter, ZTuning},
 };
 
@@ -16,7 +16,7 @@ type State = ZFilter<Profile>;
 struct Profile;
 
 impl ZTuning for Profile {
-    type Response = Notch;
+    const MODE: Mode = Mode::Notch;
 
     const RESONANCE: f64 = 0.6180339887498949;
 

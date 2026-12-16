@@ -131,7 +131,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ConsoleR, ConsoleX3, their mono versions, the four PurestConsole4 variants, Spiral3, TapeHack3 and Weave | Seed all three history points and the current control value at startup. Start the compressors at unity gain. |
 | ConsoleX3 and ConsoleX3Mono | Follow the smoothed threshold and dry mix at each sample, including the threshold used to limit the detector. |
 | ConsoleR and ConsoleRMono | Clamp the difference between the dry and shaped signals to ±1 before updating the console correction history, in both modes. |
-| Creature and XLowpass | Preserve digital silence on input so the feedback stages cannot start oscillating from denormal noise. Both clear tiny values in the cascade. On sustained silence XLowpass gradually reduces excess loop gain. |
+| Creature, XBandpass and XLowpass | Preserve digital silence on input so the feedback stages cannot start oscillating from denormal noise. All three clear tiny values in the cascade. On sustained silence XLowpass gradually reduces excess loop gain. |
 | DeBess | The second phase checks its own gain ratio on each channel. |
 | DeRez and DeRez2 | Feed the original input to the sample clock. Even a tiny positive offset could round up to a full step while resolution was smoothing. |
 | Dirt, Edge, Highpass2 and Lowpass2 | Allow exactly zero cutoff and decay stored values. The two cascades also release when the input-dependent coefficient hits its floor. In Lowpass2 remove the extra absolute tightness from the double cutoff. |
@@ -149,6 +149,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | StereoDoubler and Doublelay | Keep the forward buffers and save the two overwritten slots. Fade between complete reads at the writer. Score eligible heads for 1,100 internal frames and fade to one for the next 1,100. Doublelay removes DC and softens the feedback return before adding it to the input. |
 | StereoEnsemble | Move the read taps while the twelve original buffers keep their full lengths. Rust reads the same taps from one stereo history. |
 | TakeCare | Start each newly exposed slot at zero. Interpolate across the end of the ring using both neighboring samples. |
+| XBandpass, XHighpass, XLowpass, XNotch, ZBandpass, ZHighpass, ZLowpass and ZNotch | Convert the last inputs and outputs to two delays, adjust for the downstream gain at the new cutoff and check both delays against the measured integrator response. Keep the same rounding order before high-pass clipping. |
 | Biquad, BiquadDouble, BiquadOneHalf, BiquadStereo and BiquadTriple | Measure the first two zero-input samples of two independent integrator states, recover the old state and project it onto the new filter. Account for downstream resonance in cascades. Each alternating bank retunes independently. |
 | Preponderant | Solve three band-pass filters per channel. Normalize both integrators by frequency and the square root of each band’s Q so that retuning preserves the stored level. Keep the original peak tracking and gain transfers. |
 | Isolator2, Isolator3, ConsoleHBuss and ConsoleXBuss | Solve both trapezoidal filters independently on each sample. Interpolate their outputs and normalized integrator values. Rust instead interpolates the precomputed coefficients that update the integrators. |
