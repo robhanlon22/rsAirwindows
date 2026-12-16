@@ -24,50 +24,27 @@ impl<const SPAN: usize> ModulatedDelay<SPAN> {
         self.0.push(input);
     }
     pub fn tap(&self, delay: f64) -> [f64; 2] {
-        std::array::from_fn(|ch| curved_tap(delay, |index| self.0.at(index)[ch]))
+        let base = delay.floor();
+        let fraction = delay - base;
+        let i = base as usize;
+        let [a, b, c] = [i, i + 1, i + 2].map(|index| self.0.at(index));
+        std::array::from_fn(|ch| curved_tap(fraction, [a[ch], b[ch], c[ch]]))
     }
 }
 
 /// Three adjacent samples with the original curvature correction.
 #[inline]
-pub(crate) fn curved_tap(delay: f64, sample: impl Fn(usize) -> f64) -> f64 {
-    let start = delay.floor() as usize;
-    let fraction = delay - delay.floor();
-    let [a, b, c] = [start, start + 1, start + 2].map(sample);
+pub(crate) fn curved_tap(fraction: f64, [a, b, c]: [f64; 3]) -> f64 {
     a * (1.0 - fraction) + b + c * fraction - (a - b - (b - c)) / 50.0
 }
 
-#[derive(Default, Debug)]
-struct Air {
-    previous: f64,
-    odd: f64,
-    even: f64,
-}
-
-impl Air {
-    fn correction(&mut self, input: f64, even: bool) -> f64 {
-        let change = self.previous - input;
-        let correction = if even {
-            self.even += change;
-            self.odd -= change;
-            self.even
-        } else {
-            self.odd += change;
-            self.even -= change;
-            self.odd
-        };
-        self.odd = (self.odd - (self.odd - self.even) / 256.0) / 1.0001;
-        self.even = (self.even - (self.even - self.odd) / 256.0) / 1.0001;
-        self.previous = input;
-        correction
-    }
-}
-
-/// The odd and even accumulators alternate once per stereo frame.
+/// The two alternating accumulators carry opposite signs. Updating them
+/// from the same preceding frame cancels their common DC component and
+/// needs only one difference per channel.
 #[derive(Debug, Default)]
 pub struct Emphasis {
-    channels: [Air; 2],
-    even: bool,
+    previous: [f64; 2],
+    correction: [f64; 2],
 }
 
 impl Emphasis {
@@ -76,41 +53,30 @@ impl Emphasis {
     }
 
     fn apply(&mut self, dry: [f64; 2], brightness: f64) -> [f64; 2] {
-        let even = self.even;
-        self.even = !even;
-        std::array::from_fn(|ch| dry[ch] + self.channels[ch].correction(dry[ch], even) * brightness)
-    }
-
-    // These three chorus effects start one tick ahead of the pitch shifters.
-    fn chorus() -> Self {
-        Self {
-            even: true,
-            ..Self::default()
-        }
+        // At full brightness, gain ranges from 1 at DC to (1+a)/(1-a)
+        // at Nyquist. Limit the signal entering the delay line to 8x.
+        const DECAY: f64 = 7.0 / 9.0;
+        std::array::from_fn(|ch| {
+            let change = self.previous[ch] - dry[ch];
+            self.previous[ch] = dry[ch];
+            self.correction[ch] = crate::noise::flush_tiny(change - self.correction[ch] * DECAY);
+            dry[ch] + self.correction[ch] * brightness
+        })
     }
 }
 
 /// Chorus, ChorusEnsemble and Ensemble record single-precision frames,
 /// accumulating each tap in double precision.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct ChorusLine<const SPAN: usize> {
     line: History<[f32; 2], SPAN>,
     emphasis: Emphasis,
 }
 
-impl<const SPAN: usize> Default for ChorusLine<SPAN> {
-    fn default() -> Self {
-        Self {
-            line: Default::default(),
-            emphasis: Emphasis::chorus(),
-        }
-    }
-}
-
 impl<const SPAN: usize> ChorusLine<SPAN> {
     pub fn reset(&mut self) {
         self.line.reset();
-        self.emphasis = Emphasis::chorus();
+        self.emphasis = Emphasis::default();
     }
     pub fn record(&mut self, dry: [f64; 2], brightness: f64) -> [f64; 2] {
         let input = self.emphasis.apply(dry, brightness);
@@ -137,6 +103,38 @@ impl<const SPAN: usize> ChorusLine<SPAN> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alternating_input_stays_bounded_and_leaves_no_dc() {
+        let mut filter = Emphasis::default();
+        let mut output = [0.0; 2];
+        for i in 0..4096 {
+            let x = if i % 2 == 0 { 0.125 } else { -0.125 };
+            output = filter.process([x, 0.0]);
+            assert!(output[0].abs() <= 1.0);
+            assert_eq!(output[1], 0.0);
+        }
+        assert!(output[0] > 0.999);
+        for _ in 0..256 {
+            output = filter.process([0.0; 2]);
+        }
+        assert_eq!(output, [0.0; 2]);
+        assert_eq!(filter.correction, [0.0; 2]);
+    }
+
+    #[test]
+    fn constant_input_settles_to_unity_at_any_brightness() {
+        for weight in [0.0, 0.5, 1.0] {
+            let mut filter = Emphasis::default();
+            let input = [0.25, -0.125];
+            for _ in 0..256 {
+                filter.apply(input, weight);
+            }
+            assert_eq!(filter.apply(input, weight), input);
+            assert_eq!(filter.correction, [0.0; 2]);
+        }
+    }
+
     #[test]
     fn modulated_taps_read_the_current_write_across_the_seam() {
         let mut line = ModulatedDelay::<4>::default();

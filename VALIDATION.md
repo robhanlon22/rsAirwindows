@@ -2,6 +2,16 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Pitch splices and feedback
+
+The [modulation tests](validation/host/tests/native/modulation.rs) check delay timing, read-head changes, alternating input and maximum feedback. At 44.1 kHz with Detune centered, a 0.25 impulse used to produce two peaks, 0.244 at frame 1 and 0.264 at frame 2,300. The new reader produced one peak of 0.218 at frame 1. In 360 Doublelay checks with independent delays, every first attack stayed on time. The largest peak from 1,800 internal frames after each attack to the end of the render fell from 0.2643 to below 1e-7.
+
+On a sine peaking at 0.25 with a period of 250 internal frames, the largest single step fell from 0.4685 to 0.00644. Both doublers were tested in both precisions at six rates. The timing checks also cover the extra interpolation period at higher rates.
+
+A separate sweep applied a half-second note at 0.125 and measured Doublelay for five seconds. The 972 cases included DC, a single impulse, tones from 20 Hz through 10 kHz and an alternating input at 44.1 kHz. The previous maximum exceeded 2,000 during silence. With a 5 Hz low cut and a soft knee on the return, the largest peak was 0.835. Feedback can still sustain pitched echoes at maximum.
+
+Across the nine effects sharing the pre-emphasis filter, the largest peak in the first 1,024 silent frames after a control change fell from 13.642 to 0.503 in 4,608 checks. Different input levels or settings can produce higher peaks. GlitchShifter and TripleSpread can still reach their output limit with sustained alternating input.
+
 ## DeCrackle timing and polarity
 
 The [native tests](validation/host/tests/native/decrackle.rs) track the first impulse, change Window between uneven blocks and check for audio from a previous note. The old build reported zero delay, lost 52 of 216 initial impulses and played later ones anywhere from 0 to 434 samples late. Both impulses now match the reported delay in every case. The delay is 99 samples at 44.1 kHz, 108 at 48 kHz, 199 at 88.2 kHz, 217 at 96 kHz, 399 at 176.4 kHz and 434 at 192 kHz. At a given rate only the detector moves.
@@ -575,7 +585,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 181 effects in the double and AU profile and 176 in the single profile, 186 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 187 effects in the double and AU profile and 182 in the single profile, 192 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 
