@@ -1,7 +1,11 @@
 //! Capacitor · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clip, noise};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision,
+    capacitor::{Bank, Controls},
+    clip, noise,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -14,14 +18,13 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-use airwindows_dsp::capacitor::{Bank, Controls};
-
 #[derive(Default)]
 struct State {
     bank: Bank,
     controls: Controls,
     noise: noise::Stereo,
 }
+
 impl Kernel<3> for State {
     fn render(
         &mut self,
@@ -33,10 +36,10 @@ impl Kernel<3> for State {
     ) {
         let [low, high, wet] = params.map(f64::from);
 
-        let speeds = self.controls.chase(low, high, wet);
+        self.controls.set(low, high, wet);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let [low, high, wet] = self.controls.advance(speeds);
+            let [low, high, wet] = self.controls.advance();
 
             let filtered = self.bank.process(input, [low; 2], [high; 2]);
             // Only the dry copy rounds to float before the blend.

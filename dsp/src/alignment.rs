@@ -29,6 +29,10 @@ impl<const N: usize> Delay<N> {
 
     pub fn delay(&mut self, input: [f64; N], offset: f64) -> [f64; N] {
         self.history[self.cursor] = input;
+        if offset == 0. {
+            self.advance();
+            return input;
+        }
         let near = (self.cursor + offset as usize) % LENGTH;
         let far = (near + 1) % LENGTH;
         let fraction = offset.fract();

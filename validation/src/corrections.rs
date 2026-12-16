@@ -1,5 +1,6 @@
 //! Validate and apply the fork's corrections to generated comparison hosts.
 //! The original checkout is always read-only.
+mod chase;
 mod cuts;
 mod edits;
 mod startup;
@@ -154,6 +155,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     if matches!(name, "ConsoleR" | "ConsoleRMono") {
         limit_console_correction(name, source)?;
     }
+    chase::apply(name, source)?;
     cuts::apply(name, source)?;
     startup::apply(name, source)?;
     correct_filters(name, source)?;
@@ -285,7 +287,8 @@ pub(super) fn correct_compresaturator(source: &mut String) -> io::Result<()> {
 
 pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
     !profile.upstream
-        && (cuts::filter(name).is_some()
+        && (chase::applies(name)
+            || cuts::filter(name).is_some()
             || startup::controls(name).is_some()
             || startup::block_ramp(name)
             || edits::for_processor(name).next().is_some()
@@ -322,6 +325,10 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         "ConsoleX3" | "ConsoleX3Mono" => Some((
             "bool hBypass;",
             "bool hBypass; unsigned idleH[28] = {}, idleL[28] = {}; bool controlsReady = false;",
+        )),
+        _ if chase::applies(name) => Some((
+            "uint32_t fpdL;",
+            "uint32_t fpdL; bool chaseReady = false; double controlWeights[3] = {};",
         )),
         _ if startup::mono_ramp(name) => {
             Some(("uint32_t fpd;", "uint32_t fpd; bool controlsReady = false;"))

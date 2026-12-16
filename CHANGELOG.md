@@ -6,6 +6,10 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Capacitor**, **Capacitor2**, **VoiceTrick** and **Tremolo** keep the same smoothing speed when the host splits a buffer. **AngleFilter**, both **Capacitor** versions, **VoiceTrick** and **CStrip2** let old audio fade out when a cutoff closes.
+- Lowering and later raising Poles or Nuke could replay an old note at full volume. The **X** and **Z** bandpass, highpass, lowpass, notch and Region processors, including the second-generation **Z** filters, now forget a stage after 2,048 inactive frames. Short changes still preserve feedback.
+- **CStrip**, **CStrip2** and **EQ** discard stale filter or detector state after a long bypass. **CStrip** opens its gate on either polarity at the start of a note and keeps recording into the delay at zero TimeLag. Check the first hit and automated delay changes in existing sessions.
+
 - **Dattorro**, **Donut**, **Fracture2**, **Suzan** and **ZAcidLowpass** no longer let the first note through with Output at zero. **Galactic2** starts fully wet when set that way.
 - **AngleFilter**, **ChimeyGuitar**, **DeBez**, **DeRez3**, **Pear2**, **Pockey**, **PurestDualPan**, **RingModulator**, **RingModulatorMono**, **Stonefire** and **TakeCare** start with the controls saved in the session. Previously the first buffer could change the attack, stereo placement or timing. Later control changes still glide.
 

@@ -2,6 +2,20 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Smoothing and inactive filter stages
+
+I compared one uninterrupted call per control change against calls of 1, 32, 127 and 512 frames. The signal and automation were identical at six rates in both precisions. In Capacitor, Capacitor2, VoiceTrick and Tremolo, 48 of 192 starts and 576 of 672 later moves differed by more than `1e-7`. The largest difference was 0.08365 or less. All 864 comparisons now match exactly. The [continuity tests](catalog/tests/continuity.rs) check both the loaded settings and later changes.
+
+I also closed a cutoff while a signal was still playing and then rendered 131,072 silent frames. Across AngleFilter, the two Capacitors and VoiceTrick, all 288 cases previously held a peak above `1e-7` in the last 4,096 frames. The highest peak fell from 0.125 to below `5.45e-8`. In 72 additional [CStrip2 cutoff tests](catalog/tests/closed_filters.rs), the largest peak fell from 0.29236 to below `5.45e-8`.
+
+In the [idle history tests](catalog/tests/idle_stages.rs), a stage can pause briefly and still resume with the same feedback. After 2,048 inactive frames, the stage discards its history on re-entry. Each stage has its own timer. ZRegion2 keeps interpolating its tuning even while a section is idle.
+
+For the 15 X and Z filters, I compared runs with and without a previous note, varying the reduced depth, the first block length, the sample rate and the precision. Restoring full depth after 16,384 silent frames produced a difference above 0.001 in 1,406 of 1,440 cases. Now none exceed that level. The largest difference fell from 1.455 to 0.000525 or less. After 131,072 silent frames the maximum was below `6.70e-12`. The still-active DC blockers can ring longer than the bypassed stages.
+
+In CStrip, CStrip2 and EQ, all 228 comparisons after a long bypass now match the run without the previous note. Switching CStrip2 compression back on during an EQ passage exercises a separate half-rate bank. That difference fell from 0.05835 to zero in 12 additional cases. The tests also check the first sample of each polarity above CStrip's gate threshold and the 700-frame delay after increasing TimeLag from zero.
+
+Of 6,840 optimized renders, only the 276 cases for these 23 processors changed. All latency reports matched.
+
 ## First note with a loaded preset
 
 The [startup tests](catalog/tests/startup.rs) check 17 more effects at non-default settings. With Output at zero, Dattorro, Donut, Fracture2, Suzan and ZAcidLowpass could pass part of a note. Galactic2 passed dry signal at full Wetness. The tests also check reset.
@@ -379,7 +393,7 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 All 6,642 cases passed in the debug build. The peak errors were `7.9492e-13` in the double and AU profile and `2.8422e-14` in the single profile. The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 147 effects in the double and AU profile and 144 in the single profile, 151 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 152 effects in the double and AU profile and 149 in the single profile, 156 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

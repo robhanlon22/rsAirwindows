@@ -1,5 +1,8 @@
 //! The guitar models split each stage into successive residual bands.
-use crate::filters::angle::{Bank, Depth, Pole};
+use crate::{
+    filters::angle::{Bank, Pole},
+    stages::Depth,
+};
 
 pub mod amp;
 

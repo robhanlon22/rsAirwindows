@@ -50,6 +50,9 @@ impl Kernel<8> for State {
         let &[treble, mid, bass, lowpass, high, low, highpass, output] = params;
         let tone = Tone::new(rate, [treble, mid, bass], high, low);
         let cuts = Cuts::new(rate, lowpass, highpass, output);
+        for channel in &mut self.channels {
+            channel.prepare(&cuts, &tone, left.len());
+        }
         for (l, r) in left.iter_mut().zip(right) {
             self.bank ^= 1;
             let input = self.noise.input(*l, *r);

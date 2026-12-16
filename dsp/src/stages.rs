@@ -1,0 +1,123 @@
+//! Track idle time for cascades with a variable number of active stages.
+
+const HISTORY_FRAMES: usize = 2048;
+
+/// A single bypassable section, with no other stages in its bank.
+#[derive(Debug, Default)]
+pub struct Idle(usize);
+
+impl Idle {
+    /// True on the first active block after the old state has expired.
+    pub fn resumed(&mut self, enabled: bool, frames: usize) -> bool {
+        if enabled {
+            std::mem::take(&mut self.0) >= HISTORY_FRAMES
+        } else {
+            self.0 = self.0.saturating_add(frames);
+            false
+        }
+    }
+}
+
+/// Count the consecutive contributing stages produced by math::stage_mix.
+#[inline]
+pub fn count(levels: &[f64]) -> usize {
+    levels.iter().take_while(|&&gain| gain > 0.).count()
+}
+
+/// History survives short depth changes. After 2,048 idle frames, reopening
+/// the stage would replay part of an earlier note. Track each falling edge
+/// separately so modulating one stage does not keep deeper stages alive.
+#[derive(Debug)]
+pub struct Depth<const N: usize> {
+    active: usize,
+    frame: usize,
+    idle_since: [usize; N],
+}
+
+impl<const N: usize> Default for Depth<N> {
+    fn default() -> Self {
+        Self {
+            active: 0,
+            frame: 0,
+            idle_since: [0; N],
+        }
+    }
+}
+
+impl<const N: usize> Depth<N> {
+    pub(crate) fn is_active(&self) -> bool {
+        self.active != 0
+    }
+
+    /// Select a prefix of independently resettable stages for this block.
+    /// Call once per sample instead if the depth is being ramped.
+    #[inline]
+    pub fn active<'a, T: Default>(
+        &mut self,
+        stages: &'a mut [T; N],
+        count: usize,
+        frames: usize,
+    ) -> &'a mut [T] {
+        self.advance(count, frames, |i| stages[i] = T::default());
+        &mut stages[..count]
+    }
+
+    /// Use a custom reset when a stage also stores tuning or spans multiple banks.
+    #[inline]
+    pub fn advance(&mut self, count: usize, frames: usize, mut retire: impl FnMut(usize)) {
+        if count < self.active {
+            self.idle_since[count..self.active].fill(self.frame);
+        } else {
+            for stage in self.active..count {
+                if self.frame.wrapping_sub(self.idle_since[stage]) >= HISTORY_FRAMES {
+                    retire(stage);
+                }
+            }
+        }
+        self.active = count;
+        self.frame = self.frame.wrapping_add(frames);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Depth, Idle};
+
+    #[test]
+    fn bypass_ages_only_while_the_stage_is_disabled() {
+        let mut history = Idle::default();
+        assert!(!history.resumed(false, 2047));
+        assert!(!history.resumed(true, 4096));
+        assert!(!history.resumed(false, 2000));
+        assert!(!history.resumed(false, 48));
+        assert!(history.resumed(true, 1));
+        assert!(!history.resumed(true, 1));
+    }
+
+    #[test]
+    fn idle_time_is_per_stage_and_independent_of_block_size() {
+        let mut depth = Depth::<3>::default();
+        let mut expired = Vec::new();
+        let mut process = |count, frames| depth.advance(count, frames, |stage| expired.push(stage));
+        process(3, 64);
+        process(1, 1024);
+        process(2, 1);
+        process(0, 1023);
+        process(3, 256);
+        assert_eq!(expired, [2]);
+    }
+
+    #[test]
+    fn a_short_gap_preserves_a_note_but_a_long_gap_forgets_it() {
+        for frames in [1, 2047, 2048, 4096] {
+            let mut depth = Depth::default();
+            let mut stages = [0; 3];
+            depth
+                .active(&mut stages, 3, 123)
+                .copy_from_slice(&[1, 2, 3]);
+            depth.active(&mut stages, 1, frames);
+            let restored = depth.active(&mut stages, 3, 1);
+            assert_eq!(restored, if frames < 2048 { [1, 2, 3] } else { [1, 0, 0] });
+        }
+    }
+}

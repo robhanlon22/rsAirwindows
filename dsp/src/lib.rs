@@ -105,6 +105,8 @@ pub mod sinc;
 #[doc(hidden)]
 pub mod slew;
 #[doc(hidden)]
+pub mod stages;
+#[doc(hidden)]
 pub mod strip;
 #[doc(hidden)]
 pub mod tape;

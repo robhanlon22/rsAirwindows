@@ -27,12 +27,16 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 
 use airwindows_dsp::{
     capacitor::Bank,
+    stages::Idle,
     strip::{Compression, Compressor, Equalizer, Tone},
 };
 
 #[derive(Default)]
 struct State {
     filters: Bank,
+    filters_idle: Idle,
+    compressor_idle: Idle,
+    eq_idle: Idle,
     compressor: [Compressor; 2],
     eq: [Equalizer; 2],
     bank: usize,
@@ -84,9 +88,25 @@ impl Kernel<10> for State {
         let lp = f64::from(low_cap).powf(2.0);
         let hp = f64::from(high_cap).powf(2.0);
         let gain = f64::from(output) * 3.0;
+        let filtering = lp < 1. || hp > 0.;
+        if self.filters_idle.resumed(filtering, left.len()) {
+            self.filters = Bank::default();
+        }
+        if self.eq_idle.resumed(tone.active(), left.len()) {
+            self.eq = Default::default();
+        }
+        if self
+            .compressor_idle
+            .resumed(compression.active(), left.len())
+        {
+            self.compressor = Default::default();
+            for channel in &mut self.eq {
+                channel.resume_alternation(self.bank);
+            }
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.input(*l, *r);
-            if lp < 1.0 || hp > 0.0 {
+            if filtering {
                 frame = self.filters.process(frame, [lp; 2], [hp; 2]);
             }
             // In CStrip2 the compressor alone clocks the two-way bank.

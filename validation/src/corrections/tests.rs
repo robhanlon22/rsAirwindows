@@ -327,3 +327,26 @@ fn standalone_decoder_removal_requires_both_channels_in_double_only() {
     assert!(standalone_input(&mut left.to_owned(), Path::Single).is_err());
     assert!(standalone_input(&mut left.to_owned(), Path::Double).is_err());
 }
+
+#[test]
+fn chase_correction_checks_both_control_updates_before_the_sample_loop() {
+    let name = "VoiceTrick";
+    let method = "double lowpassSpeed = 300 / (fabs( lastLowpass - lowpassChase)+1.0);
+        lastLowpass = lowpassChase;
+        while (--sampleFrames >= 0) {
+            lowpassAmount = (((lowpassAmount*lowpassSpeed)+lowpassChase)/(lowpassSpeed+1.0));
+        }";
+    let mut source = paths(name, method, method);
+    apply_corrections(name, &mut source).expect("both updates");
+    assert_eq!(
+        source
+            .matches("chaseReady && lastLowpass != lowpassChase")
+            .count(),
+        2
+    );
+    let broken = method.replace("lastLowpass = lowpassChase;", "");
+    let mut source = paths(name, method, &broken);
+    let original = source.clone();
+    assert!(apply_corrections(name, &mut source).is_err());
+    assert_eq!(source, original);
+}

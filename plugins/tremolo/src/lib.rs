@@ -1,7 +1,7 @@
 //! Tremolo · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clip, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clip, math, noise, ramp::Chase};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -12,18 +12,17 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 
 struct State {
     phase: f64,
-    speed: f64,
-    depth: f64,
-    last: [f64; 2],
+    speed: Chase,
+    depth: Chase,
     noise: noise::Stereo,
 }
+
 impl Default for State {
     fn default() -> Self {
         Self {
             phase: std::f64::consts::FRAC_PI_2,
-            speed: 1.0,
-            depth: 0.0,
-            last: [1000.0; 2],
+            speed: Chase::default(),
+            depth: Chase::default(),
             noise: Default::default(),
         }
     }
@@ -34,6 +33,7 @@ struct Modulation {
     thickness: f64,
     depth: f64,
 }
+
 impl Modulation {
     fn apply(&self, input: f64) -> f64 {
         let angle = input.abs().min(clip::SINE_LIMIT);
@@ -51,14 +51,17 @@ impl Modulation {
         input * (1.0 - self.depth) + saturated * (1.0 - self.level) * 2.0 * self.depth
     }
 }
+
 impl State {
     fn advance(&mut self, scale: f64) -> Modulation {
+        let speed = self.speed.advance();
+        let depth = self.depth.advance();
         let offset = self.phase.sin().abs();
-        self.phase += (0.0001 + self.speed / 1000.0) / scale;
+        self.phase += (0.0001 + speed / 1000.0) / scale;
         if self.phase > std::f64::consts::PI {
             self.phase -= std::f64::consts::PI;
         }
-        let density = (1.0 - self.depth) * 2.0 - 1.0;
+        let density = (1.0 - depth) * 2.0 - 1.0;
         let level = if density > 0.0 {
             offset * (1.0 - density) + offset.sin() * density
         } else {
@@ -66,11 +69,12 @@ impl State {
         };
         Modulation {
             level,
-            thickness: (level * 2.0 - 1.0) * (1.0 + self.depth.powf(9.0)),
-            depth: 1.0 - (1.0 - self.depth).powf(5.0),
+            thickness: (level * 2.0 - 1.0) * (1.0 + depth.powf(9.0)),
+            depth: 1.0 - (1.0 - depth).powf(5.0),
         }
     }
 }
+
 impl Kernel<2> for State {
     fn render(
         &mut self,
@@ -82,14 +86,9 @@ impl Kernel<2> for State {
     ) {
         let scale = math::scale(rate);
         let [speed, depth] = params.map(f64::from);
-        let speed = speed.powf(4.0);
-        let chase = |previous: f64, target: f64| 300.0 / ((previous - target).abs() + 1.0);
-        let a = chase(self.last[0], speed);
-        let b = chase(self.last[1], depth);
-        self.last = [speed, depth];
+        self.speed.set(speed.powf(4.0));
+        self.depth.set(depth);
         for (l, r) in left.iter_mut().zip(right) {
-            self.speed = (self.speed * a + speed) / (a + 1.0);
-            self.depth = (self.depth * b + depth) / (b + 1.0);
             let modulation = self.advance(scale);
             let frame = self.noise.input(*l, *r).map(|x| modulation.apply(x));
             [*l, *r] = self.noise.output(frame, precision);

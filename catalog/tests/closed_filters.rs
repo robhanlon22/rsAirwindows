@@ -111,6 +111,50 @@ fn check_tail(name: &str, control: usize, target: f32) {
 }
 
 #[test]
+fn closing_while_audio_is_still_playing_does_not_leave_a_dc_offset() {
+    for (d, controls) in [
+        (&rs_angle_filter::DESCRIPTOR, &[0][..]),
+        (&rs_capacitor::DESCRIPTOR, &[0, 1][..]),
+        (&rs_capacitor2::DESCRIPTOR, &[0, 1][..]),
+        (&rs_voice_trick::DESCRIPTOR, &[0][..]),
+        (&rs_c_strip2::DESCRIPTOR, &[5, 6][..]),
+    ] {
+        for &control in controls {
+            for rate in [44_100., 192_000.] {
+                for closed in [0., 0.001] {
+                    let mut params: Vec<_> = d.params.iter().map(|p| p.default).collect();
+                    // Both filters bypass when LowCap is fully open and HiCap is zero.
+                    if d.name == "CStrip2" && control == 6 {
+                        params[5] = 0.82;
+                    }
+                    let mut fx = (d.create)();
+                    // A smoothing control can take thousands of samples to
+                    // close. Leave the note on while it reaches the endpoint.
+                    for (level, setting, frames) in [
+                        (0.125, 1., 512),
+                        (0.125, closed, 8_192),
+                        (0., closed, 16_384),
+                    ] {
+                        params[control] = setting;
+                        let mut l = vec![level; frames];
+                        let mut r = vec![-level * 0.5; frames];
+                        fx.process(rate, &params, &mut l, &mut r);
+                        if level == 0.0 {
+                            let tail = frames - 512;
+                            assert!(
+                                l[tail..].iter().chain(&r[tail..]).all(|x| x.abs() < 1e-6),
+                                "{} #{control} at {closed}, {rate} Hz",
+                                d.name
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn the_next_note_is_free_of_the_previous_filter_offset() {
     let tone =
         std::array::from_fn(|i| 0.25 * (std::f64::consts::TAU * 9.0 * i as f64 / 256.0).sin());
