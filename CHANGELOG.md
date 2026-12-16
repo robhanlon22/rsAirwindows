@@ -6,6 +6,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **DeBess and DeEss** let a closed Filter or Freq forget the previous note. **DeBess** now follows the recent signal as Sharp narrows and widens. It also avoids rebuilding the whole detector history for each sample.
 - **DeRez4 and DeRez5** no longer replay a note after a long pause in Bright, Bassis or sample-rate reduction. Slow sample holds remain active. DeRez5 takes the first new sample on time when reduction resumes.
 - **Air2 and Energy2** discard a band's old audio after 2,048 idle frames. A short pause still holds the band's response. This also covers changes between processing steps at high sample rates.
 - **AngleEQ**, **ChimeyGuitar**, **ChimeyGuitar2**, **PointyGuitar** and **PunchyGuitar** release old notes on a silent channel even if brief cutoff changes keep reopening the filter. The other channel keeps its full response.

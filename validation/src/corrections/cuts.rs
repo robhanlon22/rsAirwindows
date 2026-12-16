@@ -9,11 +9,13 @@ pub(super) enum Filter {
     Fixed,
     Variable,
     Guitar,
+    DeEsser,
 }
 
 pub(super) fn filter(name: &str) -> Option<Filter> {
     match name {
         "AngleFilter" => Some(Filter::Angle),
+        "DeEss" | "DeBess" => Some(Filter::DeEsser),
         "RetroBass" | "ConsoleR" | "ConsoleRMono" => Some(Filter::Bass),
         "Cabs2" | "ConsoleX2Pre" | "ConsoleX2Channel" | "ConsoleHChannel" | "ConsoleHPre" => {
             Some(Filter::Fixed)
@@ -51,6 +53,18 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 "fmax(primary,FT)",
                 states.into_iter(),
             )?;
+        }
+        return Ok(());
+    }
+    if matches!(kind, Filter::DeEsser) {
+        // Each phase updates only its own low-pass state. Use the
+        // unmodulated cutoff, even when the input exceeds unity.
+        for phase in ['A', 'B'] {
+            for ch in channels.chars() {
+                let state = format!("iirSample{phase}{ch}");
+                let marker = format!("{state} = ({state} *");
+                discharge(name, source, &marker, "iirAmount", std::iter::once(state))?;
+            }
         }
         return Ok(());
     }

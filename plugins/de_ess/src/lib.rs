@@ -14,6 +14,7 @@ struct Channel {
     low: [f64; 2],
     source: i32,
 }
+
 impl Channel {
     fn new(source: i32) -> Self {
         Self {
@@ -24,29 +25,38 @@ impl Channel {
             source,
         }
     }
+
     fn acceleration(&mut self, x: f64) -> f64 {
         let slope = x - self.previous;
-        let delta = slope * (slope / 1.3) - (self.previous - self.older) * (slope / 1.3);
+        let scaled = slope / 1.3;
+        let delta = slope * scaled - (self.previous - self.older) * scaled;
         self.older = self.previous;
         self.previous = x;
         (delta * (delta / 1.3)).abs()
     }
-    fn reduce(
-        &mut self,
-        input: f64,
-        lane: usize,
-        intensity: f64,
-        maximum: f64,
-        filter: f64,
-    ) -> f64 {
+
+    fn reduce<const RELEASE: bool>(&mut self, input: f64, lane: usize, settings: &Settings) -> f64 {
+        let &Settings {
+            intensity,
+            maximum,
+            filter,
+        } = settings;
         let x = noise::residue(input, &mut self.source);
         let motion = self.acceleration(x);
-        let attack = 7.0 + motion * 1024.0;
         let sense = (1.0 + intensity * intensity * motion).min(intensity);
-        let low = update_filter(self.low[lane], x, (1.0 - x.abs()) * filter);
+        // The input may temporarily take the signed coefficient to
+        // zero or below. Release old audio only near a closed Freq.
+        let mut previous = self.low[lane];
+        if RELEASE {
+            previous = math::release_near_dc(previous, filter);
+        }
+        let low = update_filter(previous, x, (1.0 - x.abs()) * filter);
         self.low[lane] = low;
         let ratio = &mut self.ratio[lane];
-        *ratio = if *ratio < sense {
+        *ratio = if intensity == 0. {
+            1.
+        } else if *ratio < sense {
+            let attack = 7.0 + motion * 1024.0;
             (*ratio * attack + sense) / (attack + 1.0)
         } else {
             1.0 + (*ratio - 1.0) / (1.0 + 0.01 / sense)
@@ -55,11 +65,13 @@ impl Channel {
         low + (x - low) / *ratio
     }
 }
+
 struct State {
     channels: [Channel; 2],
     lane: usize,
     noise: noise::Stereo,
 }
+
 impl Default for State {
     fn default() -> Self {
         Self {
@@ -85,15 +97,44 @@ impl Kernel<3> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_intense, control_max_ds, control_freq] = params;
-        let overallscale = math::scale(sample_rate);
-        let intensity = f64::powf(f64::from(control_intense), 5.0) * (8192.0 / overallscale);
-        let maxdess: f64 = 1.0 / f64::powf(10.0, (f64::from(control_max_ds) - 1.0) * 48.0 / 20.0);
-        let iir_amount = f64::powf(f64::from(control_freq), 2.0) / overallscale;
+        let &[intense, max_ds, freq] = params;
+        let scale = math::scale(sample_rate);
+        let intensity = f64::from(intense).powf(5.) * (8192. / scale);
+        let maximum = 1. / 10_f64.powf((f64::from(max_ds) - 1.) * 48. / 20.);
+        let filter = f64::from(freq).powf(2.) / scale;
 
+        let settings = Settings {
+            intensity,
+            maximum,
+            filter,
+        };
+        // Freq is fixed for the block. Keep damping out of the
+        // per-sample path at ordinary cutoffs.
+        if filter < math::NEAR_DC {
+            self.process::<true>(precision, &settings, left, right);
+        } else {
+            self.process::<false>(precision, &settings, left, right);
+        }
+    }
+}
+
+struct Settings {
+    intensity: f64,
+    maximum: f64,
+    filter: f64,
+}
+
+impl State {
+    fn process<const RELEASE: bool>(
+        &mut self,
+        precision: Precision,
+        settings: &Settings,
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
         for (l, r) in left.iter_mut().zip(right) {
-            let a = self.channels[0].reduce(*l, self.lane, intensity, maxdess, iir_amount);
-            let b = self.channels[1].reduce(*r, self.lane, intensity, maxdess, iir_amount);
+            let a = self.channels[0].reduce::<RELEASE>(*l, self.lane, settings);
+            let b = self.channels[1].reduce::<RELEASE>(*r, self.lane, settings);
             self.lane ^= 1;
             [*l, *r] = self.noise.output([a, b], precision);
         }

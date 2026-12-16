@@ -595,6 +595,16 @@ fn channels(name: &str) -> &'static [Edit] {
             "int console = (int)(A*11.999);",
         )],
         "DeBess" => &[
+            // Retain all 40 samples and explicitly terminate the
+            // current window. Keep the upstream slope calculations.
+            (
+                "for (int x = sharpness; x > 0; x--)",
+                "for (int x = 40; x > 0; x--)",
+            ),
+            (
+                "mL[1] = (sL[1]-sL[2])",
+                "mL[(int)sharpness] = mR[(int)sharpness] = 0.0; mL[1] = (sL[1]-sL[2])",
+            ),
             (
                 "if (ratioAL > 1.0) inputSampleL = iirSampleBL+",
                 "if (ratioBL > 1.0) inputSampleL = iirSampleBL+",

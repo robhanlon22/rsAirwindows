@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## DeBess and DeEss
+
+The [native checks](validation/host/tests/native/de_essers.rs) put a 0.5 sample through both phases, close the filter for 8,192 frames and raise Intense on a new note. At 44.1 kHz the first output used to be 0.49908 in DeBess and 0.24950 in DeEss. Both phases now match a fresh input to within 0.000001 at 44.1 and 192 kHz. DeEss uses the Freq setting to detect a closed filter. Peaks above unity can still reverse the filter weight.
+
+The [DeBess detector test](plugins/de_bess/src/lib.rs) recalculates every slope from 40 samples while the active width changes. The rolling version must match exactly. The native tests also check a falling Sharp on a flat input and a return to full width after silence. Only the first sample of the flat pair has a new edge.
+
 ## DeRez4 and DeRez5
 
 In the [native tests](validation/host/tests/native/de_rez.rs), reopening the sample clock, Bright or Bassis after 2,048 idle frames used to replay an earlier 0.5 impulse. Peaks reached 1.0 in DeRez4 and 0.5 in DeRez5. All six paths now stay below 0.000001. Both sides retain their previous response at 2,047 frames. A separate test keeps DownRez at 0.01 for 4,096 frames and confirms the deliberately held sample survives.

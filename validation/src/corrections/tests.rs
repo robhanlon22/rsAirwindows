@@ -729,3 +729,33 @@ fn bright_ambience_requires_all_bank_conversions_in_both_methods() {
     assert!(apply_corrections(name, &mut missing).is_err());
     assert_eq!(before, missing);
 }
+
+#[test]
+fn de_essers_match_each_filter_lane_in_each_precision() {
+    use std::fmt::Write as _;
+    for name in ["DeBess", "DeEss"] {
+        assert!(needs_correction(name, Profile::default()));
+        assert!(!needs_correction(
+            name,
+            Profile {
+                upstream: true,
+                ..Profile::default()
+            }
+        ));
+        let mut method = edits::for_processor(name)
+            .map(|&(old, _)| old)
+            .collect::<Vec<_>>()
+            .join("\n");
+        for lane in ["AL", "AR", "BL", "BR"] {
+            write!(method, "\niirSample{lane} = (iirSample{lane} *").unwrap();
+        }
+        let mut valid = paths(name, &method, &method);
+        apply_corrections(name, &mut valid).unwrap();
+        assert_eq!(valid.matches("const double keep =").count(), 8);
+        let short = method.replace("iirSampleBR = (iirSampleBR *", "missing");
+        let mut broken = paths(name, &method, &short);
+        let before = broken.clone();
+        assert!(apply_corrections(name, &mut broken).is_err());
+        assert_eq!(broken, before);
+    }
+}

@@ -140,7 +140,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ConsoleX3 and ConsoleX3Mono | Follow the smoothed threshold and dry mix at each sample, including the threshold used to limit the detector. |
 | ConsoleR and ConsoleRMono | Clamp the difference between the dry and shaped signals to ±1 before updating the console correction history, in both modes. |
 | Creature, XBandpass and XLowpass | Preserve digital silence on input so the feedback stages cannot start oscillating from denormal noise. All three clear tiny values in the cascade. On sustained silence XLowpass gradually reduces excess loop gain. |
-| DeBess | The second phase checks its own gain ratio on each channel. |
+| DeBess | Check each phase's gain ratio, shift all 40 input samples and zero the difference outside the active window. Rust keeps the adjacent slope products in a ring. |
+| DeBess and DeEss | Release both phases at near-zero cutoff. DeEss takes the cutoff before the signed input modulation. |
 | DeRez and DeRez2 | Feed the original input to the sample clock. Even a tiny positive offset could round up to a full step while resolution was smoothing. |
 | Dirt, Edge, Highpass2 and Lowpass2 | Allow exactly zero cutoff and decay stored values. The two cascades also release when the input-dependent coefficient hits its floor. In Lowpass2 remove the extra absolute tightness from the double cutoff. |
 | BassKit | Apply the same bound and release as DubSub to the six phases and 30 filter memories. Keep the detector's two low-pass filters active. |
