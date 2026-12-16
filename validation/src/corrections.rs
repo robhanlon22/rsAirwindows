@@ -1,0 +1,245 @@
+//! Validate and apply the fork's corrections to generated comparison hosts.
+//! The original checkout is always read-only.
+mod edits;
+#[cfg(test)]
+mod tests;
+
+use crate::profile::Profile;
+use std::io;
+
+const MATRIX_REVERBS: &[&str] = &[
+    "kAlienSpaceship",
+    "kBeyond",
+    "kCathedral4",
+    "kCathedral5",
+    "kCyberCity",
+    "kGuitarHall2",
+    "kRockstar",
+    "kRockstar2",
+    "kStation",
+    "kWoodRoom",
+    "VerbSixes",
+    "VerbSevens",
+];
+
+fn source_changed(name: &str, detail: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("{name} source changed, {detail}"),
+    )
+}
+
+pub(super) fn check_occurrences(
+    name: &str,
+    source: &str,
+    marker: &str,
+    count: usize,
+) -> io::Result<()> {
+    let found = source.matches(marker).count();
+    if found != count {
+        return Err(source_changed(
+            name,
+            &format!("expected {count} occurrences of {marker:?}, found {found}"),
+        ));
+    }
+    Ok(())
+}
+
+fn unique_offset(name: &str, source: &str, marker: &str) -> io::Result<usize> {
+    let mut matches = source.match_indices(marker);
+    match (matches.next(), matches.next()) {
+        (Some((offset, _)), None) => Ok(offset),
+        _ => Err(source_changed(name, &format!("expected one {marker:?}"))),
+    }
+}
+
+fn correct_filters(name: &str, source: &mut String) -> io::Result<()> {
+    // Retain the small positive cutoff floor, but discharge stored energy
+    // when the control is exactly zero. The cascades use alternating banks.
+    let poles: &[&str] = match name {
+        "Dirt" | "Edge" => &[""],
+        "Highpass2" | "Lowpass2" => &["A", "B", "C", "D", "E", "F", "G", "H"],
+        _ => &[],
+    };
+    for pole in poles {
+        for channel in ['L', 'R'] {
+            let state = format!("iirSample{pole}{channel}");
+            let marker = format!("{state} = ({state} *");
+            check_occurrences(name, source, &marker, 1)?;
+            let closed = if pole.is_empty() {
+                "iirAmount == 0.0".to_owned()
+            } else {
+                format!("iirAmount == 0.0 || offset{channel} <= 0.0000001")
+            };
+            let correction = format!(
+                "{state} = {closed} ? (fabs({state}) < 1e-30 ? 0.0 : {state} * (127.0 / 128.0)) : ({state} *"
+            );
+            *source = source.replace(&marker, &correction);
+        }
+    }
+    if name == "XLowpass" {
+        // Five sections on each channel in this precision path.
+        let drive = "outSample *= clipFactor;";
+        check_occurrences(name, source, drive, 10)?;
+        *source = source.replace(
+            drive,
+            "outSample *= clipFactor; if (fabs(outSample) < 1.18e-23) outSample = 0.0;",
+        );
+        for (lane, slot) in [('L', 9), ('R', 13)] {
+            let write = format!("[{slot}] = sin(outSample);");
+            check_occurrences(name, source, &write, 5)?;
+            *source = source.replace(
+                &write,
+                &format!("[{slot}] = sin(outSample) * feedback{lane};"),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Work on isolated method bodies. A second match in one precision must
+/// never mask an absent match in the other. Publish only a complete edit.
+fn vst_methods<'a>(name: &str, source: &'a str) -> io::Result<(&'a str, &'a str, &'a str)> {
+    let single = unique_offset(name, source, &format!("{name}::processReplacing("))?;
+    let double = unique_offset(name, source, &format!("{name}::processDoubleReplacing("))?;
+    if double <= single {
+        return Err(source_changed(name, "processing methods are out of order"));
+    }
+    Ok((
+        &source[..single],
+        &source[single..double],
+        &source[double..],
+    ))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Path {
+    Single,
+    Double,
+    AudioUnit,
+}
+
+fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
+    let edited = match name {
+        "Highpass" | "Lowpass" | "NotJustAnotherDither" => path == Path::Single,
+        "ZHighpass" => path == Path::Double,
+        _ => true,
+    };
+    if name == "BassAmp" && path == Path::Double {
+        // Only the double path omits the half-weight for both neighbours
+        // of each of the three phases of the head and sub resonators.
+        for channel in ["Liir", "Riir"] {
+            let marker = format!("(randy * {channel}");
+            check_occurrences(name, source, &marker, 12)?;
+            *source = source.replace(&marker, &format!("(randy * 0.5 * {channel}"));
+        }
+    }
+    if MATRIX_REVERBS.contains(&name) {
+        repair_matrix_stage(name, source)?;
+    }
+    correct_filters(name, source)?;
+    for &(old, new) in edits::for_processor(name) {
+        check_occurrences(name, source, old, usize::from(edited))?;
+        if edited {
+            *source = source.replacen(old, new, 1);
+        }
+    }
+    Ok(())
+}
+
+fn repair_matrix_stage(name: &str, source: &mut String) -> io::Result<()> {
+    // Restrict edits to the fifth right channel stage. The preceding
+    // stage also advances ZB, and its cursor must remain untouched.
+    let write = "a6ZAR[c6ZAR] =";
+    let start = unique_offset(name, source, write)? + write.len();
+    let after = &source[start..];
+    let (stage, _) = after
+        .split_once("a6ZAR[c6ZAR-")
+        .ok_or_else(|| source_changed(name, "missing ZA delay read"))?;
+    check_occurrences(name, stage, "c6ZBR++", 1)?;
+    check_occurrences(name, stage, "d6ZB", 1)?;
+    let fixed = stage.replace("c6ZBR", "c6ZAR").replace("d6ZB", "d6ZA");
+    source.replace_range(start..start + stage.len(), &fixed);
+    Ok(())
+}
+
+pub(super) fn apply_corrections(name: &str, source: &mut String) -> io::Result<()> {
+    let (prefix, single, double) = vst_methods(name, source)?;
+    let mut single = single.to_owned();
+    let mut double = double.to_owned();
+    apply_path(name, &mut single, Path::Single)?;
+    apply_path(name, &mut double, Path::Double)?;
+    *source = [prefix, &single, &double].concat();
+    Ok(())
+}
+
+pub(super) fn correct_au(name: &str, source: &mut String) -> io::Result<()> {
+    apply_path(name, source, Path::AudioUnit)
+}
+
+// Copy only the independent compressor envelopes and ring update. Preserve
+// the single path's cubic range control and output dither.
+pub(super) fn correct_compresaturator(source: &mut String) -> io::Result<()> {
+    let name = "Compresaturator";
+    let (prefix, single, double) = vst_methods(name, source)?;
+    let start = "double temp = inputSampleL;";
+    let end = "if (output < 1.0)";
+    let split = |path: &str| {
+        let begin = unique_offset(name, path, start)?;
+        let end = unique_offset(name, path, end)?;
+        if begin >= end {
+            return Err(source_changed(name, "compressor markers are out of order"));
+        }
+        Ok(begin..end)
+    };
+    let old = split(single)?;
+    let stereo = &double[split(double)?];
+    if !single[old.clone()].contains("//end pad R") || !stereo.contains("dCount--;") {
+        return Err(source_changed(name, "compressor envelope markers changed"));
+    }
+    *source = [
+        prefix,
+        &single[..old.start],
+        stereo,
+        &single[old.end..],
+        double,
+    ]
+    .concat();
+    Ok(())
+}
+
+pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
+    !profile.upstream
+        && (edits::for_processor(name).next().is_some() || MATRIX_REVERBS.contains(&name))
+}
+
+/// The original dithers can convert an unbounded digit to int. Limit the
+/// conversion in both profiles, checking every precision independently.
+pub(super) fn clamp_digits(name: &str, source: &mut String) -> io::Result<()> {
+    let (prefix, single, double) = vst_methods(name, source)?;
+    let count = if name == "Ditherbox" { 8 } else { 4 };
+    let digit = "floor(benfordize)";
+    check_occurrences(name, prefix, digit, 0)?;
+    check_occurrences(name, single, digit, count)?;
+    check_occurrences(name, double, digit, count)?;
+    *source = source.replace(
+        digit,
+        "std::clamp<double>(floor(benfordize), INT32_MIN, INT32_MAX)",
+    );
+    Ok(())
+}
+
+/// Override only the declarations whose storage the test host must change.
+pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str, &'static str)> {
+    match name {
+        // The original uses 13 columns by default and up to 16 at maximum drive.
+        // Prevent out-of-bounds writes even in the unmodified profile.
+        "PunchyGuitar" => Some(("bip[bip_total][12]", "bip[bip_total][16]")),
+        _ if profile.upstream => None,
+        // Initialize each instance once so its filters survive block boundaries.
+        "Shape" => Some(("double fixA[fix_total];", "double fixA[fix_total] = {};")),
+        // Mirrored writes need twice the ring length, including the full pitch sweep.
+        "StarChild" | "StarChild2" => Some(("double d[45102];", "double d[65536] = {};")),
+        _ => None,
+    }
+}

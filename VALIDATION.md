@@ -2,6 +2,16 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Reflections and filter history
+
+The [delay tests](catalog/tests/delay_history.rs) failed in seven ways before these fixes. BrightAmbience returned no reflections when a click fell on its first frame or the old wrap point. Moving the click one frame later restored all 17 taps at minimum Sustain. The corrected processor returns 17 at each position. ADClip7 preserves the clipped attack for enhancement and keeps the Float32 second difference finite after maximum Boost. NodeDither subtracts the draw generated exactly 100 frames earlier at maximum Node and 44.1 kHz. At maximum Freq and 96 kHz, Hull counts the oldest sample once in its 2,001-frame average.
+
+The two StarChild processors used to retune at each host block. On a 48,000-frame sine input at 44.1 kHz, the difference between 32- and 1,024-frame blocks peaked at 0.092 with Sustain at zero and Grain and Dry/Wet at maximum. The same comparison now gives zero. The tests also compare 31- and 1,024-frame renders in both precisions at 44.1 and 132.3 kHz, and follow the sweep through both turns.
+
+In 5,700 optimized renders against the previous delay fixes, 50 changed across the six corrected processors. All latency values matched. BrightAmbience2 and BrightAmbience3 now share 488 stereo tap pairs, while keeping their original feedback, internal precision and clocks. All their samples matched bit for bit.
+
+The generator now checks the two C++ processing methods separately. Before adding the six signal changes, all 2,214 files from the original and corrected profiles matched their earlier hashes. Neither the tolerance nor the input signals changed.
+
 ## Delay history and very quiet inputs
 
 [Melt](plugins/melt/src/lib.rs) and [PurestEcho](plugins/purest_echo/src/lib.rs) each wrote one slot twice as the delay wrapped. With a unit impulse in the first frame, Melt at maximum Depth, minimum Range and full Output and Dry/Wet now returns 0.05 on frame two. The old output was zero. At maximum Time with only Tap 4 turned up, PurestEcho now returns 0.25 at offset 32,668 and 0.5 across the three samples of the echo. The tests cover both channels and both precision paths.
@@ -221,7 +231,7 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 All 3,321 cases were exact in the debug build. The optimized build allows small rounding differences. The tests cover 44.1, 48 and 96 kHz with defaults, changed controls and automation between blocks.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 50 effects in the double and AU profile and 51 in the single profile, 54 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 55 effects in the double and AU profile and 56 in the single profile, 59 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

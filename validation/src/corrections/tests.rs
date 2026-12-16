@@ -1,0 +1,163 @@
+use super::*;
+#[test]
+fn only_corrected_profiles_patch_both_precision_paths() {
+    let name = "EveryConsole";
+    let selector = "int console = (int) A*11.999;";
+    let mut source = paths(name, selector, selector);
+    let upstream = Profile {
+        upstream: true,
+        ..Profile::default()
+    };
+    assert!(!needs_correction(name, upstream));
+    assert!(needs_correction(name, Profile::default()));
+    apply_corrections(name, &mut source).expect("both precision paths contain the selector");
+    assert_eq!(source.matches("(int)(A*11.999)").count(), 2);
+}
+
+#[test]
+fn soft_clock_recomputes_swing_in_both_precision_paths() {
+    let name = "SoftClock3";
+    let method = "if (bpm != currentBPM) {
+            swagger = pow((0.5-fabs(step-0.5))*2.0,1.618033988749894) * 0.5 * accent;
+        }
+        double swing = (triplet+swagger)*bpmTarget*0.33333;";
+    let mut source = paths(name, method, method);
+    assert!(!needs_correction(
+        name,
+        Profile {
+            upstream: true,
+            ..Profile::default()
+        }
+    ));
+    assert!(needs_correction(name, Profile::default()));
+    apply_corrections(name, &mut source).expect("both swing calculations must move");
+    let compact = source.split_whitespace().collect::<String>();
+    assert_eq!(compact.matches("}swagger=").count(), 2);
+    assert_eq!(compact.matches("accent;doubleswing=").count(), 2);
+}
+
+#[test]
+fn meltdown_interpolates_both_channels_in_both_precision_paths() {
+    let method = "(double)((inFramesToProcess-sampleFrames)/highestGainPosL)
+        (double)((inFramesToProcess-sampleFrames)/highestGainPosR)
+        prevBufferGainL < fabs(*prescanL)
+        prevBufferGainR < fabs(*prescanR)
+        highestBufferGainL < fabs(*prescanL)
+        highestBufferGainR < fabs(*prescanR)
+        inputSampleL*rampGainL
+        inputSampleR*rampGainR";
+    let mut source = paths("Meltdown", method, method);
+    apply_corrections("Meltdown", &mut source).expect("both channel fractions must be present");
+    assert_eq!(source.matches(">= 1.18e-23").count(), 8);
+    assert_eq!(source.matches("< 1.18e-23 ? 0.0").count(), 4);
+    assert_eq!(
+        source
+            .matches("((double)(inFramesToProcess-sampleFrames)/highestGainPos")
+            .count(),
+        4
+    );
+}
+
+#[test]
+fn logical4_keeps_left_and_right_detectors_independent() {
+    let right = concat!(
+        "targetposCL *= dynamicDivisor;\n",
+        "\t\t\t\ttargetposCL += (inputpos * dynamicRemainder);\n",
+        "\t\t\t\tcalcpos = pow((1.0/targetposCR),2);"
+    );
+    let left = right.replace("targetposCR", "targetposCL");
+    let method = format!("{left}\n{right}");
+    let mut source = paths("Logical4", &method, &method);
+    apply_corrections("Logical4", &mut source)
+        .expect("both right detector updates must be present");
+    assert_eq!(source.matches(&left).count(), 2);
+    assert_eq!(source.matches("targetposCR +=").count(), 2);
+}
+
+#[test]
+fn changed_source_is_an_error_even_when_only_one_path_matches() {
+    let mut source = paths("EveryConsole", "int console = (int) A*11.999;", "");
+    let err = apply_corrections("EveryConsole", &mut source)
+        .expect_err("an incomplete patch must not produce references");
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    assert!(err.to_string().contains("EveryConsole"));
+    let incomplete = "a6ZAR[c6ZAR] = 0;";
+    let mut matrix = paths("kStation", incomplete, incomplete);
+    let err = apply_corrections("kStation", &mut matrix)
+        .expect_err("each ZA write requires a corresponding read");
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+}
+
+#[test]
+fn compressor_edits_require_ordered_markers() {
+    let start = "double temp = inputSampleL;";
+    let end = "if (output < 1.0)";
+    let name = "Compresaturator";
+    let mut malformed = paths(name, &format!("{end} {start}"), &format!("{start} {end}"));
+    assert!(correct_compresaturator(&mut malformed).is_err());
+
+    let double = format!("{start} dCount--; {end}");
+    let mut source = paths(
+        name,
+        &format!("cubic {start} //end pad R\n{end} dither"),
+        &double,
+    );
+    correct_compresaturator(&mut source).expect("both ordered envelope blocks are present");
+    assert_eq!(
+        source,
+        paths(name, &format!("cubic {double} dither"), &double)
+    );
+}
+
+fn paths(name: &str, single: &str, double: &str) -> String {
+    format!(
+        "void {name}::processReplacing(float **inputs) {{\n{single}\n}}\n\
+             void {name}::processDoubleReplacing(double **inputs) {{\n{double}\n}}\n"
+    )
+}
+
+#[test]
+fn an_extra_edit_in_one_precision_cannot_hide_a_missing_edit_in_the_other() {
+    let marker = "int console = (int) A*11.999;";
+    let name = "EveryConsole";
+    let twice = marker.repeat(2);
+    for (single, double) in [(twice.as_str(), ""), ("", twice.as_str())] {
+        let mut source = paths(name, single, double);
+        let before = source.clone();
+        let err = apply_corrections(name, &mut source).expect_err("unbalanced selector edits");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains(name));
+        assert_eq!(source, before);
+    }
+}
+
+#[test]
+fn a_matrix_stage_cannot_pair_a_write_with_the_next_precisions_read() {
+    let write = "a6ZAR[c6ZAR] = inputSampleR; c6ZBR++; if (c6ZBR > d6ZB) c6ZBR = 0;";
+    let read = "x = a6ZAR[c6ZAR-1];";
+    let name = "kBeyond";
+    let mut source = paths(name, write, &format!("{read} {write} {read}"));
+    let before = source.clone();
+    assert!(apply_corrections(name, &mut source).is_err());
+    assert_eq!(source, before);
+}
+
+#[test]
+fn partial_edits_leave_the_original_source_intact() {
+    let name = "EveryConsole";
+    let mut source = paths(name, "int console = (int) A*11.999;", "int console = 0;");
+    let before = source.clone();
+    assert!(apply_corrections(name, &mut source).is_err());
+    assert_eq!(source, before);
+}
+
+#[test]
+fn check_each_precision_even_when_protecting_unmodified_references() {
+    let name = "StudioTan";
+    let digit = "floor(benfordize);";
+    let mut source = paths(name, &digit.repeat(4), &digit.repeat(4));
+    clamp_digits(name, &mut source).unwrap();
+    assert_eq!(source.matches("std::clamp<double>").count(), 8);
+    let mut changed = paths(name, &digit.repeat(5), &digit.repeat(3));
+    assert!(clamp_digits(name, &mut changed).is_err());
+}
