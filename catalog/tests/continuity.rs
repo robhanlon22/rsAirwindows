@@ -89,6 +89,34 @@ fn check(effect: &Descriptor, rate: f64, controls: &[f32]) {
 }
 
 #[test]
+fn repeated_control_values_leave_the_smoothing_speed_alone() {
+    let controls = [
+        (
+            &rs_capacitor::DESCRIPTOR,
+            &[0.4, 0.125, 0.75][..],
+            &[0.875, 0.35, 0.3][..],
+        ),
+        (
+            &rs_capacitor2::DESCRIPTOR,
+            &[0.3, 0.19, 0.7, 1.][..],
+            &[0.8, 0.0, 0.7, 0.2][..],
+        ),
+        (&rs_tremolo::DESCRIPTOR, &[0.7, 1.][..], &[0.3, 0.6][..]),
+        (&rs_voice_trick::DESCRIPTOR, &[0.18][..], &[0.95][..]),
+    ];
+    for (effect, first, second) in controls {
+        for rate in [44_100., 192_000.] {
+            Passage {
+                effect,
+                rate,
+                intro: None,
+            }
+            .check(&[(1_024, first), (2_048, second), (257, first)]);
+        }
+    }
+}
+
+#[test]
 fn ultrasonic_filter_keeps_its_history_between_calls() {
     check(&rs_purest_warm2::DESCRIPTOR, 192_000., &[0., 0.]);
 }

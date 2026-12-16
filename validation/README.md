@@ -95,6 +95,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | BussColors4 | Wrap the envelope after 44 steps to match the mirrored writes. |
 | Cabs | Wrap the detector after ten steps. Advance both speaker histories through tap 87. The old shift stopped at tap 82, so the four longest responses lost their final taps. |
 | Cabs2, ConsoleHChannel, ConsoleHPre, ConsoleX2Channel, ConsoleX2Pre, ConsoleX3 and ConsoleX3Mono | Fade both position and angle below a coefficient of 0.00002. The ConsoleX3 kernels count inactive samples separately for each pole, clearing after 2,048. |
+| AngleFilter | Release the position and angle when both the base and modulated cutoff approach zero. |
+| Capacitor, Capacitor2, Tremolo and VoiceTrick | Start from the loaded values and keep the smoothing speed until a control changes. |
+| CStrip | Give the gate a hold time on a positive starting sample and write the timing ring at zero delay. |
 | ChimeyGuitar, ChimeyGuitar2, PointyGuitar and PunchyGuitar | Discharge the position and angle in each channel's bass and treble loops as the cutoff coefficient approaches zero. |
 | ChimeyGuitar2, PointyDeluxe, PointyDeluxe2, PunchyDeluxe and PunchyDeluxe2 | Reduce the input noise floor before high gain. Preserve output dither and random draw order. |
 | Compresaturator | The 32-bit path updates each compression envelope separately before advancing the buffer index. It keeps its original cubic range control and dither. |

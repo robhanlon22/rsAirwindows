@@ -507,6 +507,22 @@ fn channels(name: &str) -> &'static [Edit] {
 
 fn timing(name: &str) -> &'static [Edit] {
     match name {
+        // A gate with no preceding negative half-cycle needs a hold time.
+        // The timing ring must also receive samples at zero delay.
+        "CStrip" => &[
+            (
+                "if (WasNegativeL == true)",
+                "if (WasNegativeL || ZeroCrossL == 0)",
+            ),
+            (
+                "if (WasNegativeR == true)",
+                "if (WasNegativeR || ZeroCrossR == 0)",
+            ),
+            (
+                "if (offset > 0.0) engageTiming = true;",
+                "engageTiming = true;",
+            ),
+        ],
         // SoftClock3 caches step by BPM. Flavor can change at fixed BPM,
         // so evaluate its swing multiplier outside the tempo-change branch.
         "SoftClock3" => &[

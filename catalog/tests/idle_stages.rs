@@ -77,3 +77,183 @@ fn restoring_filter_depth_does_not_replay_idle_stages() {
         "stale audio after reopening {failures:?}"
     );
 }
+
+// A few samples of inactivity should preserve feedback. A longer gap
+// must not replay that feedback when Poles or Nuke is automated.
+#[test]
+fn restoring_filter_banks_after_silence_does_not_repeat_a_note() {
+    for name in [
+        "XBandpass",
+        "XHighpass",
+        "XLowpass",
+        "XNotch",
+        "XRegion",
+        "ZBandpass",
+        "ZBandpass2",
+        "ZHighpass",
+        "ZHighpass2",
+        "ZLowpass",
+        "ZLowpass2",
+        "ZNotch",
+        "ZNotch2",
+        "ZRegion",
+        "ZRegion2",
+    ] {
+        let d = CATALOG.iter().find(|d| d.name == name).unwrap();
+        let mut controls: Vec<_> = d.params.iter().map(|p| p.default).collect();
+        let depth = d
+            .params
+            .iter()
+            .position(|p| matches!(p.name, "Nuke" | "Poles"))
+            .unwrap();
+        for (i, p) in d.params.iter().enumerate() {
+            if matches!(p.name, "Freq" | "First" | "Last") {
+                controls[i] = 0.49;
+            }
+        }
+        for reduced in [0., 0.34] {
+            let mut fx = (d.create)();
+            controls[depth] = 1.;
+            let mut l = [0.125; 512];
+            let mut r = [-0.0625; 512];
+            // Finish on an edge so high-pass and low-pass sections both
+            // have something in their delay registers.
+            l[511] = -0.25;
+            r[511] = 0.125;
+            fx.process(44_100., &controls, &mut l, &mut r);
+            controls[depth] = reduced;
+            fx.process(44_100., &controls, &mut [0.], &mut [0.]);
+            for _ in 0..48 {
+                l.fill(0.);
+                r.fill(0.);
+                fx.process(44_100., &controls, &mut l, &mut r);
+            }
+            controls[depth] = 1.;
+            l.fill(0.);
+            r.fill(0.);
+            fx.process(44_100., &controls, &mut l[..1], &mut r[..1]);
+            fx.process(44_100., &controls, &mut l[1..], &mut r[1..]);
+            assert!(
+                l.into_iter().chain(r).all(|x| x.abs() < 1e-4),
+                "{name} at depth {reduced}"
+            );
+        }
+    }
+}
+
+// CStrip and EQ advance the EQ reference while the bands are flat.
+// CStrip2 advances it only when one of the bands is engaged.
+#[test]
+fn a_long_bypass_drops_the_previous_strip_history() {
+    for d in [
+        &rs_c_strip::DESCRIPTOR,
+        &rs_c_strip2::DESCRIPTOR,
+        &rs_eq::DESCRIPTOR,
+    ] {
+        let defaults: Vec<_> = d.params.iter().map(|p| p.default).collect();
+        for (index, control) in d.params.iter().enumerate() {
+            if !matches!(
+                control.name,
+                "Treble"
+                    | "Mid"
+                    | "Bass"
+                    | "Lowpass"
+                    | "Hipass"
+                    | "LowCap"
+                    | "HiCap"
+                    | "TimeLag"
+                    | "Compres"
+                    | "Gate"
+            ) {
+                continue;
+            }
+            let mut active = defaults.clone();
+            active[index] = if control.default == 1. { 0.6 } else { 0.8 };
+            let run = |initial: f64| {
+                let mut fx = (d.create)();
+                let mut left = [initial; 1024];
+                let mut right = [-initial; 1024];
+                fx.process(44_100., &active, &mut left, &mut right);
+                for _ in 0..4 {
+                    left.fill(0.);
+                    right.fill(0.);
+                    fx.process(44_100., &defaults, &mut left, &mut right);
+                }
+                let input = if matches!(control.name, "Gate" | "Compres") {
+                    0.25
+                } else {
+                    0.
+                };
+                left.fill(input);
+                right.fill(-input);
+                fx.process(44_100., &active, &mut left, &mut right);
+                [left, right]
+            };
+            let previous = run(0.5);
+            let fresh = run(0.);
+            let delta = previous
+                .iter()
+                .flatten()
+                .zip(fresh.iter().flatten())
+                .map(|(x, y)| (x - y).abs())
+                .fold(0., f64::max);
+            assert!(delta < 1e-7, "{} {} leaked {delta}", d.name, control.name);
+        }
+    }
+}
+
+#[test]
+fn c_strip_gate_opens_on_either_polarity_at_startup() {
+    let d = &rs_c_strip::DESCRIPTOR;
+    let mut p: Vec<_> = d.params.iter().map(|q| q.default).collect();
+    p[7] = 0.5;
+    let mut fx = (d.create)();
+    for sign in [1., -1.] {
+        fx.reset();
+        let mut l = [sign * 0.25; 32];
+        let mut r = [-sign * 0.25; 32];
+        fx.process(44_100., &p, &mut l, &mut r);
+        assert_eq!(l[0], sign * 0.25);
+        assert_eq!(r[0], -sign * 0.25);
+    }
+}
+
+#[test]
+fn c_strip_lag_uses_recent_input_even_after_a_zero_setting() {
+    let d = &rs_c_strip::DESCRIPTOR;
+    let mut p: Vec<_> = d.params.iter().map(|q| q.default).collect();
+    let mut fx = (d.create)();
+    let mut left = [0.; 700];
+    left[0] = 0.25;
+    fx.process(44_100., &p, &mut left, &mut [0.; 700]);
+    assert_eq!(left[0], 0.25);
+    p[10] = 1.;
+    let mut now = [0.];
+    fx.process(44_100., &p, &mut now, &mut [0.]);
+    assert_eq!(now, [0.25]);
+}
+
+#[test]
+fn c_strip2_resumes_compression_without_switching_to_a_stale_eq_bank() {
+    let d = &rs_c_strip2::DESCRIPTOR;
+    let mut params: Vec<_> = d.params.iter().map(|p| p.default).collect();
+    params[0] = 0.75;
+    params[2] = 0.81;
+    params[7] = 0.8;
+    let mut fx = (d.create)();
+    let mut l = [0.25; 1024];
+    let mut r = [-0.125; 1024];
+    fx.process(192_000., &params, &mut l, &mut r);
+    // The EQ is still engaged, but only one half-rate bank is updating.
+    params[7] = 0.;
+    for _ in 0..8 {
+        l.fill(0.);
+        r.fill(0.);
+        fx.process(192_000., &params, &mut l, &mut r);
+    }
+    params[7] = 0.8;
+    l.fill(0.);
+    r.fill(0.);
+    fx.process(192_000., &params, &mut l, &mut r);
+    assert!(l.into_iter().chain(r).all(|x| x.abs() < 1e-6));
+}

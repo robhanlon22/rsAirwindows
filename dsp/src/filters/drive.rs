@@ -1,7 +1,6 @@
-//! Direct-form X and Z filter cascades. Bypassed stages keep their history
-//! until the Nuke or Poles control brings them back into the signal path.
+//! Direct-form X and Z cascades keep feedback across brief depth changes.
 use super::{Coefficients, Lowpass, Response, limits::Direct};
-use crate::{Kernel, Precision, clip, math, noise};
+use crate::{Kernel, Precision, clip, math, noise, stages};
 use std::marker::PhantomData;
 
 #[derive(Debug)]
@@ -61,6 +60,7 @@ pub trait XTuning: Default + Send {
 #[derive(Debug, Default)]
 pub struct XFilter<R> {
     stages: [Direct; 5],
+    depth: stages::Depth<5>,
     silent_frames: [u16; 2],
     noise: noise::Stereo,
     response: PhantomData<R>,
@@ -102,6 +102,9 @@ impl<R: XTuning> Kernel<4> for XFilter<R> {
         let (frequency, shape) = R::tune(rate, freq, nuke);
         let coeff = Coefficients::tune::<R::Response>(frequency, super::REGION_Q);
         let mixes = math::stage_mix::<4>(f64::from(nuke));
+        let count = 1 + stages::count(&mixes);
+        self.depth
+            .advance(count, left.len(), |i| self.stages[i] = Direct::default());
         for (l, r) in left.iter_mut().zip(right) {
             let dry = if R::EXACT_SILENCE {
                 [*l, *r].map(noise::flush_tiny)
@@ -120,10 +123,7 @@ impl<R: XTuning> Kernel<4> for XFilter<R> {
                 true,
                 feedback,
             );
-            for (stage, amount) in self.stages[1..].iter_mut().zip(mixes) {
-                if amount == 0.0 {
-                    break;
-                }
+            for (stage, amount) in self.stages[1..count].iter_mut().zip(mixes) {
                 let filtered = shape.section(stage, coeff, frame, false, feedback);
                 // Retain both terms at full strength for signed zeros.
                 frame = std::array::from_fn(|i| filtered[i] * amount + frame[i] * (1.0 - amount));
@@ -214,6 +214,7 @@ pub trait ZTuning: Default + Send {
 #[derive(Debug, Default)]
 pub struct ZFilter<R> {
     stages: [Direct; 4],
+    depth: stages::Depth<4>,
     output: OutputStage,
     noise: noise::Stereo,
     response: PhantomData<R>,
@@ -233,6 +234,9 @@ impl<R: ZTuning> Kernel<4> for ZFilter<R> {
         let coeff = Coefficients::tune::<R::Response>(frequency, R::RESONANCE);
         let trim = 0.1 + 3.712 * frequency;
         let [wet, b, c, d] = math::stage_mix(poles.powf(2.0));
+        let additional = [b, c, d];
+        let count = 1 + stages::count(&additional);
+        let stages = self.depth.active(&mut self.stages, count, left.len());
         let tuning = OutputTuning::new(rate, R::OUTPUT_FILTER, output * 10.0);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
@@ -240,11 +244,8 @@ impl<R: ZTuning> Kernel<4> for ZFilter<R> {
                 let level = (x * gain).clamp(-1.0, 1.0) * trim;
                 if R::SCALE_FIRST { level / clip } else { level }
             });
-            let mut frame = self.stages[0].filter_clipped(driven, coeff);
-            for (stage, amount) in self.stages[1..].iter_mut().zip([b, c, d]) {
-                if amount == 0.0 {
-                    break;
-                }
+            let mut frame = stages[0].filter_clipped(driven, coeff);
+            for (stage, amount) in stages[1..].iter_mut().zip(additional) {
                 let filtered = stage.filter_clipped(frame.map(|x| x / clip), coeff);
                 // Retain both terms at full strength for signed zeros.
                 frame = std::array::from_fn(|i| filtered[i] * amount + frame[i] * (1.0 - amount));

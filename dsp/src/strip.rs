@@ -1,6 +1,6 @@
 //! Common channel strip circuitry. The host effect chooses where to take
 //! the EQ reference sample and which clocks keep running during bypass.
-use crate::{clip::SINE_LIMIT, math};
+use crate::{clip::SINE_LIMIT, math, stages::Idle};
 
 fn integrate(state: &mut f64, input: f64, amount: f64) -> f64 {
     *state = *state * (1.0 - amount) + input * amount;
@@ -48,6 +48,13 @@ impl Equalizer {
     pub fn advance(&mut self, input: f64) -> f64 {
         self.phase = (self.phase + 1) % 3;
         std::mem::replace(&mut self.last, input)
+    }
+
+    /// CStrip2 alternates banks only while compressing. Seed the
+    /// dormant lane from the live one before switching banks again.
+    pub fn resume_alternation(&mut self, live: usize) {
+        self.high[3 + (live ^ 1)] = self.high[3 + live];
+        self.low[3 + (live ^ 1)] = self.low[3 + live];
     }
 
     fn excite_treble(&mut self, difference: f64, intensity: f64) -> f64 {
@@ -115,6 +122,9 @@ impl Cuts {
 #[derive(Debug, Default)]
 pub struct Filters {
     pub eq: Equalizer,
+    eq_idle: Idle,
+    high_idle: Idle,
+    low_idle: Idle,
     highpass: [[f64; 4]; 2],
     high_tail: [f64; 2],
     lowpass: [[f64; 5]; 2],
@@ -122,6 +132,24 @@ pub struct Filters {
 }
 
 impl Filters {
+    pub fn prepare(&mut self, cuts: &Cuts, tone: &Tone, frames: usize) {
+        if self.high_idle.resumed(cuts.high.is_some(), frames) {
+            self.highpass = Default::default();
+            self.high_tail = Default::default();
+        }
+        if self.low_idle.resumed(cuts.low.is_some(), frames) {
+            self.lowpass = Default::default();
+            self.low_tail = 0.;
+        }
+        if self.eq_idle.resumed(tone.active(), frames) {
+            // CStrip and EQ keep clocking the input reference and phase
+            // while the bands are flat. Discard only the inactive histories.
+            self.eq.triplet = Default::default();
+            self.eq.high = Default::default();
+            self.eq.low = Default::default();
+        }
+    }
+
     pub fn highpass(&mut self, mut sample: f64, bank: usize, cuts: &Cuts) -> f64 {
         if let Some(amount) = cuts.high {
             for stage in self.highpass[bank].iter_mut().chain(&mut self.high_tail) {

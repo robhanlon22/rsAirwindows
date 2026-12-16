@@ -1,5 +1,5 @@
 //! Position and slope filters shared by the consoles and guitar processors.
-use crate::math;
+use crate::{math, stages::Depth};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Pole {
@@ -24,12 +24,17 @@ impl Pole {
         output
     }
 
+    /// The position and slope belong to the same stored note.
+    /// Damping just one can resurrect the other on reopening.
     #[inline]
-    fn cut(&mut self, input: f64, frequency: f64) -> f64 {
-        // The position and slope belong to the same stored note.
-        // Damping just one can resurrect the other on reopening.
+    pub fn release_near_dc(&mut self, frequency: f64) {
         self.position = math::release_near_dc(self.position, frequency);
         self.angle = math::release_near_dc(self.angle, frequency);
+    }
+
+    #[inline]
+    fn cut(&mut self, input: f64, frequency: f64) -> f64 {
+        self.release_near_dc(frequency);
         self.filter(input, frequency)
     }
 
@@ -37,43 +42,6 @@ impl Pole {
         self.angle = math::release(self.angle);
         self.position = math::release(self.position);
         self.position
-    }
-}
-
-/// History survives short depth changes. After 2,048 idle frames, reopening
-/// the stage would replay part of an earlier note. Track each falling edge
-/// separately so modulating one stage does not keep deeper stages alive.
-#[derive(Debug)]
-pub(crate) struct Depth<const N: usize> {
-    active: usize,
-    frame: usize,
-    idle_since: [usize; N],
-}
-
-impl<const N: usize> Default for Depth<N> {
-    fn default() -> Self {
-        Self {
-            active: 0,
-            frame: 0,
-            idle_since: [0; N],
-        }
-    }
-}
-
-impl<const N: usize> Depth<N> {
-    #[inline]
-    pub(crate) fn advance(&mut self, count: usize, frames: usize, mut retire: impl FnMut(usize)) {
-        if count < self.active {
-            self.idle_since[count..self.active].fill(self.frame);
-        } else {
-            for stage in self.active..count {
-                if self.frame.wrapping_sub(self.idle_since[stage]) >= 2048 {
-                    retire(stage);
-                }
-            }
-        }
-        self.active = count;
-        self.frame = self.frame.wrapping_add(frames);
     }
 }
 
@@ -130,13 +98,11 @@ pub(crate) struct VariableCut {
 }
 impl VariableCut {
     fn stages(&mut self, count: usize) -> &mut [Pole] {
-        self.depth
-            .advance(count, 1, |index| self.poles[index] = Pole::default());
-        &mut self.poles[..count]
+        self.depth.active(&mut self.poles, count, 1)
     }
 
     fn bypass(&mut self) {
-        if self.depth.active != 0 {
+        if self.depth.is_active() {
             *self = Self::default();
         }
     }
@@ -190,10 +156,8 @@ impl Bank {
     pub fn split(&mut self, mut sample: f64, frequency: f64) -> (f64, f64) {
         let depth = 3.0 + frequency * 32.0;
         let count = (depth.ceil() as usize).min(self.poles.len());
-        self.depth
-            .advance(count, 1, |stage| self.poles[stage] = Pole::default());
         let mut high = sample;
-        for pole in &mut self.poles[..count] {
+        for pole in self.depth.active(&mut self.poles, count, 1) {
             // At a closed cutoff both position and angle would hold forever.
             sample = if 1.0 - frequency == 1.0 {
                 pole.release()
@@ -263,18 +227,5 @@ mod tests {
             assert_eq!(stage.position == 0., idle == 2048);
             assert_eq!(stage.angle == 0., idle == 2048);
         }
-    }
-
-    #[test]
-    fn idle_time_is_per_stage_and_independent_of_block_size() {
-        let mut depth = Depth::<3>::default();
-        let mut expired = Vec::new();
-        let mut process = |count, frames| depth.advance(count, frames, |stage| expired.push(stage));
-        process(3, 64);
-        process(1, 1024);
-        process(2, 1);
-        process(0, 1023);
-        process(3, 256);
-        assert_eq!(expired, [2]);
     }
 }

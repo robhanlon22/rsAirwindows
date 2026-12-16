@@ -1,5 +1,7 @@
 //! Three pairs of one-pole filters per sample. The first pair runs at
 //! full rate, the next two alternate, and the last three rotate.
+use crate::{math, ramp::Chase};
+
 #[derive(Debug, Default)]
 pub struct Bank {
     rotation: Rotation,
@@ -14,9 +16,9 @@ struct Pair {
 
 impl Pair {
     fn process(&mut self, mut sample: f64, low: f64, high: f64) -> f64 {
-        self.highpass = self.highpass * (1.0 - high) + sample * high;
+        self.highpass = math::one_pole(self.highpass, sample, high);
         sample -= self.highpass;
-        self.lowpass = self.lowpass * (1.0 - low) + sample * low;
+        self.lowpass = math::one_pole(self.lowpass, sample, low);
         self.lowpass
     }
 }
@@ -34,34 +36,26 @@ impl Bank {
     }
 }
 
-/// The larger a control change, the faster we move toward its new value.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Controls {
-    last: [f64; 3],
-    current: [f64; 3],
-}
-
-impl Default for Controls {
-    fn default() -> Self {
-        Self {
-            last: [1000.0; 3],
-            current: [1.0, 0.0, 1.0],
-        }
-    }
+    lowpass: Chase,
+    highpass: Chase,
+    wet: Chase,
 }
 
 impl Controls {
-    pub fn chase(&mut self, low: f64, high: f64, wet: f64) -> [f64; 3] {
-        let target = [low.powf(2.0), high.powf(2.0), wet];
-        let speeds = std::array::from_fn(|i| 300.0 / ((self.last[i] - target[i]).abs() + 1.0));
-        self.last = target;
-        speeds
+    pub fn set(&mut self, low: f64, high: f64, wet: f64) {
+        self.lowpass.set(low.powf(2.));
+        self.highpass.set(high.powf(2.));
+        self.wet.set(wet);
     }
-    pub fn advance(&mut self, speeds: [f64; 3]) -> [f64; 3] {
-        self.current = std::array::from_fn(|i| {
-            (self.current[i] * speeds[i] + self.last[i]) / (speeds[i] + 1.0)
-        });
-        self.current
+    #[inline]
+    pub fn advance(&mut self) -> [f64; 3] {
+        [
+            self.lowpass.advance(),
+            self.highpass.advance(),
+            self.wet.advance(),
+        ]
     }
 }
 

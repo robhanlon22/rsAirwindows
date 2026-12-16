@@ -5,6 +5,7 @@ use std::{fmt::Write as _, io};
 #[derive(Clone, Copy)]
 pub(super) enum Filter {
     Bass,
+    Angle,
     Fixed,
     Variable,
     Guitar,
@@ -12,6 +13,7 @@ pub(super) enum Filter {
 
 pub(super) fn filter(name: &str) -> Option<Filter> {
     match name {
+        "AngleFilter" => Some(Filter::Angle),
         "RetroBass" | "ConsoleR" | "ConsoleRMono" => Some(Filter::Bass),
         "Cabs2" | "ConsoleX2Pre" | "ConsoleX2Channel" | "ConsoleHChannel" | "ConsoleHPre" => {
             Some(Filter::Fixed)
@@ -37,6 +39,21 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         return discharge(name, source, "rbSampleL = (rbSampleL *", amount, states);
     }
 
+    if matches!(kind, Filter::Angle) {
+        for ch in channels.chars() {
+            let angle = format!("iirAngle{ch}[count]");
+            let marker = format!("{angle} = (");
+            let states = [angle, format!("iirPosition{ch}[count]")];
+            discharge(
+                name,
+                source,
+                &marker,
+                "fmax(primary,FT)",
+                states.into_iter(),
+            )?;
+        }
+        return Ok(());
+    }
     if matches!(kind, Filter::Guitar) {
         // The guitar effects run the two channels in separate loops.
         for (band, frequency) in [('B', "lFreq"), ('H', "hFreq")] {

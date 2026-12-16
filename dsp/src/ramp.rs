@@ -62,6 +62,41 @@ impl<const N: usize> Block<N> {
     }
 }
 
+/// One-pole control smoothing in Capacitor, VoiceTrick and Tremolo.
+/// A larger move shortens the time constant. Repeating a target at a
+/// host buffer boundary must leave that time constant alone.
+#[derive(Debug, Default)]
+pub struct Chase {
+    current: f64,
+    target: f64,
+    weight: f64,
+    initialized: bool,
+}
+
+impl Chase {
+    pub fn set(&mut self, target: f64) {
+        if !self.initialized {
+            self.initialized = true;
+            self.current = target;
+        } else if target != self.target {
+            self.weight = 300. / ((self.target - target).abs() + 1.);
+        }
+        self.target = target;
+    }
+
+    #[inline]
+    pub fn advance(&mut self) -> f64 {
+        if self.current != self.target {
+            self.current = (self.current * self.weight + self.target) / (self.weight + 1.);
+            // A decay to zero would eventually stall at a subnormal value.
+            if self.target == 0. {
+                self.current = crate::noise::flush_tiny(self.current);
+            }
+        }
+        self.current
+    }
+}
+
 /// Ramps span block boundaries. Repeated values must not restart them.
 #[derive(Debug, Default)]
 pub struct Smoother {
@@ -99,7 +134,25 @@ impl Smoother {
 
 #[cfg(test)]
 mod tests {
-    use super::{Smoother, Targets, frames, mono_frames};
+    use super::{Chase, Smoother, Targets, frames, mono_frames};
+
+    #[test]
+    fn chase_keeps_the_speed_of_the_last_actual_move() {
+        let mut control = Chase::default();
+        control.set(1.);
+        assert_eq!(control.advance(), 1.);
+        control.set(0.);
+        let first = 150. / 151.;
+        assert_eq!(control.advance(), first);
+        control.set(0.);
+        assert_eq!(control.advance(), (first * 150.) / 151.);
+        for _ in 0..10_000 {
+            control.advance();
+        }
+        assert_eq!(control.advance(), 0.);
+        control.set(0.5);
+        assert_eq!(control.advance(), 0.5 / 201.);
+    }
 
     #[test]
     fn the_loaded_values_are_immediate_and_later_moves_ramp_from_zero() {

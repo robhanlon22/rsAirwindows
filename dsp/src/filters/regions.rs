@@ -1,6 +1,6 @@
 //! Five bandpasses evenly spaced on the Region control scale.
 use super::{Bandpass, Coefficients, Lowpass, limits::Direct};
-use crate::{Precision, clip, math, noise};
+use crate::{Precision, clip, math, noise, stages};
 
 #[derive(Debug)]
 struct Band {
@@ -38,13 +38,15 @@ impl Bands {
 }
 
 #[derive(Debug, Default)]
-pub struct Region([Direct; 5]);
+pub struct Region {
+    stages: [Direct; 5],
+    depth: stages::Depth<5>,
+}
 impl Region {
     pub fn process(&mut self, mut frame: [f64; 2], bands: &Bands) -> [f64; 2] {
-        for (stage, band) in self.0.iter_mut().zip(&bands.0) {
-            if band.mix <= 0.0 {
-                break;
-            }
+        let count = bands.0.iter().take_while(|band| band.mix > 0.).count();
+        let stages = self.depth.active(&mut self.stages, count, 1);
+        for (stage, band) in stages.iter_mut().zip(&bands.0) {
             let input = frame.map(|x| clip::sine(x * band.drive));
             let filtered = stage
                 .filter(input, band.tuning)
@@ -57,12 +59,15 @@ impl Region {
 }
 
 /// ZRegion2 ramps filter coefficients even when a section is bypassed.
-/// Drive and compensation change immediately. Inactive histories freeze.
+/// Drive and compensation change immediately. Only the audio history expires.
 #[derive(Debug, Default)]
-pub struct RampedRegion([super::sections::RampedSection; 5]);
+pub struct RampedRegion {
+    stages: [super::sections::RampedSection; 5],
+    depth: stages::Depth<5>,
+}
 impl RampedRegion {
     pub fn tune(&mut self, bands: &Bands) {
-        for (stage, band) in self.0.iter_mut().zip(&bands.0) {
+        for (stage, band) in self.stages.iter_mut().zip(&bands.0) {
             stage.retune(band.tuning);
         }
     }
@@ -74,10 +79,10 @@ impl RampedRegion {
         ramp: crate::ramp::Ramp,
     ) -> [f64; 2] {
         let [a, b, c, d] = math::stage_mix(poles);
-        for ((stage, band), level) in self.0.iter_mut().zip(&bands.0).zip([1.0, a, b, c, d]) {
-            if level <= 0.0 {
-                break;
-            }
+        let levels = [1., a, b, c, d];
+        let count = stages::count(&levels);
+        self.depth.advance(count, 1, |i| self.stages[i].clear());
+        for ((stage, band), level) in self.stages[..count].iter_mut().zip(&bands.0).zip(levels) {
             let input = frame.map(|x| clip::sine(x * band.drive));
             let filtered = stage.filter(input, ramp).map(|x| x / band.compensation);
             stage.bound::<4096>();

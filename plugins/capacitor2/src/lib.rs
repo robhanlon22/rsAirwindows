@@ -1,7 +1,11 @@
 //! Capacitor2 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision,
+    capacitor::{Bank, Controls},
+    noise,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -15,14 +19,13 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-use airwindows_dsp::capacitor::{Bank, Controls};
-
 #[derive(Default)]
 struct State {
     bank: Bank,
     controls: Controls,
     noise: noise::Stereo,
 }
+
 impl Kernel<4> for State {
     fn render(
         &mut self,
@@ -35,10 +38,10 @@ impl Kernel<4> for State {
         let [low, high, amount, wet] = params.map(f64::from);
         let nonlinearity = 1.0 + (1.0 - amount) * 6.0;
         let trim = 1.5 / nonlinearity.cbrt();
-        let speeds = self.controls.chase(low, high, wet);
+        self.controls.set(low, high, wet);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let [low, high, wet] = self.controls.advance(speeds);
+            let [low, high, wet] = self.controls.advance();
 
             let scale = input.map(|x| (2.0 - (x + nonlinearity) / nonlinearity).abs());
             // Negative peaks can push either coefficient above two. Bound

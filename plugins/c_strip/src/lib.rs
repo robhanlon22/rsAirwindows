@@ -33,7 +33,10 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-use airwindows_dsp::strip::{Compression, Compressor, Cuts, Filters, Tone};
+use airwindows_dsp::{
+    stages::Idle,
+    strip::{Compression, Compressor, Cuts, Filters, Tone},
+};
 
 #[derive(Default)]
 struct Gate {
@@ -45,7 +48,9 @@ struct Gate {
 impl Gate {
     fn process(&mut self, input: f64, threshold: f64) -> f64 {
         if input > 0.0 {
-            if self.negative {
+            // Before any negative half-cycle, a zero hold time would
+            // mute every initial positive sample, even above threshold.
+            if self.negative || self.crossing == 0 {
                 self.crossing = 66;
             }
             self.negative = false;
@@ -82,6 +87,8 @@ impl Gate {
 #[derive(Default)]
 struct State {
     gate: [Gate; 2],
+    gate_idle: Idle,
+    compressor_idle: Idle,
     filters: [Filters; 2],
     compressor: [Compressor; 2],
     lag: alignment::Delay<2>,
@@ -92,6 +99,8 @@ struct State {
 impl Kernel<12> for State {
     fn reset(&mut self) {
         self.gate = Default::default();
+        self.gate_idle = Idle::default();
+        self.compressor_idle = Idle::default();
         self.filters = Default::default();
         self.compressor = Default::default();
         self.lag.clear();
@@ -126,14 +135,27 @@ impl Kernel<12> for State {
         let compression = Compression::new(rate, amount, speed);
         let threshold = f64::from(gate).powf(4.0) / 3.0 + 0.00018;
         let offset = f64::from(lag).powf(5.0) * 700.0;
+        let gate_active = threshold > 0.00018;
+        if self.gate_idle.resumed(gate_active, left.len()) {
+            self.gate = Default::default();
+        }
+        if self
+            .compressor_idle
+            .resumed(compression.active(), left.len())
+        {
+            self.compressor = Default::default();
+        }
+        for channel in &mut self.filters {
+            channel.prepare(&cuts, &tone, left.len());
+        }
         for (l, r) in left.iter_mut().zip(right) {
             self.bank ^= 1;
             let input = self.noise.input(*l, *r);
-            let mut frame = std::array::from_fn(|i| {
+            let frame = std::array::from_fn(|i| {
                 let filters = &mut self.filters[i];
                 let reference = filters.eq.advance(input[i]);
                 let mut sample = input[i];
-                if threshold > 0.00018 {
+                if gate_active {
                     sample = self.gate[i].process(sample, threshold);
                 }
                 sample = filters.highpass(sample, self.bank, &cuts);
@@ -145,9 +167,8 @@ impl Kernel<12> for State {
                 }
                 sample
             });
-            if offset > 0.0 {
-                frame = self.lag.delay(frame, offset);
-            }
+            // Zero lag still records audio for future delay changes.
+            let frame = self.lag.delay(frame, offset);
             let output =
                 std::array::from_fn(|i| self.filters[i].lowpass(frame[i], self.bank, &cuts));
             [*l, *r] = self.noise.output(output, precision);
