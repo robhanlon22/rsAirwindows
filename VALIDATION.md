@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Hall sub-bass overload
+
+The [native reverb test](validation/host/tests/native/cathedral.rs) drives kCathedral, kCathedral2 and kGuitarHall at ±4,096 for 8,192 frames, then gives each one 49,152 silent frames. This is an offline overload test. The host can replace nonfinite output with silence, so both channels must still carry a tail in the final block. The [sub-bass test](dsp/src/reverb/hall.rs) also checks overload and recovery before conversion to a host format.
+
+With the gain bound removed from a temporary build, the previous test passed even though all six tails were silent in both precisions. Both new checks failed on that build and passed with the bound in place.
+
 ## Brief pole changes in Holt and Holt2
 
 The [native test](validation/host/tests/native/idle_stages.rs) opens the filter for one frame in every 1,024. That pattern keeps every pole alive, even through silence. After 16,384 silent frames Holt used to return 0.23885 and Holt2 returned 0.17005. Both now keep the first two pulses and return less than 0.000001 from the fourth pulse on. The other channel matches a separate, continuously driven instance at every pulse.
