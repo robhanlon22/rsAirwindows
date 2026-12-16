@@ -2,6 +2,16 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Delay history and very quiet inputs
+
+[Melt](plugins/melt/src/lib.rs) and [PurestEcho](plugins/purest_echo/src/lib.rs) each wrote one slot twice as the delay wrapped. With a unit impulse in the first frame, Melt at maximum Depth, minimum Range and full Output and Dry/Wet now returns 0.05 on frame two. The old output was zero. At maximum Time with only Tap 4 turned up, PurestEcho now returns 0.25 at offset 32,668 and 0.5 across the three samples of the echo. The tests cover both channels and both precision paths.
+
+Melt could also turn attenuation into positive feedback. With the same settings and an alternating input of ±256, the first nonfinite output occurred at frame 8,585. A [regression](plugins/melt/src/lib.rs) drives the input at ±4,096, then feeds silence without a reset. Both channels stay finite and fall below 0.0001 in the last seven blocks.
+
+Against `eb6fc24cf`, the optimized Rust comparison changed only Melt and PurestEcho in 5,700 renders at five rates. All latency values and the other 568 processors matched bit for bit, including SampleDelay and SampleUndelay, which also use the shared [history](dsp/src/delay/history.rs).
+
+A separate sweep compared silence with the smallest positive and negative subnormal at each input precision. It covered 570 processors at 44.1 and 192 kHz with defaults, minimum, midpoint and maximum controls. Previously 24 cases differed by more than 0.000001, including a 0.217 step in DeRez. No cases exceeded that threshold after the [Rust entry points](dsp/src/processor.rs) adopted the same precision checks as the plug-in hosts. The [quantizer tests](catalog/tests/catalog.rs) also check exact output bits.
+
 ## Window automation in PrimeFIR and Silken
 
 The optimized [Rust comparison](validation/README.md#comparing-rust-revisions) against `275d9a210` matched all 570 processors bit for bit, including latency and reset replay. It covered 5,700 renders of 32,400 frames. All 3,321 corrected C++ cases passed at the existing `1e-7` tolerance. The [filter tests](dsp/src/sinc.rs) also check every window sample against its direct sine calculation, independent audio histories, the longest delay through wraparound and reset after retuning.
@@ -211,7 +221,7 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 All 3,321 cases were exact in the debug build. The optimized build allows small rounding differences. The tests cover 44.1, 48 and 96 kHz with defaults, changed controls and automation between blocks.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 48 effects in the double and AU profile and 49 in the single profile, 52 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 50 effects in the double and AU profile and 51 in the single profile, 54 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

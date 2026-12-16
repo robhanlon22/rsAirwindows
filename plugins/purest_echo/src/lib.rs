@@ -1,7 +1,7 @@
 //! PurestEcho · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, delay::History, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -16,24 +16,15 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-const TOTALSAMPLES: i32 = 65535;
-#[derive(Debug)]
-struct State {
-    d_l: Box<[f64]>,
-    d_r: Box<[f64]>,
-    gcount: i32,
-    noise: noise::Stereo,
-}
+// Keep the original time mapping. The furthest center is 32668 samples
+// back, with a fractional contribution from the sample on either side.
+const TIME_SCALE: f64 = 32_701.0; // floor(65535 * 0.499)
+type Echoes = History<[f64; 2], 32_768>;
 
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            d_l: vec![0.0; 65535].into_boxed_slice(),
-            d_r: vec![0.0; 65535].into_boxed_slice(),
-            gcount: 0,
-            noise: noise::Stereo::default(),
-        }
-    }
+#[derive(Debug, Default)]
+struct State {
+    history: Echoes,
+    noise: noise::Stereo,
 }
 
 struct Tap {
@@ -56,25 +47,27 @@ impl Tap {
     }
 }
 
-fn echoes(history: &[f64], taps: &[Tap; 4]) -> f64 {
+fn echoes(history: &Echoes, taps: &[Tap; 4]) -> [f64; 2] {
+    let mut sum = [0.0; 2];
+    let mut add = |delay, level| {
+        let [left, right] = history.at(delay);
+        sum[0] += left * level;
+        sum[1] += right * level;
+    };
     // Accumulate side samples first, then centers, from longest to shortest.
-    let mut output = history[taps[0].position.saturating_sub(1)] * taps[0].before;
-    output += history[taps[0].position + 1] * taps[0].after;
-    for tap in &taps[1..] {
-        output += history[tap.position.saturating_sub(1)] * tap.before;
-        output += history[tap.position + 1] * tap.after;
+    for tap in taps {
+        add(tap.position.saturating_sub(1), tap.before);
+        add(tap.position + 1, tap.after);
     }
     for tap in taps {
-        output += history[tap.position] * tap.level;
+        add(tap.position, tap.level);
     }
-    output
+    sum
 }
 
 impl Kernel<5> for State {
     fn reset(&mut self) {
-        self.d_l.fill(0.0);
-        self.d_r.fill(0.0);
-        self.gcount = 0;
+        self.history.reset();
         self.noise = noise::Stereo::default();
     }
 
@@ -87,8 +80,7 @@ impl Kernel<5> for State {
         right: &mut [f64],
     ) {
         let [time, a, b, c, d] = params.map(f64::from);
-        let limit = (f64::from(TOTALSAMPLES) * 0.499) as i32;
-        let span = f64::from(limit) * (time.powf(2.0) * 0.999);
+        let span = TIME_SCALE * (time.powf(2.0) * 0.999);
         let taps = [
             Tap::new(span, d),
             Tap::new(span * 0.75, c),
@@ -98,21 +90,51 @@ impl Kernel<5> for State {
         let gain = 1.0 / (1.0 + a + b + c + d);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if self.gcount < 0 {
-                self.gcount = limit;
-            }
-            let write = self.gcount as usize;
-            let process = |line: &mut [f64], sample: f64| {
-                line[write] = sample * (gain * 0.5);
-                line[write + limit as usize] = line[write];
-                sample * gain + echoes(&line[write..], &taps)
-            };
-            let frame = [
-                process(&mut self.d_l, dry[0]),
-                process(&mut self.d_r, dry[1]),
-            ];
-            self.gcount -= 1;
+            self.history.push(dry.map(|sample| sample * (gain * 0.5)));
+            let wet = echoes(&self.history, &taps);
+            let frame = std::array::from_fn(|i| dry[i] * gain + wet[i]);
             [*l, *r] = self.noise.output(frame, precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_impulse_is_lost_at_the_first_or_next_wrap() {
+        // At maximum Time, Tap 4 is centered on frame 32668. Its two
+        // neighbors carry the other half of the echo's gain.
+        let delay = 32668;
+        for single in [false, true] {
+            let mut effect = (DESCRIPTOR.create)();
+            let mut left = vec![0.; 65_536];
+            let mut right = left.clone();
+            for start in [0, 32_702, 32_768] {
+                left[start] = 1.;
+                right[start] = -0.5;
+            }
+            let params = &[1., 0., 0., 0., 1.];
+            for (l, r) in left.chunks_mut(127).zip(right.chunks_mut(127)) {
+                if single {
+                    effect.process_f32(44100., params, l, r);
+                } else {
+                    effect.process(44100., params, l, r);
+                }
+            }
+            for start in [0, 32_702, 32_768] {
+                let at = start + delay;
+                for (samples, level) in [(&left, 1.0), (&right, -0.5)] {
+                    let total: f64 = samples[at - 1..=at + 1].iter().sum();
+                    assert!(
+                        (samples[at] - level * 0.25).abs() < 1e-6,
+                        "frame {at} got {}",
+                        samples[at]
+                    );
+                    assert!((total - level * 0.5).abs() < 1e-6, "frame {at} sum {total}");
+                }
+            }
         }
     }
 }

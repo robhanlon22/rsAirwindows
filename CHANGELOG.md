@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Melt** and **PurestEcho** no longer drop a sample at startup and on each delay wrap. Existing sessions may sound different, especially on transients. Melt also recovers from sustained overload that could turn its damping into runaway feedback.
+- The Rust processing API treats subnormal input as silence at the selected precision, matching the AU and VST3 adapters. This stops **DeRez**, **DeRez2** and **DitherMeDiskers** from turning those values into quantization steps.
 - AU and VST3 now ignore redundant control changes when dividing a render into blocks. A later VST3 bypass point can no longer change the sound before that point. A direct AU write supersedes an earlier queued write to the same control at frame zero.
 - **Thunder** and **Galactic2** recover from sustained overload without poisoning their feedback histories. **BassAmp** now uses the stable channel weights from its single-precision path in double precision too.
 - **Distance2** cancels its own control-dependent offset. **OneCornerClip** no longer holds a clipped sample through silence after a polarity reversal at full Voicing or a zero threshold. **Cans**, **Texturize**, **TexturizeMS**, the [tape processors](catalog/tests/tape_decay.rs) and [filters](catalog/tests/closed_filters.rs) release held samples on silence. **AngleEQ** and the guitar processors discard dormant filter history after 2,048 idle frames.

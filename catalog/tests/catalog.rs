@@ -334,3 +334,42 @@ fn hard_pan_cannot_turn_a_muted_channel_into_gain() {
         assert_eq!([left[0], right[0]], [0.0, 0.0], "pan {pan}");
     }
 }
+
+#[test]
+fn subnormal_inputs_match_silence_before_quantization() {
+    for name in ["DeRez", "DeRez2", "DitherMeDiskers"] {
+        let desc = find(name);
+        let params = vec![0.5; desc.params.len()];
+        for single in [false, true] {
+            let render = |input: f64| {
+                let mut effect = (desc.create)();
+                let mut left = [input; 1024];
+                let mut right = [-input; 1024];
+                if single {
+                    effect.process_f32(44100., &params, &mut left, &mut right);
+                } else {
+                    effect.process(44100., &params, &mut left, &mut right);
+                }
+                (left, right)
+            };
+            let subnormal = if single {
+                f64::from(f32::from_bits(1))
+            } else {
+                f64::from_bits(1)
+            };
+            let (silent_l, silent_r) = render(0.);
+            let (tiny_l, tiny_r) = render(subnormal);
+            for (dry, tiny) in silent_l
+                .iter()
+                .chain(&silent_r)
+                .zip(tiny_l.iter().chain(&tiny_r))
+            {
+                assert_eq!(
+                    dry.to_bits(),
+                    tiny.to_bits(),
+                    "{name} single={single} produced {tiny} instead of {dry}"
+                );
+            }
+        }
+    }
+}

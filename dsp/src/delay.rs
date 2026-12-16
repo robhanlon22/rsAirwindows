@@ -1,6 +1,9 @@
-//! Sample compensation and backward-moving delay transports.
+//! Multi-tap histories, sample compensation and backward-moving delay transports.
 
+mod history;
 pub mod transport;
+
+pub use history::History;
 
 use crate::noise;
 
@@ -29,34 +32,28 @@ impl Tap {
 
 #[derive(Debug)]
 pub struct Line {
-    history: Box<[f64]>,
-    write: usize,
+    history: History<f64, CAPACITY>,
     seed: u32,
 }
 
 impl Line {
     pub fn new(seed: u32) -> Self {
         Self {
-            history: vec![0.0; CAPACITY].into_boxed_slice(),
-            write: 0,
+            history: History::default(),
             seed,
         }
     }
 
     pub fn reset(&mut self, seed: u32) {
-        self.history.fill(0.0);
-        self.write = 0;
+        self.history.reset();
         self.seed = seed;
     }
 
     pub fn process(&mut self, sample: f64, tap: &Tap, precision: crate::Precision) -> f64 {
         let input = noise::denormal(sample, self.seed);
-        self.history[self.write] = input;
-        let index = (self.write + CAPACITY - tap.offset) % CAPACITY;
-        let older = (index + CAPACITY - 1) % CAPACITY;
-        let delayed =
-            self.history[index] * (1.0 - tap.fraction) + self.history[older] * tap.fraction;
-        self.write = (self.write + 1) % CAPACITY;
+        self.history.push(input);
+        let delayed = self.history.at(tap.offset) * (1.0 - tap.fraction)
+            + self.history.at(tap.offset + 1) * tap.fraction;
         let mut output = delayed * tap.wet + input * tap.dry;
         noise::xorshift(&mut self.seed);
         if precision.is_single() {
