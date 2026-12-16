@@ -74,12 +74,6 @@ impl RampedSection {
         self.coefficients.retune(target);
     }
 
-    /// Ramp from zero on the first block and from the last target thereafter.
-    pub(super) fn ramp_from_zero(&mut self, target: Coefficients) {
-        self.coefficients
-            .retune_from(target, Coefficients::default());
-    }
-
     pub(crate) fn scale_history(&mut self, gain: f64) {
         for channel in &mut self.section.history {
             channel.z1 *= gain;
@@ -110,7 +104,7 @@ pub struct IsolatorBank([RampedSection; 7]);
 impl IsolatorBank {
     pub fn tune(&mut self, cutoff: f64, boost: f64) {
         for (stage, q) in self.0.iter_mut().zip(super::limits::SEVEN) {
-            stage.ramp_from_zero(Coefficients::tune::<Lowpass>(cutoff, q * boost));
+            stage.retune(Coefficients::tune::<Lowpass>(cutoff, q * boost));
         }
     }
 
@@ -189,30 +183,19 @@ mod tests {
     }
 
     #[test]
-    fn both_startup_policies_reach_the_first_target() {
+    fn a_zero_target_still_starts_the_next_ramp() {
         let target = Coefficients::tune::<Lowpass>(0.2, 1.0);
-        let mut immediate = RampedSection::default();
-        let mut fading = RampedSection::default();
-        immediate.retune(target);
-        fading.ramp_from_zero(target);
+        let mut stage = RampedSection::default();
+        stage.retune(target);
         let mut left = [0.0; 2];
         let mut right = [0.0; 2];
         let mut steps = ramp::frames(&mut left, &mut right);
         let (_, _, first) = steps.next().expect("first frame");
+        assert_eq!(stage.coefficients.at(first).feedforward, target.feedforward);
+        stage.retune(Coefficients::default());
+        stage.retune(target);
         assert_eq!(
-            immediate.coefficients.at(first).feedforward,
-            target.feedforward
-        );
-        assert_eq!(
-            fading.coefficients.at(first).feedforward,
-            target.feedforward.map(|x| x * 0.5)
-        );
-        let (_, _, last) = steps.next().expect("last frame");
-        assert_eq!(fading.coefficients.at(last).feedback, target.feedback);
-        immediate.retune(Coefficients::default());
-        immediate.retune(target);
-        assert_eq!(
-            immediate.coefficients.at(first).feedback,
+            stage.coefficients.at(first).feedback,
             target.feedback.map(|x| x * 0.5)
         );
     }

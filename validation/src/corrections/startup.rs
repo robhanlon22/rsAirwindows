@@ -19,9 +19,52 @@ pub(super) fn controls(name: &str) -> Option<usize> {
     })
 }
 
+pub(super) fn block_filter(name: &str) -> bool {
+    matches!(
+        name,
+        "Isolator2"
+            | "Isolator3"
+            | "YBandpass"
+            | "YHighpass"
+            | "YLowpass"
+            | "YNotch"
+            | "ZBandpass2"
+            | "ZHighpass2"
+            | "ZLowpass2"
+            | "ZNotch2"
+            | "ZRegion2"
+    )
+}
+
+/// The first render has no preceding block. Use the response computed
+/// by the original plug-in, then restore its usual interpolation.
+fn first_response(name: &str, source: &mut String) -> io::Result<()> {
+    const LOOP: &str = "while (--sampleFrames >= 0)";
+    const WEIGHT: &str = "(double)sampleFrames/inFramesToProcess;";
+    let start = unique_offset(name, source, LOOP)?;
+    let weight = unique_offset(name, source, WEIGHT)?;
+    if weight <= start {
+        return Err(super::source_changed(name, "ramp outside the sample loop"));
+    }
+    source.replace_range(
+        weight..weight + WEIGHT.len(),
+        "interpolate ? (double)sampleFrames/inFramesToProcess : 0.0;",
+    );
+    source.insert_str(
+        start,
+        "const bool interpolate = controlsReady;
+        controlsReady = controlsReady || sampleFrames > 0;
+        ",
+    );
+    Ok(())
+}
+
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     const CLOCK: &str = "if (bezier[bezier_cycle] > bezierTrim) {bezier[bezier_cycle] = 0.0;";
     const END: &str = "//end expensive control calculations";
+    if block_filter(name) {
+        return first_response(name, source);
+    }
     let Some(count) = controls(name) else {
         return Ok(());
     };

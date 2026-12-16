@@ -29,7 +29,7 @@ cargo run --locked --release -p airwindows-validation --bin compare-rust -- chec
 cargo run --locked --release -p airwindows-validation --bin compare-rust -- check target/before --timings
 ```
 
-A full check compares catalog order, identity, channel layout, control count, reported latency and the exact output bits for both channels. Both host precision paths run at 44.1, 48, 96, 132.3 and 192 kHz. An asymmetric impulse and silence at default settings precede automated controls, noise and silent blocks. Each run compares the whole sequence after reset with the fresh instance. Block sizes range from 1 to 2,048 frames. Both revisions receive identical boundaries because changing the block size can itself change the sound.
+A full check compares catalog order, identity, channel layout, control count, reported latency and the exact output bits for both channels. Both host precision paths run at 44.1, 48, 88.2, 96, 132.3 and 192 kHz. The 88.2 kHz case starts with a 512-frame buffer and a fixed preset. The other cases start with one frame at the catalog defaults. An asymmetric impulse and silence precede automated controls, noise and silent blocks. Record a new baseline with both revisions using the same version of the tool when the schedule changes. Each run compares the whole sequence after reset with the fresh instance. Block sizes range from 1 to 2,048 frames. Both revisions receive identical boundaries because changing the block size can itself change the sound.
 
 For slow splices and reverb tails, use the same `--blocks` and selection on each revision. In this example, blocks 64 through 511 hold the first control at its maximum with the others at their defaults. The final blocks resume automation.
 
@@ -62,6 +62,7 @@ Each processor receives asymmetric impulses, two tones per channel and a silent 
 | --- | --- |
 | 44.1 kHz | Constructor defaults, also compared against the catalog |
 | 48 kHz | Fixed non-default values |
+| 88.2 kHz | The same fixed controls with 512 frames on the first call to expose unintended startup fades |
 | 96 kHz | Different settings at each block boundary |
 | 132.3 and 192 kHz | Repeat the 48 kHz settings to exercise three- and four-frame interpolation |
 
@@ -116,6 +117,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | kAlienSpaceship, kCathedral5 and kStation | The right reverb accumulator combines the current and previous right samples. |
 | kAlienSpaceship, kBeyond, kCathedral4, kCathedral5, kCyberCity, kGuitarHall2, kRockstar, kRockstar2, kStation, kWoodRoom, VerbSixes and VerbSevens | Each right-channel delay advances once per reverb sample. The fifth stage advances ZA instead of advancing ZB twice. |
 | kCosmos | Retain the feedback sum between calls so the return gain follows the previous sample. |
+| Isolator2, Isolator3, YBandpass, YHighpass, YLowpass, YNotch, ZBandpass2, ZHighpass2, ZLowpass2, ZNotch2 and ZRegion2 | Use the upstream target coefficients, trims and blend on the first block. Keep the interpolation between later targets. |
 | Logical4 | Match the detector clock to the 499-step history. Update the positive right detector in the third stage before reading it. Leave the left detector alone. |
 | Mastering, Mastering2 and MasteringMono | NJAD returns each channel's selected 24-bit sample. Mastering and Mastering2 also map the six Dither menu entries to processing modes 1 through 6, from Dark to Bypass. MasteringMono advances the generator after each PaulDither draw. The original AU reused the same value, making the difference between successive draws zero after the first sample. |
 | Melt | Match the 16,000-sample cursor period to the mirrored writes. Keep feedback damping between zero and one and retire an overflowing accumulator on the affected channel. |

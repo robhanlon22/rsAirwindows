@@ -5,10 +5,21 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
 
+/// Start one comparison with a full audio buffer. A one-frame call
+/// reaches the end of a parameter ramp before it can attenuate a note.
+pub const BUFFERED_START_RATE: u32 = 88_200;
+
 /// Exercise each reconstruction period, including the three-frame
 /// interval between 132.3 and 176.4 kHz. Both native hosts and both
 /// sample comparison tools use the same rates.
-pub const RATES: [u32; 5] = [44_100, 48_000, 96_000, 132_300, 192_000];
+pub const RATES: [u32; 6] = [
+    44_100,
+    48_000,
+    BUFFERED_START_RATE,
+    96_000,
+    132_300,
+    192_000,
+];
 
 /// Select a reference set by precision and whether DSP fixes are applied.
 #[derive(clap::Args, Debug, Copy, Clone, Default, PartialEq, Eq)]

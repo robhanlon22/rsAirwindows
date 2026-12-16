@@ -25,7 +25,7 @@ The host checks that each manifest declares one effect and its factory
 rejects every other catalog subtype. It registers components only in the
 test process and keeps the libraries loaded until exit. It installs nothing.
 Core Audio instantiates, configures and renders each selected effect at
-44.1, 48, 96, 132.3 and 192 kHz. The host checks
+44.1, 48, 88.2, 96, 132.3 and 192 kHz. The host checks
 parameter defaults and text conversion, preset names and restoration with
 both the original and prefixed names, rejection of
 invalid state and oversized blocks, sample-offset changes, bypass latency and

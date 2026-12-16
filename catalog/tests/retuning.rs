@@ -122,3 +122,67 @@ fn asymmetric_block_lengths_do_not_pump_feedback() {
         }
     }
 }
+
+#[test]
+fn the_first_filter_response_is_independent_of_buffer_size() {
+    // Include non-default presets. In particular, Isolator2 would
+    // return the dry input with its default controls.
+    let y: &[f32] = &[0.18, 0.65, 0.23, 0.16, 0.77, 0.88];
+    let z: &[f32] = &[0.12, 0.7, 0.38, 0.8];
+    let cases: &[(&str, &[f32])] = &[
+        ("Isolator2", &[0.52, 0.1, 0.9, 0.1]),
+        ("Isolator3", &[0.5, 0.0]),
+        ("YBandpass", y),
+        ("YHighpass", y),
+        ("YLowpass", y),
+        ("YNotch", y),
+        ("ZBandpass2", z),
+        ("ZHighpass2", z),
+        ("ZLowpass2", z),
+        ("ZNotch2", z),
+        ("ZRegion2", &[0.12, 0.35, 0.7, 0.8, 0.85]),
+    ];
+    for &(name, controls) in cases {
+        let desc = CATALOG
+            .iter()
+            .find(|d| d.name == name)
+            .expect("registered filter");
+        for rate in [44_100., 192_000.] {
+            for single in [false, true] {
+                let mut processor = (desc.create)();
+                let mut impulse = |block: usize| {
+                    let mut left = [0.; 512];
+                    let mut right = [0.; 512];
+                    left[0] = 0.125;
+                    right[0] = -0.0625;
+                    for (l, r) in left.chunks_mut(block).zip(right.chunks_mut(block)) {
+                        if single {
+                            processor.process_f32(rate, controls, l, r);
+                        } else {
+                            processor.process(rate, controls, l, r);
+                        }
+                    }
+                    processor.reset();
+                    [left, right]
+                };
+                // A one-frame call reaches the requested response immediately.
+                let expected = impulse(1);
+                for block in [256, 512] {
+                    let result = impulse(block);
+                    for (lane, (out, reference)) in result.iter().zip(&expected).enumerate() {
+                        // Interpolating identical floating-point endpoints
+                        // can still change a coefficient's last bit.
+                        let mismatch = out.iter().zip(reference).position(|(x, y)| {
+                            let delta = (x - y).abs();
+                            !delta.is_finite() || delta > 1e-9
+                        });
+                        assert_eq!(
+                            mismatch, None,
+                            "{name} {rate} Hz single={single} lane={lane} block={block}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

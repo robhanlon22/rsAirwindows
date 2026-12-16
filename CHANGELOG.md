@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Isolator2**, **Isolator3**, **YBandpass**, **YHighpass**, **YLowpass**, **YNotch**, **ZBandpass2**, **ZHighpass2**, **ZLowpass2**, **ZNotch2** and **ZRegion2** now start at the loaded filter response. Larger audio buffers used to soften or lose the first transient. Later changes still glide over a block.
+
 - **ConsoleR**, **ConsoleX3**, their mono versions, all four **PurestConsole4** variants, **Spiral3** and **Weave** now pass the first note after loading or resetting. **TapeHack3** starts at the selected wet mix. Smooth still affects later moves. Recheck the opening transient of existing sessions, especially at high Smooth settings.
 - **ConsoleX3** and **ConsoleX3Mono** now follow the compressor threshold and mix at each sample. Changing a host’s buffer size could previously change the compression, even with the controls held still.
 

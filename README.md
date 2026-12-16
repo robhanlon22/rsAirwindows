@@ -100,7 +100,7 @@ tail to finish.
 
 All 570 Audio Units passed Apple’s `auval` on Apple silicon. The native
 [AU](au/README.md) and [VST3](vst3/README.md) test hosts checked all 570
-effects at 44.1, 48, 96, 132.3 and 192 kHz. See the [test results and limits](VALIDATION.md)
+effects at 44.1, 48, 88.2, 96, 132.3 and 192 kHz. See the [test results and limits](VALIDATION.md)
 and [how to compare renders with Airwindows](validation/README.md).
 
 The [local checks](CONTRIBUTING.md#local-checks) run the same tests as

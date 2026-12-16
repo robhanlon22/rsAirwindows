@@ -16,23 +16,11 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
     lowpass: IsolatorBank,
-    high: f64,
-    low: f64,
+    gains: Option<[f64; 2]>,
     noise: noise::Stereo,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            lowpass: Default::default(),
-            high: 0.0,
-            low: 1.0,
-            noise: noise::Stereo::default(),
-        }
-    }
 }
 
 impl Kernel<4> for State {
@@ -50,6 +38,8 @@ impl Kernel<4> for State {
         self.lowpass.tune(cutoff, 1.0 + resonance);
         let next_high = high * (1.0 - resonance);
         let next_low = low * (1.0 - resonance);
+        let target = [next_high, next_low];
+        let [start_high, start_low] = self.gains.replace(target).unwrap_or(target);
         let bypass = frequency == 1.0 && next_high <= 0.0 && next_low >= 1.0;
 
         for (l, r, ramp) in ramp::frames(left, right) {
@@ -60,14 +50,12 @@ impl Kernel<4> for State {
             let output = if bypass {
                 dry
             } else {
-                let high = ramp.between(self.high, next_high);
-                let low = ramp.between(self.low, next_low);
+                let high = ramp.between(start_high, next_high);
+                let low = ramp.between(start_low, next_low);
                 std::array::from_fn(|i| filtered[i] * low + (dry[i] - filtered[i]) * high)
             };
             [*l, *r] = self.noise.output(output, precision);
         }
-        self.high = next_high;
-        self.low = next_low;
     }
 }
 

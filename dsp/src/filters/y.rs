@@ -22,17 +22,6 @@ struct Settings {
     coefficients: Coefficients,
 }
 
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            input: 0.1,
-            output: 1.0,
-            power: 1.0,
-            coefficients: Coefficients::default(),
-        }
-    }
-}
-
 impl Settings {
     fn new<R: YResponse>(rate: f64, params: &[f32; 6]) -> Self {
         let [gain, frequency, resonance, edge, output, _] = params.map(f64::from);
@@ -72,7 +61,7 @@ fn shape(sample: f64, power: f64) -> f64 {
 
 #[derive(Debug, Default)]
 pub struct Filter<R, const SMOOTH: bool> {
-    previous: Settings,
+    previous: Option<Settings>,
     ultrasonic: [Stereo; 2],
     resonant: Section,
     noise: noise::Stereo,
@@ -105,19 +94,19 @@ impl<R: YResponse, const SMOOTH: bool> Kernel<6> for Filter<R, SMOOTH> {
         right: &mut [f64],
     ) {
         let target = Settings::new::<R>(rate, params);
+        let previous = self.previous.replace(target).unwrap_or(target);
         let wet = f64::from(params[5]);
         tune_pair(&mut self.ultrasonic, 20000.0 / rate, 0.7071);
         for (l, r, ramp) in ramp::frames(left, right) {
             let dry = self.noise.input(*l, *r);
             let settings = if SMOOTH {
-                self.previous.interpolate(target, ramp)
+                previous.interpolate(target, ramp)
             } else {
                 target
             };
             let processed = self.process(dry, settings);
             [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
         }
-        self.previous = target;
     }
 }
 

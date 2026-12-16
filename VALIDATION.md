@@ -2,6 +2,14 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## First buffer of a filter
+
+The [filter regression](catalog/tests/retuning.rs) sends a click at the first frame after a reset. Previously the response depended on the first buffer length. At 44.1 kHz, a 0.125 click through YLowpass peaked at 0.02003 with one-frame calls and 0.00000272 with 256-frame calls. The output now peaks at 0.02003 in both cases.
+
+A separate sweep tested Isolator2, Isolator3, the four smoothed Y filters and the five second-generation Z filters. It compared an impulse and a 997 Hz cosine with one-frame calls against blocks of 32, 127, 256, 512 and 2,048 frames. With default and alternate controls, both precisions and five rates, 2,100 of 2,200 comparisons exceeded `1e-7` before the fix. None do now. The largest difference fell from 0.7933 to `7.46e-9` or less. Interpolating equal coefficients can still round the last bit differently.
+
+The previous Rust and C++ comparisons started every render with a single frame, which finished the unwanted fade immediately. All 5,700 Rust renders and the 110 original C++ cases for these filters matched at the old settings. Both tools now also start a fresh instance with 512 frames at 88.2 kHz and non-default controls. That case caught all 11 differences from upstream in each precision. The original five rates retain their existing schedules.
+
 ## First notes and console compression
 
 The [startup regressions](catalog/tests/console_filters.rs) check an immediate transient, the first transient after reset, and opening a fader that starts at zero. At 44.1 and 192 kHz a 0.125 click vanished on startup in ConsoleR, ConsoleX3, their mono versions, all four PurestConsole4 variants, Spiral3 and Weave. TapeHack3 passed the dry click even at full wet. With initial control histories set from the first block, the left channel of ConsoleR now starts at 0.1941 and ConsoleX3 at 0.1946. Both match the click after silence. Later fader changes still follow the smoothing clock.
@@ -348,12 +356,12 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 | Optimized Rust path | Effects within 1e-7 | Exact effects | Cases | Stereo frames | Peak error |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Double plus AU-only kernels at native precision | 567/567 | 542 | 2,835 | 13,635,645 | 6.4449e-10 |
-| Single | 540/540 | 539 | 2,700 | 13,033,140 | 2.9802e-8 |
+| Double plus AU-only kernels at native precision | 567/567 | 532 | 3,402 | 16,362,774 | 6.4449e-10 |
+| Single | 540/540 | 537 | 3,240 | 15,639,768 | 2.9802e-8 |
 
-All 5,535 cases passed in the debug build. Only PowerSag2 had any rounding difference, with a peak of `2.2204e-16` between the tree of partial sums and the independent linear sum in the C++ test host. The tests cover 44.1 kHz with defaults, 48, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks.
+All 6,642 cases passed in the debug build. The peak errors were `7.9492e-13` in the double and AU profile and `2.8422e-14` in the single profile. The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 102 effects in the double and AU profile and 100 in the single profile, 106 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 113 effects in the double and AU profile and 111 in the single profile, 117 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 
