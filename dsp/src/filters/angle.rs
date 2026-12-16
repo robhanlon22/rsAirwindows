@@ -107,9 +107,14 @@ impl VariableCut {
         self.depth.active(&mut self.poles, count, 1)
     }
 
+    pub(crate) fn reset(&mut self) {
+        self.poles.fill(Pole::default());
+        self.depth = Depth::default();
+    }
+
     fn bypass(&mut self) {
         if self.depth.active_count() != 0 {
-            *self = Self::default();
+            self.reset();
         }
     }
 

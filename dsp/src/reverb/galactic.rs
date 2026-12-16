@@ -98,18 +98,28 @@ pub struct Vibrato {
     speed: f64,
 }
 
+const START_PHASE: f64 = 3.0;
+const START_SPEED: f64 = 429496.7295;
+
 impl Default for Vibrato {
     fn default() -> Self {
         Self {
             history: [[0.0; 2]; 257],
             write: 1,
-            phase: 3.0,
-            speed: 429496.7295,
+            phase: START_PHASE,
+            speed: START_SPEED,
         }
     }
 }
 
 impl Vibrato {
+    fn reset(&mut self) {
+        self.history.fill([0.; 2]);
+        self.write = 1;
+        self.phase = START_PHASE;
+        self.speed = START_SPEED;
+    }
+
     pub fn process(&mut self, input: Frame, drift: f64, random: u32) -> Frame {
         self.phase += self.speed * drift;
         if self.phase > TAU {
@@ -183,7 +193,7 @@ impl Default for Galactic {
 
 impl Galactic {
     pub fn reset(&mut self) {
-        self.vibrato = Vibrato::default();
+        self.vibrato.reset();
         self.input = [0.0; 2];
         self.tank.reset();
         self.output = [0.0; 2];

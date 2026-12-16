@@ -284,6 +284,17 @@ impl<const N: usize> Default for Strip<N> {
 }
 
 impl<const N: usize> Strip<N> {
+    pub fn reset(&mut self) {
+        self.smoother = None;
+        self.compressor = Compressor::default();
+        for channel in &mut self.channels {
+            channel.transfer = Transfer::default();
+            channel.eq = Default::default();
+            channel.highpass.reset();
+            channel.lowpass.reset();
+        }
+    }
+
     pub fn settings(rate: f64, controls: &[f32; 20], output: [f64; 2]) -> Settings {
         let [
             high,

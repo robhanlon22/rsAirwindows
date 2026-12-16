@@ -3,11 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise};
+use airwindows_dsp::{Kernel, Precision, linked::pressure::Envelope, math, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-use airwindows_dsp::linked::pressure::Envelope;
+const DELAY_AT_44100: usize = 1450;
+const MAX_DELAY: usize = DELAY_AT_44100 * 192_000 / 44_100;
+
 struct Channel {
     detectors: [Envelope; 2],
     history: [f64; 5],
@@ -81,7 +83,7 @@ impl Default for State {
             channels: Default::default(),
             lane: 0,
             cursor: 0,
-            delay: vec![[0.0; 2]; 10001].into_boxed_slice(),
+            delay: vec![[0.0; 2]; MAX_DELAY + 1].into_boxed_slice(),
         }
     }
 }
@@ -107,10 +109,7 @@ impl Kernel<3> for State {
         let threshold: f64 = 1.001 - (1.0 - f64::powf(1.0 - f64::from(control_intenst), 5.0));
         let mu_makeup_gain = f64::sqrt(1.0 / threshold);
         let mut release = f64::from(control_intenst) * 100000.0 + 300000.0;
-        let mut maxdelay: i32 = (1450.0 * overallscale) as i32;
-        if maxdelay > 9999 {
-            maxdelay = 9999;
-        }
+        let max_delay = ((DELAY_AT_44100 as f64 * overallscale) as usize).min(MAX_DELAY);
         release /= overallscale;
         let fastest = f64::sqrt(release);
         let output = f64::from(control_output);
@@ -127,11 +126,7 @@ impl Kernel<3> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             self.delay[self.cursor] = dry;
-            self.cursor = self
-                .cursor
-                .checked_sub(1)
-                .filter(|i| *i <= maxdelay as usize)
-                .unwrap_or(maxdelay as usize);
+            self.cursor = self.cursor.wrapping_sub(1).min(max_delay);
             let delayed = self.delay[self.cursor];
             let frame = std::array::from_fn(|i| {
                 self.channels[i].process(dry[i], delayed[i], self.lane, &settings) * output

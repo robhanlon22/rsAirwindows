@@ -12,19 +12,6 @@ struct State {
     noise: noise::Stereo,
 }
 
-fn saturate(sample: f64) -> f64 {
-    purest::series(
-        sample.clamp(-2.032610446872596, 2.032610446872596),
-        [
-            -0.125,
-            0.0078125,
-            -0.000244140625,
-            3.814697265625e-06,
-            -2.9802322387695312e-08,
-        ],
-    )
-}
-
 impl Kernel<2> for State {
     fn render(
         &mut self,
@@ -38,7 +25,7 @@ impl Kernel<2> for State {
         let drive = drive * 10.0;
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let output = input.map(|x| saturate(x * drive) * trim);
+            let output = input.map(|x| purest::saturate(x * drive) * trim);
             [*l, *r] = self.noise.dither_both(output, precision);
         }
     }

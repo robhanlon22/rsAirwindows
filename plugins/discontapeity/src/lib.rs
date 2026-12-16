@@ -14,6 +14,13 @@ struct State {
 }
 
 impl Kernel<1> for State {
+    fn reset(&mut self) {
+        for head in &mut self.heads {
+            head.reset();
+        }
+        self.noise = noise::Stereo::default();
+    }
+
     fn render(
         &mut self,
         precision: Precision,

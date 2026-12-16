@@ -1,5 +1,5 @@
 //! Finite signals at the limits of a float host. Never route these tests to audio hardware.
-use super::{find, load};
+use super::{find, load_small};
 use airwindows_host::Vst3;
 
 use airwindows_catalog::CATALOG;
@@ -22,7 +22,7 @@ fn render(
 #[test]
 fn narrowing_silences_only_the_unrepresentable_output() {
     let peak = f64::from(f32::MAX);
-    let mut gain = load(find("BitShiftGain"));
+    let mut gain = load_small(find("BitShiftGain"));
     for single in [false, true] {
         let mut l = [peak, 0.5, -peak];
         let mut r = [-0.125, peak / 65536., 0.125];
@@ -36,7 +36,7 @@ fn narrowing_silences_only_the_unrepresentable_output() {
 #[test]
 fn float_dither_keeps_the_top_finite_value() {
     let peak = f64::from(f32::MAX);
-    let mut dither = load(find("DitherFloat"));
+    let mut dither = load_small(find("DitherFloat"));
     for single in [false, true] {
         let mut l = [peak; 129];
         let mut r = [-peak; 129];
@@ -61,8 +61,8 @@ fn rejected_spikes_leave_float_histories_identical_to_silence() {
         let d = find(name);
         let params: Vec<_> = d.params.iter().map(|c| c.default).collect();
         for single in [false, true] {
-            let mut actual = load(d);
-            let mut expected = load(d);
+            let mut actual = load_small(d);
+            let mut expected = load_small(d);
             for block in 0..64 {
                 let mut l: [f64; 257] = std::array::from_fn(|i| 0.25 * (i as f64 * 0.13).sin());
                 let mut r = l.map(|x| -x);
@@ -100,7 +100,7 @@ fn rejected_spikes_leave_float_histories_identical_to_silence() {
 fn maximum_finite_float_cannot_produce_invalid_host_samples() {
     let peak = f64::from(f32::MAX);
     for d in CATALOG {
-        let mut effect = load(d);
+        let mut effect = load_small(d);
         let defaults: Vec<_> = d.params.iter().map(|c| c.default).collect();
         let mut controls = defaults.clone();
         for single in [false, true] {
@@ -130,7 +130,7 @@ fn float_subnormals_cannot_trigger_a_full_quantizer_step() {
     // At the coarsest DeRez setting, normal samples round away from zero.
     let mut left = [f64::from(f32::from_bits(1)); 256];
     let mut right = [-f64::from(f32::MIN_POSITIVE); 256];
-    load(find("DeRez")).process_f32(48_000.0, &[1.0, 0.0], &mut left, &mut right);
+    load_small(find("DeRez")).process_f32(48_000.0, &[1.0, 0.0], &mut left, &mut right);
     assert!(left.iter().all(|x| x.abs() < f64::from(f32::EPSILON)));
     assert!(right[255] < -0.05, "a normal sample should still quantize");
 }

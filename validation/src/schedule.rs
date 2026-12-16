@@ -2,7 +2,7 @@
 //! shared by revision comparisons and the per-processor verification tests.
 use crate::BUFFERED_START_RATE;
 use airwindows_dsp::Metadata;
-use airwindows_host::Vst3;
+use airwindows_host::{Vst3, Vst3Format};
 use std::{
     io,
     time::{Duration, Instant},
@@ -50,13 +50,14 @@ impl Case<'_> {
     /// # Errors
     /// Returns a diagnostic for the first nonfinite sample.
     pub fn render(&self, processor: &mut Vst3<'_>) -> io::Result<(Vec<u8>, Duration)> {
+        let format = if self.single {
+            Vst3Format::Single
+        } else {
+            Vst3Format::Double
+        };
+        processor.prepare(f64::from(self.rate), format);
         self.measure(|rate, controls, left, right| {
-            if self.single {
-                processor.process_f32(rate, controls, left, right);
-            } else {
-                processor.process(rate, controls, left, right);
-            }
-            Ok(processor.latency())
+            Ok(processor.render(format, rate, controls, left, right))
         })
     }
 

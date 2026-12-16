@@ -55,6 +55,15 @@ struct State {
     noise: noise::Stereo,
 }
 impl Kernel<1> for State {
+    fn reset(&mut self) {
+        for stage in &mut self.stages {
+            stage.history.fill([0.; 2]);
+            stage.cursor = 1;
+            stage.compressor = podcast::Stage::default();
+        }
+        self.noise = noise::Stereo::default();
+    }
+
     fn render(
         &mut self,
         precision: Precision,

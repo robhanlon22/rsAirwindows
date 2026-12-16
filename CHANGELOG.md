@@ -224,6 +224,8 @@ Twelve reverbs now advance the right ZA and ZB delays once each. The fifth stage
 
 ### DSP maintenance
 
+- Large processors clear their histories in place on reset. NonlinearSpace, Pop and ResEQ2 reserve only the delays their controls can reach. Flutter and ToTape6 share one clock across their two channels.
+
 - The 24 mono plug-ins and SampleUndelay now use a [one-channel kernel](dsp/src/processor.rs). Independent instances cannot access each other’s input through the processing interface.
 - ConsoleXPre and ConsoleXChannel share their strip, with encoding kept in Channel. ConsoleX2 variants retain their individual detector and bypass behavior. The Isolators and amp filters now keep coefficients and signal histories separate.
 - Doublelay and StereoDoubler share pitch tracking. Reverb delays now manage their own buffers and cursors. PaulDither, TapeDither and Monitoring control when they draw random numbers. Recurve applies its own limiter.
@@ -260,6 +262,8 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 ### Host behavior
 
+- **Mono Audio Units** run a single processor. VST3 keeps a separate processor for each channel. Both formats avoid redundant sample conversions, and the AU automation queue uses 16 KiB less storage.
+
 - **AUv2** checks output buffers and pending automation before asking the source for audio. A rejected block could advance the source and skip audio on a retry.
 - **AUv2 and VST3** reject misaligned render arguments before reading them. VST3 checks active buses, channel tables and samples at the selected precision.
 - **VST3** applies a loaded preset at the next audio block. Automation still queued in the current block could previously override the new preset’s bypass switch and cause a sudden jump in level. Latency queries and session saves see the loaded settings immediately.
@@ -277,6 +281,8 @@ These processors now report the one sample they hold for clipping or quantizatio
 - Both formats apply automation at sample offsets, keep processor history current during bypass and delay the dry path by the reported latency. Resets clear signal history while retaining controls. Malformed DSP blocks leave audio and processor state intact.
 
 ### Build and verification
+
+- The C++ comparison checks the complete VST and MacAU inventories. Native tests verify precision across delayed bypass transitions and a filter’s response to fresh input after rapid automation. The Rust timing tool excludes activation and measures one latency check per block.
 
 - One [`plugin!` declaration](CONTRIBUTING.md#declaring-an-effect) per effect now defines the processor descriptor, AU and VST3 entry points and shared tests.
 - Each effect is a standalone `cdylib`. The AU and VST3 builds use separate features and output directories. The [catalog](catalog/src/lib.rs) shares the effect’s metadata with the adapters, packaging tool and manual. Rust callers can use `CATALOG` for metadata or `entries()` for the matching crate and library names. The constructor belongs to the effect crate.

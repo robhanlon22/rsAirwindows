@@ -58,7 +58,7 @@ impl TapeChannel {
         self.before = Averages::default();
         self.after = Averages::default();
         self.last = 0.0;
-        *self.delay = Discontinuity::default();
+        self.delay.reset();
     }
 
     #[inline(always)]

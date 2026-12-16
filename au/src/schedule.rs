@@ -53,13 +53,11 @@ pub(super) unsafe extern "C" fn parameters(unit: &Plugin, events: *const Event, 
                 return Err(au::kAudioUnitErr_InvalidParameterValue);
             }
         }
-        unit.controls.schedule(events.iter().map(|event| {
-            (
-                event.id as usize,
-                event.offset as usize,
-                event.value.clamp(0.0, 1.0),
-            )
-        }))
+        unit.controls.schedule(
+            events
+                .iter()
+                .map(|event| (event.id, event.offset, event.value.clamp(0.0, 1.0))),
+        )
     })
 }
 

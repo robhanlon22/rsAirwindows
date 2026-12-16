@@ -32,7 +32,7 @@ struct Run {
     /// Variable-sized blocks per rate and precision. The first 24 probe the impulse response.
     #[arg(long, default_value_t = 64, value_parser = clap::value_parser!(u32).range(32..))]
     blocks: u32,
-    /// Print render time per effect in addition to the overall total.
+    /// Print first-pass host render time per effect, including automation and latency checks.
     #[arg(long)]
     timings: bool,
     /// Restrict this run to exact catalog or plug-in names.

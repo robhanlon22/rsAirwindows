@@ -200,7 +200,7 @@ impl Request {
         let mut list = List {
             count: self.channels,
             buffers: std::array::from_fn(|ch| {
-                let data = if setup.allocate[0] {
+                let data = if ch < self.channels as usize && setup.allocate[0] {
                     kernel.input[ch][..self.frames as usize].fill(0.0);
                     kernel.input[ch].as_mut_ptr().cast()
                 } else {
@@ -347,10 +347,6 @@ impl Request {
                 for (dst, &src) in samples.iter_mut().zip(values) {
                     *dst = if src.is_normal() { f64::from(src) } else { 0.0 };
                 }
-            }
-            if channels == 1 {
-                let [l, r] = &mut kernel.audio;
-                r[..frames].copy_from_slice(&l[..frames]);
             }
             kernel.last_render = None;
             kernel.process(&unit.controls, setup.rates[1], frames)?;
