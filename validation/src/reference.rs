@@ -75,6 +75,19 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
     Ok(())
 }
 
+// Inline only the headers that need extra state in the comparison host.
+// AU copyright comments sometimes use a legacy encoding.
+fn corrected_header(src: &Path, name: &str, profile: Profile) -> io::Result<Option<String>> {
+    let Some((marker, replacement)) = header_edit(name, profile) else {
+        return Ok(None);
+    };
+    let path = src.join(name).join(format!("{name}.h"));
+    let bytes = fs::read(&path).map_err(path_error(&path))?;
+    let header = String::from_utf8_lossy(&bytes);
+    check_occurrences(name, &header, marker, 1)?;
+    Ok(Some(header.replacen(marker, replacement, 1)))
+}
+
 fn write_au(
     code: &mut impl Write,
     calls: &mut impl Write,
@@ -86,10 +99,17 @@ fn write_au(
         // Some AU sources use a legacy encoding in copyright comments.
         let path = src.join(name).join(format!("{name}.cpp"));
         let bytes = fs::read(&path).map_err(path_error(&path))?;
-        let mut source = String::from_utf8_lossy(&bytes).replace(
-            &format!("#include \"{name}.h\""),
-            &format!("#include \"{name}/{name}.h\""),
-        );
+        let include = match corrected_header(src, name, profile)? {
+            Some(header) => header.replace(
+                &format!("#include \"{name}Version.h\""),
+                &format!("#include \"{name}/{name}Version.h\""),
+            ),
+            None => format!("#include \"{name}/{name}.h\""),
+        };
+        let marker = format!("#include \"{name}.h\"");
+        let source = String::from_utf8_lossy(&bytes);
+        check_occurrences(name, &source, &marker, 1)?;
+        let mut source = source.replacen(&marker, &include, 1);
         correct_au(name, &mut source)?;
         writeln!(code, "{source}")?;
     } else {
@@ -115,11 +135,8 @@ fn write_vst(
     name: &str,
     profile: Profile,
 ) -> io::Result<()> {
-    if let Some((marker, replacement)) = header_edit(name, profile) {
-        let path = src.join(name).join(format!("{name}.h"));
-        let header = fs::read_to_string(&path).map_err(path_error(&path))?;
-        check_occurrences(name, &header, marker, 1)?;
-        writeln!(code, "{}", header.replacen(marker, replacement, 1))?;
+    if let Some(header) = corrected_header(src, name, profile)? {
+        writeln!(code, "{header}")?;
     }
     writeln!(code, "#include \"{name}/{name}.cpp\"")?;
     // Clang's UB sanitizer catches conversion of very large negative

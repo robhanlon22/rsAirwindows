@@ -1,0 +1,107 @@
+//! Independently discharge the temporary C++ filter histories.
+use super::check_occurrences;
+use std::{fmt::Write as _, io};
+
+#[derive(Clone, Copy)]
+pub(super) enum Filter {
+    Bass,
+    Fixed,
+    Variable,
+}
+
+pub(super) fn filter(name: &str) -> Option<Filter> {
+    match name {
+        "RetroBass" | "ConsoleR" | "ConsoleRMono" => Some(Filter::Bass),
+        "Cabs2" | "ConsoleX2Pre" | "ConsoleX2Channel" | "ConsoleHChannel" | "ConsoleHPre" => {
+            Some(Filter::Fixed)
+        }
+        "ConsoleX3" | "ConsoleX3Mono" => Some(Filter::Variable),
+        _ => None,
+    }
+}
+
+pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
+    let Some(kind) = filter(name) else {
+        return Ok(());
+    };
+    let channels = if name.ends_with("Mono") { "L" } else { "LR" };
+    if matches!(kind, Filter::Bass) {
+        let amount = if name == "RetroBass" {
+            "rbAmount"
+        } else {
+            "bezier[bezierRetroB]"
+        };
+        let states = channels.chars().map(|ch| format!("rbSample{ch}"));
+        return discharge(name, source, "rbSampleL = (rbSampleL *", amount, states);
+    }
+
+    for band in ['H', 'L'] {
+        let states = channels.chars().flat_map(|ch| {
+            [
+                format!("iir{band}Angle{ch}[count]"),
+                format!("iir{band}Position{ch}[count]"),
+            ]
+        });
+        let frequency = if matches!(kind, Filter::Variable) {
+            retire_idle(name, source, band, states.clone())?;
+            format!("bezier[bezier{band}Freq]")
+        } else {
+            format!("{}Freq", band.to_ascii_lowercase())
+        };
+        let marker = format!("iir{band}AngleL[count] = (");
+        discharge(name, source, &marker, &frequency, states)?;
+    }
+    Ok(())
+}
+
+fn discharge(
+    name: &str,
+    source: &mut String,
+    marker: &str,
+    amount: &str,
+    states: impl Iterator<Item = String>,
+) -> io::Result<()> {
+    check_occurrences(name, source, marker, 1)?;
+    let mut body = String::new();
+    for state in states {
+        writeln!(
+            body,
+            "{state} = fabs({state}) < 1e-30 ? 0.0 : {state} * keep;"
+        )
+        .expect("writing to a string cannot fail");
+    }
+    let update = format!(
+        "if ({amount} < 2e-5) {{
+            const double t = 1.0 - {amount} / 2e-5;
+            const double keep = 1.0 - t*t / 128.0;
+            {body}
+        }}
+        {marker}"
+    );
+    *source = source.replacen(marker, &update, 1);
+    Ok(())
+}
+
+/// The test host counts each inactive frame directly. Rust uses timestamps.
+fn retire_idle(
+    name: &str,
+    source: &mut String,
+    band: char,
+    states: impl Iterator<Item = String>,
+) -> io::Result<()> {
+    let marker = format!("for(int count = 0; count < {band}poles; count++) {{");
+    check_occurrences(name, source, &marker, 1)?;
+    let mut clear = String::new();
+    for state in states {
+        writeln!(clear, "{state} = 0.0;").expect("writing to a string cannot fail");
+    }
+    let update = format!(
+        "for (int count={band}poles; count<28; ++count) {{
+            if (++idle{band}[count] == 2048) {{ {clear} }}
+        }}
+        {marker}
+        idle{band}[count] = 0;"
+    );
+    *source = source.replacen(&marker, &update, 1);
+    Ok(())
+}

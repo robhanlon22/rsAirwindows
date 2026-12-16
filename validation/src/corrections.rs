@@ -1,5 +1,6 @@
 //! Validate and apply the fork's corrections to generated comparison hosts.
 //! The original checkout is always read-only.
+mod cuts;
 mod edits;
 #[cfg(test)]
 mod tests;
@@ -146,6 +147,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     if MATRIX_REVERBS.contains(&name) {
         repair_matrix_stage(name, source)?;
     }
+    cuts::apply(name, source)?;
     correct_filters(name, source)?;
     for &(old, new) in edits::for_processor(name) {
         check_occurrences(name, source, old, usize::from(edited))?;
@@ -236,7 +238,9 @@ pub(super) fn correct_compresaturator(source: &mut String) -> io::Result<()> {
 
 pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
     !profile.upstream
-        && (edits::for_processor(name).next().is_some() || MATRIX_REVERBS.contains(&name))
+        && (cuts::filter(name).is_some()
+            || edits::for_processor(name).next().is_some()
+            || MATRIX_REVERBS.contains(&name))
 }
 
 /// The original dithers can convert an unbounded digit to int. Limit the
@@ -266,6 +270,10 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         "Shape" | "PurestWarm2" => {
             Some(("double fixA[fix_total];", "double fixA[fix_total] = {};"))
         }
+        "ConsoleX3" | "ConsoleX3Mono" => Some((
+            "bool hBypass;",
+            "bool hBypass; unsigned idleH[28] = {}, idleL[28] = {};",
+        )),
         "PocketVerbs" => Some(("int countdown;", "int countdown; int pendingStages = 0;")),
         "OneCornerClip" => Some((
             "double lastSampleL;",

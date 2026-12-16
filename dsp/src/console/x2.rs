@@ -4,7 +4,7 @@ use super::strip::LinearControl;
 use crate::{
     biquad::{self, TransposedState},
     clip,
-    filters::{Coefficients, Lowpass, angle::Pole},
+    filters::{Coefficients, Lowpass, angle},
     ramp::Ramp,
 };
 
@@ -491,10 +491,7 @@ impl Pan {
 
 #[derive(Debug)]
 pub struct Output {
-    high: [[Pole; 2]; 21],
-    low: [[Pole; 2]; 13],
-    high_active: bool,
-    low_active: bool,
+    cuts: angle::StereoCuts,
     high_freq: LinearControl,
     low_freq: LinearControl,
     fader: LinearControl,
@@ -503,10 +500,7 @@ pub struct Output {
 impl Default for Output {
     fn default() -> Self {
         Self {
-            high_active: false,
-            low_active: false,
-            high: Default::default(),
-            low: Default::default(),
+            cuts: angle::StereoCuts::default(),
             high_freq: LinearControl::new(0.0),
             low_freq: LinearControl::new(1.0),
             fader: LinearControl::new(0.5),
@@ -516,41 +510,16 @@ impl Default for Output {
 
 impl Output {
     pub fn prepare(&mut self, lowpass: f64, highpass: f64, fader: f64, scale: f64) {
-        self.low_freq.set(lowpass.max(0.002).powf(scale));
-        self.high_freq.set(highpass.powf(scale + 2.0));
+        let [low, high] = angle::cutoffs(lowpass, highpass, scale);
+        self.low_freq.set(low);
+        self.high_freq.set(high);
         self.fader.set(fader * 2.0);
     }
 
-    #[inline(always)]
-    pub fn filter(&mut self, mut frame: [f64; 2], ramp: Ramp) -> [f64; 2] {
-        let high = self.high_freq.at(ramp);
-        let low = self.low_freq.at(ramp);
-        // Advance both channels at each pole. The next pole needs the
-        // previous pole's output, but the two channels are independent.
-        if high > 0.0 {
-            self.high_active = true;
-            let mut bass = frame;
-            for [left, right] in &mut self.high {
-                bass[0] = left.filter(bass[0], high);
-                bass[1] = right.filter(bass[1], high);
-                frame[0] -= bass[0] * (1.0 / 21.0);
-                frame[1] -= bass[1] * (1.0 / 21.0);
-            }
-        } else if self.high_active {
-            self.high = Default::default();
-            self.high_active = false;
-        }
-        if low < 1.0 {
-            self.low_active = true;
-            for [left, right] in &mut self.low {
-                frame[0] = left.filter(frame[0], low);
-                frame[1] = right.filter(frame[1], low);
-            }
-        } else if self.low_active {
-            self.low = Default::default();
-            self.low_active = false;
-        }
-        frame
+    #[inline]
+    pub fn filter(&mut self, frame: [f64; 2], ramp: Ramp) -> [f64; 2] {
+        self.cuts
+            .process(frame, [self.low_freq.at(ramp), self.high_freq.at(ramp)])
     }
 
     #[inline]

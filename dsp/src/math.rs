@@ -8,11 +8,23 @@ pub fn scale(sample_rate: f64) -> f64 {
 /// Stop below the signal floor before the stored value can go subnormal.
 #[inline]
 pub fn release(previous: f64) -> f64 {
-    if previous.abs() < 1.0e-30 {
-        0.0
-    } else {
-        previous * (127.0 / 128.0)
+    release_near_dc(previous, 0.0)
+}
+
+/// Let a nearly closed filter release audio captured at a higher
+/// cutoff. The extra damping tapers to zero with zero slope at 0.00002,
+/// below 0.62 Hz for a first-order low-pass at 192 kHz.
+#[inline]
+pub(crate) fn release_near_dc(previous: f64, coefficient: f64) -> f64 {
+    const EDGE: f64 = 1.0 / 50_000.0;
+    if coefficient >= EDGE {
+        return previous;
     }
+    if previous.abs() < 1.0e-30 {
+        return 0.0;
+    }
+    let depth = 1.0 - coefficient / EDGE;
+    previous * (1.0 - depth * depth / 128.0)
 }
 
 /// A low-pass stage whose zero control closes the filter. Simply setting
