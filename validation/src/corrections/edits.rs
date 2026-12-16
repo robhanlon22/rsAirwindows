@@ -730,6 +730,12 @@ fn overload(name: &str) -> &'static [Edit] {
 
 fn levels(name: &str) -> &'static [Edit] {
     match name {
+        // Keep the original gain before emphasis. The mono AU alone
+        // repeats it after hysteresis, before the transient smoothing.
+        "ToTape9Mono" => &[(
+            "//begin Left\n\t\tinputSampleL *= inputGain;",
+            "//begin Left",
+        )],
         // The small-signal gain of each new stage is -2 at DC. The input
         // has its own trim, but the earlier note is already in the filters.
         "SubTight" => &[(

@@ -370,6 +370,17 @@ fn first_filter_response_checks_each_method_before_editing() {
 }
 
 #[test]
+fn mono_tape_keeps_the_drive_before_emphasis() {
+    let drive = "inputSampleL *= inputGain;";
+    let original = format!("{drive}\n//begin Left\n\t\t{drive}");
+    let mut corrected = original.clone();
+    correct_au("ToTape9Mono", &mut corrected).expect("duplicate gain");
+    assert_eq!(corrected, format!("{drive}\n//begin Left"));
+    assert!(correct_au("ToTape9Mono", &mut corrected).is_err());
+    assert!(correct_au("ToTape9Mono", &mut original.repeat(2)).is_err());
+}
+
+#[test]
 fn mono_ramps_use_the_au_frame_counter() {
     for name in [
         "Console9ChannelMono",
