@@ -23,6 +23,7 @@ mod float_range;
 mod idle_stages;
 mod independent;
 mod mode_changes;
+mod modulation;
 mod overload;
 mod precision;
 mod retuning;
@@ -43,4 +44,25 @@ fn load(d: &Metadata) -> Vst3<'_> {
 
 fn load_small(d: &Metadata) -> Vst3<'_> {
     Vst3::with_capacity(d, 1024).unwrap_or_else(|err| panic!("{}: {err}", d.name))
+}
+
+fn render_in_blocks(
+    desc: &Metadata,
+    params: &[f32],
+    single: bool,
+    rate: f64,
+    block: usize,
+    left: &mut [f64],
+    right: &mut [f64],
+) {
+    assert_eq!(left.len(), right.len());
+    let mut effect = load(desc);
+    let process = if single {
+        Vst3::process_f32
+    } else {
+        Vst3::process
+    };
+    for (l, r) in left.chunks_mut(block).zip(right.chunks_mut(block)) {
+        process(&mut effect, rate, params, l, r);
+    }
 }

@@ -50,10 +50,7 @@ impl Kernel<2> for State {
                     self.voices[0].process(a, speed_l),
                     self.voices[1].process(b, speed_r),
                 ];
-                self.interpolation.push([
-                    shifted[0] * wet + dry[0] * (1.0 - wet),
-                    shifted[1] * wet + dry[1] * (1.0 - wet),
-                ]);
+                self.interpolation.push(math::mix(dry, shifted, wet));
             }
             [*l, *r] = self.noise.output(self.interpolation.frame(), precision);
         }

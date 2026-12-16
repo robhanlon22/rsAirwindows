@@ -1,26 +1,7 @@
 //! Boundary impulses and fixed-control renders exercise delay history and timing.
-use super::{find, load, load_small};
-use airwindows_dsp::{Metadata, noise, quantize};
+use super::{find, load, load_small, render_in_blocks};
+use airwindows_dsp::{noise, quantize};
 use airwindows_host::Vst3;
-
-fn render(
-    desc: &Metadata,
-    params: &[f32],
-    single: bool,
-    rate: f64,
-    block: usize,
-    left: &mut [f64],
-    right: &mut [f64],
-) {
-    let mut effect = load(desc);
-    for (l, r) in left.chunks_mut(block).zip(right.chunks_mut(block)) {
-        if single {
-            effect.process_f32(rate, params, l, r);
-        } else {
-            effect.process(rate, params, l, r);
-        }
-    }
-}
 
 #[test]
 fn bright_ambience_returns_all_seventeen_short_reflections() {
@@ -32,7 +13,7 @@ fn bright_ambience_returns_all_seventeen_short_reflections() {
             left[start] = 1.;
             right[start] = -0.5;
         }
-        render(
+        render_in_blocks(
             find("BrightAmbience"),
             &[1., 0., 0.],
             single,
@@ -63,7 +44,7 @@ fn a_clipped_attack_drives_enhancement_at_every_write_position() {
         for start in [0, 8192, 11_021] {
             left[start] = 1.;
         }
-        render(
+        render_in_blocks(
             find("ADClip7"),
             &[0.5, 1., 1., 1.],
             single,
@@ -89,7 +70,7 @@ fn boost_cannot_poison_the_adclip7_enhancement_filters() {
         let mut right = left.clone();
         left[1] = f64::from(f32::MAX);
         right[2] = -f64::from(f32::MAX);
-        render(
+        render_in_blocks(
             find("ADClip7"),
             &[1., 1., 1., 1.],
             single,
@@ -110,7 +91,7 @@ fn node_dither_subtracts_the_draw_from_the_requested_frame() {
     let mut left = vec![signal; 5000];
     let mut right = left.clone();
     // Maximum Node at 44.1 kHz delays exactly 100 samples.
-    render(
+    render_in_blocks(
         find("NodeDither"),
         &[1., 0.],
         false,
@@ -141,7 +122,7 @@ fn hull_keeps_the_oldest_sample_of_the_longest_average() {
         let mut right = left.clone();
         left[0] = 1.;
         right[0] = -1.;
-        render(
+        render_in_blocks(
             find("Hull"),
             &[1., 0.],
             single,
@@ -167,7 +148,7 @@ fn star_child_preserves_an_attack_on_startup_and_wrap() {
                 let mut left = vec![0.; at + 16_000];
                 let mut right = left.clone();
                 left[at] = 1.;
-                render(
+                render_in_blocks(
                     desc,
                     &[1., 0., 1.],
                     single,
@@ -198,7 +179,7 @@ fn star_child_does_not_restart_the_pitch_sweep_at_each_block() {
                         .map(|i| (f64::from(i) * 0.13).sin() * 0.25)
                         .collect::<Vec<_>>();
                     let mut r = vec![0.; l.len()];
-                    render(
+                    render_in_blocks(
                         desc,
                         &[0.125, 0.25, 1.],
                         single,
@@ -271,7 +252,7 @@ fn chorus_ensemble_has_no_full_buffer_echo_at_short_ranges() {
         let mut r = l.clone();
         l[0] = 0.25;
         r[0] = -0.125;
-        render(
+        render_in_blocks(
             find("ChorusEnsemble"),
             &[0., range, 1.],
             false,
@@ -417,7 +398,7 @@ fn bez_eq2_preserves_the_first_frame_at_equal_gains() {
             let mut right = left.clone();
             left[0] = 0.25;
             right[0] = -0.125;
-            render(
+            render_in_blocks(
                 find("BezEQ2"),
                 &[0.5, upper, 0.5, lower, 0.5],
                 single,

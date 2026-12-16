@@ -431,7 +431,11 @@ fn chase_correction_checks_both_control_updates_before_the_sample_loop() {
 fn all_four_chorus_heads_are_checked_in_both_paths() {
     let name = "ChorusEnsemble";
     let one = "count = gcount + (int)floor(offset);";
-    let method = one.repeat(4);
+    let banks = "airOddL = (airOddL - ((airOddL - airEvenL)/256.0)) / 1.0001;
+        airEvenL = (airEvenL - ((airEvenL - airOddL)/256.0)) / 1.0001;
+        airOddR = (airOddR - ((airOddR - airEvenR)/256.0)) / 1.0001;
+        airEvenR = (airEvenR - ((airEvenR - airOddR)/256.0)) / 1.0001;";
+    let method = format!("{banks}{}", one.repeat(4));
     assert!(needs_correction(name, Profile::default()));
     assert!(!needs_correction(
         name,
@@ -443,10 +447,16 @@ fn all_four_chorus_heads_are_checked_in_both_paths() {
     let mut source = paths(name, &method, &method);
     apply_corrections(name, &mut source).expect("four taps per method");
     assert_eq!(source.matches("offset = std::max(1.0, offset);").count(), 8);
-    let mut broken = paths(name, &method, &one.repeat(3));
-    let original = broken.clone();
-    assert!(apply_corrections(name, &mut broken).is_err());
-    assert_eq!(broken, original);
+    assert_eq!(source.matches("*= 7.0/9.0;").count(), 8);
+    for partial in [
+        format!("{banks}{}", one.repeat(3)),
+        method.replacen("airEvenR =", "missing =", 1),
+    ] {
+        let mut broken = paths(name, &method, &partial);
+        let original = broken.clone();
+        assert!(apply_corrections(name, &mut broken).is_err());
+        assert_eq!(broken, original);
+    }
 }
 
 #[test]

@@ -142,6 +142,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | SubTight | Halve the retained bass history for each stage added when Steep increases. The new input has a separate trim. |
 | Golem and Wider | Write both microphones in Golem and the side in Wider on every frame, including zero offset. |
 | ChorusEnsemble | Limit the four read heads to the most recent write when Range is short. |
+| Chorus, ChorusEnsemble, Doublelay, Ensemble, GlitchShifter, StereoChorus, StereoDoubler, TripleSpread and Vibrato | Apply the same decay to both alternating accumulators. Rust uses their symmetry to store one value per channel. The maximum filter gain is eight at Nyquist. |
+| StereoDoubler and Doublelay | Keep the forward buffers and save the two overwritten slots. Fade between complete reads at the writer. Score eligible heads for 1,100 internal frames and fade to one for the next 1,100. Doublelay removes DC and softens the feedback return before adding it to the input. |
 | StereoEnsemble | Move the read taps while the twelve original buffers keep their full lengths. Rust reads the same taps from one stereo history. |
 | TakeCare | Start each newly exposed slot at zero. Interpolate across the end of the ring using both neighboring samples. |
 | Isolator2, Isolator3, ConsoleHBuss and ConsoleXBuss | Solve both trapezoidal filters independently on each sample. Interpolate their outputs and normalized integrator values. Rust instead interpolates the precomputed coefficients that update the integrators. |

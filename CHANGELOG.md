@@ -6,6 +6,10 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **StereoDoubler and Doublelay** play one attack per voice at startup. With Detune centered, an unintended second copy could appear about 52 ms later at 44.1 kHz. A pitch change now fades between two complete taps. The rising voice still starts later than the falling voice when Detune is off center.
+- **Doublelay** rejects DC in the feedback loop and softens loud returns. Full Feedbk with short delays could turn a quiet input into a growing tone or offset. Check existing sessions that use long feedback tails.
+- **Chorus, ChorusEnsemble, Doublelay, Ensemble, GlitchShifter, StereoChorus, StereoDoubler, TripleSpread and Vibrato** use less high-frequency boost near Nyquist. The former boost could leave a DC offset after a loud high note or cause a burst when moving Dry/Wet.
+
 - **DeCrackle** now reports a fixed delay for each sample rate, about 2.25 ms. Moving Window can no longer skip a sample or bring back a previous note. Maximum Window still catches clicks and releases after them. Surface treats both polarities alike, which removes a DC offset on quiet and one-sided material. Dry/Wet at zero still plays just the removed clicks. Recheck timing in parallel chains and any automation near maximum Window.
 
 - **Isolator2, Isolator3, ConsoleHBuss and ConsoleXBuss** keep filter energy under control during fast sweeps. A cutoff change at the end of a note could produce a burst hundreds of times above full scale. The filters retain their response at fixed settings.

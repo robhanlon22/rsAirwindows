@@ -8,6 +8,7 @@ mod dub;
 mod edits;
 mod levels;
 mod listening;
+mod modulation;
 mod precision;
 mod retuning;
 mod startup;
@@ -181,6 +182,9 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     if let Some(delays) = levels::delays(name) {
         delays.apply(name, source)?;
     }
+    if modulation::applies(name) {
+        modulation::apply(name, source)?;
+    }
     if let Some(correct) = delays::for_processor(name) {
         correct(source)?;
     }
@@ -286,6 +290,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
     !profile.upstream
         && (matches!(name, "DubSub" | "DubCenter" | "BassKit")
             || listening::applies(name)
+            || modulation::applies(name)
             || precision::applies(name)
             || chase::applies(name)
             || crush::applies(name)
