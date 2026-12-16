@@ -10,7 +10,7 @@ fn independent_channels_ignore_the_other_input_and_its_history() {
         d.mono
             || matches!(
                 d.name,
-                "SampleUndelay" | "XLowpass" | "Distance2" | "Creature"
+                "SampleUndelay" | "XBandpass" | "XLowpass" | "Distance2" | "Creature"
             )
     }) {
         for single in [false, true] {

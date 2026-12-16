@@ -2,9 +2,17 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Driven X and Z filters
+
+The [native tests](validation/host/tests/native/driven_filters.rs) change Freq after an impulse and check that both channels keep a quiet tail. They also run XBandpass at maximum Nuke on digital silence. Both tests failed on the previous build. At 96 kHz, an impulse of 0.125 followed by a sweep from Freq 1 to 0 produced a peak of 32.62. The corrected peak was 0.131 or less. With silence throughout, the old peak was 0.366. The corrected output was zero in double precision and below 5.45e-8 with single-precision dither.
+
+A separate VST3 sweep used 1,024 frames of alternating samples, a sine, an impulse or a constant, followed by 8,192 silent frames. Of 14,400 cases at 44.1, 96 and 192 kHz, 12,480 changed the cutoff. When the output before the change peaked below 0.5, 844 of 11,850 tails reached full scale in the old build and none did in the new build. Four tails still exceeded full scale across the entire sweep. All four had already exceeded full scale during the note.
+
+At fixed tuning, 33,488,640 stereo frames matched the old build bit for bit at six rates in both precisions with Dry/Wet or Output moving. For XBandpass this comparison used nonzero inputs because its silence handling changed. The [reference host](validation/src/corrections/retuning/driven.rs) checks both reconstructed delays against an independent solution before processing the next block. In the high-pass filters it also fixes the rounding order because a last-bit change before hard clipping grew to 0.00015 in the 96 kHz test.
+
 ## Biquad retuning
 
-[Native tests](validation/host/tests/native/retuning.rs) switch from low-pass to notch on silence in Biquad, BiquadDouble, BiquadOneHalf, BiquadStereo and BiquadTriple. They also raise Q between blocks in a three-stage high-pass. Both regressions failed on the previous build. The [state test](dsp/src/filters/classic/retune.rs) checks changes between 36 settings, including both frequency extremes, in all four modes.
+[Native tests](validation/host/tests/native/retuning.rs) switch from low-pass to notch on silence in Biquad, BiquadDouble, BiquadOneHalf, BiquadStereo and BiquadTriple. They also raise Q between blocks in a three-stage high-pass. Both regressions failed on the previous build. The [state test](dsp/src/filters/retune.rs) checks changes between 36 settings, including both frequency extremes, in all four modes.
 
 In a separate sweep, each input lasted 1,024 frames at 44.1 kHz. A three-block silent tail followed. Of 28,800 cases, 25,360 changed a filter control. The old build reached its output ceiling in 5,558 of those cases. The new build did so in 615, all of which also clipped before. When the output during the note stayed below 0.4, the number fell from 4,540 to zero in 23,911 retunings. A high-Q cascade can still clip with the controls held fixed.
 
@@ -610,12 +618,12 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 532 | 3.6864e-11 | 526 | 4.8169e-8 |
-| Release | 512 | 6.4449e-10 | 525 | 4.8169e-8 |
+| Debug | 526 | 3.6864e-11 | 526 | 4.8169e-8 |
+| Release | 506 | 6.4449e-10 | 525 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 194 effects in the double and AU profile and 187 in the single profile, 199 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 201 effects in the double and AU profile and 194 in the single profile, 205 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **XBandpass, XHighpass, XLowpass, XNotch, ZBandpass, ZHighpass, ZLowpass and ZNotch** keep a ringing note from jumping in level when you sweep Freq. XBandpass also stays quiet on a silent channel at high Nuke. These filters can still overload with strong drive.
+
 - **Biquad, BiquadDouble, BiquadOneHalf, BiquadStereo and BiquadTriple** keep a note’s tail at a more consistent level when Type, Freq or Q changes. A quiet note could previously turn into sustained clipping. Fixed filter settings sound the same. High Q can still overload the double and triple filters.
 
 - **Preponderant** keeps the three filters ringing at a controlled level when you sweep Narrow, Medium, Wide or Resonan. A change at the end of a note could produce a loud burst during silence. Fixed settings retain the original response.

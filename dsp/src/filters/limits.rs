@@ -1,7 +1,7 @@
 //! Fixed-frequency high and low cuts. Keep direct-form history separate
 //! from the transposed sections, especially when the sample rate changes.
 use super::{Coefficients, Highpass, Lowpass, Section};
-use crate::{Precision, noise};
+use crate::{Precision, biquad::TransposedState, noise};
 
 #[expect(
     clippy::approx_constant,
@@ -28,6 +28,43 @@ pub struct Direct {
 }
 
 impl Direct {
+    /// Retune the two residual samples of a direct-form biquad. On the
+    /// next two calls the only contribution from an old input/output
+    /// pair is a2*x - b2*y. Reconstruct the shortest pair giving that
+    /// residual so we never divide by a single tap that can vanish.
+    pub(super) fn remap(
+        &mut self,
+        previous: Coefficients,
+        next: Coefficients,
+        change: impl Fn(&mut TransposedState),
+    ) {
+        let [_, old_a1, old_a2] = previous.feedforward;
+        let [old_b1, old_b2] = previous.feedback;
+        let [_, a1, a2] = next.feedforward;
+        let [b1, b2] = next.feedback;
+        let length = a2 * a2 + b2 * b2;
+        debug_assert!(length > 0.0);
+        let inverse = length.recip();
+        for ch in 0..2 {
+            let x = self.inputs[0][ch];
+            let y = self.outputs[0][ch];
+            let mut residual = TransposedState {
+                z1: old_a1 * x + old_a2 * self.inputs[1][ch]
+                    - old_b1 * y
+                    - old_b2 * self.outputs[1][ch],
+                z2: old_a2 * x - old_b2 * y,
+            };
+            change(&mut residual);
+            let recent = residual.z2 * inverse;
+            self.inputs[0][ch] = recent * a2;
+            self.outputs[0][ch] = -recent * b2;
+            let older =
+                (residual.z1 - a1 * self.inputs[0][ch] + b1 * self.outputs[0][ch]) * inverse;
+            self.inputs[1][ch] = older * a2;
+            self.outputs[1][ch] = -older * b2;
+        }
+    }
+
     /// A jump in cutoff can feed the two previous outputs back in phase.
     /// Reduce that pair together, leaving the actual input history intact.
     #[inline]
@@ -173,7 +210,42 @@ impl<const N: usize> Default for LowpassBank<N> {
 
 #[cfg(test)]
 mod tests {
-    use super::Direct;
+    use super::{Coefficients, Direct, TransposedState};
+
+    #[test]
+    fn remapping_preserves_the_residual_if_either_last_tap_is_zero() {
+        let previous = Coefficients {
+            feedforward: [0.25, 0.5, 0.25],
+            feedback: [-0.5, 0.25],
+        };
+        for (a2, b2) in [(0., 0.5), (-0.25, 0.), (0.5, -0.25)] {
+            let mut direct = Direct::default();
+            let mut expected = [TransposedState::default(); 2];
+            for pair in [[0.5, -0.25], [0.125, 0.375]] {
+                direct.filter(pair, previous);
+                for (state, x) in expected.iter_mut().zip(pair) {
+                    state.filter(x, previous);
+                }
+            }
+            let next = Coefficients {
+                feedforward: [0.5, -0.25, a2],
+                feedback: [0.25, b2],
+            };
+            direct.remap(previous, next, |z| z.z2 *= 0.5);
+            for z in &mut expected {
+                z.z2 *= 0.5;
+            }
+            for input in [[0.125, -0.25], [0., 0.], [0., 0.]] {
+                for ((state, x), y) in expected
+                    .iter_mut()
+                    .zip(input)
+                    .zip(direct.filter(input, next))
+                {
+                    assert!((state.filter(x, next) - y).abs() < 1e-14);
+                }
+            }
+        }
+    }
     #[test]
     fn bounding_outputs_preserves_their_ratio_and_leaves_the_inputs_alone() {
         let inputs = [[1024.0, -320.0], [51.0, -33.0]];

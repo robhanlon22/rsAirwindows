@@ -6,7 +6,7 @@ mod metadata;
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 use airwindows_dsp::filters::{
-    Notch,
+    classic::Mode,
     drive::{Shape, XFilter, XTuning},
 };
 
@@ -16,7 +16,7 @@ type State = XFilter<Profile>;
 struct Profile;
 
 impl XTuning for Profile {
-    type Response = Notch;
+    const MODE: Mode = Mode::Notch;
 
     fn tune(rate: f64, freq: f32, nuke: f32) -> (f64, Shape) {
         let frequency = (f64::from(freq).powf(3.0) * 20000.0 / rate).max(0.0003);

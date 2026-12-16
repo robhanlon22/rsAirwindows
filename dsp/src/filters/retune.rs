@@ -6,7 +6,8 @@
 //! the normalized trapezoidal integrators, z1 is a projection and
 //! z2 = along * z1 + across * quadrature. Rotate both projections into
 //! the new basis, keeping their length or reducing it on a gain cut.
-use super::{Mode, Section};
+use super::{Coefficients, Section, classic::Mode};
+use crate::biquad::TransposedState;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Tuning {
@@ -16,8 +17,13 @@ pub(super) struct Tuning {
 }
 
 impl Tuning {
-    pub(super) fn new(mode: Mode, g: f64, q: f64) -> Self {
+    pub(super) fn new(mode: Mode, frequency: f64, q: f64) -> Self {
+        let g = (std::f64::consts::PI * frequency).tan();
         Self { mode, g, q }
+    }
+
+    pub(super) fn coefficients(self) -> Coefficients {
+        self.mode.coefficients(self.g, self.q)
     }
 
     fn basis(self) -> Basis {
@@ -75,6 +81,32 @@ struct Basis {
     gain: f64,
 }
 
+/// Change coordinates while preserving the next residual sample and
+/// the component in quadrature. Neither projection can gain energy.
+pub(super) struct Transition {
+    from: Basis,
+    to: Basis,
+}
+
+impl Transition {
+    pub(super) fn new(previous: Tuning, next: Tuning) -> Self {
+        Self {
+            from: previous.basis(),
+            to: next.basis(),
+        }
+    }
+
+    pub(super) fn gain(&self) -> f64 {
+        (self.to.gain / self.from.gain).min(1.0)
+    }
+
+    pub(super) fn apply(&self, z: &mut TransposedState, gain: f64) {
+        let quadrature = (z.z2 - self.from.along * z.z1) / self.from.across;
+        z.z2 = gain * (self.to.along * z.z1 + self.to.across * quadrature);
+        z.z1 *= gain;
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct History(Option<Tuning>);
 
@@ -93,18 +125,15 @@ impl History {
             return;
         }
 
-        let from = old.basis();
-        let to = next.basis();
-        let mut gain = (to.gain / from.gain).min(1.0);
+        let change = Transition::new(old, next);
+        let mut gain = change.gain();
         let carry = match routing {
             Routing::Cascade if stages.len() > 1 => old.downstream_gain(next),
             _ => 1.0,
         };
         for stage in stages.iter_mut().rev() {
             for z in &mut stage.history {
-                let quadrature = (z.z2 - from.along * z.z1) / from.across;
-                z.z2 = gain * (to.along * z.z1 + to.across * quadrature);
-                z.z1 *= gain;
+                change.apply(z, gain);
             }
             // Earlier stages must also pass through the retuned stages
             // downstream. Interleaved phases never feed one another.
@@ -116,8 +145,6 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::biquad::TransposedState;
-    use std::f64::consts::PI;
 
     #[test]
     fn changing_tuning_cannot_increase_integrator_energy_on_silence() {
@@ -127,7 +154,7 @@ mod tests {
                 [0.0001, 0.17, 0.499]
                     .into_iter()
                     .flat_map(move |frequency| {
-                        [0.01, 0.707, 30.0].map(|q| Tuning::new(mode, (PI * frequency).tan(), q))
+                        [0.01, 0.707, 30.0].map(|q| Tuning::new(mode, frequency, q))
                     })
             })
             .collect::<Vec<_>>();
@@ -151,7 +178,7 @@ mod tests {
                     let y = (z.z2 - to.along * z.z1) / to.across;
                     (z.z1 * z.z1 + y * y) / (to.gain * to.gain)
                 };
-                let coefficients = next.mode.coefficients(next.g, next.q);
+                let coefficients = next.coefficients();
                 for _ in 0..4 {
                     for z in &mut stage.history {
                         let before = energy(z);

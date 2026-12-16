@@ -1,9 +1,7 @@
 //! Biquad, its cascaded versions, and the interleaved half-rate filter.
-mod retune;
-
+use super::retune::{History, Routing, Tuning};
 use super::{Bandpass, Coefficients, Highpass, Lowpass, Notch, Section};
 use crate::{Kernel, Precision, biquad, noise};
-use retune::{History, Routing, Tuning};
 
 /// The four responses shared by the Biquad family.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -35,7 +33,7 @@ impl Mode {
         self.coefficients((std::f64::consts::PI * frequency).tan(), resonance)
     }
 
-    fn coefficients(self, g: f64, resonance: f64) -> Coefficients {
+    pub(super) fn coefficients(self, g: f64, resonance: f64) -> Coefficients {
         match self {
             Self::Lowpass => Coefficients::from_warped::<Lowpass>(g, resonance),
             Self::Highpass => Coefficients::from_warped::<Highpass>(g, resonance),
@@ -56,10 +54,10 @@ impl Settings {
     pub fn new(mode: Mode, frequency: f64, resonance: f64, wet: f64) -> Self {
         let f = (frequency * 0.499).max(0.0001);
         let q = resonance.max(0.0001);
-        let g = (std::f64::consts::PI * f).tan();
+        let tuning = Tuning::new(mode, f, q);
         Self {
-            coefficients: mode.coefficients(g, q),
-            tuning: Tuning::new(mode, g, q),
+            coefficients: tuning.coefficients(),
+            tuning,
             wet,
         }
     }
