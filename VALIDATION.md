@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## DeRez4 and DeRez5
+
+In the [native tests](validation/host/tests/native/de_rez.rs), reopening the sample clock, Bright or Bassis after 2,048 idle frames used to replay an earlier 0.5 impulse. Peaks reached 1.0 in DeRez4 and 0.5 in DeRez5. All six paths now stay below 0.000001. Both sides retain their previous response at 2,047 frames. A separate test keeps DownRez at 0.01 for 4,096 frames and confirms the deliberately held sample survives.
+
+DeRez5 tracks the direction of the dry input during bypass. It restarts the capture interval separately. On the test input of 0.25 followed by 0.125, the first two outputs are now zero and 0.25. All 24 automated comparisons first differed at block 56, after a 2,048-frame interruption. Disabling expiry restored all earlier renders exactly. The 24 C++ comparisons of these two plug-ins passed with zero error.
+
 ## Air2 and Energy2 resonators
 
 The [band tests](validation/host/tests/native/resonators.rs) open one band on a 0.5 impulse and bring it back on silence. After 2,048 inactive frames at 44.1 kHz, the previous Air2 returned a peak of 1.618 and Energy2 reached 0.249. The new peaks stay below 0.00001 on all eleven bands. A 2,047-frame interruption retains the previous response. The tests include a 96 kHz case where the band switches on only between DSP updates and a 132.3 kHz case where one update spans three host frames.

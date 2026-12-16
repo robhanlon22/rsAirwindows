@@ -1,5 +1,6 @@
 //! Shared sample clocks, interpolation and quantization for the DeRez family.
 
+use crate::stages::Idle;
 use std::array;
 
 /// DeRez3 and DeBez each interpolate three captured points, then
@@ -206,25 +207,63 @@ impl Filter {
     }
 }
 
+/// DeRez4 and DeRez5 have one set of bypass controls but independent
+/// samples and interpolation phases for each channel.
+#[derive(Debug, Default)]
+pub struct Stereo {
+    pre: [Filter; 2],
+    post: [Filter; 2],
+    points: [Interpolator; 2],
+    bright_idle: Idle,
+    bass_idle: Idle,
+    reducer_idle: Idle,
+}
+
+impl Stereo {
+    /// A slow active clock may hold a note much longer than the timeout.
+    /// Return true only when the reducer resumes after a long bypass.
+    pub fn prepare(&mut self, tone: &Tone, reducing: bool, frames: usize) -> bool {
+        if self.bright_idle.resumed(tone.bright.is_some(), frames) {
+            for filter in self.pre.iter_mut().chain(&mut self.post) {
+                filter.bright = Quadratic::default();
+            }
+        }
+        if self.bass_idle.resumed(tone.bass.step > 0., frames) {
+            for filter in self.pre.iter_mut().chain(&mut self.post) {
+                filter.bass = Quadratic::default();
+            }
+        }
+        let restart = self.reducer_idle.resumed(reducing, frames);
+        if restart {
+            self.points = Default::default();
+        }
+        restart
+    }
+
+    /// The two models use different clocks between the same filters.
+    #[inline]
+    pub fn process(
+        &mut self,
+        input: [f64; 2],
+        tone: &Tone,
+        mut reduce: impl FnMut(usize, &mut Interpolator, f64) -> f64,
+    ) -> [f64; 2] {
+        array::from_fn(|ch| {
+            let x = self.pre[ch].process(input[ch], tone, 0.5);
+            let reduced = reduce(ch, &mut self.points[ch], x);
+            self.post[ch].process(reduced, tone, 1.)
+        })
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Interpolator {
-    pre: Filter,
-    post: Filter,
     phase: f64,
     previous: f64,
     current: f64,
 }
+
 impl Interpolator {
-    pub fn process(
-        &mut self,
-        x: f64,
-        tone: &Tone,
-        reduce: impl FnOnce(&mut Self, f64) -> f64,
-    ) -> f64 {
-        let input = self.pre.process(x, tone, 0.5);
-        let reduced = reduce(self, input);
-        self.post.process(reduced, tone, 1.0)
-    }
     pub fn advance(&mut self, x: f64, step: f64) -> bool {
         self.phase += step;
         if self.phase <= 0.9999999 {
