@@ -124,7 +124,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | BrightAmbience2 and Verbity | Discharge the cross-channel echo or the input and output filters as their coefficients approach zero. |
 | ButterComp, ButterComp2, CStrip and CStrip2 | Give each polarity a minimum target of 0.5 before computing its reciprocal square. |
 | Dynamics3, Dynamics4 and their mono versions | Start the detector at unity so the first sample reaches the mix. |
-| Dynamics3, ConsoleX3 and their mono versions | Run the release with zero detector input while the compressor is bypassed, until the envelope and interpolation history have drained. |
+| Dynamics3, ConsoleX3 and their mono versions | Run the release with zero detector input while the compressor is bypassed, until the envelope and interpolation history have drained. Lower the input noise floor before inverse compression. |
 | Dynamics3Mono | Use the magnitude of the driven sample for the detector, preserving the signed sample in the signal path. |
 | BrassRider | Remove each detector reading with the same weight it had on entry. Clamp the gain only at the output and wrap the shared clock after 40,000 updates. |
 | BussColors4 | Wrap the envelope after 44 steps to match the mirrored writes. |

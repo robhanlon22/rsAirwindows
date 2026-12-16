@@ -169,6 +169,8 @@ pub struct Blend {
 }
 impl Dynamics<4> for Dynamics3 {
     type Settings = Blend;
+    // Inverse compression can amplify the input guard by 80 dB.
+    const HIGH_GAIN: bool = true;
     const DECORRELATE: bool = true;
     fn prepare<const N: usize>(
         &mut self,

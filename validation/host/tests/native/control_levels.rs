@@ -347,3 +347,53 @@ fn inverse_compression_forgets_old_gain_after_a_long_bypass() {
         }
     }
 }
+
+#[test]
+fn inverse_compression_keeps_silent_channels_quiet() {
+    for name in ["Dynamics3", "Dynamics3Mono", "ConsoleX3", "ConsoleX3Mono"] {
+        let d = find(name);
+        let mut p = load_small(d);
+        let mut controls: Vec<_> = d.params.iter().map(|p| p.default).collect();
+        let threshold = if name.starts_with("Console") {
+            controls[13] = 0.5;
+            8
+        } else {
+            0
+        };
+        controls[threshold..threshold + 4].copy_from_slice(&[0.25, 0., 1., 0.]);
+        for render in [Vst3::process, Vst3::process_f32] {
+            for rate in [44_100., 192_000.] {
+                for [left, right] in [[0., 0.875], [0.875, 0.], [0., 0.]] {
+                    p.reset();
+                    if left == 0. && right == 0. {
+                        render(
+                            &mut p,
+                            rate,
+                            &controls,
+                            &mut [0.875; 256],
+                            &mut [0.875; 256],
+                        );
+                    }
+                    for _ in 0..16 {
+                        let mut l = [left; 512];
+                        let mut r = [right; 512];
+                        render(&mut p, rate, &controls, &mut l, &mut r);
+                        for (input, output) in [(left, &l), (right, &r)] {
+                            if input == 0. {
+                                assert!(
+                                    output.iter().all(|x| x.abs() < 1e-7),
+                                    "{name} noise at {rate} Hz"
+                                );
+                            } else {
+                                assert!(
+                                    output.iter().any(|x| x.abs() > 0.1),
+                                    "{name} muted at {rate} Hz"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
