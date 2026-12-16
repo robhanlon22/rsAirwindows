@@ -31,6 +31,7 @@ mod overload;
 mod pitch;
 mod precision;
 mod retuning;
+mod silent_filters;
 mod startup;
 mod subsonic;
 mod tape_decay;

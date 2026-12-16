@@ -16,10 +16,16 @@ struct Channel {
     first: Section,
     second: Section,
     third: Section,
+    previous: Option<Tuning>,
 }
 
 impl Channel {
     fn process(&mut self, input: f64, tuning: Tuning) -> f64 {
+        if let Some(change) = tuning.change(&mut self.previous) {
+            change.apply(&mut self.first);
+            change.apply(&mut self.second);
+            change.follow(&self.second, &mut self.third);
+        }
         let first = self.first.step(input, tuning) - (self.third.band() * 0.5).sin();
         let second = self.second.step(first, tuning) - (self.first.band() * 0.5).sin();
         // The second band's current value feeds both the third low

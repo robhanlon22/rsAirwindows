@@ -3,6 +3,7 @@
 mod classic;
 mod driven;
 mod holt;
+mod svf;
 
 use super::{check_occurrences, replace, unique_offset};
 use std::{fmt::Write as _, io};
@@ -15,6 +16,7 @@ pub(super) enum Filter {
     Classic,
     Driven,
     Holt,
+    Svf,
 }
 
 pub(super) fn filter(name: &str) -> Option<Filter> {
@@ -23,6 +25,7 @@ pub(super) fn filter(name: &str) -> Option<Filter> {
         "ConsoleHBuss" | "ConsoleXBuss" => Some(Filter::Console),
         "Baxandall" | "Baxandall2" | "Baxandall3" | "DubPlate2" => Some(Filter::Shelves),
         "Holt" | "Holt2" => Some(Filter::Holt),
+        "Dattorro" | "Donut" | "Suzan" => Some(Filter::Svf),
         "Preponderant" => Some(Filter::Preponderant),
         "Biquad" | "BiquadDouble" | "BiquadTriple" | "BiquadStereo" | "BiquadOneHalf" => {
             Some(Filter::Classic)
@@ -39,6 +42,7 @@ impl Filter {
         match self {
             Self::Shelves => shelves(name, source, &mut setup)?,
             Self::Holt => return holt::apply(name, source),
+            Self::Svf => return svf::apply(name, source),
             Self::Driven => return driven::apply(name, source),
             Self::Classic => return classic::apply(name, source),
             Self::Preponderant => preponderant(name, source, &mut setup)?,

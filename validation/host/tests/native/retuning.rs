@@ -335,29 +335,3 @@ fn closing_holt_keeps_the_impulse_tail_proportional() {
         }
     }
 }
-
-#[test]
-fn repeated_holt_forecasts_cannot_pump_a_silent_channel() {
-    for (name, high, low) in [
-        ("Holt", [0.65, 1., 0.5, 1., 1.], [0.12, 1., 1., 1., 1.]),
-        ("Holt2", [1.; 5], [0., 1., 1., 1., 1.]),
-    ] {
-        let mut p = super::load_small(super::find(name));
-        for render in [super::Vst3::process, super::Vst3::process_f32] {
-            p.reset();
-            for i in 0..1500 {
-                let input = if i < 750 { 0.00125 } else { 0. };
-                for (len, params, level) in [(1, high, input), (67, low, -2. * input)] {
-                    let mut l = [level; 67];
-                    let mut r = [0.; 67];
-                    render(&mut p, 192000., &params, &mut l[..len], &mut r[..len]);
-                    assert!(l[..len].iter().all(|v| v.abs() < 0.01), "{name} cycle {i}");
-                    assert!(
-                        r[..len].iter().all(|v| v.abs() < 1e-6),
-                        "{name} idle cycle {i}"
-                    );
-                }
-            }
-        }
-    }
-}

@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, bezi,
-    filters::svf::{Section, Tuning},
+    filters::svf::{Filter, Tuning},
     math, noise, ramp,
 };
 
@@ -25,7 +25,7 @@ struct Modulation {
 struct Channel {
     peak: f64,
     envelope: bezi::Envelope,
-    filter: Section,
+    filter: Filter,
 }
 
 impl Channel {
