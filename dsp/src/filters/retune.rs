@@ -107,6 +107,13 @@ impl Transition {
     }
 }
 
+/// Carry a tail through a partially mixed stage without boosting it
+/// when the new response has more gain than the old one.
+pub(super) fn upstream_gain(previous: f64, next: f64, wet: f64) -> f64 {
+    let dry = 1.0 - wet;
+    ((dry + wet * previous) / (dry + wet * next)).min(1.0)
+}
+
 #[derive(Debug, Default)]
 pub(super) struct History(Option<Tuning>);
 

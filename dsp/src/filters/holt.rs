@@ -1,6 +1,41 @@
 //! Holt's linear trend forecast. Each pole predicts from the previous
 //! sample and previous trend before committing either new value.
+use super::retune::upstream_gain;
 use crate::{math, stages};
+
+// Both control paths retain this much of the previous forecast.
+const DECAY: f64 = 0.999;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct Forecast {
+    alpha: f64,
+    beta: f64,
+}
+
+impl Forecast {
+    fn new(frequency: f64, resonance: f64, minimum_trend: f64) -> Self {
+        let base = (frequency.powf(4.0) + 1e-05).min(1.0);
+        let beta = base * resonance.powf(2.0) + minimum_trend;
+        let alpha = (base + (1.0 - beta) * frequency.powf(3.0)).min(1.0);
+        Self { alpha, beta }
+    }
+
+    // For a unit delay z, the transfer function has numerator
+    // alpha + decay*(beta - alpha)*z and denominator
+    // 1 - (2*decay - alpha - beta)*z + decay*(decay - alpha)*z².
+    // Evaluate its magnitude with u = |1 - z|². Using the DC value
+    // directly avoids subtracting nearly equal terms at low cutoffs.
+    fn boost_at(self, u: f64) -> f64 {
+        let Self { alpha, beta } = self;
+        let lag = DECAY * (beta - alpha);
+        let pole = DECAY * (DECAY - alpha);
+        let dc = (1.0 - DECAY) * (1.0 - DECAY + alpha) + beta;
+        let numerator = (alpha + lag).powi(2) - alpha * lag * u;
+        let denominator =
+            (dc - 0.5 * (1.0 + pole) * u).powi(2) + (1.0 - pole).powi(2) * u * (1.0 - 0.25 * u);
+        (numerator / denominator).sqrt().max(1.0)
+    }
+}
 
 #[derive(Debug, Default)]
 struct Pole {
@@ -9,10 +44,10 @@ struct Pole {
 }
 
 impl Pole {
-    fn process(&mut self, input: f64, alpha: f64, beta: f64) -> f64 {
-        let trend = beta * (input - self.sample) + (0.999 - beta) * self.trend;
+    fn process(&mut self, input: f64, Forecast { alpha, beta }: Forecast) -> f64 {
+        let trend = beta * (input - self.sample) + (DECAY - beta) * self.trend;
         let forecast = self.sample + self.trend;
-        self.sample = alpha * input + (0.999 - alpha) * forecast;
+        self.sample = alpha * input + (DECAY - alpha) * forecast;
         self.trend = trend;
         // A long extrapolation followed by a fast trend update can feed
         // the previous forecast back with increasing amplitude. Rescale
@@ -30,8 +65,7 @@ impl Pole {
 #[derive(Debug)]
 pub struct Cascade<const N: usize> {
     poles: [[Pole; 2]; N],
-    alpha: f64,
-    beta: f64,
+    forecast: Forecast,
     weights: [f64; N],
     depth: stages::Depth<N>,
 }
@@ -40,8 +74,7 @@ impl<const N: usize> Default for Cascade<N> {
     fn default() -> Self {
         Self {
             poles: std::array::from_fn(|_| Default::default()),
-            alpha: 0.0,
-            beta: 0.0,
+            forecast: Forecast::default(),
             weights: [0.0; N],
             depth: Default::default(),
         }
@@ -57,14 +90,35 @@ impl<const N: usize> Cascade<N> {
         minimum_trend: f64,
         frames: usize,
     ) {
-        let base = (frequency.powf(4.0) + 1e-05).min(1.0);
-        self.beta = base * resonance.powf(2.0) + minimum_trend;
-        self.alpha = (base + (1.0 - self.beta) * frequency.powf(3.0)).min(1.0);
         self.weights = math::stage_mix(depth);
+        self.retune(Forecast::new(frequency, resonance, minimum_trend));
         self.depth
             .advance(stages::count(&self.weights), frames, |i| {
                 self.poles[i] = Default::default();
             });
+    }
+
+    fn retune(&mut self, next: Forecast) {
+        let previous = std::mem::replace(&mut self.forecast, next);
+        if previous.beta == 0.0 || previous == next {
+            return;
+        }
+        // A slower forecast extrapolates the stored trend for longer.
+        // Its normalized slope is proportional to trend / sqrt(beta).
+        let slope = (next.beta / previous.beta).sqrt().min(1.0);
+        // At alpha = 0 the free oscillation has |1 - z|² = beta / decay.
+        // Earlier stages feed that frequency into every stage after them.
+        let frequency = next.beta / DECAY;
+        let old = previous.boost_at(frequency);
+        let new = next.boost_at(frequency);
+        let mut gain = 1.0;
+        for (pair, wet) in self.poles.iter_mut().zip(self.weights).rev() {
+            for pole in pair {
+                pole.trend *= slope * gain;
+                pole.sample *= gain;
+            }
+            gain *= upstream_gain(old, new, wet);
+        }
     }
 
     #[inline]
@@ -74,7 +128,7 @@ impl<const N: usize> Cascade<N> {
             // Only the last active pole can be fractional. Its dry side
             // is the preceding pole's output, never the strip input.
             for (x, pole) in frame.iter_mut().zip(poles) {
-                let next = pole.process(*x, self.alpha, self.beta);
+                let next = pole.process(*x, self.forecast);
                 *x = next * wet + *x * (1.0 - wet);
             }
         }
@@ -85,6 +139,53 @@ impl<const N: usize> Cascade<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn each_forecast_contracts_on_silence_in_normalized_units() {
+        // Measure both columns of the one-frame map in coordinates
+        // (sample, trend * sqrt(DECAY / beta)). If I - MᵀM is positive
+        // definite, no linear combination of them can gain energy.
+        for freq in 0..=100 {
+            for control in 0..=50 {
+                let resonance = f64::from(control) / 50.;
+                for (r, minimum) in [(resonance, 1e-5), (resonance * 0.15 + 0.12, 0.)] {
+                    let forecast = Forecast::new(f64::from(freq) / 100., r, minimum);
+                    let unit = (forecast.beta / DECAY).sqrt();
+                    let apply = |sample, trend| {
+                        let mut pole = Pole { sample, trend };
+                        pole.process(0., forecast);
+                        [pole.sample, pole.trend / unit]
+                    };
+                    let [a, b] = apply(1., 0.);
+                    let [c, d] = apply(0., unit);
+                    let first = 1. - a * a - b * b;
+                    let second = 1. - c * c - d * d;
+                    let cross = a * c + b * d;
+                    assert!(first > 0. && first * second > cross * cross, "{forecast:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn changing_the_forecast_cannot_increase_a_poles_energy() {
+        let energy = |filter: &Cascade<1>| {
+            let state = &filter.poles[0][0];
+            state.sample.powi(2) + state.trend.powi(2) * DECAY / filter.forecast.beta
+        };
+        for (r, minimum) in [(1., 1e-5), (0.12, 0.), (0.27, 0.)] {
+            let mut filter = Cascade::<1>::default();
+            filter.tune(1., r, 1., minimum, 1);
+            filter.process([0.125, -0.25]);
+            for f in [0., 0.9, 0.1, 0.75, 0.0001, 1.] {
+                let before = energy(&filter);
+                filter.tune(f, r, 1., minimum, 1);
+                assert!(energy(&filter) <= before * (1. + 1e-12));
+                assert!(energy(&filter) > 0.);
+                filter.process([0.; 2]);
+            }
+        }
+    }
+
     #[test]
     fn alternating_short_and_long_forecasts_remain_finite() {
         let mut cascade = Cascade::<4>::default();

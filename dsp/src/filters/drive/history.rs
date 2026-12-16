@@ -4,7 +4,7 @@ use super::Shape;
 use crate::filters::{
     Coefficients,
     limits::Direct,
-    retune::{Transition, Tuning},
+    retune::{Transition, Tuning, upstream_gain},
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -48,10 +48,6 @@ impl Levels {
             cascade: clip.recip(),
         }
     }
-
-    fn mixed(self, wet: f64) -> f64 {
-        (1.0 - wet) + wet * self.cascade
-    }
 }
 
 #[derive(Debug, Default)]
@@ -84,7 +80,7 @@ impl History {
             // its share of the return. A bypassed section contributes none.
             if index > 0 {
                 let wet = mixes[index - 1];
-                gain *= (old.mixed(wet) / levels.mixed(wet)).min(1.0);
+                gain *= upstream_gain(old.cascade, levels.cascade, wet);
             }
         }
         next
