@@ -383,6 +383,29 @@ fn first_filter_response_checks_each_method_before_editing() {
 }
 
 #[test]
+fn hold_preserves_the_original_ramp_and_requires_both_precisions() {
+    let name = "DeRez3";
+    let method = "while (--sampleFrames >= 0) {
+        double temp = (double)sampleFrames/inFramesToProcess;
+        double rez = (rezA*temp)+(rezB*(1.0-temp));
+        double bit = (bitA*temp)+(bitB*(1.0-temp));
+        double wet = (wetA*temp)+(wetB*(1.0-temp));
+    }";
+    let mut both = paths(name, method, method);
+    apply_corrections(name, &mut both).expect("all three ramps are present");
+    for var in ["rez", "bit", "wet"] {
+        let old = format!("({var}A*temp)+({var}B*(1.0-temp))");
+        assert_eq!(both.matches(&old).count(), 2);
+        assert_eq!(both.matches(&format!("{var}A == {var}B")).count(), 2);
+        let missing = method.replace(&old, "0.");
+        let original = paths(name, method, &missing);
+        let mut partial = original.clone();
+        assert!(apply_corrections(name, &mut partial).is_err());
+        assert_eq!(partial, original);
+    }
+}
+
+#[test]
 fn mono_tape_keeps_the_drive_before_emphasis() {
     let drive = "inputSampleL *= inputGain;";
     let original = format!("{drive}\n//begin Left\n\t\t{drive}");

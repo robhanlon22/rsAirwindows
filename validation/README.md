@@ -129,6 +129,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Capacitor, Capacitor2, Tremolo and VoiceTrick | Start from the loaded values and keep the smoothing speed until a control changes. |
 | CStrip | Give the gate a hold time on a positive starting sample and write the timing ring at zero delay. |
 | TapeDelay and TapeFat | Use zero on silent input. Sum scaled samples in 64 bits, wrap after 128 slots and divide by the number of delayed taps plus one for the current sample. Clear a newly exposed TapeDelay slot before the loop grows into it. |
+| DeBez, DeRez3, Pockey, TakeCare and ZAcidLowpass | Use an unchanged clock increment directly, even when another control is moving. Apply the same rule to the resolution controls in DeBez, DeRez3 and Pockey, the mix in DeBez and DeRez3, and the output and mix in TakeCare. |
 | ChimeyGuitar | Hold the compressor step exactly when the two Speed endpoints match. Check the timing of intermittently bypassed EQ stages in the native host. |
 | ChimeyGuitar, ChimeyGuitar2, PointyGuitar and PunchyGuitar | Discharge the position and angle in each channel's bass and treble loops as the cutoff coefficient approaches zero. |
 | DigitalBlack, PointyGuitar and PunchyGuitar | Let a positive attack open the gate before the first negative half-cycle. Preserve each channel’s measured release time. |
@@ -161,7 +162,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Chorus, ChorusEnsemble, Doublelay, Ensemble, GlitchShifter, StereoChorus, StereoDoubler, TripleSpread and Vibrato | Apply the same decay to both alternating accumulators. Rust uses their symmetry to store one value per channel. The maximum filter gain is eight at Nyquist. |
 | StereoDoubler and Doublelay | Keep the forward buffers and save the two overwritten slots. Fade between complete reads at the writer. Score eligible heads for 1,100 internal frames and fade to one for the next 1,100. Doublelay removes DC and softens the feedback return before adding it to the input. |
 | StereoEnsemble | Move the read taps while the twelve original buffers keep their full lengths. Rust reads the same taps from one stereo history. |
-| TakeCare | Start each newly exposed slot at zero. Interpolate across the end of the ring using both neighboring samples. |
+| TakeCare | Start each newly exposed slot at zero. Interpolate across the end of the ring using both neighboring samples. Finish a release to zero before the depth becomes subnormal. |
 | Dirt, Edge, Infinity, Infinity2, MatrixVerb and Isolator | Transfer the previous response through the pole angle in each low-pass stage. For Isolator reconstruct the two residuals from the last two inputs and outputs. |
 | XRegion and ZRegion | Reconstruct the direct-form histories at a block boundary. Account for the overlap of old and new bands, their level changes and the gain of later stages. Lower the noise floor before the input gain. |
 | Eight Y filters, four Z2 filters, BigAmp, CrickBass, FireAmp, GrindAmp, LeadAmp, LilAmp and MidAmp | Reconstruct the pole angles in the original biquads, including all six ultrasonic stages per amp. Retune Z2 stages only while active. Use a quieter noise floor before Z2 input gain. Limit the opening speed of the power-stage filter in FireAmp and LeadAmp to one full turn in 8 ms. |

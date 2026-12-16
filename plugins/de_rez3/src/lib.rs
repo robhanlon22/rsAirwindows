@@ -3,7 +3,11 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, de_rez, math, noise, ramp};
+use airwindows_dsp::{
+    Kernel, Precision,
+    de_rez::{self, Quantizer},
+    math, noise, ramp,
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -29,15 +33,9 @@ impl Default for State {
 impl State {
     /// Capture an instantaneous sample on each wrap. Unlike DeBez,
     /// this version does not average the samples between captures.
-    fn advance(&mut self, input: [f64; 2], step: f64, bits: f64) {
-        self.phase += step.max(0.0005);
-        if self.phase > 1.0 {
-            self.phase -= 1.0;
-            let scale = 2.0_f64.powf(bits);
-            for (points, x) in self.points.iter_mut().zip(input) {
-                let quantized = (x * scale + 0.5 / scale).floor() / scale;
-                *points = [quantized, points[0], points[1]];
-            }
+    fn capture(&mut self, input: [f64; 2], quantizer: Quantizer) {
+        for (points, x) in self.points.iter_mut().zip(input) {
+            *points = [quantizer.quantize(x), points[0], points[1]];
         }
     }
 }
@@ -57,10 +55,17 @@ impl Kernel<3> for State {
             resolution * 15.0 + 1.0,
             mix * 2.0,
         ]);
+        let [_, fixed_bits, _] = controls.stationary();
+        let fixed_quantizer = fixed_bits.map(Quantizer::biased);
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);
-            let [step, bits, mix] = controls.at(ramp);
-            self.advance(input, step, bits);
+            let [step, bits, mix] = controls.at_or_hold(ramp);
+            self.phase += step.max(0.0005);
+            if self.phase > 1.0 {
+                self.phase -= 1.0;
+                let quantizer = fixed_quantizer.unwrap_or_else(|| Quantizer::biased(bits));
+                self.capture(input, quantizer);
+            }
             let dry = (2.0 - mix).clamp(0.0, 1.0);
             let wet = mix.clamp(0.0, 1.0);
             let output = std::array::from_fn(|i| {

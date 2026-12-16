@@ -2,6 +2,22 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## BitGlitter holds
+
+The [capture test](plugins/bit_glitter/src/lib.rs) checks that crossing a clock boundary blends the two raw samples. The next frame uses the newly rounded pair. A separate comparison against the previous signed VST3 build covered six rates, both precisions, one-frame changes, fixed settings and automation. All 6,889,752 stereo frames were bit-identical.
+
+## TakeCare at zero Depth
+
+One tick at full Depth followed by zero used to leave a tiny modulation value stuck below the normal range after about 70,000 ticks. The [unit test](plugins/take_care/src/lib.rs) tracks 80,000 ticks and checks that the phase and random speed changes continue through the release. At zero depth all nine taps read from the same two indices. They now calculate that position once.
+
+The signed comparison with the clock fix alone matched all 24,375,960 stereo frames across six rates, including long holds at zero and changes back to full depth. A separate release and recovery comparison against the corrected C++ processor matched 2,273,286 stereo frames in the two precisions.
+
+## Capture timing at a fixed setting
+
+The [automation tests](validation/host/tests/native/automation.rs) compare one-frame renders with groups of 3, 12, 28 or 30 frames. Interpolating a fixed step used to change its last bit. At a phase boundary that could select a different input sample. The largest differences in the original probes were 0.00132 for DeBez, 0.362 for DeRez3 and 0.501 for Pockey. TakeCare moved the first return from frame 14,358 to 14,359 after a rate change. At a cutoff of one sixth of a cycle, ZAcidLowpass differed by 0.265. Both sample formats now agree across these partitions. Moving controls still follow their block ramps.
+
+DeBez and DeRez3 reuse the quantizer while the resolution stays fixed. ZAcidLowpass reuses the interpolation trim while its cutoff stays fixed. A separate six-rate test compared those optimizations with the timing correction alone. All 27,608,544 stereo frames matched bit for bit.
+
 ## TapeDelay2 after overload
 
 Flutter advances with the square of the incoming sample. With a single input of 2³¹, subtracting one turn from the phase could no longer change it. In the [offline test](validation/host/tests/native/delay_history.rs), 32 frames of silence and 32 frames at full scale produced the same echo at frame 3,214. Reducing a multi-turn advance to one cycle put the two echoes at frames 3,387 and 3,254. The right channel was unchanged at 3,287. The ordinary one-turn calculation is unchanged.

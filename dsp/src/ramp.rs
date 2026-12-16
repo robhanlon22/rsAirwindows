@@ -73,6 +73,13 @@ pub struct Block<const N: usize> {
 }
 
 impl<const N: usize> Block<N> {
+    /// Values that stay fixed through this block, for setup such as
+    /// computing a quantizer scale once before the first sample.
+    #[inline]
+    pub fn stationary(&self) -> [Option<f64>; N] {
+        std::array::from_fn(|i| (self.start[i] == self.target[i]).then_some(self.target[i]))
+    }
+
     /// Interpolate moving controls without rounding stationary ones.
     #[inline]
     pub fn at_or_hold(&self, frame: Ramp) -> [f64; N] {
@@ -191,6 +198,23 @@ mod tests {
         assert_eq!(render([1., 0.]), [[1., 0.]; 2]);
         assert_eq!(render([0., 0.5]), [[0.5, 0.25], [0., 0.5]]);
         assert_eq!(render([0.5, 1.]), [[0.25, 0.75], [0.5, 1.]]);
+    }
+
+    #[test]
+    fn an_unchanged_clock_stays_exact_while_the_mix_moves() {
+        let mut targets = Targets::default();
+        let step = 1.0 / 9.0;
+        assert_eq!(
+            targets.update([step, 0.]).stationary(),
+            [Some(step), Some(0.)]
+        );
+        let block = targets.update([step, 1.]);
+        assert_eq!(block.stationary(), [Some(step), None]);
+        for (_, frame) in mono_frames(&mut [0.; 28]) {
+            let [clock, mix] = block.at_or_hold(frame);
+            assert_eq!(clock, step);
+            assert_eq!(mix, frame.between(0., 1.));
+        }
     }
 
     #[test]

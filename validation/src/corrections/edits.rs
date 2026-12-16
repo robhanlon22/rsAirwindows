@@ -57,20 +57,6 @@ fn block_state(name: &str) -> &'static [Edit] {
             ("countdown--; //every buffer we'll do one of the recalculations for prime buffer sizes",
              "countdown--; pendingStages--; }"),
         ],
-        "ChimeyGuitar" => &[(
-             "double bezRez = (bezRezA*temp)+(bezRezB*(1.0-temp));",
-             "double bezRez = bezRezA == bezRezB ? bezRezB : (bezRezA*temp)+(bezRezB*(1.0-temp));",
-        )],
-        "Fracture2" => &[
-            ("double density = (densityA*temp)+(densityB*(1.0-temp));",
-            "double density = densityA == densityB ? densityA : (densityA*temp)+(densityB*(1.0-temp));"),
-            ("double threshold = (thresholdA*temp)+(thresholdB*(1.0-temp));",
-            "double threshold = thresholdA == thresholdB ? thresholdA : (thresholdA*temp)+(thresholdB*(1.0-temp));"),
-            ("double output = (outputA*temp)+(outputB*(1.0-temp));",
-            "double output = outputA == outputB ? outputA : (outputA*temp)+(outputB*(1.0-temp));"),
-            ("double wet = (wetA*temp)+(wetB*(1.0-temp));",
-            "double wet = wetA == wetB ? wetA : (wetA*temp)+(wetB*(1.0-temp));"),
-        ],
         // Use the existing per-lane limit fields for the next target.
         // Re-arm only the polarity whose threshold changed.
         "OneCornerClip" => &[
@@ -90,6 +76,11 @@ fn block_state(name: &str) -> &'static [Edit] {
 
 fn feedback(name: &str) -> &'static [Edit] {
     match name {
+        "TakeCare" => &[(
+            "vibDepth = (vibDepth*0.99)+(targetDepth*0.01);",
+            "vibDepth = (vibDepth*0.99)+(targetDepth*0.01);
+        if (vibDepth < 2.*std::numeric_limits<double>::min()) vibDepth=0.;",
+        )],
         "FathomFive" => &[
             (
                 "if (iirSampleLA > 0) iirSampleLA -= dcblock;\n\t\telse iirSampleLA += dcblock;",

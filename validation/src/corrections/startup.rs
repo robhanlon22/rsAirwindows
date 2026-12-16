@@ -1,6 +1,6 @@
 //! Seed every control from the original C++ target calculation on first use.
-//! Keep its usual cycle, rounding and later changes intact.
-use super::{check_occurrences, unique_offset};
+//! Keep the original interpolation for moving targets.
+use super::{check_occurrences, replace, unique_offset};
 use std::io;
 
 /// Each source groups three control points and the current value together.
@@ -113,11 +113,31 @@ fn first_response(name: &str, source: &mut String) -> io::Result<()> {
     Ok(())
 }
 
+// Rounding a fixed increment can change which input reaches the next clock tick.
+fn hold_steady(name: &str, source: &mut String) -> io::Result<()> {
+    let quantities: &[&str] = match name {
+        "ChimeyGuitar" => &["bezRez"],
+        "DeBez" | "DeRez3" => &["rez", "bit", "wet"],
+        "Fracture2" => &["density", "threshold", "output", "wet"],
+        "Pockey" => &["freq", "rez"],
+        "TakeCare" => &["derez", "out", "wet"],
+        "ZAcidLowpass" => &["cutoff"],
+        _ => return Ok(()),
+    };
+    for q in quantities {
+        let ramp = format!("({q}A*temp)+({q}B*(1.0-temp))");
+        let held = format!("({q}A == {q}B ? {q}B : {ramp})");
+        replace(name, source, &ramp, 1, &held)?;
+    }
+    Ok(())
+}
+
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     const CLOCK: &str = "if (bezier[bezier_cycle] > bezierTrim) {bezier[bezier_cycle] = 0.0;";
     const END: &str = "//end expensive control calculations";
     if block_ramp(name) {
-        return first_response(name, source);
+        first_response(name, source)?;
+        return hold_steady(name, source);
     }
     let Some(count) = controls(name) else {
         return Ok(());

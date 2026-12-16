@@ -3,7 +3,11 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, de_rez, noise, ramp};
+use airwindows_dsp::{
+    Kernel, Precision,
+    de_rez::{self, Quantizer},
+    noise, ramp,
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -48,21 +52,13 @@ impl Clock {
     }
 }
 
-struct Quantizer {
-    factor: f64,
-    bias: f64,
-}
-
-impl Quantizer {
-    fn new(control: f64) -> Self {
-        let bits = ((1.0 - control.abs()) * 16.0).clamp(0.5, 16.0);
-        let factor = 2.0_f64.powf(bits);
-        let bias = if control < 0.0 { 0.5 / factor } else { 0.0 };
-        Self { factor, bias }
-    }
-
-    fn quantize(&self, x: f64) -> f64 {
-        (x * self.factor + self.bias).floor() / self.factor
+fn quantizer(resolution: f64) -> Quantizer {
+    let control = resolution - 1.0;
+    let bits = ((1.0 - control.abs()) * 16.0).clamp(0.5, 16.0);
+    if control < 0.0 {
+        Quantizer::biased(bits)
+    } else {
+        Quantizer::new(bits)
     }
 }
 
@@ -75,7 +71,7 @@ struct Channel {
 }
 
 impl Channel {
-    fn capture(&mut self, quantizer: &Quantizer) {
+    fn capture(&mut self, quantizer: Quantizer) {
         let total = std::mem::take(&mut self.sum);
         let average = (total + self.previous_sum) * 0.5;
         self.previous_sum = total;
@@ -120,16 +116,18 @@ impl Kernel<3> for State {
         let clock = Clock::new(frequency);
         // The step ramps over the block. The clock mode and trim switch immediately.
         let controls = self.controls.update([clock.step, resolution, mix]);
+        let [_, fixed_resolution, _] = controls.stationary();
+        let fixed_quantizer = fixed_resolution.map(quantizer);
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);
-            let [step, resolution, mix] = controls.at(ramp);
+            let [step, resolution, mix] = controls.at_or_hold(ramp);
             for (channel, x) in self.channels.iter_mut().zip(input) {
                 channel.sum += x * step;
             }
             if clock.advance(&mut self.phase, step) {
-                let quantizer = Quantizer::new(resolution - 1.0);
+                let quantizer = fixed_quantizer.unwrap_or_else(|| quantizer(resolution));
                 for channel in &mut self.channels {
-                    channel.capture(&quantizer);
+                    channel.capture(quantizer);
                 }
             }
             let blend = mix - 1.0;

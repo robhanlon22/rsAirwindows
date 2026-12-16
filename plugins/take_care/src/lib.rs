@@ -85,10 +85,15 @@ impl DelayGrid {
         } else {
             self.cursor + 1
         };
-        let taps = array::from_fn(|i| {
-            let offset = ((angle + PI / 9.0 * i as f64).sin() + 1.0) * depth * f64::from(self.last);
-            Tap::new(self.cursor, self.last, offset)
-        });
+        let taps = if depth == 0. {
+            [Tap::new(self.cursor, self.last, 0.); 9]
+        } else {
+            array::from_fn(|i| {
+                let offset =
+                    ((angle + PI / 9. * i as f64).sin() + 1.) * depth * f64::from(self.last);
+                Tap::new(self.cursor, self.last, offset)
+            })
+        };
         GridTick {
             history: &mut self.history,
             write,
@@ -176,6 +181,11 @@ impl Modulation {
             self.speed_factor = 1.0 - random + f64::from(seed) * 6.18e-10 * random;
         }
         self.depth = self.depth * 0.99 + target * 0.01;
+        // Let a release reach zero before the modulation can stall
+        // in the subnormal range. The clock keeps running at zero depth.
+        if self.depth < 2. * f64::MIN_POSITIVE {
+            self.depth = 0.;
+        }
     }
 }
 
@@ -236,7 +246,7 @@ impl Kernel<8> for State {
             let dry = self.noise.input(*l, *r);
             // The clock mode and interpolation trim belong to the block.
             // Only the rate itself follows the per-sample ramp.
-            let [step, gain, wet] = levels.at(ramp);
+            let [step, gain, wet] = levels.at_or_hold(ramp);
             clock.step = step;
             if let Some(input) = self.sampler.accumulate(dry, &clock) {
                 let vibrato = &mut self.modulation;
@@ -256,6 +266,26 @@ impl Kernel<8> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modulation_reaches_zero_without_stopping_the_clock() {
+        let mut moving = Modulation::default();
+        let mut off = Modulation::default();
+        moving.advance(0.1, 0.5, 0.5, 123);
+        off.advance(0.1, 0.5, 0., 123);
+        for seed in 0..80_000 {
+            moving.advance(0.1, 0.5, 0., seed);
+            off.advance(0.1, 0.5, 0., seed);
+            assert!(!moving.depth.is_subnormal());
+        }
+        assert_eq!(moving.depth, 0.);
+        assert_eq!(
+            (moving.phase, moving.speed_factor),
+            (off.phase, off.speed_factor)
+        );
+        moving.advance(0.1, 0.5, 0.5, 20);
+        assert_eq!(moving.depth, 0.005);
+    }
 
     #[test]
     fn a_single_cursor_moves_all_nine_cells_and_both_channels() {

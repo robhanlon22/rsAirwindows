@@ -3,6 +3,36 @@
 use crate::stages::Idle;
 use std::array;
 
+/// The two capture modes use the same scale. The biased mode adds
+/// half a step *after* scaling, so its offset also depends on the bit depth.
+#[derive(Debug, Clone, Copy)]
+pub struct Quantizer {
+    scale: f64,
+    bias: f64,
+}
+
+impl Quantizer {
+    #[inline]
+    pub fn new(bits: f64) -> Self {
+        Self {
+            scale: 2.0_f64.powf(bits),
+            bias: 0.0,
+        }
+    }
+
+    #[inline]
+    pub fn biased(bits: f64) -> Self {
+        let mut q = Self::new(bits);
+        q.bias = 0.5 / q.scale;
+        q
+    }
+
+    #[inline]
+    pub fn quantize(self, x: f64) -> f64 {
+        (x * self.scale + self.bias).floor() / self.scale
+    }
+}
+
 /// DeRez3 and DeBez each interpolate three captured points, then
 /// scale the sum differently. New samples enter at index zero.
 #[inline]
@@ -281,6 +311,17 @@ impl Interpolator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_half_step_bias_is_applied_after_scaling() {
+        let plain = Quantizer::new(1.);
+        let biased = Quantizer::biased(1.);
+        assert_eq!(plain.quantize(0.375), 0.);
+        assert_eq!(biased.quantize(0.375), 0.5);
+        assert_eq!(biased.quantize(0.25), 0.);
+        assert_eq!(plain.quantize(-0.125), -0.5);
+        assert_eq!(biased.quantize(-0.125), 0.);
+    }
 
     #[test]
     fn full_resolution_clears_the_decaying_step_before_it_stays_subnormal() {
