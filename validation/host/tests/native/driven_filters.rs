@@ -74,3 +74,67 @@ fn x_bandpass_does_not_drive_the_filter_with_its_noise_floor() {
         }
     }
 }
+
+// A full cascade can be active for just one sample every 1,024
+// frames. Keep moving depth for several seconds after the note ends.
+fn sparse_depth<const N: usize>(
+    name: &str,
+    mut settings: [f32; N],
+    axis: usize,
+    first: usize,
+    second: usize,
+    low: f32,
+) {
+    let mut p = load_small(find(name));
+    let mut left = [0.; 1024];
+    let mut right = left;
+    let period = first + second;
+    let note = (10_000 / period).max(12);
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        let mut peak = 0f64;
+        for cycle in 0..note + 262_144 / period {
+            let input = if cycle < note { 0.00125 } else { 0. };
+            for (len, value, level) in [(first, 1., input), (second, low, -2. * input)] {
+                settings[axis] = value;
+                let l = &mut left[..len];
+                let r = &mut right[..len];
+                l.fill(level);
+                r.fill(0.);
+                render(&mut p, 44_100., &settings, l, r);
+                for sample in l.iter().chain(r.iter()) {
+                    assert!(sample.is_finite(), "{name} cycle {cycle}");
+                    if cycle >= note + 131_072 / period {
+                        peak = peak.max(sample.abs());
+                    }
+                }
+            }
+        }
+        assert!(peak < 0.00002, "{name} late peak {peak}");
+    }
+}
+
+#[test]
+fn reopening_an_x_stage_cannot_replay_a_note_indefinitely() {
+    for (name, first, second, low) in [
+        ("XBandpass", 64, 512, 0.1),
+        ("XNotch", 1, 1024, 0.),
+        ("XLowpass", 1, 1023, 0.5),
+    ] {
+        sparse_depth(name, [0.5, 0., 1., 1.], 2, first, second, low);
+    }
+}
+
+#[test]
+fn reopening_a_z_stage_leaves_only_the_noise_floor() {
+    for name in ["ZLowpass", "ZNotch", "ZBandpass", "ZHighpass"] {
+        sparse_depth(name, [0.1, 0.16, 1., 1.], 3, 1, 1023, 0.5);
+    }
+}
+
+#[test]
+fn reopening_a_region_band_lets_the_previous_note_decay() {
+    for (name, gain) in [("XRegion", 0.5), ("ZRegion", 0.1)] {
+        sparse_depth(name, [gain, 0., 0., 1., 1.], 3, 64, 512, 0.1);
+    }
+}

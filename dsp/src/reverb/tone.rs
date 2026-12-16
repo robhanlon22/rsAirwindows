@@ -2,6 +2,15 @@
 //! then filter its return on both sides of the arcsine decoder.
 use crate::biquad::Stereo;
 
+/// Room compensation moves over a narrow 7–10 kHz range. Keep its
+/// response intact. A user sweep can traverse several octaves per block.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub enum Cutoff {
+    Room(f64),
+    Swept(f64),
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Filters {
     input: Stereo,
@@ -10,7 +19,7 @@ pub(super) struct Filters {
 }
 
 impl Filters {
-    pub(super) fn tune(&mut self, cutoff: f64, input_q: f64, return_q: f64) {
+    pub(super) fn tune(&mut self, cutoff: Cutoff, input_q: f64, return_q: f64) {
         // The final low-pass can ring past four times full scale even
         // when decoding a bounded return. Leave headroom for those tails.
         for (filter, resonance) in [
@@ -18,7 +27,10 @@ impl Filters {
             (&mut self.before_decode, return_q),
             (&mut self.after_decode, 0.5),
         ] {
-            filter.retune_lowpass::<8, 16>(cutoff, resonance);
+            match cutoff {
+                Cutoff::Room(frequency) => filter.retune_lowpass::<8, 16>(frequency, resonance),
+                Cutoff::Swept(frequency) => filter.move_lowpass(frequency, resonance),
+            }
         }
     }
 

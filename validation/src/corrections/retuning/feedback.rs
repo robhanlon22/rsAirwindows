@@ -1,7 +1,7 @@
 //! Recover the phase angle from the denominator in the original C++ loop.
 //! Every comparison case runs in its own process.
 use super::{check_occurrences, replace, unique_offset};
-use std::io;
+use std::{fmt::Write as _, io};
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     let mut setup = String::from(PROJECTION);
@@ -18,6 +18,8 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
         "TapeDelay2" | "PitchDelay" => transport(name, source)?,
         "ZRegion2" => regions(name, source, &mut setup)?,
+        "Infinity" | "Infinity2" | "MatrixVerb" => reverb(name, source, &mut setup)?,
+        "XRegion" | "ZRegion" | "Isolator" => direct(name, source, &mut setup)?,
         _ if name.starts_with('Y') => {
             let marker = "temp = (inputSampleL * biquad[biq_a0]) + biquad[biq_sL1];";
             insert(name, source, marker, &stereo("biquad", 0))?;
@@ -28,7 +30,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 band(name, source, &bank, i)?;
             }
         }
-        _ if name.ends_with("Amp") || name == "CrickBass" => {
+        _ if name.ends_with("Amp") || matches!(name, "CrickBass" | "Dirt" | "Edge") => {
             if matches!(name, "FireAmp" | "LeadAmp") {
                 insert(
                     name,
@@ -37,7 +39,12 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                     OPEN_TONE,
                 )?;
             }
-            for (i, suffix) in "ABCDEF".chars().enumerate() {
+            let banks = if matches!(name, "Dirt" | "Edge") {
+                "ABCDEFG"
+            } else {
+                "ABCDEF"
+            };
+            for (i, suffix) in banks.chars().enumerate() {
                 let bank = format!("fix{suffix}");
                 let marker =
                     format!("outSample = (inputSampleL * {bank}[fix_a0]) + {bank}[fix_sL1];");
@@ -128,8 +135,8 @@ const OPEN_TONE: &str = r"
 ";
 
 const PROJECTION: &str = r"
-    static bool active[6] = {};
-    static double last1[6] = {}, last2[6] = {};
+    static bool active[7] = {};
+    static double last1[7] = {}, last2[7] = {};
     auto retune = [](int i, double b1, double b2,
                      double &l1, double &l2, double &r1, double &r2) {
         const double p = last1[i], q = last2[i];
@@ -150,13 +157,99 @@ const PROJECTION: &str = r"
     };
 ";
 
+fn reverb(name: &str, source: &str, setup: &mut String) -> io::Result<()> {
+    for (i, suffix) in "ABC".chars().enumerate() {
+        let bank = format!("biquad{suffix}");
+        for (channel, slot) in [("L", 7), ("R", 9)] {
+            let line = format!(
+                "tempSample{channel} = (inputSample{channel} * {bank}[2]) + {bank}[{slot}];"
+            );
+            check_occurrences(name, source, &line, 1)?;
+        }
+        writeln!(
+            setup,
+            "retune({i}, {bank}[5], {bank}[6], {bank}[7], {bank}[8], {bank}[9], {bank}[10]);"
+        )
+        .expect("writing to a string cannot fail");
+    }
+    Ok(())
+}
+
+fn direct(name: &str, source: &str, setup: &mut String) -> io::Result<()> {
+    setup.push_str(DIRECT);
+    if name == "Isolator" {
+        for (i, suffix) in "ABC".chars().enumerate() {
+            let bank = format!("biquad{suffix}");
+            for (channel, slot) in [("L", 7), ("R", 11)] {
+                let line = format!(
+                    "{bank}[{}] = {bank}[{slot}]; {bank}[{slot}] = inputSample{channel};",
+                    slot + 1
+                );
+                check_occurrences(name, source, &line, 1)?;
+            }
+            writeln!(setup, "direct({i}, {bank}, 1.);").expect("writing to a string cannot fail");
+        }
+    } else {
+        setup.push_str(BAND_GAIN);
+        setup.push_str("static Band lastBand[5] = {};\ndouble carryGain = 1.;\n");
+        for (i, (suffix, amount)) in [
+            ("", "1."),
+            ("A", "aWet"),
+            ("B", "bWet"),
+            ("C", "cWet"),
+            ("D", "dWet"),
+        ]
+        .into_iter()
+        .enumerate()
+        .rev()
+        {
+            let bank = format!("biquad{suffix}");
+            for slot in [9, 13] {
+                check_occurrences(name, source, &format!("{bank}[{slot}] = outSample;"), 1)?;
+            }
+            writeln!(setup,"direct({i}, {bank}, bandGain(lastBand[{i}], {{clipFactor{suffix}, compensation{suffix}, tan(M_PI*{bank}[0])}}, {amount}, carryGain));").expect("writing to a string cannot fail");
+        }
+    }
+    Ok(())
+}
+
+// Reconstruct the response to two silent samples using the previous
+// coefficients. Solve the new two-tap representation for both channels.
+const DIRECT: &str = r"
+    static double lastTaps[5][7] = {};
+    auto direct = [&](int i,double* bank,double level) {
+        auto* old=lastTaps[i];
+        if (active[i] && level==1. && old[5]==bank[5] && old[6]==bank[6]) return;
+        auto read = [&](double *p) {
+            const double a = old[3]*p[0]+old[4]*p[1]-old[5]*p[2]-old[6]*p[3];
+            const double b = old[4]*p[0]-old[6]*p[2];
+            return std::make_pair(a,b);
+        };
+        auto l=read(bank+7), r=read(bank+11);
+        const bool used=active[i];
+        retune(i,bank[5],bank[6],l.first,l.second,r.first,r.second);
+        for(int j=3; j<=6; ++j) old[j]=bank[j];
+        if (!used) return;
+        const double norm=bank[4]*bank[4]+bank[6]*bank[6];
+        auto write = [&](double* p,double a,double b) {
+            const double x=level*b/norm;
+            p[0]=x*bank[4];
+            p[2]=-x*bank[6];
+            const double y=(level*a-bank[3]*p[0]+bank[5]*p[2])/norm;
+            p[1]=y*bank[4];
+            p[3]=-y*bank[6];
+        };
+        write(bank+7,l.first,l.second);
+        write(bank+11,r.first,r.second);
+    };
+";
+
 // Compute the band overlap by driving the previous analog response
 // at the new center. Scale all later stages before updating any sample.
 fn regions(name: &str, source: &mut String, setup: &mut String) -> io::Result<()> {
-    use std::fmt::Write as _;
+    setup.push_str(BAND_GAIN);
     setup.push_str(
         r"
-    struct Band { double drive, scale, center; };
     static Band regionEnd[5] = {}, lastBand[5] = {};
     Band regionStart[5] = {};
     const Band nextBand[5] = {
@@ -187,6 +280,23 @@ fn regions(name: &str, source: &mut String, setup: &mut String) -> io::Result<()
     check_occurrences(name, source, "retune(", 5)
 }
 
+const BAND_GAIN: &str = r"
+    struct Band { double drive, scale, center; };
+    auto bandGain = [](Band& previous, Band now, double amount, double& carryGain) {
+        const Band old = previous;
+        previous = now;
+        if (old.scale==0.) return 1.;
+        const double u = old.center * now.center;
+        const double v = 0.7071*(old.center*old.center-now.center*now.center);
+        const double match = u/hypot(u,v);
+        const double level = carryGain*match*fmin(1.,now.scale/old.scale);
+        const double before = fmax(1., match*old.drive/old.scale);
+        const double ratio = (1.-amount+amount*before)/(1.-amount+amount*now.drive/now.scale);
+        carryGain *= fmin(1.,ratio);
+        return level;
+    };
+";
+
 const LEVELS: &str = r"
     const double stageMix[5] = {1., aWet, bWet, cWet, dWet};
     double *bandState[5] = {biquad, biquadA, biquadB, biquadC, biquadD};
@@ -197,17 +307,7 @@ const LEVELS: &str = r"
         auto at = [&](double a,double b){return a==b ? b : a*temp + b*(1.-temp);};
         const Band now = {at(start.drive,end.drive), at(start.scale,end.scale), at(start.center,end.center)};
         currentBand[i] = now;
-        const Band old = lastBand[i];
-        lastBand[i] = now;
-        if (old.scale==0.) continue;
-        const double u = old.center * now.center;
-        const double v = 0.7071*(old.center*old.center-now.center*now.center);
-        const double match = u/hypot(u,v);
-        const double level = carryGain*match*fmin(1.,now.scale/old.scale);
+        const double level = bandGain(lastBand[i], now, stageMix[i], carryGain);
         for (auto tap : {biq_sL1,biq_sL2,biq_sR1,biq_sR2}) bandState[i][tap] *= level;
-        const double amount = stageMix[i];
-        const double before = fmax(1., match*old.drive/old.scale);
-        const double ratio = (1.-amount+amount*before)/(1.-amount+amount*now.drive/now.scale);
-        carryGain *= fmin(1.,ratio);
     }
 ";

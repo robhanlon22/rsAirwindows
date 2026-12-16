@@ -1,6 +1,11 @@
 //! Direct-form X and Z cascades keep feedback across brief depth changes.
 mod history;
-use super::{Coefficients, Lowpass, classic::Mode, limits::Direct, retune::Tuning};
+use super::{
+    Coefficients, Lowpass,
+    classic::Mode,
+    direct::{Direct, Silence},
+    retune::Tuning,
+};
 use crate::{Kernel, Precision, clip, math, noise, stages};
 use history::{History, Levels};
 use std::marker::PhantomData;
@@ -17,6 +22,18 @@ pub enum Shape {
     Notch(f64),
 }
 impl Shape {
+    // In a resonant X filter the distortion sits inside the feedback
+    // loop. Fade just its excess gain over 256 frames of sustained silence.
+    fn feedback(&self, silent: [usize; 2]) -> [f64; 2] {
+        let Self::Resonant { drive, .. } = *self else {
+            return [1.; 2];
+        };
+        silent.map(|frames| {
+            let fade = frames.min(256) as f64 / 256.0;
+            1.0 - fade * (1.0 - 1.0 / drive)
+        })
+    }
+
     fn section(
         &self,
         stage: &mut Direct,
@@ -63,32 +80,10 @@ pub trait XTuning: Default + Send {
 pub struct XFilter<R> {
     stages: [Direct; 5],
     depth: stages::Depth<5>,
-    silent_frames: [u16; 2],
+    silence: Silence,
     noise: noise::Stereo,
     response: PhantomData<R>,
     history: History,
-}
-
-impl<R: XTuning> XFilter<R> {
-    // The distortion sits inside the feedback loop. Even with zero input,
-    // its drive can keep the biquad alternating at Nyquist indefinitely.
-    // Preserve the initial ring-out. On sustained digital silence fade just
-    // the excess loop gain over 256 frames, independently for each channel.
-    fn feedback(&mut self, dry: [f64; 2], shape: &Shape) -> [f64; 2] {
-        let Shape::Resonant { drive, .. } = *shape else {
-            return [1.0; 2];
-        };
-        std::array::from_fn(|ch| {
-            let frames = &mut self.silent_frames[ch];
-            *frames = if dry[ch] == 0.0 {
-                frames.saturating_add(1)
-            } else {
-                0
-            };
-            let fade = f64::from(frames.saturating_sub(2048).min(256)) / 256.0;
-            1.0 - fade * (1.0 - 1.0 / drive)
-        })
-    }
 }
 
 impl<R: XTuning> Kernel<4> for XFilter<R> {
@@ -111,27 +106,20 @@ impl<R: XTuning> Kernel<4> for XFilter<R> {
             &mixes,
         );
         let count = 1 + stages::count(&mixes);
-        self.depth
-            .advance(count, left.len(), |i| self.stages[i] = Direct::default());
+        let radius = coeff.pole_radius();
+        let (stages, idle) = self.depth.split(&mut self.stages, count, left.len());
         for (l, r) in left.iter_mut().zip(right) {
+            let raw = [*l, *r];
             let dry = if R::EXACT_SILENCE {
-                [*l, *r].map(noise::flush_tiny)
+                raw.map(noise::flush_tiny)
             } else {
                 self.noise.input(*l, *r)
             };
-            let feedback = if R::EXACT_SILENCE {
-                self.feedback(dry, &shape)
-            } else {
-                [1.0; 2]
-            };
-            let mut frame = shape.section(
-                &mut self.stages[0],
-                coeff,
-                dry.map(|x| x * gain),
-                true,
-                feedback,
-            );
-            for (stage, amount) in self.stages[1..count].iter_mut().zip(mixes) {
+            let silent = self.silence.advance(raw, idle, |_| radius);
+            let feedback = shape.feedback(silent);
+            let mut frame =
+                shape.section(&mut stages[0], coeff, dry.map(|x| x * gain), true, feedback);
+            for (stage, amount) in stages[1..].iter_mut().zip(mixes) {
                 let filtered = shape.section(stage, coeff, frame, false, feedback);
                 // Retain both terms at full strength for signed zeros.
                 frame = std::array::from_fn(|i| filtered[i] * amount + frame[i] * (1.0 - amount));
@@ -224,6 +212,7 @@ pub struct ZFilter<R> {
     stages: [Direct; 4],
     depth: stages::Depth<4>,
     output: OutputStage,
+    silence: Silence,
     noise: noise::Stereo,
     response: PhantomData<R>,
     history: History,
@@ -250,10 +239,12 @@ impl<R: ZTuning> Kernel<4> for ZFilter<R> {
             &additional,
         );
         let count = 1 + stages::count(&additional);
-        let stages = self.depth.active(&mut self.stages, count, left.len());
+        let (stages, idle) = self.depth.split(&mut self.stages, count, left.len());
+        let radius = coeff.pole_radius();
         let tuning = OutputTuning::new(rate, R::OUTPUT_FILTER, output * 10.0);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            self.silence.advance([*l, *r], idle, |_| radius);
+            let dry = self.noise.high_gain_input(*l, *r);
             let driven = dry.map(|x| {
                 let level = (x * gain).clamp(-1.0, 1.0) * trim;
                 if R::SCALE_FIRST { level / clip } else { level }

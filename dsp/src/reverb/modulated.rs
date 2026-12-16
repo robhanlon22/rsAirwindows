@@ -1,5 +1,6 @@
 //! MatrixVerb and Reverb. Four allpasses excite two banks of modulated
 //! delay lines. The first taps of the banks can feed into one another.
+pub use super::tone::Cutoff;
 use super::{Delay, four::diffuse, tone::Filters};
 use crate::{Precision, noise};
 use std::array;
@@ -11,7 +12,7 @@ const RATES: [f64; 8] = [
 
 #[derive(Debug)]
 pub struct Settings {
-    pub cutoff: f64,
+    pub cutoff: Cutoff,
     pub size: f64,
     pub damping: f64,
     pub speed: f64,

@@ -1,6 +1,6 @@
 //! Track idle time for cascades with a variable number of active stages.
 
-const HISTORY_FRAMES: usize = 2048;
+pub(crate) const HISTORY_FRAMES: usize = 2048;
 
 /// A single bypassable section, with no other stages in its bank.
 #[derive(Debug, Default)]
@@ -63,6 +63,21 @@ impl<const N: usize> Depth<N> {
         &mut stages[..count]
     }
 
+    /// Split off the recently bypassed stages that can still reopen
+    /// with their history. Expired stages reset on the next rising edge.
+    pub(crate) fn split<'a, T: Default>(
+        &mut self,
+        stages: &'a mut [T; N],
+        count: usize,
+        frames: usize,
+    ) -> (&'a mut [T], &'a mut [T]) {
+        self.advance(count, frames, |i| stages[i] = T::default());
+        let end = (count..N)
+            .find(|&i| self.frame.wrapping_sub(self.idle_since[i]) >= HISTORY_FRAMES)
+            .unwrap_or(N);
+        stages[..end].split_at_mut(count)
+    }
+
     /// Use a custom reset when a stage also stores tuning or spans multiple banks.
     #[inline]
     pub fn advance(&mut self, count: usize, frames: usize, mut retire: impl FnMut(usize)) {
@@ -83,6 +98,17 @@ impl<const N: usize> Depth<N> {
 #[cfg(test)]
 mod tests {
     use super::{Depth, Idle};
+
+    #[test]
+    fn an_expired_stage_needs_no_more_decay_before_its_next_reset() {
+        let mut depth = Depth::<4>::default();
+        let mut stages = [1, 2, 3, 4];
+        depth.split(&mut stages, 4, 1);
+        assert_eq!(depth.split(&mut stages, 3, 1024).1, [4]);
+        assert_eq!(depth.split(&mut stages, 1, 1023).1, [2, 3, 4]);
+        assert_eq!(depth.split(&mut stages, 1, 1).1, [2, 3]);
+        assert_eq!(depth.split(&mut stages, 4, 1).0, [1, 2, 3, 0]);
+    }
 
     #[test]
     fn bypass_ages_only_while_the_stage_is_disabled() {

@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    reverb::modulated::{Settings, Tank},
+    reverb::modulated::{Cutoff, Settings, Tank},
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -28,7 +28,7 @@ impl Kernel<7> for State {
     ) {
         let [filter, damping, speed, vibrato, room, flavor, wet] = params.map(f64::from);
         let settings = Settings {
-            cutoff: (filter * 9000.0 + 1000.0) / sample_rate,
+            cutoff: Cutoff::Swept((filter * 9000.0 + 1000.0) / sample_rate),
             size: room.powf(2.0) * 90.0 + 10.0,
             damping: damping * 0.5,
             speed: 0.06 + speed,

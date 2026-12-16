@@ -140,11 +140,6 @@ enum Path {
 }
 
 fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
-    let edited = match name {
-        "Highpass" | "Lowpass" | "NotJustAnotherDither" => path == Path::Single,
-        "ZHighpass" => path == Path::Double,
-        _ => true,
-    };
     if name == "BassAmp" && path == Path::Double {
         // Only the double path omits the half-weight for both neighbours
         // of each of the three phases of the head and sub resonators.
@@ -197,10 +192,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     startup::apply(name, source)?;
     correct_filters(name, source)?;
     for &(old, new) in edits::for_processor(name) {
-        check_occurrences(name, source, old, usize::from(edited))?;
-        if edited {
-            *source = source.replacen(old, new, 1);
-        }
+        replace(name, source, old, 1, new)?;
     }
     Ok(())
 }

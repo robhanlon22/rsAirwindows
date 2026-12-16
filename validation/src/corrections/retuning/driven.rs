@@ -45,6 +45,9 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
          const Shape next({mode}, poles);\n\
          const double stageTrim = {trim}, post = {output}, send = {cascade};")
         .expect("writing to a string cannot fail");
+    if name == "XHighpass" {
+        setup.push_str(LIMIT);
+    }
     setup.push_str(TRANSFER);
 
     // X starts with an unlabelled section. Z always runs A, even
@@ -78,6 +81,27 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     source.insert_str(start, &setup);
     Ok(())
 }
+
+// The limiter can move without changing the cutoff. Bring both
+// previous outputs under its ceiling and retain the input/output ratio.
+const LIMIT: &str = r"
+    static double oldLimit = 1.;
+    if (clipThreshold < oldLimit || oldLimit == 0.) {
+        double target = fmin(oldLimit,clipThreshold);
+        for (double *stage : {biquad,biquadA,biquadB,biquadC,biquadD}) {
+            for (int i : {7,11}) {
+                const double peak = fmax(fabs(stage[i+2]),fabs(stage[i+3]));
+                if (target && peak <= target) continue;
+                const double ratio = target ? target/peak : 0.;
+                for(int j=i; j<i+4; ++j) {
+                    stage[j] *= ratio;
+                    if (fabs(stage[j]) < 1.18e-23) stage[j] = 0.;
+                }
+            }
+        }
+    }
+    oldLimit = clipThreshold;
+";
 
 // Compare the reconstructed delays with two measured integrator responses.
 const TRANSFER: &str = r"

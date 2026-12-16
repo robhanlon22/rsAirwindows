@@ -133,7 +133,7 @@ fn moving_the_y_filters_cannot_excite_the_unconnected_channel() {
 
 // Both inputs stay silent. Some cabinet models combine their two
 // channels, so a note on the left can legitimately reach the right.
-fn quiet_alternation(name: &str, first: (usize, &[f32]), second: (usize, &[f32])) {
+fn quiet_alternation(name: &str, rate: f64, first: (usize, &[f32]), second: (usize, &[f32])) {
     let mut p = load_small(find(name));
     let mut l = [0.; 128];
     let mut r = l;
@@ -145,7 +145,7 @@ fn quiet_alternation(name: &str, first: (usize, &[f32]), second: (usize, &[f32])
                 let r = &mut r[..len];
                 l.fill(0.);
                 r.fill(0.);
-                render(&mut p, 44_100., params, l, r);
+                render(&mut p, rate, params, l, r);
                 assert!(
                     l.iter().chain(r.iter()).all(|x| x.abs() < 0.0001),
                     "{name} cycle {i}"
@@ -159,9 +159,14 @@ fn quiet_alternation(name: &str, first: (usize, &[f32]), second: (usize, &[f32])
 fn moving_cutoff_and_high_gain_do_not_start_z2_on_silence() {
     for name in ["ZLowpass2", "ZHighpass2", "ZBandpass2", "ZNotch2"] {
         let tone = |freq| [0.1, freq, 1., 0.5];
-        quiet_alternation(name, (1, &tone(1.)), (1, &tone(0.)));
-        quiet_alternation(name, (3, &tone(1.)), (1, &tone(0.01)));
-        quiet_alternation(name, (67, &[1., 0.5, 1., 0.5]), (5, &[0., 0.5, 1., 0.5]));
+        quiet_alternation(name, 44_100., (1, &tone(1.)), (1, &tone(0.)));
+        quiet_alternation(name, 44_100., (3, &tone(1.)), (1, &tone(0.01)));
+        quiet_alternation(
+            name,
+            44_100.,
+            (67, &[1., 0.5, 1., 0.5]),
+            (5, &[0., 0.5, 1., 0.5]),
+        );
     }
 }
 
@@ -171,11 +176,11 @@ fn alternating_tone_cannot_drive_an_idle_amp_cabinet() {
         "BigAmp", "FireAmp", "GrindAmp", "LeadAmp", "LilAmp", "MidAmp",
     ] {
         let tone = |freq| [0.5, freq, 0.8, 1.];
-        quiet_alternation(name, (7, &tone(1.)), (7, &tone(0.)));
-        quiet_alternation(name, (67, &tone(1.)), (5, &tone(0.)));
-        quiet_alternation(name, (11, &tone(0.7)), (1, &tone(0.25)));
+        quiet_alternation(name, 44_100., (7, &tone(1.)), (7, &tone(0.)));
+        quiet_alternation(name, 44_100., (67, &tone(1.)), (5, &tone(0.)));
+        quiet_alternation(name, 44_100., (11, &tone(0.7)), (1, &tone(0.25)));
     }
-    quiet_alternation("CrickBass", (7, &[0.5, 1.]), (7, &[0.5, 0.]));
+    quiet_alternation("CrickBass", 44_100., (7, &[0.5, 1.]), (7, &[0.5, 0.]));
 }
 
 #[test]
@@ -209,5 +214,69 @@ fn opening_the_power_stage_after_a_quiet_note_is_independent_of_block_splits() {
                 assert!(one == split, "{name} at {rate}");
             }
         }
+    }
+}
+
+// Move one control while every other parameter stays at its default.
+fn sweep_on_silence(name: &str, rate: f64, axis: usize, open: (usize, f32), shut: (usize, f32)) {
+    let mut high: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+    let mut low = high.clone();
+    high[axis] = open.1;
+    low[axis] = shut.1;
+    quiet_alternation(name, rate, (open.0, &high), (shut.0, &low));
+}
+
+#[test]
+fn idle_distortion_and_isolator_stay_quiet_across_cutoff_changes() {
+    for name in ["Dirt", "Edge"] {
+        sweep_on_silence(name, 44_100., 1, (67, 1.), (5, 0.));
+    }
+    sweep_on_silence("Isolator", 192_000., 0, (1, 1.), (1, 0.));
+}
+
+#[test]
+fn moving_the_tank_filters_on_silence_cannot_start_a_return() {
+    sweep_on_silence("Infinity", 44_100., 0, (1, 1.), (67, 0.));
+    sweep_on_silence("Infinity2", 44_100., 0, (1, 1.), (67, 0.1));
+    sweep_on_silence("MatrixVerb", 192_000., 0, (4, 0.96), (32, 0.001));
+}
+
+#[test]
+fn spreading_region_bands_cannot_amplify_silence() {
+    sweep_on_silence("XRegion", 192_000., 1, (1, 1.), (11, 0.1));
+    sweep_on_silence("ZRegion", 44_100., 1, (4, 0.96), (32, 0.001));
+}
+
+#[test]
+fn changing_the_high_pass_ceiling_does_not_start_an_oscillation() {
+    alternate(
+        "XHighpass",
+        44_100.,
+        (1, [0.5, 1., 1., 1.]),
+        (3, [0.5, 1., 0., 1.]),
+    );
+    alternate(
+        "XHighpass",
+        44_100.,
+        (1, [0.5, 1., 0.99999, 1.]),
+        (3, [0.5, 1., 0., 1.]),
+    );
+}
+
+#[test]
+fn full_input_gain_in_z_filters_does_not_amplify_silence() {
+    for name in ["ZLowpass", "ZNotch", "ZHighpass", "ZBandpass"] {
+        quiet_alternation(
+            name,
+            44_100.,
+            (67, &[1., 0.5, 1., 0.5]),
+            (5, &[0., 0.5, 1., 0.5]),
+        );
+        quiet_alternation(
+            name,
+            44_100.,
+            (67, &[1., 0.95, 1., 1.]),
+            (5, &[0., 0.95, 1., 1.]),
+        );
     }
 }

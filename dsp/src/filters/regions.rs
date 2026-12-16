@@ -1,17 +1,42 @@
 //! Five bandpasses evenly spaced on the Region control scale.
-use super::{Bandpass, Coefficients, Lowpass, limits::Direct};
+use super::{
+    Bandpass, Coefficients, Lowpass,
+    direct::{Direct, Silence},
+};
 use crate::{Precision, clip, math, noise, ramp, stages};
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 struct Band {
     warped: f64,
+    radius: f64,
     tuning: Coefficients,
     compensation: f64,
     drive: f64,
     mix: f64,
 }
 
-#[derive(Debug)]
+impl Band {
+    fn levels(&self) -> [f64; 3] {
+        [self.drive, self.compensation, self.warped]
+    }
+}
+
+// Work backwards through the five bands. A note can run through four
+// more gain stages after the controls change. Count each gain once.
+fn carry_gain(
+    [old_drive, old_compensation, old_frequency]: [f64; 3],
+    [drive, compensation, frequency]: [f64; 3],
+    mix: f64,
+    downstream: &mut f64,
+) -> f64 {
+    let overlap = super::retune::band_overlap(old_frequency, frequency, super::REGION_Q);
+    let gain = *downstream * overlap * (compensation / old_compensation).min(1.);
+    let available = (old_drive / old_compensation * overlap).max(1.);
+    *downstream *= super::retune::upstream_gain(available, drive / compensation, mix);
+    gain
+}
+
+#[derive(Debug, Clone, Copy)]
 pub struct Bands([Band; 5]);
 impl Bands {
     pub fn new(rate: f64, first: f64, last: f64, poles: f64) -> Self {
@@ -29,9 +54,11 @@ impl Bands {
         Self(std::array::from_fn(|i| {
             let frequency = (points[i].powf(3.0) * 20000.0 / rate).max(9e-05);
             let warped = (std::f64::consts::PI * frequency).tan();
+            let tuning = Coefficients::from_warped::<Bandpass>(warped, super::REGION_Q);
             Band {
                 warped,
-                tuning: Coefficients::from_warped::<Bandpass>(warped, super::REGION_Q),
+                radius: tuning.pole_radius(),
+                tuning,
                 compensation: frequency.sqrt() * 6.4 * spread,
                 drive: 0.75 + frequency * poles * 37.0,
                 mix: levels[i],
@@ -42,14 +69,51 @@ impl Bands {
 
 #[derive(Debug, Default)]
 pub struct Region {
+    silence: Silence,
+    previous: Option<Bands>,
     stages: [Direct; 5],
     depth: stages::Depth<5>,
 }
 impl Region {
-    pub fn process(&mut self, mut frame: [f64; 2], bands: &Bands) -> [f64; 2] {
+    fn retune(&mut self, bands: &Bands) {
+        let Some(old) = self.previous.replace(*bands) else {
+            return;
+        };
+        let mut downstream = 1.0;
+        for ((stage, prev), next) in self.stages.iter_mut().zip(old.0).zip(&bands.0).rev() {
+            let gain = carry_gain(prev.levels(), next.levels(), next.mix, &mut downstream);
+            stage.retune(prev.tuning, next.tuning, gain);
+        }
+    }
+
+    /// Tuning and depth are constant for one host block in XRegion and ZRegion.
+    pub fn prepare<'a>(&'a mut self, bands: &'a Bands, frames: usize) -> RegionBlock<'a> {
+        self.retune(bands);
         let count = bands.0.iter().take_while(|band| band.mix > 0.).count();
-        let stages = self.depth.active(&mut self.stages, count, 1);
-        for (stage, band) in stages.iter_mut().zip(&bands.0) {
+        let (active, idle) = self.depth.split(&mut self.stages, count, frames);
+        RegionBlock {
+            active,
+            idle,
+            bands,
+            silence: &mut self.silence,
+        }
+    }
+}
+
+/// Active and temporarily bypassed filters for a single block.
+#[derive(Debug)]
+pub struct RegionBlock<'a> {
+    active: &'a mut [Direct],
+    idle: &'a mut [Direct],
+    bands: &'a Bands,
+    silence: &'a mut Silence,
+}
+
+impl RegionBlock<'_> {
+    pub fn process(&mut self, mut frame: [f64; 2]) -> [f64; 2] {
+        let (bands, idle) = self.bands.0.split_at(self.active.len());
+        self.silence.advance(frame, self.idle, |i| idle[i].radius);
+        for (stage, band) in self.active.iter_mut().zip(bands) {
             let input = frame.map(|x| clip::sine(x * band.drive));
             let filtered = stage
                 .filter(input, band.tuning)
@@ -71,8 +135,6 @@ pub struct RampedRegion {
     depth: stages::Depth<5>,
 }
 impl RampedRegion {
-    // A quiet note can pass through four more gain stages after a change.
-    // Carry the part that remains in band and account for each gain once.
     fn retune_levels(&mut self, current: [[f64; 3]; 5], mixes: [f64; 5]) {
         if self.last.as_ref() == Some(&current) {
             return;
@@ -82,13 +144,8 @@ impl RampedRegion {
         };
         let mut downstream = 1.0;
         for i in (0..self.stages.len()).rev() {
-            let [drive, compensation, frequency] = current[i];
-            let [old_drive, old_compensation, old_frequency] = previous[i];
-            let overlap = super::retune::band_overlap(old_frequency, frequency, super::REGION_Q);
-            let gain = (compensation / old_compensation).min(1.0);
-            self.stages[i].attenuate(downstream * overlap * gain);
-            let available = (old_drive / old_compensation * overlap).max(1.0);
-            downstream *= super::retune::upstream_gain(available, drive / compensation, mixes[i]);
+            let gain = carry_gain(previous[i], current[i], mixes[i], &mut downstream);
+            self.stages[i].attenuate(gain);
         }
     }
 
@@ -96,7 +153,7 @@ impl RampedRegion {
         std::array::from_fn(|i| {
             let band = &bands.0[i];
             self.stages[i].retune(band.tuning);
-            self.levels[i].update([band.drive, band.compensation, band.warped])
+            self.levels[i].update(band.levels())
         })
     }
 
@@ -127,6 +184,7 @@ impl RampedRegion {
 
 #[derive(Debug, Default)]
 pub struct Isolator {
+    last: Option<[Coefficients; 3]>,
     stages: [Direct; 3],
     noise: noise::Stereo,
 }
@@ -142,6 +200,11 @@ impl Isolator {
     ) {
         let tuning = [0.5, 0.6180339887498949, 1.618033988749895]
             .map(|q| Coefficients::tune::<Lowpass>(frequency, q));
+        if let Some(previous) = self.last.replace(tuning) {
+            for ((stage, old), next) in self.stages.iter_mut().zip(previous).zip(tuning) {
+                stage.retune(old, next, 1.);
+            }
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let dry = [*l, *r];
             let mut frame = self.noise.input(*l, *r).map(f64::sin);

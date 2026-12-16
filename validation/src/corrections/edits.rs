@@ -353,6 +353,7 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
             ),
         ],
         "ChimeyGuitar2" | "PointyDeluxe" | "PointyDeluxe2" | "PunchyDeluxe" | "PunchyDeluxe2"
+        | "ZLowpass" | "ZNotch" | "ZHighpass" | "ZBandpass" | "XRegion" | "ZRegion"
         | "ZRegion2" | "ZBandpass2" | "ZHighpass2" | "ZLowpass2" | "ZNotch2" => &[
             (
                 "inputSampleL = fpdL * 1.18e-17;",
@@ -501,32 +502,6 @@ fn quantization(name: &str) -> &'static [Edit] {
                 "currentDither = (double(fpdL)/UINT32_MAX); fpdL ^= fpdL << 13; fpdL ^= fpdL >> 17; fpdL ^= fpdL << 5;",
             ),
         ],
-        "NotJustAnotherDither" => &[
-            (
-                "noiseShapingL += outputSample - drySampleL;",
-                "noiseShapingL += outputSample - drySampleL; const double quantizedL = outputSample;",
-            ),
-            (
-                "inputSampleL /= outScale;",
-                "inputSampleL = quantizedL / outScale;",
-            ),
-            (
-                "inputSampleR /= outScale;",
-                "inputSampleR = outputSample / outScale;",
-            ),
-        ],
-        "Highpass" | "Lowpass" => &[
-            ("frexpf((float)inputSampleL", "frexpf((float)outputSampleL"),
-            ("frexpf((float)inputSampleR", "frexpf((float)outputSampleR"),
-            (
-                "inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36l",
-                "outputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36l",
-            ),
-            (
-                "inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36l",
-                "outputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36l",
-            ),
-        ],
         _ => &[],
     }
 }
@@ -536,10 +511,6 @@ fn channels(name: &str) -> &'static [Edit] {
         "Shape" | "PurestWarm2" => &[(
             "fixA[fix_sL1] = 0.0;\n\tfixA[fix_sL2] = 0.0;\n\tfixA[fix_sR1] = 0.0;\n\tfixA[fix_sR2] = 0.0;",
             "// The filter starts at zero once per instance.",
-        )],
-        "ZHighpass" => &[(
-            "inputSampleR -= iirSampleAR;\n\t\t\n\t\tif (inTrim != 1.0) {inputSampleL *= inTrim; inputSampleR *= inTrim;}",
-            "inputSampleR -= iirSampleAR;",
         )],
         "kAlienSpaceship" | "kCathedral5" | "kStation" => &[(
             "bezF[bez_SampR] += ((inputSampleL+bezF[bez_InR]) * derezFreq);",

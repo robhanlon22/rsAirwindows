@@ -2,6 +2,22 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Filter sweeps, intermittent bypass and reverb tails
+
+Nine [native regressions](validation/host/tests/native) failed on the previous signed builds. The new plug-ins passed them in both precisions. A separate sweep covered 1,628 silent schedules across 17 processors at 44.1 and 192 kHz. Previously 103 produced peaks above 0.001, including six in ZLowpass and ZNotch from the noise floor alone. None did after the changes.
+
+| Test | Earlier builds | Updated builds |
+| --- | ---: | ---: |
+| XHighpass tails above 0.1 after a quiet note and rapid Nuke changes, 2,464 runs | 110 | 0 |
+| XRegion and ZRegion tails above 0.5 after a note below 0.1, 987 runs | 411 | 0 |
+| Late peaks above 0.00002 with intermittent Nuke or Poles, 784 runs | 132 | 0 |
+
+The [depth tests](validation/host/tests/native/driven_filters.rs) briefly re-enable a filter as rarely as once per 1,024 frames. They check the tail after 131,072 silent frames. The highest remaining peak in the longer sweep was 0.00000758. The early ring is still audible. Several low bands in series can still push live input into clipping.
+
+With audio already in the reverb, changing Filter and returning it to its original position reduced the largest peak during the change from 1.593 to 0.074 in Infinity, 2.827 to 0.132 in Infinity2 and 0.426 to 0.238 in MatrixVerb. Across 360 runs the late RMS level after reopening stayed within 0.14% of the earlier value for tails with measurable energy. Reverb's shorter range of cutoff adjustments kept all 240 renders identical.
+
+With settings fixed, 131,861,520 stereo frames matched exactly at six rates in both precisions. The original Z filters and both Region processors used nonzero input because their silence guards changed. The [ZHighpass check](validation/src/corrections/tests.rs) distinguishes the guard on both paths from the duplicate trim found only in double precision.
+
 ## Y and Z2 filters and amplifier models
 
 The [native tests](validation/host/tests/native/silent_filters.rs) play silence through rapidly changing cutoffs and tone controls. All four regressions failed on the previous signed plug-ins. A separate sweep at 44.1 and 192 kHz alternated control values in short, uneven buffers. These counts measure how often **digital silence** produced a peak above 0.001.
@@ -692,12 +708,12 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 501 | 3.6864e-11 | 526 | 4.8169e-8 |
-| Release | 481 | 6.4449e-10 | 525 | 4.8169e-8 |
+| Debug | 493 | 3.6864e-11 | 526 | 4.8169e-8 |
+| Release | 473 | 6.4449e-10 | 525 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 213 effects in the double and AU profile and 206 in the single profile, 217 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 219 effects in the double and AU profile and 212 in the single profile, 223 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

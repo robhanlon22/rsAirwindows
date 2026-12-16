@@ -417,3 +417,40 @@ fn bez_eq2_preserves_the_first_frame_at_equal_gains() {
         }
     }
 }
+
+#[test]
+fn a_filter_sweep_keeps_the_return_without_a_burst_or_a_reset() {
+    for name in ["Infinity", "Infinity2", "MatrixVerb"] {
+        let d = find(name);
+        let mut settings: Vec<_> = d.params.iter().map(|p| p.default).collect();
+        let mut p = load_small(d);
+        for render in [Vst3::process, Vst3::process_f32] {
+            p.reset();
+            let mut left = [0.; 1024];
+            let mut right = left;
+            let mut tail = 0f64;
+            for block in 0..130 {
+                settings[0] = if (32..=64).contains(&block) { 0. } else { 1. };
+                left.fill(0.);
+                right.fill(0.);
+                if block == 0 {
+                    left[0] = 0.25;
+                    right[15] = -0.125;
+                }
+                if block < 4 {
+                    for (i, x) in left.iter_mut().enumerate().skip(100) {
+                        *x = 0.125 * ((block * 1024 + i) as f64 * 0.13).sin();
+                    }
+                }
+                render(&mut p, 192_000., &settings, &mut left, &mut right);
+                for x in left.iter().chain(&right) {
+                    assert!(x.abs() < 0.3, "{name} block {block} peak {x}");
+                    if block > 80 {
+                        tail += x * x;
+                    }
+                }
+            }
+            assert!(tail > 1., "{name} lost its tail");
+        }
+    }
+}

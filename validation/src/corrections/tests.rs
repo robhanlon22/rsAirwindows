@@ -662,3 +662,43 @@ fn preponderant_needs_all_three_bands_in_both_precision_paths() {
         assert_eq!(source, pristine);
     }
 }
+
+#[test]
+fn both_z_highpass_guards_change_but_only_double_has_duplicate_trim() {
+    use std::fmt::Write as _;
+    let name = "ZHighpass";
+    let mut common = String::from(
+        "while (--sampleFrames >= 0) {\ninputSampleL = fpdL * 1.18e-17;\ninputSampleR = fpdR * 1.18e-17;\n",
+    );
+    for bank in 'A'..='D' {
+        let f = format!("biquad{bank}");
+        for (i, lane) in [(7, 'L'), (11, 'R')] {
+            writeln!(
+                common,
+                "{f}[{}] = {f}[{i}]; {f}[{i}] = inputSample{lane}; {f}[{}] = {f}[{}];",
+                i + 1,
+                i + 3,
+                i + 2
+            )
+            .unwrap();
+        }
+    }
+    let repeated = format!(
+        "{common}inputSampleR -= iirSampleAR;\n\t\t\n\t\tif (inTrim != 1.0) {{inputSampleL *= inTrim; inputSampleR *= inTrim;}}"
+    );
+    let mut source = paths(name, &common, &repeated);
+    apply_corrections(name, &mut source).unwrap();
+    assert_eq!(source.matches(" * 1.18e-37;").count(), 4);
+    assert!(!source.contains("inputSampleL *= inTrim;"));
+    let missing = common.replace("fpdR * 1.18e-17", "0");
+    for (single, double) in [
+        (&common, &common),
+        (&repeated, &repeated),
+        (&missing, &repeated),
+    ] {
+        let mut broken = paths(name, single, double);
+        let original = broken.clone();
+        assert!(apply_corrections(name, &mut broken).is_err());
+        assert_eq!(broken, original);
+    }
+}

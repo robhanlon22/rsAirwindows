@@ -6,6 +6,10 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **XHighpass** can close and reopen the limiter with Nuke at high Freq without starting a sustained tone. In the original X and Z filters, including XRegion and ZRegion, a briefly enabled stage can no longer replay an old note indefinitely. The original Z filters and both Region effects feed less noise into high gain.
+- **Dirt, Edge and Isolator** keep rapid cutoff changes from turning silent input into a loud tone. **XRegion and ZRegion** account for the gain of later bands when First or Last moves. Leave headroom when several bands line up at low frequencies.
+- **Infinity, Infinity2 and MatrixVerb** keep the reverb tail through fast Filter sweeps without the burst that could accompany a large cutoff change.
+
 - **BigAmp, CrickBass, FireAmp, GrindAmp, LeadAmp, LilAmp and MidAmp** keep the six internal filters stable during fast Tone changes. FireAmp and LeadAmp now open the power-stage tone filter over up to 8 ms to prevent a jump when the preamp is already driven. Lowering Tone still takes effect immediately.
 - **The Y and YNot filters, ZBandpass2, ZHighpass2, ZLowpass2 and ZNotch2** keep cutoff changes from generating sound on a silent channel. The four Z filters also reduce the noise fed into high gain.
 

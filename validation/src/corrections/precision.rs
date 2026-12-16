@@ -1,13 +1,14 @@
 //! Corrections that are local to a single processing method.
-use super::{Path, check_occurrences, source_changed, unique_offset};
+use super::{Path, check_occurrences, replace, source_changed, unique_offset};
 use std::io;
 
 type Edit = (&'static str, &'static str);
 
 pub(super) fn applies(name: &str) -> bool {
-    [Path::Single, Path::Double]
-        .into_iter()
-        .any(|path| !edits(name, path).is_empty())
+    exclusive(name).is_some()
+        || [Path::Single, Path::Double]
+            .into_iter()
+            .any(|path| !edits(name, path).is_empty())
 }
 
 pub(super) fn apply(name: &str, single: &mut String, double: &mut String) -> io::Result<()> {
@@ -15,12 +16,63 @@ pub(super) fn apply(name: &str, single: &mut String, double: &mut String) -> io:
         compressor(single, double)?;
     }
     for (path, source) in [(Path::Single, single), (Path::Double, double)] {
+        if let Some((target, markers)) = exclusive(name) {
+            for &(old, new) in markers {
+                replace(name, source, old, usize::from(path == target), new)?;
+            }
+        }
         for &(old, new) in edits(name, path) {
-            check_occurrences(name, source, old, 1)?;
-            *source = source.replacen(old, new, 1);
+            replace(name, source, old, 1, new)?;
         }
     }
     Ok(())
+}
+
+// These markers must occur in exactly one of the two methods.
+// A separate correction to the same effect may apply to both.
+fn exclusive(name: &str) -> Option<(Path, &'static [Edit])> {
+    Some(match name {
+        "NotJustAnotherDither" => (
+            Path::Single,
+            &[
+                (
+                    "noiseShapingL += outputSample - drySampleL;",
+                    "noiseShapingL += outputSample - drySampleL; const double quantizedL = outputSample;",
+                ),
+                (
+                    "inputSampleL /= outScale;",
+                    "inputSampleL = quantizedL / outScale;",
+                ),
+                (
+                    "inputSampleR /= outScale;",
+                    "inputSampleR = outputSample / outScale;",
+                ),
+            ],
+        ),
+        "Highpass" | "Lowpass" => (
+            Path::Single,
+            &[
+                ("frexpf((float)inputSampleL", "frexpf((float)outputSampleL"),
+                ("frexpf((float)inputSampleR", "frexpf((float)outputSampleR"),
+                (
+                    "inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36l",
+                    "outputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36l",
+                ),
+                (
+                    "inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36l",
+                    "outputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36l",
+                ),
+            ],
+        ),
+        "ZHighpass" => (
+            Path::Double,
+            &[(
+                "inputSampleR -= iirSampleAR;\n\t\t\n\t\tif (inTrim != 1.0) {inputSampleL *= inTrim; inputSampleR *= inTrim;}",
+                "inputSampleR -= iirSampleAR;",
+            )],
+        ),
+        _ => return None,
+    })
 }
 
 fn edits(name: &str, path: Path) -> &'static [Edit] {

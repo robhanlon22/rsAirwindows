@@ -16,6 +16,7 @@ pub mod baxandall;
 pub mod classic;
 pub mod crossover;
 pub mod crush;
+mod direct;
 pub mod drive;
 mod feedback;
 pub(crate) use feedback::Feedback;
@@ -87,6 +88,18 @@ pub struct Coefficients {
 }
 
 impl Coefficients {
+    /// Use the slower pole when the roots are real, as in ZBandpass.
+    /// A complex conjugate pair has a common radius of sqrt(b2).
+    fn pole_radius(self) -> f64 {
+        let [b1, b2] = self.feedback;
+        let discriminant = b1 * b1 - 4.0 * b2;
+        if discriminant > 0.0 {
+            0.5 * (b1.abs() + discriminant.sqrt())
+        } else {
+            b2.sqrt()
+        }
+    }
+
     pub fn tune<R: Response>(frequency: f64, resonance: f64) -> Self {
         Self::from_warped::<R>((std::f64::consts::PI * frequency).tan(), resonance)
     }

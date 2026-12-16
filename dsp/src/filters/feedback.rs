@@ -20,6 +20,10 @@ impl Feedback {
         let Some(previous) = self.0.replace(next) else {
             return;
         };
+        Self::transfer(previous, next, lanes);
+    }
+
+    pub(crate) fn transfer(previous: [f64; 2], next: [f64; 2], lanes: &mut [TransposedState]) {
         // Mixing equal endpoints in an ordinary ramp can move the result
         // by one or two rounding units. Leave the fixed response intact.
         if (previous[0] - next[0]).abs() <= 2.0 * f64::EPSILON
