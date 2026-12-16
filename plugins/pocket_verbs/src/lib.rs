@@ -18,25 +18,37 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-// Both banks run through stages A to Z. Each starts at four samples
-// until the first room-size update reaches it.
 const STAGES: usize = STAGE_DELAYS.len();
 const Z: usize = STAGES - 1;
 
-/// Avoid short common factors in the delay lengths. Preserve the original
-/// search order, including resuming at divisor 3 after an increment.
-fn delay_length(limit: usize, size: f64) -> usize {
-    let mut length = (limit as f64 * size) as usize;
-    let mut divisor = 2;
-    while divisor <= 70 && length < limit {
-        if length != divisor && length.is_multiple_of(divisor) {
-            length += 1;
-            divisor = 3;
-        } else {
-            divisor += 1;
+// The upward search resumes at divisor 3 after each increment. The
+// original lengths are intentionally only approximately prime. Compute
+// all candidates at compile time, including those needed at startup.
+const MAX_DELAY: usize = STAGE_DELAYS[0];
+static LENGTHS: [u16; MAX_DELAY + 1] = {
+    assert!(MAX_DELAY <= u16::MAX as usize);
+    let mut lengths = [0; MAX_DELAY + 1];
+    let mut start = 1;
+    while start <= MAX_DELAY {
+        let mut length = start;
+        let mut divisor = 2;
+        while divisor <= 70 && length < MAX_DELAY {
+            if length != divisor && length.is_multiple_of(divisor) {
+                length += 1;
+                divisor = 3;
+            } else {
+                divisor += 1;
+            }
         }
+        lengths[start] = length as u16;
+        start += 1;
     }
-    length.min(limit)
+    lengths
+};
+
+fn delay_length(limit: usize, size: f64) -> usize {
+    let start = (limit as f64 * size) as usize;
+    usize::from(LENGTHS[start.min(limit)]).min(limit)
 }
 
 // Both channels read and write each delay at the same position. Store a
@@ -51,7 +63,7 @@ struct Allpass {
 impl Allpass {
     fn new(limit: usize) -> Self {
         Self {
-            line: ReverseAllpass::new(limit, 4),
+            line: ReverseAllpass::new(limit, limit),
             history: [[0.0; 2]; 3],
         }
     }
@@ -119,6 +131,12 @@ struct Network {
 }
 
 impl Network {
+    fn set_delay(&mut self, stage: usize, size: f64) {
+        let delay = delay_length(STAGE_DELAYS[stage], size);
+        self.first[stage].line.retune(delay);
+        self.second[stage].line.retune(delay);
+    }
+
     fn new() -> Self {
         Self {
             first: STAGE_DELAYS.map(Allpass::new),
@@ -226,12 +244,50 @@ impl Network {
     }
 }
 
+// Size maps to 0.1 through 1.0 after the delay limit. Zero marks a
+// new or reset network. Later changes update one stage per sample.
+#[derive(Default)]
+struct Tuning {
+    size: f64,
+    next: usize,
+    pending: usize,
+}
+
+impl Tuning {
+    fn set_size(&mut self, network: &mut Network, control: f32) {
+        let size = (f64::from(control).powf(2.0) * 1.9 + 0.1).min(1.0);
+        if self.size == size {
+            return;
+        }
+        if self.size == 0.0 {
+            // Both banks must be tuned before writing the first sample.
+            for stage in 0..STAGES {
+                network.set_delay(stage, size);
+            }
+        } else {
+            // Keep our place if the next change arrives mid-sweep.
+            self.pending = STAGES;
+        }
+        self.size = size;
+    }
+
+    #[inline]
+    fn next_stage(&mut self) -> Option<usize> {
+        if self.pending == 0 {
+            return None;
+        }
+        let stage = Z - self.next;
+        self.pending -= 1;
+        self.next = (self.next + 1) % STAGES;
+        Some(stage)
+    }
+}
+
 struct State {
     network: Network,
     peak: Frame,
     noise: noise::Stereo,
-    size: f64,
-    pending: usize,
+    tuning: Tuning,
 }
 
 impl Default for State {
@@ -240,25 +296,7 @@ impl Default for State {
             network: Network::new(),
             peak: [1.0; 2],
             noise: noise::Stereo::default(),
-            size: -1.0,
-            pending: 0,
-        }
-    }
-}
-
-impl State {
-    // Spread room-size changes across 26 blocks, starting at Z.
-    fn tune(&mut self, size: f64) {
-        if size != self.size {
-            self.size = size;
-            self.pending = STAGES;
-        }
-        if self.pending != 0 {
-            self.pending -= 1;
-            let i = self.pending;
-            let delay = delay_length(STAGE_DELAYS[i], size);
-            self.network.first[i].line.retune(delay);
-            self.network.second[i].line.retune(delay);
+            tuning: Tuning::default(),
         }
     }
 }
@@ -313,8 +351,7 @@ impl Kernel<4> for State {
         self.network.reset();
         self.peak = [1.0; 2];
         self.noise = noise::Stereo::default();
-        self.size = -1.0;
-        self.pending = 0;
+        self.tuning = Tuning::default();
     }
 
     fn render(
@@ -329,9 +366,12 @@ impl Kernel<4> for State {
         if controls.release == 0.0 {
             self.peak = [1.0; 2];
         }
-        self.tune(f64::from(params[1]).powf(2.0) * 1.9 + 0.1);
+        self.tuning.set_size(&mut self.network, params[1]);
 
         for (l, r) in left.iter_mut().zip(right) {
+            if let Some(stage) = self.tuning.next_stage() {
+                self.network.set_delay(stage, self.tuning.size);
+            }
             let dry = self.noise.input(*l, *r);
             let input = controls.drive(dry);
             let wet = self.network.process(input, dry, &controls);
@@ -384,5 +424,39 @@ mod tests {
                 assert!(quiet == loud, "opposite channel changed the gated output");
             }
         }
+    }
+
+    #[test]
+    fn delay_table_matches_the_original_divisor_search() {
+        for limit in super::STAGE_DELAYS {
+            for start in 1..=limit {
+                let size = (start as f64 + 0.5) / limit as f64;
+                let mut length = start;
+                let mut divisor = 2;
+                while divisor <= 70 {
+                    if length != divisor && length.is_multiple_of(divisor) {
+                        length += 1;
+                        divisor = 2;
+                    }
+                    divisor += 1;
+                }
+                assert_eq!(super::delay_length(limit, size), length.min(limit));
+            }
+        }
+    }
+
+    #[test]
+    fn rapid_size_changes_cannot_starve_later_stages() {
+        let mut state = State::default();
+        state.tuning.set_size(&mut state.network, 1.);
+        assert_eq!(state.tuning.next_stage(), None);
+        for n in 0..super::STAGES {
+            state.tuning.set_size(&mut state.network, n as f32 / 100.);
+            assert_eq!(state.tuning.next_stage(), Some(super::Z - n));
+        }
+        for i in (1..super::STAGES).rev() {
+            assert_eq!(state.tuning.next_stage(), Some(i));
+        }
+        assert_eq!(state.tuning.next_stage(), None);
     }
 }

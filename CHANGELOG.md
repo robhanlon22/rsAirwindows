@@ -6,6 +6,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **ResEQ** now tunes the full response in 30 samples. **PocketVerbs** starts with both banks set to the chosen Size, then retunes one stage per sample. Continuous Size changes no longer leave 25 stages behind, and a move that keeps a delay at the same length preserves its echoes. Existing sessions can sound different at the start of a note or during automation.
 - **PurestWarm2**, **Surge**, **SurgeMono**, **OneCornerClip** and **kCosmos** now carry their filter, detector, clipping or reverb history across buffers. **Fracture2** holds a steady Drive exactly, even at maximum Fractre. Changing the host buffer size could previously alter these sounds with the controls held still.
 - **OneCornerClip** now passes unclipped stereo input unchanged at 0 dB and uses the intended curve at the default Voicing. Recheck clips in sessions that use these settings.
 - At sample rates from 132.3 kHz to just below 176.4 kHz, 35 effects now play the intermediate samples of each ramp in order. This reduces high-frequency images. See the [full list and measurements](VALIDATION.md#three-frame-reconstruction) for Air2, BrightAmbience3, six Amp models and the other affected processors. Returning to a higher sample rate can no longer recall old audio from the interpolator.

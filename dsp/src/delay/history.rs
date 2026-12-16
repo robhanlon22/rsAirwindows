@@ -20,6 +20,15 @@ impl<T: Copy + Default, const N: usize> Default for History<T, N> {
 }
 
 impl<T: Copy + Default, const N: usize> History<T, N> {
+    /// Borrow the retained frames from newest to oldest, split at the wrap.
+    /// The first slice always contains at least the newest frame.
+    #[inline]
+    #[must_use]
+    pub fn as_slices(&self) -> (&[T], &[T]) {
+        let (older, newer) = self.frames.split_at(self.newest);
+        (newer, older)
+    }
+
     pub fn reset(&mut self) {
         self.frames.fill(T::default());
         self.newest = 0;
@@ -56,6 +65,12 @@ mod tests {
         for newest in 1_i32..=31 {
             let previous = (newest - 5).max(0);
             assert_eq!(history.push([newest, -newest]), [previous, -previous]);
+            let (head, tail) = history.as_slices();
+            assert!(!head.is_empty());
+            assert_eq!(head.len() + tail.len(), 5);
+            for (age, &frame) in head.iter().chain(tail).enumerate() {
+                assert_eq!(frame, history.at(age));
+            }
             for delay in [4, 1, 0, 3, 2, 4] {
                 let expected = (newest - i32::try_from(delay).expect("at most four frames")).max(0);
                 assert_eq!(history.at(delay), [expected, -expected]);

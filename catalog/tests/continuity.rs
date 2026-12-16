@@ -4,58 +4,88 @@
 use airwindows_dsp::Descriptor;
 use std::f64::consts::TAU;
 
-fn render(
-    effect: &Descriptor,
+struct Passage<'a> {
+    effect: &'a Descriptor,
     rate: f64,
-    controls: &[f32],
-    single: bool,
-    block: usize,
-) -> [Vec<f64>; 2] {
-    let mut processor = (effect.create)();
-    let mut left = vec![0.; 25 * 1024];
-    let mut right = left.clone();
-    for (index, (l, r)) in left.iter_mut().zip(&mut right).enumerate() {
-        if (11 * 1024..12 * 1024).contains(&index) {
-            continue;
-        }
-        let phase = TAU * index as f64 / rate;
-        *l = 0.47 * (997. * phase).sin() + 0.13 * (251. * phase).cos();
-        *r = 0.24 * (119. * phase).cos() - 0.33 * (2093. * phase).sin();
-    }
-    let mut process = |l: &mut [f64], r: &mut [f64]| {
-        if single {
-            processor.process_f32(rate, controls, l, r);
-        } else {
-            processor.process(rate, controls, l, r);
-        }
-    };
-    // An identical first block lets intentional startup ramps finish.
-    process(&mut left[..1024], &mut right[..1024]);
-    for (l, r) in left[1024..]
-        .chunks_mut(block)
-        .zip(right[1024..].chunks_mut(block))
-    {
-        process(l, r);
-    }
-    [left, right]
+    // Some processors deliberately ramp over the first block. Only give
+    // those processors an identical introduction before splitting audio.
+    intro: Option<&'a [f32]>,
 }
 
-fn check(effect: &Descriptor, rate: f64, controls: &[f32]) {
-    for single in [false, true] {
-        let expected = render(effect, rate, controls, single, 1024);
-        for block in [1, 31, 257] {
-            let actual = render(effect, rate, controls, single, block);
-            for (channel, (reference, output)) in expected.iter().zip(&actual).enumerate() {
-                for (i, (&a, &b)) in reference.iter().zip(output).enumerate() {
-                    assert_eq!(
-                        a, b,
-                        "{} single={single} block={block} channel={channel} frame={i}",
-                        effect.name
-                    );
+impl<'a> Passage<'a> {
+    fn from_start(effect: &'a Descriptor) -> Self {
+        Self {
+            effect,
+            rate: 44_100.,
+            intro: None,
+        }
+    }
+
+    fn render(&self, single: bool, block: usize, sections: &[(usize, &[f32])]) -> [Vec<f64>; 2] {
+        let mut processor = (self.effect.create)();
+        let start = if self.intro.is_some() { 1024 } else { 0 };
+        let frames = start + sections.iter().map(|(n, _)| n).sum::<usize>();
+        let mut left = vec![0.; frames];
+        let mut right = left.clone();
+        for (index, (l, r)) in left.iter_mut().zip(&mut right).enumerate() {
+            if (11 * 1024..12 * 1024).contains(&index) {
+                continue;
+            }
+            let phase = TAU * index as f64 / self.rate;
+            *l = 0.47 * (997. * phase).sin() + 0.13 * (251. * phase).cos();
+            *r = 0.24 * (119. * phase).cos() - 0.33 * (2093. * phase).sin();
+        }
+        let mut process = |controls: &[f32], l: &mut [f64], r: &mut [f64]| {
+            if single {
+                processor.process_f32(self.rate, controls, l, r);
+            } else {
+                processor.process(self.rate, controls, l, r);
+            }
+        };
+
+        if let Some(controls) = self.intro {
+            process(controls, &mut left[..start], &mut right[..start]);
+        }
+        let mut offset = start;
+        for &(n, controls) in sections {
+            let end = offset + n;
+            for (l, r) in left[offset..end]
+                .chunks_mut(block)
+                .zip(right[offset..end].chunks_mut(block))
+            {
+                process(controls, l, r);
+            }
+            offset = end;
+        }
+        [left, right]
+    }
+
+    fn check(&self, sections: &[(usize, &[f32])]) {
+        for single in [false, true] {
+            let base = self.render(single, 1024, sections);
+            for block in [1, 31, 257] {
+                let other = self.render(single, block, sections);
+                for (lane, (a, b)) in base.iter().zip(&other).enumerate() {
+                    for (n, (x, y)) in a.iter().zip(b).enumerate() {
+                        assert_eq!(
+                            x, y,
+                            "{} single={single}, block={block}, lane={lane}, frame={n}",
+                            self.effect.name
+                        );
+                    }
                 }
             }
         }
     }
+}
+
+fn check(effect: &Descriptor, rate: f64, controls: &[f32]) {
+    Passage {
+        effect,
+        rate,
+        intro: Some(controls),
+    }
+    .check(&[(24 * 1024, controls)]);
 }
 
 #[test]
@@ -151,4 +181,53 @@ fn a_real_drive_change_still_ramps_across_the_block() {
     let expected = [0.75, 0.5, 0.25, 0.].map(|gain: f64| (gain * 0.125).sin());
     assert_eq!(l, expected);
     assert_eq!(r, expected.map(|x| -x));
+}
+
+#[test]
+fn res_eq_tunes_the_first_note_and_tracks_changes_during_a_sweep() {
+    let mut one = [0.; 9];
+    one[0] = 0.23;
+    one[8] = 1.;
+    let two = [0.53; 9];
+    let three = [1.; 9];
+    Passage::from_start(&rs_res_eq::DESCRIPTOR).check(&[
+        (256, &one),
+        (7, &two),
+        (17, &three),
+        (1, &one),
+        (137, &two),
+    ]);
+}
+
+#[test]
+fn pocket_verbs_retunes_both_banks_without_counting_callbacks() {
+    for mode in [0., 0.2, 0.4, 0.55, 0.75, 1.] {
+        let a = [mode, 0.5, 0., 1.];
+        let b = [mode, 1., 0., 1.];
+        let c = [mode, 0., 0., 1.];
+        Passage::from_start(&rs_pocket_verbs::DESCRIPTOR).check(&[
+            (4096, &a),
+            (13, &b),
+            (7, &c),
+            (17, &a),
+            (5193, &c),
+            (8192, &b),
+        ]);
+    }
+}
+
+#[test]
+fn size_changes_beyond_the_longest_delay_do_not_erase_echoes() {
+    for single in [false, true] {
+        let a = [0.55, 1., 0., 1.];
+        let b = [0.55, 0.75, 0., 1.];
+        let passage = Passage::from_start(&rs_pocket_verbs::DESCRIPTOR);
+        let steady = passage.render(single, 64, &[(10_000, &a), (8000, &a)]);
+        let moving = passage.render(single, 64, &[(10_000, &a), (8000, &b)]);
+        for (first, second) in steady.iter().zip(&moving) {
+            for (i, (x, y)) in first.iter().zip(second).enumerate() {
+                assert_eq!(x, y, "single={single}, frame={i}");
+            }
+        }
+    }
 }

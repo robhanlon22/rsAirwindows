@@ -131,6 +131,11 @@ pub struct ReverseAllpass {
     pub(super) write: usize,
     delay: usize,
     initial: usize,
+    // Reads descend to zero. A retune can invalidate a suffix of the
+    // current pass and a different suffix of the next pass. By the
+    // second wrap every slot in the new ring has been overwritten.
+    valid_prefix: usize,
+    next_prefix: usize,
 }
 
 impl ReverseAllpass {
@@ -141,27 +146,42 @@ impl ReverseAllpass {
             write: 1,
             delay,
             initial: delay,
+            valid_prefix: 0,
+            next_prefix: 2,
         }
     }
 
     pub fn reset(&mut self) {
-        self.samples.fill([0.0; 2]);
         self.write = 1;
         self.delay = self.initial;
+        self.valid_prefix = 0;
+        // Slots one and zero are both written before the first wrap.
+        self.next_prefix = 2;
     }
 
-    /// Keep the prefix the backward read head has yet to play. A shorter ring
+    /// A length change preserves the prefix the head has yet to play.
+    /// Setting the same length leaves the entire echo intact. A shorter ring
     /// can leave the write slot outside it until the next sample is stored.
     pub fn retune(&mut self, delay: usize) {
         assert!(delay > 0 && delay < self.samples.len());
-        self.samples[self.write..].fill([0.0; 2]);
-        self.delay = delay;
+        if self.delay != delay {
+            self.delay = delay;
+            // The write slot is replaced before it can be read again.
+            self.next_prefix = self.write + 1;
+        }
     }
 
     #[inline]
     pub fn process(&mut self, input: Frame, coefficient: f64) -> Frame {
         let read = reverse_index(self.write, self.delay);
-        let delayed = self.samples[read];
+        if self.write == 0 {
+            self.valid_prefix = std::mem::replace(&mut self.next_prefix, self.samples.len());
+        }
+        let delayed = if read < self.valid_prefix {
+            self.samples[read]
+        } else {
+            [0.0; 2]
+        };
         let stored = std::array::from_fn(|ch| input[ch] - delayed[ch] * coefficient);
         self.samples[self.write] = stored;
         self.write = read;
@@ -245,5 +265,48 @@ mod tests {
         assert_eq!(line.process([1.0, -0.5], 0.5), [0.5, -0.25]);
         assert_eq!(line.process([0.0; 2], 0.5), [0.0; 2]);
         assert_eq!(line.process([0.0; 2], 0.5), [0.75, -0.375]);
+    }
+
+    #[test]
+    fn reverse_retunes_match_physical_clears_across_shrinks_wraps_and_resets() {
+        const MAX: usize = 37;
+        const INITIAL: usize = 4;
+        let mut line = ReverseAllpass::new(MAX, INITIAL);
+        let mut slots = [[0.0; 2]; MAX + 1];
+        let mut write = 1;
+        let mut delay = INITIAL;
+        let mut random = 1_u32;
+        for frame in 0..80_000 {
+            random = random.wrapping_mul(1664525).wrapping_add(1013904223);
+            if frame % 1201 == 0 {
+                line.reset();
+                slots.fill([0.; 2]);
+                write = 1;
+                delay = INITIAL;
+            }
+            if random % 4 == 1 || frame % 257 < 100 {
+                let new = (random as usize >> 10) % MAX + 1;
+                line.retune(new);
+                if new != delay {
+                    slots[write..].fill([0.; 2]);
+                    delay = new;
+                }
+            }
+            let read = if write == 0 || write - 1 > delay {
+                delay
+            } else {
+                write - 1
+            };
+            let input = [f64::from(frame), -f64::from(frame)];
+            let stored: Frame = std::array::from_fn(|ch| input[ch] - slots[read][ch] * 0.625);
+            let expected: Frame = std::array::from_fn(|ch| stored[ch] * 0.625 + slots[read][ch]);
+            slots[write] = stored;
+            write = read;
+            assert_eq!(
+                line.process(input, 0.625),
+                expected,
+                "frame {frame}, delay {delay}"
+            );
+        }
     }
 }
