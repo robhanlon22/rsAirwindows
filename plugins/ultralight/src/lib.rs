@@ -96,7 +96,7 @@ impl Kernel<7> for State {
 
         for (l, r) in left.iter_mut().zip(right) {
             if self.distance.advance(step) {
-                let dry = self.noise.input(*l, *r);
+                let dry = self.noise.float_history_input(*l, *r);
                 let delayed = self.predelay.push(dry.map(|x| x as f32), length);
                 let sum = self.room.process(delayed, decay, furnished);
                 self.room.damp_highs(reflect..4);

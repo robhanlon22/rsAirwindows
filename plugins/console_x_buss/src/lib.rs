@@ -38,7 +38,7 @@ impl Kernel<37> for State {
                 self.cuts.process_x(buss::Stage::Middle, bands, ramp)
             });
             let filtered = self.cuts.process_x(buss::Stage::Output, mixed, ramp);
-            [*l, *r] = x::output(&mut self.noise, filtered, precision);
+            [*l, *r] = self.noise.dither_both(filtered, precision);
         }
     }
 }

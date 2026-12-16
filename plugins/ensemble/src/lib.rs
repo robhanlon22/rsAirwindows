@@ -63,7 +63,7 @@ impl Kernel<4> for State {
             *voice = (depth * n, spacing * index as f64, speed / (1.0 + n / count));
         }
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.float_history_input(*l, *r);
             let mut sum = self.delay.record(dry, f64::from(brighten));
             let head = self.delay.current();
             for (&(start, phase, step), sweep) in active.iter().zip(&mut self.sweep) {

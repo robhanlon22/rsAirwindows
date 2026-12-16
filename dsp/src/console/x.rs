@@ -511,32 +511,9 @@ impl Strip {
 
     #[inline(always)]
     pub fn output(&mut self, frame: [f64; 2], precision: Precision) -> [f64; 2] {
-        output(&mut self.noise, self.output.process(frame), precision)
+        self.noise
+            .dither_both(self.output.process(frame), precision)
     }
-}
-
-#[inline]
-pub fn output(
-    noise: &mut noise::Stereo,
-    [left, right]: [f64; 2],
-    precision: Precision,
-) -> [f64; 2] {
-    noise.advance();
-    [
-        dither(left, noise.left, precision),
-        dither(right, noise.right, precision),
-    ]
-}
-
-// ConsoleX dithers both precisions and takes the exponent at the host precision.
-fn dither(sample: f64, seed: u32, precision: Precision) -> f64 {
-    let (quantized, weight) = if precision.is_single() {
-        (f64::from(sample as f32), 5.5e-36)
-    } else {
-        (sample, 1.1e-44)
-    };
-    let exponent = noise::exponent(quantized);
-    sample + (f64::from(seed) - 2147483647.0) * weight * 2.0_f64.powf(f64::from(exponent + 62))
 }
 
 #[cfg(test)]

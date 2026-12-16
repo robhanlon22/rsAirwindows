@@ -61,11 +61,8 @@ impl MonoKernel<1> for State {
                 input_sample = f64::exp_m1(f64::ln_1p(input_sample) * 1.618033988749895);
             }
 
-            let expon: i32 = noise::exponent(f64::from(input_sample as f32));
             noise::xorshift(&mut self.fpd);
-            input_sample += (f64::from(self.fpd) - 2147483647.0)
-                * 5.5e-36
-                * f64::powf(2.0, f64::from(expon + 62));
+            noise::dither(&mut input_sample, self.fpd, 5.5e-36);
             *sample = input_sample;
         }
     }

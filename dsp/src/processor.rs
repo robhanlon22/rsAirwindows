@@ -13,6 +13,8 @@
 /// nonfinite control value leave the buffers and processor state unchanged.
 /// Valid blocks replace subnormal inputs at the selected host precision
 /// and any sample that converts to a nonfinite `f32` with silence.
+/// Effects with single-precision feedback may also reject magnitudes
+/// above `f32::MAX / 65536` to leave room for intermediate sums.
 pub trait Effect: Send {
     /// Clear all histories in place, retaining the allocated delay storage.
     fn reset(&mut self);
@@ -21,7 +23,8 @@ pub trait Effect: Send {
     /// Render in place with single-precision input and output rounding.
     ///
     /// Supply `f64` buffers as for [`Self::process`]. Samples are rounded to
-    /// `f32` on the way in and out of the processor.
+    /// `f32` on the way in and out of the processor. If an output
+    /// cannot be represented as a finite `f32`, that sample becomes zero.
     fn process_f32(&mut self, rate: f64, params: &[f32], left: &mut [f64], right: &mut [f64]);
 }
 
@@ -186,7 +189,12 @@ fn prepare(samples: &mut [f64], precision: Precision) {
 
 fn round_to_float(samples: &mut [f64]) {
     for x in samples {
-        *x = f64::from(*x as f32);
+        let rounded = *x as f32;
+        *x = if rounded.is_finite() {
+            f64::from(rounded)
+        } else {
+            0.0
+        };
     }
 }
 

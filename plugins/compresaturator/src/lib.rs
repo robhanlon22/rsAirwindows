@@ -129,9 +129,8 @@ impl Settings {
 }
 
 fn dither(sample: f64, seed: u32) -> f64 {
-    let exponent = noise::exponent(f64::from(sample as f32));
     // This processor interprets the seed as a signed 32-bit integer.
-    sample + f64::from(seed as i32) * 5.960464655174751e-36 * 2.0_f64.powf(f64::from(exponent + 62))
+    sample + f64::from(seed as i32) * 5.960464655174751e-36 * noise::float_dither_scale(sample)
 }
 
 impl Kernel<5> for State {

@@ -106,6 +106,7 @@ pub mod slew;
 pub mod strip;
 #[doc(hidden)]
 pub mod tape;
+mod taps;
 #[doc(hidden)]
 pub mod texture;
 #[doc(hidden)]
