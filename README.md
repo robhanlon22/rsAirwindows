@@ -1,9 +1,10 @@
 # rsAirwindows for macOS
 
 > [!IMPORTANT]
-> **rsAirwindows is an experimental, independent Rust port.**
+> 🧪 **rsAirwindows is an experimental, independent Rust port.**
 > **All credit for Airwindows goes to Chris Johnson.**
-> If you use these plug-ins, **[support Chris on Patreon](https://www.patreon.com/airwindows)**
+>
+> ❤️ **[Support Chris on Patreon](https://www.patreon.com/airwindows)**
 > to help him keep developing and sharing Airwindows.
 >
 > [Airwindows](https://www.airwindows.com/) · [YouTube](https://www.youtube.com/user/airwindows) · [Bluesky](https://bsky.app/profile/airwindows.com) · [GitHub](https://github.com/airwindows) · [Bandcamp](https://airwindows.bandcamp.com/)
