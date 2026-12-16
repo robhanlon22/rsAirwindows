@@ -17,7 +17,7 @@ use airwindows_dsp::filters::{
 struct State {
     region: RampedRegion,
     output: Output,
-    previous: Option<[f64; 3]>,
+    controls: ramp::Targets<3>,
     noise: noise::Stereo,
 }
 
@@ -32,19 +32,15 @@ impl Kernel<5> for State {
     ) {
         let [input, first, last, poles, mix] = params.map(f64::from);
         let gain = drive::input_gain(input);
-        let target = [gain, poles, mix];
-        let [start_gain, start_poles, start_mix] = self.previous.replace(target).unwrap_or(target);
-        let bands = Bands::new(rate, first, last, poles);
-        self.region.tune(&bands);
+        let controls = self.controls.update([gain, poles, mix]);
+        let gains = self.region.tune(&Bands::new(rate, first, last, poles));
         self.output.tune(rate);
         for (l, r, step) in ramp::frames(left, right) {
-            let dry = self.noise.input(*l, *r);
-            let trim = step.between(start_gain, gain);
-            let depth = step.between(start_poles, poles);
-            let wet = step.between(start_mix, mix);
+            let dry = self.noise.high_gain_input(*l, *r);
+            let [trim, depth, wet] = controls.at(step);
             let bands = self
                 .region
-                .process(dry.map(|x| x * trim), &bands, depth, step);
+                .process(dry.map(|x| x * trim), &gains, depth, step);
             let shaped = self.output.process(bands);
             [*l, *r] = self.noise.output(math::mix(dry, shaped, wet), precision);
         }

@@ -4,7 +4,7 @@ use super::{behind, retreat};
 use crate::{
     Precision,
     biquad::TransposedState,
-    filters::{Bandpass, Coefficients},
+    filters::{Bandpass, Coefficients, Feedback},
     math, noise,
     resample::Smoothed,
 };
@@ -77,13 +77,29 @@ impl Tuning {
     }
 }
 
+#[derive(Debug, Default)]
+struct HeadFilter {
+    feedback: Feedback,
+    history: TransposedState,
+}
+
+impl HeadFilter {
+    fn filter(&mut self, input: f64, coefficients: Coefficients) -> f64 {
+        self.feedback
+            .retune(coefficients, std::slice::from_mut(&mut self.history));
+        let output = self.history.bandpass(input, coefficients);
+        self.history.bound::<16>();
+        output
+    }
+}
+
 #[derive(Debug)]
 pub struct Track {
     samples: Box<[f64]>,
     previous: f64,
     position: f64,
-    record: TransposedState,
-    playback: TransposedState,
+    record: HeadFilter,
+    playback: HeadFilter,
 }
 
 impl Default for Track {
@@ -110,8 +126,7 @@ impl Track {
     /// Interpolate every skipped slot. The new head still holds the
     /// previous revolution for playback or regeneration.
     pub fn write(&mut self, input: f64, speed: f64, tuning: &Tuning) {
-        let next = self.record.bandpass(input, tuning.record);
-        self.record.bound::<16>();
+        let next = self.record.filter(input, tuning.record);
         let increment = (next - self.previous) / speed;
         for slot in retreat(&mut self.position, speed, LENGTH) {
             self.samples[slot] = self.previous;
@@ -125,8 +140,6 @@ impl Track {
     }
 
     fn play(&mut self, input: f64, tuning: &Tuning) -> f64 {
-        let output = self.playback.bandpass(input, tuning.playback);
-        self.playback.bound::<16>();
-        output
+        self.playback.filter(input, tuning.playback)
     }
 }

@@ -73,6 +73,12 @@ pub struct Block<const N: usize> {
 }
 
 impl<const N: usize> Block<N> {
+    /// Interpolate moving controls without rounding stationary ones.
+    #[inline]
+    pub fn at_or_hold(&self, frame: Ramp) -> [f64; N] {
+        std::array::from_fn(|i| frame.between_or_hold(self.start[i], self.target[i]))
+    }
+
     #[inline]
     pub fn at(&self, frame: Ramp) -> [f64; N] {
         std::array::from_fn(|i| frame.between(self.start[i], self.target[i]))

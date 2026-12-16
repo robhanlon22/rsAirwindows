@@ -76,12 +76,12 @@ Each processor receives asymmetric impulses, two tones per channel and a silent 
 | 44.1 kHz | Constructor defaults, also compared against the catalog |
 | 48 kHz | Fixed non-default values |
 | 88.2 kHz | The same fixed controls with 512 frames on the first call to expose unintended startup fades |
-| 96 kHz | Different settings at each block boundary |
+| 96 kHz | Different settings at each block boundary. PitchDelay and TapeDelay2 hold Time at maximum so an echo reaches the moving filter. |
 | 132.3 and 192 kHz | Repeat the 48 kHz settings to exercise three- and four-frame interpolation |
 
 The [shared rate list](src/lib.rs) also drives the Rust comparison and the two native hosts. Regenerate old reference files with `make-reference`. The comparator checks the number and order of the rates before accepting a run.
 
-Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. PitchDelay uses maximum Time, Regen at 0.9 and centered Pitch to catch the second repeat. The fixed GlitchShifter and TripleSpread settings force the pitch readers to switch within 3,200 frames, while the tone is still playing. Most cases last 4,463 frames. PitchDelay, NonlinearSpace, kAlienSpaceship, kCathedral4, kCathedral5, kCosmos, kStation and VerbSixes get 16 more silent blocks for 37,231 frames in total.
+Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. PitchDelay and TapeDelay2 use maximum Time and Regen at 0.9 to catch the second repeat. Pitch and Flutter stay centered. The fixed GlitchShifter and TripleSpread settings force the pitch readers to switch within 3,200 frames, while the tone is still playing. Most cases last 4,463 frames. PitchDelay, TapeDelay2, NonlinearSpace, kAlienSpaceship, kCathedral4, kCathedral5, kCosmos, kStation and VerbSixes get 16 more silent blocks for 37,231 frames in total.
 
 The comparator rejects mismatched defaults, nonfinite samples and absolute errors above `1e-7` on either channel. It reports the first differing frame and largest error for each failed case. Some long delays and timers outlast these tests. The comparison covers processor behavior for the given inputs. It does not exercise plug-in loading, DAW automation or every possible parameter combination.
 
@@ -149,6 +149,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | StereoDoubler and Doublelay | Keep the forward buffers and save the two overwritten slots. Fade between complete reads at the writer. Score eligible heads for 1,100 internal frames and fade to one for the next 1,100. Doublelay removes DC and softens the feedback return before adding it to the input. |
 | StereoEnsemble | Move the read taps while the twelve original buffers keep their full lengths. Rust reads the same taps from one stereo history. |
 | TakeCare | Start each newly exposed slot at zero. Interpolate across the end of the ring using both neighboring samples. |
+| BiquadHiLo, BiquadNonLin, BiquadPlus, PitchDelay, TapeDelay2 and ZRegion2 | Derive each pole angle from the C++ feedback coefficients. Carry both residuals through the angle change, allowing for the new decay time. Interpolate both outside taps in BiquadNonLin. In ZRegion2, ramp each band’s drive and compensation, account for downstream gain and use the quieter silence guard. |
 | Dattorro, Donut and Suzan | Reconstruct the filter energy from consecutive low values and carry the band into the new tuning. Keep Suzan’s third integrator one step ahead of the second. Release both states near a closed cutoff. |
 | Holt and Holt2 | Convert each stored trend to the new forecast interval. Use the complex response of a single stage to account for resonance and partial mixes downstream. |
 | XBandpass, XHighpass, XLowpass, XNotch, ZBandpass, ZHighpass, ZLowpass and ZNotch | Convert the last inputs and outputs to two delays, adjust for the downstream gain at the new cutoff and check both delays against the measured integrator response. Keep the same rounding order before high-pass clipping. |

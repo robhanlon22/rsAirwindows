@@ -1,6 +1,6 @@
 //! Low- and high-pass banks, first-difference shaping and moving biquads.
 use super::{
-    CoefficientRamp, Coefficients, Lowpass, Response, Section, integrator, limits::Direct,
+    CoefficientRamp, Coefficients, Feedback, Lowpass, Response, Section, integrator, limits::Direct,
 };
 use crate::{ramp::Ramp, stages};
 
@@ -17,6 +17,7 @@ impl<const N: usize> Tuning<N> {
 #[derive(Debug, Default)]
 pub struct Cut {
     sections: [Section; 3],
+    feedback: [Feedback; 3],
     tuning: Option<Tuning<3>>,
     idle: stages::Idle,
 }
@@ -28,14 +29,19 @@ impl Cut {
             // BiquadHiLo clears just the first section on a brief bypass.
             self.sections[0] = Section::default();
         }
+        if let Some(next) = &tuning {
+            for ((filter, state), coefficients) in
+                self.feedback.iter_mut().zip(&mut self.sections).zip(next.0)
+            {
+                filter.retune(coefficients, &mut state.history);
+            }
+        }
         self.tuning = tuning;
     }
     pub fn process(&mut self, mut input: Frame) -> Frame {
         if let Some(tuning) = &self.tuning {
             for (section, coefficients) in self.sections.iter_mut().zip(tuning.0) {
                 input = section.filter(input, coefficients);
-                // Uneven blocks at opposing cutoffs can reinforce either bank.
-                // Limit each integrator pair before the next sample feeds it back.
                 section.bound::<16>();
             }
         }
@@ -84,6 +90,7 @@ impl Slew {
 #[derive(Debug, Default)]
 pub struct RampedSection {
     coefficients: CoefficientRamp,
+    feedback: Feedback,
     section: Section,
 }
 
@@ -93,6 +100,13 @@ impl RampedSection {
         self.coefficients.retune(target);
     }
 
+    pub(super) fn attenuate(&mut self, gain: f64) {
+        for z in &mut self.section.history {
+            z.z1 *= gain;
+            z.z2 *= gain;
+        }
+    }
+
     /// Clear signal history without discarding the coefficient ramp.
     pub fn clear(&mut self) {
         self.section = Section::default();
@@ -100,7 +114,26 @@ impl RampedSection {
 
     #[inline]
     pub fn filter(&mut self, frame: Frame, ramp: Ramp) -> Frame {
-        self.section.filter(frame, self.coefficients.at(ramp))
+        self.filter_with(frame, ramp, |_, _| {})
+    }
+
+    /// Apply the effect's input-dependent drive to the numerator only.
+    /// Both channels use the same poles and update their history together.
+    #[inline]
+    pub fn filter_with(
+        &mut self,
+        frame: Frame,
+        ramp: Ramp,
+        drive: impl Fn(f64, &mut [f64; 3]),
+    ) -> Frame {
+        let coefficients = self.coefficients.at(ramp);
+        self.feedback
+            .retune(coefficients, &mut self.section.history);
+        std::array::from_fn(|i| {
+            let mut driven = coefficients;
+            drive(frame[i], &mut driven.feedforward);
+            self.section.history[i].filter(frame[i], driven)
+        })
     }
 
     #[inline]

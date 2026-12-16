@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **BiquadHiLo, BiquadNonLin, BiquadPlus, PitchDelay and TapeDelay2** keep a quick filter sweep from starting a loud oscillation on a quiet or silent track. BiquadNonLin now fades both outer taps when switching Type.
+- **ZRegion2** keeps a note’s tail from jumping in level as the bands move apart and reduces the noise that high gain could amplify on silence. Widely spaced bands with high Poles can still overload on live input.
+
 - **Dattorro, Donut and Suzan** stop rapid cutoff and resonance changes from building up a loud tone on a silent input. Closing Freq in Dattorro or Suzan now releases the last note.
 
 - **Holt and Holt2** keep rapid Freq and Reso changes from turning a quiet note or even a silent channel into a loud tone. A sustained signal can still overload the filters at high resonance.

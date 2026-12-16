@@ -2,6 +2,23 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Moving biquads and delay filters
+
+Five [native tests](validation/host/tests/native/silent_filters.rs) failed on the old signed builds. One changes BiquadNonLin's Type while the filter is ringing. Another turns a quiet note into a delay repeat before changing the tone. At 44.1 and 192 kHz a separate sweep alternated 0.00125 and −0.0025 on the left, then fed silence. The right channel received only silence. These counts include the tail.
+
+| Processor | Schedules | Previous left peaks over 0.1 | New left maximum | New right maximum |
+| --- | ---: | ---: | ---: | ---: |
+| BiquadPlus | 506 | 50 | 0.01304 | 4.12e-7 |
+| BiquadNonLin | 506 | 108 | 0.01358 | 7.03e-7 |
+| BiquadHiLo | 22 | 2 | 0.00385 | 6.96e-8 |
+| TapeDelay2 | 88 | 39 | 0.00918 | 8.28e-8 |
+| PitchDelay | 88 | 28 | 0.00454 | 5.45e-8 |
+| ZRegion2 | 66 | 15 | 0.01730 | <1e-10 |
+
+In 3,456 separate renders the controls changed once, as the note stopped. The worst BiquadPlus tail fell from 7.633 to 0.01355. In 525 ZRegion2 cases that started below full scale, 64 tails exceeded it before the change and none after. Wide spacing and high Poles can still overload ZRegion2 on a quiet input at fixed settings. For example, spreading First and Last to opposite ends of the dial with Poles at maximum drove a 0.00125 tone above full scale.
+
+The [feedback tests](dsp/src/filters/feedback.rs) check that changing the poles cannot increase stored energy or the sum of squared outputs on silence. The [C++ check](validation/src/corrections/retuning/feedback.rs) uses angles instead of the Rust algebra. At fixed settings the previous and new builds matched bit for bit over 62,791,200 stereo frames. This check used nonzero input for ZRegion2 because it now feeds much less noise into high gain on silence.
+
 ## Dattorro, Donut and Suzan
 
 The [silent-channel tests](validation/host/tests/native/silent_filters.rs) alternate short buffers at widely separated settings. The left input switches between 0.00125 and −0.0025, then stops. The right input is silent from the start. The three new tests failed on the previous release.
@@ -655,16 +672,16 @@ The optimized Rust comparison against `67f84392c` found exactly 70 differences i
 
 The [reference harness](validation/README.md) uses deterministic seeds and initialized histories. It builds the original C++ in temporary test hosts with the documented corrections. Peak error is the largest absolute difference in sample value across both channels. An exact effect matched every sample in every tested case.
 
-Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 16,755,990 stereo frames. The single profile covers 3,240 cases and 16,032,984 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
+Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 16,952,598 stereo frames. The single profile covers 3,240 cases and 16,229,592 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 520 | 3.6864e-11 | 526 | 4.8169e-8 |
-| Release | 500 | 6.4449e-10 | 525 | 4.8169e-8 |
+| Debug | 515 | 3.6864e-11 | 526 | 4.8169e-8 |
+| Release | 495 | 6.4449e-10 | 525 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 205 effects in the double and AU profile and 198 in the single profile, 209 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 209 effects in the double and AU profile and 202 in the single profile, 213 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 
