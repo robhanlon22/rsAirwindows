@@ -14,17 +14,34 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Debug, Default)]
 struct Heads {
     phase: f64,
-    feedback: f64,
+    last: [f64; 2],
+}
+
+#[derive(Clone, Copy)]
+struct Tap {
+    distance: f64,
+    gain: f64,
+}
+
+impl Tap {
+    fn read(&self, track: &Track) -> f64 {
+        track.read(self.distance) * self.gain
+    }
 }
 
 impl Heads {
     // Recalculate gain from the last crossfade on every delay tick.
-    fn regeneration(&self, regen: f64) -> f64 {
-        let gain = regen * (3.0 - (self.feedback * 2.0).abs());
-        self.feedback * gain
+    fn regeneration(&self, i: usize, regen: f64) -> f64 {
+        if regen == 0. {
+            return 0.;
+        }
+        let previous = self.last[i].sin();
+        let gain = regen * (3. - (previous * 2.).abs());
+        previous * gain
     }
 
-    fn crossfade(&mut self, track: &Track, speed: f64, depth: f64) -> f64 {
+    // Both channels use the same two heads and crossfade.
+    fn advance(&mut self, speed: f64) {
         self.phase += 0.0001 * speed;
         if self.phase < 0.0 {
             self.phase += TAU;
@@ -32,24 +49,24 @@ impl Heads {
         if self.phase > TAU {
             self.phase -= TAU;
         }
+    }
+
+    fn taps(&self, depth: f64) -> [Tap; 2] {
         let mut other = self.phase + PI;
         if other > TAU {
             other -= TAU;
         }
-        let tap = |phase: f64| {
-            let gain = ((phase + PI * 1.5).sin() + 1.0) * 0.25;
-            track.read(phase * depth) * gain
-        };
-        let sample = tap(self.phase) + tap(other);
-        self.feedback = sample.sin();
-        sample
+        [self.phase, other].map(|phase| Tap {
+            distance: phase * depth,
+            gain: ((phase + PI * 1.5).sin() + 1.) * 0.25,
+        })
     }
 }
 
 #[derive(Debug, Default)]
 struct State {
     transport: Transport,
-    heads: [Heads; 2],
+    heads: Heads,
 }
 
 impl Kernel<6> for State {
@@ -72,16 +89,25 @@ impl Kernel<6> for State {
         let regen = f64::from(regen);
         let sweep = (f64::from(modulation) - 0.5) * 61.8;
         let depth = sweep.abs() * 20.0 * speed + 1.0;
+        let stationary = (sweep == 0.).then(|| self.heads.taps(depth));
         self.transport.render(
             rate,
             mix,
             precision,
             [left, right],
             &tuning,
-            |i, track, input| {
-                let heads = &mut self.heads[i];
-                track.write(input + heads.regeneration(regen), speed, &tuning);
-                heads.crossfade(track, sweep, depth)
+            |tracks, input| {
+                let [a, b] = stationary.unwrap_or_else(|| {
+                    self.heads.advance(sweep);
+                    self.heads.taps(depth)
+                });
+                std::array::from_fn(|i| {
+                    let track = &mut tracks[i];
+                    track.write(input[i] + self.heads.regeneration(i, regen), speed, &tuning);
+                    let sample = a.read(track) + b.read(track);
+                    self.heads.last[i] = sample;
+                    sample
+                })
             },
         );
     }

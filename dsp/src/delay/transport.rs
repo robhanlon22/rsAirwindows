@@ -37,18 +37,23 @@ impl Transport {
         precision: Precision,
         [left, right]: [&mut [f64]; 2],
         tuning: &Tuning,
-        mut head: impl FnMut(usize, &mut Track, f64) -> f64,
+        mut heads: impl FnMut(&mut [Track; 2], [f64; 2]) -> [f64; 2],
     ) {
         self.playback.configure(math::scale(rate));
+        // Both heads see the same settings for the whole block. A
+        // change between ticks must leave the stored samples untouched.
+        if self.playback.updates(left.len()).has_tick() {
+            for track in &mut self.tracks {
+                track.record.retune(tuning.record);
+                track.playback.retune(tuning.playback);
+            }
+        }
         let mix = math::WetDry::new(mix);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             if self.playback.advance() {
-                let wet = std::array::from_fn(|i| {
-                    let track = &mut self.tracks[i];
-                    let tap = head(i, track, dry[i]);
-                    track.play(tap, tuning)
-                });
+                let taps = heads(&mut self.tracks, dry);
+                let wet = std::array::from_fn(|i| self.tracks[i].play(taps[i], tuning));
                 self.playback.push(wet);
             }
             [*l, *r] = self
@@ -84,9 +89,12 @@ struct HeadFilter {
 }
 
 impl HeadFilter {
-    fn filter(&mut self, input: f64, coefficients: Coefficients) -> f64 {
+    fn retune(&mut self, coefficients: Coefficients) {
         self.feedback
             .retune(coefficients, std::slice::from_mut(&mut self.history));
+    }
+
+    fn filter(&mut self, input: f64, coefficients: Coefficients) -> f64 {
         let output = self.history.bandpass(input, coefficients);
         self.history.bound::<16>();
         output

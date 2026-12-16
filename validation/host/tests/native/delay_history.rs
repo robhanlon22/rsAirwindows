@@ -810,3 +810,79 @@ fn phase_nudge_initializes_returning_taps_at_both_ends_of_the_dial() {
         }
     }
 }
+
+#[test]
+fn delay_heads_ignore_tuning_between_clock_ticks() {
+    for (name, motion) in [("PitchDelay", 0.5), ("TapeDelay2", 0.)] {
+        let settings = [1., 0.25, 0.42, 0.75, motion, 1.];
+        let between = [1., 0.25, 1., 0., motion, 1.];
+        let mut fixed = load_small(find(name));
+        let mut moved = load_small(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            fixed.reset();
+            moved.reset();
+            let mut peak = 0_f64;
+            // At 192 kHz only the fourth frame clocks the tape.
+            for block in 0..22 {
+                render(&mut fixed, 192_000., &settings, &mut [0.; 3], &mut [0.; 3]);
+                render(&mut moved, 192_000., &between, &mut [0.; 3], &mut [0.; 3]);
+                let mut l = [0.; 1021];
+                let mut r = l;
+                if block == 0 {
+                    l[1020] = 0.5;
+                    r[1020] = -0.25;
+                }
+                let mut x = l;
+                let mut y = r;
+                render(&mut fixed, 192_000., &settings, &mut l, &mut r);
+                render(&mut moved, 192_000., &settings, &mut x, &mut y);
+                for (actual, expected) in x.into_iter().chain(y).zip(l.into_iter().chain(r)) {
+                    assert_eq!(actual, expected, "{name} block {block}");
+                    peak = peak.max(expected.abs());
+                }
+            }
+            assert!(peak > 1e-3, "{name} never played the recorded pulse");
+        }
+    }
+}
+
+#[test]
+fn tape_flutter_keeps_moving_after_a_large_input() {
+    let mut p = load_small(find("TapeDelay2"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        let mut pulse = |extra: f64| {
+            p.reset();
+            let settings = [1., 0., 0.58, 0.2, 0., 1.];
+            render(&mut p, 44_100., &settings, &mut [2_147_483_648.], &mut [0.]);
+            render(&mut p, 44_100., &settings, &mut [extra; 32], &mut [0.; 32]);
+            // Clear the recorded burst with Flutter off, then time a fresh echo.
+            for _ in 0..12 {
+                render(&mut p, 44_100., &settings, &mut [0.; 1024], &mut [0.; 1024]);
+            }
+            let mut flutter = settings;
+            flutter[4] = 1.;
+            let mut peaks = [(0., 0); 2];
+            for block in 0..4 {
+                let mut l = [0.; 1024];
+                if block == 0 {
+                    l[0] = 0.25;
+                }
+                let mut r = l;
+                render(&mut p, 44_100., &flutter, &mut l, &mut r);
+                for (peak, channel) in peaks.iter_mut().zip([&l, &r]) {
+                    for (i, x) in channel.iter().enumerate() {
+                        if x.abs() > peak.0 {
+                            *peak = (x.abs(), block * 1024 + i);
+                        }
+                    }
+                }
+            }
+            assert!(peaks.iter().all(|p| p.0 > 1e-3));
+            peaks.map(|p| p.1)
+        };
+        let quiet = pulse(0.);
+        let driven = pulse(1.);
+        assert_eq!(quiet[1], driven[1]);
+        assert_ne!(quiet[0], driven[0], "flutter stopped at {quiet:?}");
+    }
+}

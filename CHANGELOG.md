@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **TapeDelay2** keeps Flutter moving after a large input spike. The oscillator now wraps even if the input advances it by several cycles at once.
+- **PitchDelay** shares its moving heads across both channels while keeping their echoes independent. **TapeDelay2** skips the flutter calculation at zero depth. Both delays retune their filters only when the tape moves.
+- **PurestGain and PurestFade** return to bit-exact unity after a gain or fade move. A fully muted float channel stays silent, including at the end of a long fade.
 - **Holt and Holt2** release the previous note on a silent channel when Poles briefly reopens the filter. Only the last active pole needs a dry/wet mix.
 - **FastDistance, Ultralight and Ultralight2** start long-idle distance stages at the incoming signal level. Raising Distance after a long break no longer brings back the previous sound.
 - **PhaseNudge** starts at the loaded setting and moves smoothly between the ends of the dial. A return from zero to maximum delay no longer replays an old note.

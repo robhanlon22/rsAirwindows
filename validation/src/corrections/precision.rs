@@ -77,6 +77,22 @@ fn exclusive(name: &str) -> Option<(Path, &'static [Edit])> {
 
 fn edits(name: &str, path: Path) -> &'static [Edit] {
     match (name, path) {
+        ("PurestGain" | "PurestFade", Path::Single) => &[
+            (
+                "inputSampleR *= outputgain;",
+                "inputSampleR *= outputgain;
+              const bool muteL = float(inputSampleL) == 0.;
+              const bool muteR = float(inputSampleR) == 0.;",
+            ),
+            (
+                "*out1 = inputSampleL;",
+                "*out1 = muteL ? 0. : inputSampleL;",
+            ),
+            (
+                "*out2 = inputSampleR;",
+                "*out2 = muteR ? 0. : inputSampleR;",
+            ),
+        ],
         ("Compresaturator", Path::Single) => &[(
             "int widestRange = C*C*C*5000;",
             "int widestRange = C*C*5000;",

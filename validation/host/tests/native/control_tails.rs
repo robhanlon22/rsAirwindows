@@ -98,3 +98,71 @@ fn a_shelf_boost_does_not_retroactively_boost_the_other_bank() {
         check_tail(name, "Treble", 0.25);
     }
 }
+
+#[test]
+fn purest_gain_and_fade_return_to_bit_exact_unity() {
+    for name in ["PurestGain", "PurestFade"] {
+        let mut p = load_small(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            for start in [[0., 1.], [1., 1.], [0.5, 0.], [0.25, 0.375]] {
+                p.reset();
+                render(&mut p, 44_100., &start, &mut [0.25; 1024], &mut [0.; 1024]);
+                let unity = [0.5, 1.];
+                let mut first = [0.25];
+                render(&mut p, 44_100., &unity, &mut first, &mut [0.]);
+                assert_ne!(first[0], 0.25, "{name} skipped the ramp from {start:?}");
+                // Slow Fade takes more than 110,000 samples to settle.
+                for _ in 0..128 {
+                    render(&mut p, 44_100., &unity, &mut [0.25; 1024], &mut [0.; 1024]);
+                }
+                let mut l = [0.25, -0.125, 0., 1.];
+                let mut r = [0.; 4];
+                render(&mut p, 44_100., &unity, &mut l, &mut r);
+                assert_eq!(l, [0.25, -0.125, 0., 1.], "{name} from {start:?}");
+                assert_eq!(r, [0.; 4], "{name} added noise at unity");
+            }
+        }
+    }
+}
+
+#[test]
+fn purest_float_mute_does_not_reintroduce_dither() {
+    for name in ["PurestGain", "PurestFade"] {
+        let mut p = load_small(find(name));
+        let mut l = [0.25; 64];
+        let mut r = [-0.25; 64];
+        p.process_f32(44_100., &[0.5, 0.], &mut l, &mut r);
+        assert_eq!([l, r], [[0.; 64]; 2], "{name} at mute");
+        p.reset();
+        // A vanishing fade may round only one channel to zero.
+        let mut l = [1e-10; 64];
+        let mut r = [0.5; 64];
+        p.process_f32(44_100., &[0.5, 1e-36], &mut l, &mut r);
+        assert_eq!(l, [0.; 64], "{name} underflow");
+        assert!(
+            r.iter().all(|x| *x > 4.9e-37 && *x < 5.1e-37),
+            "{name} quiet signal"
+        );
+    }
+}
+
+#[test]
+fn purest_fade_time_tracks_the_rate_but_slow_fade_counts_samples() {
+    for name in ["PurestGain", "PurestFade"] {
+        let mut p = load_small(find(name));
+        for rate in [44_100., 192_000.] {
+            p.reset();
+            let mut l = [0.25 + f64::EPSILON];
+            p.process(rate, &[0.5, 1.], &mut l, &mut [0.]);
+            assert_eq!(l[0], 0.25 + f64::EPSILON);
+            let speed = if name == "PurestGain" {
+                4000.
+            } else {
+                rate * 0.004 / 0.0027
+            };
+            l[0] = 0.25;
+            p.process(rate, &[0.5, 0.], &mut l, &mut [0.]);
+            assert_eq!(l[0], 0.25 * (speed / (speed + 1.)), "{name} at {rate}");
+        }
+    }
+}

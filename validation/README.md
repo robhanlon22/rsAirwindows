@@ -107,6 +107,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | DeCrackle | Keep the original forward-writing arrays and a fixed center tap. Read the detector window around that tap, limit the minimum fade step, compare magnitudes for Surface and continue the normal path when monitoring removed clicks. |
 | BezEQ2 | Keep the full delay arrays and both interpolators. Read unscaled audio at the two crossover delays before applying the three independent band gains. |
 | ADClip9 | Use the preceding frame’s drive for Match and ClipOnly. Limit the lift of the pending sample to ClipOnly3’s ceiling divided by its threshold. Keep silence exact before clipping. |
+| PurestGain and PurestFade | Finish both ramps when they stop moving on the way to unity. Stop a fade to zero before double underflow. Preserve float silence after rounding without skipping the random draw. |
 | Pockey | Remove the tiny positive input on silence before µ-law encoding. Keep the original quantization loop and held samples. |
 | ADClip8 | Retain the six C++ clipping stages and overshoot calculation. Delay the output of shorter paths and apply controls according to the age of each frame. |
 | Pop2 | Keep the previous dry sample at every mix setting, including full wet. |
@@ -164,6 +165,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Dirt, Edge, Infinity, Infinity2, MatrixVerb and Isolator | Transfer the previous response through the pole angle in each low-pass stage. For Isolator reconstruct the two residuals from the last two inputs and outputs. |
 | XRegion and ZRegion | Reconstruct the direct-form histories at a block boundary. Account for the overlap of old and new bands, their level changes and the gain of later stages. Lower the noise floor before the input gain. |
 | Eight Y filters, four Z2 filters, BigAmp, CrickBass, FireAmp, GrindAmp, LeadAmp, LilAmp and MidAmp | Reconstruct the pole angles in the original biquads, including all six ultrasonic stages per amp. Retune Z2 stages only while active. Use a quieter noise floor before Z2 input gain. Limit the opening speed of the power-stage filter in FireAmp and LeadAmp to one full turn in 8 ms. |
+| PitchDelay and TapeDelay2 | After each record or playback update, scale a filter’s two residuals together if either magnitude exceeds 16. In TapeDelay2, wrap the flutter phase after a multi-turn advance. |
 | BiquadHiLo, BiquadNonLin, BiquadPlus, PitchDelay, TapeDelay2 and ZRegion2 | Derive each pole angle from the C++ feedback coefficients. Carry both residuals through the angle change, allowing for the new decay time. Interpolate both outside taps in BiquadNonLin. In ZRegion2, ramp each band’s drive and compensation, account for downstream gain and use the quieter silence guard. |
 | Dattorro, Donut and Suzan | Reconstruct the filter energy from consecutive low values and carry the band into the new tuning. Keep Suzan’s third integrator one step ahead of the second. Release both states near a closed cutoff. |
 | Holt and Holt2 | Release bypassed samples and trends separately per channel after 2,048 silent input frames. Reset poles after 2,048 consecutive inactive frames. |

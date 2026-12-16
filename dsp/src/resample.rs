@@ -100,6 +100,10 @@ pub struct Updates {
 }
 
 impl Updates {
+    pub(crate) fn has_tick(self) -> bool {
+        self.first < self.frames
+    }
+
     /// Select one of a pair of alternating banks.
     #[must_use]
     pub fn alternating(mut self, skip_first: bool) -> Self {
@@ -114,7 +118,7 @@ impl Updates {
     /// Interior gaps between visits are too short to expire a stage.
     #[inline]
     pub fn resumed(self, idle: &mut crate::stages::Idle, enabled: bool) -> bool {
-        if !enabled || self.first >= self.frames {
+        if !enabled || !self.has_tick() {
             return idle.resumed(false, self.frames);
         }
         let remaining = self.frames - self.first - 1;

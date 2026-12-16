@@ -2,6 +2,24 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## TapeDelay2 after overload
+
+Flutter advances with the square of the incoming sample. With a single input of 2³¹, subtracting one turn from the phase could no longer change it. In the [offline test](validation/host/tests/native/delay_history.rs), 32 frames of silence and 32 frames at full scale produced the same echo at frame 3,214. Reducing a multi-turn advance to one cycle put the two echoes at frames 3,387 and 3,254. The right channel was unchanged at 3,287. The ordinary one-turn calculation is unchanged.
+
+During the burst, the C++ comparison lacked the limit on the two stored samples of each record and playback filter. The corrected C++ host now scales each pair together above 16. Both signed delays then matched the corrected renders across 984,672 stereo frames in twelve overload and recovery cases per processor and precision. These tests never send audio to speakers.
+
+## PitchDelay and TapeDelay2 between updates
+
+At 192 kHz the tape moves on every fourth frame. The [delay test](validation/host/tests/native/delay_history.rs) changes Freq and Reso for the three frames in between and restores both before the next movement. Retuning on every block in a trial build changed the resulting pulse by up to 0.0145 in PitchDelay and 0.0286 in TapeDelay2. Waiting for a block that actually advances the tape preserved every sample.
+
+A separate signed VST3 comparison at six rates covered stationary and moving heads, switches into and out of zero Regen, changes of direction and one-frame control updates. Sharing the PitchDelay taps and skipping unused sine calculations preserved all 22,086,384 stereo frames in that run.
+
+## PurestGain and PurestFade endpoints
+
+The [native tests](validation/host/tests/native/control_tails.rs) return from boost, cut, mute and a combined move. The old ramps could stop short of unity. After 204,800 frames, a silent channel still peaked at 5.07e-8. A muted float channel could produce 5.45e-8 when the signal rounded to zero before dithering. Both now reach exact silence. The live channel still passes through the ramp.
+
+Five additional schedules included long fades, one-frame changes, a very quiet signal on one side and a new gain change after settling. Both signed processors matched the corrected C++ renders across 4,132,012 stereo frames after applying the host’s subnormal policy. The [unit tests](dsp/src/purest.rs) also compare whole blocks with single steps and check that both noise generators advance through a mute.
+
 ## Hall sub-bass overload
 
 The [native reverb test](validation/host/tests/native/cathedral.rs) drives kCathedral, kCathedral2 and kGuitarHall at ±4,096 for 8,192 frames, then gives each one 49,152 silent frames. This is an offline overload test. The host can replace nonfinite output with silence, so both channels must still carry a tail in the final block. The [sub-bass test](dsp/src/reverb/hall.rs) also checks overload and recovery before conversion to a host format.
