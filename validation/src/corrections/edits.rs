@@ -86,6 +86,16 @@ fn block_state(name: &str) -> &'static [Edit] {
 
 fn feedback(name: &str) -> &'static [Edit] {
     match name {
+        "FathomFive" => &[
+            (
+                "if (iirSampleLA > 0) iirSampleLA -= dcblock;\n\t\telse iirSampleLA += dcblock;",
+                "iirSampleLA -= fmax(-dcblock, fmin(dcblock, iirSampleLA * 0.5));",
+            ),
+            (
+                "if (iirSampleRA > 0) iirSampleRA -= dcblock;\n\t\telse iirSampleRA += dcblock;",
+                "iirSampleRA -= fmax(-dcblock, fmin(dcblock, iirSampleRA * 0.5));",
+            ),
+        ],
         "kCosmos" => &[
             ("double feedbackSum = 0.0;", ""),
             (

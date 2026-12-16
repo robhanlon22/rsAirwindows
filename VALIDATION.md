@@ -2,9 +2,18 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Bass resonance after a note
+
+The [bass tests](catalog/tests/bass.rs) cover sustained bass, raising the output as a note ends, quiet opposite inputs and closing both FathomFive inputs. I also compared a 32,768-frame signal followed by 262,144 silent frames with an otherwise identical silent run. Each processor ran with seven control patterns, two levels, two rates and both precisions.
+
+- **BassKit** could get louder during the pause. At 192 kHz the 0.9-peak signal played at the defaults. On the first silent block I set Drive, BassOut and SubOut to maximum and Voicing to minimum. The peak during the pause fell from 13.25 to 3.26. All 56 runs matched the silent comparison from frame 16,384 of the pause. The highest peak across all settings was 4.60.
+- **FathomFive** stepped past zero each time the DC correction exceeded the remaining signal. At 44.1 kHz and maximum controls, a silent run still produced a peak of 0.000614 in the last 16,384 of 524,288 frames after a 16,384-frame lead-in. Tapering the step and clearing tiny filter histories brought that peak to zero. The largest difference from the silent comparison after 16,384 frames in the 56 runs was below 0.000000005.
+
+In 6,840 optimized renders, only the 24 BassKit and FathomFive cases changed. DubSub and DubCenter stayed bit exact with the shared octave divider, gate and oscillator. All latencies stayed the same.
+
 ## Control behavior in 32-bit and 64-bit sessions
 
-Seven [regression tests](catalog/tests/precision.rs) failed on the previous code. I also compared the output of both precisions on the same float inputs in 257-frame calls, with 11 settings, six rates and two levels per processor. Of 1,188 comparisons, 636 previously differed by more than 0.00001. None do now. The largest remaining absolute difference was 0.00000128. DustBunny matched bit for bit. Highpass2 and VerbThic were included as checks on the shared code.
+Six [precision tests](catalog/tests/precision.rs) and a [bass release test](catalog/tests/bass.rs) failed on the previous code. I also compared the output of both precisions on the same float inputs in 257-frame calls, with 11 settings, six rates and two levels per processor. Of 1,188 comparisons, 636 previously differed by more than 0.00001. None do now. The largest remaining absolute difference was 0.00000128. DustBunny matched bit for bit. Highpass2 and VerbThic were included as checks on the shared code.
 
 | Processor | Symptom | Change |
 | --- | --- | --- |
@@ -447,7 +456,7 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 All 6,642 cases passed in the debug build. The peak errors were `7.9492e-13` in the double and AU profile and `2.8422e-14` in the single profile. The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 160 effects in the double and AU profile and 156 in the single profile, 165 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 162 effects in the double and AU profile and 158 in the single profile, 167 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

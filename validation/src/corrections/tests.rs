@@ -158,6 +158,15 @@ fn bass_release_requires_every_phase_in_both_methods() {
     assert_eq!(source.matches("copysign(fmax").count(), 12);
     assert_eq!(source.matches("&iirSampleZ").count(), 2);
 
+    let mut kit = paths("BassKit", &method, &method);
+    apply_corrections("BassKit", &mut kit).expect("BassKit also has two sub filter pairs");
+    for letter in ['A', 'B'] {
+        assert!(!kit.contains(&format!("&iirDriveSample{letter}")));
+    }
+    for letter in ['C', 'D', 'E', 'F'] {
+        assert_eq!(kit.matches(&format!("&iirDriveSample{letter}")).count(), 2);
+    }
+
     let mut incomplete = paths(
         "DubCenter",
         &method,

@@ -1,6 +1,7 @@
 //! FathomFive · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+use airwindows_dsp::bass::resonance::{Octave, lowpass};
 use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
 
 /// Host metadata and constructor for this processor.
@@ -23,8 +24,7 @@ struct State {
 
 #[derive(Default)]
 struct Channel {
-    was_negative: bool,
-    octave: bool,
+    octave: Octave,
     root: f64,
     bump: f64,
     output: [f64; 2],
@@ -32,24 +32,18 @@ struct Channel {
 
 impl Channel {
     fn generate(&mut self, input: f64, frequency: f64, root: f64, sub: f64) -> f64 {
-        if input > 0.0 && self.was_negative {
-            self.octave = !self.octave;
-        }
-        self.was_negative = input <= 0.0;
-        self.root = self.root * (1.0 - frequency) + input * frequency;
-        let octave = if self.octave {
-            self.root.abs()
-        } else {
-            -self.root.abs()
-        };
+        self.octave.track(input);
+        let low = lowpass(&mut self.root, input, frequency);
+        let octave = self.octave.rectify(low);
         self.bump += (octave * sub + input * root) * frequency;
         math::cubic_feedback(&mut self.bump, frequency);
         let dc = frequency / 320.0;
-        self.bump += if self.bump > 0.0 { -dc } else { dc };
+        // A fixed step can cross zero every sample. Taper the step on
+        // quiet signals so the integrator settles without a dead zone.
+        self.bump = noise::flush_tiny(self.bump - (self.bump * 0.5).clamp(-dc, dc));
         let mut signal = self.bump * (0.01 / frequency + 1.0);
         for stage in &mut self.output {
-            *stage = *stage * (1.0 - frequency) + signal * frequency;
-            signal = *stage;
+            signal = lowpass(stage, signal, frequency);
         }
         signal
     }
