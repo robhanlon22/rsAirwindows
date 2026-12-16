@@ -209,6 +209,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Surge and SurgeMono | Use the persistent detector maximum through block boundaries. |
 | Texturize and TexturizeMS | Release both retained filter values after two consecutive silent samples on a channel, mid or side. Test for silence before injecting noise. |
 | Tape | Attenuate before the filter split in the single path. Positive Slam still drives only the filtered signal. |
+| FastDistance, Ultralight and Ultralight2 | Seed distance stages at the current input level after 2,048 inactive host frames. Count the frames between internal updates. |
 | FastDistance2 and Ultralight3 | Release the four positions and velocities as the distance filter closes. |
 | Ultralight, Ultralight2 and Ultralight3 | Soften each feedback lane above 0.5. At RT60 zero, normalize the first version’s high-pass gain at Nyquist. At Damping zero in versions 2 and 3, feed silence to the room at the longest finite decay while keeping the predelay live. |
 | Ultralight3 | Zero damping bypasses the reverb matrix before the wet and dry signals mix. |

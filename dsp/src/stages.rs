@@ -126,18 +126,32 @@ impl<const N: usize> Depth<N> {
 
     /// Use a custom reset when a stage also stores tuning or spans multiple banks.
     #[inline]
-    pub fn advance(&mut self, count: usize, frames: usize, mut retire: impl FnMut(usize)) {
+    pub fn advance(&mut self, count: usize, frames: usize, retire: impl FnMut(usize)) {
+        self.advance_after_gap(count, 0, frames, retire);
+    }
+
+    /// Count host frames between updates. A falling edge makes the previous
+    /// update the last use, while a rising edge includes the gap before it.
+    #[inline]
+    pub(crate) fn advance_after_gap(
+        &mut self,
+        count: usize,
+        gap: usize,
+        frames: usize,
+        mut retire: impl FnMut(usize),
+    ) {
+        let now = self.frame.wrapping_add(gap);
         if count < self.active {
             self.idle_since[count..self.active].fill(self.frame);
         } else {
             for stage in self.active..count {
-                if self.frame.wrapping_sub(self.idle_since[stage]) >= HISTORY_FRAMES {
+                if now.wrapping_sub(self.idle_since[stage]) >= HISTORY_FRAMES {
                     retire(stage);
                 }
             }
         }
         self.active = count;
-        self.frame = self.frame.wrapping_add(frames);
+        self.frame = now.wrapping_add(frames);
     }
 }
 

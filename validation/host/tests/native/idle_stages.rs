@@ -614,3 +614,60 @@ fn brief_cutoff_pulses_release_silent_poles_and_preserve_the_live_channel() {
         }
     }
 }
+
+#[test]
+fn distance_reseeds_only_the_stages_that_were_idle() {
+    for name in ["FastDistance", "Ultralight", "Ultralight2"] {
+        let d = find(name);
+        for render in [Vst3::process, Vst3::process_f32] {
+            for (rate, gap, expired) in [
+                (44_100., 2047, false),
+                (44_100., 2048, true),
+                (192_000., 16, false),
+                (192_000., 2048, true),
+            ] {
+                for distance in [0.15, 1.] {
+                    let mut p = load_small(d);
+                    // Listen to the direct path in both rooms.
+                    let mut controls = vec![0.; d.params.len()];
+                    let slot = controls.len() - 1;
+                    controls[slot] = distance;
+                    render(
+                        &mut p,
+                        rate,
+                        &controls,
+                        &mut [0.5; 1024],
+                        &mut [-0.25; 1024],
+                    );
+                    controls[slot] = 0.;
+                    let mut remaining = gap;
+                    while remaining > 0 {
+                        let n = remaining.min(1024);
+                        render(
+                            &mut p,
+                            rate,
+                            &controls,
+                            &mut [0.; 1024][..n],
+                            &mut [-0.25; 1024][..n],
+                        );
+                        remaining -= n;
+                    }
+                    controls[slot] = distance;
+                    let mut left = [0.; 256];
+                    let mut right = [-0.25; 256];
+                    render(&mut p, rate, &controls, &mut left, &mut right);
+                    let peak = left.into_iter().map(f64::abs).fold(0., f64::max);
+                    let pass = if expired { peak < 1e-6 } else { peak > 0.20 };
+                    assert!(
+                        pass,
+                        "{name} at {rate}, distance {distance}, gap {gap} returned {peak}"
+                    );
+                    assert!(
+                        right.iter().all(|x| (x + 0.25).abs() < 1e-6),
+                        "{name} live channel at {rate}"
+                    );
+                }
+            }
+        }
+    }
+}

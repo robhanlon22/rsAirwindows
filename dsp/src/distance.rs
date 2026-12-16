@@ -27,6 +27,8 @@ pub struct Distance {
     average: [f32; 2],
     history: [[f32; STAGES]; 2],
     initialized: usize,
+    stages: crate::stages::Depth<STAGES>,
+    skipped: usize,
 }
 
 impl Default for Distance {
@@ -38,6 +40,8 @@ impl Default for Distance {
             average: [0.0; 2],
             history: [[0.0; STAGES]; 2],
             initialized: 0,
+            stages: Default::default(),
+            skipped: 0,
         }
     }
 }
@@ -49,20 +53,32 @@ impl Distance {
             self.phase = 0.0;
             true
         } else {
+            self.skipped += 1;
             false
         }
     }
 
+    #[inline]
+    fn select(&mut self, steps: usize) {
+        let gap = std::mem::take(&mut self.skipped);
+        // Stages are a prefix. Every stage past an expired one has
+        // also been bypassed for at least as long.
+        self.stages.advance_after_gap(steps, gap, 1, |i| {
+            self.initialized = self.initialized.min(i);
+        });
+    }
+
     fn active_history(&mut self, ch: usize, steps: usize, sample: f32) -> &mut [f32] {
-        // The original seeds new stages once, keeping their histories when
-        // distance decreases and later returns to an earlier setting.
+        // Seed a returning stage just like a new stage, leaving the
+        // histories of active and briefly bypassed stages alone.
         if steps > self.initialized {
-            self.history[ch][self.initialized..].fill(sample);
+            self.history[ch][self.initialized..steps].fill(sample);
         }
         &mut self.history[ch][..steps]
     }
 
     pub fn push(&mut self, input: [f64; 2], depth: &Depth) {
+        self.select(depth.steps);
         self.previous = self.current;
         for (ch, dry) in input.into_iter().enumerate() {
             let average = (dry + f64::from(self.average[ch])) * 0.5;
@@ -86,6 +102,7 @@ impl Distance {
     // average before feeding the next stage. midpoint also handles pairs
     // whose sum exceeds the float range.
     pub fn push_f32(&mut self, input: [f32; 2], depth: &Depth) {
+        self.select(depth.steps);
         self.previous = self.current;
         for (ch, dry) in input.into_iter().enumerate() {
             self.average[ch] = dry.midpoint(self.average[ch]);
@@ -150,6 +167,48 @@ mod tests {
         assert_eq!(filter.frame(), [peak, -peak]);
         assert!(!filter.advance(0.5));
         assert_eq!(filter.frame(), [0.0; 2]);
+    }
+
+    #[test]
+    fn a_shallow_visit_cannot_extend_a_deeper_stages_lifetime() {
+        let mut filter = Distance::default();
+        let both = Depth {
+            steps: 2,
+            fraction: 0.,
+        };
+        let first = Depth {
+            steps: 1,
+            fraction: 0.,
+        };
+        let off = Depth::new(0.);
+        filter.push([1., -1.], &both);
+        for _ in 0..2047 {
+            filter.push([0.; 2], &off);
+        }
+        filter.push([0.; 2], &first);
+        // The inner stage was used one frame before it would expire.
+        assert_eq!(filter.current, [0.5, -0.5]);
+        filter.push([0.; 2], &both);
+        assert_eq!(filter.current, [0.25, -0.25]);
+    }
+
+    #[test]
+    fn skipped_frames_count_toward_the_next_internal_update() {
+        let mut filter = Distance::default();
+        let on = Depth {
+            steps: 1,
+            fraction: 0.,
+        };
+        filter.push([1., -1.], &on);
+        for _ in 0..2047 {
+            filter.push([0.; 2], &Depth::new(0.));
+        }
+        assert!(!filter.advance(0.5));
+        assert!(filter.advance(0.5));
+        filter.push_f32([0.125, -0.25], &on);
+        // A fresh stage starts at the incoming level, including after a
+        // precision change. Starting it at zero would halve the first sample.
+        assert_eq!(filter.current, [0.125, -0.25]);
     }
 
     #[test]
