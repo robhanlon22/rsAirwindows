@@ -1,0 +1,100 @@
+//! Changes to an effect's internal units must not amplify stored audio.
+use super::{Vst3, find, load_small};
+
+#[test]
+fn a_distant_note_keeps_its_level_as_the_source_moves_away() {
+    let mut p = load_small(find("Distance"));
+    for rate in [44100., 96000., 192000.] {
+        for render in [Vst3::process, Vst3::process_f32] {
+            p.reset();
+            let mut l = [0.125; 1024];
+            let mut r = [-0.0625; 1024];
+            render(&mut p, rate, &[0., 1.], &mut l, &mut r);
+            let end = [l[1023], r[1023]];
+            l.fill(0.);
+            r.fill(0.);
+            render(&mut p, rate, &[1., 1.], &mut l, &mut r);
+            for (tail, last) in [&l, &r].into_iter().zip(end) {
+                assert!(last.abs() > 0.05);
+                assert!(
+                    (tail[0] - last).abs() < 0.001,
+                    "{rate} Hz, {last} to {}",
+                    tail[0]
+                );
+                assert!(tail.iter().all(|x| x.abs() < last.abs() + 0.001));
+            }
+        }
+    }
+}
+
+#[test]
+fn changing_coils2_drive_or_bandwidth_does_not_undo_saturation() {
+    let mut p = load_small(find("Coils2"));
+    for (amplitude, before, after) in [
+        (0.0001, [0.99, 0.5, 1.], [0., 0.5, 1.]),
+        (0.125, [0., 0.25, 1.], [0., 1., 1.]),
+        (0.125, [0.99, 0., 1.], [0., 1., 1.]),
+    ] {
+        for rate in [44100., 96000., 192000.] {
+            for render in [Vst3::process, Vst3::process_f32] {
+                p.reset();
+                let mut l = [amplitude; 1024];
+                let mut r = [-amplitude; 1024];
+                render(&mut p, rate, &before, &mut l, &mut r);
+                for _ in 0..8 {
+                    l.fill(0.);
+                    r.fill(0.);
+                    render(&mut p, rate, &after, &mut l, &mut r);
+                    assert!(
+                        l.iter().chain(&r).all(|x| x.abs() < 2.5 * amplitude),
+                        "{rate} Hz, {before:?} to {after:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn shrinking_the_dark_noise_reservoir_does_not_burst_or_shift_dc() {
+    let mut p = load_small(find("DarkNoise"));
+    for dark in [0., 1.] {
+        for render in [Vst3::process, Vst3::process_f32] {
+            p.reset();
+            let mut sum = [0.; 2];
+            let mut energy = [0.; 2];
+            for block in 0..92 {
+                let frequency = if block < 12 { 1. } else { 0. };
+                let mut left = [0.; 1024];
+                let mut right = left;
+                render(
+                    &mut p,
+                    44100.,
+                    &[frequency, dark, 1., 1.],
+                    &mut left,
+                    &mut right,
+                );
+                for (ch, lane) in [&left, &right].into_iter().enumerate() {
+                    assert!(
+                        lane.iter().all(|s| s.abs() < 0.7),
+                        "Dark {dark}, block {block}"
+                    );
+                    // Measure 65,536 samples once only two bins remain.
+                    if block >= 28 {
+                        for &x in lane {
+                            sum[ch] += x;
+                            energy[ch] += x * x;
+                        }
+                    }
+                }
+            }
+            for ch in 0..2 {
+                assert!((sum[ch] / 65536.).abs() < 0.005, "offset on channel {ch}");
+                assert!(
+                    energy[ch] / 65536. > 0.005,
+                    "lost the noise on channel {ch}"
+                );
+            }
+        }
+    }
+}

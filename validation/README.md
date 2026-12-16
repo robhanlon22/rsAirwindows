@@ -156,7 +156,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Baxandall, Baxandall2, Baxandall3 and DubPlate2 | Keep the original biquads and convert the sum and difference of their two state values when the shelf changes. Reduce stored levels on a gain increase. Rust uses normalized integrators throughout. |
 | Discontinuity, Distance3, ConsoleXChannel, ConsoleXPre, ConsoleXBuss, kCathedral3, kGuitarHall, Discontapeity, ConsoleHChannel, ConsoleHPre, ConsoleX2Channel and ConsoleX2Pre | Convert every delay line when Top dB or More changes. Rust converts the two samples at each read head before interpolation. |
 | Disintegrate | Retain the full read window at short BufSize, retire idle layers and release a closed output filter. Preserve levels when Top dB changes. The reference converts the full buffer, while Rust converts only the taps it reads. |
-| Distance | Rescale the last sample and slope by the ratio of the new slew scale to the previous one. The two postfilters already store unscaled audio. |
+| Coils2 | Derive the change in band-pass gain from the center frequency and Q. Convert the low-pass delays and hysteresis when Saturate changes. |
+| DarkNoise | Recompute the sum of the surviving noise samples as the reservoir shrinks. Use the number of remaining samples to set the gain. The Rust loop removes just one contribution per frame. |
+| Distance | Convert the last sample and slope into the new slew units. Account for an increase in makeup gain in both the detector and the two postfilters. |
 | Distance2 | Remove the zero-input response of the asymmetric drive after matching its slew limits, gain and smoothing. |
 | EveryConsole | Scale the normalized selector before the integer conversion so all twelve consoles are audible. |
 | Fracture2 | Skip interpolation for each unchanged control. A tiny rounding error in Drive can reverse the final wave at high Fractre settings. |

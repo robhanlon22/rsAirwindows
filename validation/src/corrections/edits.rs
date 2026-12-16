@@ -889,21 +889,68 @@ fn levels(name: &str) -> &'static [Edit] {
             }
             int dscBuf =",
         )],
-        // Each reference process runs one rate and one Distance instance.
-        // The postfilters already use unscaled samples.
+        // Each reference process runs one rate and one instance.
         "Distance" => &[(
-            "softslew *= overallscale;",
-            r"softslew *= overallscale;
+            "double levelcorrect = 1.0 + (softslew / 6.0);",
+            r"double levelcorrect = 1.0 + (softslew / 6.0);
             static double previousSlew = softslew;
             if (softslew != previousSlew) {
-                const double scale = softslew / previousSlew;
+                const double keep = fmin(1., (1. + previousSlew/6.) / levelcorrect);
+                const double scale = keep * softslew / previousSlew;
                 lastL *= scale;
                 clampL *= scale;
                 lastR *= scale;
                 clampR *= scale;
+                prevresultL *= keep;
+                prevresultR *= keep;
+                thirdresultL *= keep;
+                thirdresultR *= keep;
                 previousSlew = softslew;
             }",
         )],
+        // Derive the ratio of the old and new 600 Hz bandwidths
+        // from the frequency and Q. Rust uses the first numerator tap.
+        "Coils2" => &[(
+            "double wet = C;",
+            r"double wet = C;
+            static double previousQ = biquadA[1], previousScale = distScaling;
+            const double halfSine = sin(2 * M_PI * biquadA[0]) / 2;
+            const double band = fmin(1., (previousQ + halfSine) / (biquadA[1] + halfSine));
+            const double drive = previousScale / distScaling;
+            for (int i = 7; i <= 10; ++i) {
+                biquadA[i] *= band;
+                biquadB[i] *= drive;
+            }
+            hysteresisL = std::clamp(hysteresisL * drive, -1.571, 1.571);
+            hysteresisR = std::clamp(hysteresisR * drive, -1.571, 1.571);
+            previousQ = biquadA[1];
+            previousScale = distScaling;",
+        )],
+        // The offline host can sum all surviving bins. The real-time
+        // kernel subtracts just the one that leaves the active prefix.
+        "DarkNoise" => &[
+            (
+                "outputNoiseL = ((outputNoiseL-0.5)*(1.0-(1.0/freq)))+0.5;\n\t\t\t\
+                outputNoiseR = ((outputNoiseR-0.5)*(1.0-(1.0/freq)))+0.5;\n\t\t\t\
+                rL[freq] = 0.5;\n\t\t\trR[freq] = 0.5;\n\t\t\tfreq--;",
+                r"--freq;
+                rL[freq] = rR[freq] = 0.5;
+                outputNoiseL = outputNoiseR = 0.5;
+                for (int bin = 0; bin < freq; ++bin) {
+                    outputNoiseL += rL[bin] - 0.5;
+                    outputNoiseR += rR[bin] - 0.5;
+                }
+                volumeScale = 1.0 / sqrt(freq);",
+            ),
+            (
+                "int replacementBinL = randyL * freq;",
+                "int replacementBinL = std::min(freq - 1, int(randyL * freq));",
+            ),
+            (
+                "int replacementBinR = randyR * freq;",
+                "int replacementBinR = std::min(freq - 1, int(randyR * freq));",
+            ),
+        ],
         "Pafnuty" | "Pafnuty2" => &[
             (
                 "inP2 = inputSampleL * inputSampleL;",
