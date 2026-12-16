@@ -29,7 +29,8 @@ impl Kernel<3> for State {
         use std::f64::consts::FRAC_PI_2;
         let [input, treble, bass] = params.map(f64::from);
         let gain = (input * 2.0).powf(2.0);
-        let settings = Shelves::quadratic(sample_rate, treble, bass);
+        self.tone
+            .tune(Shelves::quadratic(sample_rate, treble, bass));
         for (l, r) in left.iter_mut().zip(right) {
             let input = self
                 .noise
@@ -37,7 +38,7 @@ impl Kernel<3> for State {
                 .map(|x| (x * gain).clamp(-FRAC_PI_2, FRAC_PI_2).sin());
             let frame = self
                 .tone
-                .process(input, &settings)
+                .process(input)
                 .map(|x| x.clamp(-0.99999, 0.99999).asin());
             [*l, *r] = self.noise.output(frame, precision);
         }

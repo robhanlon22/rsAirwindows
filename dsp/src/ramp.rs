@@ -7,6 +7,12 @@ pub struct Ramp {
 }
 
 impl Ramp {
+    /// Evaluate a precomputed difference (previous minus target).
+    #[inline]
+    pub(crate) fn at_delta(self, target: f64, difference: f64) -> f64 {
+        difference.mul_add(self.remaining, target)
+    }
+
     #[inline]
     pub fn between(self, previous: f64, target: f64) -> f64 {
         // Keep this form to preserve rounding in automated filter coefficients.

@@ -2,6 +2,25 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Filter sweeps and changes in drive
+
+The [native control tests](validation/host/tests/native/control_tails.rs) change one setting as a note ends. The left channel switches from a sine to alternating samples at 0.125. The right channel ends on a different sine. Each control in a separate sweep of 20 processors took 12 steps at six rates and both precisions, for 34,848 cases. These are the largest absolute samples in the first 1,024 frames of silence for each control.
+
+| Control | Before | After |
+| --- | ---: | ---: |
+| Isolator2 Freq | 455.087 | 0.171 |
+| Isolator3 Q | 0.955 | 0.174 |
+| ConsoleXBuss Highpas | 5.347 | 0.115 |
+| ConsoleXBuss Top dB | 266.753 | 0.084 |
+| ConsoleXPre Top dB | 158.214 | 0.050 |
+| Discontinuity Top dB | 248.517 | 0.079 |
+| ConsoleHPre More | 1.082 | 0.248 |
+| Baxandall2 Bass | 17.931 | 1.854 |
+
+The worst old Baxandall2 step, from 0.000051 to 1, now peaks at 0.123. The largest remaining tail followed a 1.955 peak with Bass at +24 dB and almost no change in that setting. Real EQ boosts can exceed full scale.
+
+At steady settings, 1,122 of 1,440 paired renders matched bit for bit. The largest absolute difference was `6.4e-12` in double and `7.46e-9` in float. The [integrator tests](dsp/src/filters/integrator.rs) also compare both pass types to the direct biquads and check that a silent stage cannot gain energy as its poles move. The [delay test](dsp/src/propagation.rs) reads two taps written at different gains across a wrap.
+
 ## BezEQ2 band levels
 
 The [delay tests](validation/host/tests/native/delay_history.rs) change Mid from just above the original division threshold to full gain. I also checked 72 switches with a 0.125 alternating input followed by silence, six rates and both precisions. The largest absolute sample on raising Mid fell from 5,446.596 to 0.250431. Setting Mid to zero still passes highs. The first sample now survives with both crossovers at their shortest delays.
@@ -543,12 +562,12 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 541 | 3.6864e-11 | 530 | 4.8169e-8 |
-| Release | 521 | 6.4449e-10 | 529 | 4.8169e-8 |
+| Debug | 537 | 3.6864e-11 | 526 | 4.8169e-8 |
+| Release | 517 | 6.4449e-10 | 525 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 173 effects in the double and AU profile and 168 in the single profile, 178 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 180 effects in the double and AU profile and 175 in the single profile, 185 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

@@ -18,6 +18,7 @@ pub mod crossover;
 pub mod crush;
 pub mod drive;
 pub mod holt;
+pub(crate) mod integrator;
 pub mod kalman;
 pub mod limits;
 pub mod parametric;

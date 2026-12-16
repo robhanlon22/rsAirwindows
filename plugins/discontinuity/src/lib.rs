@@ -14,7 +14,7 @@ impl Channel {
     fn process(&mut self, input: f64, gain: f64) -> f64 {
         let mut signal = (input * gain).clamp(-0.222, 0.222);
         for delay in &mut self.0 {
-            signal = delay.process(signal);
+            signal = delay.process_scaled(signal, gain);
         }
         signal / gain
     }

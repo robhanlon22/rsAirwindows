@@ -6,8 +6,10 @@ mod cuts;
 mod delays;
 mod dub;
 mod edits;
+mod levels;
 mod listening;
 mod precision;
+mod retuning;
 mod startup;
 #[cfg(test)]
 mod tests;
@@ -173,6 +175,12 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     crush::apply(name, source)?;
     x2::apply(name, source)?;
     cuts::apply(name, source)?;
+    if let Some(filter) = retuning::filter(name) {
+        filter.apply(name, source)?;
+    }
+    if let Some(delays) = levels::delays(name) {
+        delays.apply(name, source)?;
+    }
     if let Some(correct) = delays::for_processor(name) {
         correct(source)?;
     }
@@ -283,6 +291,8 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
             || crush::applies(name)
             || x2::applies(name)
             || cuts::filter(name).is_some()
+            || retuning::filter(name).is_some()
+            || levels::delays(name).is_some()
             || delays::for_processor(name).is_some()
             || startup::controls(name).is_some()
             || startup::block_ramp(name)

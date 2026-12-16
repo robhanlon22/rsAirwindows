@@ -31,7 +31,7 @@ impl Kernel<3> for State {
     ) {
         let [input, treble, bass] = params.map(f64::from);
         let gain = (input * 2.0).powf(2.0);
-        let tone = Shelves::quadratic(rate, treble, bass);
+        self.tone.tune(Shelves::quadratic(rate, treble, bass));
         let scale = math::scale(rate);
         let settings = Settings {
             side: 0.01862 / scale,
@@ -46,7 +46,7 @@ impl Kernel<3> for State {
                 .map(|x| (x * gain).clamp(-FRAC_PI_2, FRAC_PI_2).sin());
             let decoded = self
                 .tone
-                .process(encoded, &tone)
+                .process(encoded)
                 .map(|x| x.clamp(-0.99999, 0.99999).asin());
             let frame = self.cutter.process(decoded, &settings);
             [*l, *r] = self.noise.output(frame, precision);

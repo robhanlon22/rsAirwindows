@@ -144,8 +144,7 @@ impl Channel {
             if P::EXTRA_FILTER && i != 0 {
                 filtered = self.filters[i][1].process(filtered, tuning.damping);
             }
-            let limited = (filtered * tuning.gain).clamp(-0.222, 0.222);
-            self.feedback[i] = self.delays[i].process(limited) / tuning.gain;
+            self.feedback[i] = self.delays[i].limited(filtered, tuning.gain);
         }
     }
 }

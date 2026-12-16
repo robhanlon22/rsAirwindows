@@ -26,9 +26,7 @@ impl Stage {
             self.previous = driven;
         }
         self.filtered = (driven / output + self.filtered * weight) / (weight + 1.0);
-        self.delay
-            .process((self.filtered * gain).clamp(-0.222, 0.222))
-            / gain
+        self.delay.limited(self.filtered, gain)
     }
 }
 

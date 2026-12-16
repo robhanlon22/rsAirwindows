@@ -5,6 +5,7 @@ use crate::{
     biquad::TransposedState,
     clip,
     filters::{Coefficients, Lowpass, angle},
+    propagation::Discontinuity,
     ramp::Ramp,
     stages::Idle,
 };
@@ -44,29 +45,12 @@ impl Averages {
     }
 }
 
-const DELAY: i32 = 256;
-
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct TapeChannel {
     before: Averages,
     after: Averages,
     last: f64,
-    samples: Box<[f64]>,
-    cursor: i32,
-    position: f64,
-}
-
-impl Default for TapeChannel {
-    fn default() -> Self {
-        Self {
-            before: Averages::default(),
-            after: Averages::default(),
-            last: 0.0,
-            samples: vec![0.0; DELAY as usize].into_boxed_slice(),
-            cursor: 1,
-            position: 0.0,
-        }
-    }
+    delay: Box<Discontinuity<256>>,
 }
 
 impl TapeChannel {
@@ -74,23 +58,7 @@ impl TapeChannel {
         self.before = Averages::default();
         self.after = Averages::default();
         self.last = 0.0;
-        self.samples.fill(0.0);
-        self.cursor = 1;
-        self.position = 0.0;
-    }
-
-    fn discontinuity(&mut self, sample: f64, gain: f64) -> f64 {
-        let x = sample * gain;
-        self.samples[self.cursor as usize] = x;
-        self.position = (self.position * 0.5 + (x * (x * 0.25 - 0.5) * 0.5).abs()).min(1.0);
-        let delay = self.position * f64::from(DELAY);
-        let offset = delay.floor() as i32;
-        let fraction = delay - f64::from(offset);
-        let read = self.cursor - offset;
-        let first = self.samples[read.rem_euclid(DELAY) as usize];
-        let second = self.samples[(read - 1).rem_euclid(DELAY) as usize];
-        self.cursor = (self.cursor + 1) % DELAY;
-        (first * (1.0 - fraction) + second * fraction) / gain
+        *self.delay = Discontinuity::default();
     }
 
     #[inline(always)]
@@ -102,7 +70,9 @@ impl TapeChannel {
         let wet = 1.0 - (1.0 - slew - slew);
         self.last = dark;
         let mixed = input * (1.0 - wet) + dark * wet;
-        let saturated = clip::soft_saturate(self.discontinuity(mixed, settings.discontinuity));
+        let drive = settings.discontinuity;
+        let delayed = self.delay.process_scaled(mixed * drive, drive) / drive;
+        let saturated = clip::soft_saturate(delayed);
         let smoothed = self.after.process(saturated, cursor, settings.spacing);
         saturated * (1.0 - wet) + smoothed * wet
     }
@@ -591,9 +561,9 @@ mod tests {
         let bypass = TapeSettings::new(0.5, 0.0, 2.0);
         assert_eq!(tape.process([0.2, 0.3], &bypass), [0.4, 0.6]);
         assert_eq!(tape.cursor, 1);
-        let storage = tape.channels[0].samples.as_ptr();
+        let storage = std::ptr::from_ref(tape.channels[0].delay.as_ref());
         tape.reset();
-        assert_eq!(storage, tape.channels[0].samples.as_ptr());
+        assert_eq!(storage, std::ptr::from_ref(tape.channels[0].delay.as_ref()));
         let input = [0.25, -0.5];
         assert_eq!(
             tape.process(input, &active),
