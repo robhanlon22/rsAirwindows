@@ -173,3 +173,43 @@ fn either_input_can_close_lr_convolve3_without_amplifying_noise() {
         }
     }
 }
+
+#[test]
+fn compresaturator_at_full_expand_keeps_the_current_peak() {
+    for render in [Vst3::process, Vst3::process_f32] {
+        let mut p = load_small(find("Compresaturator"));
+        // Give the randomized window time to grow to all 5,000 samples.
+        for _ in 0..40 {
+            render(
+                &mut p,
+                44_100.,
+                &[0.5, 0., 1., 1., 1.],
+                &mut [0.; 1000],
+                &mut [0.; 1000],
+            );
+        }
+        let controls = [0.5, 1., 1., 1., 1.];
+        let mut left = [0.75; 2];
+        let mut right = [-0.75; 2];
+        render(&mut p, 44_100., &controls, &mut left[..1], &mut right[..1]);
+        render(&mut p, 44_100., &controls, &mut left[1..], &mut right[1..]);
+
+        let first = 0.75_f64.sin();
+        let strength = 2. + 5000. / 3000. * 2.;
+        let spill = ((0.75 - first) * strength) as f32;
+        let gain = 1. / (1. + f64::from(spill) / 5000. * strength);
+        let second = (0.75 * gain).sin();
+        for (frame, expected) in [first, second].into_iter().enumerate() {
+            assert!(
+                (left[frame] - expected).abs() < 1e-6,
+                "left frame {frame}: {}",
+                left[frame]
+            );
+            assert!(
+                (right[frame] + expected).abs() < 1e-6,
+                "right frame {frame}: {}",
+                right[frame]
+            );
+        }
+    }
+}

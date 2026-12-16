@@ -14,7 +14,9 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
     ],
 );
 
+pub(super) const MAX_EXPAND: usize = 5000;
+
 // The control is evaluated in float before truncation on both paths.
 pub(super) fn expansion_samples(control: f32) -> usize {
-    ((control * control * 5000.0) as usize).max(50)
+    ((control * control * MAX_EXPAND as f32) as usize).max(50)
 }

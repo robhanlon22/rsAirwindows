@@ -99,21 +99,34 @@ fn compressor_edits_require_ordered_markers() {
     let mut malformed = paths(name, &format!("{end} {start}"), &format!("{start} {end}"));
     assert!(apply_corrections(name, &mut malformed).is_err());
 
-    let double = format!("{start} dCount--; {end}");
-    let mut source = paths(
-        name,
-        &format!("int widestRange = C*C*C*5000; {start} //end pad R\n{end} dither"),
-        &double,
+    let double = format!(
+        "{start}
+        dL[dCount + 5000] = dL[dCount] = overspill * satComp;
+        padFactorL -= dL[dCount+lastWidthL];
+        if (padFactorL < 0) padFactorL = 0;
+        dR[dCount + 5000] = dR[dCount] = overspill * satComp;
+        padFactorR -= dR[dCount+lastWidthR];
+        if (padFactorR < 0) padFactorR = 0;
+        dCount--; {end}"
     );
+    let single = format!("int widestRange = C*C*C*5000; {start} //end pad R\n{end} dither");
+    let mut source = paths(name, &single, &double);
     apply_corrections(name, &mut source).expect("both ordered envelope blocks are present");
-    assert_eq!(
-        source,
-        paths(
-            name,
-            &format!("int widestRange = C*C*5000; {double} dither"),
-            &double
-        )
-    );
+    let (_, single_method, double_method) = vst_methods(name, &source).unwrap();
+    assert!(single_method.contains("int widestRange = C*C*5000;"));
+    assert!(single_method.contains("dither"));
+    for method in [single_method, double_method] {
+        for lane in ['L', 'R'] {
+            let subtract = format!("padFactor{lane} -= d{lane}[dCount+lastWidth{lane}];");
+            let mirror = format!("d{lane}[dCount + 5000] = d{lane}[dCount];");
+            assert!(method.find(&subtract).unwrap() < method.find(&mirror).unwrap());
+        }
+    }
+    let missing = double.replace("if (padFactorR < 0)", "if (changed)");
+    let mut source = paths(name, &single, &missing);
+    let original = source.clone();
+    assert!(apply_corrections(name, &mut source).is_err());
+    assert_eq!(source, original);
 }
 
 #[test]

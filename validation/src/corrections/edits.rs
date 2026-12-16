@@ -198,6 +198,27 @@ fn reconstruction(name: &str) -> &'static [Edit] {
 
 fn envelopes(name: &str) -> &'static [Edit] {
     match name {
+        // The double path supplies the stereo detector to both methods.
+        // Delay only the mirror write, so the outgoing tap remains available
+        // at width 5000 even as the current sample enters the running sum.
+        "Compresaturator" => &[
+            (
+                "dL[dCount + 5000] = dL[dCount] = overspill * satComp;",
+                "const double tapLimit = std::numeric_limits<float>::max(); dL[dCount] = std::clamp(overspill * satComp, -tapLimit, tapLimit);",
+            ),
+            (
+                "if (padFactorL < 0) padFactorL = 0;",
+                "dL[dCount + 5000] = dL[dCount]; if (padFactorL < 0) padFactorL = 0;",
+            ),
+            (
+                "dR[dCount + 5000] = dR[dCount] = overspill * satComp;",
+                "dR[dCount] = std::clamp(overspill * satComp, -tapLimit, tapLimit);",
+            ),
+            (
+                "if (padFactorR < 0) padFactorR = 0;",
+                "dR[dCount + 5000] = dR[dCount]; if (padFactorR < 0) padFactorR = 0;",
+            ),
+        ],
         "LRConvolve3" => &[(
             "modulate = (iirSample*smooth)+(modulate*(1.0-smooth));",
             "modulate = (iirSample*smooth)+(modulate*(1.0-smooth)); iirSample = modulate;",

@@ -3,8 +3,8 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, clip, math, noise};
-use metadata::expansion_samples;
+use airwindows_dsp::{Kernel, Precision, clip, delay::History, math, noise};
+use metadata::{MAX_EXPAND, expansion_samples};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -16,8 +16,7 @@ struct State {
 
 #[derive(Debug)]
 struct Window {
-    samples: Box<[f32]>,
-    cursor: usize,
+    samples: History<f32, MAX_EXPAND>,
     width: usize,
     sum: f64,
 }
@@ -25,8 +24,7 @@ struct Window {
 impl Default for Window {
     fn default() -> Self {
         Self {
-            samples: vec![0.0; 5000].into_boxed_slice(),
-            cursor: 0,
+            samples: History::default(),
             width: 500,
             sum: 0.0,
         }
@@ -35,27 +33,24 @@ impl Default for Window {
 
 impl Window {
     fn reset(&mut self) {
-        self.samples.fill(0.0);
-        self.cursor = 0;
+        self.samples.reset();
         self.width = 500;
         self.sum = 0.0;
     }
 
     fn leaving(&self) -> f64 {
-        f64::from(self.samples[(self.cursor + self.width) % self.samples.len()])
+        f64::from(self.samples.at(self.width - 1))
     }
 
     fn push(&mut self, spill: f64, target: usize, seed: u32) {
-        // The mirrored line writes before reading. At the full width the
-        // current sample is also the one that leaves the window.
         // A finite input can overflow this f32 tap. Keep the running sum
         // finite when that same tap is eventually subtracted.
         let limit = f64::from(f32::MAX);
         let tap = spill.clamp(-limit, limit) as f32;
-        self.samples[self.cursor] = tap;
         self.sum += f64::from(tap);
-        let random = f64::from(seed) / noise::UINT_MAX;
-        if target as f64 * random > self.width as f64 {
+        if target > self.width
+            && target as f64 * (f64::from(seed) / noise::UINT_MAX) > self.width as f64
+        {
             self.width += 1;
         } else {
             self.sum -= self.leaving();
@@ -64,8 +59,10 @@ impl Window {
                 self.sum -= self.leaving();
             }
         }
+        // At maximum Expand the incoming and retiring samples share a
+        // slot. Preserve the oldest tap through both possible removals.
+        self.samples.push(tap);
         self.sum = self.sum.max(0.0);
-        self.cursor = self.cursor.checked_sub(1).unwrap_or(self.samples.len() - 1);
     }
 
     fn process(&mut self, input: f64, seed: u32, s: &Settings) -> f64 {
@@ -176,7 +173,7 @@ mod tests {
             width: 3,
             ..Default::default()
         };
-        let storage = window.samples.as_ptr();
+        let storage = window.samples.as_slices().0.as_ptr();
         for x in [1.0, 2.0, 3.0] {
             window.push(x, 3, 0);
         }
@@ -186,18 +183,32 @@ mod tests {
         window.push(5.0, 3, u32::MAX);
         assert_eq!((window.sum, window.width), (12.0, 3));
         window.reset();
-        assert_eq!(window.samples.as_ptr(), storage);
-        assert_eq!((window.sum, window.width, window.cursor), (0.0, 500, 0));
-        assert!(window.samples.iter().all(|&x| x == 0.0));
+        assert_eq!(window.samples.as_slices().0.as_ptr(), storage);
+        assert_eq!((window.sum, window.width), (0.0, 500));
+        let (recent, older) = window.samples.as_slices();
+        assert!(older.is_empty());
+        assert!(recent.iter().all(|&x| x == 0.));
     }
 
     #[test]
-    fn full_width_reads_the_newly_written_mirror() {
+    fn full_width_retires_old_taps_before_reusing_their_slots() {
         let mut window = Window {
             width: 5000,
             ..Default::default()
         };
-        window.push(1.0, 5000, 0);
-        assert_eq!(window.sum, 0.0);
+        window.push(1., 5000, 0);
+        window.push(2., 5000, 0);
+        window.push(4., 5000, 0);
+        assert_eq!(window.sum, 7.);
+        for _ in 3..5000 {
+            window.push(0., 5000, 0);
+        }
+        assert_eq!(window.sum, 7.);
+        window.push(8., 5000, 0);
+        assert_eq!(window.sum, 14.); // Add 8 and retire 1.
+        window.push(16., 4999, 0);
+        assert_eq!((window.sum, window.width), (24., 4999)); // Retire 2 and 4.
+        window.push(32., 5000, u32::MAX);
+        assert_eq!((window.sum, window.width), (56., 5000));
     }
 }
