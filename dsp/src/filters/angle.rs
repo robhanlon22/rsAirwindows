@@ -38,6 +38,12 @@ impl Pole {
         self.filter(input, frequency)
     }
 
+    pub(crate) fn attenuate(&mut self, gain: f64) {
+        self.position *= gain;
+        self.angle *= gain;
+    }
+
+    #[inline]
     fn release(&mut self) -> f64 {
         self.angle = math::release(self.angle);
         self.position = math::release(self.position);

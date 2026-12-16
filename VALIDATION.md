@@ -2,6 +2,20 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Guitar depth and ToTape5 head delay
+
+Briefly opening a stage every 1,024 frames used to keep old audio alive even when the rest of the channel had been silent for seconds. The [native regressions](validation/host/tests/native/idle_stages.rs) exercise a silent channel alongside a live one. All three new tests failed on the previous signed builds and passed after the changes.
+
+| Signed VST3 sweep | Earlier build | Updated build |
+| --- | --- | --- |
+| 132 guitar depth schedules with a note at or below 0.0001, followed by about 131,072 silent frames | 28 exceeded 0.00002 after 65,536 silent frames or on reopening. ChimeyGuitar2 reached 1.4514. | None exceeded 0.00002. The highest return was below 0.000003. |
+| 76 ToTape5 schedules alternating Fatter and restoring it after silence | 48 returns above 0.000001. Maximum 1.33271. | No such returns. Maximum below 0.00000006. |
+| 84 pairs of identical inputs with one render split into blocks of at most 53 frames | Three ChimeyGuitar pairs differed at 192 kHz in double precision. | All pairs matched bit for bit. |
+
+The guitar stack counts skipped samples separately for each channel after the first 2,048 silent frames. Only the bypassed stages receive that extra decay. ToTape5 measures the age of the actual write to each slot. A change in Fatter can leave a slot unread even while it lies within the selected delay.
+
+At fixed settings, five guitar processors matched over 8,372,160 stereo frames across six rates and both precisions. In ChimeyGuitar, holding Speed exactly changed rounding in 153 of 288 renders. The maximum difference over 1,674,432 stereo frames in an isolated comparison of that change was below 0.0000000000000025. High Compres in ChimeyGuitar2 and high Fatter in ToTape5 can still amplify live signals past full scale.
+
 ## ADClip9 and Pockey on quiet input
 
 All three new [clipper](validation/host/tests/native/clip_timing.rs) and [quantizer](validation/host/tests/native/automation.rs) tests failed on the previous signed builds. A separate ADClip9 sweep covered 10,368 combinations of rate, drive, mode, Noise, input and control movement. Each run lasted 256 frames with the last 128 silent. The right channel received only silence.

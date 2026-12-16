@@ -57,6 +57,10 @@ fn block_state(name: &str) -> &'static [Edit] {
             ("countdown--; //every buffer we'll do one of the recalculations for prime buffer sizes",
              "countdown--; pendingStages--; }"),
         ],
+        "ChimeyGuitar" => &[(
+             "double bezRez = (bezRezA*temp)+(bezRezB*(1.0-temp));",
+             "double bezRez = bezRezA == bezRezB ? bezRezB : (bezRezA*temp)+(bezRezB*(1.0-temp));",
+        )],
         "Fracture2" => &[
             ("double density = (densityA*temp)+(densityB*(1.0-temp));",
             "double density = densityA == densityB ? densityA : (densityA*temp)+(densityB*(1.0-temp));"),

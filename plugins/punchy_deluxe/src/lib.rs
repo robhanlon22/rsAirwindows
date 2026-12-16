@@ -36,7 +36,7 @@ impl Kernel<10> for State {
         let tuning = 0.618 + scale * 0.0055;
         let guitar::Deluxe { gains, drive, pad } = guitar::Deluxe::from_bands(params);
         let poles = (drive * 11.0) as usize;
-        self.eq.prepare(poles, left.len(), |stage| {
+        self.eq.prepare(poles, left, right, |stage| {
             for channel in &mut self.stages {
                 channel[stage] = Default::default();
             }

@@ -9,7 +9,7 @@ use crate::{biquad::TransposedState, noise};
 /// short note alive for minutes. After the ordinary ring-out period,
 /// let each skipped frame consume one frame of decay on the quiet lane.
 #[derive(Debug, Default)]
-pub(super) struct Silence([usize; 2]);
+pub(super) struct Silence([crate::stages::SilentFrames; 2]);
 
 impl Silence {
     #[inline]
@@ -19,15 +19,7 @@ impl Silence {
         idle: &mut [Direct],
         radius: impl Fn(usize) -> f64,
     ) -> [usize; 2] {
-        let elapsed = std::array::from_fn(|ch| {
-            let frames = &mut self.0[ch];
-            if input[ch].abs() >= noise::DENORMAL_THRESHOLD {
-                *frames = 0;
-                return 0;
-            }
-            *frames = frames.saturating_add(1);
-            frames.saturating_sub(crate::stages::HISTORY_FRAMES)
-        });
+        let elapsed = std::array::from_fn(|ch| self.0[ch].advance(input[ch]));
         if elapsed != [0, 0] {
             for (i, stage) in idle.iter_mut().enumerate() {
                 stage.decay(elapsed, radius(i));

@@ -1,7 +1,8 @@
 //! The guitar models split each stage into successive residual bands.
 use crate::{
     filters::angle::{Bank, Pole},
-    stages::Depth,
+    math,
+    stages::{Depth, HISTORY_FRAMES, SilentFrames},
 };
 
 pub mod amp;
@@ -12,6 +13,8 @@ pub mod amp;
 pub struct Stack<const N: usize, const STAGES: usize = 20> {
     stages: Box<[[[Pole; 2]; N]]>,
     depth: Depth<STAGES>,
+    silence: [SilentFrames; 2],
+    skipped: [[usize; 2]; STAGES],
 }
 
 impl<const N: usize, const STAGES: usize> Default for Stack<N, STAGES> {
@@ -19,6 +22,8 @@ impl<const N: usize, const STAGES: usize> Default for Stack<N, STAGES> {
         Self {
             stages: vec![[[Pole::default(); 2]; N]; STAGES].into_boxed_slice(),
             depth: Depth::default(),
+            silence: Default::default(),
+            skipped: [[0; 2]; STAGES],
         }
     }
 }
@@ -26,16 +31,57 @@ impl<const N: usize, const STAGES: usize> Stack<N, STAGES> {
     pub fn clear(&mut self) {
         self.stages.fill([[Pole::default(); 2]; N]);
         self.depth = Depth::default();
+        self.silence = Default::default();
+        self.skipped.fill([0; 2]);
     }
 
     /// Models with variable depth call this once per block,
     /// including blocks with zero stages. Retire any associated shaper state
     /// at the same time as the band histories.
-    pub fn prepare(&mut self, count: usize, frames: usize, mut retire: impl FnMut(usize)) {
-        self.depth.advance(count, frames, |stage| {
+    pub fn prepare(
+        &mut self,
+        count: usize,
+        left: &[f64],
+        right: &[f64],
+        mut retire: impl FnMut(usize),
+    ) {
+        let previous = self.depth.active_count();
+        self.depth.advance(count, left.len(), |stage| {
             self.stages[stage] = [[Pole::default(); 2]; N];
+            self.skipped[stage] = [0; 2];
             retire(stage);
         });
+        // One frame at high drive can keep reopening a stage before it
+        // expires. Accumulate missed decay and apply it once on return.
+        for stage in previous..count {
+            self.resume(stage);
+        }
+        for (ch, input) in [left, right].into_iter().enumerate() {
+            let elapsed = self.silence[ch].count_block(input);
+            if elapsed == 0 {
+                continue;
+            }
+            for stage in &mut self.skipped[count..] {
+                stage[ch] = stage[ch].saturating_add(elapsed);
+            }
+        }
+    }
+
+    fn resume(&mut self, stage: usize) {
+        for (ch, frames) in std::mem::take(&mut self.skipped[stage])
+            .into_iter()
+            .enumerate()
+        {
+            if frames == 0 {
+                continue;
+            }
+            // Longer gaps were already cleared by Depth::advance.
+            debug_assert!(frames < HISTORY_FRAMES);
+            let gain = math::release(1.0).powi(frames as i32);
+            for pair in &mut self.stages[stage] {
+                pair[ch].attenuate(gain);
+            }
+        }
     }
 
     #[inline]
@@ -240,6 +286,29 @@ mod tests {
         stack.clear();
         assert_eq!(stack.stages.as_ptr(), address);
         assert_eq!(stack.equalize(2, impulse, &gains, 0.8, 0.65), first);
+    }
+
+    #[test]
+    fn intermittent_drive_releases_only_the_channel_without_input() {
+        let mut stack = Stack::<1, 1>::default();
+        let gains = [0., 1.];
+        stack.prepare(1, &[1.], &[1.], |_| {});
+        stack.equalize(0, [1.; 2], &gains, 0.5, 0.5);
+        let mut live_pole = stack.stages[0][0][1];
+        // Keep the right input live while bypassing the sole stage.
+        for _ in 0..5 {
+            stack.prepare(0, &[0.; 1023], &[0.1; 1023], |_| {});
+            stack.prepare(1, &[0.], &[0.1], |_| {
+                panic!("brief bypass must keep history")
+            });
+            stack.equalize(0, [0.; 2], &gains, 0.5, 0.5);
+            live_pole.filter(0., 0.5);
+        }
+        let [quiet, live] = stack.equalize(0, [0.; 2], &gains, 0.5, 0.5);
+        let unchanged = live_pole.filter(0., 0.5);
+        assert_ne!(unchanged, 0.);
+        assert_eq!(live, unchanged);
+        assert!(quiet.abs() < live.abs() * 1e-8);
     }
 
     #[test]

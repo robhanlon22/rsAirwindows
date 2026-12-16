@@ -76,23 +76,26 @@ impl Flutter {
 struct HeadDelay {
     // floor(1.3 * 2.2 * 192000 / 44100) = 12, inclusive.
     history: [f64; 13],
-    depth: stages::Depth<13>,
+    written: [usize; 13],
+    frame: usize,
     cursor: usize,
 }
 
 impl HeadDelay {
-    fn retune(&mut self, last: usize, frames: usize) {
-        // Preserve quick changes in Fatter while retiring slots that have
-        // stayed outside the delay long enough to hold a previous note.
-        self.depth.active(&mut self.history, last + 1, frames);
-    }
-
     fn process(&mut self, head: f64, last: usize) -> f64 {
         // Retuning can leave the old write slot beyond the new end. Wrap just
         // the read head, retaining the write for when the delay grows again.
         let next = self.cursor.checked_sub(1).unwrap_or(last).min(last);
+        // A slot can lie within the selected delay on every other
+        // frame and still go untouched if the cursor keeps wrapping.
+        // Measure its age from the last write, independent of Fatter.
+        if self.frame.wrapping_sub(self.written[next]) > stages::HISTORY_FRAMES {
+            self.history[next] = 0.;
+        }
         let stored = noise::flush_tiny(head - self.history[next] * HEAD_GAIN);
         self.history[self.cursor] = stored;
+        self.written[self.cursor] = self.frame;
+        self.frame = self.frame.wrapping_add(1);
         self.cursor = next;
         // At length zero the return is the sample we just wrote.
         stored + self.history[next]
@@ -163,9 +166,6 @@ impl Kernel<6> for State {
             step: 0.005 / scale,
             acceleration: 0.0006 * depth / scale,
         };
-        for channel in &mut self.channels {
-            channel.delay.retune(tone.delay, left.len());
-        }
         for (l, r) in left.iter_mut().zip(right) {
             let dry = [*l, *r].map(noise::flush_tiny);
             let random = f64::from(self.noise.left) / noise::UINT_MAX;
@@ -198,15 +198,29 @@ mod tests {
     }
 
     #[test]
-    fn a_shorter_head_delay_retires_only_inactive_slots() {
-        let mut delay = HeadDelay::default();
-        delay.retune(12, 1);
-        delay.history.fill(0.25);
-        delay.retune(2, 1024);
-        delay.retune(5, 1024);
-        delay.retune(12, 1);
-        assert_eq!(delay.history[..6], [0.25; 6]);
-        assert_eq!(delay.history[6..], [0.; 7]);
+    fn only_slots_unwritten_through_the_timeout_expire() {
+        for age in [stages::HISTORY_FRAMES, stages::HISTORY_FRAMES + 1] {
+            let mut delay = HeadDelay {
+                frame: 3,
+                ..Default::default()
+            };
+            delay.history[12] = 0.25;
+            delay.written[12] = delay.frame.wrapping_sub(age);
+            delay.history[11] = 0.5;
+            delay.written[11] = delay.frame;
+            let first = delay.process(0., 12);
+            let second = delay.process(0., 12);
+            let gain = 1.0 - HEAD_GAIN;
+            assert_eq!(
+                first,
+                if age > stages::HISTORY_FRAMES {
+                    0.
+                } else {
+                    0.25 * gain
+                }
+            );
+            assert_eq!(second, 0.5 * gain);
+        }
     }
 
     #[test]

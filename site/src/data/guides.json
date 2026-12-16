@@ -79,7 +79,7 @@
   "ChannelX": "Try a line with long low notes. Compare Console Type at low Drive to hear the high-pass stage, then turn Drive up and check whether the harmonics change the apparent level of the bass.",
   "ChimeyDeluxe": "Begin with all ten bands centered and raise Pick a little on a clean guitar arpeggio. The strongest boost also changes the drive into the compressors, so check how the chord sustains after each EQ adjustment.",
   "ChimeyGuitar": "Raise Compres gradually on a clean, picked chord and adjust Speed while the notes ring. As you add more compression stages the EQ repeats too, so revisit Presnce and High if the attack gets brittle.",
-  "ChimeyGuitar2": "Try Compres at 0.6 on a part with hard accents and soft notes. Compare Speed at 0.3 and 0.8 to hear how the revised compressor recovers after each accent, then trim Output to match bypass.",
+  "ChimeyGuitar2": "Start with Compres at 0.6 and compare Speed at 0.3 and 0.8 on a picked phrase. Lower Output before pushing Compres higher. At maximum it can drive even quiet notes past full scale.",
   "Chorus": "Hold a clean guitar chord and set Dry/Wet to 1 to hear the pitch move on its own. Set the sweep with Speed and Range, then bring Dry/Wet back toward 0.5 to hear the voices beat together.",
   "ChorusEnsemble": "Start at a short Range with Dry/Wet near 0.8. Raise Range on a held chord until the four moving delays begin to sound like separate voices. Check the setting on a short note too.",
   "ChromeOxide": "Loop a steady kick with open hi-hats. Push Intense above 0.5 and move Bias in small steps to hear the top end wobble. Compare at a lower input level if the kick distorts when you push Intense.",

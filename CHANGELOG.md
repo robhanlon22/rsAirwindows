@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **ChimeyGuitar, ChimeyGuitar2, PointyDeluxe, PointyGuitar, PunchyDeluxe and PunchyGuitar** let bypassed EQ stages decay after silence even when short bursts of drive keep reopening them. ChimeyGuitar also holds Speed steady across host buffer sizes.
+- **ToTape5** no longer replays old head resonance after rapid Fatter changes leave a delay slot untouched.
+
 - **ADClip9** keeps quiet samples quiet at low Noise. Changing Boost, Match or Mode no longer applies the new gain to the previous sample. The one-frame delay stays the same.
 - **Pockey** no longer turns silence on either channel into a constant offset at coarse DeRez settings.
 

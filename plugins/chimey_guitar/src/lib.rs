@@ -84,10 +84,10 @@ impl Kernel<10> for State {
             output: f64::from(params[9]),
         };
         let step = ((f64::from(params[8]).powf(4.0) * 0.5 + INITIAL_SPEED) / scale).min(1.0);
-        self.eq.prepare(settings.poles, left.len(), |_| {});
+        self.eq.prepare(settings.poles, left, right, |_| {});
         let speed = self.speed.update([step]);
         for (l, r, ramp) in ramp::frames(left, right) {
-            let [step] = speed.at(ramp);
+            let [step] = speed.at_or_hold(ramp);
             let input = self.noise.input(*l, *r);
             let output = self.compress(input, step, &settings);
             [*l, *r] = self.noise.output(output, precision);
