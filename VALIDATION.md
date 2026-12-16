@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## PitchDelay and TapeDelay2 between updates
+
+At 192 kHz the tape moves on every fourth frame. The [delay test](validation/host/tests/native/delay_history.rs) changes Freq and Reso for the three frames in between and restores both before the next movement. Retuning on every block in a trial build changed the resulting pulse by up to 0.0145 in PitchDelay and 0.0286 in TapeDelay2. Waiting for a block that actually advances the tape preserved every sample.
+
+A separate signed VST3 comparison at six rates covered stationary and moving heads, switches into and out of zero Regen, changes of direction and one-frame control updates. Sharing the PitchDelay taps and skipping unused sine calculations preserved all 22,086,384 stereo frames in that run.
+
 ## PurestGain and PurestFade endpoints
 
 The [native tests](validation/host/tests/native/control_tails.rs) return from boost, cut, mute and a combined move. The old ramps could stop short of unity. After 204,800 frames, a silent channel still peaked at 5.07e-8. A muted float channel could produce 5.45e-8 when the signal rounded to zero before dithering. Both now reach exact silence. The live channel still passes through the ramp.

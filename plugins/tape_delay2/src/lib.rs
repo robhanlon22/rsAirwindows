@@ -42,16 +42,24 @@ impl Kernel<6> for State {
             precision,
             [left, right],
             &tuning,
-            |i, track, input| {
-                let phase = &mut self.phase[i];
-                let speed = base + flutter * (phase.sin() + 1.0);
-                *phase += 0.05 * input * input;
-                if *phase > TAU {
-                    *phase -= TAU;
-                }
-                let sample = input + track.read(0.0) * feedback;
-                track.write(sample, speed, &tuning);
-                track.read(0.0)
+            |tracks, input| {
+                std::array::from_fn(|i| {
+                    let track = &mut tracks[i];
+                    let input = input[i];
+                    let phase = &mut self.phase[i];
+                    let speed = if flutter == 0. {
+                        base
+                    } else {
+                        base + flutter * (phase.sin() + 1.)
+                    };
+                    *phase += 0.05 * input * input;
+                    if *phase > TAU {
+                        *phase -= TAU;
+                    }
+                    let sample = input + track.read(0.0) * feedback;
+                    track.write(sample, speed, &tuning);
+                    track.read(0.0)
+                })
             },
         );
     }
