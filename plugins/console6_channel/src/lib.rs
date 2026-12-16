@@ -1,27 +1,17 @@
 //! Console6Channel · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+use airwindows_dsp::console::strip::LinearControl;
 use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise, ramp};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor =
     Descriptor::stereo::<State, _>("Console6Channel", "rscono", &[Parameter::new("Input", 1.0)]);
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
-    in_trim_a: f64,
-    in_trim_b: f64,
+    trim: LinearControl,
     noise: noise::Stereo,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            in_trim_a: 1.0,
-            in_trim_b: 1.0,
-            noise: noise::Stereo::default(),
-        }
-    }
 }
 
 impl Kernel<1> for State {
@@ -34,39 +24,16 @@ impl Kernel<1> for State {
         right: &mut [f64],
     ) {
         let &[control_input] = params;
-        self.in_trim_a = self.in_trim_b;
-        self.in_trim_b = f64::from(control_input);
-        for (left_sample, right_sample, ramp) in ramp::frames(left, right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let in_trim: f64 = ramp.between(self.in_trim_a, self.in_trim_b);
-            if in_trim != 1.0 {
-                input_sample_l *= in_trim;
-                input_sample_r *= in_trim;
-            }
-            if input_sample_l > 1.0 {
-                input_sample_l = 1.0;
-            } else if input_sample_l > 0.0 {
-                input_sample_l = input_sample_l * (2.0 - input_sample_l);
-            }
-            if input_sample_l < -1.0 {
-                input_sample_l = -1.0;
-            } else if input_sample_l < 0.0 {
-                input_sample_l = input_sample_l * (input_sample_l + 2.0);
-            }
-            if input_sample_r > 1.0 {
-                input_sample_r = 1.0;
-            } else if input_sample_r > 0.0 {
-                input_sample_r = input_sample_r * (2.0 - input_sample_r);
-            }
-            if input_sample_r < -1.0 {
-                input_sample_r = -1.0;
-            } else if input_sample_r < 0.0 {
-                input_sample_r = input_sample_r * (input_sample_r + 2.0);
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        self.trim.set(f64::from(control_input));
+        for (l, r, ramp) in ramp::frames(left, right) {
+            let gain = self.trim.at(ramp);
+            let output = self.noise.input(*l, *r).map(|sample| encode(sample * gain));
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
+}
+
+fn encode(sample: f64) -> f64 {
+    let x = sample.clamp(-1.0, 1.0);
+    x * (2.0 - x.abs())
 }

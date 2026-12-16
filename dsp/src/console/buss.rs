@@ -1,8 +1,8 @@
 //! ConsoleH and ConsoleX2 decode, compress and finish their mixes alike.
 //! ConsoleH interleaves filter sections, just as ConsoleX does.
 use super::{
-    strip::LinearControl,
-    x2::{Averages, Envelope, Pan},
+    strip::{LinearControl, Pan},
+    x2::{Averages, Envelope},
 };
 use crate::{
     filters::{Coefficients, Highpass, Lowpass, Response, limits::THREE, sections::RampedSection},
@@ -97,19 +97,6 @@ impl Cuts {
     pub fn process_x(&mut self, stage: Stage, frame: [f64; 2], ramp: ramp::Ramp) -> [f64; 2] {
         let frame = self.highpass.process::<16>(stage, frame, ramp);
         self.lowpass.process::<16>(stage, frame, ramp)
-    }
-}
-
-#[inline]
-pub fn decode(x: f64) -> f64 {
-    if x.abs() > 1.0 {
-        x.signum()
-    } else if x > 0.0 {
-        -((-x).ln_1p() * 0.6180339887498949).exp_m1()
-    } else if x < 0.0 {
-        (x.ln_1p() * 0.6180339887498949).exp_m1()
-    } else {
-        x
     }
 }
 
@@ -285,7 +272,7 @@ impl Default for Output {
     fn default() -> Self {
         Self {
             pan: Pan::default(),
-            fader: LinearControl::new(0.5),
+            fader: LinearControl::default(),
             channels: Default::default(),
             position: 0,
             spacing: 2,

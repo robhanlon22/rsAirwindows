@@ -136,6 +136,9 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
             *source = source.replace(&marker, &format!("(randy * 0.5 * {channel}"));
         }
     }
+    if name == "X2Buss" {
+        standalone_input(source, path)?;
+    }
     if name == "PocketVerbs" {
         preserve_unchanged_delays(source)?;
     }
@@ -158,6 +161,28 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
         check_occurrences(name, source, old, usize::from(edited))?;
         if edited {
             *source = source.replacen(old, new, 1);
+        }
+    }
+    Ok(())
+}
+
+// The AU and single-precision VST accept a normal mix. The double
+// method alone has an extra ConsoleX2 decode before the first EQ band.
+fn standalone_input(source: &mut String, path: Path) -> io::Result<()> {
+    let name = "X2Buss";
+    for lane in ["inputSampleL", "inputSampleR"] {
+        for line in [
+            format!("if ({lane} > 1.0) {lane} = 1.0;"),
+            format!(
+                "else if ({lane} > 0.0) {lane} = -expm1((log1p(-{lane}) * 0.6180339887498949));"
+            ),
+            format!("if ({lane} < -1.0) {lane} = -1.0;"),
+            format!("else if ({lane} < 0.0) {lane} = expm1((log1p({lane}) * 0.6180339887498949));"),
+        ] {
+            check_occurrences(name, source, &line, usize::from(path == Path::Double))?;
+            if path == Path::Double {
+                *source = source.replacen(&line, "", 1);
+            }
         }
     }
     Ok(())
@@ -262,7 +287,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
     !profile.upstream
         && (cuts::filter(name).is_some()
             || startup::controls(name).is_some()
-            || startup::block_filter(name)
+            || startup::block_ramp(name)
             || edits::for_processor(name).next().is_some()
             || MATRIX_REVERBS.contains(&name))
 }
@@ -298,7 +323,10 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             "bool hBypass;",
             "bool hBypass; unsigned idleH[28] = {}, idleL[28] = {}; bool controlsReady = false;",
         )),
-        _ if startup::block_filter(name) => Some((
+        "Console9ChannelMono" | "Console9BussMono" => {
+            Some(("uint32_t fpd;", "uint32_t fpd; bool controlsReady = false;"))
+        }
+        _ if startup::block_ramp(name) => Some((
             "uint32_t fpdL;",
             "uint32_t fpdL; bool controlsReady = false;",
         )),

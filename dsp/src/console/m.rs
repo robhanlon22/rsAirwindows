@@ -1,8 +1,59 @@
 //! ConsoleMC and ConsoleMD split treble and bass with Pear filters,
 //! then add a sample-rate-spaced FIR peak to the middle band.
-use super::strip::LinearControl;
-use crate::{bit_shift, clip, math, pear::Pole, ramp::Ramp};
+use super::{curve, strip::LinearControl};
+use crate::{bit_shift, clip, math, pear::Pole, ramp::Ramp, slew};
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+
+/// ConsoleLA adds this bass signal in Channel and subtracts it in Buss.
+/// ConsoleMCBuss subtracts the output from a fourth stage.
+#[derive(Debug)]
+pub struct SubFilter<const N: usize>([[f64; 2]; N]);
+
+impl<const N: usize> Default for SubFilter<N> {
+    fn default() -> Self {
+        Self([[0.0; 2]; N])
+    }
+}
+
+impl<const N: usize> SubFilter<N> {
+    pub fn process(&mut self, input: [f64; 2], trim: f64) -> [f64; 2] {
+        let mut bass = input.map(|x| x * trim);
+        for [left, right] in &mut self.0 {
+            bass[0] = math::bass_stage(left, bass[0]);
+            bass[1] = math::bass_stage(right, bass[1]);
+        }
+        bass.map(|sample| sample.clamp(-0.25, 0.25) * 16.0)
+    }
+}
+
+/// ConsoleMC and ConsoleMD share a decoder, a slew limit and a master
+/// gain applied before and after each stage.
+#[derive(Debug, Default)]
+pub struct Master {
+    gain: LinearControl,
+    previous: [f64; 2],
+    threshold: f64,
+}
+
+impl Master {
+    pub fn prepare(&mut self, master: f32, scale: f64) {
+        self.gain.set(f64::from(master.sqrt()));
+        self.threshold = 0.5171104 / scale;
+    }
+
+    pub fn process(&mut self, input: [f64; 2], ramp: Ramp) -> [f64; 2] {
+        let gain = self.gain.at(ramp);
+        self.previous = std::array::from_fn(|i| {
+            let decoded = curve::seven_buss(input[i] * gain) * gain;
+            // Measure against the previous output before clamping the
+            // reference used for this sample's cosine limit.
+            let change = decoded - self.previous[i];
+            let reference = self.previous[i].clamp(-1.0, 1.0);
+            slew::limit(decoded, reference, change, self.threshold * reference.cos())
+        });
+        self.previous.map(|x| x * gain)
+    }
+}
 
 /// ConsoleLA uses the same shelf control law with a different waveshaper.
 pub fn shelf(control: f64) -> f64 {
@@ -136,23 +187,12 @@ impl MidPeak {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Strip {
     splitters: [Splitter; 2],
     mid: MidPeak,
     bass: LinearControl,
     fader: LinearControl,
-}
-
-impl Default for Strip {
-    fn default() -> Self {
-        Self {
-            splitters: Default::default(),
-            mid: Default::default(),
-            bass: LinearControl::new(0.0),
-            fader: LinearControl::new(1.0),
-        }
-    }
 }
 
 #[derive(Debug)]

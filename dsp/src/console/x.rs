@@ -1,11 +1,6 @@
 //! ConsoleX's parallel tone and dynamics paths. Channel encodes before
 //! the last cut pair. Buss decodes after the first and ramps all three pairs.
-#![expect(
-    clippy::approx_constant,
-    reason = "Keep the rounded pan angle used by ConsoleX"
-)]
-
-use super::strip::LinearControl;
+use super::strip::{LinearControl, Pan};
 use crate::{
     Parameter, Precision, air,
     biquad::TransposedState,
@@ -54,8 +49,6 @@ pub const PARAMETERS: [Parameter; 37] = [
     Parameter::new("Pan", 0.5),
     Parameter::new("Fader", 0.5),
 ];
-
-const PAN_ANGLE: f64 = 1.57079633;
 
 #[derive(Debug, Default)]
 struct Cut {
@@ -249,35 +242,18 @@ impl Splitter {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Faders {
     air: LinearControl,
     fire: LinearControl,
     stone: LinearControl,
-    pan: LinearControl,
+    pan: Pan,
     output: LinearControl,
 }
 
-impl Default for Faders {
-    fn default() -> Self {
-        Self {
-            air: LinearControl::new(0.5),
-            fire: LinearControl::new(0.5),
-            stone: LinearControl::new(0.5),
-            pan: LinearControl::new(0.5),
-            output: LinearControl::new(1.0),
-        }
-    }
-}
-
 impl Faders {
-    fn apply(&self, [left, right]: [f64; 2], ramp: Ramp, trim: f64) -> [f64; 2] {
-        let pan = self.pan.at(ramp);
-        let gain = self.output.gain(ramp) * trim;
-        [
-            left * (PAN_ANGLE - pan).sin() * gain,
-            right * pan.sin() * gain,
-        ]
+    fn apply(&self, frame: [f64; 2], ramp: Ramp, trim: f64) -> [f64; 2] {
+        self.pan.apply(frame, self.output.gain(ramp) * trim, ramp)
     }
 }
 
@@ -411,7 +387,7 @@ impl Mixer {
         self.faders.air.set(air * 2.0);
         self.faders.fire.set(fire * 2.0);
         self.faders.stone.set(stone * 2.0);
-        self.faders.pan.set(pan * PAN_ANGLE);
+        self.faders.pan.set(pan);
         self.faders.output.set(fader * 2.0);
         let reference = top_db * 70.0 + 70.0;
         Block {

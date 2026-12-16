@@ -1,4 +1,4 @@
-//! Controls, filters and transfer stages shared by the ConsoleR and ConsoleX families.
+//! Control ramps, pan laws and correction stages shared by console plug-ins.
 use super::purest::{self, Compensation};
 use crate::{math, ramp::Ramp};
 
@@ -79,36 +79,63 @@ impl ControlHistory {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(super) struct LinearControl {
+/// A console control that moves between block targets. The first block
+/// uses the loaded value, including zero, from its first sample.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct LinearControl {
     previous: f64,
     target: f64,
+    initialized: bool,
 }
 
 impl LinearControl {
-    pub(super) fn new(initial: f64) -> Self {
-        Self {
-            previous: initial,
-            target: initial,
-        }
-    }
-
-    pub(super) fn set(&mut self, target: f64) {
-        self.previous = self.target;
+    pub fn set(&mut self, target: f64) {
+        self.previous = if self.initialized {
+            self.target
+        } else {
+            target
+        };
         self.target = target;
+        self.initialized = true;
     }
 
-    pub(super) fn at(self, ramp: Ramp) -> f64 {
+    pub fn at(self, ramp: Ramp) -> f64 {
         ramp.between(self.previous, self.target)
     }
 
-    pub(super) fn gain(self, ramp: Ramp) -> f64 {
+    /// Console faders are linear in the control domain, then shaped
+    /// around unity after interpolation.
+    pub fn gain(self, ramp: Ramp) -> f64 {
         let gain = self.at(ramp);
         if gain > 1.0 {
             gain * gain
         } else {
             1.0 - (1.0 - gain).powf(2.0)
         }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Pan(LinearControl);
+
+impl Pan {
+    #[expect(
+        clippy::approx_constant,
+        reason = "Preserve the rounded pan angle common to these consoles"
+    )]
+    const ANGLE: f64 = 1.57079633;
+
+    pub fn set(&mut self, pan: f64) {
+        self.0.set(pan * Self::ANGLE);
+    }
+
+    #[inline]
+    pub fn apply(&self, [left, right]: [f64; 2], gain: f64, ramp: Ramp) -> [f64; 2] {
+        let angle = self.0.at(ramp);
+        [
+            left * (Self::ANGLE - angle).sin() * gain,
+            right * angle.sin() * gain,
+        ]
     }
 }
 
@@ -126,16 +153,7 @@ pub(super) struct Transfer {
 }
 
 impl Transfer {
-    fn shape(&mut self, dry: f64, exponent: f64, correction: Correction) -> f64 {
-        let shaped = if dry.abs() > 1.0 {
-            dry.signum()
-        } else if dry > 0.0 {
-            -((-dry).ln_1p() * exponent).exp_m1()
-        } else if dry < 0.0 {
-            (dry.ln_1p() * exponent).exp_m1()
-        } else {
-            dry
-        };
+    fn compensate(&mut self, dry: f64, shaped: f64, correction: Correction) -> f64 {
         let mut change = dry - shaped;
         // ConsoleR bounds the change so a post-EQ overload cannot pollute
         // the next mode's input correction.
@@ -146,7 +164,7 @@ impl Transfer {
     }
 
     pub(super) fn decode(&mut self, dry: f64, mode: f64, correction: Correction) -> f64 {
-        let shaped = self.shape(dry, 0.6180339887498949, correction);
+        let shaped = self.compensate(dry, super::curve::power_decode(dry), correction);
         let wet = (mode - 0.5) * 2.0;
         if mode < 1.0 {
             dry * (1.0 - wet) + shaped * wet
@@ -156,7 +174,7 @@ impl Transfer {
     }
 
     pub(super) fn encode(&mut self, dry: f64, mode: f64, correction: Correction) -> f64 {
-        let shaped = self.shape(dry, 1.618033988749895, correction);
+        let shaped = self.compensate(dry, super::curve::power_encode(dry), correction);
         if mode > 0.0 {
             shaped * (1.0 - mode * 2.0) + dry * (mode * 2.0)
         } else {

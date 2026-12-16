@@ -1,8 +1,9 @@
 //! ConsoleHBuss · Airwindows (MIT)
 #![forbid(unsafe_code)]
+
 use airwindows_dsp::{
     Descriptor, Kernel, Parameter, Precision,
-    console::{buss, h},
+    console::{buss, curve, h},
     math, noise, ramp,
 };
 
@@ -50,7 +51,7 @@ impl Kernel<8> for State {
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);
             let filtered = self.cuts.process_h(buss::Stage::Input, input, ramp);
-            let decoded = filtered.map(buss::decode);
+            let decoded = filtered.map(curve::power_decode);
             let filtered = self.cuts.process_h(buss::Stage::Middle, decoded, ramp);
             let equalized = self.eq.process(filtered);
             let compressed = self.compressor.process(equalized);

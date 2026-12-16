@@ -303,3 +303,21 @@ fn first_filter_response_checks_each_method_before_editing() {
         assert_eq!(original, changed);
     }
 }
+
+#[test]
+fn mono_console_uses_its_own_frame_counter() {
+    let mut source =
+        "while (nSampleFrames-- > 0) { double temp = (double)nSampleFrames/inFramesToProcess; }"
+            .to_owned();
+    correct_au("Console9ChannelMono", &mut source).expect("mono AU");
+    assert!(source.contains("controlsReady || nSampleFrames > 0;"));
+    assert!(source.contains("interpolate ? (double)nSampleFrames/inFramesToProcess : 0.0;"));
+}
+
+#[test]
+fn standalone_decoder_removal_requires_both_channels_in_double_only() {
+    let left = "if (inputSampleL > 1.0) inputSampleL = 1.0;";
+    standalone_input(&mut String::new(), Path::Single).expect("ordinary input");
+    assert!(standalone_input(&mut left.to_owned(), Path::Single).is_err());
+    assert!(standalone_input(&mut left.to_owned(), Path::Double).is_err());
+}

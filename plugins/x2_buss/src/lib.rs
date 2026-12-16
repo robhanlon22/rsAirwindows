@@ -3,7 +3,7 @@
 
 use airwindows_dsp::{
     Descriptor, Kernel, Parameter, Precision, clip,
-    console::{buss, x2},
+    console::{buss, strip::LinearControl, x2},
     math, noise, ramp,
 };
 
@@ -26,25 +26,13 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 )
 .with_latency(1);
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
     eq: x2::StandaloneEq,
     compressor: buss::IndependentCompressor,
     clippers: [clip::Lookahead; 2],
-    fader: f64,
+    fader: LinearControl,
     noise: noise::Stereo,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            eq: Default::default(),
-            compressor: Default::default(),
-            clippers: Default::default(),
-            fader: 0.5,
-            noise: Default::default(),
-        }
-    }
 }
 
 impl Kernel<10> for State {
@@ -76,18 +64,14 @@ impl Kernel<10> for State {
             sample_rate,
         );
         let windows = buss::Windows::new(threshold, scale);
-        let previous = std::mem::replace(&mut self.fader, fader * 2.0);
+        self.fader.set(fader * 2.0);
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);
-            // The standalone VST retained the decoder only in processDoubleReplacing.
-            let input = if precision.is_single() {
-                input
-            } else {
-                input.map(buss::decode)
-            };
+            // This standalone processor receives an ordinary stereo mix.
+            // Only ConsoleX2Buss decodes ConsoleX2Channel's output.
             let filtered = self.eq.process(input);
             let [left, right] = self.compressor.process(filtered, &windows);
-            let gain = ramp.between(previous, self.fader);
+            let gain = self.fader.at(ramp);
             let clipped = [
                 self.clippers[0].slew_clip(left * gain, self.noise.left, limits),
                 self.clippers[1].slew_clip(right * gain, self.noise.right, limits),
