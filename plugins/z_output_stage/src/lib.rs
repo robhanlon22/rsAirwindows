@@ -3,11 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise};
+use airwindows_dsp::{
+    Kernel, Precision,
+    filters::drive::{OutputStage, OutputTuning, input_gain, quintic},
+    noise,
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
-
-use airwindows_dsp::filters::drive::{OutputStage, OutputTuning, input_gain, quintic};
 
 #[derive(Default)]
 struct State {
@@ -28,7 +30,10 @@ impl Kernel<2> for State {
         let gain = input_gain(input);
         let tuning = OutputTuning::new(rate, (15500.0, 0.935), output);
         for (l, r) in left.iter_mut().zip(right) {
-            let signal = self.noise.input(*l, *r).map(|sample| sample * gain);
+            let signal = self
+                .noise
+                .high_gain_input(*l, *r)
+                .map(|sample| sample * gain);
             let frame = self.output.process(signal, &tuning, quintic);
             [*l, *r] = self.noise.output(frame, precision);
         }

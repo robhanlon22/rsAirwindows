@@ -380,3 +380,45 @@ fn weight_cannot_turn_silence_into_a_tone_when_frequency_moves() {
         }
     }
 }
+
+#[test]
+fn high_gain_amps_and_output_stages_keep_the_input_guard_quiet() {
+    // Test both channels at rest. Some cabinets intentionally crossfeed.
+    for (name, settings) in [
+        ("BigAmp", &[1.0, 0.375, 1.0, 1.0][..]),
+        ("FireAmp", &[1.0, 1.0, 1.0, 1.0]),
+        ("GrindAmp", &[1.0, 0.0, 1.0, 1.0]),
+        ("LeadAmp", &[1.0, 1.0, 1.0, 1.0]),
+        ("LilAmp", &[1.0, 1.0, 1.0, 1.0]),
+        ("MidAmp", &[1.0, 1.0, 1.0, 1.0]),
+        ("CrickBass", &[1.0, 0.5]),
+        ("ZOutputStage", &[1.0, 1.0]),
+        ("ZAcidLowpass", &[1.0, 1.0, 1.0, 0.0, 1.0, 1.0]),
+    ] {
+        let mut p = load_small(find(name));
+        for rate in [44_100., 96_000., 192_000.] {
+            for render in [Vst3::process, Vst3::process_f32] {
+                p.reset();
+                for _ in 0..4 {
+                    let mut l = [0.; 1024];
+                    let mut r = l;
+                    render(&mut p, rate, settings, &mut l, &mut r);
+                    for sample in l.into_iter().chain(r) {
+                        assert!(
+                            sample.abs() < 1e-7,
+                            "{name} at {rate} Hz generated {sample}"
+                        );
+                    }
+                }
+                let mut l = [0.; 1024];
+                let mut r = l;
+                l[..32].fill(0.25);
+                render(&mut p, rate, settings, &mut l, &mut r);
+                assert!(
+                    l.iter().any(|x| x.abs() > 1e-4),
+                    "{name} lost the note at {rate} Hz"
+                );
+            }
+        }
+    }
+}

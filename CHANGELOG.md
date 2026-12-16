@@ -6,6 +6,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp, MidAmp, CrickBass, ZAcidLowpass and ZOutputStage** reduce the hiss that high drive could bring up on a silent track.
 - **Chamber, Galactic and Galactic3** let a closed filter release the last sample. Moving Liteness or Darkness to an endpoint in Chamber could previously leave a full-scale DC offset even with Longness at zero. Both Galactic effects had a similar problem at minimum brightness.
 - **Desk4, TransDesk and TubeDesk** let the first peak leave the power supply detector on time. Previously, one sample per trip around the buffer could change the response to later notes.
 - **LRConvolve, LRConvolve2, SweetWide and SquareRoot** keep silent inputs quiet. In particular, a loud signal on one side can no longer turn silence on the other side into a burst in both outputs of LRConvolve2.

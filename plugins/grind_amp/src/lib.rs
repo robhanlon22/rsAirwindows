@@ -138,7 +138,7 @@ impl Kernel<4> for State {
             .tune(((18000.0 + tone * 1000.0) / rate).clamp(0.001, 0.49));
         self.cabinets.configure(rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let random = amp::fractions(&self.noise);
             let driven = self.amplify(dry, random, &settings);
             let frame = self.cabinets.process(dry, driven, random, &mix);

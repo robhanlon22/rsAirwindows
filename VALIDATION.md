@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Noise before high gain
+
+With both inputs silent, ZAcidLowpass and ZOutputStage reached 0.000573 at maximum drive and GrindAmp reached 0.000220. All nine affected processors now use the existing low-noise input guard. Their random draws and output dither keep the same order.
+
+The [high-gain test](validation/host/tests/native/silent_filters.rs) checks each processor at 44.1, 96 and 192 kHz in both precisions. Every sample stays below 0.0000001 on silence, and the first note still passes. The prior and updated builds matched exactly on 27,908,820 stereo frames with nonzero input across six rates.
+
 ## A closed reverb filter can hold a DC offset
 
 A half-scale pulse with Chamber's Liteness at 1, followed by Liteness at 0 and silence, left the output at −1 with Longness at zero. Closing Darkness on the first reflection held 0.125 instead. Reducing brightness to zero in Galactic or Galactic3 held an offset of about 0.003 or 0.00135 after 65,536 frames.

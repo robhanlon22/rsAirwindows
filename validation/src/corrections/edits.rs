@@ -457,7 +457,9 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         "PointyGuitar" | "PunchyGuitar" | "ChimeyGuitar" | "ChimeyDeluxe" | "ChimeyGuitar2"
         | "PointyDeluxe" | "PointyDeluxe2" | "PunchyDeluxe" | "PunchyDeluxe2" | "ZLowpass"
         | "ZNotch" | "ZHighpass" | "ZBandpass" | "XRegion" | "ZRegion" | "ZRegion2"
-        | "ZBandpass2" | "ZHighpass2" | "ZLowpass2" | "ZNotch2" | "LRConvolve3" => &[
+        | "ZBandpass2" | "ZHighpass2" | "ZLowpass2" | "ZNotch2" | "LRConvolve3" | "BigAmp"
+        | "FireAmp" | "GrindAmp" | "LeadAmp" | "LilAmp" | "MidAmp" | "CrickBass"
+        | "ZOutputStage" | "ZAcidLowpass" => &[
             (
                 "inputSampleL = fpdL * 1.18e-17;",
                 "inputSampleL = fpdL * 1.18e-37;",
