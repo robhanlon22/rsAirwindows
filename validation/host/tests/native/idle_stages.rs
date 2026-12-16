@@ -671,3 +671,54 @@ fn distance_reseeds_only_the_stages_that_were_idle() {
         }
     }
 }
+
+#[test]
+fn holt_releases_bypassed_forecasts_only_on_the_quiet_channel() {
+    let on = [0.15, 0.4, 1., 1., 1.];
+    let off = [0.15, 0.4, 0., 1., 1.];
+    for name in ["Holt", "Holt2"] {
+        let d = find(name);
+        for render in [Vst3::process, Vst3::process_f32] {
+            let mut p = load_small(d);
+            let mut live = load_small(d);
+            for _ in 0..16 {
+                for instance in [&mut p, &mut live] {
+                    render(
+                        instance,
+                        44_100.,
+                        &on,
+                        &mut [0.25; 1024],
+                        &mut [-0.25; 1024],
+                    );
+                }
+            }
+            // One active frame every 1,024 keeps all the poles from
+            // expiring together. Only the left channel has gone quiet.
+            for pulse in 1..=16 {
+                render(&mut p, 44_100., &off, &mut [0.; 1023], &mut [-0.25; 1023]);
+                render(
+                    &mut live,
+                    44_100.,
+                    &off,
+                    &mut [0.25; 1023],
+                    &mut [-0.25; 1023],
+                );
+                let mut left = [0.];
+                let mut right = [-0.25];
+                let mut reference = [-0.25];
+                render(&mut p, 44_100., &on, &mut left, &mut right);
+                render(&mut live, 44_100., &on, &mut [0.25], &mut reference);
+                assert_eq!(right, reference, "{name} live channel at pulse {pulse}");
+                if pulse <= 2 {
+                    assert!(left[0] > 0.15, "{name} lost the tail at pulse {pulse}");
+                } else if pulse >= 4 {
+                    assert!(
+                        left[0].abs() < 1e-6,
+                        "{name} replayed {} at pulse {pulse}",
+                        left[0]
+                    );
+                }
+            }
+        }
+    }
+}

@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Brief pole changes in Holt and Holt2
+
+The [native test](validation/host/tests/native/idle_stages.rs) opens the filter for one frame in every 1,024. That pattern keeps every pole alive, even through silence. After 16,384 silent frames Holt used to return 0.23885 and Holt2 returned 0.17005. Both now keep the first two pulses and return less than 0.000001 from the fourth pulse on. The other channel matches a separate, continuously driven instance at every pulse.
+
+The [C++ comparison](validation/src/corrections/retuning/holt.rs) applies the release one sample at a time. Rust applies one gain per block to the idle poles. The largest difference across six additional pulse schedules was below 1e-16. A separate sweep of 17,067,888 stereo frames confirmed that moving the mix to the final active pole preserved the output exactly.
+
 ## Distance after a shallow setting
 
 FastDistance, Ultralight and Ultralight2 reuse each stage's running average during brief changes in distance. Previously, raising Distance could bring back the last input even after 8,192 frames at zero. A stage that has missed 2,048 host frames now starts at the level passing through it, just as it does at first use. Frames between internal updates count toward that limit.

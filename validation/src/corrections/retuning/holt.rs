@@ -24,7 +24,16 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         );
     } else {
         let last = if name == "Holt2" { 'H' } else { 'D' };
+        let mut history = String::from(IDLE_POLES);
         for stage in ('A'..=last).rev() {
+            let wet = stage.to_ascii_lowercase();
+            writeln!(
+                history,
+                "agePole(idle['{stage}'-'A'], {wet}Wet, \
+                 previousSample{stage}L, previousTrend{stage}L, \
+                 previousSample{stage}R, previousTrend{stage}R);"
+            )
+            .expect("writing to a string cannot fail");
             for lane in ['L', 'R'] {
                 let sample = format!("previousSample{stage}{lane}");
                 let trend = format!("previousTrend{stage}{lane}");
@@ -34,15 +43,39 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                     .expect("writing to a string cannot fail");
             }
             if stage != 'A' {
-                writeln!(setup, "level *= carry({}Wet);", stage.to_ascii_lowercase())
+                writeln!(setup, "level *= carry({wet}Wet);")
                     .expect("writing to a string cannot fail");
             }
         }
+        let first = unique_offset(name, &source[start..], "if (aWet > 0.0) {")?;
+        source.insert_str(start + first, &history);
     }
     setup.push_str("}\noldAlpha = alpha; oldBeta = beta;\n");
     source.insert_str(start, &setup);
     Ok(())
 }
+
+// Count individual input samples here. The plug-in applies the same
+// release once per block and retires stages on their next use.
+const IDLE_POLES: &str = r"
+    static unsigned quietL = 0, quietR = 0, idle[8] = {};
+    auto quiet = [](unsigned& frames, double input) {
+        if (fabs(input) >= 1.18e-23) frames = 0;
+        else if (frames <= 2048) ++frames;
+    };
+    quiet(quietL, *in1); quiet(quietR, *in2);
+    auto agePole = [](unsigned& missed, double amount,
+                      double& sl, double& tl, double& sr, double& tr) {
+        if (amount > 0.) { missed = 0; return; }
+        if (missed < 2048) ++missed;
+        if (missed == 2048) {
+            sl = tl = sr = tr = 0.;
+            return;
+        }
+        if (quietL > 2048) { sl *= 127./128.; tl *= 127./128.; }
+        if (quietR > 2048) { sr *= 127./128.; tr *= 127./128.; }
+    };
+";
 
 // Each comparison case has its own process. Solve the two recurrences
 // with a rotating input. Rust works directly with squared magnitudes.
@@ -72,16 +105,19 @@ mod tests {
 
     #[test]
     fn require_both_histories_of_the_last_pole() {
-        let mut source = String::from("while (--sampleFrames >= 0) {\n");
+        let mut source = String::from("while (--sampleFrames >= 0) {\nif (aWet > 0.0) {}\n");
         for stage in 'A'..='H' {
             for lane in ['L', 'R'] {
                 writeln!(source, "previousSample{stage}{lane} = inputSample{lane}; previousTrend{stage}{lane} = trend;").unwrap();
             }
         }
         source.push('}');
+        let mut missing = source.replace("if (aWet > 0.0) {", "");
+        assert!(apply("Holt2", &mut missing).is_err());
         let mut missing = source.replace("previousTrendHR", "previousTrendHL");
         assert!(apply("Holt2", &mut missing).is_err());
         apply("Holt2", &mut source).unwrap();
+        assert_eq!(source.matches("agePole(idle[").count(), 8);
         assert_eq!(source.matches("*= slope * level;").count(), 16);
         assert_eq!(source.matches("level *= carry(").count(), 7);
     }

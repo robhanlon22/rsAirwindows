@@ -3,6 +3,14 @@
 /// Retire a bypassed stage after this many consecutive idle frames.
 pub const HISTORY_FRAMES: usize = 2048;
 
+/// Decay over the quiet part of a short bypass. A stage idle for
+/// [`HISTORY_FRAMES`] or more is already retired by [`Depth`].
+#[inline]
+pub(crate) fn release_gain(frames: usize) -> f64 {
+    debug_assert!(frames < HISTORY_FRAMES);
+    crate::math::release(1.0).powi(frames as i32)
+}
+
 /// Count frames of sustained silence separately for each channel.
 /// Preserve the ordinary tail for the first [`HISTORY_FRAMES`].
 #[derive(Debug, Default)]

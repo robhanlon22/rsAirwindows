@@ -1,8 +1,7 @@
 //! The guitar models split each stage into successive residual bands.
 use crate::{
     filters::angle::{Bank, Pole},
-    math,
-    stages::{Depth, HISTORY_FRAMES, SilentFrames},
+    stages::{Depth, SilentFrames, release_gain},
 };
 
 pub mod amp;
@@ -80,8 +79,7 @@ impl<const N: usize, const STAGES: usize> Stack<N, STAGES> {
                 continue;
             }
             // Longer gaps were already cleared by Depth::advance.
-            debug_assert!(frames < HISTORY_FRAMES);
-            let gain = math::release(1.0).powi(frames as i32);
+            let gain = release_gain(frames);
             for pair in &mut self.stages[stage] {
                 pair[ch].attenuate(gain);
             }
@@ -291,7 +289,7 @@ mod tests {
             for _ in 0..256 {
                 speaker.process(0.25);
             }
-            speaker.prepare(0., reduced, 16_384, 16_384 - HISTORY_FRAMES);
+            speaker.prepare(0., reduced, 16_384, 16_384 - crate::stages::HISTORY_FRAMES);
             for _ in 0..16_384 {
                 speaker.process(0.0);
             }

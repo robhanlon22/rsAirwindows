@@ -6,6 +6,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Holt and Holt2** release the previous note on a silent channel when Poles briefly reopens the filter. Only the last active pole needs a dry/wet mix.
 - **FastDistance, Ultralight and Ultralight2** start long-idle distance stages at the incoming signal level. Raising Distance after a long break no longer brings back the previous sound.
 - **PhaseNudge** starts at the loaded setting and moves smoothly between the ends of the dial. A return from zero to maximum delay no longer replays an old note.
 - **Compresaturator** keeps compressing at maximum Expand. A full 5,000-sample window now retires the oldest peak before overwriting it.
