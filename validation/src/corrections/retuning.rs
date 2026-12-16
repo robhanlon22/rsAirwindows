@@ -1,5 +1,7 @@
 //! Correct the temporary comparison hosts at the original filter stages.
 //! The upstream profile always retains the original coefficient ramps.
+mod classic;
+
 use super::{check_occurrences, replace, unique_offset};
 use std::{fmt::Write as _, io};
 
@@ -8,6 +10,7 @@ pub(super) enum Filter {
     Console,
     Shelves,
     Preponderant,
+    Classic,
 }
 
 pub(super) fn filter(name: &str) -> Option<Filter> {
@@ -16,6 +19,9 @@ pub(super) fn filter(name: &str) -> Option<Filter> {
         "ConsoleHBuss" | "ConsoleXBuss" => Some(Filter::Console),
         "Baxandall" | "Baxandall2" | "Baxandall3" | "DubPlate2" => Some(Filter::Shelves),
         "Preponderant" => Some(Filter::Preponderant),
+        "Biquad" | "BiquadDouble" | "BiquadTriple" | "BiquadStereo" | "BiquadOneHalf" => {
+            Some(Filter::Classic)
+        }
         _ => None,
     }
 }
@@ -25,6 +31,7 @@ impl Filter {
         let mut setup = String::new();
         match self {
             Self::Shelves => shelves(name, source, &mut setup)?,
+            Self::Classic => return classic::apply(name, source),
             Self::Preponderant => preponderant(name, source, &mut setup)?,
             Self::Isolator | Self::Console => {
                 setup.push_str(RAMP);

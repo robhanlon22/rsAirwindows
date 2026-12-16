@@ -228,3 +228,72 @@ fn preponderant_can_retune_into_silence_without_amplifying_the_tail() {
         }
     }
 }
+
+#[test]
+fn switching_filter_response_retains_a_quiet_tail_in_both_lanes() {
+    // Start at Q = 0.2 and a quarter of the sample rate. Moving from
+    // low-pass to notch near DC used to clip almost the entire tail.
+    let mut l = [0.; 1024];
+    let mut r = l;
+    for name in [
+        "Biquad",
+        "BiquadDouble",
+        "BiquadTriple",
+        "BiquadOneHalf",
+        "BiquadStereo",
+    ] {
+        let mut p = super::load_small(super::find(name));
+        let control = |value: f64| {
+            if name == "BiquadStereo" {
+                value as f32
+            } else {
+                value.cbrt() as f32
+            }
+        };
+        let before = [0., control(0.5), control(0.19 / 29.99), 1.];
+        let after = [1., 0., control(0.697 / 29.99), 1.];
+        for process in [super::Vst3::process, super::Vst3::process_f32] {
+            p.reset();
+            for (i, (x, y)) in l.iter_mut().zip(&mut r).enumerate() {
+                let angle = i as f64 * std::f64::consts::TAU * 0.03;
+                *x = angle.cos() * 0.125;
+                *y = angle.sin() * 0.125;
+            }
+            process(&mut p, 44100., &before, &mut l, &mut r);
+            for _ in 0..3 {
+                l.fill(0.);
+                r.fill(0.);
+                process(&mut p, 44100., &after, &mut l, &mut r);
+                for samples in [&l, &r] {
+                    assert!(samples.iter().all(|s| s.abs() < 0.3), "{name} burst");
+                    assert!(
+                        samples.iter().any(|s| s.abs() > 1e-5),
+                        "{name} cleared the filter"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_resonance_boost_does_not_reprocess_a_note_through_three_peaks() {
+    let mut p = super::load_small(super::find("BiquadTriple"));
+    let cutoff = 0.02_f32.cbrt();
+    let mut controls = [1. / 3., cutoff, (0.697_f32 / 29.99).cbrt(), 1.];
+    let mut l = [0.; 1024];
+    let mut r = l;
+    for i in 0..l.len() {
+        let angle = i as f64 * std::f64::consts::TAU * (0.02 * 0.9999 + 0.0001) * 0.499;
+        l[i] = angle.sin() * 0.125;
+        r[i] = angle.cos() * 0.125;
+    }
+    p.process(44100., &controls, &mut l, &mut r);
+    controls[2] = 1.;
+    for _ in 0..3 {
+        l.fill(0.);
+        r.fill(0.);
+        p.process(44100., &controls, &mut l, &mut r);
+        assert!(l.iter().chain(&r).all(|x| x.abs() < 0.1));
+    }
+}

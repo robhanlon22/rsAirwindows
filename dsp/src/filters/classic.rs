@@ -1,9 +1,12 @@
 //! Biquad, its cascaded versions, and the interleaved half-rate filter.
+mod retune;
+
 use super::{Bandpass, Coefficients, Highpass, Lowpass, Notch, Section};
 use crate::{Kernel, Precision, biquad, noise};
+use retune::{History, Routing, Tuning};
 
 /// The four responses shared by the Biquad family.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum Mode {
     Lowpass,
@@ -29,11 +32,15 @@ impl Mode {
     }
 
     pub fn tune(self, frequency: f64, resonance: f64) -> Coefficients {
+        self.coefficients((std::f64::consts::PI * frequency).tan(), resonance)
+    }
+
+    fn coefficients(self, g: f64, resonance: f64) -> Coefficients {
         match self {
-            Self::Lowpass => Coefficients::tune::<Lowpass>(frequency, resonance),
-            Self::Highpass => Coefficients::tune::<Highpass>(frequency, resonance),
-            Self::Bandpass => Coefficients::tune::<Bandpass>(frequency, resonance),
-            Self::Notch => Coefficients::tune::<Notch>(frequency, resonance),
+            Self::Lowpass => Coefficients::from_warped::<Lowpass>(g, resonance),
+            Self::Highpass => Coefficients::from_warped::<Highpass>(g, resonance),
+            Self::Bandpass => Coefficients::from_warped::<Bandpass>(g, resonance),
+            Self::Notch => Coefficients::from_warped::<Notch>(g, resonance),
         }
     }
 }
@@ -41,6 +48,7 @@ impl Mode {
 #[derive(Debug)]
 pub struct Settings {
     coefficients: Coefficients,
+    tuning: Tuning,
     wet: f64,
 }
 
@@ -48,8 +56,12 @@ impl Settings {
     pub fn new(mode: Mode, frequency: f64, resonance: f64, wet: f64) -> Self {
         let f = (frequency * 0.499).max(0.0001);
         let q = resonance.max(0.0001);
-        let coefficients = mode.tune(f, q);
-        Self { coefficients, wet }
+        let g = (std::f64::consts::PI * f).tan();
+        Self {
+            coefficients: mode.coefficients(g, q),
+            tuning: Tuning::new(mode, g, q),
+            wet,
+        }
     }
 
     fn cubic([mode, frequency, q, wet]: [f32; 4]) -> Self {
@@ -74,6 +86,7 @@ impl Settings {
 #[derive(Debug)]
 pub struct Cascade<const STAGES: usize> {
     stages: [Section; STAGES],
+    history: History,
     noise: noise::Stereo,
 }
 
@@ -81,6 +94,7 @@ impl<const N: usize> Default for Cascade<N> {
     fn default() -> Self {
         Self {
             stages: std::array::from_fn(|_| Section::default()),
+            history: History::default(),
             noise: noise::Stereo::default(),
         }
     }
@@ -94,6 +108,8 @@ impl<const N: usize> Cascade<N> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        self.history
+            .retune(settings.tuning, &mut self.stages, Routing::Cascade);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let mut signal = dry.map(f64::sin);
@@ -123,6 +139,7 @@ impl<const N: usize> Kernel<4> for Cascade<N> {
 #[derive(Debug, Default)]
 pub struct Interleaved {
     phases: [Section; 2],
+    history: History,
     phase: usize,
     noise: noise::Stereo,
 }
@@ -137,6 +154,8 @@ impl Kernel<4> for Interleaved {
         right: &mut [f64],
     ) {
         let settings = Settings::cubic(*params);
+        self.history
+            .retune(settings.tuning, &mut self.phases, Routing::Interleaved);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let signal = self.phases[self.phase].filter(dry.map(f64::sin), settings.coefficients);
