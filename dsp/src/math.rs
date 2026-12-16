@@ -72,16 +72,6 @@ pub fn infinity_feedback_gain(sample: f64) -> f64 {
     (0.5 - (sample.abs() - 0.4).max(0.0) * 0.2).max(0.0)
 }
 
-/// One stage of the sub-bass filter. Prevent exponential growth in the
-/// history when the filter receives a large reverb return or a transient.
-#[inline]
-pub fn bass_stage(state: &mut f64, input: f64) -> f64 {
-    let gain = (0.5 + (input * 0.5).abs()).min(1.0);
-    let output = *state + (*state - input).sin() * gain;
-    *state = output * gain;
-    output
-}
-
 /// Linear dry/wet balance. A fully wet signal skips the arithmetic so even
 /// the sign of a zero-valued sample is preserved.
 #[inline]

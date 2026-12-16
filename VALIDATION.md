@@ -2,6 +2,16 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Bass gain and reactivated stages
+
+The [SubTight regression](catalog/tests/idle_stages.rs) raises Steep from minimum to maximum at the end of a 54 Hz tone with Trim at its default. At 44.1 kHz in double precision, a 0.0001-peak tone left a peak of 1.109 in the silence that followed. The new peak is below 0.000026. At 0.1 input the peak fell from 4.0 to 0.0272 or less. Each additional stage doubles the small-signal gain at DC. The input already accounts for the selected slope. Stored audio now loses a factor of two for each added stage.
+
+I compared 2,592 runs at six rates in both precisions with blocks of 1, 7, 32, 127, 512 and 1,024 frames. The control stayed at maximum, alternated endpoints, swept or jumped to pseudorandom settings. All 648 fixed runs had identical peaks and energy. At default Trim with 0.1-peak input, 192 of 216 moving runs exceeded full scale before the change and none after it. The new maximum was 0.2893 or less. At maximum Trim, 50 of 216 moving runs still exceeded full scale. Both fixed and moving settings reached 2.928 in this test.
+
+Across 1,440 [depth and window comparisons](catalog/tests/idle_stages.rs) in 14 processors, I compared the same render with and without a previous note. After 16,384 silent frames, 1,408 differences exceeded `1e-7`. The new maximum is below `5.42e-8`. All 288 separate [BiquadHiLo comparisons](plugins/biquad_hi_lo/src/lib.rs) now match exactly. The previous peaks were 0.5636 for the high-pass and 0.4807 for the low-pass. A short bypass still clears just the first of the three sections.
+
+The shared bass filter clears its remaining state before reaching subnormal values. In the optimized ClearCoat comparison, 64 samples at 192 kHz in double precision changed from at most `3.17e-321` in magnitude to zero. The console and plate renders matched bit for bit. In total, 181 of 6,840 renders changed across 16 processors. Latencies matched throughout.
+
 ## Smoothing and inactive filter stages
 
 I compared one uninterrupted call per control change against calls of 1, 32, 127 and 512 frames. The signal and automation were identical at six rates in both precisions. In Capacitor, Capacitor2, VoiceTrick and Tremolo, 48 of 192 starts and 576 of 672 later moves differed by more than `1e-7`. The largest difference was 0.08365 or less. All 864 comparisons now match exactly. The [continuity tests](catalog/tests/continuity.rs) check both the loaded settings and later changes.
@@ -393,7 +403,7 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 All 6,642 cases passed in the debug build. The peak errors were `7.9492e-13` in the double and AU profile and `2.8422e-14` in the single profile. The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 152 effects in the double and AU profile and 149 in the single profile, 156 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 153 effects in the double and AU profile and 150 in the single profile, 157 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

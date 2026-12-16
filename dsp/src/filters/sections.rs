@@ -1,6 +1,6 @@
 //! Low- and high-pass banks, first-difference shaping and moving biquads.
 use super::{CoefficientRamp, Coefficients, Lowpass, Response, Section, limits::Direct};
-use crate::ramp::Ramp;
+use crate::{ramp::Ramp, stages};
 
 type Frame = [f64; 2];
 
@@ -13,19 +13,29 @@ impl<const N: usize> Tuning<N> {
 }
 
 #[derive(Debug, Default)]
-pub struct Cut([Section; 3]);
+pub struct Cut {
+    sections: [Section; 3],
+    tuning: Option<Tuning<3>>,
+    idle: stages::Idle,
+}
 impl Cut {
-    pub fn process(&mut self, mut input: Frame, tuning: Option<&Tuning<3>>) -> Frame {
-        let Some(tuning) = tuning else {
-            // The bypass in BiquadHiLo clears only the first section.
-            self.0[0] = Section::default();
-            return input;
-        };
-        for (section, coefficients) in self.0.iter_mut().zip(tuning.0) {
-            input = section.filter(input, coefficients);
-            // Uneven blocks at opposing cutoffs can reinforce either bank.
-            // Limit each integrator pair before the next sample feeds it back.
-            section.bound::<16>();
+    pub fn prepare(&mut self, tuning: Option<Tuning<3>>, frames: usize) {
+        if self.idle.resumed(tuning.is_some(), frames) {
+            self.sections = Default::default();
+        } else if self.tuning.is_some() && tuning.is_none() {
+            // BiquadHiLo clears just the first section on a brief bypass.
+            self.sections[0] = Section::default();
+        }
+        self.tuning = tuning;
+    }
+    pub fn process(&mut self, mut input: Frame) -> Frame {
+        if let Some(tuning) = &self.tuning {
+            for (section, coefficients) in self.sections.iter_mut().zip(tuning.0) {
+                input = section.filter(input, coefficients);
+                // Uneven blocks at opposing cutoffs can reinforce either bank.
+                // Limit each integrator pair before the next sample feeds it back.
+                section.bound::<16>();
+            }
         }
         input
     }
@@ -33,16 +43,23 @@ impl Cut {
 
 #[derive(Debug, Default)]
 pub struct Slew {
+    depth: stages::Depth<3>,
     sections: [Direct; 4],
     previous: [Frame; 3],
 }
 
 impl Slew {
     pub fn process(&mut self, mut frame: Frame, tuning: &Tuning<4>, levels: [f64; 3]) -> Frame {
-        for (i, level) in levels.into_iter().enumerate() {
-            if level <= 0.0 {
-                break;
+        let count = stages::count(&levels);
+        self.depth.advance(count, 1, |i| {
+            self.previous[i] = [0.; 2];
+            self.sections[i] = Direct::default();
+            // The final low-pass follows the first differentiator.
+            if i == 0 {
+                self.sections[3] = Direct::default();
             }
+        });
+        for (i, level) in levels.into_iter().take(count).enumerate() {
             let filtered = self.sections[i].filter(frame, tuning.0[i]);
             self.sections[i].bound::<4096>();
             let slope = std::array::from_fn(|ch| {

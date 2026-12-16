@@ -366,10 +366,7 @@ fn signal_history(name: &str) -> &'static [Edit] {
                 "if (xLimit > 9) xLimit = 9;",
                 "if (xLimit > 10) xLimit = 10;",
             ),
-            (
-                "int x = xLimit; x >= 0",
-                "int x = std::min(9, xLimit); x >= 0",
-            ),
+            ("int x = xLimit; x >= 0", "int x = 8; x >= 0"),
             ("drySampleL * (1.0-wet)", "drySampleL * dry"),
             ("drySampleR * (1.0-wet)", "drySampleR * dry"),
         ],
@@ -656,6 +653,21 @@ fn overload(name: &str) -> &'static [Edit] {
 
 fn levels(name: &str) -> &'static [Edit] {
     match name {
+        // The small-signal gain of each new stage is -2 at DC. The input
+        // has its own trim, but the earlier note is already in the filters.
+        "SubTight" => &[(
+            "double subTrim =",
+            r"static int previous = subStages;
+            if (subStages > previous) {
+                const double scale = ldexp(1.0, previous - subStages);
+                for (int i = 0; i < subStages; ++i) {
+                    subL[i] *= scale;
+                    subR[i] *= scale;
+                }
+            }
+            previous = subStages;
+            double subTrim =",
+        )],
         // The offline reference can convert the whole buffer on a scale
         // change. Each render case runs in a separate process.
         "Disintegrate" => &[(

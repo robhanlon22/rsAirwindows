@@ -79,41 +79,54 @@ fn restoring_filter_depth_does_not_replay_idle_stages() {
 }
 
 // A few samples of inactivity should preserve feedback. A longer gap
-// must not replay that feedback when Poles or Nuke is automated.
+// must not replay that feedback when a control is automated.
 #[test]
 fn restoring_filter_banks_after_silence_does_not_repeat_a_note() {
-    for name in [
-        "XBandpass",
-        "XHighpass",
-        "XLowpass",
-        "XNotch",
-        "XRegion",
-        "ZBandpass",
-        "ZBandpass2",
-        "ZHighpass",
-        "ZHighpass2",
-        "ZLowpass",
-        "ZLowpass2",
-        "ZNotch",
-        "ZNotch2",
-        "ZRegion",
-        "ZRegion2",
+    for (name, control) in [
+        ("AngleFilter", "Poles"),
+        ("AverMatrix", "Average"),
+        ("AverMatrix", "Depth"),
+        ("Creature", "Depth"),
+        ("CrunchyGrooveWear", "Apply"),
+        ("EverySlew", "Depth"),
+        ("GrooveWear", "Dry/Wet"),
+        ("Highpass2", "Poles"),
+        ("Holt", "Poles"),
+        ("Holt2", "Poles"),
+        ("Lowpass2", "Poles"),
+        ("Pear", "Poles"),
+        ("Pear2", "Poles"),
+        ("SlewSonic", "Bright"),
+        ("SubTight", "Steep"),
+        ("XBandpass", "Nuke"),
+        ("XHighpass", "Nuke"),
+        ("XLowpass", "Nuke"),
+        ("XNotch", "Nuke"),
+        ("XRegion", "Nuke"),
+        ("ZBandpass", "Poles"),
+        ("ZBandpass2", "Poles"),
+        ("ZHighpass", "Poles"),
+        ("ZHighpass2", "Poles"),
+        ("ZLowpass", "Poles"),
+        ("ZLowpass2", "Poles"),
+        ("ZNotch", "Poles"),
+        ("ZNotch2", "Poles"),
+        ("ZRegion", "Poles"),
+        ("ZRegion2", "Poles"),
     ] {
         let d = CATALOG.iter().find(|d| d.name == name).unwrap();
         let mut controls: Vec<_> = d.params.iter().map(|p| p.default).collect();
-        let depth = d
-            .params
-            .iter()
-            .position(|p| matches!(p.name, "Nuke" | "Poles"))
-            .unwrap();
+        let index = d.params.iter().position(|p| p.name == control).unwrap();
         for (i, p) in d.params.iter().enumerate() {
-            if matches!(p.name, "Freq" | "First" | "Last") {
-                controls[i] = 0.49;
+            match p.name {
+                "Freq" | "First" | "Last" | "Hipass" | "Lowpass" | "bitFreq" => controls[i] = 0.49,
+                "Average" | "Wear" | "Slew" => controls[i] = 0.87,
+                _ => {}
             }
         }
         for reduced in [0., 0.34] {
             let mut fx = (d.create)();
-            controls[depth] = 1.;
+            controls[index] = 1.;
             let mut l = [0.125; 512];
             let mut r = [-0.0625; 512];
             // Finish on an edge so high-pass and low-pass sections both
@@ -121,24 +134,68 @@ fn restoring_filter_banks_after_silence_does_not_repeat_a_note() {
             l[511] = -0.25;
             r[511] = 0.125;
             fx.process(44_100., &controls, &mut l, &mut r);
-            controls[depth] = reduced;
+            controls[index] = reduced;
             fx.process(44_100., &controls, &mut [0.], &mut [0.]);
             for _ in 0..48 {
                 l.fill(0.);
                 r.fill(0.);
                 fx.process(44_100., &controls, &mut l, &mut r);
             }
-            controls[depth] = 1.;
+            controls[index] = 1.;
             l.fill(0.);
             r.fill(0.);
             fx.process(44_100., &controls, &mut l[..1], &mut r[..1]);
             fx.process(44_100., &controls, &mut l[1..], &mut r[1..]);
             assert!(
                 l.into_iter().chain(r).all(|x| x.abs() < 1e-4),
-                "{name} at depth {reduced}"
+                "{name} with {control} at {reduced}"
             );
         }
     }
+}
+
+#[test]
+fn steepening_sub_tight_does_not_amplify_the_previous_decay() {
+    for rate in [44_100., 192_000.] {
+        for single in [false, true] {
+            let mut fx = (rs_sub_tight::DESCRIPTOR.create)();
+            let mut render = |steep, l: &mut [f64], r: &mut [f64]| {
+                let controls = [0.3, steep];
+                if single {
+                    fx.process_f32(rate, &controls, l, r);
+                } else {
+                    fx.process(rate, &controls, l, r);
+                }
+            };
+            let mut l = std::array::from_fn::<_, 1024, _>(|i| {
+                let time = (i as f64 - 1023.) / rate;
+                (std::f64::consts::TAU * 54. * time).cos() * 0.0001
+            });
+            let mut r = l.map(|x| -x);
+            render(0., &mut l, &mut r);
+            l.fill(0.);
+            r.fill(0.);
+            render(1., &mut l, &mut r);
+            let peak = l.into_iter().chain(r).map(f64::abs).fold(0., f64::max);
+            assert!(peak < 0.0003, "{rate}, single {single}: {peak}");
+        }
+    }
+}
+
+#[test]
+fn widening_an_average_reads_the_most_recent_samples() {
+    let mut fx = (rs_aver_matrix::DESCRIPTOR.create)();
+    let mut l = [0.25; 16];
+    let mut r = [-0.125; 16];
+    fx.process(44_100., &[1., 0., 1.], &mut l, &mut r);
+    // Narrow to one tap, then restore all ten. The preceding nine
+    // samples are still part of the input window during the short average.
+    l.fill(0.125);
+    r.fill(-0.25);
+    fx.process(44_100., &[0., 0., 1.], &mut l, &mut r);
+    fx.process(44_100., &[1., 0., 1.], &mut l, &mut r);
+    assert!(l.iter().all(|x| (x - 0.125).abs() < 1e-15));
+    assert!(r.iter().all(|x| (x + 0.25).abs() < 1e-15));
 }
 
 // CStrip and EQ advance the EQ reference while the bands are flat.

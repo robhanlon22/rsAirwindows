@@ -1,5 +1,5 @@
 //! Interleaved one-pole filters with an input-dependent cutoff.
-use crate::{Precision, math, noise};
+use crate::{Precision, math, noise, stages};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Settings {
@@ -66,9 +66,10 @@ impl Filter {
 }
 
 /// Lowpass2 and Highpass2 use a single input-dependent coefficient per lane
-/// for all four stages. An inactive pole retains its previous sample.
+/// for all four stages. A short pause preserves both alternating histories.
 #[derive(Debug, Default)]
 pub struct Cascade {
+    depth: stages::Depth<4>,
     banks: [[[f64; 4]; 2]; 2],
     current: usize,
     noise: noise::Stereo,
@@ -90,6 +91,14 @@ impl Cascade {
         };
         let tight = if tight < 0.0 { tight * 0.5 } else { tight };
         let levels = math::stage_mix::<4>(poles);
+        let count = stages::count(&levels);
+        self.depth.advance(count, left.len(), |i| {
+            for bank in &mut self.banks {
+                for lane in bank {
+                    lane[i] = 0.;
+                }
+            }
+        });
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let filtered = std::array::from_fn(|ch| {
@@ -102,10 +111,7 @@ impl Cascade {
                 } else {
                     dynamic.min(1.0) * cutoff
                 };
-                for (low, level) in self.banks[self.current][ch].iter_mut().zip(levels) {
-                    if level == 0.0 {
-                        break;
-                    }
+                for (low, level) in self.banks[self.current][ch][..count].iter_mut().zip(levels) {
                     *low = math::one_pole(*low, sample, coefficient);
                     sample = select(sample, *low) * level + sample * (1.0 - level);
                 }

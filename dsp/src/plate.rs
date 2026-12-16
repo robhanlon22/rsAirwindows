@@ -468,11 +468,7 @@ impl BassDelay {
     fn process(&mut self, input: f64, predelay: usize, bass_delay: usize) -> f64 {
         let delayed = self.predelay.push(input, predelay);
         let average = (delayed + std::mem::replace(&mut self.previous, delayed)) * 0.125;
-        let mut bass = average * 0.00187;
-        for history in &mut self.sub {
-            bass = math::bass_stage(history, bass);
-        }
-        bass = (-bass).clamp(-0.25, 0.25) * 16.0;
+        let bass = -crate::bass::extract(average * 0.00187, &mut self.sub) * 16.;
         average - bass + self.delay.push(bass, bass_delay) * 2.0
     }
 }

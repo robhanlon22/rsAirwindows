@@ -2,9 +2,8 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision,
-    console::{m, strip::LinearControl},
-    math, noise, ramp, slew,
+    Descriptor, Kernel, Parameter, Precision, bass, console::strip::LinearControl, math, noise,
+    ramp, slew,
 };
 
 /// Host metadata and constructor for this processor.
@@ -15,7 +14,7 @@ pub const DESCRIPTOR: Descriptor =
 struct State {
     noise: noise::Stereo,
     previous: [f64; 2],
-    sub: m::SubFilter<3>,
+    sub: bass::Filter<3>,
     gain: LinearControl,
 }
 
@@ -53,8 +52,8 @@ impl Kernel<1> for State {
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);
             let gain = self.gain.at(ramp);
-            let sub = self.sub.process(input, trim);
-            let decoded = std::array::from_fn(|i| decode((input[i] - sub[i]) * gain) * gain);
+            let input = self.sub.subtract(input, trim);
+            let decoded = std::array::from_fn(|i| decode(input[i] * gain) * gain);
             let output = self.limit(decoded, threshold).map(|x| x * gain);
             [*l, *r] = self.noise.output(output, precision);
         }

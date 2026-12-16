@@ -6,6 +6,10 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **SubTight** scales its bass history when Steep adds stages. A quiet note could trigger a much louder thump on the next slope change. Check automated Steep moves in existing sessions. High Trim can still drive sustained bass above full scale.
+- **AverMatrix** records all ten taps even at a narrow Average setting. Widening the filter now uses recent samples. **ClearCoat** lets the last traces of bass decay to zero.
+- After 2,048 inactive frames, **AngleFilter**, **AverMatrix**, **BiquadHiLo**, **Creature**, **CrunchyGrooveWear**, **EverySlew**, **GrooveWear**, **Highpass2**, **Holt**, **Holt2**, **Lowpass2**, **Pear**, **Pear2**, **SlewSonic** and **SubTight** discard old audio before bringing a stage back into the signal.
+
 - **Capacitor**, **Capacitor2**, **VoiceTrick** and **Tremolo** keep the same smoothing speed when the host splits a buffer. **AngleFilter**, both **Capacitor** versions, **VoiceTrick** and **CStrip2** let old audio fade out when a cutoff closes.
 - Lowering and later raising Poles or Nuke could replay an old note at full volume. The **X** and **Z** bandpass, highpass, lowpass, notch and Region processors, including the second-generation **Z** filters, now forget a stage after 2,048 inactive frames. Short changes still preserve feedback.
 - **CStrip**, **CStrip2** and **EQ** discard stale filter or detector state after a long bypass. **CStrip** opens its gate on either polarity at the start of a note and keeps recording into the delay at zero TimeLag. Check the first hit and automated delay changes in existing sessions.

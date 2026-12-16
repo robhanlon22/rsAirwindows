@@ -13,6 +13,8 @@ pub mod alignment;
 #[doc(hidden)]
 pub mod antialias;
 #[doc(hidden)]
+pub mod bass;
+#[doc(hidden)]
 pub mod bez_eq;
 #[doc(hidden)]
 pub mod bezi;

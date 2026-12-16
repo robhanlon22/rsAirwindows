@@ -1,7 +1,7 @@
 //! Creature · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise, stages::Depth};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -14,15 +14,20 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
+// One base stage plus 32 * sqrt(192000 / 44100) at maximum depth.
+const MAX_STAGES: usize = 67;
+
 struct State {
-    channels: [[f64; 102]; 2],
+    depth: Depth<MAX_STAGES>,
+    channels: [[f64; MAX_STAGES]; 2],
     noise: noise::Stereo,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
-            channels: [[0.0; 102]; 2],
+            depth: Depth::default(),
+            channels: [[0.0; MAX_STAGES]; 2],
             noise: Default::default(),
         }
     }
@@ -55,6 +60,11 @@ impl Kernel<3> for State {
         let stages = (depth.powf(2.0) * 32.0 * math::scale(rate).sqrt() + 1.0) as usize;
         let wet = mix * 2.0 - 1.0;
         let dry = (2.0 - mix * 2.0).min(1.0);
+        self.depth.advance(stages, left.len(), |i| {
+            for channel in &mut self.channels {
+                channel[i] = 0.;
+            }
+        });
         for (l, r) in left.iter_mut().zip(right) {
             let input = [*l, *r].map(noise::flush_tiny);
             let frame = std::array::from_fn(|i| {

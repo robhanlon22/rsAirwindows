@@ -1,7 +1,7 @@
 //! SubTight · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, bass, math, noise, stages::Depth};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -12,19 +12,31 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 
 #[derive(Default)]
 struct State {
+    depth: Depth<16>,
     sub: [[f64; 16]; 2],
     noise: noise::Stereo,
 }
 
-fn remove_sub(input: f64, stages: &mut [f64], trim: f64) -> f64 {
-    let mut sub = input * trim;
-    for stage in stages.iter_mut() {
-        sub = math::bass_stage(stage, sub);
+impl State {
+    fn set_depth(&mut self, stages: usize, frames: usize) {
+        let previous = self.depth.active_count();
+        self.depth.advance(stages, frames, |i| {
+            for channel in &mut self.sub {
+                channel[i] = 0.;
+            }
+        });
+        // At low levels each extra pole doubles the gain near DC.
+        // Trim already compensates new input. Scale the history as well,
+        // without boosting it when the slope gets shallower.
+        if previous > 0 && stages > previous {
+            let divisor = f64::from(1u32 << (stages - previous));
+            for channel in &mut self.sub {
+                for sample in &mut channel[..stages] {
+                    *sample /= divisor;
+                }
+            }
+        }
     }
-    if stages.len() % 2 == 1 {
-        sub = -sub;
-    }
-    input - sub.clamp(-0.25, 0.25) * 16.0
 }
 
 impl Kernel<2> for State {
@@ -40,10 +52,14 @@ impl Kernel<2> for State {
         let slope = steep.powf(2.0);
         let stages = ((slope * 16.0) as usize).max(1);
         let trim = (trim * 0.3 + slope * 0.2).powf(stages as f64) / math::scale(rate);
+        self.set_depth(stages, left.len());
+        let gain = if stages % 2 == 1 { -16. } else { 16. };
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let frame =
-                std::array::from_fn(|i| remove_sub(input[i], &mut self.sub[i][..stages], trim));
+            let frame = std::array::from_fn(|i| {
+                let sub = bass::extract(input[i] * trim, &mut self.sub[i][..stages]);
+                input[i] - sub * gain
+            });
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

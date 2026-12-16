@@ -43,10 +43,12 @@ impl Kernel<2> for State {
                 THREE,
             )
         });
+        self.high.prepare(high_pass, left.len());
+        self.low.prepare(low_pass, left.len());
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let frame = self.high.process(input, high_pass.as_ref());
-            let frame = self.low.process(frame, low_pass.as_ref());
+            let frame = self.high.process(input);
+            let frame = self.low.process(frame);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }
@@ -55,6 +57,33 @@ impl Kernel<2> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_cuts_forget_a_note_after_a_long_bypass() {
+        for controls in [[0.65, 0.], [0., 0.65]] {
+            let mut state = State::default();
+            let mut silent = [0.; 2048];
+            let mut right = silent;
+            // The transient reaches all three sections before bypass.
+            let mut l = [0.125; 512];
+            let mut r = [-0.25; 512];
+            l[511] = -0.25;
+            r[511] = 0.125;
+            state.render(Precision::Double, 44_100., &controls, &mut l, &mut r);
+            state.render(
+                Precision::Double,
+                44_100.,
+                &[0.; 2],
+                &mut silent,
+                &mut right,
+            );
+            l.fill(0.);
+            r.fill(0.);
+            state.render(Precision::Double, 44_100., &controls, &mut l, &mut r);
+            let peak = l.into_iter().chain(r).map(f64::abs).fold(0., f64::max);
+            assert!(peak < 1e-5, "{controls:?} replayed {peak}");
+        }
+    }
 
     #[test]
     fn asymmetric_cutoff_changes_do_not_pump_the_filter_banks() {

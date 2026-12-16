@@ -1,7 +1,9 @@
 //! ConsoleMCBuss · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, console::m, math, noise, ramp};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision, bass, console::m, math, noise, ramp,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor =
@@ -10,7 +12,7 @@ pub const DESCRIPTOR: Descriptor =
 #[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
-    sub: m::SubFilter<4>,
+    sub: bass::Filter<4>,
     master: m::Master,
 }
 
@@ -28,8 +30,7 @@ impl Kernel<1> for State {
         let trim = 0.001 / scale;
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);
-            let sub = self.sub.process(input, trim);
-            let input = std::array::from_fn(|i| input[i] - sub[i]);
+            let input = self.sub.subtract(input, trim);
             let output = self.master.process(input, ramp);
             [*l, *r] = self.noise.output(output, precision);
         }
