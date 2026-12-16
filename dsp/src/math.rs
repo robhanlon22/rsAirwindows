@@ -11,24 +11,26 @@ pub fn release(previous: f64) -> f64 {
     release_near_dc(previous, 0.0)
 }
 
+/// Upper coefficient for additional damping in an almost closed filter.
+pub const NEAR_DC: f64 = 1.0 / 50_000.0;
+
 /// Let a nearly closed filter release audio captured at a higher
 /// cutoff. The extra damping tapers to zero with zero slope at 0.00002,
 /// below 0.62 Hz for a first-order low-pass at 192 kHz.
 #[inline]
-pub(crate) fn release_near_dc(previous: f64, coefficient: f64) -> f64 {
-    const EDGE: f64 = 1.0 / 50_000.0;
-    if coefficient >= EDGE {
+pub fn release_near_dc(previous: f64, coefficient: f64) -> f64 {
+    if coefficient >= NEAR_DC {
         return previous;
     }
     if previous.abs() < 1.0e-30 {
         return 0.0;
     }
-    let depth = 1.0 - coefficient / EDGE;
+    let depth = 1.0 - coefficient / NEAR_DC;
     previous * (1.0 - depth * depth / 128.0)
 }
 
-/// A low-pass stage whose zero control closes the filter. Simply setting
-/// the coefficient to zero would feed the last sample back forever.
+/// A low-pass with a cutoff that can close under automation. A tiny
+/// coefficient can otherwise replay an old note for minutes or longer.
 #[inline]
 pub fn one_pole(previous: f64, input: f64, amount: f64) -> f64 {
     // For example, a cutoff derived from sin(π) can be nonzero while
@@ -37,7 +39,7 @@ pub fn one_pole(previous: f64, input: f64, amount: f64) -> f64 {
     if feedback == 1.0 {
         release(previous)
     } else {
-        previous * feedback + input * amount
+        release_near_dc(previous, amount) * feedback + input * amount
     }
 }
 

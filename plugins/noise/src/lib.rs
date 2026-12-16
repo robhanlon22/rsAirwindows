@@ -1,7 +1,7 @@
 //! Noise · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -26,10 +26,22 @@ const SHAPES: [i32; 39] = [
 #[derive(Default)]
 struct Channel {
     walk: Walk,
+    prior: [f64; 2],
     rumble: [f64; 2],
     surge: f64,
 }
 impl Channel {
+    // Only the signal captured before HighCut moved needs extra damping.
+    // A small envelope can also close the filter during a quiet note.
+    fn lower_cutoff(&mut self, target: f64) {
+        if (target * self.surge).powf(5.0) >= math::NEAR_DC {
+            return;
+        }
+        for (prior, current) in self.prior.iter_mut().zip(&mut self.walk.filters) {
+            *prior += std::mem::take(current);
+        }
+    }
+
     fn cutoff(&mut self, x: f64, seed: u32, target: f64, decay: f64) -> f64 {
         let draw = f64::from(seed) / UINT_MAX;
         if self.surge < x.abs() {
@@ -43,14 +55,21 @@ impl Channel {
         self.walk.reverse();
         self.walk.step(seed, turn, cutoff, lane);
         let [a, b] = self.walk.filters;
-        let x = a + b;
-        self.rumble[lane] = airwindows_dsp::math::one_pole(self.rumble[lane], x, rumble);
+        let tail = &mut self.prior[lane];
+        if tail.abs() < 1.0e-30 {
+            *tail = 0.0;
+        } else {
+            *tail = math::one_pole(*tail, 0.0, cutoff);
+        }
+        let x = (a + self.prior[0]) + (b + self.prior[1]);
+        self.rumble[lane] = math::one_pole(self.rumble[lane], x, rumble);
         (x - (self.rumble[0] + self.rumble[1])) * (1.0 - rumble)
     }
 }
 #[derive(Default)]
 struct State {
     clock: WalkClock,
+    high_cut: f32,
     channels: [Channel; 2],
     lane: usize,
     noise: noise::Stereo,
@@ -66,6 +85,12 @@ impl Kernel<6> for State {
     ) {
         let &[high, low, shape, decay, distance, wet] = params;
         let target = f64::from(high) * 3.5;
+        if high < self.high_cut {
+            for channel in &mut self.channels {
+                channel.lower_cutoff(target);
+            }
+        }
+        self.high_cut = high;
         let shape = SHAPES[(f64::from(shape) * 38.0) as usize];
         let low = (f64::from(low) * 22.0) as i32 + 1;
         let decay = 0.001 - (1.0 - (1.0 - f64::from(decay)).powf(3.0)) * 0.001;

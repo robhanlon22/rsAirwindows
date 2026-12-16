@@ -284,7 +284,15 @@ impl Walk {
         }
         let draw = f64::from(seed) / UINT_MAX;
         self.level += if self.positive { draw } else { -draw };
-        self.filters[lane] = crate::math::one_pole(self.filters[lane], self.level, cutoff);
+        // The envelope modulates this coefficient even at a fixed setting.
+        // Retain its slow response to quiet audio. A closed filter still drains.
+        let feedback = 1.0 - cutoff;
+        let previous = self.filters[lane];
+        self.filters[lane] = if feedback == 1.0 {
+            crate::math::release(previous)
+        } else {
+            previous * feedback + self.level * cutoff
+        };
         self.filters[lane]
     }
     pub fn smooth(&mut self, x: f64, weights: &[f64; 10]) -> f64 {

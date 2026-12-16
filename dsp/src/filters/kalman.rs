@@ -32,6 +32,9 @@ impl Predictor {
             };
             return self.estimate;
         }
+        // The distance from unity controls how much new audio excites
+        // the predictor. A tiny excitation should not lock in its old bias.
+        self.estimate = crate::math::release_near_dc(self.estimate, 1.0 - amount);
         let dry = input * (1.0 - amount) * 0.777;
         self.estimate = self.predict(dry * (1.0 - amount));
         let error = (dry - self.estimate).abs();

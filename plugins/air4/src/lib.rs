@@ -25,11 +25,8 @@ struct State {
 
 fn darken(x: f64, previous: &mut f64, threshold: f64, ratio: f64) -> f64 {
     let slew = threshold * (*previous * *previous).cos();
-    *previous = if slew == 0.0 {
-        math::release(*previous)
-    } else {
-        console::channel::limit(x.clamp(-1.0, 1.0), *previous, slew).clamp(-1.0, 1.0)
-    };
+    let history = math::release_near_dc(*previous, threshold);
+    *previous = console::channel::limit(x.clamp(-1.0, 1.0), history, slew).clamp(-1.0, 1.0);
     x * (1.0 - ratio) + *previous * ratio
 }
 

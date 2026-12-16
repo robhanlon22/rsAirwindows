@@ -198,7 +198,7 @@ impl Bank {
                 *pole = Pole::default();
                 0.0
             } else {
-                pole.filter(sample, frequency)
+                pole.cut(sample, frequency)
             };
             high -= sample * (1.0 / depth);
         }

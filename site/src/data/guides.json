@@ -308,7 +308,7 @@
   "Neverland": "This version saturates before applying the Lush response. Find the amount of peak rounding you want with Drive and Hardns on a piano chord, then add Persnlty and match the output.",
   "Nikola": "Feed a plain synth lead into the effect and move Voltage slowly from zero toward 1. The rising zero crossings trigger a short waveform, so compare the buzz on clean sustained notes with the rasp on chords.",
   "NodeDither": "Set Node to 4 and switch Phase between Out and In. On a spectrum analyzer, watch the peaks and dips move as you raise Node. The readout uses 44.1 kHz samples, so a setting of 4 delays the noise by 8 samples at 96 kHz.",
-  "Noise": "Try it on a short snare hit. Use HighCut and LowCut to place the noise around the rattle, then vary Decay and blend with Dry/Wet until the gaps between beats are clear.",
+  "Noise": "Try it on a short snare hit. At maximum Decay, the generator can keep playing through the gaps. Lower Decay to follow the tail, then adjust HighCut and LowCut to place the noise around the rattle.",
   "NonlinearSpace": "Set SmpRate to your project rate if available and play alternating soft and loud chords. At Nonlin 0 the feedback stays steady, while negative and positive settings let louder passages shorten or extend the decay.",
   "NotJustAnotherCD": "Choose this fixed 16-bit version for the very end of the chain, after any fade. Compare the last few seconds with a separate triangular-dither export at the same word length.",
   "NotJustAnotherDither": "Set Quant to the destination word length and leave DeRez at zero for an export. To hear how the rounding follows the signal, try raising DeRez slowly on a sustained chord.",

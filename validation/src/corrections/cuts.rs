@@ -7,6 +7,7 @@ pub(super) enum Filter {
     Bass,
     Fixed,
     Variable,
+    Guitar,
 }
 
 pub(super) fn filter(name: &str) -> Option<Filter> {
@@ -16,6 +17,7 @@ pub(super) fn filter(name: &str) -> Option<Filter> {
             Some(Filter::Fixed)
         }
         "ConsoleX3" | "ConsoleX3Mono" => Some(Filter::Variable),
+        "ChimeyGuitar" | "ChimeyGuitar2" | "PointyGuitar" | "PunchyGuitar" => Some(Filter::Guitar),
         _ => None,
     }
 }
@@ -33,6 +35,19 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         };
         let states = channels.chars().map(|ch| format!("rbSample{ch}"));
         return discharge(name, source, "rbSampleL = (rbSampleL *", amount, states);
+    }
+
+    if matches!(kind, Filter::Guitar) {
+        // The guitar effects run the two channels in separate loops.
+        for (band, frequency) in [('B', "lFreq"), ('H', "hFreq")] {
+            for ch in channels.chars() {
+                let angle = format!("iir{band}Angle{ch}[count]");
+                let marker = format!("{angle} = (");
+                let states = [angle, format!("iir{band}Position{ch}[count]")];
+                discharge(name, source, &marker, frequency, states.into_iter())?;
+            }
+        }
+        return Ok(());
     }
 
     for band in ['H', 'L'] {
