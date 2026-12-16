@@ -3,7 +3,7 @@
 
 use airwindows_dsp::{
     Descriptor, Kernel, Parameter, Precision,
-    console::{h, x2},
+    console::{curve, h, strip::Pan, x2},
     math, noise, ramp,
 };
 
@@ -46,20 +46,8 @@ struct State {
     tape: x2::Tape,
     eq: h::Equalizer,
     detector: x2::Detector,
-    pan: x2::Pan,
+    pan: Pan,
     output: x2::Output,
-}
-
-fn encode(x: f64) -> f64 {
-    if x.abs() > 1.0 {
-        x.signum()
-    } else if x > 0.0 {
-        -((-x).ln_1p() * 1.618033988749895).exp_m1()
-    } else if x < 0.0 {
-        (x.ln_1p() * 1.618033988749895).exp_m1()
-    } else {
-        x
-    }
 }
 
 impl Kernel<26> for State {
@@ -134,7 +122,7 @@ impl Kernel<26> for State {
             let output = self
                 .pan
                 .apply(filtered, self.output.gain(ramp), ramp)
-                .map(encode);
+                .map(curve::power_encode);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

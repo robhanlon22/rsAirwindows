@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Console6Channel**, the five **Console8** outputs and Lite processors, **Console9** including mono, **ConsoleLA**, **ConsoleMC**, **ConsoleMD**, **ConsoleH**, **ConsoleX**, **ConsoleX2** and **X2Buss** now honor a muted preset from the first frame. Pan and gain start at the loaded settings. Later fader rides still glide.
+- **X2Buss** now accepts an ordinary mix in both precisions. Its 64-bit path used to apply an extra console decoder. Recheck levels and compression on existing 64-bit tracks. A quarter-scale click is now 3.72 dB louder at default settings. The difference depends on the input level. **ConsoleX2Buss** still decodes signals from **ConsoleX2Channel**.
+
 - **Isolator2**, **Isolator3**, **YBandpass**, **YHighpass**, **YLowpass**, **YNotch**, **ZBandpass2**, **ZHighpass2**, **ZLowpass2**, **ZNotch2** and **ZRegion2** now start at the loaded filter response. Larger audio buffers used to soften or lose the first transient. Later changes still glide over a block.
 
 - **ConsoleR**, **ConsoleX3**, their mono versions, all four **PurestConsole4** variants, **Spiral3** and **Weave** now pass the first note after loading or resetting. **TapeHack3** starts at the selected wet mix. Smooth still affects later moves. Recheck the opening transient of existing sessions, especially at high Smooth settings.

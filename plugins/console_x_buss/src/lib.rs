@@ -3,7 +3,7 @@
 
 use airwindows_dsp::{
     Descriptor, Kernel, Precision,
-    console::{buss, x},
+    console::{buss, curve, x},
     noise, ramp,
 };
 
@@ -33,7 +33,7 @@ impl Kernel<37> for State {
             let input = self
                 .cuts
                 .process_x(buss::Stage::Input, self.noise.input(*l, *r), ramp);
-            let decoded = input.map(|x| buss::decode(x) * 1.618033988749895);
+            let decoded = input.map(|x| curve::power_decode(x) * 1.618033988749895);
             let mixed = self.mixer.process_buss(decoded, ramp, &block, |bands| {
                 self.cuts.process_x(buss::Stage::Middle, bands, ramp)
             });

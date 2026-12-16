@@ -1,11 +1,14 @@
 //! Console9Buss · Airwindows (MIT)
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::approx_constant,
-    reason = "Keep the rounded coefficients used by the original processor"
-)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise, ramp};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision,
+    console::{
+        curve,
+        strip::{LinearControl, Pan},
+    },
+    noise, ramp,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -14,25 +17,11 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     &[Parameter::new("Pan", 0.5), Parameter::new("Fader", 0.5)],
 );
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
-    pan_a: f64,
-    pan_b: f64,
-    in_trim_a: f64,
-    in_trim_b: f64,
+    pan: Pan,
+    fader: LinearControl,
     noise: noise::Stereo,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            pan_a: 0.5,
-            pan_b: 0.5,
-            in_trim_a: 0.5,
-            in_trim_b: 0.5,
-            noise: noise::Stereo::default(),
-        }
-    }
 }
 
 impl Kernel<2> for State {
@@ -44,51 +33,14 @@ impl Kernel<2> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_pan, control_fader] = params;
-        self.pan_a = self.pan_b;
-        self.pan_b = f64::from(control_pan) * 1.57079633;
-        self.in_trim_a = self.in_trim_b;
-        self.in_trim_b = f64::from(control_fader) * 2.0;
-        for (left_sample, right_sample, ramp) in ramp::frames(left, right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            if input_sample_l > 1.0 {
-                input_sample_l = 1.0;
-            } else if input_sample_l > 0.0 {
-                input_sample_l = -f64::exp_m1(f64::ln_1p(-input_sample_l) * 0.6180339887498949);
-            }
-            if input_sample_l < -1.0 {
-                input_sample_l = -1.0;
-            } else if input_sample_l < 0.0 {
-                input_sample_l = f64::exp_m1(f64::ln_1p(input_sample_l) * 0.6180339887498949);
-            }
-            if input_sample_r > 1.0 {
-                input_sample_r = 1.0;
-            } else if input_sample_r > 0.0 {
-                input_sample_r = -f64::exp_m1(f64::ln_1p(-input_sample_r) * 0.6180339887498949);
-            }
-            if input_sample_r < -1.0 {
-                input_sample_r = -1.0;
-            } else if input_sample_r < 0.0 {
-                input_sample_r = f64::exp_m1(f64::ln_1p(input_sample_r) * 0.6180339887498949);
-            }
-            let mut gain_r: f64 = ramp.between(self.pan_a, self.pan_b);
-            let mut gain_l: f64 = 1.57079633 - gain_r;
-            gain_r = f64::sin(gain_r);
-            gain_l = f64::sin(gain_l);
-            let mut gain: f64 = ramp.between(self.in_trim_a, self.in_trim_b);
-            if gain > 1.0 {
-                gain *= gain;
-            }
-            if gain < 1.0 {
-                gain = 1.0 - f64::powf(1.0 - gain, 2.0);
-            }
-            gain *= 2.0;
-            input_sample_l = input_sample_l * gain_l * gain;
-            input_sample_r = input_sample_r * gain_r * gain;
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let [pan, fader] = params.map(f64::from);
+        self.pan.set(pan);
+        self.fader.set(fader * 2.0);
+        for (l, r, ramp) in ramp::frames(left, right) {
+            let input = self.noise.input(*l, *r);
+            let gain = self.fader.gain(ramp) * 2.0;
+            let output = self.pan.apply(input.map(curve::power_decode), gain, ramp);
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

@@ -1,35 +1,16 @@
 //! ConsoleMDBuss · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise, ramp};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, console::m, math, noise, ramp};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor =
     Descriptor::stereo::<State, _>("ConsoleMDBuss", "rscmcd", &[Parameter::new("Master", 1.0)]);
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
-    last_sinew_l: f64,
-    last_sinew_r: f64,
-    gain_a: f64,
-    gain_b: f64,
     noise: noise::Stereo,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        let mut state = Self {
-            last_sinew_l: 0.0,
-            last_sinew_r: 0.0,
-            gain_a: 0.0,
-            gain_b: 0.0,
-            noise: noise::Stereo::default(),
-        };
-        state.last_sinew_l = state.last_sinew_r;
-        state.gain_b = 1.0;
-        state.gain_a = state.gain_b;
-        state
-    }
+    master: m::Master,
 }
 
 impl Kernel<1> for State {
@@ -41,72 +22,12 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_master] = params;
-        let overallscale = math::scale(sample_rate);
-        self.gain_a = self.gain_b;
-        self.gain_b = f64::from(control_master.sqrt());
-        let thresh_sinew: f64 = 0.5171104 / overallscale;
-        for (left_sample, right_sample, ramp) in ramp::frames(left, right) {
-            let [mut input_sample_l, mut input_sample_r] =
-                self.noise.input(*left_sample, *right_sample);
-            let gain: f64 = ramp.between(self.gain_a, self.gain_b);
-            if gain < 1.0 {
-                input_sample_l *= gain;
-                input_sample_r *= gain;
-            }
-            input_sample_l = input_sample_l.clamp(-1.0, 1.0);
-            input_sample_l = f64::asin(input_sample_l * f64::abs(input_sample_l))
-                / (if f64::abs(input_sample_l) == 0.0 {
-                    1.0
-                } else {
-                    f64::abs(input_sample_l)
-                })
-                * 0.6180339887498949
-                + f64::asin(input_sample_l) * 0.381966011250105;
-            input_sample_r = input_sample_r.clamp(-1.0, 1.0);
-            input_sample_r = f64::asin(input_sample_r * f64::abs(input_sample_r))
-                / (if f64::abs(input_sample_r) == 0.0 {
-                    1.0
-                } else {
-                    f64::abs(input_sample_r)
-                })
-                * 0.6180339887498949
-                + f64::asin(input_sample_r) * 0.381966011250105;
-            if gain < 1.0 {
-                input_sample_l *= gain;
-                input_sample_r *= gain;
-            }
-            let mut temp = input_sample_l;
-            let mut clamp: f64 = input_sample_l - self.last_sinew_l;
-            self.last_sinew_l = self.last_sinew_l.clamp(-1.0, 1.0);
-            let mut sinew: f64 = thresh_sinew * f64::cos(self.last_sinew_l);
-            if clamp > sinew {
-                temp = self.last_sinew_l + sinew;
-            }
-            if -clamp > sinew {
-                temp = self.last_sinew_l - sinew;
-            }
-            self.last_sinew_l = temp;
-            input_sample_l = self.last_sinew_l;
-            temp = input_sample_r;
-            clamp = input_sample_r - self.last_sinew_r;
-            self.last_sinew_r = self.last_sinew_r.clamp(-1.0, 1.0);
-            sinew = thresh_sinew * f64::cos(self.last_sinew_r);
-            if clamp > sinew {
-                temp = self.last_sinew_r + sinew;
-            }
-            if -clamp > sinew {
-                temp = self.last_sinew_r - sinew;
-            }
-            self.last_sinew_r = temp;
-            input_sample_r = self.last_sinew_r;
-            if gain < 1.0 {
-                input_sample_l *= gain;
-                input_sample_r *= gain;
-            }
-            [*left_sample, *right_sample] = self
-                .noise
-                .output([input_sample_l, input_sample_r], precision);
+        let scale = math::scale(sample_rate);
+        self.master.prepare(params[0], scale);
+        for (l, r, ramp) in ramp::frames(left, right) {
+            let input = self.noise.input(*l, *r);
+            let output = self.master.process(input, ramp);
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

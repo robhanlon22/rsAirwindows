@@ -516,7 +516,7 @@
   "Wolfbot": "Carves a gritty, mid-forward DI sound with a fixed pair of Kalman filters.",
   "WoodenBox": "Adds short, resonant reflections to give a direct pickup the sound of a small wooden body.",
   "WoodenChest": "Gives a direct instrument a larger resonant cavity than WoodenBox, with adjustable depth.",
-  "X2Buss": "Combines four bands of ConsoleX2 EQ, revised bus compression and a ClipOnly3 output stage.",
+  "X2Buss": "Processes a regular stereo mix with four bands of ConsoleX2 EQ, bus compression and a ClipOnly3 output stage.",
   "XBandpass": "Drives a narrow band of frequencies into the grainy distortion of an early sampler filter.",
   "XHighpass": "Strips out bass and roughens the remaining highs with cascaded, overdriven filter stages.",
   "XLowpass": "Darkens a part with a low-pass filter that breaks up like a driven sampler.",

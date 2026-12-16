@@ -459,53 +459,12 @@ impl Detector {
     }
 }
 
-#[derive(Debug)]
-pub struct Pan(LinearControl);
-
-impl Default for Pan {
-    fn default() -> Self {
-        Self(LinearControl::new(0.5))
-    }
-}
-
-impl Pan {
-    #[expect(
-        clippy::approx_constant,
-        reason = "ConsoleH and ConsoleX2 use this rounded angle"
-    )]
-    const ANGLE: f64 = 1.57079633;
-
-    pub fn set(&mut self, pan: f64) {
-        self.0.set(pan * Self::ANGLE);
-    }
-
-    #[inline]
-    pub fn apply(&self, [left, right]: [f64; 2], gain: f64, ramp: Ramp) -> [f64; 2] {
-        let angle = self.0.at(ramp);
-        [
-            left * (Self::ANGLE - angle).sin() * gain,
-            right * angle.sin() * gain,
-        ]
-    }
-}
-
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Output {
     cuts: angle::StereoCuts,
     high_freq: LinearControl,
     low_freq: LinearControl,
     fader: LinearControl,
-}
-
-impl Default for Output {
-    fn default() -> Self {
-        Self {
-            cuts: angle::StereoCuts::default(),
-            high_freq: LinearControl::new(0.0),
-            low_freq: LinearControl::new(1.0),
-            fader: LinearControl::new(0.5),
-        }
-    }
 }
 
 impl Output {

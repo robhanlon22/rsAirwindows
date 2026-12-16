@@ -1,11 +1,11 @@
 //! ConsoleX2Channel · Airwindows (MIT)
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::approx_constant,
-    reason = "Keep the rounded coefficients used by the original processor"
-)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, console::x2, math, noise, ramp};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision,
+    console::{curve, strip::Pan, x2},
+    math, noise, ramp,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -33,39 +33,14 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
     tape: x2::Tape,
     eq: x2::Equalizer,
     detector: x2::Detector,
-    pan: f64,
+    pan: Pan,
     output: x2::Output,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            noise: noise::Stereo::default(),
-            tape: x2::Tape::default(),
-            eq: x2::Equalizer::default(),
-            detector: x2::Detector::default(),
-            pan: 0.5,
-            output: x2::Output::default(),
-        }
-    }
-}
-
-fn encode(x: f64) -> f64 {
-    if x.abs() > 1.0 {
-        x.signum()
-    } else if x > 0.0 {
-        -((-x).ln_1p() * 1.618033988749895).exp_m1()
-    } else if x < 0.0 {
-        (x.ln_1p() * 1.618033988749895).exp_m1()
-    } else {
-        x
-    }
 }
 
 impl Kernel<18> for State {
@@ -74,7 +49,7 @@ impl Kernel<18> for State {
         self.tape.reset();
         self.eq = x2::Equalizer::default();
         self.detector = x2::Detector::default();
-        self.pan = 0.5;
+        self.pan = Pan::default();
         self.output = x2::Output::default();
     }
 
@@ -115,7 +90,7 @@ impl Kernel<18> for State {
         );
         let dynamics = x2::Dynamics::new(threshold, attack, release, gate, scale);
         self.output.prepare(lowpass, highpass, fader, scale);
-        let previous_pan = std::mem::replace(&mut self.pan, pan * 1.57079633);
+        self.pan.set(pan);
 
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.tape.process(self.noise.input(*l, *r), &tape);
@@ -130,13 +105,11 @@ impl Kernel<18> for State {
                 self.detector.clear_sum();
             }
 
-            let [left, right] = self.output.filter(frame, ramp);
-            let angle = ramp.between(previous_pan, self.pan);
-            let gain = self.output.gain(ramp);
-            let output = [
-                encode(left * (1.57079633 - angle).sin() * gain),
-                encode(right * angle.sin() * gain),
-            ];
+            let filtered = self.output.filter(frame, ramp);
+            let output = self
+                .pan
+                .apply(filtered, self.output.gain(ramp), ramp)
+                .map(curve::power_encode);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

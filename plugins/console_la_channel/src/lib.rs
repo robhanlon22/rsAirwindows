@@ -3,7 +3,7 @@
 
 use airwindows_dsp::{
     Descriptor, Kernel, Parameter, Precision, bit_shift,
-    console::{curve, m},
+    console::{curve, m, strip::LinearControl},
     math, noise, ramp,
 };
 
@@ -117,42 +117,13 @@ impl Equalizer {
 }
 
 #[derive(Debug, Default)]
-struct Output([[f64; 2]; 3]);
-impl Output {
-    fn process(&mut self, input: [f64; 2], trim: f64) -> [f64; 2] {
-        let mut sub = input.map(|x| x * trim);
-        for [left, right] in &mut self.0 {
-            sub[0] = math::bass_stage(left, sub[0]);
-            sub[1] = math::bass_stage(right, sub[1]);
-        }
-        std::array::from_fn(|ch| {
-            let x = (input[ch] + sub[ch].clamp(-0.25, 0.25) * 16.0).clamp(-1.097, 1.097);
-            curve::spiral(x) * 0.8 + x.sin() * 0.2
-        })
-    }
-}
-
-#[derive(Debug)]
 struct State {
     noise: noise::Stereo,
     eq: Equalizer,
-    output: Output,
-    mid: f64,
-    bass: f64,
-    gain: f64,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            noise: Default::default(),
-            eq: Default::default(),
-            output: Default::default(),
-            mid: 0.0,
-            bass: 0.0,
-            gain: 1.0,
-        }
-    }
+    sub: m::SubFilter<3>,
+    mid: LinearControl,
+    bass: LinearControl,
+    gain: LinearControl,
 }
 
 impl Kernel<5> for State {
@@ -167,17 +138,18 @@ impl Kernel<5> for State {
         let [treble, mid, bass, pan, fader] = *params;
         let settings = Settings::new(sample_rate, treble);
         let pan = bit_shift::pan(0, pan);
-        let old_mid = std::mem::replace(&mut self.mid, m::shelf(f64::from(mid)));
-        let old_bass = std::mem::replace(&mut self.bass, m::shelf(f64::from(bass)));
-        let old_gain = std::mem::replace(&mut self.gain, f64::from(fader) * 2.0);
+        self.mid.set(m::shelf(f64::from(mid)));
+        self.bass.set(m::shelf(f64::from(bass)));
+        self.gain.set(f64::from(fader) * 2.0);
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);
-            let mid = ramp.between(old_mid, self.mid);
-            let bass = ramp.between(old_bass, self.bass);
-            let gain = ramp.between(old_gain, self.gain);
+            let mid = self.mid.at(ramp);
+            let bass = self.bass.at(ramp);
+            let gain = self.gain.at(ramp);
             let eq = self.eq.process(input, mid, bass, &settings);
             let panned = std::array::from_fn(|ch| eq[ch] * pan[ch] * gain);
-            let output = self.output.process(panned, settings.sub_trim);
+            let sub = self.sub.process(panned, settings.sub_trim);
+            let output = std::array::from_fn(|ch| curve::seven_channel(panned[ch] + sub[ch]));
             [*l, *r] = self.noise.output(output, precision);
         }
     }

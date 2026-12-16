@@ -19,7 +19,7 @@ pub(super) fn controls(name: &str) -> Option<usize> {
     })
 }
 
-pub(super) fn block_filter(name: &str) -> bool {
+pub(super) fn block_ramp(name: &str) -> bool {
     matches!(
         name,
         "Isolator2"
@@ -33,28 +33,61 @@ pub(super) fn block_filter(name: &str) -> bool {
             | "ZLowpass2"
             | "ZNotch2"
             | "ZRegion2"
+            | "Console6Channel"
+            | "Console8ChannelOut"
+            | "Console8SubOut"
+            | "Console8BussOut"
+            | "Console8LiteChannel"
+            | "Console8LiteBuss"
+            | "Console9Channel"
+            | "Console9ChannelMono"
+            | "Console9Buss"
+            | "Console9BussMono"
+            | "ConsoleLAChannel"
+            | "ConsoleLABuss"
+            | "ConsoleMCChannel"
+            | "ConsoleMCBuss"
+            | "ConsoleMDChannel"
+            | "ConsoleMDBuss"
+            | "ConsoleXChannel"
+            | "ConsoleXBuss"
+            | "ConsoleXPre"
+            | "ConsoleHChannel"
+            | "ConsoleHBuss"
+            | "ConsoleHPre"
+            | "ConsoleX2Channel"
+            | "ConsoleX2Buss"
+            | "ConsoleX2Pre"
+            | "X2Buss"
     )
 }
 
 /// The first render has no preceding block. Use the response computed
 /// by the original plug-in, then restore its usual interpolation.
 fn first_response(name: &str, source: &mut String) -> io::Result<()> {
-    const LOOP: &str = "while (--sampleFrames >= 0)";
-    const WEIGHT: &str = "(double)sampleFrames/inFramesToProcess;";
-    let start = unique_offset(name, source, LOOP)?;
-    let weight = unique_offset(name, source, WEIGHT)?;
+    let (sample_loop, frames) = match name {
+        "Console9ChannelMono" | "Console9BussMono" => {
+            ("while (nSampleFrames-- > 0)", "nSampleFrames")
+        }
+        _ => ("while (--sampleFrames >= 0)", "sampleFrames"),
+    };
+    let position = format!("(double){frames}/inFramesToProcess");
+    let start = unique_offset(name, source, sample_loop)?;
+    let weight = unique_offset(name, source, &format!("{position};"))?;
     if weight <= start {
         return Err(super::source_changed(name, "ramp outside the sample loop"));
     }
     source.replace_range(
-        weight..weight + WEIGHT.len(),
-        "interpolate ? (double)sampleFrames/inFramesToProcess : 0.0;",
+        weight..weight + position.len(),
+        &format!("interpolate ? {position} : 0.0"),
     );
     source.insert_str(
         start,
-        "const bool interpolate = controlsReady;
-        controlsReady = controlsReady || sampleFrames > 0;
-        ",
+        &format!(
+            "const bool interpolate = controlsReady;
+        controlsReady = controlsReady || {frames} > 0;
+        "
+        ),
     );
     Ok(())
 }
@@ -62,7 +95,7 @@ fn first_response(name: &str, source: &mut String) -> io::Result<()> {
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     const CLOCK: &str = "if (bezier[bezier_cycle] > bezierTrim) {bezier[bezier_cycle] = 0.0;";
     const END: &str = "//end expensive control calculations";
-    if block_filter(name) {
+    if block_ramp(name) {
         return first_response(name, source);
     }
     let Some(count) = controls(name) else {

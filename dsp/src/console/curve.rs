@@ -1,4 +1,35 @@
 //! Memoryless transfer curves used in the individual and selectable console models.
+
+/// The paired power curves use log1p and expm1 to retain quiet samples.
+/// Each model applies its own input and output trims around them.
+fn power_curve(x: f64, exponent: f64) -> f64 {
+    if x.abs() > 1.0 {
+        x.signum()
+    } else if x > 0.0 {
+        -((-x).ln_1p() * exponent).exp_m1()
+    } else if x < 0.0 {
+        (x.ln_1p() * exponent).exp_m1()
+    } else {
+        x
+    }
+}
+
+#[inline]
+pub fn power_encode(x: f64) -> f64 {
+    power_curve(x, 1.618033988749895)
+}
+
+#[inline]
+pub fn power_decode(x: f64) -> f64 {
+    power_curve(x, 0.6180339887498949)
+}
+
+/// Console9 and ConsoleX attenuate the encoded channel before shaping.
+#[inline]
+pub fn scaled_encode(x: f64) -> f64 {
+    power_encode(x * 0.618033988749895)
+}
+
 pub fn cubic(x: f64) -> f64 {
     x * x.abs() * x.abs()
 }
@@ -136,4 +167,24 @@ pub fn drive_curve(mut x: f64, mut drive: f64) -> f64 {
         x = stage(x, 0.6);
     }
     stage(x, drive)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{power_decode, power_encode};
+
+    #[test]
+    fn matched_console_curves_preserve_quiet_signals_and_limit_overloads() {
+        for sample in [-0.99, -0.125, -1e-12, 0., 1e-12, 0.125, 0.99] {
+            let recovered = power_decode(power_encode(sample));
+            assert!(
+                (sample - recovered).abs() <= sample.abs() * 1e-14,
+                "{sample} became {recovered}"
+            );
+        }
+        for sample in [-2.0_f64, -1., 1., 2.] {
+            assert_eq!(power_decode(sample), sample.signum());
+            assert_eq!(power_encode(sample), sample.signum());
+        }
+    }
 }
