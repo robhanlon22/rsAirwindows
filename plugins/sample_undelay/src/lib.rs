@@ -1,37 +1,28 @@
 //! SampleUndelay · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, MonoKernel, Parameter,
+    Descriptor, MonoKernel,
     delay::{Line, Tap},
 };
+use metadata::{milliseconds, samples};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<airwindows_dsp::Dual<State>, _>(
-    "SampleUndelay",
-    "rssapu",
-    &[
-        Parameter::new("ms", 0.5).curve(milliseconds).unit("ms"),
-        Parameter::new("Samples", 0.0)
-            .curve(samples)
-            .unit("samples"),
-        Parameter::new("Subsample", 0.0),
-        Parameter::new("Inv/Wet", 1.0).linear(-1.0, 1.0),
-    ],
-)
-.with_rate_dependent_latency(|rate| (0.05 * rate).floor() as u32, 2205);
+pub const DESCRIPTOR: Descriptor =
+    Descriptor::stereo::<airwindows_dsp::Dual<State>, _>(metadata::METADATA);
 
-// AU indexed controls round after both the normalized and physical
-// values have passed through Float32. Text edits must use the same bins.
-fn milliseconds(x: f64) -> f64 {
-    let ms = (f64::from(x as f32) * 100.0 - 50.0) as f32;
-    (f64::from(ms) + 0.5).floor()
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
 }
 
-fn samples(x: f64) -> f64 {
-    let fine = (f64::from(x as f32) * 100.0) as f32;
-    (f64::from(fine) + 0.5).floor()
-}
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 fn delay_tap(params: &[f32; 4], rate: f64) -> Tap {
     // Host compensation subtracts 50 ms, giving the dial its negative range.

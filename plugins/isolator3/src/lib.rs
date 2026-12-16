@@ -1,16 +1,25 @@
 //! Isolator3 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::filters::sections::IsolatorBank;
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clip, math, noise, ramp};
+mod metadata;
+
+use airwindows_dsp::{
+    Descriptor, Kernel, Precision, clip, filters::sections::IsolatorBank, math, noise, ramp,
+};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Isolator3",
-    "rsison",
-    &[Parameter::new("Iso", 0.5), Parameter::new("Q", 0.0)],
-)
-.with_latency(1);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug, Default)]
 struct State {

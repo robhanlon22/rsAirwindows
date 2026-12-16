@@ -1,24 +1,23 @@
 //! Pressure5 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, biquad, clip, linked::pressure, math, noise,
-};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, biquad, clip, linked::pressure, math, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Pressure5",
-    "rsprs5",
-    &[
-        Parameter::new("Pressre", 0.0),
-        Parameter::new("Speed", 0.25),
-        Parameter::new("Mewines", 1.0),
-        Parameter::new("PawClaw", 0.5),
-        Parameter::new("Output", 0.5),
-        Parameter::new("Dry/Wet", 1.0),
-    ],
-)
-.with_latency(1);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug, Default)]
 struct State {

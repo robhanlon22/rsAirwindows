@@ -1,33 +1,23 @@
 //! EQ · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "EQ",
-    "rseqeq",
-    &[
-        Parameter::new("Treble", 0.5).linear(-12.0, 12.0).unit("dB"),
-        Parameter::new("Mid", 0.5).linear(-12.0, 12.0).unit("dB"),
-        Parameter::new("Bass", 0.5).linear(-12.0, 12.0).unit("dB"),
-        Parameter::new("Lowpass", 1.0)
-            .curve(|x| x * x * 15.0 + 1.0)
-            .unit("kHz"),
-        Parameter::new("TrebFrq", 0.4)
-            .curve(|x| x * x * 15.0 + 1.0)
-            .unit("kHz"),
-        Parameter::new("BassFrq", 0.4)
-            .curve(|x| x * x * 1570.0 + 30.0)
-            .unit("Hz"),
-        Parameter::new("Hipass", 0.0)
-            .curve(|x| x * x * 1570.0 + 30.0)
-            .unit("Hz"),
-        Parameter::new("OutGain", 0.5)
-            .linear(-18.0, 18.0)
-            .unit("dB"),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 use airwindows_dsp::strip::{Cuts, Filters, Tone};
 

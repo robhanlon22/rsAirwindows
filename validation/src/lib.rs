@@ -1,6 +1,11 @@
 //! Test rates and on-disk C++ reference profiles shared by the validation tools.
 #![forbid(unsafe_code)]
 
+#[doc(hidden)]
+pub mod checks;
+#[doc(hidden)]
+pub mod schedule;
+
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;

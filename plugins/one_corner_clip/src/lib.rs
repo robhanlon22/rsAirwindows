@@ -1,23 +1,24 @@
 //! OneCornerClip · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+mod metadata;
 
-const UNITY: f32 = 1.0 / 3.0;
-const DEFAULT_VOICING: f32 = 0.618;
+use airwindows_dsp::{Descriptor, Kernel, Precision, math, noise};
+use metadata::{DEFAULT_VOICING, UNITY};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "OneCornerClip",
-    "rscorn",
-    &[
-        Parameter::new("Input", UNITY).linear(-12.0, 24.0),
-        Parameter::new("Pos Thr", 0.966).decibels(),
-        Parameter::new("Neg Thr", 0.966).decibels(),
-        Parameter::new("Voicing", DEFAULT_VOICING),
-        Parameter::new("Dry/Wet", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug, Default)]
 struct State {

@@ -202,14 +202,10 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airwindows_catalog::CATALOG;
 
     #[test]
     fn reactivation_starts_with_a_fresh_instance_and_preserves_parameters() {
-        let desc = CATALOG
-            .iter()
-            .find(|d| d.name == "Slew4")
-            .expect("Slew4 test fixture must exist");
+        let desc = &crate::fixtures::slew4::DESCRIPTOR;
         let state = State::new(desc);
         state.set(0, 0.875);
         let mut engine = Engine::new(desc);
@@ -229,7 +225,7 @@ mod tests {
 
     #[test]
     fn setup_changes_wait_for_the_next_block_even_during_automation() {
-        let desc = CATALOG.iter().find(|d| d.name == "Madoggy").unwrap();
+        let desc = &crate::fixtures::madoggy::DESCRIPTOR;
         let state = State::new(desc);
         state.set(state.bypass_id(), 1.0);
         let mut engine = Engine::new(desc);
@@ -259,7 +255,7 @@ mod tests {
     #[test]
     fn bypass_and_control_echoes_leave_the_wet_ramp_intact() {
         const FRAMES: usize = 128;
-        let desc = CATALOG.iter().find(|d| d.name == "BiquadPlus").unwrap();
+        let desc = &crate::fixtures::biquad_plus::DESCRIPTOR;
         for precision in [Precision::Single, Precision::Double] {
             for bypass in [true, false] {
                 let state = State::new(desc);
@@ -320,7 +316,7 @@ mod tests {
 
     #[test]
     fn real_control_change_inside_bypass_reaches_wet_history_at_its_offset() {
-        let desc = CATALOG.iter().find(|d| d.name == "BiquadPlus").unwrap();
+        let desc = &crate::fixtures::biquad_plus::DESCRIPTOR;
         let state = State::new(desc);
         let mut engine = Engine::new(desc);
         engine.setup(48_000.0, 32, 0, Precision::Double);
@@ -353,10 +349,7 @@ mod tests {
 
     #[test]
     fn switching_bypass_mid_block_keeps_both_histories_current() {
-        let desc = CATALOG
-            .iter()
-            .find(|d| d.name == "Slew4")
-            .expect("Slew4 test fixture must exist");
+        let desc = &crate::fixtures::slew4::DESCRIPTOR;
         let state = State::new(desc);
         let bypass = state.bypass_id();
         for precision in [Precision::Single, Precision::Double] {
@@ -390,10 +383,7 @@ mod tests {
     #[test]
     fn bypass_keeps_long_delays_aligned_across_blocks_and_clears_on_stop() {
         const BLOCK: usize = 127;
-        let desc = CATALOG
-            .iter()
-            .find(|d| d.name == "SampleUndelay")
-            .expect("SampleUndelay test fixture must exist");
+        let desc = &crate::fixtures::sample_undelay::DESCRIPTOR;
         let state = State::new(desc);
         state.set(state.bypass_id(), 1.0);
         let mut engine = Engine::new(desc);

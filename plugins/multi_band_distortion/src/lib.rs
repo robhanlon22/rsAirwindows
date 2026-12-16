@@ -5,26 +5,23 @@
     reason = "Keep the rounded coefficients used by the original processor"
 )]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, antialias, console, math, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, antialias, console, math, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "MultiBandDistortion",
-    "rsmbdt",
-    &[
-        Parameter::new("Freqcy", 0.5),
-        Parameter::new("H Gain", 0.0).linear(0.0, 48.0).unit("dB"),
-        Parameter::new("L Gain", 0.0).linear(0.0, 48.0).unit("dB"),
-        Parameter::new("H Hard", 0.0),
-        Parameter::new("L Hard", 0.0),
-        Parameter::new("H Mtrx", 1.0),
-        Parameter::new("L Mtrx", 1.0),
-        Parameter::new("Stable", 1.0),
-        Parameter::new("Output", 0.75)
-            .curve(|x| (x - 1.0) * 48.0)
-            .unit("dB"),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State {

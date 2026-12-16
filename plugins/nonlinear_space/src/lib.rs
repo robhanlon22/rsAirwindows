@@ -1,25 +1,28 @@
 //! NonlinearSpace · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::reverb::{STAGE_DELAYS, reverse_index};
-use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, noise};
+mod metadata;
+
+use airwindows_dsp::{
+    Descriptor, Kernel, Precision, noise,
+    reverb::{STAGE_DELAYS, reverse_index},
+};
+use metadata::MODES;
 use std::array;
 
-const MODES: Menu = Menu::new(&["16K", "32K", "44.1K", "48K", "64K", "88.2K", "96K"]);
-
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "NonlinearSpace",
-    "rsnspc",
-    &[
-        Parameter::new("SmpRate", 0.3).menu(MODES),
-        Parameter::new("Livenes", 0.5),
-        Parameter::new("Treble", 0.5),
-        Parameter::new("Bass", 0.5),
-        Parameter::new("Nonlin", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Dry/Wet", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 /// Backward mono delay. Like the allpass cascade, it wraps from zero to
 /// the active end. Retuning keeps all history for later length changes.

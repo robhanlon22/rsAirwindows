@@ -1,29 +1,28 @@
 //! IronOxideClassic2 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision,
+    Descriptor, Kernel, Precision,
     filters::{Coefficients, Lowpass, limits::Direct},
     math, noise, resample,
     tape::{self, Oxide},
 };
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "IronOxideClassic2",
-    "rsfeoe",
-    &[
-        Parameter::new("Input Trim", 0.5)
-            .linear(-18.0, 18.0)
-            .unit("dB"),
-        Parameter::new("Tape Speed", 0.562_341_33)
-            .curve(|x| x * x * x * x * 148.5 + 1.5)
-            .unit("ips"),
-        Parameter::new("Output Trim", 0.5)
-            .linear(-18.0, 18.0)
-            .unit("dB"),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug, Default)]
 struct State {

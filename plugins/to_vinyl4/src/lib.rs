@@ -1,24 +1,23 @@
 //! ToVinyl4 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::vinyl;
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, math, noise, vinyl};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "ToVinyl4",
-    "rstovb",
-    &[
-        Parameter::new("Mid HiP", 0.203419)
-            .curve(|x| x * x * 290.0 + 10.0)
-            .unit("Hz"),
-        Parameter::new("SideHiP", 0.3424051)
-            .curve(|x| x * x * 290.0 + 10.0)
-            .unit("Hz"),
-        Parameter::new("H Limit", 0.32),
-        Parameter::new("Gv Wear", 0.064),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State {

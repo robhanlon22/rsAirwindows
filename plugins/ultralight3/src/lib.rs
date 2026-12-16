@@ -1,26 +1,26 @@
 //! Ultralight3 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, noise, propagation,
+    Descriptor, Kernel, Precision, noise, propagation,
     reverb::ultralight::{Delay, Predelay, delay_lengths},
 };
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Ultralight3",
-    "rsutl3",
-    &[
-        Parameter::new("Damping", 0.3).curve(|x| (x * 9.99).trunc()),
-        Parameter::new("UnSolid", 0.0).curve(|x| (x * 4.99).trunc()),
-        Parameter::new("UnReflc", 0.0).curve(|x| (x * 4.99).trunc()),
-        Parameter::new("Predlay", 0.0).curve(|x| (x * 998.0).trunc()),
-        Parameter::new("Dry/Wet", 0.5),
-        Parameter::new("Frnt/Bk", 0.0),
-        Parameter::new("Bot/Top", 0.0),
-        Parameter::new("Distnce", 0.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 const LENGTHS: [[usize; 4]; 4] = [
     [1626, 650, 470, 47],

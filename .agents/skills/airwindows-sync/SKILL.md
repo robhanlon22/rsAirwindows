@@ -33,7 +33,7 @@ git diff --no-renames --name-status "$base" "$candidate" -- plugins Airwindopedi
 
 The inventory flags changes to ClipOnly3 for rsClipOnly3Mod, Mackity for rsMadoggy and Slew4 for rsSlew4Mod. Review the named variant whenever its parent changes, including changes to shared DSP. Check whether each fix applies to the variant and preserve its deliberate differences. Record that decision in the PR. Check the [variant regressions](../../../validation/README.md#fork-variants) and package both processors for the native hosts.
 
-Keep the parent link in each variant’s descriptor, the catalog tests and the script’s `VARIANTS` mapping in sync. If an upstream name collides with a variant, resolve the identity conflict before adding the port. Preserve existing sessions and IDs. Run the inventory tests after editing the mapping.
+Keep the parent link in each variant’s metadata, the catalog tests and the script’s `VARIANTS` mapping in sync. If an upstream name collides with a variant, resolve the identity conflict before adding the port. Preserve existing sessions and IDs. Run the inventory tests after editing the mapping.
 
 ```sh
 python3 -B -m unittest discover -s .agents/skills/airwindows-sync/scripts
@@ -41,14 +41,14 @@ python3 -B -m unittest discover -s .agents/skills/airwindows-sync/scripts
 
 ## Port a processor
 
-- Read the old and new headers, constructors, parameter displays and render paths (including both VST paths in `*Proc.cpp`) alongside the [effect crate](../../../plugins/) and [prior corrections](../../../CHANGELOG.md). Map defaults, scales, menu boundaries, channel layout, startup state, latency and precision-specific behavior. Add a failing regression or characterization test in [catalog/tests](../../../catalog/tests) before implementing the change.
-- For each new processor, follow [Declaring an effect](../../../CONTRIBUTING.md#declaring-an-effect). Add a workspace crate under `plugins/<stem>/` with a manifest, `src/lib.rs` and both AU and VST3 entry points. Keep its public `DESCRIPTOR`, `Parameter` declarations, menu selectors and `Kernel<N>` or `MonoKernel<N>` together. A mono kernel receives only its own sample slice. Check the new package with `cargo check -p rs-purest-gain --lib`, substituting its package name.
-- Register the crate as a path dependency in [catalog/Cargo.toml](../../../catalog/Cargo.toml). Add its directory name to `MODULES` and its descriptor to `CATALOG` at the same index in the [catalog](../../../catalog/src/lib.rs). Preserve existing order. Run `cargo check -p airwindows-catalog` and include the updated lockfile. Update the upstream and mono assertions in [`catalog_is_complete`](../../../catalog/tests/catalog.rs) from the verified catalog. AU-only and mono are separate properties. Check `write_au` when a new AU needs a stereo reference adapter.
+- Read the old and new headers, constructors, parameter displays and render paths (including both VST paths in `*Proc.cpp`) alongside the [effect crate](../../../plugins/) and [prior corrections](../../../CHANGELOG.md). Map defaults, scales, menu boundaries, channel layout, startup state, latency and precision-specific behavior. Start with a failing regression or characterization test. Keep kernel tests in the effect crate, [metadata checks](../../../catalog/tests) in the catalog and [native signal regressions](../../../validation/host/tests/native) in the test host.
+- Follow [Declaring an effect](../../../CONTRIBUTING.md#declaring-an-effect). Copy [PurestGain](../../../plugins/purest_gain/) into `plugins/<stem>/` as a first-class `cdylib` with optional `au` and `vst3` features. Put `METADATA`, controls, latency and selectors in `src/metadata.rs`. Bind `DESCRIPTOR` to `Kernel<N>` or `MonoKernel<N>` in `src/lib.rs`. Retain both feature-gated entry points, the `processor_tests!` invocation and focused direct tests. Check the new package with `cargo check -p rs-purest-gain --lib`, substituting its name.
+- Register `src/metadata.rs` by path in the [catalog](../../../catalog/src/lib.rs). Put the directory name in `MODULES` and its `METADATA` in `CATALOG` at the same position. Preserve existing order. Keep processor dependencies out of the catalog. Run `cargo check -p airwindows-catalog` and include the updated lockfile. Update the upstream and mono counts in [the catalog tests](../../../catalog/tests/catalog.rs). AU-only and mono are separate properties. Check `write_au` when a new AU needs a stereo reference adapter.
 - Preserve canonical case, existing IDs, control order, defaults and saved state. For new effects use a unique `rs` plus four printable ASCII bytes. Check collisions against both name spellings and IDs, including the existing `rsbze4` and `rsbiqs` exceptions. `plugin_name()` adds the display prefix. Preserve the `rsAw` AU manufacturer and the `rs`-prefixed VST3 class IDs.
 - Keep mutable state per instance and allocate buffers at setup. Reuse them on reset. Preserve sample order, rounding, noise draws and independent channel history. Keep unsafe code out of DSP and packaging. Keep allocations and locks out of rendering. Confine unavoidable unsafe operations to documented host boundaries. Put shared algorithms in [airwindows-dsp](../../../dsp/src/lib.rs). Keep each plug-in independent of other effect crates and the full catalog.
-- Check the [signal path](../../../CONTRIBUTING.md#refactoring-a-signal-path) before sharing a stage. Compare inactive histories, tap order, retuning, feedback and random draw schedules. Preserve the [bounded sub-bass histories](../../../catalog/tests/cathedral.rs) when reviewing kCathedral, kCathedral2 or kGuitarHall.
+- Check the [signal path](../../../CONTRIBUTING.md#refactoring-a-signal-path) before sharing a stage. Compare inactive histories, tap order, retuning, feedback and random draw schedules. Preserve the [bounded sub-bass histories](../../../validation/host/tests/native/cathedral.rs) when reviewing kCathedral, kCathedral2 or kGuitarHall.
 - For structural changes, [record and compare Rust renders](../../../validation/README.md#comparing-rust-revisions) including every caller. Keep intentional upstream audio changes in a separate commit. Exercise long delays and pitch splices with `--blocks 640`.
-- For delay changes, verify read and write order, the last fractional step before wrap, a shorter active length and reset without reallocating. For filters, preserve the local feedback guards and check [rapid retuning](../../../catalog/tests/retuning.rs) with unequal block lengths. Include the return to quiet audio after overload when testing gain detectors.
+- For delay changes, verify read and write order, the last fractional step before wrap, a shorter active length and reset without reallocating. For filters, preserve the local feedback guards and check [rapid retuning](../../../validation/host/tests/native/retuning.rs) with unequal block lengths. Include the return to quiet audio after overload when testing gain detectors.
 - Exercise automation across a block boundary. Measure fixed lookahead with an impulse in both precisions at several rates. Check `configured_latency` and bypass against the measured delay at each setup setting, separating intentional modulation and dry/wet behavior from processing latency.
 
 ## Update the plug-in manual
@@ -58,7 +58,7 @@ Include documentation in the same change as each port or backport. Start with th
 - Review the candidate’s [Airwindopedia](../../../Airwindopedia.txt) and [what.txt](../../../what.txt) diffs even when no effect trees changed. Carry over applicable category, recommendation and article updates. For partial backports, take only the relevant entries so the index stays aligned with the ported catalog.
 - Follow [Update a plug-in page](../../../site/README.md#update-a-plug-in-page). For each new processor, key the [summary](../../../site/src/data/descriptions.json) and [guide](../../../site/src/data/guides.json) by its exact unprefixed catalog name. Check the category, add a [verified article](../../../site/src/data/posts.json) when available and use the [supplemental categories](../../../site/scripts/catalog.mjs) for gaps. Reuse a mono guide only when the actual controls and behavior agree.
 - For existing effects, check the published advice against the updated Rust render path and host controls. Revise stale settings, listening steps, routing, defaults, latency claims and linked examples. Combine Chris’s notes and [posts](https://www.airwindows.com/) into one short practical guide. Let the port settle conflicting claims and distinguish listening suggestions from measured results.
-- Keep control tables and latency in sync through the Rust descriptors and [exporter](../../../catalog/examples/export_catalog.rs). Update affected Rust API docs, examples and [setup instructions](../../../site/src/pages/start.astro). Leave generated files out of Git.
+- Keep control tables and latency in sync through the Rust metadata and [exporter](../../../catalog/src/bin/export_catalog.rs). Update affected Rust API docs, examples and [setup instructions](../../../site/src/pages/start.astro). Leave generated files out of Git.
 
 ## Verify and record
 
@@ -67,6 +67,7 @@ Use a clean, separate checkout of the reviewed upstream candidate. Set `src` to 
 ```sh
 test "$(git -C "$src" rev-parse HEAD)" = "$candidate" &&
 test -z "$(git -C "$src" status --porcelain)" &&
+cargo xtask package both "$name" &&
 cargo run --locked -p airwindows-validation --bin make-reference -- "$src" &&
 cargo run --locked --release -p airwindows-validation -- "$name"
 ```
@@ -78,7 +79,7 @@ cargo run --locked -p airwindows-validation --bin make-reference -- --f32 "$src"
 cargo run --locked --release -p airwindows-validation -- --f32 "$name"
 ```
 
-For a full sync run both comparators without effect names. The full default comparison requires each upstream port exactly once. Pass only upstream names to the C++ comparator. Test variants separately.
+For a full sync, build the whole catalog with `cargo xtask package both` and run both comparators without effect names. Rebuild the bundles after any further edits. The native hosts read from `dist/`. The full default comparison requires each upstream port exactly once. Pass only upstream names to the C++ comparator. Test variants separately.
 
 Use [the correction table](../../../validation/README.md#auditing-behavior-changes) to distinguish intentional differences. Compare with matching `--upstream` flags on generator and comparator when auditing a fix. If a correction marker stops matching, check whether upstream fixed the bug. Retire redundant patches with a regression test. Keep the safety guards, occurrence checks and `1e-7` error threshold intact.
 
@@ -88,13 +89,11 @@ cargo xtask test
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
 npm --prefix site ci --ignore-scripts
 npm --prefix site run build
-cargo xtask package both "$name"
-cargo run --locked --release -p airwindows-au --example au_host -- dist/au "$name"
-cargo run --locked --release -p airwindows-vst3 --example check_vst3 -- dist/vst3 "$name"
+cargo xtask verify both "$name"
 ```
 
 Use Node.js 26 and npm for the manual. The build checks catalog coverage and generates the search index. It cannot detect stale advice. [Preview the build](../../../site/README.md#preview-a-complete-build) and check that affected pages are searchable under the correct categories. Compare the rendered controls, menus, defaults and latency with the port. Record which pages changed, which still apply and what you verified in the sync PR. The existing workflow publishes verified builds from `main`.
 
-The packager and both native hosts accept multiple names. For shared DSP or adapter changes, include all affected consumers. For a release, build the full catalog and run the [stress and native checks](../../../README.md#verify). Report which checks ran, any differences and what remains unverified.
+The packager and verifier accept the same format, output directory and names. Check every affected parent and variant. Use `cargo xtask verify` without names for a full sync. For shared DSP or adapter changes, include all affected consumers. For a release, build the full catalog and run the [stress and native checks](../../../README.md#verify). Report which checks ran, any differences and what remains unverified.
 
 Record the source-to-Rust mapping, regression cases, preserved quirks and deliberate fixes in the PR and existing validation notes. Update the changelog for session or sound changes. Advance the README and validation pins and current counts only after accounting for the whole upstream range. For partial backports record the selected commits and outstanding effects while keeping the full-sync baseline. Preserve historical results.

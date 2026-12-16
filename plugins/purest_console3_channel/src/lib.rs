@@ -1,12 +1,23 @@
 //! PurestConsole3Channel · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::console::curve::bit_shift_channel;
-use airwindows_dsp::{Descriptor, Kernel, Precision, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, console::curve::bit_shift_channel, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor =
-    Descriptor::stereo::<State, _>("PurestConsole3Channel", "rspcog", &[]);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State {

@@ -1,24 +1,29 @@
 //! Chorus · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision,
+    Descriptor, Kernel, Precision,
     delay::modulation::{ChorusLine, advance_phase},
     math, noise,
 };
-
 use std::f64::consts::FRAC_PI_2;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Chorus",
-    "rschor",
-    &[
-        Parameter::new("Speed", 0.5),
-        Parameter::new("Range", 0.5),
-        Parameter::new("Dry/Wet", 0.5),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
+
 // The original tuning uses a span of 8,176 samples.
 const RANGE_SCALE: f64 = 8176.;
 

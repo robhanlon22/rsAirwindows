@@ -31,6 +31,7 @@ use crate::{
 const MAX_BLOCK_FRAMES: i32 = 1_048_576;
 
 pub(crate) struct Processor {
+    desc: &'static Descriptor,
     presets: Presets,
     sample_rate: AtomicU64,
     engine: AtomicRefCell<Engine>,
@@ -39,6 +40,7 @@ pub(crate) struct Processor {
 impl Processor {
     pub(crate) fn new(desc: &'static Descriptor) -> Self {
         Self {
+            desc,
             presets: Presets::new(desc),
             sample_rate: AtomicU64::new(44_100.0_f64.to_bits()),
             engine: AtomicRefCell::new(Engine::new(desc)),
@@ -97,7 +99,7 @@ impl IComponentTrait for Processor {
             return kInvalidArgument;
         }
         // SAFETY: The host provides storage for a VST3 ID.
-        unsafe { out.write(Role::Controller.id(self.presets.latest().desc)) };
+        unsafe { out.write(Role::Controller.id(self.desc)) };
         kResultOk
     }
 
@@ -168,7 +170,7 @@ impl IComponentTrait for Processor {
         };
         if active == 0 {
             engine.deactivate();
-        } else if !engine.activate(self.presets.latest().desc) {
+        } else if !engine.activate(self.desc) {
             return kResultFalse;
         }
         kResultOk
@@ -249,7 +251,7 @@ impl IAudioProcessorTrait for Processor {
         let Ok(mut engine) = self.engine.try_borrow_mut() else {
             return kResultFalse;
         };
-        let latency = self.presets.latest().desc.max_latency_at(setup.sampleRate);
+        let latency = self.desc.max_latency_at(setup.sampleRate);
         engine.setup(
             setup.sampleRate,
             setup.maxSamplesPerBlock as usize,
@@ -444,7 +446,7 @@ mod tests {
 
     #[test]
     fn float_subnormals_cannot_trigger_a_full_quantizer_step() {
-        let desc = CATALOG.iter().find(|d| d.name == "DeRez").expect("DeRez");
+        let desc = &crate::fixtures::de_rez::DESCRIPTOR;
         let processor = Processor::new(desc);
         // Coarsest quantization rounds away from zero.
         processor.presets.latest().set(1, 0.0);
@@ -498,7 +500,7 @@ mod tests {
     }
 
     fn exercise_bus_changes(explicit: bool) {
-        let desc = CATALOG.iter().find(|d| d.name == "Slew4").expect("Slew4");
+        let desc = &crate::fixtures::slew4::DESCRIPTOR;
         let processor = Processor::new(desc);
         let state = processor.presets.latest();
         state.set(state.bypass_id(), 1.0);

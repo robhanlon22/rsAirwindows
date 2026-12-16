@@ -5,7 +5,7 @@
 /// Pass equal-length slices and a sample rate in Hz from 44,100 through 192,000.
 /// Mono effects keep independent histories for the two channels.
 ///
-/// Supply one normalized value per control in [`crate::Descriptor::params`] order.
+/// Supply one normalized value per control in [`crate::Metadata::params`] order.
 /// Values outside `0.0..=1.0` are clamped. To change a control partway through
 /// a block, split both channels at that frame and process each part in turn.
 ///

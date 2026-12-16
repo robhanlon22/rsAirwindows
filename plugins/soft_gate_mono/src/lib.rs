@@ -1,18 +1,23 @@
 //! SoftGateMono · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Parameter,
+    Descriptor,
     linked::{Mono, soft_gate::SoftGate},
 };
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::mono::<Mono<SoftGate>, _>(
-    "SoftGateMono",
-    "rslisf",
-    &[
-        Parameter::new("Bright Threshold", 0.5),
-        Parameter::new("Darken Speed", 0.5),
-        Parameter::new("Base Silence", 0.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::mono::<Mono<SoftGate>, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);

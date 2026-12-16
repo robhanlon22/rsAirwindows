@@ -1,8 +1,10 @@
 //! Galactic3 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, math, noise,
+    Descriptor, Kernel, Precision, math, noise,
     reverb::{
         Clock, Resampler,
         galactic::{Galactic, Settings},
@@ -10,18 +12,18 @@ use airwindows_dsp::{
 };
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Galactic3",
-    "rsgalc",
-    &[
-        Parameter::new("Replace", 0.5),
-        Parameter::new("Brightns", 0.5),
-        Parameter::new("Detune", 0.5),
-        Parameter::new("Derez", 1.0),
-        Parameter::new("Bigness", 1.0),
-        Parameter::new("Dry/Wet", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug, Default)]
 struct State {

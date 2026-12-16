@@ -10,8 +10,6 @@ mod render;
 mod schedule;
 mod state;
 
-#[cfg(test)]
-use airwindows_catalog::CATALOG;
 use airwindows_dsp::Descriptor;
 use atomic_refcell::AtomicRefCell;
 use kernel::{Controls, Kernel};
@@ -301,6 +299,9 @@ extern "C" fn set_parameter(
 }
 
 #[cfg(test)]
+pub mod fixtures;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use objc2_audio_toolbox::{AudioUnitParameterValueFromString, AudioUnitRenderActionFlags};
@@ -311,18 +312,12 @@ mod tests {
     use std::ptr::NonNull;
 
     fn slew() -> Plugin {
-        let desc = CATALOG
-            .iter()
-            .find(|d| d.name == "Slew4")
-            .expect("test catalog must include Slew4");
+        let desc = &crate::fixtures::slew4::DESCRIPTOR;
         Plugin::new(desc, u32::from_be_bytes(*b"slw4"))
     }
 
     fn madoggy() -> Plugin {
-        let desc = CATALOG
-            .iter()
-            .find(|d| d.name == "Madoggy")
-            .expect("test catalog must include Madoggy");
+        let desc = &crate::fixtures::madoggy::DESCRIPTOR;
         Plugin::new(desc, u32::from_be_bytes(*b"Mdog"))
     }
 

@@ -1,13 +1,23 @@
 //! ConsoleMCBuss · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, bass, console::m, math, noise, ramp,
-};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, bass, console::m, math, noise, ramp};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor =
-    Descriptor::stereo::<State, _>("ConsoleMCBuss", "rscmcb", &[Parameter::new("Master", 1.0)]);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug, Default)]
 struct State {

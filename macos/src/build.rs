@@ -1,4 +1,4 @@
-//! Build the selected effect crates' native cdylib examples and audit their inputs.
+//! Build isolated AU and VST3 libraries and audit their compiler inputs.
 use std::env;
 use std::fs;
 use std::io;
@@ -24,14 +24,29 @@ fn standalone_flags(root: &Path, home: &Path, encoded: &str, plain: &str) -> Str
     flags.join("\x1f")
 }
 
-// Name the examples explicitly so an AU-only request never builds VST3 bundles.
-fn select_targets(command: &mut Command, modules: &[&str], formats: &[&str]) {
+// A feature applies to all selected packages in this one Cargo invocation.
+// Separate target directories prevent the second format replacing the first.
+fn select_targets(command: &mut Command, modules: &[&str], format: &str) {
+    command.args(["--lib", "--no-default-features", "--features", format]);
     for module in modules {
         let package = format!("rs-{}", module.replace('_', "-"));
         command.arg("--package").arg(package);
-        for format in formats {
-            command.arg("--example").arg(format!("{module}_{format}"));
-        }
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Artifacts {
+    root: PathBuf,
+    target: String,
+}
+
+impl Artifacts {
+    pub(super) fn binary(&self, module: &str, format: &str) -> PathBuf {
+        self.root
+            .join(format)
+            .join(&self.target)
+            .join("plugin")
+            .join(format!("librs_{module}.dylib"))
     }
 }
 
@@ -40,7 +55,7 @@ pub(super) fn compile(
     work: &Path,
     modules: &[&str],
     formats: &[&str],
-) -> io::Result<PathBuf> {
+) -> io::Result<Artifacts> {
     let target = format!("{}-apple-darwin", env::consts::ARCH);
     let home = env::var_os("CARGO_HOME").ok_or_else(|| io::Error::other("missing CARGO_HOME"))?;
     let flags = standalone_flags(
@@ -49,26 +64,32 @@ pub(super) fn compile(
         &env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default(),
         &env::var("RUSTFLAGS").unwrap_or_default(),
     );
-    let mut command = Command::new(env!("CARGO"));
-    command
-        .current_dir(root)
-        .env("CARGO_ENCODED_RUSTFLAGS", flags)
-        .args([
-            "build",
-            "--locked",
-            "--profile",
-            "plugin",
-            "--target",
-            &target,
-            "--target-dir",
-        ])
-        .arg(work);
-    select_targets(&mut command, modules, formats);
-    if !command.status()?.success() {
-        return Err(io::Error::other("standalone compilation failed"));
+    for &format in formats {
+        let mut command = Command::new(env!("CARGO"));
+        command
+            .current_dir(root)
+            .env("CARGO_ENCODED_RUSTFLAGS", &flags)
+            .args([
+                "build",
+                "--locked",
+                "--profile",
+                "plugin",
+                "--target",
+                &target,
+                "--target-dir",
+            ])
+            .arg(work.join(format));
+        select_targets(&mut command, modules, format);
+        if !command.status()?.success() {
+            return Err(io::Error::other(format!(
+                "standalone {format} compilation failed"
+            )));
+        }
     }
-    // An explicit target always puts the examples under the target triple.
-    Ok(work.join(target).join("plugin/examples"))
+    Ok(Artifacts {
+        root: work.to_path_buf(),
+        target,
+    })
 }
 
 /// Inspect the transitive compiler inputs of this dylib before signing it.
@@ -93,9 +114,10 @@ fn isolated(root: &Path, deps: &str, module: &str, format: &str) -> bool {
     // prefix first so even a checkout inside a "plugins" directory works.
     let prefix = format!("{}/", root.to_string_lossy().replace(' ', "\\ "));
     let effect = format!("plugins/{module}/");
-    let entry = format!("examples/{format}.rs");
+    let adapter = format!("{format}/src/");
+    let mut has_adapter = false;
     let mut has_library = false;
-    let mut has_entry = false;
+    let mut has_metadata = false;
     let mut rest = inputs.trim_ascii_start();
     while !rest.is_empty() {
         let Some(input) = rest.strip_prefix(&prefix) else {
@@ -108,8 +130,11 @@ fn isolated(root: &Path, deps: &str, module: &str, format: &str) -> bool {
         if path.contains("/../") {
             return false;
         }
-        // Both adapters are dev-dependencies of the example targets.
-        if path.starts_with("dsp/") || path.starts_with("au/") || path.starts_with("vst3/") {
+        if path.starts_with("dsp/src/") {
+            continue;
+        }
+        if let Some(source) = path.strip_prefix(&adapter) {
+            has_adapter |= source == "lib.rs";
             continue;
         }
         let Some(source) = path.strip_prefix(&effect) else {
@@ -117,12 +142,12 @@ fn isolated(root: &Path, deps: &str, module: &str, format: &str) -> bool {
         };
         match source {
             "src/lib.rs" => has_library = true,
-            name if name == entry => has_entry = true,
+            "src/metadata.rs" => has_metadata = true,
             name if name.starts_with("src/") => {}
             _ => return false,
         }
     }
-    has_library && has_entry
+    has_library && has_metadata && has_adapter
 }
 
 #[cfg(test)]
@@ -132,27 +157,29 @@ mod tests {
     #[test]
     fn selects_only_requested_packages_and_formats() {
         let mut command = Command::new("cargo");
-        select_targets(&mut command, &["purest_gain", "slew4"], &["au"]);
+        select_targets(&mut command, &["purest_gain", "slew4"], "au");
         assert!(command.get_args().eq([
+            "--lib",
+            "--no-default-features",
+            "--features",
+            "au",
             "--package",
             "rs-purest-gain",
-            "--example",
-            "purest_gain_au",
             "--package",
             "rs-slew4",
-            "--example",
-            "slew4_au",
         ]));
-        let mut command = Command::new("cargo");
-        select_targets(&mut command, &["slew4"], &["au", "vst3"]);
-        assert!(command.get_args().eq([
-            "--package",
-            "rs-slew4",
-            "--example",
-            "slew4_au",
-            "--example",
-            "slew4_vst3",
-        ]));
+        let artifacts = Artifacts {
+            root: "target/standalone".into(),
+            target: "aarch64-apple-darwin".into(),
+        };
+        assert_eq!(
+            artifacts.binary("slew4", "au"),
+            Path::new("target/standalone/au/aarch64-apple-darwin/plugin/librs_slew4.dylib")
+        );
+        assert_eq!(
+            artifacts.binary("slew4", "vst3"),
+            Path::new("target/standalone/vst3/aarch64-apple-darwin/plugin/librs_slew4.dylib")
+        );
     }
 
     #[test]
@@ -189,24 +216,28 @@ mod tests {
         let root = Path::new("/plugins/my checkout");
         let valid = |deps: &str| isolated(root, deps, "slew4", "au");
         let lib = r"/plugins/my\ checkout/plugins/slew4/src/lib.rs";
-        let entry = r"/plugins/my\ checkout/plugins/slew4/examples/au.rs";
-        let deps = format!("out: {lib} {entry} /plugins/my\\ checkout/dsp/src/lib.rs");
+        let meta = r"/plugins/my\ checkout/plugins/slew4/src/metadata.rs";
+        let adapter = r"/plugins/my\ checkout/au/src/lib.rs";
+        let deps = format!("out: {lib} {meta} {adapter} /plugins/my\\ checkout/dsp/src/lib.rs");
         assert!(valid(&deps));
         assert!(!valid(
-            "out: plugins/slew4/src/lib.rs plugins/slew4/examples/au.rs"
+            "out: plugins/slew4/src/lib.rs plugins/slew4/src/metadata.rs"
         ));
         assert!(!valid(&format!("{deps} dsp/src/lib.rs")));
         assert!(!valid(&format!(
             "{deps} /plugins/my\\ checkout/dsp/../plugins/slew3/src/lib.rs"
         )));
         assert!(!valid(&format!("out: {lib}")));
-        assert!(!valid(&format!("out: {entry}")));
+        assert!(!valid(&format!("out: {meta} {adapter}")));
+        assert!(!valid(&format!("out: {lib} {adapter}")));
+        assert!(!valid(&format!("out: {lib} {meta}")));
         assert!(!valid(&format!("{deps} /other/plugins/slew3/src/lib.rs")));
         assert!(!isolated(root, &deps, "slew", "au"));
         assert!(!isolated(root, &deps, "slew4", "vst3"));
         for other in [
             "plugins/slew3/src/lib.rs",
             "plugins/slew4/examples/vst3.rs",
+            "vst3/src/lib.rs",
             "plugins/slew4/src/../../slew3/src/lib.rs",
             "catalog/src/lib.rs",
             "catalog/tests/catalog.rs",

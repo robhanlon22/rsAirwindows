@@ -1,21 +1,23 @@
 //! PitchNasty · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, math, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "PitchNasty",
-    "rspitn",
-    &[
-        Parameter::new("Note", 0.0).curve(|x| (x * 24.0).trunc() - 12.0),
-        Parameter::new("Bend", 0.0).linear(-12.0, 12.0),
-        Parameter::new("Grind", 0.25).curve(|x| (x * 72.0).trunc() - 36.0),
-        Parameter::new("Feedbck", 0.0),
-        Parameter::new("Output", 1.0),
-        Parameter::new("Dry/Wet", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 type Frame = [f64; 2];
 

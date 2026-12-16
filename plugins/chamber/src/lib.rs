@@ -1,24 +1,27 @@
 //! Chamber · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, math, noise,
+    Descriptor, Kernel, Precision, math, noise,
     resample::Smoothed,
     reverb::galactic::{Tank, chamber_lengths, lowpass},
 };
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Chamber",
-    "rscham",
-    &[
-        Parameter::new("Bigness", 0.35),
-        Parameter::new("Longness", 0.35),
-        Parameter::new("Liteness", 0.35),
-        Parameter::new("Darkness", 0.35),
-        Parameter::new("Wetness", 0.35),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 const RATIO: f64 = 0.6180339887498949;
 

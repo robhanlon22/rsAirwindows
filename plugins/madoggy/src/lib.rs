@@ -3,42 +3,32 @@
 //! and output filters retain Mackity's original host-rate voicing.
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::console::{Lowpass, channel::highpass, mackity_gain, mackity_saturate};
-use airwindows_dsp::oversampling::{Oversampler, drive_latency};
-use airwindows_dsp::ramp::Smoother;
-use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, math};
+mod metadata;
 
-const QUALITY: Menu = Menu::indexed(&["1x", "2x", "4x", "8x"]);
-const INPUT: Menu = Menu::indexed(&["Original", "1202"]);
+use airwindows_dsp::{
+    Descriptor, Kernel, Precision,
+    console::{Lowpass, channel::highpass, mackity_gain, mackity_saturate},
+    math,
+    oversampling::{Oversampler, drive_latency},
+    ramp::Smoother,
+};
+use metadata::{INPUT, QUALITY};
+
 const MAX_DELAY: usize = drive_latency(3);
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Madoggy",
-    "rsMdog",
-    &[
-        Parameter::new("In Trim", 0.1)
-            .custom(|x| 20.0 * mackity_gain(x).log10(), parse_trim)
-            .unit("dB"),
-        Parameter::new("Out Pad", 1.0).decibels(),
-        Parameter::new("Oversampling", 2.0 / 3.0).menu(QUALITY),
-        Parameter::new("Input", 1.0).menu(INPUT),
-    ],
-)
-.with_setup_latency(2, latency, drive_latency(2) as u32)
-.variant_of("Mackity");
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
 
-fn parse_trim(text: &str) -> Option<f64> {
-    if text.eq_ignore_ascii_case("-inf") {
-        return Some(0.0);
-    }
-    let db = text.parse::<f64>().ok()?;
-    (db.is_finite() && db <= 40.0).then(|| 10.0_f64.powf(db / 40.0) / 10.0)
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
 }
 
-fn latency(value: f32) -> u32 {
-    drive_latency(QUALITY.index(value)) as u32
-}
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 // One leg of the balanced line input, MS1202 Rev K sheet 7-1. R107 sees
 // the unconnected mic input through R103 and its phantom feed, R101.

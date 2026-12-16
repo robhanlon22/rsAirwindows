@@ -1,22 +1,27 @@
 //! PocketVerbs · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::reverb::{ReverseAllpass, STAGE_DELAYS};
-use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, noise};
+mod metadata;
 
-const MODES: Menu = Menu::new(&["Chamber", "Spring", "Tiled", "Room", "Stretch", "Zarathu"]);
+use airwindows_dsp::{
+    Descriptor, Kernel, Precision, noise,
+    reverb::{ReverseAllpass, STAGE_DELAYS},
+};
+use metadata::MODES;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "PocketVerbs",
-    "rspkvb",
-    &[
-        Parameter::new("Type", 0.0).menu(MODES),
-        Parameter::new("Size", 0.5),
-        Parameter::new("Gating", 0.0),
-        Parameter::new("Dry/Wet", 0.5),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 const STAGES: usize = STAGE_DELAYS.len();
 const Z: usize = STAGES - 1;

@@ -1,29 +1,28 @@
 //! Mastering2 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Kernel, Menu, Parameter,
+    Descriptor, Kernel,
     mastering::{Settings, Stereo},
     math,
 };
-
-const MODES: Menu = Menu::new(&["Dark", "TenNines", "TPDFWde", "PaulWde", "NJAD", "Bypass"]);
+use metadata::MODES;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Mastering2",
-    "rsmasu",
-    &[
-        Parameter::new("Sidepas", 0.0),
-        Parameter::new("Glue", 0.0),
-        Parameter::new("Scope", 0.5),
-        Parameter::new("Skronk", 0.5),
-        Parameter::new("Girth", 0.5),
-        Parameter::new("Drive", 0.5),
-        Parameter::new("Dither", 1.0).menu(MODES),
-    ],
-)
-.with_latency(1);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug, Default)]
 struct State {

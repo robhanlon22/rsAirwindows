@@ -1,20 +1,23 @@
 //! Distance3 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise, propagation};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, math, noise, propagation};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Distance3",
-    "rsdisv",
-    &[
-        Parameter::new("Distance", 0.5)
-            .linear(0.0, 10.0)
-            .unit("miles"),
-        Parameter::new("Top dB", 0.5).linear(70.0, 140.0).unit("dB"),
-        Parameter::new("Dry/Wet", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct Stage {

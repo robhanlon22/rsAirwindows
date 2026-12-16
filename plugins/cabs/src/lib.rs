@@ -1,12 +1,14 @@
 //! Cabs · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::convolution::{History, Tap, cabinets};
-use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, math, noise, resample, sag};
+mod metadata;
 
-const MODES: Menu = Menu::new(&[
-    "HPStack", "Vintage", "Boutiqe", "Large C", "Small C", "BassAmp",
-]);
+use airwindows_dsp::{
+    Descriptor, Kernel, Precision,
+    convolution::{History, Tap, cabinets},
+    math, noise, resample, sag,
+};
+use metadata::MODES;
 
 const SPEAKERS: [&[Tap]; 6] = [
     cabinets::HP_STACK,
@@ -20,18 +22,18 @@ const SPEAKERS: [&[Tap]; 6] = [
 type Cabinet = History<{ cabinets::LARGE_COMBO.len() }>;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Cabs",
-    "rskabz",
-    &[
-        Parameter::new("CabType", 0.0).menu(MODES),
-        Parameter::new("Intense", 0.66),
-        Parameter::new("Rm Loud", 0.33),
-        Parameter::new("CabSize", 0.66),
-        Parameter::new("OffAxis", 0.33),
-        Parameter::new("Output", 0.5),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 struct Slew {
     rise: f64,

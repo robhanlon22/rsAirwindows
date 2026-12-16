@@ -1,25 +1,32 @@
 //! BassAmp · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::bass::{
-    Subsonic,
-    resonance::{Octave, Phase},
-    subtract_low,
+mod metadata;
+
+use airwindows_dsp::{
+    Descriptor, Kernel, Precision,
+    bass::{
+        Subsonic,
+        resonance::{Octave, Phase},
+        subtract_low,
+    },
+    console::curve::drive_curve,
+    math, noise,
 };
-use airwindows_dsp::console::curve::drive_curve;
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "BassAmp",
-    "rsbasa",
-    &[
-        Parameter::new("High", 0.75),
-        Parameter::new("Dry", 0.0),
-        Parameter::new("Dub", 0.75),
-        Parameter::new("Sub", 0.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State {

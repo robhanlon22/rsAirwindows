@@ -577,10 +577,7 @@ mod tests {
     use super::*;
 
     fn stereo() -> Plugin {
-        let desc = crate::CATALOG
-            .iter()
-            .find(|d| d.name == "Slew4")
-            .expect("test catalog must include Slew4");
+        let desc = &crate::fixtures::slew4::DESCRIPTOR;
         Plugin::new(desc, u32::from_be_bytes(*b"slw4"))
     }
 

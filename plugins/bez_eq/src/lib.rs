@@ -1,20 +1,23 @@
 //! BezEQ · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, math, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "BezEQ",
-    "rsbzeq",
-    &[
-        Parameter::new("Treble", 0.5),
-        Parameter::new("x", 0.618),
-        Parameter::new("Mid", 0.5),
-        Parameter::new("x", 0.382),
-        Parameter::new("Bass", 0.5),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 use airwindows_dsp::bez_eq::Interpolator;
 

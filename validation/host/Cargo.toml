@@ -1,0 +1,18 @@
+[package]
+name = "airwindows-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+airwindows-dsp.workspace = true
+airwindows-catalog.workspace = true
+libloading.workspace = true
+objc2-audio-toolbox.workspace = true
+objc2-core-audio-types.workspace = true
+objc2-core-foundation.workspace = true
+vst3.workspace = true
+
+[lints]
+workspace = true

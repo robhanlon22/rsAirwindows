@@ -6,10 +6,10 @@ use crate::processor::{Dual, Effect, Kernel, MonoKernel, make};
 pub const VENDOR: &str = "rsAirwindows";
 const NAME_PREFIX: &str = "rs";
 
-/// Stable plug-in identity, controls and processor constructor shared by both hosts.
+/// The host-facing description. Reading it never requires a processor factory.
 #[derive(Debug)]
 #[must_use]
-pub struct Descriptor {
+pub struct Metadata {
     /// Canonical case-sensitive name for source lookups and stable bundle IDs.
     /// Use [Self::plugin_name] for display in the host.
     pub name: &'static str,
@@ -25,8 +25,58 @@ pub struct Descriptor {
     /// Delay in samples at 44.1 kHz with factory defaults.
     /// Use [`Self::configured_latency`] for the current session.
     pub latency: u32,
+}
+
+/// Metadata bound to one effect's processor for use in its two adapters.
+#[derive(Debug)]
+#[must_use]
+pub struct Descriptor {
+    /// The same definition compiled into the catalog and the plug-in.
+    pub metadata: Metadata,
     /// Allocate one fresh processor. Call before entering the audio callback.
     pub create: fn() -> Box<dyn Effect>,
+}
+
+impl std::ops::Deref for Descriptor {
+    type Target = Metadata;
+
+    fn deref(&self) -> &Metadata {
+        &self.metadata
+    }
+}
+
+impl Descriptor {
+    /// Bind a stereo signal chain. Evaluate in a constant so mismatches fail at build time.
+    ///
+    /// # Panics
+    /// Panics if the layout or parameter count disagrees with the kernel.
+    pub const fn stereo<K: Kernel<N> + 'static, const N: usize>(metadata: Metadata) -> Self {
+        assert!(!metadata.mono, "a stereo kernel needs stereo metadata");
+        assert!(
+            metadata.params.len() == N,
+            "parameter count does not match the kernel"
+        );
+        Self {
+            metadata,
+            create: make::<K, N>,
+        }
+    }
+
+    /// Bind a mono signal chain with independent state for the two channels.
+    ///
+    /// # Panics
+    /// Panics if the layout or parameter count disagrees with the kernel.
+    pub const fn mono<K: MonoKernel<N> + 'static, const N: usize>(metadata: Metadata) -> Self {
+        assert!(metadata.mono, "a mono kernel needs mono metadata");
+        assert!(
+            metadata.params.len() == N,
+            "parameter count does not match the kernel"
+        );
+        Self {
+            metadata,
+            create: make::<Dual<K>, N>,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -39,7 +89,7 @@ enum Latency {
     },
 }
 
-/// A normalized control. [Descriptor::display] converts its value for the host.
+/// A normalized control. [Metadata::display] converts its value for the host.
 #[derive(Debug)]
 #[must_use]
 pub struct Parameter {
@@ -251,7 +301,7 @@ impl Parameter {
     }
 }
 
-impl Descriptor {
+impl Metadata {
     /// Effect name shown in the host and used for the bundle and executable.
     pub fn plugin_name(&self) -> String {
         format!("{NAME_PREFIX}{}", self.name)
@@ -262,12 +312,12 @@ impl Descriptor {
         name == self.name || name.strip_prefix(NAME_PREFIX) == Some(self.name)
     }
 
-    /// Bind a stereo kernel to its controls in automation order. Supply the
+    /// Describe a stereo effect with controls in automation order. Supply the
     /// unprefixed name and a stable ID of `rs` followed by four printable ASCII bytes.
     ///
     /// # Panics
     /// Panics if `name` is empty or `id` has the wrong prefix, length or characters.
-    pub const fn stereo<K: Kernel<N> + 'static, const N: usize>(
+    pub const fn stereo<const N: usize>(
         name: &'static str,
         id: &'static str,
         params: &'static [Parameter; N],
@@ -294,22 +344,21 @@ impl Descriptor {
             params,
             mono: false,
             latency: 0,
-            create: make::<K, N>,
         }
     }
 
-    /// Bind a mono kernel with independent state for each channel in a stereo host.
+    /// Describe a mono effect with independent state for each channel in a stereo host.
     ///
     /// # Panics
     /// Panics on an empty name or an invalid ID, as in [`Self::stereo`].
-    pub const fn mono<K: MonoKernel<N> + 'static, const N: usize>(
+    pub const fn mono<const N: usize>(
         name: &'static str,
         id: &'static str,
         params: &'static [Parameter; N],
     ) -> Self {
         Self {
             mono: true,
-            ..Self::stereo::<Dual<K>, N>(name, id, params)
+            ..Self::stereo(name, id, params)
         }
     }
 
@@ -420,14 +469,6 @@ impl Descriptor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Precision;
-
-    #[derive(Default)]
-    struct Passthrough;
-
-    impl<const N: usize> Kernel<N> for Passthrough {
-        fn render(&mut self, _: Precision, _: f64, _: &[f32; N], _: &mut [f64], _: &mut [f64]) {}
-    }
 
     const UNEVEN: Menu = Menu::with_selector(&["Slow", "Lookahead", "Fast"], |x, _| {
         if x < 0.8 {
@@ -438,7 +479,7 @@ mod tests {
             2
         }
     });
-    const DELAY: Descriptor = Descriptor::stereo::<Passthrough, _>(
+    const DELAY: Metadata = Metadata::stereo(
         "Example",
         "rsexam",
         &[Parameter::new("Mode", 0.0).menu(UNEVEN)],
@@ -486,7 +527,7 @@ mod tests {
 
     #[test]
     fn invalid_custom_control_results_never_reach_the_host() {
-        const DESC: Descriptor = Descriptor::stereo::<Passthrough, _>(
+        const DESC: Metadata = Metadata::stereo(
             "Custom",
             "rscust",
             &[Parameter::new("Value", 0.0).custom(|x| x, |s| s.parse().ok())],
@@ -507,8 +548,8 @@ mod tests {
             params[63] = GAIN;
             params
         };
-        let small = Descriptor::stereo::<Passthrough, _>("Small", "rssmll", &[GAIN, MODE]);
-        let large = Descriptor::stereo::<Passthrough, _>("Large", "rslrge", &MANY);
+        let small = Metadata::stereo("Small", "rssmll", &[GAIN, MODE]);
+        let large = Metadata::stereo("Large", "rslrge", &MANY);
         for (effect, gain, mode) in [(&small, 0, 1), (&large, 63, 62)] {
             assert_eq!(effect.unit(gain), "dB");
             assert_eq!(effect.display(gain, 0.75), "6");

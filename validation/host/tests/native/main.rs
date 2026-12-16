@@ -1,0 +1,42 @@
+//! Signal and automation tests against native VST3 binaries.
+#![forbid(unsafe_code)]
+
+use airwindows_catalog::CATALOG;
+use airwindows_dsp::Metadata;
+use airwindows_host::Vst3;
+
+mod automation;
+mod bass;
+mod catalog;
+mod cathedral;
+mod closed_filters;
+mod console_filters;
+mod console_history;
+mod continuity;
+mod delay_history;
+mod display;
+mod envelopes;
+mod float_range;
+mod idle_stages;
+mod independent;
+mod overload;
+mod precision;
+mod retuning;
+mod startup;
+mod subsonic;
+mod tape_decay;
+
+fn find(name: &str) -> &'static Metadata {
+    CATALOG
+        .iter()
+        .find(|d| d.name == name)
+        .unwrap_or_else(|| panic!("unknown test effect {name}"))
+}
+
+fn load(d: &Metadata) -> Vst3<'_> {
+    Vst3::open(d).unwrap_or_else(|err| panic!("{}: {err}", d.name))
+}
+
+fn load_small(d: &Metadata) -> Vst3<'_> {
+    Vst3::with_capacity(d, 1024).unwrap_or_else(|err| panic!("{}: {err}", d.name))
+}

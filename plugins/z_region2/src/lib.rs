@@ -1,19 +1,23 @@
 //! ZRegion2 · Airwindows (MIT)
 #![forbid(unsafe_code)]
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise, ramp};
+
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, math, noise, ramp};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "ZRegion2",
-    "rszreh",
-    &[
-        Parameter::new("Input", 0.1),
-        Parameter::new("First", 0.5),
-        Parameter::new("Last", 0.5),
-        Parameter::new("Poles", 0.5),
-        Parameter::new("Dry/Wet", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 use airwindows_dsp::filters::{
     drive,

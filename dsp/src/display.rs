@@ -1,9 +1,9 @@
 //! Formatting and text edits for normalized AU and VST3 controls.
 //! Each parameter declares its own unit, scale and menu at the effect site.
 
-use crate::descriptor::{Descriptor, Menu, Scale};
+use crate::descriptor::{Menu, Metadata, Scale};
 
-impl Descriptor {
+impl Metadata {
     /// Unit shown next to the value, or an empty string for a unitless or unknown control.
     pub fn unit(&self, index: usize) -> &'static str {
         self.params.get(index).map_or("", |param| param.unit)

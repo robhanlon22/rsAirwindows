@@ -1,19 +1,26 @@
 //! WoodenBox · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::reverb::four::{Resonance, Resonator};
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math};
+mod metadata;
+
+use airwindows_dsp::{
+    Descriptor, Kernel, Precision, math,
+    reverb::four::{Resonance, Resonator},
+};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "WoodenBox",
-    "rswdbx",
-    &[
-        Parameter::new("Select", 0.5).curve(|x| (x * 16.999).trunc()),
-        Parameter::new("Reso", 0.5),
-        Parameter::new("Depth", 0.5),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 const PRESETS: [[usize; 16]; 17] = [
     [17, 10, 23, 3, 8, 7, 41, 6, 3, 6, 59, 61, 4, 71, 5, 4],

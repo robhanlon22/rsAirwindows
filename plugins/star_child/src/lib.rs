@@ -1,15 +1,20 @@
 //! StarChild · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Parameter, grain::Reflections};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, grain::Reflections};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<Reflections<false>, _>(
-    "StarChild",
-    "rsstar",
-    &[
-        Parameter::new("Sustain", 1.0),
-        Parameter::new("Grain", 0.7),
-        Parameter::new("Dry/Wet", 0.2),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<Reflections<false>, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);

@@ -8,11 +8,7 @@ const source = (path: string) => repo + '/blob/main/' + path;
 const api = url('api/airwindows_dsp/');
 const catalog = url('api/airwindows_catalog/static.CATALOG.html');
 const checks = ['cargo xtask check', 'cargo xtask test'];
-const bundles = [
-  build(['rsPurestGain']),
-  'cargo run --locked --release -p airwindows-au --example au_host -- dist/au rsPurestGain',
-  'cargo run --locked --release -p airwindows-vst3 --example check_vst3 -- dist/vst3 rsPurestGain',
-];
+const bundles = [build(['rsPurestGain']), 'cargo xtask verify both rsPurestGain'];
 ---
 
 <Manual
@@ -32,13 +28,14 @@ const bundles = [
     <ol>
       <li>
         Find <code>PurestGain</code> in the <a href={catalog}>catalog</a>. Its{' '}
-        <a href={api + 'struct.Descriptor.html'}>descriptor</a> holds the plug-in ID, ordered
-        controls and processor constructor.
+        <a href={api + 'struct.Metadata.html'}>metadata</a> lists the plug-in ID, ordered controls
+        and latency.
       </li>
       <li>
-        The <a href={source('plugins/purest_gain/src/lib.rs')}>rs-purest-gain crate</a> sets the
+        The <a href={source('plugins/purest_gain/src/metadata.rs')}>control declaration</a> sets the
         Gain range from −40 to +40 dB. The host sends a normalized value from 0 to 1. At the default
-        of 0.5, <code>GAIN.plain</code> returns 0 dB.
+        of 0.5, the <a href={source('plugins/purest_gain/src/lib.rs')}>processor</a> reads 0 dB from{' '}
+        <code>GAIN.plain</code>.
       </li>
       <li>
         The <a href={source('dsp/src/purest.rs')}>gain processor</a> converts decibels to a
@@ -67,11 +64,11 @@ const bundles = [
     </p>
     <Copy command={bundles.join('\n')} />
     <p>
-      When refactoring, record a Rust baseline before editing the processor. Check both precisions
-      against it after the change. For audio fixes, add a regression test and compare with the
-      original Airwindows code. The <a href={source('validation/README.md')}>comparison guide</a>{' '}
-      covers both workflows. The <a href={source('VALIDATION.md')}>validation record</a> lists the
-      signals, sample rates, known differences and limits of each comparison.
+      When refactoring, record a VST3 baseline before editing the processor. Rebuild the bundles and
+      compare both precisions. For audio fixes, add a regression test and compare with the original
+      Airwindows code. The <a href={source('validation/README.md')}>comparison guide</a> covers both
+      workflows. The <a href={source('VALIDATION.md')}>validation record</a> lists the signals,
+      sample rates, known differences and limits of each comparison.
     </p>
 
     <h2 id="contributing">Contribute</h2>
@@ -99,7 +96,7 @@ const bundles = [
       <a href={source('what.txt')}>Chris’s recommendations</a> for the Recommended filter. Each
       guide pairs a listening suggestion with the behavior of the Rust port. The manual draws
       control names, defaults and latency from the
-      <a href={source('catalog/examples/export_catalog.rs')}>Rust catalog exporter</a>.
+      <a href={source('catalog/src/bin/export_catalog.rs')}>Rust catalog exporter</a>.
     </p>
     <p>
       See the <a href={url('LICENSE.txt')}>MIT license</a> and

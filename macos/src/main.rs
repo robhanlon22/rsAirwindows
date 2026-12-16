@@ -5,7 +5,7 @@ mod build;
 mod bundle;
 
 use airwindows_catalog::{CATALOG, select};
-use airwindows_dsp::Descriptor;
+use airwindows_dsp::Metadata;
 use clap::Parser;
 use std::collections::HashSet;
 use std::fs;
@@ -18,7 +18,7 @@ use xtask::Package;
 struct Selection {
     formats: &'static [&'static str],
     out: PathBuf,
-    effects: Vec<(&'static Descriptor, &'static str)>,
+    effects: Vec<(&'static Metadata, &'static str)>,
 }
 
 impl Selection {
@@ -36,7 +36,7 @@ impl Selection {
         })
     }
 
-    fn stage(&self, root: &Path, binaries: &Path, staging: &Path) -> io::Result<()> {
+    fn stage(&self, root: &Path, binaries: &build::Artifacts, staging: &Path) -> io::Result<()> {
         for name in ["LICENSE", "THIRD_PARTY.txt", "INSTALL.txt"] {
             fs::copy(root.join(name), staging.join(name))?;
         }
@@ -51,7 +51,7 @@ impl Selection {
                     scope.spawn(move || -> io::Result<()> {
                         for &(desc, module) in chunk {
                             for &format in self.formats {
-                                let binary = binaries.join(format!("lib{module}_{format}.dylib"));
+                                let binary = binaries.binary(module, format);
                                 build::audit(root, &binary, module, format)?;
                                 bundle::package(
                                     root,
@@ -160,18 +160,11 @@ impl Selection {
                 fs::create_dir(&destination)?;
             }
             for name in names {
-                let current = destination.join(&name);
-                let backup = staging.join(&name);
-                let replacing = check_directory(&current)?;
-                if replacing {
-                    fs::rename(&current, &backup)?;
-                }
-                if let Err(error) = fs::rename(staging.join(format).join(&name), &current) {
-                    if replacing {
-                        fs::rename(&backup, &current)?;
-                    }
-                    return Err(error);
-                }
+                replace_bundle(
+                    &staging.join(format).join(&name),
+                    &destination.join(&name),
+                    &staging.join(PREVIOUS),
+                )?;
             }
             let archive = self.out.join(file);
             fs::rename(zip, &archive)?;
@@ -186,6 +179,23 @@ impl Selection {
 }
 
 // Unlike exists(), this treats a dangling symlink as an occupied path.
+// Keep at most one previous bundle, and only until its replacement is in place.
+const PREVIOUS: &str = "previous";
+
+fn replace_bundle(staged: &Path, current: &Path, previous: &Path) -> io::Result<()> {
+    if !check_directory(current)? {
+        return fs::rename(staged, current);
+    }
+    fs::rename(current, previous)?;
+    if let Err(error) = fs::rename(staged, current) {
+        fs::rename(previous, current).map_err(|restore| {
+            Error::other(format!("failed to replace {} ({error}) and restore it ({restore}). The prior bundle is at {}",current.display(), previous.display()))
+        })?;
+        return Err(error);
+    }
+    remove_tree(previous)
+}
+
 fn existing(path: &Path) -> io::Result<Option<fs::FileType>> {
     match fs::symlink_metadata(path) {
         Ok(info) => Ok(Some(info.file_type())),
@@ -304,16 +314,37 @@ fn main() -> io::Result<()> {
         .collect();
     let binaries = build::compile(&root, &work, &modules, selection.formats)?;
     fs::create_dir_all(&selection.out)?;
-    let staging = selection
-        .out
-        .join(format!(".rs-build-{}", std::process::id()));
+    with_staging(&selection.out, |staging| {
+        selection.stage(&root, &binaries, staging)?;
+        selection.publish(staging)
+    })
+}
+
+fn with_staging(out: &Path, publish: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+    let staging = out.join(format!(".rs-build-{}", std::process::id()));
     fs::create_dir(&staging)?;
-    selection.stage(&root, &binaries, &staging)?;
-    selection.publish(&staging)?;
+    let result = publish(&staging);
+    // A failed restore can leave this directory holding the only copy.
+    // Always clean ordinary build, signing, zip and preflight failures.
+    if result.is_err() && existing(&staging.join(PREVIOUS))?.is_some() {
+        return result;
+    }
+    let cleanup = remove_tree(&staging);
+    match (result, cleanup) {
+        (Err(error), Err(cleanup)) => Err(Error::other(format!(
+            "{error}. Failed to clean {}: {cleanup}",
+            staging.display()
+        ))),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(()), cleanup) => cleanup,
+    }
+}
+
+fn remove_tree(path: &Path) -> io::Result<()> {
     // Finder can create a .DS_Store after the directory walk but before
     // the final rmdir. Retry that race once on our private staging tree.
-    match fs::remove_dir_all(&staging) {
-        Err(e) if e.kind() == ErrorKind::DirectoryNotEmpty => fs::remove_dir_all(staging),
+    match fs::remove_dir_all(path) {
+        Err(e) if e.kind() == ErrorKind::DirectoryNotEmpty => fs::remove_dir_all(path),
         result => result,
     }
 }
@@ -339,6 +370,65 @@ mod tests {
         let result = test(&dir, &selection);
         fs::remove_dir_all(dir)?;
         result
+    }
+
+    #[test]
+    fn failed_stage_removes_partial_files_and_preserves_other_directories() -> io::Result<()> {
+        temporary(|_, selection| {
+            let other = selection.out.join(".rs-build-other");
+            fs::create_dir(&other)?;
+            let result = with_staging(&selection.out, |staging| {
+                fs::create_dir(staging.join("au"))?;
+                fs::write(staging.join("au/partial"), b"incomplete")?;
+                Err(Error::other("signing failed"))
+            });
+            assert_eq!(
+                result.expect_err("failed stage").to_string(),
+                "signing failed"
+            );
+            assert!(other.exists());
+            assert_eq!(fs::read_dir(&selection.out)?.count(), 1);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn failed_replacement_restores_the_existing_bundle_before_cleanup() -> io::Result<()> {
+        temporary(|_, selection| {
+            let current = selection.out.join("rsSlew4.component");
+            fs::create_dir(&current)?;
+            fs::write(current.join("marker"), "original")?;
+            let result = with_staging(&selection.out, |staging| {
+                replace_bundle(&staging.join("missing"), &current, &staging.join(PREVIOUS))
+            });
+            assert_eq!(
+                result.expect_err("missing replacement").kind(),
+                ErrorKind::NotFound
+            );
+            assert_eq!(fs::read_to_string(current.join("marker"))?, "original");
+            assert_eq!(fs::read_dir(&selection.out)?.count(), 1);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn incomplete_restore_keeps_the_only_remaining_copy() -> io::Result<()> {
+        temporary(|_, selection| {
+            let result = with_staging(&selection.out, |staging| {
+                fs::create_dir(staging.join(PREVIOUS))?;
+                fs::write(staging.join(PREVIOUS).join("marker"), "original")?;
+                Err(Error::other("restore failed"))
+            });
+            assert!(result.is_err());
+            let staging = selection
+                .out
+                .join(format!(".rs-build-{}", std::process::id()));
+            assert_eq!(
+                fs::read_to_string(staging.join(PREVIOUS).join("marker"))?,
+                "original"
+            );
+            Ok(())
+        })
     }
 
     #[test]

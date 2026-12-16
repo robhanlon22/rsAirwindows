@@ -1,17 +1,20 @@
 //! Gatelinked · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Parameter, gate::Linked};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, gate::Linked};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<Linked, _>(
-    "Gatelinked",
-    "rsgtll",
-    &[
-        Parameter::new("Threshold", 0.0),
-        Parameter::new("Treble Sustain", 1.0),
-        Parameter::new("Bass Sustain", 0.5),
-        Parameter::new("Attack Speed", 0.0),
-        Parameter::new("Dry/Wet", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<Linked, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);

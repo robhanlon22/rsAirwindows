@@ -1,20 +1,24 @@
 //! Golem · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, delay::History, noise};
+mod metadata;
 
-const MODES: Menu = Menu::new(&["In/Mic", "Out/Mic", "In/DI", "Out/DI", "DefTime", "DefGain"]);
+use airwindows_dsp::{Descriptor, Kernel, Precision, delay::History, noise};
+use metadata::MODES;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Golem",
-    "rsgolm",
-    &[
-        Parameter::new("Balance", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Offset", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Phase", 0.0).menu(MODES),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State {

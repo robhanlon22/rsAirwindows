@@ -1,26 +1,23 @@
 //! PunchyGuitar · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
-use airwindows_dsp::{console::purest, guitar};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, console::purest, guitar, math, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "PunchyGuitar",
-    "rspugt",
-    &[
-        Parameter::new("Drive", 0.7),
-        Parameter::new("Presnce", 0.1),
-        Parameter::new("High", 0.8),
-        Parameter::new("Mid", 0.6),
-        Parameter::new("Low", 0.4),
-        Parameter::new("Sub", 0.1),
-        Parameter::new("HSpeakr", 0.8),
-        Parameter::new("LSpeakr", 0.5),
-        Parameter::new("Gate", 0.0),
-        Parameter::new("Output", 0.3),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State {

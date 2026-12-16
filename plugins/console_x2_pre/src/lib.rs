@@ -1,32 +1,23 @@
 //! ConsoleX2Pre · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, console::x2, math, noise, ramp};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, console::x2, math, noise, ramp};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "ConsoleX2Pre",
-    "rscx2p",
-    &[
-        Parameter::new("Trim", 0.25).curve(|x| (x * 4.0).trunc()),
-        Parameter::new("More", 0.0),
-        Parameter::new("High", 0.5).unit("eq"),
-        Parameter::new("HMid", 0.5),
-        Parameter::new("LMid", 0.5),
-        Parameter::new("Bass", 0.5),
-        Parameter::new("HighF", 0.5).unit("freq"),
-        Parameter::new("HMidF", 0.5),
-        Parameter::new("LMidF", 0.5),
-        Parameter::new("BassF", 0.5),
-        Parameter::new("Thresh", 1.0).unit("dyn"),
-        Parameter::new("Attack", 0.5),
-        Parameter::new("Release", 0.5),
-        Parameter::new("Gate", 0.0),
-        Parameter::new("Lowpass", 1.0).unit("fltr"),
-        Parameter::new("Hipass", 0.0),
-        Parameter::new("Fader", 0.5),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug, Default)]
 struct State {

@@ -5,22 +5,21 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+au = ["dep:airwindows-au"]
+vst3 = ["dep:airwindows-vst3"]
+
 [dependencies]
 airwindows-dsp.workspace = true
+airwindows-au = { workspace = true, optional = true }
+airwindows-vst3 = { workspace = true, optional = true }
 
 [dev-dependencies]
-airwindows-au.workspace = true
-airwindows-vst3.workspace = true
-
-[[example]]
-name = "platinum_slew_au"
-path = "examples/au.rs"
-crate-type = ["cdylib"]
-
-[[example]]
-name = "platinum_slew_vst3"
-path = "examples/vst3.rs"
-crate-type = ["cdylib"]
+airwindows-validation.workspace = true
+allocation-counter.workspace = true
 
 [lints]
 workspace = true

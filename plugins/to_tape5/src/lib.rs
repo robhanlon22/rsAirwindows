@@ -1,23 +1,25 @@
 //! ToTape5 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, bass::Subsonic, clip, math, noise, stages, tape::tone,
+    Descriptor, Kernel, Precision, bass::Subsonic, clip, math, noise, stages, tape::tone,
 };
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "ToTape5",
-    "rstott",
-    &[
-        Parameter::new("Louder", 0.25),
-        Parameter::new("Softer", 0.0),
-        Parameter::new("Fatter", 0.0),
-        Parameter::new("Flutter", 0.0),
-        Parameter::new("Output", 1.0),
-        Parameter::new("Dry/Wet", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 const HEAD_GAIN: f64 = 0.6180339887498949;
 

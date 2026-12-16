@@ -6,7 +6,7 @@
 #![forbid(unsafe_code)]
 
 use super::State;
-use airwindows_dsp::Descriptor;
+use airwindows_dsp::Metadata;
 use atomic_refcell::AtomicRefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use vst3::Steinberg::{kResultFalse, kResultOk, tresult};
@@ -26,7 +26,7 @@ pub(crate) struct Presets {
 }
 
 impl Presets {
-    pub(crate) fn new(desc: &'static Descriptor) -> Self {
+    pub(crate) fn new(desc: &'static Metadata) -> Self {
         // ActivePreset starts at zero. Each index must have one owner.
         Self {
             slots: std::array::from_fn(|_| State::new(desc)),
@@ -76,13 +76,13 @@ mod tests {
     use crate::engine::{Engine, Precision};
     use airwindows_catalog::CATALOG;
 
-    fn descriptor(name: &str) -> &'static Descriptor {
+    fn descriptor(name: &str) -> &'static Metadata {
         CATALOG.iter().find(|desc| desc.name == name).unwrap()
     }
 
     #[test]
     fn restore_inside_a_block_does_not_leak_to_the_next_automation_point() {
-        let desc = descriptor("BitShiftGain");
+        let desc = &crate::fixtures::bit_shift_gain::DESCRIPTOR;
         let mut engine = Engine::new(desc);
         engine.setup(48_000., 8, 0, Precision::Double);
         assert!(engine.activate(desc));

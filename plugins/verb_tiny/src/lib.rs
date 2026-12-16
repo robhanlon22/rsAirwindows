@@ -1,20 +1,23 @@
 //! VerbTiny · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Parameter, reverb};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, reverb};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "VerbTiny",
-    "rsvtny",
-    &[
-        Parameter::new("Replace", 0.5),
-        Parameter::new("Derez", 1.0),
-        Parameter::new("Filter", 1.0),
-        Parameter::new("Wider", 0.0),
-        Parameter::new("Dry/Wet", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 const EARLY: [[usize; 4]; 4] = [
     [136, 52, 53, 1261],

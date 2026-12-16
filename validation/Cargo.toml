@@ -9,6 +9,7 @@ default-run = "airwindows-validation"
 [dependencies]
 clap.workspace = true
 airwindows-dsp.workspace = true
+airwindows-host.workspace = true
 airwindows-catalog.workspace = true
 
 [[bin]]

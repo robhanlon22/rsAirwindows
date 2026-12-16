@@ -1,21 +1,27 @@
 //! PaulDither · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Parameter,
+    Descriptor,
     dither::{Dither, Dithered, DrawHistory},
-    noise::{RESOLUTIONS, Stereo},
+    noise::Stereo,
 };
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<Dithered<Paul>, _>(
-    "PaulDither",
-    "rspaul",
-    &[
-        Parameter::new("Quant", 1.0).menu(RESOLUTIONS),
-        Parameter::new("DeRez", 0.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<Dithered<Paul>, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct Paul(DrawHistory<1>);

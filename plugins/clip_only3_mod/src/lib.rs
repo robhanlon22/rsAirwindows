@@ -3,25 +3,24 @@
 //! follows the steepest transition on either side of that frame.
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::ramp::Smoother;
-use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, clip::SlewLimits, noise};
+mod metadata;
 
-const MOVING: Menu = Menu::with_selector(&["Off", "On"], |value, _| usize::from(value >= 0.5));
-// At the highest supported host rate (192 kHz) the delay is four frames.
-const MAX_DELAY: usize = 4;
+use airwindows_dsp::{Descriptor, Kernel, Precision, clip::SlewLimits, noise, ramp::Smoother};
+use metadata::{MAX_DELAY, MOVING, latency};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "ClipOnly3Mod",
-    "rsC3md",
-    &[Parameter::new("Moving Ceiling", 0.0).menu(MOVING)],
-)
-.variant_of("ClipOnly3")
-.with_rate_dependent_latency(latency, 1);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
 
-fn latency(rate: f64) -> u32 {
-    ((rate / 44_100.0) as u32).clamp(1, MAX_DELAY as u32)
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
 }
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Clone, Copy, Default)]
 struct Frame {

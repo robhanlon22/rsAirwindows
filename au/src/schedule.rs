@@ -90,10 +90,7 @@ mod tests {
 
     #[test]
     fn scheduled_events_use_host_order_for_equal_offsets_and_reject_partial_batches() -> Status {
-        let desc = crate::CATALOG
-            .iter()
-            .find(|d| d.name == "Slew4")
-            .expect("Slew4");
+        let desc = &crate::fixtures::slew4::DESCRIPTOR;
         let unit = Plugin::new(desc, u32::from_be_bytes(*b"slw4"));
         unit.setup.borrow_mut().max_frames = 8;
         unit.initialize()?;

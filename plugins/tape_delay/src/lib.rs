@@ -1,23 +1,23 @@
 //! TapeDelay · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise, tape};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, noise, tape};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "TapeDelay",
-    "rstpdl",
-    &[
-        Parameter::new("Dry", 1.0),
-        Parameter::new("Wet", 0.0),
-        Parameter::new("Delay", 0.5),
-        Parameter::new("Feedbak", 0.0),
-        Parameter::new("Lean/Ft", 1.0).linear(-1.0, 1.0),
-        Parameter::new("Depth", 0.0)
-            .curve(|x| (x * 29.0 + 3.0).floor())
-            .unit("taps"),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 const MAX_DELAY: usize = 44_000;
 type Frame = [f64; 2];

@@ -1,27 +1,27 @@
 //! MasteringMono · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Menu, MonoKernel, Parameter,
+    Descriptor, MonoKernel,
     mastering::{Channel, Settings},
 };
-
-const MODES: Menu = Menu::indexed(&["Dark", "Ten Nines", "TPDF", "PaulDither", "NJAD", "Bypass"]);
+use metadata::MODES;
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(
-    "MasteringMono",
-    "rsmasm",
-    &[
-        Parameter::new("Glue", 0.0),
-        Parameter::new("Scope", 0.5),
-        Parameter::new("Skronk", 0.5),
-        Parameter::new("Girth", 0.5),
-        Parameter::new("Drive", 0.5),
-        Parameter::new("Dither", 1.0).menu(MODES),
-    ],
-)
-.with_latency(1);
+pub const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug)]
 struct State {

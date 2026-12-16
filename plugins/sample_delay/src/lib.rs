@@ -1,24 +1,26 @@
 //! SampleDelay · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter,
+    Descriptor, Kernel,
     delay::{Line, Tap},
 };
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "SampleDelay",
-    "rssapd",
-    &[
-        Parameter::new("ms", 0.0).linear(0.0, 100.0).unit("ms"),
-        Parameter::new("Samples", 0.0)
-            .linear(0.0, 10.0)
-            .unit("samples"),
-        Parameter::new("Subsamp", 0.0),
-        Parameter::new("Inv/Wet", 1.0).linear(-1.0, 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 fn delay_tap(params: &[f32; 4], rate: f64) -> Tap {
     // Keep both controls fractional until the tap floors their sum.

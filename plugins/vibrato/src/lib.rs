@@ -1,20 +1,23 @@
 //! Vibrato · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, delay::modulation, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, delay::modulation, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "Vibrato",
-    "rsvibr",
-    &[
-        Parameter::new("Speed", 0.3),
-        Parameter::new("Depth", 0.0),
-        Parameter::new("FMSpeed", 0.4),
-        Parameter::new("FMDepth", 0.0),
-        Parameter::new("Inv/Wet", 1.0).linear(-1.0, 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug)]
 struct State {

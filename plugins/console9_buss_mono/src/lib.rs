@@ -1,18 +1,27 @@
 //! Console9BussMono · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
+mod metadata;
+
 use airwindows_dsp::{
-    Descriptor, MonoKernel, Parameter, Precision,
+    Descriptor, MonoKernel, Precision,
     console::{curve, strip::LinearControl},
     noise, ramp,
 };
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(
-    "Console9BussMono",
-    "rscn9n",
-    &[Parameter::new("Fader", 0.5)],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug)]
 struct State {

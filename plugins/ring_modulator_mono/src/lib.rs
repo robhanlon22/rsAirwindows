@@ -1,20 +1,23 @@
 //! RingModulatorMono · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{
-    Descriptor, MonoKernel, Parameter, Precision, math, noise, ramp, ring::Carrier,
-};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, MonoKernel, Precision, math, noise, ramp, ring::Carrier};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(
-    "RingModulatorMono",
-    "rsrmon",
-    &[
-        Parameter::new("Freq", 0.5),
-        Parameter::new("Soar", 0.0),
-        Parameter::new("Dry/Wet", 0.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Debug)]
 struct State {

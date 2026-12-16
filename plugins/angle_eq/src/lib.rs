@@ -1,23 +1,23 @@
 //! AngleEQ · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, filters::angle::Bank, math, noise};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, filters::angle::Bank, math, noise};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "AngleEQ",
-    "rsange",
-    &[
-        Parameter::new("High", 0.5),
-        Parameter::new("Mid", 0.4),
-        Parameter::new("Low", 0.5),
-        Parameter::new("HiFreq", 0.8),
-        Parameter::new("MHiFreq", 0.8),
-        Parameter::new("MLoFreq", 0.2),
-        Parameter::new("LoFreq", 0.2),
-        Parameter::new("Inv/Wet", 1.0),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State {

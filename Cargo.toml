@@ -1,5 +1,5 @@
 [workspace]
-members = ["dsp", "plugins/*", "catalog", "vst3", "au", "validation", "macos", "xtask"]
+members = ["dsp", "plugins/*", "catalog", "vst3", "au", "validation", "validation/host", "macos", "xtask"]
 resolver = "3"
 
 [workspace.package]
@@ -22,10 +22,13 @@ debug = 0
 airwindows-dsp = { path = "dsp" }
 airwindows-catalog = { path = "catalog" }
 airwindows-validation = { path = "validation" }
+airwindows-host = { path = "validation/host" }
 airwindows-au = { path = "au" }
 airwindows-vst3 = { path = "vst3" }
 clap = { version = "4.6", features = ["derive"] }
 atomic_refcell = "0.1"
+allocation-counter = "0.8.1"
+libloading = "0.8"
 objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = [
     "std", "AUComponent", "AudioComponent", "AudioUnitProperties",
     "objc2-core-audio-types", "objc2-core-foundation"

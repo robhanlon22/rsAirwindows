@@ -1,26 +1,23 @@
 //! SoftClock2 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clock};
+mod metadata;
+
+use airwindows_dsp::{Descriptor, Kernel, Precision, clock};
 
 /// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
-    "SoftClock2",
-    "rssfc2",
-    &[
-        Parameter::new("Tempo", 0.2).curve(clock::tempo).unit("bpm"),
-        Parameter::new("Count", 0.2).menu(clock::COUNTS),
-        Parameter::new("Tuple", 0.2)
-            .curve(clock::subdivision)
-            .unit("th note"),
-        Parameter::new("Swing", 0.0),
-        Parameter::new("Peak", 0.0),
-        Parameter::new("Valley", 0.0),
-        Parameter::new("Accents", 0.5),
-        Parameter::new("Boost", 0.5),
-        Parameter::new("Speed", 0.5),
-    ],
-);
+pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+
+#[cfg(not(test))]
+mod entry {
+    #[cfg(feature = "au")]
+    airwindows_au::export!(super::DESCRIPTOR);
+    #[cfg(feature = "vst3")]
+    airwindows_vst3::export!(super::DESCRIPTOR);
+}
+
+#[cfg(test)]
+airwindows_validation::processor_tests!(DESCRIPTOR);
 
 #[derive(Default)]
 struct State(clock::Clock);

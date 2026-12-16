@@ -1,7 +1,7 @@
 //! Shared DSP primitives, kernel contracts and host-facing effect metadata.
 //!
 //! Each plug-in crate implements [`Kernel`] and exports a [`Descriptor`]. Use
-//! `airwindows_catalog::CATALOG` to enumerate all the processors in a host.
+//! `airwindows_catalog::CATALOG` to read [`Metadata`] without loading processors.
 #![forbid(unsafe_code)]
 
 #[doc(hidden)]
@@ -118,5 +118,5 @@ pub mod variable_highpass;
 #[doc(hidden)]
 pub mod vinyl;
 
-pub use descriptor::{Descriptor, Menu, Parameter, VENDOR};
+pub use descriptor::{Descriptor, Menu, Metadata, Parameter, VENDOR};
 pub use processor::{Dual, Effect, Kernel, MonoKernel, Precision};
