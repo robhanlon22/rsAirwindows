@@ -960,6 +960,18 @@ fn overload(name: &str) -> &'static [Edit] {
 
 fn levels(name: &str) -> &'static [Edit] {
     match name {
+        "PurestGain" | "PurestFade" => &[
+            ("chasespeed *= 0.9999;",
+             "const double lastGain = gainchase, lastFade = gainBchase;
+              chasespeed *= 0.9999;"),
+            ("outputgain = gainchase * gainBchase;",
+             "if (targetgain == 1. && targetBgain == 1.
+                  && lastGain == gainchase && lastFade == gainBchase) {
+                  gainchase = 1.; gainBchase = 1.;
+              }
+              if (gainBchase < 2.0 * std::numeric_limits<double>::min() / (1.18e-23 * 0.01)) gainBchase = 0.;
+              outputgain = gainchase * gainBchase;"),
+        ],
         "ADClip9" => &[
             (
                 "//end ClipOnly3 as a little, compressed chunk that can be dropped into code",

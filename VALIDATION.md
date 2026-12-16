@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## PurestGain and PurestFade endpoints
+
+The [native tests](validation/host/tests/native/control_tails.rs) return from boost, cut, mute and a combined move. The old ramps could stop short of unity. After 204,800 frames, a silent channel still peaked at 5.07e-8. A muted float channel could produce 5.45e-8 when the signal rounded to zero before dithering. Both now reach exact silence. The live channel still passes through the ramp.
+
+Five additional schedules included long fades, one-frame changes, a very quiet signal on one side and a new gain change after settling. Both signed processors matched the corrected C++ renders across 4,132,012 stereo frames after applying the host’s subnormal policy. The [unit tests](dsp/src/purest.rs) also compare whole blocks with single steps and check that both noise generators advance through a mute.
+
 ## Hall sub-bass overload
 
 The [native reverb test](validation/host/tests/native/cathedral.rs) drives kCathedral, kCathedral2 and kGuitarHall at ±4,096 for 8,192 frames, then gives each one 49,152 silent frames. This is an offline overload test. The host can replace nonfinite output with silence, so both channels must still carry a tail in the final block. The [sub-bass test](dsp/src/reverb/hall.rs) also checks overload and recovery before conversion to a host format.
