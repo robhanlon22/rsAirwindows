@@ -10,8 +10,8 @@ pub use au::{AuStream, AudioUnit, verify_bundle as check_au};
 
 /// Largest block in the reference schedules.
 pub const MAX_FRAMES: usize = 2048;
-pub use vst::Vst3;
 pub use vst::check_bundle as check_vst3;
+pub use vst::{Format as Vst3Format, Vst3};
 
 use airwindows_catalog::entries;
 use airwindows_dsp::Metadata;

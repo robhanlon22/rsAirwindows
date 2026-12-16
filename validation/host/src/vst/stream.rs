@@ -141,7 +141,12 @@ impl<'a> Vst3<'a> {
         })
     }
 
-    fn prepare(&mut self, rate: f64, format: Format) {
+    /// Activate the processor and size its conversion buffers before
+    /// timing a stream. Repeated calls with the same settings do nothing.
+    ///
+    /// # Panics
+    /// Panics if the plug-in rejects the requested setup.
+    pub fn prepare(&mut self, rate: f64, format: Format) {
         if self.active == Some((rate, format)) {
             return;
         }
@@ -226,14 +231,19 @@ impl<'a> Vst3<'a> {
         self.render(Format::Single, rate, controls, left, right);
     }
 
-    fn render(
+    /// Render a native block and return the checked latency in frames.
+    /// Automatically prepare the processor if the format or rate changed.
+    ///
+    /// # Panics
+    /// Panics on invalid block dimensions, a rejected call or incorrect latency.
+    pub fn render(
         &mut self,
         format: Format,
         rate: f64,
         controls: &[f32],
         left: &mut [f64],
         right: &mut [f64],
-    ) {
+    ) -> u32 {
         let len = left.len();
         assert_eq!(right.len(), len);
         assert!(len <= self.capacity, "{}: {len} frames", self.desc.name);
@@ -291,8 +301,9 @@ impl<'a> Vst3<'a> {
             }
             assert_eq!(self.processor.process(&raw mut data), kResultOk);
         }
+        let latency = self.latency();
         assert_eq!(
-            self.latency(),
+            latency,
             self.desc.configured_latency(rate, |i| controls[i]),
             "{} latency",
             self.desc.name
@@ -304,6 +315,7 @@ impl<'a> Vst3<'a> {
                 }
             }
         }
+        latency
     }
 }
 

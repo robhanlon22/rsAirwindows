@@ -37,9 +37,13 @@ const N: usize = 257;
 const ON: usize = 53;
 const OFF: usize = 221;
 
+/// Native VST3 sample format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Format {
+#[non_exhaustive]
+pub enum Format {
+    /// 32-bit host buffers, including single-precision dither.
     Single,
+    /// 64-bit host buffers.
     Double,
 }
 
@@ -51,7 +55,7 @@ impl Format {
         }
     }
 
-    fn expected_wet(self, sample: f64) -> f64 {
+    fn host_sample(self, sample: f64) -> f64 {
         match self {
             Self::Double if sample.is_subnormal() => 0.0,
             Self::Double => sample,
@@ -160,49 +164,8 @@ fn render(
         maxSamplesPerBlock: N as i32,
         sampleRate: rate,
     };
-    let left: [f32; N] = std::array::from_fn(|i| (i as f32 * 0.036).sin() * 0.5);
-    let right: [f32; N] = std::array::from_fn(|i| (i as f32 * 0.091).cos() * 0.25);
-    let mut in_l = left;
-    let mut in_r = right;
-    let mut out_l = [f32::NAN; N];
-    let mut out_r = [f32::NAN; N];
-    let mut l64 = left.map(f64::from);
-    let mut r64 = right.map(f64::from);
-    let mut ins = [in_l.as_mut_ptr(), in_r.as_mut_ptr()];
-    let mut outs = [out_l.as_mut_ptr(), out_r.as_mut_ptr()];
-    let mut shared = [l64.as_mut_ptr(), r64.as_mut_ptr()];
-    let mut bus = |ptr: *mut *mut f32| AudioBusBuffers {
-        numChannels: 2,
-        silenceFlags: 0,
-        __field0: if format == Format::Double {
-            AudioBusBuffers__type0 {
-                channelBuffers64: shared.as_mut_ptr(),
-            }
-        } else {
-            AudioBusBuffers__type0 {
-                channelBuffers32: ptr,
-            }
-        },
-    };
-    let mut input = bus(ins.as_mut_ptr());
-    let mut output = bus(outs.as_mut_ptr());
-    let bypass = changes(desc.params.len(), vec![(ON, 1.0), (OFF, 0.0)]);
-    let mut data = ProcessData {
-        processMode: setup.processMode,
-        symbolicSampleSize: setup.symbolicSampleSize,
-        numSamples: N as i32,
-        numInputs: 1,
-        numOutputs: 1,
-        inputs: &raw mut input,
-        outputs: &raw mut output,
-        inputParameterChanges: bypass.as_ptr(),
-        outputParameterChanges: null_mut(),
-        inputEvents: null_mut(),
-        outputEvents: null_mut(),
-        processContext: null_mut(),
-    };
-    // SAFETY: The flush advertises no audio buses. Each audio channel has N
-    // samples. All queues and buffers live through their respective calls.
+    // SAFETY: The component, setup and processor are live. The flush
+    // has no audio buses and its automation queue outlives the call.
     unsafe {
         assert_eq!(processor.setupProcessing(&raw mut setup), kResultOk);
         for direction in [BusDirections_::kInput, BusDirections_::kOutput] {
@@ -220,67 +183,145 @@ fn render(
                 inputs: null_mut(),
                 outputs: null_mut(),
                 inputParameterChanges: quality.as_ptr(),
-                ..data
+                processMode: setup.processMode,
+                symbolicSampleSize: setup.symbolicSampleSize,
+                outputParameterChanges: null_mut(),
+                inputEvents: null_mut(),
+                outputEvents: null_mut(),
+                processContext: null_mut(),
             };
             assert_eq!(processor.process(&raw mut flush), kResultOk);
         }
         assert_eq!(processor.getLatencySamples(), latency, "{setting:?}");
         assert_eq!(component.setActive(1), kResultOk);
         assert_eq!(processor.setProcessing(1), kResultOk);
-        assert_eq!(
-            processor.process(&raw mut data),
-            kResultOk,
-            "{} at {rate}",
-            desc.plugin_name()
-        );
+    }
+
+    compare(&processor, desc, rate, format, &params, latency as usize);
+
+    // SAFETY: The processor is still active and owned by this component.
+    unsafe {
         assert_eq!(processor.getLatencySamples(), latency, "{setting:?}");
         assert_eq!(processor.setProcessing(0), kResultOk);
         assert_eq!(component.setActive(0), kResultOk);
     }
-    let output = match format {
-        Format::Single => [out_l.map(f64::from), out_r.map(f64::from)],
-        Format::Double => [l64, r64],
-    };
-    compare(desc, rate, format, &params, [left, right], output);
+}
+
+// Use fresh double-precision input at each absolute position. A float-only
+// source would conceal precision loss in the bypass delay.
+fn signal(i: usize) -> [f64; 2] {
+    [
+        (i as f64 * 0.036).sin() * 0.5,
+        (i as f64 * 0.091).cos() * 0.25,
+    ]
 }
 
 fn compare(
+    processor: &ComPtr<IAudioProcessor>,
     desc: &Descriptor,
     rate: f64,
     format: Format,
     params: &[f32],
-    [left, right]: [[f32; N]; 2],
-    [l64, r64]: [[f64; N]; 2],
+    latency: usize,
 ) {
     let mut reference = (desc.create)();
-    let latency = desc.configured_latency(rate, |i| params[i]) as usize;
-    let mut wet_l = left.map(f64::from);
-    let mut wet_r = right.map(f64::from);
-    // Bypass selects the dry output without changing the wet processor's
-    // block length. In particular its ramps must still run for all N frames.
-    match format {
-        Format::Double => reference.process(rate, params, &mut wet_l, &mut wet_r),
-        Format::Single => reference.process_f32(rate, params, &mut wet_l, &mut wet_r),
-    }
-    for (src, dst, wet) in [(left, l64, wet_l), (right, r64, wet_r)] {
-        assert!(
-            dst.iter().all(|s| s.is_finite()),
-            "{} at {rate}",
-            desc.plugin_name()
-        );
-        for (i, sample) in dst.iter().enumerate() {
-            let expected = if (ON..OFF).contains(&i) {
-                i.checked_sub(latency).map_or(0.0, |j| f64::from(src[j]))
+    let bypass = changes(desc.params.len(), vec![(ON, 1.0), (OFF, 0.0)]);
+    let resume = (latency > 0).then(|| changes(desc.params.len(), vec![(0, 1.0), (OFF, 0.0)]));
+    // Prime long dry delays across ordinary host blocks. The previous
+    // single-block check compared only zeros when latency exceeded OFF.
+    let lead = latency.next_multiple_of(N);
+    for start in (0..=lead).step_by(N) {
+        let source: [[f64; 2]; N] = std::array::from_fn(|i| signal(start + i));
+        let mut left = source.map(|[l, _]| l);
+        let mut right = source.map(|[_, r]| r);
+        let (changes, dry) = if start == 0 {
+            (Some(&bypass), ON..OFF)
+        } else if start == lead {
+            // A bypass at offset zero needs the preceding block even
+            // when the delay is only one sample long.
+            (resume.as_ref(), 0..OFF)
+        } else {
+            (None, 0..0)
+        };
+        let [l, r] = process_block(processor, format, changes, left, right);
+        // Bypass selects dry samples without splitting the wet ramp.
+        match format {
+            Format::Double => reference.process(rate, params, &mut left, &mut right),
+            Format::Single => reference.process_f32(rate, params, &mut left, &mut right),
+        }
+        for i in 0..N {
+            let expected = if dry.contains(&i) {
+                (start + i).checked_sub(latency).map_or([0.0; 2], signal)
             } else {
-                format.expected_wet(wet[i])
+                [left[i], right[i]]
             };
-            assert_eq!(
-                *sample,
-                expected,
-                "{} at {rate} Hz {format:?} {params:?} frame {i}",
+            assert!(
+                l[i].is_finite() && r[i].is_finite(),
+                "{} at {rate}",
                 desc.plugin_name()
             );
+            assert_eq!(
+                [l[i], r[i]],
+                expected.map(|s| format.host_sample(s)),
+                "{} at {rate} Hz {format:?} {params:?} frame {}",
+                desc.plugin_name(),
+                start + i
+            );
         }
+    }
+}
+
+// The single-precision call uses separate input and output. The double
+// call exercises the in-place host layout.
+fn process_block(
+    processor: &ComPtr<IAudioProcessor>,
+    format: Format,
+    changes: Option<&ComPtr<IParameterChanges>>,
+    mut left: [f64; N],
+    mut right: [f64; N],
+) -> [[f64; N]; 2] {
+    let mut in_l = left.map(|x| x as f32);
+    let mut in_r = right.map(|x| x as f32);
+    let mut out_l = [f32::NAN; N];
+    let mut out_r = [f32::NAN; N];
+    let mut ins = [in_l.as_mut_ptr(), in_r.as_mut_ptr()];
+    let mut outs = [out_l.as_mut_ptr(), out_r.as_mut_ptr()];
+    let mut shared = [left.as_mut_ptr(), right.as_mut_ptr()];
+    let mut bus = |ptr: *mut *mut f32| AudioBusBuffers {
+        numChannels: 2,
+        silenceFlags: 0,
+        __field0: if format == Format::Double {
+            AudioBusBuffers__type0 {
+                channelBuffers64: shared.as_mut_ptr(),
+            }
+        } else {
+            AudioBusBuffers__type0 {
+                channelBuffers32: ptr,
+            }
+        },
+    };
+    let mut input = bus(ins.as_mut_ptr());
+    let mut output = bus(outs.as_mut_ptr());
+    let mut data = ProcessData {
+        processMode: ProcessModes_::kOffline as i32,
+        symbolicSampleSize: format.sample_size(),
+        numSamples: N as i32,
+        numInputs: 1,
+        numOutputs: 1,
+        inputs: &raw mut input,
+        outputs: &raw mut output,
+        inputParameterChanges: changes.map_or(null_mut(), ComPtr::as_ptr),
+        outputParameterChanges: null_mut(),
+        inputEvents: null_mut(),
+        outputEvents: null_mut(),
+        processContext: null_mut(),
+    };
+    // SAFETY: The active processor borrows the queue and both N-frame
+    // channels only until this call returns.
+    assert_eq!(unsafe { processor.process(&raw mut data) }, kResultOk);
+    match format {
+        Format::Single => [out_l.map(f64::from), out_r.map(f64::from)],
+        Format::Double => [left, right],
     }
 }
 

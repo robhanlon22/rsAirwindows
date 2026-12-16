@@ -2,6 +2,14 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Reset, storage and host processing
+
+The [native Rust comparison](validation/README.md#comparing-rust-revisions) matched all 6,840 renders before and after the reset, history and adapter changes. The comparison includes 570 processors, six sample rates and both precisions. The largest local stack reservation observed in the optimized arm64 VST3 reset functions fell from 16,448 bytes to 3,120. This measures the individual function on this build. Total thread stack use also depends on the caller and its callees.
+
+The mono AU test counts frames across automation, bypass and reset. The [float boundary tests](validation/host/tests/float_boundaries.rs) exercise the two adjacent values at the normal boundary, invalid inputs, overflow, underflow and contamination of the opposite channel. In a separate negative check, replacing the input normality test with a finiteness check in either adapter caused the subnormal test to fail.
+
+The [VST3 verifier](validation/host/src/vst.rs) switches bypass within a block and, for processors reporting latency, again at the start of a later block. It uses separate float buffers and in-place double buffers. A full check now also exercises nonzero dry audio from previous calls, including SampleUndelay’s 9,600-frame delay at 192 kHz.
+
 ## Channel strips, Weight and the Ultralight rooms
 
 Six new native tests failed against the previous signed VST3s and pass on these builds. The [compressor](validation/host/tests/native/control_levels.rs), [filter](validation/host/tests/native/silent_filters.rs) and [room](validation/host/tests/native/delay_history.rs) checks use both sample formats. The peaks below are absolute sample values measured offline.

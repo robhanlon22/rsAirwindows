@@ -54,8 +54,9 @@ fn exercise(d: &Metadata, rate: f64, blocks: usize, single: bool) {
 fn controls_and_rate_extremes() {
     let mut errors = vec![];
     let blocks = std::env::var("STRESS_BLOCKS").map_or(8, |v| {
-        v.parse()
-            .expect("STRESS_BLOCKS must be a nonnegative integer")
+        v.parse::<std::num::NonZeroUsize>()
+            .expect("STRESS_BLOCKS must be a positive integer")
+            .get()
     });
     for d in CATALOG {
         for rate in [44100., 48000., 88200., 96000., 176400., 192000.] {
@@ -75,7 +76,7 @@ fn controls_and_rate_extremes() {
 fn reset_restores_first_block_for_both_precisions() {
     for d in CATALOG {
         let params: Vec<_> = d.params.iter().map(|p| p.default).collect();
-        let mut effect = load(d);
+        let mut effect = load_small(d);
         for single in [true, false] {
             let mut render = || {
                 effect.reset();

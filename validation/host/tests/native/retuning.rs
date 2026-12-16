@@ -44,11 +44,18 @@ fn rapid_retuning_cannot_poison_filter_feedback() {
             .expect("registered filter");
         for rate in [44_100., 192_000.] {
             for single in [false, true] {
-                for first_pair in [false, true] {
+                // Move one control, the first pair and the entire prefix
+                // before the fixed final control. Short layouts have fewer
+                // distinct prefixes.
+                let last = desc.params.len() - 1;
+                for moving in (1..=last).filter(|&n| n <= 2 || n == last) {
                     let mut controls = vec![1.0; desc.params.len()];
-                    let mut processor = load(desc);
-                    let last = controls.len() - 1;
-                    let moving = if first_pair { last.min(2) } else { last };
+                    let mut processor = super::load_small(desc);
+                    let process = if single {
+                        airwindows_host::Vst3::process_f32
+                    } else {
+                        airwindows_host::Vst3::process
+                    };
                     for block in 0..3100 {
                         let input = if block >= 3000 {
                             for (x, p) in controls.iter_mut().zip(desc.params) {
@@ -61,16 +68,37 @@ fn rapid_retuning_cannot_poison_filter_feedback() {
                         };
                         let mut left = [input; 11];
                         let mut right = [input * (-0.75); 11];
-                        if single {
-                            processor.process_f32(rate, &controls, &mut left, &mut right);
-                        } else {
-                            processor.process(rate, &controls, &mut left, &mut right);
-                        }
+                        process(&mut processor, rate, &controls, &mut left, &mut right);
                         assert!(
                             left.iter().chain(&right).all(|x| x.abs() < 1024.0),
-                            "{name} rate={rate} block={block} single={single} first_pair={first_pair}"
+                            "{name} rate={rate} block={block} single={single} moving={moving}"
                         );
                     }
+                    // Native adapters silence invalid output. A permanently
+                    // poisoned filter must also fail the test on fresh input.
+                    if name == "HipCrush" {
+                        // All three bands are muted in the default preset.
+                        controls[4] = 0.5;
+                    }
+                    let mut peak = [0.0_f64; 2];
+                    // Leave time for the wet-only reverb to reach its first taps.
+                    for _ in 0..24 {
+                        let mut left = [0.0; 1024];
+                        let mut right = [0.0; 1024];
+                        left[0] = 0.375;
+                        right[7] = -0.25;
+                        process(&mut processor, rate, &controls, &mut left, &mut right);
+                        for (p, ch) in peak.iter_mut().zip([&left, &right]) {
+                            for &sample in ch {
+                                assert!(sample.abs() < 1024., "{name} recovery peak {sample}");
+                                *p = p.max(sample.abs());
+                            }
+                        }
+                    }
+                    assert!(
+                        peak.into_iter().all(|x| x > 1e-5),
+                        "{name} rate={rate} single={single} moving={moving} recovery {peak:?}"
+                    );
                 }
             }
         }

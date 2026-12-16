@@ -159,14 +159,11 @@ impl Measurement {
     }
 }
 
-fn upstream_effects(
-    profile: Profile,
-    manifest: &str,
-    names: &[String],
-) -> io::Result<Vec<&'static Metadata>> {
-    if manifest.is_empty() {
-        return Err(io::Error::other("reference generation incomplete"));
-    }
+// This audited source list is independent of the generated manifests.
+// Upstream source format and the Rust plug-in's channel layout differ.
+const AU_ONLY: &str = include_str!("../au-only.txt");
+
+fn manifest_names(manifest: &str) -> io::Result<BTreeSet<&str>> {
     let mut available = BTreeSet::new();
     for name in manifest.lines() {
         if name.trim().is_empty() {
@@ -179,6 +176,28 @@ fn upstream_effects(
             return Err(io::Error::other(format!("duplicate reference for {name}")));
         }
     }
+    Ok(available)
+}
+
+fn upstream_effects(
+    profile: Profile,
+    manifest: &str,
+    au_manifest: &str,
+    names: &[String],
+) -> io::Result<Vec<(&'static Metadata, RenderMode)>> {
+    if manifest.is_empty() {
+        return Err(io::Error::other("reference generation incomplete"));
+    }
+    let available = manifest_names(manifest)?;
+    let units = manifest_names(au_manifest)?;
+    let au_only = manifest_names(AU_ONLY)?;
+    for &name in &units {
+        if profile.single || !available.contains(name) || !au_only.contains(name) {
+            return Err(io::Error::other(format!(
+                "unexpected AU reference for {name}"
+            )));
+        }
+    }
     let mut catalog = BTreeMap::new();
     for effect in CATALOG {
         if catalog.insert(effect.name, effect).is_some() {
@@ -187,10 +206,9 @@ fn upstream_effects(
                 effect.name
             )));
         }
-        // Only the complete double/AU profile includes every upstream port.
         if names.is_empty()
-            && !profile.single
             && effect.parent.is_none()
+            && !(profile.single && au_only.contains(effect.name))
             && !available.contains(effect.name)
         {
             return Err(io::Error::other(format!(
@@ -216,7 +234,17 @@ fn upstream_effects(
                 profile.dir().display()
             )));
         }
-        Ok(effect)
+        let mode = if au_only.contains(name) {
+            if !units.contains(name) {
+                return Err(io::Error::other(format!("{name} requires an AU reference")));
+            }
+            RenderMode::AudioUnit
+        } else if profile.single {
+            RenderMode::Single
+        } else {
+            RenderMode::Double
+        };
+        Ok((effect, mode))
     };
     if names.is_empty() {
         manifest.lines().map(resolve).collect()
@@ -249,22 +277,19 @@ fn main() -> io::Result<ExitCode> {
         let path = dir.join(file);
         fs::read_to_string(&path).map_err(path_error(&path))
     };
-    let effects = upstream_effects(profile, &read_manifest("effects.txt")?, &names)?;
-    let float_effects = read_manifest("float-effects.txt")?;
+    let effects = upstream_effects(
+        profile,
+        &read_manifest("effects.txt")?,
+        &read_manifest("float-effects.txt")?,
+        &names,
+    )?;
     let mut failed = 0;
     let mut exact = 0;
     let mut total = Stats::default();
-    for &effect in &effects {
+    for &(effect, mode) in &effects {
         let name = effect.name;
         let path = dir.join(format!("{name}.bin"));
         let data = fs::read(&path).map_err(path_error(&path))?;
-        let mode = if profile.single {
-            RenderMode::Single
-        } else if float_effects.lines().any(|s| s == name) {
-            RenderMode::AudioUnit
-        } else {
-            RenderMode::Double
-        };
         // Isolate each processor so one panic still leaves a full failure report.
         match std::panic::catch_unwind(|| Comparison::new(effect).compare(&data, mode, &RATES)) {
             Ok(Ok(stats)) => {
@@ -307,7 +332,9 @@ fn main() -> io::Result<ExitCode> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CATALOG, Compare, Comparison, Metadata, Profile, RenderMode, upstream_effects};
+    use super::{
+        AU_ONLY, CATALOG, Compare, Comparison, Metadata, Profile, RenderMode, upstream_effects,
+    };
     use clap::{Parser, error::ErrorKind};
     use std::io;
     use std::path::Path;
@@ -349,36 +376,75 @@ mod tests {
             .filter(|d| d.parent.is_none())
             .map(|d| d.name)
             .collect();
-        let effects = upstream_effects(profile, &original.join("\n"), &[])
+        let effects = upstream_effects(profile, &original.join("\n"), AU_ONLY, &[])
             .expect("all upstream ports have references");
         assert_eq!(effects.len(), original.len());
-        assert!(effects.iter().all(|d| d.parent.is_none()));
+        assert!(effects.iter().all(|(d, _)| d.parent.is_none()));
 
         original.push("Madoggy");
-        assert!(upstream_effects(profile, &original.join("\n"), &[]).is_err());
+        assert!(upstream_effects(profile, &original.join("\n"), AU_ONLY, &[]).is_err());
         original.pop();
         let first = original[0];
         for replacement in [first, "Madoggy", "Unknown"] {
             original[1] = replacement;
-            assert!(upstream_effects(profile, &original.join("\n"), &[]).is_err());
+            assert!(upstream_effects(profile, &original.join("\n"), AU_ONLY, &[]).is_err());
         }
     }
 
     #[test]
-    fn subsets_and_single_precision_still_require_upstream_processors() {
+    fn single_precision_requires_only_and_all_vst_sources() {
+        let profile = Profile {
+            single: true,
+            upstream: false,
+        };
+        let mut vst: Vec<_> = CATALOG
+            .iter()
+            .filter(|d| d.parent.is_none() && !AU_ONLY.lines().any(|name| name == d.name))
+            .map(|d| d.name)
+            .collect();
+        let effects = upstream_effects(profile, &vst.join("\n"), "", &[]).unwrap();
+        assert_eq!(effects.len(), 540);
+        assert!(effects.iter().all(|(_, mode)| *mode == RenderMode::Single));
+        vst.push("SampleUndelay");
+        assert!(upstream_effects(profile, &vst.join("\n"), "", &[]).is_err());
+        vst.pop();
+        vst.pop();
+        assert!(upstream_effects(profile, &vst.join("\n"), "", &[]).is_err());
+    }
+
+    #[test]
+    fn stereo_au_sources_must_run_the_au_comparison() {
+        let profile = Profile::default();
+        let manifest = "SampleUndelay\nMackity";
+        let names = ["SampleUndelay".to_owned()];
+        let effects = upstream_effects(profile, manifest, "SampleUndelay", &names).unwrap();
+        assert_eq!(effects[0].1, RenderMode::AudioUnit);
+        assert!(!effects[0].0.mono);
+        for units in [
+            "",
+            "Mackity",
+            "SampleUndelay\nSampleUndelay",
+            "SampleUndelay\nGatelinked",
+        ] {
+            assert!(upstream_effects(profile, manifest, units, &names).is_err());
+        }
+    }
+
+    #[test]
+    fn focused_comparisons_check_the_requested_upstream_processors() {
         for single in [false, true] {
             let profile = Profile {
                 single,
                 upstream: true,
             };
             let names = ["Mackity".to_owned()];
-            assert!(upstream_effects(profile, "Mackity", &names).is_ok());
+            assert!(upstream_effects(profile, "Mackity", "", &names).is_ok());
             let duplicate = ["Mackity".to_owned(), "Mackity".to_owned()];
-            assert!(upstream_effects(profile, "Mackity", &duplicate).is_err());
-            assert!(upstream_effects(profile, "Mackity\n\nSlew4", &names).is_err());
-            assert!(upstream_effects(profile, "Slew4", &names).is_err());
-            assert!(upstream_effects(profile, "Madoggy", &["Madoggy".to_owned()]).is_err());
-            assert_eq!(upstream_effects(profile, "Mackity", &[]).is_ok(), single);
+            assert!(upstream_effects(profile, "Mackity", "", &duplicate).is_err());
+            assert!(upstream_effects(profile, "Mackity\n\nSlew4", "", &names).is_err());
+            assert!(upstream_effects(profile, "Slew4", "", &names).is_err());
+            assert!(upstream_effects(profile, "Madoggy", "", &["Madoggy".to_owned()]).is_err());
+            assert!(upstream_effects(profile, "Mackity", "", &[]).is_err());
         }
     }
 
