@@ -1,6 +1,7 @@
 //! Validate and apply the fork's corrections to generated comparison hosts.
 //! The original checkout is always read-only.
 mod chase;
+mod crush;
 mod cuts;
 mod delays;
 mod dub;
@@ -9,6 +10,7 @@ mod precision;
 mod startup;
 #[cfg(test)]
 mod tests;
+mod x2;
 
 use airwindows_validation::Profile;
 use std::io;
@@ -160,6 +162,8 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     }
     dub::apply(name, source)?;
     chase::apply(name, source)?;
+    crush::apply(name, source)?;
+    x2::apply(name, source)?;
     cuts::apply(name, source)?;
     if let Some(correct) = delays::for_processor(name) {
         correct(source)?;
@@ -267,6 +271,8 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
         && (matches!(name, "DubSub" | "DubCenter" | "BassKit")
             || precision::applies(name)
             || chase::applies(name)
+            || crush::applies(name)
+            || x2::applies(name)
             || cuts::filter(name).is_some()
             || delays::for_processor(name).is_some()
             || startup::controls(name).is_some()

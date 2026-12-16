@@ -86,7 +86,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     Ok(())
 }
 
-fn discharge(
+pub(super) fn discharge(
     name: &str,
     source: &mut String,
     marker: &str,

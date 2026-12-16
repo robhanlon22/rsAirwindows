@@ -1,7 +1,7 @@
 //! HipCrush · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, filters::crush, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -21,55 +21,9 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-use airwindows_dsp::{
-    biquad::TransposedState,
-    filters::{Bandpass, Coefficients},
-};
-
-#[derive(Default)]
-struct History {
-    pre: TransposedState,
-    post: TransposedState,
-}
-
-struct Band {
-    pre: Coefficients,
-    post: Coefficients,
-    level: f64,
-    steps: Option<(f64, f64)>,
-}
-impl Band {
-    fn new([freq, level, bit]: [f32; 3], range: f64, base: f64, minimum: f64, rate: f64) -> Self {
-        let frequency = ((f64::from(freq).powf(3.0) * range + base) / rate).max(minimum);
-        let resonance = (f64::from(level) + 0.6180339887498949).powf(2.0);
-        let amount = f64::from(bit) * 2.0 - 1.0;
-        let steps = if amount == 0.0 {
-            None
-        } else {
-            let factor = 2.0_f64.powf(((1.0 - amount.abs()) * 16.0).clamp(0.5, 16.0));
-            Some((factor, if amount < 0.0 { 0.5 / factor } else { 0.0 }))
-        };
-        Self {
-            pre: Coefficients::tune::<Bandpass>(frequency, resonance * 0.6180339887498949),
-            post: Coefficients::tune::<Bandpass>(frequency, resonance * 1.618033988749895),
-            level: (1.0 - (1.0 - f64::from(level)).powf(2.0)) * 1.618033988749895,
-            steps,
-        }
-    }
-    fn crush(&self, input: f64, history: &mut History) -> f64 {
-        let mut sample = history.pre.bandpass(input * self.level.abs(), self.pre);
-        history.pre.bound::<64>();
-        if let Some((scale, offset)) = self.steps {
-            sample = (sample * scale + offset).floor() / scale;
-        }
-        let output = history.post.bandpass(sample, self.post);
-        history.post.bound::<64>();
-        output * self.level
-    }
-}
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct State {
-    history: [[History; 3]; 2],
+    bands: crush::Bank<3>,
     noise: noise::Stereo,
 }
 impl Kernel<10> for State {
@@ -83,17 +37,19 @@ impl Kernel<10> for State {
     ) {
         let &[hf, hi, hc, mf, mid, mc, lf, lo, lc, wet] = params;
         let wet = f64::from(wet);
-        let high = Band::new([hf, hi, hc], 16000.0, 1000.0, 0.0001, sample_rate);
-        let middle = Band::new([mf, mid, mc], 7000.0, 300.0, 0.0001, sample_rate);
-        let low = Band::new([lf, lo, lc], 3000.0, 20.0, 1e-5, sample_rate);
+        let band = |freq: f32, level: f32, amount: f32, span: f64, base: f64, min: f64| {
+            let frequency = (f64::from(freq).powf(3.0) * span + base) / sample_rate;
+            [frequency.max(min), f64::from(level), f64::from(amount)]
+        };
+        self.bands.tune([
+            band(hf, hi, hc, 16000.0, 1000.0, 0.0001),
+            band(mf, mid, mc, 7000.0, 300.0, 0.0001),
+            band(lf, lo, lc, 3000.0, 20.0, 1e-5),
+        ]);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let frame = std::array::from_fn(|i| {
-                let [a, b, c] = &mut self.history[i];
-                let x = dry[i];
-                let processed = high.crush(x, a) + middle.crush(x, b) + low.crush(x, c);
-                x * (1.0 - wet) + processed * wet
-            });
+            let crushed = self.bands.process(dry, [*l, *r]);
+            let frame = std::array::from_fn(|i| dry[i] * (1.0 - wet) + crushed[i] * wet);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

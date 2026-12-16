@@ -2,6 +2,16 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Silence and retuning in the console strips
+
+The [console tests](catalog/tests/console_history.rs) exercise flat EQ, tape bypass, crossfades, frequency steps and digital silence on one or both channels. In a separate set of 320 renders at 44.1 and 192 kHz in both precisions, one instance played a note and another received silence. After 65,536 silent frames the largest difference as controls returned fell from 10.489 to below 0.000000056. The largest absolute peak during that return was below 0.0000008. A further 48 cases set both low frequency controls to 0, 0.00001 or 0.005. The largest difference on reopening fell from 3.449 to below 0.000000001. An audible cutoff still allows the filter to ring.
+
+At positive Crush settings, rounding down even a tiny negative sample can produce a whole quantizer step. The [Crush bank](dsp/src/filters/crush.rs) checks the original input separately for each channel. Once the signal drops below the input guard, it waits 256 frames and fades the quantized drive over 512 frames. The output resonator finishes ringing. The first real sample immediately restores the full drive. Low-level noise on a recording can still become loud.
+
+With zero input, switching frequency between endpoints every 1 to 32 frames produced a peak of 224.15 in HipCrush. With blocks from 1 to 128 frames the X2 crossovers reached 15.86 in ConsoleX2Pre. The new worst peaks in the same tests were below 0.00000012 and 0.000004 respectively. With a 0.9 impulse ConsoleX2Pre still reached 11.16. The two filter tests also compare 12,000 samples of retuning against independent trapezoidal integrators based on [Andrew Simper’s derivation](https://cytomic.com/files/dsp/SvfLinearTrapezoidalSin.pdf).
+
+Against the previous build, 84 of 6,840 optimized renders changed, confined to HipCrush, ConsoleHChannel, ConsoleHPre, ConsoleX2Channel, ConsoleX2Pre, ConsoleX2Buss and X2Buss. Latency and reset checks passed throughout. The separate flat-EQ test also exercises ConsoleHBuss.
+
 ## Tape controls across pauses and changes in drive
 
 The [tape tests](catalog/tests/tape_decay.rs) play a note, turn a stage off for 65,536 silent frames and restore it with silence still coming in. In a separate render at 44.1 and 192 kHz I compared both precisions against an instance that received silence throughout.
@@ -487,12 +497,12 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 | Optimized Rust path | Effects within 1e-7 | Exact effects | Cases | Stereo frames | Peak error |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Double plus AU-only kernels at native precision | 567/567 | 524 | 3,402 | 16,755,990 | 6.4449e-10 |
+| Double plus AU-only kernels at native precision | 567/567 | 521 | 3,402 | 16,755,990 | 6.4449e-10 |
 | Single | 540/540 | 534 | 3,240 | 16,032,984 | 4.8169e-8 |
 
 All 6,642 cases passed in the debug build. The peak errors were `3.6864e-11` in the double and AU profile and `4.8169e-8` in the single profile. The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 165 effects in the double and AU profile and 160 in the single profile, 170 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 166 effects in the double and AU profile and 161 in the single profile, 171 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

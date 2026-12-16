@@ -3,7 +3,8 @@
 use super::x2::Dynamics;
 use crate::{
     biquad::TransposedState,
-    filters::{Bandpass, Coefficients, Lowpass},
+    filters::{Coefficients, Lowpass, crush},
+    stages::Idle,
 };
 
 #[derive(Debug, Default)]
@@ -35,17 +36,22 @@ impl Crossover {
 /// Two passes of the three-band mix, with biquads first and one-poles second.
 #[derive(Debug, Default)]
 pub struct SmoothEq {
+    idle: Idle,
     high: Crossover,
     low: Crossover,
     gains: [f64; 3],
 }
 
 impl SmoothEq {
-    pub fn tune(&mut self, gains: [f64; 3], rate: f64) {
+    pub fn tune(&mut self, gains: [f64; 3], rate: f64, frames: usize) {
         self.gains = gains.map(|control| {
             let x = (control - 0.5) * 2.0;
             1.0 + x * x.abs() * x.abs()
         });
+        if self.idle.resumed(self.gains != [1.0; 3], frames) {
+            self.high = Crossover::default();
+            self.low = Crossover::default();
+        }
         if self.gains != [1.0; 3] {
             self.high.tune(4000.0 / rate);
             self.low.tune(200.0 / rate);
@@ -74,67 +80,61 @@ impl SmoothEq {
 }
 
 #[derive(Debug, Default)]
-struct CrushBand {
-    first: [TransposedState; 2],
-    second: [TransposedState; 2],
-    retune: super::strip::Retune,
-    input_filter: Coefficients,
-    output_filter: Coefficients,
-    level: f64,
-    factor: f64,
-    bias: f64,
-}
-
-impl CrushBand {
-    fn tune(&mut self, frequency: f64, drive: f64, crush: f64) {
-        let gain = self.retune.gain(frequency);
-        if gain < 1.0 {
-            for state in self.first.iter_mut().chain(&mut self.second) {
-                state.z1 *= gain;
-                state.z2 *= gain;
-            }
-        }
-        let q = (drive + 0.6180339887498949).powf(2.0);
-        self.level = (1.0 - (1.0 - drive).powf(2.0)) * 1.618033988749895;
-        self.input_filter = Coefficients::tune::<Bandpass>(frequency, q * 0.6180339887498949);
-        self.output_filter = Coefficients::tune::<Bandpass>(frequency, q * 1.618033988749895);
-        let bit = crush * 2.0 - 1.0;
-        // Center bypasses quantization. Only the negative half biases the floor.
-        self.factor = if bit == 0.0 {
-            0.0
-        } else {
-            2.0_f64.powf(((1.0 - bit.abs()) * 16.0).clamp(0.5, 16.0))
-        };
-        self.bias = if bit < 0.0 { 0.5 / self.factor } else { 0.0 };
-    }
-
-    #[inline]
-    fn process(&mut self, sample: f64, channel: usize) -> f64 {
-        if channel == 0 {
-            self.retune.advance();
-        }
-        let mut x = self.first[channel].bandpass(sample * self.level.abs(), self.input_filter);
-        if self.factor != 0.0 {
-            x = (x * self.factor + self.bias).floor() / self.factor;
-        }
-        let output = self.second[channel].bandpass(x, self.output_filter);
-        self.first[channel].bound::<64>();
-        self.second[channel].bound::<64>();
-
-        output * self.level
-    }
-}
-
-#[derive(Debug, Default)]
 pub struct Equalizer {
     smooth: SmoothEq,
-    bands: [CrushBand; 4],
+    bands: crush::Bank<4>,
+    crush_idle: Idle,
     blend: f64,
 }
 
 impl Equalizer {
-    pub fn tune(&mut self, gains: [f64; 3], blend: f64, bands: [[f64; 3]; 4], rate: f64) {
-        self.smooth.tune(gains, rate);
+    /// The H strips share three smooth gains, a crossfade, then four
+    /// frequency, drive and crush triples in descending frequency order.
+    pub fn prepare(&mut self, controls: [f64; 16], rate: f64, frames: usize) {
+        let [
+            high,
+            mid,
+            low,
+            blend,
+            treble_f,
+            treble,
+            treble_crush,
+            high_mid_f,
+            high_mid,
+            high_mid_crush,
+            low_mid_f,
+            low_mid,
+            low_mid_crush,
+            bass_f,
+            bass,
+            bass_crush,
+        ] = controls;
+        self.tune(
+            [high, mid, low],
+            blend,
+            [
+                [treble_f, treble, treble_crush],
+                [high_mid_f, high_mid, high_mid_crush],
+                [low_mid_f, low_mid, low_mid_crush],
+                [bass_f, bass, bass_crush],
+            ],
+            rate,
+            frames,
+        );
+    }
+
+    fn tune(
+        &mut self,
+        gains: [f64; 3],
+        blend: f64,
+        bands: [[f64; 3]; 4],
+        rate: f64,
+        frames: usize,
+    ) {
+        self.smooth.tune(gains, rate, frames);
+        if self.crush_idle.resumed(blend > 0.0, frames) {
+            self.bands = crush::Bank::default();
+        }
         self.blend = blend;
         if blend == 0.0 {
             return;
@@ -146,28 +146,25 @@ impl Equalizer {
             (3.0, 3000.0, 40.0, 0.00001),
             (4.0, 1000.0, 20.0, 0.00001),
         ];
-        for ((band, [frequency, drive, crush]), (exponent, span, offset, minimum)) in
-            self.bands.iter_mut().zip(bands).zip(ranges)
-        {
+        self.bands.tune(std::array::from_fn(|i| {
+            let [frequency, drive, crush] = bands[i];
+            let (exponent, span, offset, minimum) = ranges[i];
             let cutoff = (frequency.powf(exponent) * span + offset) / rate;
-            band.tune(cutoff.max(minimum), drive, crush);
-        }
+            [cutoff.max(minimum), drive, crush]
+        }));
     }
 
     #[inline]
-    pub fn process(&mut self, input: [f64; 2], dynamics: &Dynamics) -> [f64; 2] {
+    pub fn process(&mut self, input: [f64; 2], dry: [f64; 2], dynamics: &Dynamics) -> [f64; 2] {
         let smooth = self.smooth.process(input);
+        let crushed = if self.blend == 0.0 {
+            [0.0; 2]
+        } else {
+            self.bands.process(input, dry)
+        };
         std::array::from_fn(|ch| {
-            let crushed = if self.blend == 0.0 {
-                0.0
-            } else {
-                let [treble, high_mid, low_mid, bass] = &mut self.bands;
-                treble.process(input[ch], ch)
-                    + high_mid.process(input[ch], ch)
-                    + low_mid.process(input[ch], ch)
-                    + bass.process(input[ch], ch)
-            };
-            dynamics.boost(smooth[ch]) * (1.0 - self.blend) + dynamics.boost(crushed) * self.blend
+            dynamics.boost(smooth[ch]) * (1.0 - self.blend)
+                + dynamics.boost(crushed[ch]) * self.blend
         })
     }
 }
@@ -182,20 +179,20 @@ mod tests {
         let dynamics = Dynamics::new(1.0, 0.5, 0.5, 0.5, 1.0);
         for i in 0..1536 {
             let cutoff = f64::from(i % 2);
-            eq.tune([1.0; 3], 1.0, [[cutoff, 1.0, 0.5]; 4], 44100.0);
+            eq.tune([1.0; 3], 1.0, [[cutoff, 1.0, 0.5]; 4], 44100.0, 1);
             let input = if i == 0 { [1e-8, -1e-8] } else { [0.0; 2] };
-            let output = eq.process(input, &dynamics);
+            let output = eq.process(input, input, &dynamics);
             assert!(output.iter().all(|x| x.abs() < 0.0001), "sample {i}");
         }
     }
 
     #[test]
-    fn a_dry_crossfade_freezes_only_the_crushed_return() {
+    fn one_dry_frame_preserves_the_crushed_return() {
         let mut eq = Equalizer::default();
         let dynamics = Dynamics::new(1.0, 0.5, 0.5, 0.5, 1.0);
         let mut process = |blend, input| {
-            eq.tune([0.5; 3], blend, [[0.5; 3]; 4], 44100.0);
-            eq.process(input, &dynamics)
+            eq.tune([0.5; 3], blend, [[0.5; 3]; 4], 44100.0, 1);
+            eq.process(input, input, &dynamics)
         };
         let first = process(1.0, [1.0, 0.0]);
         assert_ne!(first[0], 0.0);

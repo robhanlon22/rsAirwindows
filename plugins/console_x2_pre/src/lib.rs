@@ -57,14 +57,7 @@ impl Kernel<17> for State {
         let [
             trim,
             more,
-            high,
-            high_mid,
-            low_mid,
-            bass,
-            high_f,
-            high_mid_f,
-            low_mid_f,
-            bass_f,
+            eq @ ..,
             threshold,
             attack,
             release,
@@ -75,11 +68,7 @@ impl Kernel<17> for State {
         ] = params.map(f64::from);
         let scale = math::scale(sample_rate);
         let tape = x2::TapeSettings::new(trim, more, scale);
-        self.eq.tune_pre(
-            [high, high_mid, low_mid, bass],
-            [high_f, high_mid_f, low_mid_f, bass_f],
-            sample_rate,
-        );
+        self.eq.prepare(eq, sample_rate, left.len());
         let dynamics = x2::Dynamics::new(threshold, attack, release, gate, scale);
         self.output.prepare(lowpass, highpass, fader, scale);
 

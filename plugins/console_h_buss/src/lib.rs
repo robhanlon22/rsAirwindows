@@ -43,7 +43,7 @@ impl Kernel<8> for State {
     ) {
         let [high, mid, low, threshold, lowpass, highpass, pan, fader] = params.map(f64::from);
         self.cuts.tune_h(highpass, lowpass, sample_rate);
-        self.eq.tune([high, mid, low], sample_rate);
+        self.eq.tune([high, mid, low], sample_rate, left.len());
         let scale = math::scale(sample_rate);
         self.compressor.prepare(threshold, scale);
         self.output.prepare(pan, fader, scale);

@@ -105,6 +105,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Compresaturator | The 32-bit path updates each compression envelope separately before advancing the buffer index. It retains its dither and uses the square law shown by Expand. |
 | Console6Channel, Console8 outputs and Lite variants, Console9 including mono, ConsoleLA, ConsoleMC, ConsoleMD, ConsoleH, ConsoleX, ConsoleX2 and X2Buss | Initialize block ramps at the loaded levels, pan and filter settings. A muted preset stays quiet from the first sample. |
 | ConsoleR, ConsoleRMono and RetroBass | Taper the release of the stored low-frequency signal to zero at a coefficient of 0.00002. |
+| HipCrush, ConsoleHChannel and ConsoleHPre | Decode both integrators on each frequency or resonance change, then reproject them into both band-pass sections. After 256 frames of digital silence per channel, fade quantized drive over 512 frames. |
+| ConsoleX2Channel, ConsoleX2Pre, ConsoleX2Buss and X2Buss | Preserve both low-pass integrators across frequency and resonance changes. Release near-closed one-pole tails below a coefficient of 0.00002. |
 | ConsoleX2Pre | Keep the final gain linear through magnitude 8. Above it, keep the sign and use 16 minus 64 divided by the magnitude. |
 | ConsoleR, ConsoleX3, their mono versions, the four PurestConsole4 variants, Spiral3, TapeHack3 and Weave | Seed all three history points and the current control value at startup. Start the compressors at unity gain. |
 | ConsoleX3 and ConsoleX3Mono | Follow the smoothed threshold and dry mix at each sample, including the threshold used to limit the detector. |
