@@ -4,8 +4,7 @@
 mod corrections;
 
 use corrections::{
-    apply_corrections, check_occurrences, clamp_digits, correct_au, correct_compresaturator,
-    header_edit, needs_correction,
+    apply_corrections, check_occurrences, clamp_digits, correct_au, header_edit, needs_correction,
 };
 
 use airwindows_validation::{BUFFERED_START_RATE, Profile, RATES, path_error};
@@ -153,14 +152,10 @@ fn write_vst(
         name,
         "Ditherbox" | "NotJustAnotherCD" | "StudioTan" | "Righteous4"
     );
-    let fix_envelopes = !profile.upstream && name == "Compresaturator";
     let corrected = needs_correction(name, profile);
-    if clamp_digit || fix_envelopes || corrected {
+    if clamp_digit || corrected {
         let path = src.join(name).join(format!("{name}Proc.cpp"));
         let mut source = fs::read_to_string(&path).map_err(path_error(&path))?;
-        if fix_envelopes {
-            correct_compresaturator(&mut source)?;
-        }
         if clamp_digit {
             clamp_digits(name, &mut source)?;
         }

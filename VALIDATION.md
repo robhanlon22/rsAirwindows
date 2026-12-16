@@ -2,6 +2,23 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Control behavior in 32-bit and 64-bit sessions
+
+Seven [regression tests](catalog/tests/precision.rs) failed on the previous code. I also compared the output of both precisions on the same float inputs in 257-frame calls, with 11 settings, six rates and two levels per processor. Of 1,188 comparisons, 636 previously differed by more than 0.00001. None do now. The largest remaining absolute difference was 0.00000128. DustBunny matched bit for bit. Highpass2 and VerbThic were included as checks on the shared code.
+
+| Processor | Symptom | Change |
+| --- | --- | --- |
+| DubSub | In double precision the three output levels were squared and could never invert. At the default the wet output peaked at 0.68 in the 48 kHz test. | Apply the same signed gains as DubCenter. At center the double output is zero. The float path retains its dither. |
+| Lowpass2 | With cutoff at zero, Sft/Hrd could pass a peak of 0.869 in double precision. | Both methods pass the selected cutoff to the cascade. |
+| VerbTiny | At 48 kHz the fully wet output peaked at 3.207 in single precision and 1.603 in double precision. | Use the original AU and float wet gain for both. |
+| Compresaturator | Expand displayed 1,250 samples and used 625 in the float path. | Apply the same square law and 50-sample minimum to processing and display. |
+| DustBunny | Widening a float leaves zero bits under the mask in the low word of a double. | Inspect the original float word for both the input and the interpolated sample. |
+| Tape | The float path left the residual and head bump at full level when cutting Slam. | Follow the AU and double path. Cut before filtering and boost inside saturation. |
+
+In 432 additional tests of DubSub and DubCenter, I compared a note followed by silence with a silent run using the same controls. At 192 kHz with 0.9 peak input, both Voice controls at zero and all other controls at maximum, DubSub reached 90.48 in the float path. During the last 65,536 of 262,144 silent frames it still differed from the silent run by 22.37. The corrected peak was 10.88, with no difference over the final 65,536 frames. Across the sweep the difference after 4,096 silent frames was at most 0.000000055. These processors can still exceed full scale.
+
+Only 54 of 6,840 optimized renders changed across the seven affected processors. All latencies matched.
+
 ## Repeat timing and decay
 
 [The continuity tests](catalog/tests/continuity.rs) compare a render in 1,024-frame calls with splits of 1, 31 and 257 frames. The first differences before the fixes landed at frame 2,536 in NonlinearSpace, 3,417 in kCosmos and 21,965 in PitchDelay.
@@ -430,7 +447,7 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 All 6,642 cases passed in the debug build. The peak errors were `7.9492e-13` in the double and AU profile and `2.8422e-14` in the single profile. The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 156 effects in the double and AU profile and 153 in the single profile, 160 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 160 effects in the double and AU profile and 156 in the single profile, 165 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

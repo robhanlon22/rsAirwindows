@@ -3,7 +3,9 @@
 mod chase;
 mod cuts;
 mod delays;
+mod dub;
 mod edits;
+mod precision;
 mod startup;
 #[cfg(test)]
 mod tests;
@@ -156,6 +158,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     if matches!(name, "ConsoleR" | "ConsoleRMono") {
         limit_console_correction(name, source)?;
     }
+    dub::apply(name, source)?;
     chase::apply(name, source)?;
     cuts::apply(name, source)?;
     if let Some(correct) = delays::for_processor(name) {
@@ -248,6 +251,7 @@ pub(super) fn apply_corrections(name: &str, source: &mut String) -> io::Result<(
     let (prefix, single, double) = vst_methods(name, source)?;
     let mut single = single.to_owned();
     let mut double = double.to_owned();
+    precision::apply(name, &mut single, &mut double)?;
     apply_path(name, &mut single, Path::Single)?;
     apply_path(name, &mut double, Path::Double)?;
     *source = [prefix, &single, &double].concat();
@@ -258,40 +262,11 @@ pub(super) fn correct_au(name: &str, source: &mut String) -> io::Result<()> {
     apply_path(name, source, Path::AudioUnit)
 }
 
-// Copy only the independent compressor envelopes and ring update. Preserve
-// the single path's cubic range control and output dither.
-pub(super) fn correct_compresaturator(source: &mut String) -> io::Result<()> {
-    let name = "Compresaturator";
-    let (prefix, single, double) = vst_methods(name, source)?;
-    let start = "double temp = inputSampleL;";
-    let end = "if (output < 1.0)";
-    let split = |path: &str| {
-        let begin = unique_offset(name, path, start)?;
-        let end = unique_offset(name, path, end)?;
-        if begin >= end {
-            return Err(source_changed(name, "compressor markers are out of order"));
-        }
-        Ok(begin..end)
-    };
-    let old = split(single)?;
-    let stereo = &double[split(double)?];
-    if !single[old.clone()].contains("//end pad R") || !stereo.contains("dCount--;") {
-        return Err(source_changed(name, "compressor envelope markers changed"));
-    }
-    *source = [
-        prefix,
-        &single[..old.start],
-        stereo,
-        &single[old.end..],
-        double,
-    ]
-    .concat();
-    Ok(())
-}
-
 pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
     !profile.upstream
-        && (chase::applies(name)
+        && (matches!(name, "DubSub" | "DubCenter")
+            || precision::applies(name)
+            || chase::applies(name)
             || cuts::filter(name).is_some()
             || delays::for_processor(name).is_some()
             || startup::controls(name).is_some()

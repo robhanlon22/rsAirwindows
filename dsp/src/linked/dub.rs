@@ -1,6 +1,6 @@
 //! DubCenter runs one bass path on the sum. DubSub runs one on each
 //! side. Both keep the distorted high band in stereo.
-use crate::{math, noise};
+use crate::{clip, math, noise};
 
 #[derive(Debug)]
 pub struct Settings {
@@ -13,17 +13,17 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn new(params: &[f32; 10], rate: f64, output: [f64; 3]) -> Self {
+    pub fn new(params: &[f32; 10], rate: f64) -> Self {
         let [
             grind,
-            _,
+            high_out,
             cutoff,
             bass_drive,
             bass_voice,
-            _,
+            bass_out,
             sub_drive,
             sub_voice,
-            _,
+            sub_out,
             wet,
         ] = params.map(f64::from);
         let scale = math::scale(rate);
@@ -32,7 +32,7 @@ impl Settings {
             crossover: (cutoff * 0.33 + 0.1) / scale,
             bass: Voice::new(bass_drive, bass_voice, scale),
             sub: Voice::new(sub_drive, sub_voice, scale),
-            output,
+            output: [high_out, bass_out, sub_out].map(|gain| gain * 2.0 - 1.0),
             wet,
         }
     }
@@ -162,15 +162,11 @@ impl Resonator {
         let mut weights = [spread / 2.0; 3];
         weights[active] = 1.0 - spread;
         let [a, b, c] = weights;
-        let mut signal = a * self.0[0] + b * self.0[1] + c * self.0[2];
-        // The second test sees the result of the first, including any
-        // overshoot below zero on the decay of a positive sample.
-        if signal > 0.0 {
-            signal -= decay;
-        }
-        if signal < 0.0 {
-            signal += decay;
-        }
+        let mixed = a * self.0[0] + b * self.0[1] + c * self.0[2];
+        // At minimum voicing the cubic damping nearly vanishes. Keep the
+        // resonator bounded before it excites the octave below it.
+        let limited = clip::soft_limit(mixed, 2.0);
+        let signal = (limited.abs() - decay).max(0.0).copysign(limited);
         self.0[active] = signal;
         signal
     }
@@ -214,6 +210,29 @@ impl Default for Bass {
 }
 
 impl Bass {
+    /// A closed gate used to leave the slowest filter memories feeding
+    /// both voices long after the note. Fade all phases together during
+    /// the second half of the gate's release, starting with zero slope.
+    fn track_gate(&mut self, sidechain: f64) {
+        self.gate = (self.gate + sidechain.abs() - 0.001).clamp(0.0, 1.0);
+        if self.gate >= 0.5 {
+            return;
+        }
+        let depth = 1.0 - 2.0 * self.gate;
+        let keep = 1.0 - depth * depth / 128.0;
+        for value in self
+            .input
+            .iter_mut()
+            .chain(&mut self.bass.0)
+            .chain(&mut self.bass_output)
+            .chain(&mut self.sub_input)
+            .chain(&mut self.sub.0)
+            .chain(&mut self.sub_output)
+        {
+            *value = noise::flush_tiny(*value * keep);
+        }
+    }
+
     pub fn process(
         &mut self,
         low: f64,
@@ -221,7 +240,7 @@ impl Bass {
         seed: u32,
         settings: &Settings,
     ) -> BassFrame {
-        self.gate = (self.gate + sidechain.abs() - 0.001).clamp(0.0, 1.0);
+        self.track_gate(sidechain);
         self.octave.track(low);
         let input = highpass(low, &mut self.input, settings.bass.cutoff);
         // Original bflip starts at zero. The first sample primes the gate,
@@ -268,7 +287,7 @@ mod tests {
 
     #[test]
     fn first_sample_primes_the_low_filters_but_skips_the_resonators() {
-        let settings = Settings::new(&[0.5; 10], 44100.0, [1.0; 3]);
+        let settings = Settings::new(&[0.5; 10], 44100.0);
         let mut bass = Bass::default();
         let first = bass.process(-0.5, 1.0, 0, &settings);
         assert_eq!([first.bass, first.sub], [0.0; 2]);

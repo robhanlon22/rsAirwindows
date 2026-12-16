@@ -11,10 +11,6 @@ use std::array;
 pub trait Profile: Send {
     const LENGTHS: [[usize; 4]; 4];
 
-    fn gain(_precision: Precision) -> f64 {
-        0.5
-    }
-
     fn shape(sample: f64) -> f64 {
         sample
     }
@@ -128,7 +124,6 @@ impl<P: Profile> Kernel<5> for Room<P> {
         let (frequency, filter_trim) = rate(filter, scale);
         let replace = 1.0 - (1.0 - replace).powf(2.0);
         let regen = 0.03125 + replace * 0.03125;
-        let gain = P::gain(precision);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let send = dry.map(|x| x * (1.0 - replace));
@@ -143,7 +138,7 @@ impl<P: Profile> Kernel<5> for Room<P> {
             {
                 self.filter.push(frame);
             }
-            let output = self.filter.interpolate(filter_trim, gain);
+            let output = self.filter.interpolate(filter_trim, 0.5);
             let mixed = array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet));
             [*l, *r] = self.noise.output(mixed, precision);
         }

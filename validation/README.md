@@ -100,7 +100,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | CStrip | Give the gate a hold time on a positive starting sample and write the timing ring at zero delay. |
 | ChimeyGuitar, ChimeyGuitar2, PointyGuitar and PunchyGuitar | Discharge the position and angle in each channel's bass and treble loops as the cutoff coefficient approaches zero. |
 | ChimeyGuitar2, PointyDeluxe, PointyDeluxe2, PunchyDeluxe and PunchyDeluxe2 | Reduce the input noise floor before high gain. Preserve output dither and random draw order. |
-| Compresaturator | The 32-bit path updates each compression envelope separately before advancing the buffer index. It keeps its original cubic range control and dither. |
+| Compresaturator | The 32-bit path updates each compression envelope separately before advancing the buffer index. It retains its dither and uses the square law shown by Expand. |
 | Console6Channel, Console8 outputs and Lite variants, Console9 including mono, ConsoleLA, ConsoleMC, ConsoleMD, ConsoleH, ConsoleX, ConsoleX2 and X2Buss | Initialize block ramps at the loaded levels, pan and filter settings. A muted preset stays quiet from the first sample. |
 | ConsoleR, ConsoleRMono and RetroBass | Taper the release of the stored low-frequency signal to zero at a coefficient of 0.00002. |
 | ConsoleX2Pre | Keep the final gain linear through magnitude 8. Above it, keep the sign and use 16 minus 64 divided by the magnitude. |
@@ -110,7 +110,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Creature and XLowpass | Preserve digital silence on input so the feedback stages cannot start oscillating from denormal noise. Both clear tiny values in the cascade. On sustained silence XLowpass gradually reduces excess loop gain. |
 | DeBess | The second phase checks its own gain ratio on each channel. |
 | DeRez and DeRez2 | Feed the original input to the sample clock. Even a tiny positive offset could round up to a full step while resolution was smoothing. |
-| Dirt, Edge, Highpass2 and Lowpass2 | Allow exactly zero cutoff and decay stored values. The two cascades also release when the input-dependent coefficient hits its floor. |
+| Dirt, Edge, Highpass2 and Lowpass2 | Allow exactly zero cutoff and decay stored values. The two cascades also release when the input-dependent coefficient hits its floor. In Lowpass2 remove the extra absolute tightness from the double cutoff. |
+| DubSub and DubCenter | Apply signed outputs to both paths in DubSub. Limit each bass and sub phase above magnitude 2, decay toward zero without crossing it and fade all 26 filter memories and six phases together as the gate closes. |
+| DustBunny | The double path reads both masks from float words and uses the original float correction divisor. |
 | SubTight | Halve the retained bass history for each stage added when Steep increases. The new input has a separate trim. |
 | Golem and Wider | Write both microphones in Golem and the side in Wider on every frame, including zero offset. |
 | ChorusEnsemble | Limit the four read heads to the most recent write when Range is short. |
@@ -150,7 +152,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | StarChild and StarChild2 | Retune the taps only when the spacing or count changes. Preserve the original clock and the reset at the bottom of the pitch sweep. Use a 32,768-frame history for its full travel. |
 | Surge and SurgeMono | Use the persistent detector maximum through block boundaries. |
 | Texturize and TexturizeMS | Release both retained filter values after two consecutive silent samples on a channel, mid or side. Test for silence before injecting noise. |
+| Tape | Attenuate before the filter split in the single path. Positive Slam still drives only the filtered signal. |
 | Ultralight3 | Zero damping bypasses the reverb matrix before the wet and dry signals mix. |
+| VerbTiny | Use the same half-scale reconstruction gain as the original AU and single path. |
 | X2Buss | Omit the decoder found only in the original double-precision path. Both precisions now follow the standalone Mac AU and single-precision VST. ConsoleX2Buss still decodes the channel sum. |
 | ZHighpass | The 64-bit path applies input trim once. |
 

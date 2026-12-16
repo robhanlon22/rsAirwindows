@@ -6,6 +6,11 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **DubSub** now uses signed Grd/Out, BassOut and SubOut in both precisions. The fully wet default is silent. In existing 64-bit sessions, check all three controls before playback. Center mutes a band and turning left inverts it.
+- **DubSub and DubCenter** release the bass and octave when the gate closes. At minimum voicing a note could keep oscillating at extreme levels. The resonators now limit feedback internally. High drive and output settings can still clip downstream.
+- **VerbTiny** restores the missing 6.02 dB of wet gain in 64-bit sessions. Reduce the return before reopening a fully wet instance. **Lowpass2** now stays closed at zero cutoff regardless of Sft/Hrd in 64-bit hosts.
+- **DustBunny** reads the same float bits at both precisions. In 64-bit sessions a 32-bit source used to trigger a dropout on every input sample. **Tape** now applies negative Slam before filtering in 32-bit sessions. **Compresaturator** uses the displayed Expand window in both precisions, from 50 to 5,000 samples. The default 32-bit window increases from 625 to 1,250 samples.
+
 - **PitchDelay** updates Regen as the heads move. **kCosmos** starts the reverb clock at the loaded Derez setting. Changing the host buffer size could change repeats or the first reflections at steady settings.
 - **NonlinearSpace** measures 256 frames at a time. At Nonlin 0 the decay is unchanged. Check existing sessions with positive or negative Nonlin if they used a different buffer size.
 

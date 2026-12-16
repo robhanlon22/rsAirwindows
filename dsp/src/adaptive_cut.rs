@@ -79,11 +79,13 @@ impl Cascade {
     pub fn process(
         &mut self,
         precision: Precision,
-        [cutoff, tight, poles, wet]: [f64; 4],
+        controls: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
         select: impl Fn(f64, f64) -> f64,
     ) {
+        let [cutoff, control, poles, wet] = controls.map(f64::from);
+        let tight = control * 2.0 - 1.0;
         let cutoff = if cutoff == 0.0 {
             0.0
         } else {
@@ -134,7 +136,7 @@ mod tests {
             let mut r = [input; 2];
             cascade.process(
                 Precision::Double,
-                [0.5, 0.0, poles, 1.0],
+                &[0.5, 0.5, poles, 1.0],
                 &mut l,
                 &mut r,
                 |_, low| low,

@@ -37,8 +37,7 @@ impl Kernel<10> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let levels = [params[1], params[5], params[8]].map(|v| f64::from(v) * 2.0 - 1.0);
-        let settings = dub::Settings::new(params, sample_rate, levels);
+        let settings = dub::Settings::new(params, sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let (high, low) = self.crossover.split(dry, &settings);
