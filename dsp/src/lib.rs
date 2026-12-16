@@ -9,8 +9,6 @@ pub mod adaptive_cut;
 #[doc(hidden)]
 pub mod air;
 #[doc(hidden)]
-pub mod alignment;
-#[doc(hidden)]
 pub mod antialias;
 #[doc(hidden)]
 pub mod bass;

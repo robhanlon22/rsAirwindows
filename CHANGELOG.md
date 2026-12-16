@@ -6,6 +6,10 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Golem** records each microphone separately, including at zero Offset. **Wider** keeps recording the side signal when Width and Center match. Check any automation that crosses these settings.
+- **ChorusEnsemble** no longer repeats a hit about 185 ms later at 44.1 kHz when Range is near zero. **StereoEnsemble** reads all twelve taps from one stereo history, so increasing Depth can no longer bring back an old note.
+- **TakeCare** interpolates across the buffer boundary and clears newly opened slots as Buffer grows. **Disintegrate** keeps recent samples as BufSize changes, retires idle layers after 2,048 frames and lets a closed Filter release DC.
+
 - **SubTight** scales its bass history when Steep adds stages. A quiet note could trigger a much louder thump on the next slope change. Check automated Steep moves in existing sessions. High Trim can still drive sustained bass above full scale.
 - **AverMatrix** records all ten taps even at a narrow Average setting. Widening the filter now uses recent samples. **ClearCoat** lets the last traces of bass decay to zero.
 - After 2,048 inactive frames, **AngleFilter**, **AverMatrix**, **BiquadHiLo**, **Creature**, **CrunchyGrooveWear**, **EverySlew**, **GrooveWear**, **Highpass2**, **Holt**, **Holt2**, **Lowpass2**, **Pear**, **Pear2**, **SlewSonic** and **SubTight** discard old audio before bringing a stage back into the signal.

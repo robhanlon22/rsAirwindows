@@ -1,7 +1,9 @@
 //! Disintegrate · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision, delay::History, math, noise, stages::Depth,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -16,63 +18,37 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-const DSC_BUF_MAX: i32 = 180;
+const LAYERS: usize = 20;
+const MAX_LENGTH: usize = 180;
+const LIMIT: f64 = 0.222;
+// Position follows a weighted average of the drive, whose largest
+// magnitude is 0.222 * (0.5 + 0.222 / 4). At length 180 that is
+// 22.2 frames or less. Keep ages 0 through 23 for interpolation.
+const HISTORY: usize = (LIMIT * (0.5 + LIMIT * 0.25) * MAX_LENGTH as f64) as usize + 2;
+type Frame = [f64; 2];
 
-// Record the gain with each delay tap. Rescale only the taps actually read,
-// preserving the original bits when Top dB and sample rate stay constant.
+/// Top dB affects both channels. Record its scale once per frame and
+/// convert only the samples that the moving read heads actually visit.
 #[derive(Debug, Clone, Copy)]
 struct Tap {
-    value: f64,
+    frame: Frame,
     scale: f64,
 }
-
+impl Default for Tap {
+    fn default() -> Self {
+        Self {
+            frame: [0.; 2],
+            scale: 1.,
+        }
+    }
+}
 impl Tap {
-    const EMPTY: Self = Self {
-        value: 0.0,
-        scale: 1.0,
-    };
-
-    fn read(self, scale: f64) -> f64 {
+    fn read(self, ch: usize, scale: f64) -> f64 {
+        let sample = self.frame[ch];
         if self.scale == scale {
-            self.value
+            sample
         } else {
-            (self.value / self.scale) * scale
-        }
-    }
-}
-
-const LAYERS: usize = 20;
-#[derive(Clone, Copy)]
-struct Cursor {
-    write: usize,
-    position: f64,
-    velocity: f64,
-}
-
-impl Default for Cursor {
-    fn default() -> Self {
-        Self {
-            write: 1,
-            position: 0.0,
-            velocity: 0.0,
-        }
-    }
-}
-
-struct Channel {
-    history: Box<[[Tap; LAYERS]]>,
-    cursors: [Cursor; LAYERS],
-    output: f64,
-    gain: f64,
-}
-
-impl Default for Channel {
-    fn default() -> Self {
-        Self {
-            history: vec![[Tap::EMPTY; LAYERS]; DSC_BUF_MAX as usize].into_boxed_slice(),
-            cursors: [Cursor::default(); LAYERS],
-            output: 0.0,
-            gain: 1.0,
+            (sample / self.scale) * scale
         }
     }
 }
@@ -80,68 +56,85 @@ impl Default for Channel {
 struct Settings {
     gain: f64,
     length: usize,
-    layers: usize,
     filter: f64,
     boost: f64,
 }
 
-impl Channel {
-    fn process(&mut self, input: f64, settings: &Settings) -> f64 {
-        let Settings {
-            gain,
-            length,
-            layers,
-            filter,
-            boost,
-        } = *settings;
-        let mut sample = input * gain;
-        for (index, cursor) in self.cursors[..layers].iter_mut().enumerate() {
-            sample = (sample * boost).clamp(-0.222, 0.222);
-            self.history[cursor.write][index] = Tap {
-                value: sample,
-                scale: gain,
-            };
-            cursor.position = cursor.position * (1.0 - filter) + cursor.velocity * filter;
-            cursor.velocity =
-                cursor.velocity * (1.0 - filter) + (sample * (sample * 0.25 - 0.5) * filter).abs();
-            let offset = cursor.position * length as f64;
-            let fraction = offset - offset.floor();
-            // Only wrap negative offsets. A shorter automated length may
-            // still read the previous ring for this sample.
-            let read = |delay: usize| {
-                let position = if delay > cursor.write {
-                    cursor.write + length - delay
-                } else {
-                    cursor.write - delay
-                };
-                self.history[position][index].read(gain)
-            };
-            sample =
-                read(offset as usize) * (1.0 - fraction) + read(offset as usize + 1) * fraction;
-            cursor.write += 1;
-            if cursor.write >= length {
-                cursor.write = 0;
-            }
-        }
-        self.output = self.output * filter + sample * (1.0 - filter);
-        self.output / gain
+#[derive(Debug, Default)]
+struct Motion {
+    position: f64,
+    velocity: f64,
+}
+impl Motion {
+    fn advance(&mut self, sample: f64, settings: &Settings) -> f64 {
+        let f = settings.filter;
+        self.position = self.position * (1. - f) + self.velocity * f;
+        self.velocity = self.velocity * (1. - f) + (sample * (sample * 0.25 - 0.5) * f).abs();
+        self.position * settings.length as f64
+    }
+}
+
+#[derive(Debug, Default)]
+struct Layer {
+    taps: History<Tap, HISTORY>,
+    motion: [Motion; 2],
+}
+impl Layer {
+    fn reset(&mut self) {
+        self.taps.reset();
+        self.motion = Default::default();
+    }
+    fn process(&mut self, input: Frame, settings: &Settings) -> Frame {
+        let frame = input.map(|sample| (sample * settings.boost).clamp(-LIMIT, LIMIT));
+        self.taps.push(Tap {
+            frame,
+            scale: settings.gain,
+        });
+        std::array::from_fn(|ch| {
+            let offset = self.motion[ch].advance(frame[ch], settings);
+            let age = offset as usize;
+            let fraction = offset.fract();
+            // A length of one repeats the newest sample for both terms.
+            let next = (age + 1).min(settings.length - 1);
+            let a = self.taps.at(age).read(ch, settings.gain);
+            let b = self.taps.at(next).read(ch, settings.gain);
+            a * (1. - fraction) + b * fraction
+        })
     }
 }
 
 #[derive(Default)]
 struct State {
-    channels: [Channel; 2],
+    layers: [Layer; LAYERS],
+    depth: Depth<LAYERS>,
+    output: Tap,
     noise: noise::Stereo,
+}
+
+impl State {
+    fn process(&mut self, input: Frame, settings: &Settings) -> Frame {
+        let mut frame = input.map(|x| x * settings.gain);
+        for layer in &mut self.layers[..self.depth.active_count()] {
+            frame = layer.process(frame, settings);
+        }
+        let amount = 1. - settings.filter;
+        std::array::from_fn(|ch| {
+            let output = self.output.frame[ch] * settings.filter + frame[ch] * amount;
+            // Keep the first sample of a hold, then release a closed
+            // or almost closed filter before it can sustain DC.
+            self.output.frame[ch] = math::release_near_dc(output, amount);
+            output / settings.gain
+        })
+    }
 }
 
 impl Kernel<5> for State {
     fn reset(&mut self) {
-        for channel in &mut self.channels {
-            channel.history.fill([Tap::EMPTY; LAYERS]);
-            channel.cursors.fill(Cursor::default());
-            channel.output = 0.0;
-            channel.gain = 1.0;
+        for layer in &mut self.layers {
+            layer.reset();
         }
+        self.depth = Default::default();
+        self.output = Tap::default();
         self.noise = Default::default();
     }
 
@@ -154,27 +147,25 @@ impl Kernel<5> for State {
         right: &mut [f64],
     ) {
         let [top, size, layers, filter, wet] = params.map(f64::from);
-        let gain = 6.4e-08 * 10.0f64.powf((60.0 + top * 80.0) / 20.0) * math::scale(sample_rate);
+        let gain = 6.4e-08 * 10.0f64.powf((60. + top * 80.) / 20.) * math::scale(sample_rate);
         let layers = (layers * LAYERS as f64) as usize;
-        let filter = filter.powf(2.0);
+        let filter = filter.powf(2.);
         let settings = Settings {
             gain,
-            length: (size * f64::from(DSC_BUF_MAX - 1) + 1.0) as usize,
-            layers,
-            boost: 1.0 + filter / (layers + 1) as f64,
-            filter: if filter == 0.0 { 1e-06 } else { filter },
+            length: (size * (MAX_LENGTH - 1) as f64 + 1.) as usize,
+            boost: 1. + filter / (layers + 1) as f64,
+            filter: if filter == 0. { 1e-6 } else { filter },
         };
-        for ch in &mut self.channels {
-            if ch.gain != gain {
-                ch.output = (ch.output / ch.gain) * gain;
-                ch.gain = gain;
-            }
+        self.depth
+            .advance(layers, left.len(), |i| self.layers[i].reset());
+        if self.output.scale != gain {
+            self.output.frame = std::array::from_fn(|i| self.output.read(i, gain));
+            self.output.scale = gain;
         }
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let frame = std::array::from_fn(|ch| {
-                self.channels[ch].process(dry[ch], &settings) * wet + dry[ch] * (1.0 - wet)
-            });
+            let processed = self.process(dry, &settings);
+            let frame = std::array::from_fn(|ch| processed[ch] * wet + dry[ch] * (1. - wet));
             [*l, *r] = self.noise.output(frame, precision);
         }
     }
@@ -183,6 +174,28 @@ impl Kernel<5> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_larger_buffer_uses_the_recent_samples_even_at_maximum_offset() {
+        let mut layer = Layer::default();
+        let mut settings = Settings {
+            length: 1,
+            gain: 1.,
+            filter: 1.,
+            boost: 1.,
+        };
+        for _ in 0..MAX_LENGTH {
+            layer.process([LIMIT; 2], &settings);
+        }
+        for _ in 0..HISTORY {
+            layer.process([-LIMIT; 2], &settings);
+        }
+        settings.length = MAX_LENGTH;
+        let out = layer.process([0.; 2], &settings);
+        for x in out {
+            assert!((x + LIMIT).abs() < 1e-15);
+        }
+    }
 
     #[test]
     fn top_db_step_preserves_filter_and_delay_levels() {

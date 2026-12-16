@@ -1,5 +1,5 @@
 //! The eight moving read heads used by StereoDoubler and Doublelay.
-use crate::propagation::curved_tap;
+use crate::delay::modulation::curved_tap;
 
 const WIDTH: usize = 2300;
 const OFFSET: f64 = 1100.0;

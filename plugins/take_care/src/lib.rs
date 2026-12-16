@@ -42,26 +42,21 @@ struct Tap {
 
 impl Tap {
     fn new(cursor: u32, last: u32, offset: f64) -> Self {
-        // Compare before truncating. A fractional position just beyond the
-        // final slot wraps to zero, even if its integer part is still last.
-        let index = |position: f64| {
-            if position > f64::from(last) {
-                (position - f64::from(last + 1)) as usize
-            } else {
-                position as usize
-            }
-        };
-        let position = f64::from(cursor) + offset;
+        // An offset between the last slot and zero still needs both
+        // neighbors. Only wrap the integer part of the offset.
+        let base = cursor + offset as u32;
+        let first = if base > last { base - (last + 1) } else { base };
+        let second = if first == last { 0 } else { first + 1 };
         Self {
-            first: index(position),
-            second: index(position + 1.0),
+            first: first as usize,
+            second: second as usize,
             fraction: offset.fract(),
         }
     }
 }
 
 /// The grid writes all 18 samples at one shared position. Its length moves
-/// one slot per tick without clearing history. At zero modulation an impulse
+/// one slot per tick. At zero modulation an impulse
 /// returns after exactly `last` ticks. Slot zero follows slot `last`.
 #[derive(Debug)]
 struct DelayGrid {
@@ -90,6 +85,9 @@ impl DelayGrid {
     fn advance(&mut self, target: u32, depth: f64, angle: f64) -> GridTick<'_> {
         if self.last < target {
             self.last += 1;
+            // Only this slot has been outside the current ring. Never
+            // replay what it held before the buffer was shortened.
+            self.history[self.last as usize] = Default::default();
         } else if self.last > target {
             self.last -= 1;
         }
@@ -291,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn shortening_writes_the_old_slot_and_reset_clears_it_in_place() {
+    fn growing_the_ring_discards_the_hidden_slot_and_reset_reuses_storage() {
         let mut grid = DelayGrid {
             cursor: 4,
             last: 4,
@@ -304,6 +302,7 @@ mod tests {
         assert_eq!(grid.history[4][0][0], 1.0);
         grid.advance(6, 0.0, 0.0);
         assert_eq!((grid.last, grid.cursor), (4, 1));
+        assert_eq!(grid.history[4][0][0], 0.);
         grid.reset();
         assert_eq!((grid.last, grid.cursor), (INITIAL_LENGTH, 1));
         assert_eq!(grid.history.as_ptr(), storage);
@@ -311,8 +310,16 @@ mod tests {
     }
 
     #[test]
-    fn fractional_read_wraps_before_truncating_the_position() {
-        let tap = Tap::new(4, 4, 0.5);
-        assert_eq!((tap.first, tap.second, tap.fraction), (0, 0, 0.5));
+    fn fractional_read_interpolates_between_the_last_slot_and_zero() {
+        let mut grid = DelayGrid {
+            cursor: 3,
+            last: 4,
+            ..Default::default()
+        };
+        grid.history[4][0][0] = 1.;
+        grid.history[0][0][0] = -0.5;
+        let mut tick = grid.advance(4, 0.125, 0.);
+        let output = tick.stage(0, [0, 1, 2], [0.; 3]);
+        assert_eq!(output[0], 0.25);
     }
 }

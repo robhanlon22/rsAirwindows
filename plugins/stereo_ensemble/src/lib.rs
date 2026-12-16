@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, math, noise, resample, reverb::reverse_index,
+    Descriptor, Kernel, Parameter, Precision, delay::History, math, noise, resample,
 };
 
 /// Host metadata and constructor for this processor.
@@ -33,56 +33,24 @@ const LEVELS: [Frame; 6] = [
     [0.32, 0.48],
 ];
 
-#[derive(Debug)]
-struct Voice {
-    history: Box<[f64]>,
-    write: usize,
-}
-
-impl Voice {
-    fn new(length: usize) -> Self {
-        Self {
-            history: vec![0.0; length + 1].into_boxed_slice(),
-            write: 1,
-        }
-    }
-    fn reset(&mut self) {
-        self.history.fill(0.0);
-        self.write = 1;
-    }
-    // Retuning keeps the old slot for the current write, then wraps at
-    // the new inclusive end. A fixed delay of N returns the input N ticks later.
-    fn tick(&mut self, input: f64, end: usize) -> f64 {
-        self.history[self.write] = input;
-        self.write = reverse_index(self.write, end);
-        self.history[self.write]
-    }
-}
-
-#[derive(Debug)]
+// All six pairs hear the same input. Store it once and move the taps
+// when Depth changes. The longest delay is shorter than 7,523 ticks.
+#[derive(Default)]
 struct State {
-    voices: [[Voice; 2]; 6],
+    history: History<Frame, 8192>,
     interpolation: resample::Interpolator,
     noise: noise::Stereo,
 }
 
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            voices: LENGTHS.map(|pair| pair.map(Voice::new)),
-            interpolation: Default::default(),
-            noise: Default::default(),
-        }
-    }
-}
-
 impl State {
     fn ensemble(&mut self, input: Frame, delays: [[usize; 2]; 6]) -> Frame {
-        let mut sum = [0.0; 2];
-        for (([left, right], [a, b]), [l, r]) in self.voices.iter_mut().zip(delays).zip(LEVELS) {
-            let first = left.tick(input[0], a);
+        self.history.push(input);
+        let mut sum = [0.; 2];
+        for ([a, b], [l, r]) in delays.into_iter().zip(LEVELS) {
+            let first = self.history.at(a)[0];
+            let second = self.history.at(b)[1];
             sum[0] += first * l;
-            sum[1] += (first + right.tick(input[1], b)) * r;
+            sum[1] += (first + second) * r;
         }
         sum
     }
@@ -90,9 +58,7 @@ impl State {
 
 impl Kernel<2> for State {
     fn reset(&mut self) {
-        for voice in self.voices.iter_mut().flatten() {
-            voice.reset();
-        }
+        self.history.reset();
         self.interpolation = Default::default();
         self.noise = Default::default();
     }
@@ -123,12 +89,19 @@ impl Kernel<2> for State {
 }
 
 #[test]
-fn backwards_voice_retains_unplayed_slots_when_shortened() {
-    let mut line = Voice::new(4);
-    assert_eq!(line.tick(1.0, 4), 0.0);
-    assert_eq!(line.tick(2.0, 4), 0.0);
-    assert_eq!(line.tick(3.0, 1), 1.0);
-    assert_eq!(line.tick(4.0, 1), 2.0);
-    line.reset();
-    assert_eq!(line.tick(0.0, 1), 0.0);
+fn shorter_taps_follow_the_signal_and_do_not_move_the_write_head() {
+    let mut state = State::default();
+    // Left contributes to both voices, right only to its own.
+    let levels = LEVELS.iter().fold([0.; 2], |[l, r], [a, b]| [l + a, r + b]);
+    assert_eq!(state.ensemble([1., 2.], [[4; 2]; 6]), [0.; 2]);
+    assert_eq!(state.ensemble([2., 4.], [[4; 2]; 6]), [0.; 2]);
+    let out = state.ensemble([3., 6.], [[1; 2]; 6]);
+    assert!((out[0] - 2. * levels[0]).abs() < 1e-12);
+    assert!((out[1] - 6. * levels[1]).abs() < 1e-12);
+    assert_eq!(state.ensemble([0.; 2], [[4; 2]; 6]), [0.; 2]);
+    let out = state.ensemble([0.; 2], [[4; 2]; 6]);
+    assert!((out[0] - levels[0]).abs() < 1e-12);
+    assert!((out[1] - 3. * levels[1]).abs() < 1e-12);
+    state.reset();
+    assert_eq!(state.ensemble([0.; 2], [[4; 2]; 6]), [0.; 2]);
 }

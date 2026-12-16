@@ -2,9 +2,10 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Parameter, Precision, math, noise,
+    Descriptor, Kernel, Parameter, Precision,
+    delay::modulation::Emphasis,
+    math, noise,
     pitch::detune::{Voice, speeds},
-    propagation::Emphasis,
     resample,
 };
 

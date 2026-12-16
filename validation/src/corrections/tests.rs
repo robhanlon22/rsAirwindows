@@ -350,3 +350,25 @@ fn chase_correction_checks_both_control_updates_before_the_sample_loop() {
     assert!(apply_corrections(name, &mut source).is_err());
     assert_eq!(source, original);
 }
+
+#[test]
+fn all_four_chorus_heads_are_checked_in_both_paths() {
+    let name = "ChorusEnsemble";
+    let one = "count = gcount + (int)floor(offset);";
+    let method = one.repeat(4);
+    assert!(needs_correction(name, Profile::default()));
+    assert!(!needs_correction(
+        name,
+        Profile {
+            upstream: true,
+            ..Profile::default()
+        }
+    ));
+    let mut source = paths(name, &method, &method);
+    apply_corrections(name, &mut source).expect("four taps per method");
+    assert_eq!(source.matches("offset = std::max(1.0, offset);").count(), 8);
+    let mut broken = paths(name, &method, &one.repeat(3));
+    let original = broken.clone();
+    assert!(apply_corrections(name, &mut broken).is_err());
+    assert_eq!(broken, original);
+}

@@ -3,7 +3,7 @@
 pub mod detune;
 
 // GlitchShifter and TripleSpread use zero crossings to choose a splice.
-use crate::{Precision, noise, propagation::Emphasis};
+use crate::{Precision, delay::modulation::Emphasis, noise};
 
 const SCALE: f64 = 8388352.0;
 const CROSSINGS: usize = 256;

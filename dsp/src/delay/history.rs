@@ -55,6 +55,34 @@ impl<T: Copy + Default, const N: usize> History<T, N> {
     }
 }
 
+impl<const CHANNELS: usize, const N: usize> History<[f64; CHANNELS], N>
+where
+    [f64; CHANNELS]: Default,
+{
+    /// Record every channel even for a zero delay, so a later change
+    /// always reads the most recent audio. Fractional taps interpolate
+    /// between the two neighboring frames.
+    ///
+    /// # Panics
+    ///
+    /// Panics if either requested frame falls outside the history.
+    #[inline]
+    pub fn push_delayed(&mut self, input: [f64; CHANNELS], delay: f64) -> [f64; CHANNELS] {
+        self.push(input);
+        if delay == 0. {
+            return input;
+        }
+        let age = delay as usize;
+        let a = self.at(age);
+        let mix = delay.fract();
+        if mix == 0. {
+            return a;
+        }
+        let b = self.at(age + 1);
+        std::array::from_fn(|i| a[i] * (1. - mix) + b[i] * mix)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,6 +108,18 @@ mod tests {
         for delay in 0..5 {
             assert_eq!(history.at(delay), [0, 0]);
         }
+    }
+
+    #[test]
+    fn zero_delay_still_records_both_sides_across_wrap() {
+        let mut history = History::<[f64; 2], 4>::default();
+        for i in 0..7 {
+            let x = f64::from(i);
+            let pair = [x, x * 2.];
+            assert_eq!(history.push_delayed(pair, 0.), pair);
+        }
+        assert_eq!(history.push_delayed([7., 14.], 1.25), [5.75, 11.5]);
+        assert_eq!(history.push_delayed([8., 16.], 3.), [5., 10.]);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Vibrato · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise, propagation};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, delay::modulation, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -18,10 +18,10 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 
 #[derive(Debug)]
 struct State {
-    line: propagation::ModulatedDelay<8192>,
+    line: modulation::ModulatedDelay<8192>,
     sweep: f64,
     sweep_b: f64,
-    emphasis: propagation::Emphasis,
+    emphasis: modulation::Emphasis,
     noise: noise::Stereo,
 }
 

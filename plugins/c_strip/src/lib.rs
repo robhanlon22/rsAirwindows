@@ -1,7 +1,7 @@
 //! CStrip · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, alignment, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, delay::History, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -91,7 +91,7 @@ struct State {
     compressor_idle: Idle,
     filters: [Filters; 2],
     compressor: [Compressor; 2],
-    lag: alignment::Delay<2>,
+    lag: History<[f64; 2], 1024>,
     bank: usize,
     noise: noise::Stereo,
 }
@@ -103,7 +103,7 @@ impl Kernel<12> for State {
         self.compressor_idle = Idle::default();
         self.filters = Default::default();
         self.compressor = Default::default();
-        self.lag.clear();
+        self.lag.reset();
         self.bank = 0;
         self.noise = Default::default();
     }
@@ -168,7 +168,7 @@ impl Kernel<12> for State {
                 sample
             });
             // Zero lag still records audio for future delay changes.
-            let frame = self.lag.delay(frame, offset);
+            let frame = self.lag.push_delayed(frame, offset);
             let output =
                 std::array::from_fn(|i| self.filters[i].lowpass(frame[i], self.bank, &cuts));
             [*l, *r] = self.noise.output(output, precision);
