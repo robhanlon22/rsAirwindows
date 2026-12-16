@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Preponderant** keeps the three filters ringing at a controlled level when you sweep Narrow, Medium, Wide or Resonan. A change at the end of a note could produce a loud burst during silence. Fixed settings retain the original response.
+
 - **BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp, MidAmp, Doublelay and StereoDoubler** mix the dry signal at the host rate. At 88.2 kHz and above, the dry path could miss short attacks and turn high notes into lower tones. The six amp models still apply Output to both paths. Recheck parallel mixes at high rates.
 - **SampleUndelay** now delays the dry signal by the 50 ms reported to the host. With delay compensation on, blending in dry no longer adds a copy 50 ms early. The zero offset also stays aligned at rates such as 46,560 Hz.
 

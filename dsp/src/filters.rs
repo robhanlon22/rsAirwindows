@@ -19,6 +19,7 @@ pub mod crush;
 pub mod drive;
 pub mod holt;
 pub(crate) mod integrator;
+pub use integrator::Resonator;
 pub mod kalman;
 pub mod limits;
 pub mod parametric;

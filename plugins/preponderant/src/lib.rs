@@ -3,18 +3,12 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, Precision,
-    biquad::TransposedState,
-    filters::{Bandpass, Coefficients},
-    math, noise,
-};
+use airwindows_dsp::{Kernel, Precision, filters::Resonator, math, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug)]
 struct Band {
-    filter: TransposedState,
     balance: f64,
     peak: f64,
 }
@@ -22,7 +16,6 @@ struct Band {
 impl Default for Band {
     fn default() -> Self {
         Self {
-            filter: Default::default(),
             balance: 1.0,
             peak: 0.0,
         }
@@ -30,9 +23,7 @@ impl Default for Band {
 }
 
 impl Band {
-    fn track(&mut self, input: f64, coefficients: Coefficients, release: f64) -> f64 {
-        let filtered = self.filter.bandpass(input, coefficients);
-        self.filter.bound::<64>();
+    fn track(&mut self, filtered: f64, release: f64) -> f64 {
         self.balance = self.balance.clamp(0.00125, 1.0);
         let sample = filtered * self.balance;
         self.peak = self.peak.max(sample.abs());
@@ -88,9 +79,9 @@ impl Channel {
         }
     }
 
-    fn process(&mut self, input: f64, tuning: [Coefficients; 3], chase: f64) -> f64 {
+    fn process(&mut self, input: [f64; 3], chase: f64) -> f64 {
         let [bass, mid, high] =
-            std::array::from_fn(|i| self.bands[i].track(input, tuning[i], self.quickness));
+            std::array::from_fn(|i| self.bands[i].track(input[i], self.quickness));
         self.rebalance(chase);
         bass + mid + high
     }
@@ -98,6 +89,7 @@ impl Channel {
 
 #[derive(Debug, Default)]
 struct State {
+    filters: [Resonator; 3],
     channels: [Channel; 2],
     noise: noise::Stereo,
 }
@@ -111,35 +103,26 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[
-            control_narrow,
-            control_medium,
-            control_wide,
-            control_resonan,
-            control_dry_wet,
-        ] = params;
-        let overallscale = math::scale(sample_rate);
-        let chase: f64 = 5e-05 / overallscale;
-        let exponent = 3.0 * overallscale.cbrt();
-        let q = f64::from(control_resonan).powf(3.0) * 8.0 + 0.33;
-        let tune = |control: f32, resonance| {
-            let frequency = (f64::from(control).powf(exponent) * 0.42).max(0.0001);
-            Coefficients::tune::<Bandpass>(frequency, resonance)
-        };
-        let tuning = [
-            tune(control_narrow, q),
-            tune(control_medium, q / 2.0),
-            tune(control_wide, q / 4.0),
-        ];
+        let [narrow, medium, wide, resonance, wet] = params.map(f64::from);
+        let scale = math::scale(sample_rate);
+        let chase = 0.00005 / scale;
+        let exponent = 3.0 * scale.cbrt();
+        let q = resonance.powf(3.0) * 8.0 + 0.33;
+        let bands = [(narrow, q), (medium, q / 2.0), (wide, q / 4.0)];
+        for (filter, (control, resonance)) in self.filters.iter_mut().zip(bands) {
+            let frequency = (control.powf(exponent) * 0.42).max(0.0001);
+            filter.tune(frequency, resonance);
+        }
         let volume_compensation = q.sqrt();
-        let wet = f64::from(control_dry_wet);
 
         for (l, r) in left.iter_mut().zip(right) {
             // The dry blend uses the original samples before denormal protection.
             let dry = [*l, *r];
             let input = self.noise.input(*l, *r);
+            let filtered = self.filters.each_mut().map(|filter| filter.filter(input));
             let output = std::array::from_fn(|ch| {
-                self.channels[ch].process(input[ch], tuning, chase) * volume_compensation
+                let bands = filtered.map(|frame| frame[ch]);
+                self.channels[ch].process(bands, chase) * volume_compensation
             });
             [*l, *r] = self.noise.output(math::mix(dry, output, wet), precision);
         }

@@ -186,3 +186,45 @@ fn the_first_filter_response_is_independent_of_buffer_size() {
         }
     }
 }
+
+#[test]
+fn preponderant_can_retune_into_silence_without_amplifying_the_tail() {
+    let mut processor = load(super::find("Preponderant"));
+    // Excite the selected band in quadrature, then change its center,
+    // resonance, or both while the original note is still ringing.
+    for (rate, band, from, to, q, next_q) in [
+        (44100., 0, 0.75_f32, 0., 1., 1.),
+        (44100., 1, 0.5001, 0., 0.5, 0.5),
+        (192000., 2, 0.25, 0.25, 0., 1.),
+        (44100., 0, 1., 0., 0., 1.),
+    ] {
+        let exponent = 3.0 * (rate / 44100_f64).cbrt();
+        let frequency = (f64::from(from).powf(exponent) * 0.42).max(0.0001);
+        for render in [super::Vst3::process, super::Vst3::process_f32] {
+            processor.reset();
+            let mut controls = [0.25, 0.5, 0.75, q, 1.];
+            controls[band] = from;
+            let mut left = [0.; 2048];
+            let mut right = left;
+            for (i, (l, r)) in left.iter_mut().zip(&mut right).enumerate() {
+                let phase = std::f64::consts::TAU * frequency * i as f64;
+                *l = phase.sin() * 0.125;
+                *r = phase.cos() * 0.125;
+            }
+            render(&mut processor, rate, &controls, &mut left, &mut right);
+            controls[band] = to;
+            controls[3] = next_q;
+            let mut peak = 0.0_f64;
+            for _ in 0..4 {
+                left.fill(0.);
+                right.fill(0.);
+                render(&mut processor, rate, &controls, &mut left, &mut right);
+                for sample in left.iter().chain(&right) {
+                    assert!(sample.abs() < 0.8, "{rate} Hz band {band}: {sample}");
+                    peak = peak.max(sample.abs());
+                }
+            }
+            assert!(peak > 0.01, "lost the tail of band {band} at {rate} Hz");
+        }
+    }
+}
