@@ -16,7 +16,10 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             };
             insert(name, source, marker, &stereo("biquad", 0))?;
         }
-        "TapeDelay2" | "PitchDelay" => transport(name, source)?,
+        "TapeDelay2" | "PitchDelay" => {
+            transport(name, source)?;
+            setup.push_str(BOUND_HEAD);
+        }
         "ZRegion2" => regions(name, source, &mut setup)?,
         "Infinity" | "Infinity2" | "MatrixVerb" => reverb(name, source, &mut setup)?,
         "XRegion" | "ZRegion" | "Isolator" => direct(name, source, &mut setup)?,
@@ -112,6 +115,18 @@ fn cuts(name: &str, source: &mut String) -> io::Result<()> {
     Ok(())
 }
 
+// The two residuals are coordinates of one state. Preserve their ratio.
+const BOUND_HEAD: &str = r"
+    auto boundHead = [](double *filter) {
+        const double peak = std::fmax(std::abs(filter[7]), std::abs(filter[8]));
+        if (peak > 16.) {
+            const double gain = 16. / peak;
+            filter[7] *= gain;
+            filter[8] *= gain;
+        }
+    };
+";
+
 fn transport(name: &str, source: &mut String) -> io::Result<()> {
     for (i, (bank, input)) in [("regenFilter", "newSample"), ("outFilter", "inputSampleL")]
         .into_iter()
@@ -123,6 +138,12 @@ fn transport(name: &str, source: &mut String) -> io::Result<()> {
             "retune({i}, {bank}L[5], {bank}L[6], {bank}L[7], {bank}L[8], {bank}R[7], {bank}R[8]);\n"
         );
         insert(name, source, &marker, &call)?;
+        for side in ["L", "R"] {
+            let filter = format!("{bank}{side}");
+            let end = format!(" - (tempSample * {filter}[6]);");
+            let at = unique_offset(name, source, &end)? + end.len();
+            source.insert_str(at, &format!("\nboundHead({filter});"));
+        }
     }
     Ok(())
 }

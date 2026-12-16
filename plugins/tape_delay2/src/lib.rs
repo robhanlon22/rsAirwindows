@@ -17,6 +17,19 @@ struct State {
     phase: [f64; 2],
 }
 
+fn advance_phase(phase: f64, input: f64) -> f64 {
+    let next = phase + 0.05 * input * input;
+    if next <= TAU {
+        next
+    } else if next <= 2. * TAU {
+        next - TAU
+    } else {
+        // A large transient can cross many turns. At 2^31 input,
+        // subtracting a single turn no longer changes the phase.
+        next % TAU
+    }
+}
+
 impl Kernel<6> for State {
     fn reset(&mut self) {
         self.transport.reset();
@@ -52,15 +65,27 @@ impl Kernel<6> for State {
                     } else {
                         base + flutter * (phase.sin() + 1.)
                     };
-                    *phase += 0.05 * input * input;
-                    if *phase > TAU {
-                        *phase -= TAU;
-                    }
+                    *phase = advance_phase(*phase, input);
                     let sample = input + track.read(0.0) * feedback;
                     track.write(sample, speed, &tuning);
                     track.read(0.0)
                 })
             },
         );
+    }
+}
+
+#[test]
+fn flutter_phase_stays_in_range_and_keeps_the_original_single_wrap() {
+    for phase in [0., TAU * 0.5, TAU] {
+        for input in [0., -0.5, 1., 8., -2_147_483_648., f64::from(f32::MAX)] {
+            let next = advance_phase(phase, input);
+            assert!((0.0..=TAU).contains(&next));
+            let old = phase + 0.05 * input * input;
+            if old <= 2. * TAU {
+                assert_eq!(next, if old > TAU { old - TAU } else { old });
+            }
+            assert_ne!(advance_phase(next, 1.), next);
+        }
     }
 }

@@ -507,10 +507,21 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
             method.push_str(
                 "while (--sampleFrames >= 0) {
                     double tempSample = (newSample * regenFilterL[2]) + regenFilterL[7];
+                    regenFilterL[8] = (newSample * regenFilterL[4]) - (tempSample * regenFilterL[6]);
+                    regenFilterR[8] = (newSample * regenFilterR[4]) - (tempSample * regenFilterR[6]);
                     tempSample = (inputSampleL * outFilterL[2]) + outFilterL[7];
+                    outFilterL[8] = (inputSampleL * outFilterL[4]) - (tempSample * outFilterL[6]);
+                    outFilterR[8] = (inputSampleR * outFilterR[4]) - (tempSample * outFilterR[6]);
                 }",
             );
-            for marker in ["regenFilterL[7]", "outFilterL[7]"] {
+            for marker in [
+                "regenFilterL[7]",
+                "outFilterL[7]",
+                "regenFilterL[6]",
+                "regenFilterR[6]",
+                "outFilterL[6]",
+                "outFilterR[6]",
+            ] {
                 let partial = method.replacen(marker, "missing", 1);
                 let mut broken = paths(name, &method, &partial);
                 let original = broken.clone();

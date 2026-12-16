@@ -112,6 +112,18 @@ fn feedback(name: &str) -> &'static [Edit] {
                 "double derez = derezA == derezB ? derezB : (derezA*temp)+(derezB*(1.0-temp));",
             ),
         ],
+        "TapeDelay2" => &[
+            (
+                "if (sweepL > 6.283185307179586) sweepL -= 6.283185307179586;",
+                "if (sweepL > 12.566370614359172) sweepL = std::fmod(sweepL, 6.283185307179586);
+              else if (sweepL > 6.283185307179586) sweepL -= 6.283185307179586;",
+            ),
+            (
+                "if (sweepR > 6.283185307179586) sweepR -= 6.283185307179586;",
+                "if (sweepR > 12.566370614359172) sweepR = std::fmod(sweepR, 6.283185307179586);
+              else if (sweepR > 6.283185307179586) sweepR -= 6.283185307179586;",
+            ),
+        ],
         "PitchDelay" => &[
             ("double feedbackL = B*(3.0-fabs(regenSampleL*2.0));", ""),
             ("double feedbackR = B*(3.0-fabs(regenSampleR*2.0));", ""),
