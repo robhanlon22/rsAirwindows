@@ -2,6 +2,7 @@
 //! The upstream profile always retains the original coefficient ramps.
 mod classic;
 mod driven;
+mod holt;
 
 use super::{check_occurrences, replace, unique_offset};
 use std::{fmt::Write as _, io};
@@ -13,6 +14,7 @@ pub(super) enum Filter {
     Preponderant,
     Classic,
     Driven,
+    Holt,
 }
 
 pub(super) fn filter(name: &str) -> Option<Filter> {
@@ -20,6 +22,7 @@ pub(super) fn filter(name: &str) -> Option<Filter> {
         "Isolator2" | "Isolator3" => Some(Filter::Isolator),
         "ConsoleHBuss" | "ConsoleXBuss" => Some(Filter::Console),
         "Baxandall" | "Baxandall2" | "Baxandall3" | "DubPlate2" => Some(Filter::Shelves),
+        "Holt" | "Holt2" => Some(Filter::Holt),
         "Preponderant" => Some(Filter::Preponderant),
         "Biquad" | "BiquadDouble" | "BiquadTriple" | "BiquadStereo" | "BiquadOneHalf" => {
             Some(Filter::Classic)
@@ -35,6 +38,7 @@ impl Filter {
         let mut setup = String::new();
         match self {
             Self::Shelves => shelves(name, source, &mut setup)?,
+            Self::Holt => return holt::apply(name, source),
             Self::Driven => return driven::apply(name, source),
             Self::Classic => return classic::apply(name, source),
             Self::Preponderant => preponderant(name, source, &mut setup)?,

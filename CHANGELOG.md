@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Holt and Holt2** keep rapid Freq and Reso changes from turning a quiet note or even a silent channel into a loud tone. A sustained signal can still overload the filters at high resonance.
+
 - **Coils2** keeps the filter and hysteresis levels consistent when Saturate or Cheapness moves. Lowering Saturate could push even a very quiet tail past full scale.
 - **DarkNoise** no longer turns a downward Freq sweep into a burst or a persistent offset. A maximum random draw now replaces the last active sample.
 - **Distance** keeps the end of a note from jumping in level when Distance increases. High settings can still add substantial gain to incoming audio.
