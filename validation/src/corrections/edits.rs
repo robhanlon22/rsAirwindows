@@ -302,6 +302,16 @@ fn delays(name: &str) -> &'static [Edit] {
     if (retune) for(count = 1; count < 165; count++)",
             ),
         ],
+        "TapeFat" | "TapeDelay" => &[
+            ("int sumtotalL = 0;", "long long sumtotalL = 0;"),
+            ("int sumtotalR = 0;", "long long sumtotalR = 0;"),
+            (
+                "if (gcount < 0 || gcount > 128) {gcount = 128;}",
+                "if (gcount < 0 || gcount >= 128) {gcount = 127;}",
+            ),
+            ("(sumtotalL/fatness+1)", "(sumtotalL/(fatness+1))"),
+            ("(sumtotalR/fatness+1)", "(sumtotalR/(fatness+1))"),
+        ],
         "Hull" => &[
             ("bPointer += 2000;", "bPointer += 2001;"),
             ("bL[bPointer+2000]", "bL[bPointer+2001]"),
@@ -313,7 +323,9 @@ fn delays(name: &str) -> &'static [Edit] {
 
 fn quiet_inputs(name: &str) -> &'static [Edit] {
     match name {
-        "ADClip9" | "Pockey" | "Deckwrecka" | "ToTape5" | "XBandpass" => &[QUIET_LEFT, QUIET_RIGHT],
+        "TapeDelay" | "TapeFat" | "ADClip9" | "Pockey" | "Deckwrecka" | "ToTape5" | "XBandpass" => {
+            &[QUIET_LEFT, QUIET_RIGHT]
+        }
         "Dirt" | "Edge" => &[(
             "if (iirAmount < 0.00000001)",
             "if (iirAmount > 0.0 && iirAmount < 0.00000001)",
@@ -356,9 +368,10 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
                 "slewR[x] = fabs(inputSampleR*0.5) < 1.18e-23 ? 0.0 : inputSampleR*0.5;",
             ),
         ],
-        "ChimeyGuitar2" | "PointyDeluxe" | "PointyDeluxe2" | "PunchyDeluxe" | "PunchyDeluxe2"
-        | "ZLowpass" | "ZNotch" | "ZHighpass" | "ZBandpass" | "XRegion" | "ZRegion"
-        | "ZRegion2" | "ZBandpass2" | "ZHighpass2" | "ZLowpass2" | "ZNotch2" => &[
+        "ChimeyGuitar" | "ChimeyDeluxe" | "ChimeyGuitar2" | "PointyDeluxe" | "PointyDeluxe2"
+        | "PunchyDeluxe" | "PunchyDeluxe2" | "ZLowpass" | "ZNotch" | "ZHighpass" | "ZBandpass"
+        | "XRegion" | "ZRegion" | "ZRegion2" | "ZBandpass2" | "ZHighpass2" | "ZLowpass2"
+        | "ZNotch2" => &[
             (
                 "inputSampleL = fpdL * 1.18e-17;",
                 "inputSampleL = fpdL * 1.18e-37;",

@@ -280,3 +280,70 @@ fn full_input_gain_in_z_filters_does_not_amplify_silence() {
         );
     }
 }
+
+fn quiet_patch(name: &str, rate: f64, settings: &[f32]) {
+    let mut p = load_small(find(name));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        for block in 0..8 {
+            let mut left = [0.; 1024];
+            let mut right = left;
+            render(&mut p, rate, settings, &mut left, &mut right);
+            for x in left.into_iter().chain(right) {
+                assert!(
+                    x.abs() < 1e-7,
+                    "{name} at {rate} Hz, block {block}, sample {x}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn chimey_bands_do_not_multiply_silence_through_the_stack() {
+    quiet_patch(
+        "ChimeyGuitar",
+        192_000.,
+        &[1., 1., 1., 1., 0., 1., 1., 0., 0., 1.],
+    );
+    quiet_patch(
+        "ChimeyDeluxe",
+        192_000.,
+        &[1., 1., 1., 1., 1., 1., 1., 0., 1., 1.],
+    );
+}
+
+#[test]
+fn tape_delay_feedback_needs_an_input_signal() {
+    for balance in [0., 0.5, 1.] {
+        quiet_patch("TapeDelay", 44_100., &[0., 1., 0., 1., balance, 1.]);
+    }
+    // At zero delay and neutral tone a real input should still repeat.
+    let mut p = load_small(find("TapeDelay"));
+    let mut left = [0.25, 0., 0.];
+    let mut right = [0.; 3];
+    p.process(44_100., &[0., 1., 0., 0.5, 0.5, 0.], &mut left, &mut right);
+    assert_eq!(left, [0.25, 0.25 * 0.65, 0.25 * 0.65 * 0.65]);
+    assert_eq!(right, [0.; 3]);
+}
+
+#[test]
+fn tape_fat_and_delay_give_the_first_impulse_all_three_taps() {
+    for (name, settings) in [
+        ("TapeFat", &[1., 0.][..]),
+        ("TapeDelay", &[0., 1., 0., 0., 1., 0.]),
+    ] {
+        let mut p = load_small(find(name));
+        let mut l = [0.; 260];
+        let mut r = l;
+        for n in [0, 128, 256] {
+            l[n] = 0.5;
+            r[n] = -0.5;
+        }
+        p.process(44_100., settings, &mut l, &mut r);
+        for (i, (x, y)) in l.into_iter().zip(r).enumerate() {
+            let value = if i % 128 < 4 { 0.125 } else { 0. };
+            assert_eq!([x, y], [value, -value], "{name} at {i}");
+        }
+    }
+}

@@ -4,6 +4,7 @@ use crate::{biquad, clip, math, noise, stages::Idle};
 
 mod deck;
 mod eq;
+pub mod fatness;
 pub mod tone;
 mod transport;
 pub use deck::{MonoDeck, Recording, StereoDeck};
@@ -261,54 +262,6 @@ fn average<const N: usize>(history: &mut [f64; N], position: usize, sample: f64)
     history.iter().copied().fold(0.0, |sum, x| sum + x) / N as f64
 }
 
-/// TapeFat and TapeDelay sum the current sample and the selected sparse taps
-/// in wrapping 24-bit fixed point, then divide by the number of delayed taps.
-#[derive(Debug)]
-pub struct Fatness {
-    cursor: usize,
-    history: [[i32; 2]; 128],
-}
-
-impl Default for Fatness {
-    fn default() -> Self {
-        Self {
-            cursor: 0,
-            history: [[0; 2]; 128],
-        }
-    }
-}
-
-impl Fatness {
-    pub fn process(&mut self, input: [f64; 2], balance: f64, depth: usize) -> [f64; 2] {
-        const TAPS: [usize; 32] = [
-            1, 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79,
-            83, 89, 97, 101, 103, 107, 109, 113, 127,
-        ];
-        const SCALE: f64 = 8388608.0;
-        let mut sum = input.map(|x| (x * SCALE) as i32);
-        let history = &mut self.history;
-        history[self.cursor % 128] = sum;
-        for &offset in &TAPS[..depth] {
-            let pair = history[(self.cursor + offset) % 128];
-            sum = std::array::from_fn(|i| sum[i].wrapping_add(pair[i]));
-        }
-        self.cursor = if self.cursor == 0 {
-            128
-        } else {
-            self.cursor - 1
-        };
-        let wet = balance.abs();
-        std::array::from_fn(|i| {
-            let tone = f64::from(sum[i] / depth as i32 + 1) / SCALE * wet;
-            if balance < 0.0 {
-                input[i] - tone
-            } else {
-                input[i] * (1.0 - wet) + tone
-            }
-        })
-    }
-}
-
 /// The original IronOxide5 and Classic write only delay slots 0 and 131.
 /// The slow path reads 4..=130 and therefore stays silent. Keep that response
 /// without allocating two untouched delay buffers.
@@ -430,20 +383,5 @@ mod tests {
         let neutral = Bias::new(0.5, 1.0);
         assert_eq!(neutral.apply(2.0, &mut history), 1.0);
         assert_eq!(neutral.apply(-2.0, &mut history), 0.975 - 1.0);
-    }
-
-    #[test]
-    fn sparse_taps_keep_the_original_mirrored_write_at_wrap() {
-        let mut filter = Fatness::default();
-        let lsb = 1.0 / 8388608.0;
-        let impulse = [0.75, 0.0];
-        assert_eq!(filter.process(impulse, 1.0, 3), [0.25 + lsb, lsb]);
-        // Cursor 128 immediately overwrites the mirrored slot zero.
-        assert_eq!(filter.process([0.0; 2], 1.0, 3), [lsb; 2]);
-        assert_eq!(filter.process(impulse, 1.0, 3), [0.25 + lsb, lsb]);
-        for _ in 0..3 {
-            assert_eq!(filter.process([0.0; 2], 1.0, 3), [0.25 + lsb, lsb]);
-        }
-        assert_eq!(filter.process([0.0; 2], 1.0, 3), [lsb; 2]);
     }
 }

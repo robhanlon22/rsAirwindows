@@ -88,7 +88,7 @@ impl Kernel<10> for State {
         let speed = self.speed.update([step]);
         for (l, r, ramp) in ramp::frames(left, right) {
             let [step] = speed.at_or_hold(ramp);
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let output = self.compress(input, step, &settings);
             [*l, *r] = self.noise.output(output, precision);
         }

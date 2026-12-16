@@ -2,6 +2,21 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Tape feedback and Chimey input noise
+
+The [native regressions](validation/host/tests/native/silent_filters.rs) start the delay in silence, check a real echo, move an impulse across the history boundary, and drive both Chimey models at 192 kHz. All three tests failed on the previous signed VST3s. The updated builds pass. The sweeps below used 44.1 and 96 kHz in double precision and 48 and 192 kHz in single precision.
+
+| Signed VST3 sweep | Earlier build | Updated build |
+| --- | --- | --- |
+| 1,800 silent TapeDelay settings | 496 reached the internal limit of 4. | Peak below 0.00000006. |
+| 480 TapeFat and TapeDelay impulses at 15 starting positions | 288 gave the wrong number of taps. All 480 gave the wrong amplitude. | All taps arrived once. Maximum amplitude error below 0.00000006. |
+| 800 constant signals through both effects, up to ±16 | 448 missed the expected level by more than 0.000004. | Maximum error below 0.000002. |
+| 576 silent ChimeyGuitar and ChimeyDeluxe renders | 349 peaked above 0.00001. ChimeyGuitar reached 0.559. | Peak below 0.00000006. |
+
+TapeFat and TapeDelay count the current sample in the divisor, use a wider sum and keep 128 distinct history slots. This changes the sound of existing settings. At minimum Depth, full Fat now averages four samples equally. Full Lean removes a constant input after the filter fills. TapeDelay still permits regeneration from real input because Feedbak multiplies the stored signal by up to 1.3.
+
+The Chimey effects use a lower input noise floor below the denormal threshold. Both still advance the generator and apply the same output dither.
+
 ## Guitar depth and ToTape5 head delay
 
 Briefly opening a stage every 1,024 frames used to keep old audio alive even when the rest of the channel had been silent for seconds. The [native regressions](validation/host/tests/native/idle_stages.rs) exercise a silent channel alongside a live one. All three new tests failed on the previous signed builds and passed after the changes.
@@ -742,7 +757,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 220 effects in the double and AU profile and 213 in the single profile, 224 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 223 effects in the double and AU profile and 216 in the single profile, 227 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 
