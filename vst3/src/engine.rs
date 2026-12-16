@@ -172,9 +172,11 @@ impl Engine {
         // A failed render may have changed both buffers and the effect.
         // Stop it here and require a successful reset before using it again.
         let result = catch_unwind(AssertUnwindSafe(|| match self.precision {
-            Precision::Single => active
-                .effect
-                .process_f32(self.rate, &self.params, left, right),
+            Precision::Single => {
+                active
+                    .effect
+                    .process_widened_f32(self.rate, &self.params, left, right);
+            }
             Precision::Double => active.effect.process(self.rate, &self.params, left, right),
         }));
         if result.is_err() {
@@ -186,7 +188,9 @@ impl Engine {
         for (i, (l, r)) in segment.zip(left.iter_mut().zip(right.iter_mut())) {
             if self.bypassed[i] {
                 [*l, *r] = self.dry[i];
-            } else {
+            } else if self.precision == Precision::Double {
+                // The float output conversion performs this check after
+                // narrowing, so it catches overflow and f32 subnormals too.
                 if !l.is_normal() {
                     *l = 0.0;
                 }
@@ -263,7 +267,14 @@ mod tests {
                 engine.setup(48_000.0, FRAMES, 0, precision);
                 assert!(engine.activate(desc));
                 let mut reference = (desc.create)();
-                let left = std::array::from_fn::<_, FRAMES, _>(|i| (i as f64 * 0.17).sin() * 0.5);
+                // Model the native host conversion on each side of the engine.
+                let host_sample = |sample: f64| match precision {
+                    Precision::Single => f64::from(sample as f32),
+                    Precision::Double => sample,
+                };
+                let left = std::array::from_fn::<_, FRAMES, _>(|i| {
+                    host_sample((i as f64 * 0.17).sin() * 0.5)
+                });
                 let right = left.map(|x| -x * 0.25);
                 for block in 0..3 {
                     if block == 1 {
@@ -304,7 +315,7 @@ mod tests {
                     }
                     for i in 0..FRAMES {
                         assert_eq!(
-                            [engine.left[i], engine.right[i]],
+                            [engine.left[i], engine.right[i]].map(host_sample),
                             [expected_l[i], expected_r[i]],
                             "{precision:?} block {block} frame {i}, bypass={bypass}"
                         );

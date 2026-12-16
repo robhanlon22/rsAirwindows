@@ -291,7 +291,7 @@ extern "C" fn set_parameter(
             if offset >= unit.controls.schedule_limit(setup.max_frames) {
                 return Err(au::kAudioUnitErr_InvalidParameterValue);
             }
-            unit.controls.queue(id as usize, offset as usize, value)
+            unit.controls.queue(id, offset, value)
         });
     }
     unit.controls.immediate(id as usize, value);

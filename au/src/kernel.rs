@@ -14,12 +14,15 @@ const _: () = assert!(MAX_CHANGES <= u16::MAX as usize);
 
 #[derive(Debug)]
 struct Change {
-    id: usize,
-    offset: usize,
+    id: u32,
+    offset: u32,
     value: f32,
     scheduled: bool,
     host_order: u16,
 }
+
+// Preserve the host's u32 fields. A full queue fits in 32 KiB.
+const _: () = assert!(size_of::<Change>() <= 16);
 
 /// The queue is in submission order, even after a cached pull has removed
 /// some events. Preserve ties without allocating a stable sort's scratch space.
@@ -77,7 +80,7 @@ impl Controls {
     // decides how many frames to request. Reject an invalid batch as a unit.
     fn for_block(&self, frames: usize) -> Result<AtomicRefMut<'_, Vec<Change>>, i32> {
         let mut pending = self.pending()?;
-        if pending.iter().any(|e| e.offset >= frames) {
+        if pending.iter().any(|e| e.offset as usize >= frames) {
             pending.clear();
             return Err(kAudioUnitErr_InvalidParameterValue);
         }
@@ -91,13 +94,13 @@ impl Controls {
         self.scheduled_at_zero[id].store(false, Relaxed);
     }
 
-    pub(super) fn queue(&self, id: usize, offset: usize, value: f32) -> Status {
+    pub(super) fn queue(&self, id: u32, offset: u32, value: f32) -> Status {
         self.enqueue(std::iter::once((id, offset, value)), false)
     }
 
     pub(super) fn schedule(
         &self,
-        changes: impl ExactSizeIterator<Item = (usize, usize, f32)> + Clone,
+        changes: impl ExactSizeIterator<Item = (u32, u32, f32)> + Clone,
     ) -> Status {
         self.enqueue(changes, true)
     }
@@ -105,7 +108,7 @@ impl Controls {
     /// Accept an already validated batch or reject it in full.
     fn enqueue(
         &self,
-        changes: impl ExactSizeIterator<Item = (usize, usize, f32)> + Clone,
+        changes: impl ExactSizeIterator<Item = (u32, u32, f32)> + Clone,
         scheduled: bool,
     ) -> Status {
         let mut pending = self.pending()?;
@@ -126,10 +129,10 @@ impl Controls {
         }
         for (id, offset, value) in changes {
             if offset == 0 && !defer {
-                self.immediate(id, value);
+                self.immediate(id as usize, value);
             } else {
                 if offset == 0 {
-                    self.scheduled_at_zero[id].store(true, Relaxed);
+                    self.scheduled_at_zero[id as usize].store(true, Relaxed);
                 }
                 // Append in constant time. Inserting each event by offset
                 // makes a reversed batch move the entire queue repeatedly.
@@ -196,6 +199,7 @@ pub(super) struct Kernel {
 
 impl Kernel {
     pub(super) fn new(desc: &'static Descriptor, frames: usize, rate: f64) -> Self {
+        let channel_frames = |ch| if desc.mono && ch == 1 { 0 } else { frames };
         Self {
             desc,
             effect: (desc.create)(),
@@ -203,9 +207,11 @@ impl Kernel {
             params: vec![0.0; desc.params.len()].into_boxed_slice(),
             next_params: vec![0.0; desc.params.len()].into_boxed_slice(),
             delay: DryDelay::new(desc.max_latency_at(rate)),
+            // DryDelay and the processor boundary take equal-length slices.
+            // In a mono AU the second scratch channel stays silent.
             audio: std::array::from_fn(|_| vec![0.0; frames].into_boxed_slice()),
-            input: std::array::from_fn(|_| vec![0.0; frames].into_boxed_slice()),
-            output: std::array::from_fn(|_| vec![0.0; frames].into_boxed_slice()),
+            input: std::array::from_fn(|ch| vec![0.0; channel_frames(ch)].into_boxed_slice()),
+            output: std::array::from_fn(|ch| vec![0.0; channel_frames(ch)].into_boxed_slice()),
             last_render: None,
         }
     }
@@ -255,7 +261,9 @@ impl Kernel {
             let [dry_l, dry_r] = &mut self.output;
             self.delay.capture(left, right, |i, [l, r]| {
                 dry_l[i] = l as f32;
-                dry_r[i] = r as f32;
+                if !self.desc.mono {
+                    dry_r[i] = r as f32;
+                }
             });
         } else {
             self.delay.advance(left, right);
@@ -269,9 +277,9 @@ impl Kernel {
         // A redundant event must not shorten that ramp. Coalesce each offset
         // before splitting, using only the last write to each touched control.
         for group in pending.chunk_by(|a, b| a.offset == b.offset) {
-            let offset = group[0].offset;
+            let offset = group[0].offset as usize;
             for change in group {
-                let id = change.id;
+                let id = change.id as usize;
                 self.next_params[id] =
                     if offset == 0 && !controls.scheduled_at_zero[id].load(Relaxed) {
                         self.params[id]
@@ -281,12 +289,12 @@ impl Kernel {
             }
             if group
                 .iter()
-                .all(|c| self.params[c.id] == self.next_params[c.id])
+                .all(|c| self.params[c.id as usize] == self.next_params[c.id as usize])
             {
                 continue;
             }
             if start < offset {
-                self.effect.process_f32(
+                self.effect.process_widened_f32(
                     rate,
                     &self.params,
                     &mut left[start..offset],
@@ -295,7 +303,7 @@ impl Kernel {
                 start = offset;
             }
             for change in group {
-                let id = change.id;
+                let id = change.id as usize;
                 if self.next_params[id] != self.params[id] {
                     self.params[id] = self.next_params[id];
                     controls.params[id].store(self.params[id].to_bits(), Relaxed);
@@ -306,12 +314,16 @@ impl Kernel {
         // Release the automation queue before processing the rest of the
         // block. A host restoring state can then clear it during rendering.
         drop(pending);
-        self.effect
-            .process_f32(rate, &self.params, &mut left[start..], &mut right[start..]);
+        self.effect.process_widened_f32(
+            rate,
+            &self.params,
+            &mut left[start..],
+            &mut right[start..],
+        );
         self.failed = false;
         if !bypass {
             for (out, input) in self.output.iter_mut().zip(&self.audio) {
-                for (out, &sample) in out[..frames].iter_mut().zip(input) {
+                for (out, &sample) in out.iter_mut().zip(&input[..frames]) {
                     let sample = sample as f32;
                     *out = if sample.is_normal() { sample } else { 0.0 };
                 }
@@ -324,6 +336,54 @@ impl Kernel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mono_unit_processes_each_frame_once_and_keeps_the_dry_delay_aligned() -> Status {
+        use airwindows_dsp::{Metadata, MonoKernel, Parameter, Precision};
+        use std::cell::Cell;
+        thread_local! {
+            static PROCESSED: Cell<usize> = const { Cell::new(0) };
+        }
+        #[derive(Default)]
+        struct Delay(f64);
+        impl MonoKernel<1> for Delay {
+            fn render_mono(
+                &mut self,
+                _: Precision,
+                _: f64,
+                [gain]: &[f32; 1],
+                samples: &mut [f64],
+            ) {
+                PROCESSED.set(PROCESSED.get() + samples.len());
+                for sample in samples {
+                    *sample = std::mem::replace(&mut self.0, *sample) * f64::from(*gain);
+                }
+            }
+        }
+        const UNIT: Descriptor = Descriptor::mono_unit::<Delay, _>(
+            Metadata::mono("Test", "rstMon", &[Parameter::new("Gain", 1.0)]).with_latency(1),
+        );
+        let controls = Controls::new(&UNIT);
+        let mut kernel = Kernel::new(&UNIT, 8, 48_000.0);
+        assert!(kernel.input[1].is_empty() && kernel.output[1].is_empty());
+        kernel.audio[0][..4].copy_from_slice(&[0.25, 0.5, 0.75, 1.0]);
+        controls.queue(0, 2, 0.5)?;
+        PROCESSED.set(0);
+        let activity = allocation_counter::measure(|| {
+            kernel.process(&controls, 48_000.0, 4).unwrap();
+            assert_eq!(kernel.output[0][..4], [0.0, 0.25, 0.25, 0.375]);
+            controls.bypass.store(true, Relaxed);
+            kernel.audio[0][..2].copy_from_slice(&[-0.25, 0.5]);
+            kernel.process(&controls, 48_000.0, 2).unwrap();
+            assert_eq!(kernel.output[0][..2], [1.0, -0.25]);
+            kernel.reset();
+            kernel.process(&controls, 48_000.0, 1).unwrap();
+            assert_eq!(kernel.output[0][0], 0.0);
+        });
+        assert_eq!(activity, allocation_counter::AllocationInfo::default());
+        assert_eq!(PROCESSED.get(), 7);
+        Ok(())
+    }
 
     fn delayed() -> (Controls, Kernel) {
         let desc = &airwindows_validation::fixtures::DELAY;
@@ -366,7 +426,7 @@ mod tests {
     #[test]
     fn redundant_automation_does_not_shorten_a_gain_ramp() -> Status {
         let desc = &airwindows_validation::fixtures::RAMP;
-        let render = |events: &[(usize, usize, f32)]| -> Result<_, i32> {
+        let render = |events: &[(u32, u32, f32)]| -> Result<_, i32> {
             let controls = Controls::new(desc);
             let mut kernel = Kernel::new(desc, 32, 48_000.0);
             for gain in [0.25, 0.75] {
@@ -433,7 +493,7 @@ mod tests {
     #[test]
     fn full_reverse_batches_preserve_submission_order_at_every_offset() -> Status {
         let (controls, _) = delayed();
-        let frames = MAX_CHANGES / 2;
+        let frames = MAX_CHANGES as u32 / 2;
         for value in [0.25, 0.75] {
             controls.schedule((0..frames).rev().map(|i| (0, i + 1, value)))?;
         }
@@ -442,7 +502,7 @@ mod tests {
         order_changes(&mut pending);
         assert_eq!(pending.len(), MAX_CHANGES);
         for (i, pair) in pending.chunks_exact(2).enumerate() {
-            assert_eq!([pair[0].offset, pair[1].offset], [i + 1; 2]);
+            assert_eq!([pair[0].offset, pair[1].offset], [i as u32 + 1; 2]);
             assert_eq!([pair[0].value, pair[1].value], [0.25, 0.75]);
         }
         Ok(())

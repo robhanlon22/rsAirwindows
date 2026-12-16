@@ -1,6 +1,6 @@
 //! Static catalog metadata. The array length binds the processor's parameter
 //! count to its controls so a host can never supply a stale declared count.
-use crate::processor::{Dual, Effect, Kernel, MonoKernel, make};
+use crate::processor::{Dual, Effect, Kernel, MonoKernel, Single, make};
 
 /// Vendor shown in plug-in browsers for both macOS formats.
 pub const VENDOR: &str = "rsAirwindows";
@@ -43,8 +43,8 @@ pub struct Descriptor {
 /// `airwindows_dsp::plugin!(stereo, State, metadata::METADATA);`.
 /// Use `stereo` for [`Kernel`] or `mono` for [`MonoKernel`]. The descriptor checks
 /// the channel layout and parameter count at compile time. Each host feature
-/// selects its own adapter. Test builds use the same descriptor without exporting
-/// native symbols.
+/// selects its own adapter. A mono AU processes one channel. The VST3 and
+/// the direct processor used by tests keep two independent channel histories.
 #[macro_export]
 macro_rules! plugin {
     ($layout:ident, $kernel:ty, $metadata:expr $(,)?) => {
@@ -52,16 +52,22 @@ macro_rules! plugin {
         pub const DESCRIPTOR: $crate::Descriptor =
             $crate::Descriptor::$layout::<$kernel, _>($metadata);
 
-        #[cfg(not(test))]
-        mod entry {
-            #[cfg(feature = "au")]
-            ::airwindows_au::export!(super::DESCRIPTOR);
-            #[cfg(feature = "vst3")]
-            ::airwindows_vst3::export!(super::DESCRIPTOR);
-        }
+        #[cfg(all(not(test), feature = "au"))]
+        $crate::plugin!(@au $layout, $kernel, $metadata);
+
+        #[cfg(all(not(test), feature = "vst3"))]
+        ::airwindows_vst3::export!(DESCRIPTOR);
 
         #[cfg(test)]
         ::airwindows_validation::processor_tests!(DESCRIPTOR);
+    };
+    (@au stereo, $kernel:ty, $metadata:expr) => {
+        ::airwindows_au::export!(DESCRIPTOR);
+    };
+    (@au mono, $kernel:ty, $metadata:expr) => {
+        const AU_DESCRIPTOR: $crate::Descriptor =
+            $crate::Descriptor::mono_unit::<$kernel, _>($metadata);
+        ::airwindows_au::export!(AU_DESCRIPTOR);
     };
 }
 
@@ -104,6 +110,15 @@ impl Descriptor {
             metadata,
             create: make::<Dual<K>, N>,
         }
+    }
+
+    /// A mono Audio Unit has a single channel. Keep the two independent
+    /// histories in the direct processor and VST3, which both render stereo.
+    #[doc(hidden)]
+    pub const fn mono_unit<K: MonoKernel<N> + 'static, const N: usize>(metadata: Metadata) -> Self {
+        let mut unit = Self::mono::<K, N>(metadata);
+        unit.create = make::<Single<K>, N>;
+        unit
     }
 }
 

@@ -46,7 +46,10 @@ impl DryDelay {
     /// Update history when the host already knows it will use the wet output.
     pub fn advance(&mut self, left: &[f64], right: &[f64]) {
         if self.len != 0 {
-            self.capture(left, right, |_, _| {});
+            // A full turn overwrites every earlier frame. The physical
+            // cursor can differ, but the next dry sample is the same.
+            let skip = left.len().min(right.len()).saturating_sub(self.len);
+            self.capture(&left[skip..], &right[skip..], |_, _| {});
         }
     }
 
@@ -97,6 +100,27 @@ mod tests {
                 assert_eq!(frame, [expected, -expected]);
             });
             assert_eq!(storage, delay.history.as_ptr());
+        }
+    }
+
+    #[test]
+    fn wet_history_keeps_the_same_tail_as_capturing_every_sample() {
+        let mut wet = DryDelay::new(84);
+        let mut reference = DryDelay::new(84);
+        let left: Vec<_> = (1..=512).map(f64::from).collect();
+        let right: Vec<_> = left.iter().map(|x| -x).collect();
+        for latency in [1, 3, 84, 0, 2] {
+            wet.set_latency(latency);
+            reference.set_latency(latency);
+            for frames in [1, 0, 3, 7, 81, 84, 85, 512] {
+                wet.advance(&left[..frames], &right[..frames]);
+                reference.capture(&left[..frames], &right[..frames], |_, _| {});
+                let mut expected = [[0.0; 2]; 85];
+                reference.capture(&left[..85], &right[..85], |i, frame| expected[i] = frame);
+                wet.capture(&left[..85], &right[..85], |i, frame| {
+                    assert_eq!(frame, expected[i]);
+                });
+            }
         }
     }
 

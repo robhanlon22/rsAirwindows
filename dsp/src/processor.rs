@@ -26,6 +26,20 @@ pub trait Effect: Send {
     /// `f32` on the way in and out of the processor. If an output
     /// cannot be represented as a finite `f32`, that sample becomes zero.
     fn process_f32(&mut self, rate: f64, params: &[f32], left: &mut [f64], right: &mut [f64]);
+
+    /// Native float adapters already classify and widen input and will
+    /// round and check output when writing the host buffers. Their scratch
+    /// buffers contain only widened normal floats and zeros on entry.
+    #[doc(hidden)]
+    fn process_widened_f32(
+        &mut self,
+        rate: f64,
+        params: &[f32],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        self.process_f32(rate, params, left, right);
+    }
 }
 
 /// Both paths use double-precision scratch buffers. The selected host format
@@ -87,6 +101,27 @@ pub trait MonoKernel<const N: usize>: Default + Send {
     );
 }
 
+/// Only the left slice is connected for a one-channel Audio Unit.
+#[derive(Default)]
+pub(crate) struct Single<T>(T);
+
+impl<T: MonoKernel<N>, const N: usize> Kernel<N> for Single<T> {
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; N],
+        left: &mut [f64],
+        _right: &mut [f64],
+    ) {
+        self.0.render_mono(precision, rate, params, left);
+    }
+}
+
 /// Two independent instances of a mono kernel, one per stereo channel.
 /// [`Descriptor::mono`](crate::Descriptor::mono()) wraps the kernel automatically.
 #[derive(Debug, Default)]
@@ -126,6 +161,20 @@ impl<T: Kernel<N>, const N: usize> Effect for Processor<T, N> {
     fn process_f32(&mut self, rate: f64, params: &[f32], left: &mut [f64], right: &mut [f64]) {
         self.process_block(Precision::Single, rate, params, left, right);
     }
+
+    fn process_widened_f32(
+        &mut self,
+        rate: f64,
+        params: &[f32],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let Some(controls) = block_controls::<N>(rate, params, left, right) else {
+            return;
+        };
+        self.0
+            .render(Precision::Single, rate, &controls, left, right);
+    }
 }
 
 impl<T: Kernel<N>, const N: usize> Processor<T, N> {
@@ -137,10 +186,7 @@ impl<T: Kernel<N>, const N: usize> Processor<T, N> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        if left.is_empty() || left.len() != right.len() || !(44100.0..=192000.0).contains(&rate) {
-            return;
-        }
-        let Some(controls) = normalized::<N>(params) else {
+        let Some(controls) = block_controls::<N>(rate, params, left, right) else {
             return;
         };
         prepare(left, precision);
@@ -155,7 +201,15 @@ impl<T: Kernel<N>, const N: usize> Processor<T, N> {
 
 // Validate the entire control block before writing either channel or changing
 // any signal history. The array lives on the stack even under automation.
-fn normalized<const N: usize>(params: &[f32]) -> Option<[f32; N]> {
+fn block_controls<const N: usize>(
+    rate: f64,
+    params: &[f32],
+    left: &[f64],
+    right: &[f64],
+) -> Option<[f32; N]> {
+    if left.is_empty() || left.len() != right.len() || !(44100.0..=192000.0).contains(&rate) {
+        return None;
+    }
     let controls: &[f32; N] = params.try_into().ok()?;
     if controls.iter().any(|x| !x.is_finite()) {
         return None;
