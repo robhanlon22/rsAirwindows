@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **ToTape9Mono** applies Input once, before the encoder. **Check levels before playing old sessions.** On a quiet tone Input 0.1 is now about 28 dB louder and 0.25 is 12 dB louder. Center is unchanged. Above center the level and saturation fall.
+- **ToTape7, ToTape8 and ToTape9**, including mono, no longer replay a note when Flutter, Bias or HeadBmp returns after a long pause. ToTape7 also tracks the signal with EncAmt or DecAmt turned down. **TapeBias** and all six tape processors release a lingering DC offset at low Bias. Very quiet tails can change.
+
 - **BassAmp, Deckwrecka, FromTape and ToTape5** release old bass and DC offsets during pauses. Moving FromTape’s Softer or Weight to maximum could hold the last note indefinitely. BassAmp's Dub and Sub and ToTape5's Fatter could bring a previous note back. In very quiet passages the bass decay is shorter. Check levels before playing ToTape5 at high Louder and Fatter settings.
 
 - **BassKit** releases both resonators and their filters when a note ends. Raising BassOut and SubOut after a note could produce a louder peak in the pause than during playback. High SubOut settings still need headroom.

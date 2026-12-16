@@ -25,16 +25,20 @@ impl<const N: usize> Delay<N> {
         self.cursor = 0;
     }
 
-    fn process(&mut self, input: f64, offset: f64) -> f64 {
+    fn push(&mut self, input: f64) {
         self.samples[self.cursor] = input;
-        let first = (self.cursor + offset.floor() as usize) % N;
-        let second = (first + 1) % N;
-        let fraction = offset - offset.floor();
         self.cursor = if self.cursor == 0 {
             N - 1
         } else {
             self.cursor - 1
         };
+    }
+
+    fn process(&mut self, input: f64, offset: f64) -> f64 {
+        let first = (self.cursor + offset.floor() as usize) % N;
+        let second = (first + 1) % N;
+        let fraction = offset - offset.floor();
+        self.push(input);
         self.samples[first] * (1.0 - fraction) + self.samples[second] * fraction
     }
 }
@@ -189,6 +193,8 @@ impl Flutter {
 
     pub fn mono(&self, head: &mut Transport, input: f64, seed: u32) -> f64 {
         if self.depth == 0.0 {
+            // Stop the modulation clock, but keep the tape moving.
+            head.delay.push(input);
             return input;
         }
         head.read(input, self, || flutter_speed(seed))
@@ -201,6 +207,8 @@ impl Flutter {
         noise: &mut noise::Stereo,
     ) -> [f64; 2] {
         if self.depth == 0.0 {
+            left.delay.push(input[0]);
+            right.delay.push(input[1]);
             return input;
         }
         // Right uses the already-advanced phase and speed of the left head.
@@ -243,19 +251,42 @@ mod tests {
     }
 
     #[test]
-    fn zero_depth_records_in_flutter2_but_freezes_the_later_tape_heads() {
+    fn zero_depth_records_without_advancing_the_tape_clock_or_noise() {
+        let mut heads = [Transport::default(), Transport::default()];
+        let mut noise = noise::Stereo::default();
+        let seeds = (noise.left, noise.right);
+        let bypass = Flutter::new(0.0, 1.0, 1.0);
+        let one = Flutter {
+            depth: 1.0,
+            frequency: 0.0,
+        };
+        let stereo = [0.25, -0.5];
+        for head in &mut heads {
+            head.phase = TAU;
+        }
+        assert_eq!(bypass.stereo(&mut heads, stereo, &mut noise), stereo);
+        assert_eq!(bypass.mono(&mut heads[0], 0.75, noise.left), 0.75);
+        assert_eq!((noise.left, noise.right), seeds);
+        for head in &mut heads {
+            assert_eq!(head.phase, TAU);
+            head.phase = 0.0;
+        }
+        assert_eq!(one.stereo(&mut heads, [0.0; 2], &mut noise), [0.75, -0.5]);
+    }
+
+    #[test]
+    fn standalone_flutter_advances_at_zero_depth() {
         let mut heads = Default::default();
         let noise = noise::Stereo::default();
         let record = Flutter::standalone(0.0, 1.0, 1.0);
         let input = [0.25, -0.5];
         assert_eq!(record.independent(&mut heads, input, &noise), input);
-        let bypass = Flutter::new(0.0, 1.0, 1.0);
-        assert_eq!(bypass.mono(&mut heads[0], 0.75, noise.left), 0.75);
         let one = Flutter {
             depth: 1.0,
             frequency: 0.0,
         };
         for head in &mut heads {
+            assert!(head.phase > PI);
             head.phase = 0.0;
         }
         assert_eq!(one.independent(&mut heads, [0.0; 2], &noise), input);

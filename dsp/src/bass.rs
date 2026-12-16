@@ -43,18 +43,14 @@ impl Subsonic {
     /// step the additional damping grows smoothly, leaving new input live.
     #[inline]
     pub fn release<const N: usize>(&mut self, input: f64, scale: f64, banks: [&mut [f64; 3]; N]) {
-        const QUIET: f64 = 1.0 / 32768.0;
-        let decay = self.peak * (1.0 - 1.0 / (512.0 * scale));
-        self.peak = noise::flush_tiny(decay.max(input.abs().min(1.0)));
-        if self.peak >= QUIET {
-            self.damping = 0.0;
+        let previous_peak = self.peak;
+        self.damping = math::quiet_release(&mut self.peak, input, scale);
+        if self.damping == 0.0 {
             return;
         }
-        let depth = 1.0 - self.peak / QUIET;
-        self.damping = depth * depth / (128.0 * scale);
         let keep = 1.0 - self.damping;
         let fade = |value: &mut f64| *value = noise::flush_tiny(*value * keep);
-        if self.peak == 0.0 && decay != 0.0 {
+        if self.peak == 0.0 && previous_peak != 0.0 {
             // The detector reaches the noise floor long after the faster
             // release has settled. Clear the poles before subnormal decay.
             self.poles.fill(0.);

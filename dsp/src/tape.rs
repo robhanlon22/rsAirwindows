@@ -1,22 +1,31 @@
 //! Shared tape transport, emphasis, bias and magnetic response stages.
 
-use crate::{biquad, clip, math};
+use crate::{biquad, clip, math, noise, stages::Idle};
 
+mod deck;
+mod eq;
 pub mod tone;
 mod transport;
+pub use deck::{MonoDeck, Recording, StereoDeck};
+pub use eq::{Emphasis, LogCurve, Tilt, log_highs};
 pub use transport::{Flutter, LinkedFlutter, LinkedSettings, Transport};
 
 /// Nine progressively tighter slew limits, with low-level sticking below
-/// neutral bias. Bypassing the stage freezes its previous samples.
+/// neutral bias. A short move through neutral preserves the slew history.
 #[derive(Debug)]
 pub struct Bias {
     enabled: bool,
     sticking: f64,
+    scale: f64,
     limits: [f64; 9],
 }
 
 #[derive(Debug, Default)]
-pub struct BiasHistory([f64; 9]);
+pub struct BiasHistory {
+    previous: [f64; 9],
+    peak: f64,
+    idle: Idle,
+}
 
 impl Bias {
     pub fn new(control: f32, scale: f64) -> Self {
@@ -39,12 +48,16 @@ impl Bias {
         Self {
             enabled: bias.abs() > 0.001,
             sticking,
+            scale,
             limits,
         }
     }
 
     #[inline]
     pub fn process(&self, input: f64, history: &mut BiasHistory) -> f64 {
+        if history.idle.resumed(self.enabled, 1) {
+            *history = BiasHistory::default();
+        }
         if !self.enabled {
             return input;
         }
@@ -52,11 +65,17 @@ impl Bias {
     }
 
     /// TapeBias keeps its slew history active through the neutral position.
+    #[inline]
     pub fn apply(&self, mut input: f64, history: &mut BiasHistory) -> f64 {
-        for (previous, &limit) in history.0.iter_mut().zip(&self.limits) {
+        // Underbias reduces the blend as the difference shrinks. On
+        // silence that leaves a DC tail decaying as 1/n in each stage.
+        // Give new input a minimum weight only when the signal is quiet.
+        let release = math::quiet_release(&mut history.peak, input, self.scale);
+        for (previous, &limit) in history.previous.iter_mut().zip(&self.limits) {
             if self.sticking > 0.0 {
                 let held = *previous / 0.975;
                 let mix = (input - held).abs() / self.sticking;
+                let mix = if release > 0.0 { mix.max(release) } else { mix };
                 if mix < 1.0 {
                     input = input * mix + held * (1.0 - mix);
                 }
@@ -68,6 +87,9 @@ impl Bias {
                 input = *previous - limit;
             }
             *previous = input * 0.975;
+            if release > 0.0 {
+                *previous = noise::flush_tiny(*previous);
+            }
         }
         input
     }
@@ -76,6 +98,7 @@ impl Bias {
 /// The head resonance is a nonlinear integrator feeding two detuned bandpasses.
 #[derive(Debug, Default)]
 pub struct HeadBump {
+    idle: Idle,
     left: f64,
     right: f64,
     first: biquad::Stereo,
@@ -86,8 +109,11 @@ pub struct HeadBump {
 }
 
 impl HeadBump {
-    pub fn tune(&mut self, amount: f32, frequency: f64, scale: f64) {
+    fn tune(&mut self, amount: f32, frequency: f64, scale: f64, frames: usize) {
         const RESONANCE: f64 = 0.6180339887498949;
+        if self.idle.resumed(amount > 0.0, frames) {
+            *self = Self::default();
+        }
         self.drive = f64::from(amount) * 0.1 / scale;
         self.mix = f64::from(amount) * 0.5;
         self.damping = 0.0618 / scale.sqrt();
@@ -116,6 +142,28 @@ impl HeadBump {
     }
 }
 
+// Zero drive removes even the input guard. A decaying pole can
+// otherwise spend the rest of the session on a subnormal value.
+#[inline]
+fn low_pass(previous: f64, input: f64, amount: f64) -> f64 {
+    noise::flush_tiny(math::one_pole(previous, input, amount))
+}
+
+#[derive(Debug)]
+pub struct Split {
+    crossover: f64,
+    cutoff: f64,
+}
+
+impl Split {
+    pub fn new(shape: f32, bump: f32, scale: f64) -> Self {
+        Self {
+            crossover: (f64::from(shape) * 0.618 + 0.382) / scale,
+            cutoff: (f64::from(bump) * std::f64::consts::PI).sin() * 0.008 / scale,
+        }
+    }
+}
+
 /// ToTape7 and 8 split the signal before saturation. Only the low band
 /// drives the head resonance.
 #[derive(Debug, Default)]
@@ -125,87 +173,24 @@ pub struct SplitBand {
 }
 
 impl SplitBand {
-    pub fn saturate(&mut self, input: f64, crossover: f64, cutoff: f64) -> [f64; 2] {
-        self.mid = self.mid * (1.0 - crossover) + input * crossover;
+    pub fn saturate(&mut self, input: f64, settings: &Split) -> [f64; 2] {
+        let Split { crossover, cutoff } = *settings;
+        self.mid = noise::flush_tiny(self.mid * (1.0 - crossover) + input * crossover);
         let mut highs = input - self.mid;
         let mut lows = self.mid;
         if cutoff > 0.0 {
             // At maximum HeadBmp, sin(π) leaves a tiny positive cutoff
             // whose complement rounds to one. Release the old low band.
-            self.sub = math::one_pole(self.sub, lows, cutoff);
+            self.sub = low_pass(self.sub, lows, cutoff);
             lows -= self.sub;
+        } else {
+            self.sub = math::release(self.sub);
         }
         lows = clip::sine(lows);
         let angle = (highs.abs() * clip::SINE_LIMIT).min(clip::SINE_LIMIT);
         let loss = 1.0 - angle.cos();
         highs -= if highs < 0.0 { -loss } else { loss };
         [lows, highs]
-    }
-}
-
-/// ToTape7 uses a static logarithmic curve on the isolated high band.
-pub fn log_highs(input: f64, low: &mut f64, frequency: f64) -> f64 {
-    *low = math::one_pole(*low, input, frequency);
-    let high = (input - *low).clamp(-1.0, 1.0);
-    log_magnitude(high.abs()).copysign(high)
-}
-
-fn log_magnitude(value: f64) -> f64 {
-    (1.0 + 255.0 * value).ln() / 2.40823996531
-}
-
-/// Dubly3 and ToTape8–9 track the logarithmic gain separately on encode and decode.
-#[derive(Debug)]
-pub struct Emphasis {
-    low: f64,
-    previous: f64,
-    gain: f64,
-}
-
-impl Default for Emphasis {
-    fn default() -> Self {
-        Self {
-            low: 0.0,
-            previous: 0.0,
-            gain: 1.0,
-        }
-    }
-}
-
-impl Emphasis {
-    pub fn encode(&mut self, input: f64, frequency: f64, amount: f64) -> f64 {
-        self.process(input, frequency, amount, 2.848, 1.152)
-    }
-
-    pub fn decode(&mut self, input: f64, frequency: f64, amount: f64) -> f64 {
-        self.process(input, frequency, amount, 2.628, 1.372)
-    }
-
-    fn process(
-        &mut self,
-        input: f64,
-        frequency: f64,
-        amount: f64,
-        current_weight: f64,
-        delayed_weight: f64,
-    ) -> f64 {
-        // At either Shape endpoint the closed filter must forget its
-        // sample. Its gain is a multiplier, so the held gain can stay.
-        self.low = math::one_pole(self.low, input, frequency);
-        let high = input - self.low;
-        let weighted = (high * current_weight + self.previous).clamp(-1.0, 1.0);
-        self.previous = high * delayed_weight;
-        let mut gain = weighted.abs();
-        if gain > 0.0 {
-            let adjustment = log_magnitude(gain);
-            if adjustment > 0.0 {
-                gain /= adjustment;
-            }
-            self.gain = self.gain * (1.0 - frequency) + gain * frequency;
-            input + weighted * self.gain * amount
-        } else {
-            input
-        }
     }
 }
 
@@ -222,8 +207,9 @@ pub struct Saturation {
 impl Saturation {
     pub fn hysteresis(&mut self, input: f64) -> f64 {
         let weight = (1.0 - input.abs()) * (1.0 - input.abs()) * 0.012;
-        self.hysteresis =
-            (self.hysteresis + input * input.abs()).clamp(-0.011449, 0.011449) * 0.999;
+        self.hysteresis = noise::flush_tiny(
+            (self.hysteresis + input * input.abs()).clamp(-0.011449, 0.011449) * 0.999,
+        );
         input + self.hysteresis * weight
     }
 
@@ -393,9 +379,41 @@ mod tests {
         let mut history = BiasHistory::default();
         let over = Bias::new(0.75, 1.0);
         assert_eq!(over.process(1.0, &mut history), 0.125);
-        let saved = history.0;
+        let saved = history.previous;
         assert_eq!(Bias::new(0.5, 1.0).process(-0.75, &mut history), -0.75);
-        assert_eq!(history.0, saved);
+        assert_eq!(history.previous, saved);
+    }
+
+    #[test]
+    fn silent_underbias_settles_without_losing_quiet_input() {
+        let bias = Bias::new(0.0, 1.0);
+        let mut history = BiasHistory::default();
+        for _ in 0..4096 {
+            bias.apply(0.5, &mut history);
+        }
+        let mut last = 0.0;
+        for _ in 0..65_536 {
+            last = bias.apply(1e-5, &mut history);
+        }
+        assert!((last - 1e-5).abs() < 1e-12);
+        for _ in 0..131_072 {
+            bias.apply(0.0, &mut history);
+        }
+        assert_eq!(history.previous, [0.0; 9]);
+    }
+
+    #[test]
+    fn zero_drive_lets_the_split_and_hysteresis_settle() {
+        let mut bands = SplitBand::default();
+        let split = Split::new(0.5, 0.5, 1.0);
+        let mut wide = Saturation::default();
+        bands.saturate(0.7, &split);
+        wide.hysteresis(0.7);
+        for _ in 0..800_000 {
+            bands.saturate(0.0, &split);
+            wide.hysteresis(0.0);
+        }
+        assert_eq!([bands.mid, bands.sub, wide.hysteresis], [0.0; 3]);
     }
 
     #[test]

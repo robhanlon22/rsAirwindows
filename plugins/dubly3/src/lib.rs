@@ -1,7 +1,7 @@
 //! Dubly3 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::tape::Emphasis;
+use airwindows_dsp::tape::{Emphasis, Tilt};
 use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clip, math, noise};
 
 /// Host metadata and constructor for this processor.
@@ -32,19 +32,13 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [drive, tilt, shape, pad] = params.map(f64::from);
-        let scale = math::scale(rate);
-        let gain = (drive * 2.0).powf(2.0);
-        let encode = tilt * 2.0;
-        let decode = ((1.0 - tilt) * -2.0).max(-1.0);
-        let trim = pad * 2.0;
+        let &[drive, tilt, shape, pad] = params;
+        let eq = Tilt::new(drive, tilt, shape, pad, math::scale(rate));
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let output = std::array::from_fn(|i| {
-                let encoded =
-                    self.encoders[i].encode(input[i] * gain, (1.0 - shape) / scale, encode);
-                let clipped = clip::sine(encoded);
-                self.decoders[i].decode(clipped, shape / scale, decode) * trim
+                let encoded = eq.encode(input[i], &mut self.encoders[i]);
+                eq.decode(clip::sine(encoded), &mut self.decoders[i])
             });
             [*l, *r] = self.noise.output(output, precision);
         }

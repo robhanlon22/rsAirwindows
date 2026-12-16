@@ -114,3 +114,24 @@ fn expander_tracks_the_displayed_window() {
         assert_eq!(d.display(2, f64::from(parsed as f32)), frames);
     }
 }
+
+#[test]
+fn to_tape9_mono_and_stereo_apply_the_same_input_gain() {
+    // Stop flutter and the head bump. Their controls intentionally
+    // differ between stereo and the independent mono channels.
+    for drive in [0.1, 0.25, 0.5, 0.75, 1.0] {
+        let params = [drive, 0.5, 0.5, 0., 0., 0.5, 0., 0.5, 0.5];
+        for single in [false, true] {
+            let stereo = render(&rs_to_tape9::DESCRIPTOR, &params, single);
+            let mono = render(&rs_to_tape9_mono::DESCRIPTOR, &params, single);
+            // The left channels start with the same dither seed.
+            assert!(stereo[0].iter().any(|x| x.abs() > 1e-3));
+            for (i, (x, y)) in stereo[0].iter().zip(&mono[0]).enumerate() {
+                assert!(
+                    (x - y).abs() < 1e-6,
+                    "drive={drive}, single={single}, frame {i}, stereo {x}, mono {y}"
+                );
+            }
+        }
+    }
+}

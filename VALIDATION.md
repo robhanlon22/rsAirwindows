@@ -2,6 +2,24 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Tape controls across pauses and changes in drive
+
+The [tape tests](catalog/tests/tape_decay.rs) play a note, turn a stage off for 65,536 silent frames and restore it with silence still coming in. In a separate render at 44.1 and 192 kHz I compared both precisions against an instance that received silence throughout.
+
+| Control restored | Largest difference before the fix |
+| --- | ---: |
+| Flutter | 0.790 |
+| HeadBmp | 0.555 |
+| Bias | 0.314 |
+| DecAmt on ToTape7 and ToTape7Mono | 0.221 |
+| EncAmt on ToTape7 and ToTape7Mono | 0.192 |
+
+All 112 off-and-on comparisons matched the silent control for the next 4,096 frames. At zero Flutter the delay keeps recording, with its phase and random sequence paused. After 2,048 inactive frames Bias and HeadBmp discard their stored audio. The split-band filter releases its low end even with HeadBmp at zero.
+
+At minimum Bias each stage could hold a small DC offset as the new sample's weight fell toward zero. Below one 16-bit step the blend now follows the input more closely. In 336 comparisons of the six tape processors and TapeBias, I varied Bias, rate, precision and the signal after a loud note. After 65,536 frames the difference from an unprimed processor fell from 0.000114 to below 1e-12 on silence and on a 0.00001-peak signal. Stronger signals can still exhibit the long decay of underbias.
+
+The [gain regression](catalog/tests/precision.rs) compares the left channel of ToTape9 and ToTape9Mono with Flutter and HeadBmp off. Only the upstream mono AU applied Input a second time after hysteresis. With a 0.001-peak signal at 48 kHz, removing that stage changed RMS level by +27.96 dB at 0.1, +12.04 dB at 0.25, 0 dB at 0.5 and −12.04 dB at 1. These are signal-dependent changes. Across 360 mono and stereo comparisons of versions 7–9, the largest difference after the fix was below 5.45e-8.
+
 ## Bass and tape filters after automation
 
 The [subsonic tests](catalog/tests/subsonic.rs) cover sustained notes, clearing and reopening controls, and a quiet signal after a loud note. The 26 filter memories now decay with the resonators as the input envelope drops below one 16-bit step. FromTape also releases nearly closed filters while audio is playing. ToTape5 ages unused head delay slots after 2,048 frames.
@@ -469,12 +487,12 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 | Optimized Rust path | Effects within 1e-7 | Exact effects | Cases | Stereo frames | Peak error |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Double plus AU-only kernels at native precision | 567/567 | 525 | 3,402 | 16,755,990 | 6.4449e-10 |
-| Single | 540/540 | 535 | 3,240 | 16,032,984 | 2.9802e-8 |
+| Double plus AU-only kernels at native precision | 567/567 | 524 | 3,402 | 16,755,990 | 6.4449e-10 |
+| Single | 540/540 | 534 | 3,240 | 16,032,984 | 4.8169e-8 |
 
-All 6,642 cases passed in the debug build. The peak errors were `3.6864e-11` in the double and AU profile and `9.8304e-12` in the single profile. The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
+All 6,642 cases passed in the debug build. The peak errors were `3.6864e-11` in the double and AU profile and `4.8169e-8` in the single profile. The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 164 effects in the double and AU profile and 160 in the single profile, 169 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 165 effects in the double and AU profile and 160 in the single profile, 170 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

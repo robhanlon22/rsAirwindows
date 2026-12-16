@@ -3,6 +3,21 @@ pub fn scale(sample_rate: f64) -> f64 {
     (1.0 / 44100.0) * sample_rate
 }
 
+/// Feedback release for a quiet input, independently on each channel.
+/// The peak decays over about 12 ms so zero crossings leave the feedback
+/// alone. Below one 16-bit step, gradually favor the incoming signal.
+#[inline]
+pub(crate) fn quiet_release(peak: &mut f64, input: f64, scale: f64) -> f64 {
+    const QUIET: f64 = 1.0 / 32768.0;
+    let decay = *peak * (1.0 - 1.0 / (512.0 * scale));
+    *peak = crate::noise::flush_tiny(decay.max(input.abs().min(1.0)));
+    if *peak >= QUIET {
+        return 0.0;
+    }
+    let depth = 1.0 - *peak / QUIET;
+    depth * depth / (128.0 * scale)
+}
+
 /// Let an inactive filter forget its last sample without a hard step.
 /// After 1,024 updates its contribution has fallen by about 70 dB.
 /// Stop below the signal floor before the stored value can go subnormal.

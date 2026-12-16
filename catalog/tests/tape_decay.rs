@@ -1,16 +1,22 @@
-//! A closed tape filter must release its last sample on silence.
+//! Tape controls must release old audio during pauses and on reactivation.
 #![forbid(unsafe_code)]
 use airwindows_catalog::CATALOG;
 use airwindows_dsp::Descriptor;
 
-fn close_filter(desc: &Descriptor, name: &str, end: f32, rate: f64, single: bool) -> f64 {
+fn pause_peak(
+    desc: &Descriptor,
+    (name, active, paused): (&str, f32, f32),
+    rate: f64,
+    single: bool,
+) -> f64 {
+    const RESTORE: usize = 2 + 256;
     let mut params: Vec<_> = desc
         .params
         .iter()
         .map(|p| match p.name {
             // Keep the tape motion still and isolate the emphasis path from
             // the separate high-pass stage driven by the head bump.
-            "Flutter" | "HeadBmp" => 0.0,
+            "Flutter" | "FlutSpd" | "HeadBmp" => 0.0,
             _ => p.default,
         })
         .collect();
@@ -19,20 +25,22 @@ fn close_filter(desc: &Descriptor, name: &str, end: f32, rate: f64, single: bool
         .iter()
         .position(|p| p.name == name)
         .expect("filter control");
-    params[index] = 0.5;
+    params[index] = active;
+    let mut peak = 0.0_f64;
     let mut effect = (desc.create)();
     let mut left = [0.0; 256];
     let mut right = left;
     // Keep rendering through 65,536 silent frames so the resonant
     // head bump has time to decay even at 192 kHz.
-    for block in 0..2 + 256 {
+    // Restore the control with silent input to expose frozen state.
+    for block in 0..RESTORE + 16 {
         if block < 2 {
             for (i, (l, r)) in left.iter_mut().zip(&mut right).enumerate() {
                 *l = 0.5 * (i as f64 * 0.024).sin();
                 *r = -0.75 * *l;
             }
         } else {
-            params[index] = end;
+            params[index] = if block < RESTORE { paused } else { active };
             left.fill(0.0);
             right.fill(0.0);
         }
@@ -43,29 +51,31 @@ fn close_filter(desc: &Descriptor, name: &str, end: f32, rate: f64, single: bool
         }
         assert!(
             left.iter().chain(&right).all(|x| x.is_finite()),
-            "{} {name} at {end}, {rate}Hz, single={single}, block={block}",
+            "{} {name} at {paused}, {rate}Hz, single={single}, block={block}",
             desc.name
         );
+        if block >= RESTORE - 1 {
+            for x in left.iter().chain(&right) {
+                peak = peak.max(x.abs());
+            }
+        }
     }
-    left.iter()
-        .chain(&right)
-        .map(|x| x.abs())
-        .fold(0.0_f64, f64::max)
+    peak
 }
 
-fn check(names: &[&str], controls: &[(&str, f32)]) {
+fn check(names: &[&str], controls: &[(&str, f32, f32)]) {
     for &name in names {
         let desc = CATALOG
             .iter()
             .find(|d| d.name == name)
             .expect("tape processor");
-        for &(control, end) in controls {
+        for &control in controls {
             for rate in [44_100.0, 192_000.0] {
                 for single in [false, true] {
-                    let peak = close_filter(desc, control, end, rate, single);
+                    let peak = pause_peak(desc, control, rate, single);
                     assert!(
                         peak < 1.0e-5,
-                        "{name} {control}={end} at {rate}Hz, single={single}, peak={peak}"
+                        "{name} {control:?} at {rate}Hz, single={single}, peak={peak}"
                     );
                 }
             }
@@ -77,11 +87,11 @@ fn check(names: &[&str], controls: &[(&str, f32)]) {
 fn encoding_and_decoding_release_the_last_sample_on_silence() {
     check(
         &["Dubly2", "ToTape7", "ToTape7Mono"],
-        &[("EncFreq", 0.0), ("DecFreq", 0.0)],
+        &[("EncFreq", 0.5, 0.0), ("DecFreq", 0.5, 0.0)],
     );
     check(
         &["Dubly3", "ToTape8", "ToTape8Mono", "ToTape9", "ToTape9Mono"],
-        &[("Shape", 0.0), ("Shape", 1.0)],
+        &[("Shape", 0.5, 0.0), ("Shape", 0.5, 1.0)],
     );
 }
 
@@ -89,6 +99,44 @@ fn encoding_and_decoding_release_the_last_sample_on_silence() {
 fn maximum_head_bump_releases_the_sub_filter() {
     check(
         &["ToTape7", "ToTape7Mono", "ToTape8", "ToTape8Mono"],
-        &[("HeadBmp", 1.0)],
+        &[("HeadBmp", 0.5, 1.0)],
+    );
+}
+
+#[test]
+fn underbias_cannot_hold_a_dc_offset_in_silence() {
+    check(DECKS, &[("Bias", 0.0, 0.0)]);
+    check(&["TapeBias"], &[("Bias", 0.0, 0.0)]);
+}
+
+const DECKS: &[&str] = &[
+    "ToTape7",
+    "ToTape7Mono",
+    "ToTape8",
+    "ToTape8Mono",
+    "ToTape9",
+    "ToTape9Mono",
+];
+
+#[test]
+fn flutter_cannot_read_a_note_from_before_the_pause() {
+    check(DECKS, &[("Flutter", 1.0, 0.0)]);
+}
+
+#[test]
+fn neutral_bias_lets_the_slew_history_expire() {
+    check(DECKS, &[("Bias", 0.9, 0.5)]);
+}
+
+#[test]
+fn reopening_the_head_bump_cannot_replay_the_previous_note() {
+    check(DECKS, &[("HeadBmp", 0.8, 0.0)]);
+}
+
+#[test]
+fn the_static_encoder_and_decoder_track_silence_when_turned_down() {
+    check(
+        &["ToTape7", "ToTape7Mono"],
+        &[("EncAmt", 1.0, 0.0), ("DecAmt", 1.0, 0.0)],
     );
 }
