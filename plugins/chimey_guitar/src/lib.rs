@@ -84,7 +84,15 @@ impl Kernel<10> for State {
             output: f64::from(params[9]),
         };
         let step = ((f64::from(params[8]).powf(4.0) * 0.5 + INITIAL_SPEED) / scale).min(1.0);
-        self.eq.prepare(settings.poles, left, right, |_| {});
+        self.eq.prepare(settings.poles, left, right, |stage| {
+            // The stages share one detector per band. Retire those
+            // detectors only after the entire stack has been idle.
+            if stage == 0 {
+                for channel in &mut self.channels {
+                    channel.detectors = Default::default();
+                }
+            }
+        });
         let speed = self.speed.update([step]);
         for (l, r, ramp) in ramp::frames(left, right) {
             let [step] = speed.at_or_hold(ramp);

@@ -85,7 +85,11 @@ impl Kernel<10> for State {
         let speed = (f64::from(params[8]) * 180.0 + 20.0) * scale;
         let frequency = 0.9 / scale;
         let tuning = 0.618033988749894;
-        self.eq.prepare(poles, left, right, |_| {});
+        self.eq.prepare(poles, left, right, |stage| {
+            if stage == 0 {
+                self.compressor = Default::default();
+            }
+        });
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.high_gain_input(*l, *r);
             for stage in 0..poles {

@@ -51,6 +51,8 @@ impl Delay {
             } else {
                 // A longer loop repeats the current read position.
                 self.end += 1;
+                // Growth can expose an old slot away from the write head.
+                self.frames[self.end] = [0.0; 2];
                 self.cursor += 1;
             }
             self.chase = 0;
@@ -70,7 +72,9 @@ struct State {
 
 impl Kernel<6> for State {
     fn reset(&mut self) {
-        self.delay.frames.fill([0.0; 2]);
+        // Only slot zero is reachable until the loop grows. Each
+        // additional slot is initialized when it enters the loop.
+        self.delay.frames[0] = [0.0; 2];
         self.delay.cursor = 0;
         self.delay.end = 0;
         self.delay.chase = 0;
@@ -107,7 +111,25 @@ impl Kernel<6> for State {
 
 #[cfg(test)]
 mod tests {
-    use super::Delay;
+    use super::{Delay, Kernel, State};
+
+    #[test]
+    fn reset_starts_at_zero_and_clears_each_slot_before_reuse() {
+        let mut effect = State::default();
+        effect.delay.frames.fill([0.375; 2]);
+        effect.delay.chase = 9000;
+        effect.delay.end = 7;
+        effect.delay.cursor = 4;
+        effect.reset();
+        let delay = &mut effect.delay;
+        assert_eq!((delay.cursor, delay.end, delay.chase), (0, 0, 0));
+        for end in 1..=16 {
+            assert_eq!(delay.feedback([0.; 2], 1.), [0.; 2]);
+            delay.chase = 9000;
+            assert_eq!(delay.write_and_read([0.; 2], end), [0.; 2]);
+            assert_eq!(delay.frames[end], [0.; 2]);
+        }
+    }
 
     #[test]
     fn resizing_preserves_the_write_at_each_wrap() {

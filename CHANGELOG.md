@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **DigitalBlack, PointyGuitar and PunchyGuitar** let a positive first attack open the gate. The two guitar effects also keep the noise floor low while a gate closes after a loud note.
+- **ChimeyGuitar and ChimeyGuitar2** release the previous compression when all stages have been off for 2,048 frames. Earlier builds could heavily attenuate the next attack.
+
 - **Channel9** clears bypassed ultrasonic filters before a desk change can replay an earlier note. **Apicolypse, Calibre, Cider, Crystal, Elation, Luxor, Neverland and Precious** clear the old response after 2,048 frames with personality at zero. Short pauses retain the response.
 - **Highpass2 and Lowpass2** track each alternating filter bank separately. A one-frame change to Poles can no longer bring back audio from the other bank.
 
@@ -17,7 +20,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 - **ButterComp and ButterComp2** no longer apply extreme gain when the waveform changes polarity after sustained one-sided input. **Dynamics3Mono** now responds equally to positive and negative signals. This can change how existing sessions compress or expand negative peaks.
 - **BrightAmbience** preserves polarity when many taps reinforce each other. The wet return softens above twice full scale. Fully dry blocks skip the sum and keep recording the input. **BrightAmbience2** lets old echoes fade when Feedbck closes. **Verbity** releases stored output at full Darkness.
 
-- **TapeDelay** no longer starts an echo from silence at high Feedbak. Real repeats can still build up. **TapeFat and TapeDelay** count the current sample in the average, preserve each tap across the buffer wrap and handle louder inputs without reversing polarity. Check the level and tone of existing sessions.
+- **TapeDelay** no longer starts an echo from silence at high Feedbak or replays a discarded sample when the delay grows. Real repeats can still build up. **TapeFat and TapeDelay** count the current sample in the average, preserve each tap across the buffer wrap and handle louder inputs without reversing polarity. Check the level and tone of existing sessions.
 - **ChimeyGuitar and ChimeyDeluxe** keep high EQ boosts from turning input noise into a tone on a silent track.
 
 - **ChimeyGuitar, ChimeyGuitar2, PointyDeluxe, PointyGuitar, PunchyDeluxe and PunchyGuitar** let bypassed EQ stages decay after silence even when short bursts of drive keep reopening them. ChimeyGuitar also holds Speed steady across host buffer sizes.

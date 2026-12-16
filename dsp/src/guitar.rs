@@ -201,7 +201,6 @@ pub struct Gate {
     negative: bool,
     crossing: i32,
     release: f64,
-    level: f64,
 }
 
 impl Gate {
@@ -215,26 +214,29 @@ impl Gate {
             self.crossing = (self.crossing + 1).min(220);
             self.negative = true;
         }
-        let trigger = if self.level == 0.0 {
-            x.abs() > threshold && self.release == 0.0
+        // Before a negative half-cycle has established a hold time,
+        // keep the gate open through the first crossing. Applying the
+        // higher retrigger threshold here would chop quiet attacks.
+        let trigger = if self.crossing <= 1 || self.release == 0.0 {
+            x.abs() > threshold
         } else {
             x.abs() > threshold * 1.1 && self.release < f64::from(self.crossing)
         };
         self.release = if trigger {
-            f64::from(self.crossing)
+            f64::from(self.crossing.max(1))
         } else {
             (self.release - 0.028331119964586).max(0.0)
         };
     }
 
-    pub fn apply(&mut self, x: f64) -> f64 {
-        self.level = self.release.min(1.0);
-        if self.level == 0.0 {
+    pub fn apply(&self, x: f64) -> f64 {
+        let level = self.release.min(1.0);
+        if level == 0.0 {
             0.0
-        } else if self.level == 1.0 {
+        } else if level == 1.0 {
             x
         } else {
-            x * self.level + (1.0 - x.abs().cos()).copysign(x) * (1.0 - self.level)
+            x * level + (1.0 - x.abs().cos()).copysign(x) * (1.0 - level)
         }
     }
 }
@@ -242,6 +244,20 @@ impl Gate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quiet_positive_attack_stays_open_through_the_first_crossing() {
+        let mut gate = Gate::default();
+        let threshold = 0.5_f64.powi(3) / 3.0 + 0.00018;
+        for x in std::iter::repeat_n(0.044, 80).chain([-0.044]) {
+            gate.track(x, threshold);
+            assert_eq!(gate.apply(x), x);
+        }
+        for _ in 0..40 {
+            gate.track(0.0, threshold);
+        }
+        assert_eq!(gate.apply(0.1), 0.0);
+    }
 
     #[test]
     fn closed_gate_lets_speaker_tails_reach_zero_without_subnormals() {

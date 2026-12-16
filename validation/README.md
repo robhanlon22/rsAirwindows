@@ -125,10 +125,11 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | AngleFilter | Release the position and angle when both the base and modulated cutoff approach zero. |
 | Capacitor, Capacitor2, Tremolo and VoiceTrick | Start from the loaded values and keep the smoothing speed until a control changes. |
 | CStrip | Give the gate a hold time on a positive starting sample and write the timing ring at zero delay. |
-| TapeDelay and TapeFat | Use zero on silent input. Sum scaled samples in 64 bits, wrap after 128 slots and divide by the number of delayed taps plus one for the current sample. |
+| TapeDelay and TapeFat | Use zero on silent input. Sum scaled samples in 64 bits, wrap after 128 slots and divide by the number of delayed taps plus one for the current sample. Clear a newly exposed TapeDelay slot before the loop grows into it. |
 | ChimeyGuitar | Hold the compressor step exactly when the two Speed endpoints match. Check the timing of intermittently bypassed EQ stages in the native host. |
 | ChimeyGuitar, ChimeyGuitar2, PointyGuitar and PunchyGuitar | Discharge the position and angle in each channel's bass and treble loops as the cutoff coefficient approaches zero. |
-| ChimeyGuitar, ChimeyGuitar2, ChimeyDeluxe, PointyDeluxe, PointyDeluxe2, PunchyDeluxe and PunchyDeluxe2 | Reduce the input noise floor before high gain. Preserve output dither and random draw order. |
+| DigitalBlack, PointyGuitar and PunchyGuitar | Let a positive attack open the gate before the first negative half-cycle. Preserve each channel’s measured release time. |
+| ChimeyGuitar, ChimeyGuitar2, ChimeyDeluxe, PointyGuitar, PunchyGuitar, PointyDeluxe, PointyDeluxe2, PunchyDeluxe and PunchyDeluxe2 | Reduce the input noise floor before high gain. Preserve output dither and random draw order. |
 | Compresaturator | The 32-bit path updates each compression envelope separately before advancing the buffer index. It retains its dither and uses the square law shown by Expand. |
 | Console6Channel, Console8 outputs and Lite variants, Console9 including mono, ConsoleLA, ConsoleMC, ConsoleMD, ConsoleH, ConsoleX, ConsoleX2 and X2Buss | Initialize block ramps at the loaded levels, pan and filter settings. A muted preset stays quiet from the first sample. |
 | ConsoleR, ConsoleRMono and RetroBass | Taper the release of the stored low-frequency signal to zero at a coefficient of 0.00002. |

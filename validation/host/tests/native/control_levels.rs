@@ -181,3 +181,59 @@ fn strip_compression_tracks_a_polarity_change_across_both_banks() {
         }
     }
 }
+
+#[test]
+fn gates_pass_the_first_attack_of_either_polarity() {
+    for name in ["DigitalBlack", "PointyGuitar", "PunchyGuitar"] {
+        let (params, amplitude): (&[f32], f64) = if name == "DigitalBlack" {
+            (&[0., 1.], 0.01)
+        } else {
+            (&[0., 0.5, 0.5, 0.5, 0.5, 0.5, 1., 0., 0., 1.], 0.25)
+        };
+        for process in [Vst3::process, Vst3::process_f32] {
+            for sign in [1., -1.] {
+                let mut fx = load_small(find(name));
+                let mut left = [amplitude * sign; 12];
+                // Both channels should also stay open across the first crossing.
+                left[11] = -left[0];
+                let mut right = left.map(|v| -v);
+                process(&mut fx, 44100., params, &mut left, &mut right);
+                for (i, (l, r)) in left.into_iter().zip(right).enumerate() {
+                    let polarity = if i == 11 { -sign } else { sign };
+                    assert!(
+                        l * polarity > 0.009 && (l + r).abs() < 1e-6,
+                        "{name} {l} {r}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn open_guitar_gates_do_not_amplify_the_silence_guard() {
+    let controls = &[1., 1., 1., 1., 1., 1., 1., 0., 0., 1.];
+    for name in ["PointyGuitar", "PunchyGuitar"] {
+        for process in [Vst3::process, Vst3::process_f32] {
+            let mut fx = load_small(find(name));
+            process(
+                &mut fx,
+                44100.,
+                controls,
+                &mut [-0.25; 100],
+                &mut [-0.25; 100],
+            );
+            let mut left = [0.; 1024];
+            let mut right = left;
+            process(&mut fx, 44100., controls, &mut left, &mut right);
+            // Allow the short EQ tail to settle while the gate stays open.
+            assert!(left.iter().chain(&right).all(|x| x.is_finite()), "{name}");
+            let peak = left[10..]
+                .iter()
+                .chain(&right[10..])
+                .map(|x| x.abs())
+                .fold(0., f64::max);
+            assert!(peak < 1e-6, "{name} {peak}");
+        }
+    }
+}

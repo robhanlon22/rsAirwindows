@@ -9,13 +9,42 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    was_negative_l: bool,
-    zero_cross_l: i32,
-    gateroller_l: f64,
-    was_negative_r: bool,
-    zero_cross_r: i32,
-    gateroller_r: f64,
+    gates: [Gate; 2],
     noise: noise::Stereo,
+}
+
+#[derive(Debug, Default)]
+struct Gate {
+    negative_frames: u16,
+    hold: f64,
+}
+
+impl Gate {
+    fn process(&mut self, sample: f64, threshold: f64, release: f64) -> f64 {
+        // The last negative half-cycle sets the release time. A positive
+        // attack can open the gate before we have measured one.
+        self.negative_frames = if sample > 0.0 {
+            0
+        } else {
+            (self.negative_frames + 1).min(6000)
+        };
+        self.hold = if sample.abs() > threshold {
+            self.hold.max(f64::from(self.negative_frames.max(1)))
+        } else {
+            (self.hold - release).max(0.0)
+        };
+        if self.hold >= 1.0 {
+            return sample;
+        }
+        if self.hold == 0.0 {
+            // Here |sample| <= threshold <= 0.334. The old closed-gate
+            // cutoff always silenced 3*(1-cos(sample)) <= 1.5*threshold².
+            return 0.0;
+        }
+        // As the gate closes, fade into the original nonlinear response.
+        let shaped = (1.0 - sample.abs().cos()).copysign(sample);
+        sample * self.hold + shaped * (1.0 - self.hold)
+    }
 }
 
 impl Kernel<2> for State {
@@ -27,86 +56,38 @@ impl Kernel<2> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_thresh, control_dry_wet] = params;
-        let overallscale = math::scale(sample_rate);
-        let threshold = f64::powf(f64::from(control_thresh), 4.0) / 3.0 + 0.00018;
-        let release: f64 = 0.0064 / overallscale;
-        let wet = f64::from(control_dry_wet);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*left_sample, *right_sample);
-            let [mut input_sample_l, mut input_sample_r] = dry;
-            if input_sample_l > 0.0 {
-                if self.was_negative_l {
-                    self.zero_cross_l = 0;
-                }
-                self.was_negative_l = false;
-            } else {
-                self.zero_cross_l = i32::wrapping_add(self.zero_cross_l, 1);
-                self.was_negative_l = true;
-            }
-            if input_sample_r > 0.0 {
-                if self.was_negative_r {
-                    self.zero_cross_r = 0;
-                }
-                self.was_negative_r = false;
-            } else {
-                self.zero_cross_r = i32::wrapping_add(self.zero_cross_r, 1);
-                self.was_negative_r = true;
-            }
-            if self.zero_cross_l > 6000 {
-                self.zero_cross_l = 6000;
-            }
-            if self.zero_cross_r > 6000 {
-                self.zero_cross_r = 6000;
-            }
-            if f64::abs(input_sample_l) > threshold {
-                if self.gateroller_l < f64::from(self.zero_cross_l) {
-                    self.gateroller_l = f64::from(self.zero_cross_l);
-                }
-            } else {
-                self.gateroller_l -= release;
-            }
-            if f64::abs(input_sample_r) > threshold {
-                if self.gateroller_r < f64::from(self.zero_cross_r) {
-                    self.gateroller_r = f64::from(self.zero_cross_r);
-                }
-            } else {
-                self.gateroller_r -= release;
-            }
-            if self.gateroller_l < 0.0 {
-                self.gateroller_l = 0.0;
-            }
-            if self.gateroller_r < 0.0 {
-                self.gateroller_r = 0.0;
-            }
-            let mut gate: f64 = 1.0;
-            if self.gateroller_l < 1.0 {
-                gate = self.gateroller_l;
-            }
-            let mut bridgerectifier: f64 = 1.0 - f64::cos(f64::abs(input_sample_l));
-            if input_sample_l > 0.0 {
-                input_sample_l = input_sample_l * gate + bridgerectifier * (1.0 - gate);
-            } else {
-                input_sample_l = input_sample_l * gate - bridgerectifier * (1.0 - gate);
-            }
-            if gate == 0.0 && f64::abs(input_sample_l * 3.0) < threshold {
-                input_sample_l = 0.0;
-            }
-            gate = 1.0;
-            if self.gateroller_r < 1.0 {
-                gate = self.gateroller_r;
-            }
-            bridgerectifier = 1.0 - f64::cos(f64::abs(input_sample_r));
-            if input_sample_r > 0.0 {
-                input_sample_r = input_sample_r * gate + bridgerectifier * (1.0 - gate);
-            } else {
-                input_sample_r = input_sample_r * gate - bridgerectifier * (1.0 - gate);
-            }
-            if gate == 0.0 && f64::abs(input_sample_r * 3.0) < threshold {
-                input_sample_r = 0.0;
-            }
-            let mixed = math::mix(dry, [input_sample_l, input_sample_r], wet);
-            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
+        let [control, wet] = params.map(f64::from);
+        let threshold = control.powf(4.0) / 3.0 + 0.00018;
+        let release = 0.0064 / math::scale(sample_rate);
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let gated =
+                std::array::from_fn(|ch| self.gates[ch].process(dry[ch], threshold, release));
+            [*l, *r] = self.noise.output(math::mix(dry, gated, wet), precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Gate;
+
+    #[test]
+    fn a_positive_retrigger_opens_the_gate_without_shortening_a_longer_hold() {
+        let mut gate = Gate::default();
+        let mut run = |sample| gate.process(sample, 0.1, 0.5);
+        assert_eq!(run(0.2), 0.2);
+        let tail = run(0.05);
+        assert!(tail > 0. && tail < 0.05);
+        assert_eq!(run(0.2), 0.2);
+        for _ in 0..3 {
+            assert_eq!(run(-0.2), -0.2);
+        }
+        assert_eq!(run(0.2), 0.2);
+        for _ in 0..4 {
+            assert_eq!(run(0.05), 0.05);
+        }
+        assert_eq!(run(0.05), tail);
+        assert_eq!(run(0.05), 0.0);
     }
 }

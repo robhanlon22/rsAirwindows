@@ -440,6 +440,7 @@ fn reopening_the_desk_or_personality_retires_only_long_idle_filters() {
                 right.fill(0.);
                 process(&mut fx, 44100., on, &mut left, &mut right);
                 for lane in [&left, &right] {
+                    assert!(lane.iter().all(|sample| sample.is_finite()), "{name}");
                     let peak = lane.iter().copied().map(f64::abs).fold(0., f64::max);
                     if gap < 2048 {
                         assert!(peak > 0.01, "{name} lost a short tail at {gap}: {peak}");
@@ -476,6 +477,48 @@ fn one_frame_of_automation_cannot_wake_the_other_filter_bank() {
                     left.into_iter().chain(right).all(|x| x.abs() < 1e-6),
                     "{name} first bank={first_bank}: {left:?} {right:?}"
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn chimey_compression_recovers_when_the_whole_stack_has_been_idle() {
+    for (name, drive, level) in [("ChimeyGuitar", 1., 0.25), ("ChimeyGuitar2", 0.6, 0.4)] {
+        for process in [Vst3::process, Vst3::process_f32] {
+            let mut controls = [drive, 0.5, 0.5, 0.5, 0.5, 0.5, 1., 0., 0., 1.];
+            let mut fx = load_small(find(name));
+            let probe = |p: &mut Vst3<'static>, controls: &[f32]| {
+                let mut l = [0.25];
+                let mut r = [-0.25];
+                process(p, 44100., controls, &mut l, &mut r);
+                [l[0], r[0]]
+            };
+            let fresh = probe(&mut fx, &controls);
+            for gap in [2047, 2048] {
+                fx.reset();
+                let mut l: [f64; 1024] =
+                    std::array::from_fn(|i| if i % 2 == 0 { level } else { -level });
+                let mut r = l.map(|x| -x);
+                process(&mut fx, 44100., &controls, &mut l, &mut r);
+                controls[0] = 0.;
+                for len in [1024, gap - 1024] {
+                    l.fill(0.);
+                    r.fill(0.);
+                    process(&mut fx, 44100., &controls, &mut l[..len], &mut r[..len]);
+                }
+                controls[0] = drive;
+                let restored = probe(&mut fx, &controls);
+                for (start, end) in fresh.into_iter().zip(restored) {
+                    if gap < 2048 {
+                        assert!((start - end).abs() > 0.01, "{name} lost compression");
+                    } else {
+                        assert!(
+                            (start - end).abs() < 1e-6,
+                            "{name} fresh={start} restored={end}"
+                        );
+                    }
+                }
             }
         }
     }

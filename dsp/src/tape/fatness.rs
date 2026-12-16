@@ -49,29 +49,30 @@ impl Default for Filter {
 impl Filter {
     pub fn process(&mut self, input: [f64; 2], settings: Settings) -> [f64; 2] {
         let current = input.map(|x| (x * SCALE) as i32);
-        self.history[self.cursor] = current;
+        let cursor = self.cursor;
+        self.history[cursor] = current;
+        self.cursor = cursor.checked_sub(1).unwrap_or(self.history.len() - 1);
+        // A later tone change still needs every tap recorded at neutral.
+        if settings.balance == 0.0 {
+            return input;
+        }
         // At full depth 33 scaled samples can exceed an i32 under drive.
         let mut sum = current.map(i64::from);
         for &offset in &TAPS[..settings.taps] {
-            let pair = self.history[(self.cursor + offset) % self.history.len()];
+            let pair = self.history[(cursor + offset) % self.history.len()];
             for (total, sample) in sum.iter_mut().zip(pair) {
                 *total += i64::from(sample);
             }
         }
-        self.cursor = self.cursor.checked_sub(1).unwrap_or(self.history.len() - 1);
 
         // Truncate the signed average in fixed point. Adding a unit to
         // the quotient would feed a DC offset back into TapeDelay.
         let count = (settings.taps + 1) as i64;
-        let wet = settings.balance.abs();
+        // Lean subtracts the average at unity dry gain. Fat crossfades.
+        let dry = 1.0 - settings.balance.max(0.0);
         std::array::from_fn(|i| {
             let average = (sum[i] / count) as f64 / SCALE;
-            let tone = average * wet;
-            if settings.balance < 0.0 {
-                input[i] - tone
-            } else {
-                input[i] * (1.0 - wet) + tone
-            }
+            input[i] * dry + average * settings.balance
         })
     }
 }
@@ -79,6 +80,19 @@ impl Filter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn neutral_tone_records_the_oldest_tap() {
+        let mut filter = Filter::default();
+        let neutral = Settings::new(0.5, 0.0);
+        let impulse = [0.75 + 0.5 / SCALE, -0.5 - 0.5 / SCALE];
+        assert_eq!(filter.process(impulse, neutral), impulse);
+        for _ in 1..127 {
+            assert_eq!(filter.process([0.; 2], neutral), [0.; 2]);
+        }
+        let expected = impulse.map(|x| ((x * SCALE).trunc() / 33.).trunc() / SCALE);
+        assert_eq!(filter.process([0.; 2], Settings::new(1., 1.)), expected);
+    }
 
     #[test]
     fn each_delayed_sample_arrives_once_even_across_wrap() {
