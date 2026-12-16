@@ -2,6 +2,21 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## ADClip9 and Pockey on quiet input
+
+All three new [clipper](validation/host/tests/native/clip_timing.rs) and [quantizer](validation/host/tests/native/automation.rs) tests failed on the previous signed builds. A separate ADClip9 sweep covered 10,368 combinations of rate, drive, mode, Noise, input and control movement. Each run lasted 256 frames with the last 128 silent. The right channel received only silence.
+
+| Native VST3 check | Earlier build | Updated build |
+| --- | --- | --- |
+| Peak above 0.1 during or after an input of at most 0.001 | 1,968 of 6,912 runs | None. Maximum 0.008219 at 18 dB drive. |
+| Silent right channel above 0.001 | 2,592 of 10,368 runs | None. All zero. |
+| Drop Match from +18 to 0 dB after a 0.001 sample | 0.007943 | 0.001 |
+| Switch from +18 dB Boost to 0 dB ClipOnly after a 0.7 sample | Absolute output above 4.8 | Below 0.61 |
+
+ADClip9 preserves the one-frame delay. Match and ClipOnly use the drive that produced the queued sample. The maximum lift from that driven level follows [ClipOnly3’s threshold and ceiling](dsp/src/clip.rs). The ceiling alone could make a nearly silent input loud when Noise brought the threshold close to zero.
+
+At six rates in both precisions, 1,080 renders at the default Noise and Ceiling matched exactly, including clipped peaks. Of 4,320 fixed ADClip9 renders, the 1,944 that changed all used lower Noise. With nonzero input Pockey matched across all 17,694,720 stereo frames. The earlier quantizer turned the guard signal into an offset as high as 0.006743 on silence.
+
 ## Filter sweeps, intermittent bypass and reverb tails
 
 Nine [native regressions](validation/host/tests/native) failed on the previous signed builds. The new plug-ins passed them in both precisions. A separate sweep covered 1,628 silent schedules across 17 processors at 44.1 and 192 kHz. Previously 103 produced peaks above 0.001, including six in ZLowpass and ZNotch from the noise floor alone. None did after the changes.
@@ -713,7 +728,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 219 effects in the double and AU profile and 212 in the single profile, 223 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 220 effects in the double and AU profile and 213 in the single profile, 224 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

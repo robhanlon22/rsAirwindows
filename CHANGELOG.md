@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **ADClip9** keeps quiet samples quiet at low Noise. Changing Boost, Match or Mode no longer applies the new gain to the previous sample. The one-frame delay stays the same.
+- **Pockey** no longer turns silence on either channel into a constant offset at coarse DeRez settings.
+
 - **XHighpass** can close and reopen the limiter with Nuke at high Freq without starting a sustained tone. In the original X and Z filters, including XRegion and ZRegion, a briefly enabled stage can no longer replay an old note indefinitely. The original Z filters and both Region effects feed less noise into high gain.
 - **Dirt, Edge and Isolator** keep rapid cutoff changes from turning silent input into a loud tone. **XRegion and ZRegion** account for the gain of later bands when First or Last moves. Leave headroom when several bands line up at low frequencies.
 - **Infinity, Infinity2 and MatrixVerb** keep the reverb tail through fast Filter sweeps without the burst that could accompany a large cutoff change.

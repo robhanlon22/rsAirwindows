@@ -309,7 +309,7 @@ fn delays(name: &str) -> &'static [Edit] {
 
 fn quiet_inputs(name: &str) -> &'static [Edit] {
     match name {
-        "Deckwrecka" | "ToTape5" | "XBandpass" => &[QUIET_LEFT, QUIET_RIGHT],
+        "ADClip9" | "Pockey" | "Deckwrecka" | "ToTape5" | "XBandpass" => &[QUIET_LEFT, QUIET_RIGHT],
         "Dirt" | "Edge" => &[(
             "if (iirAmount < 0.00000001)",
             "if (iirAmount > 0.0 && iirAmount < 0.00000001)",
@@ -822,6 +822,32 @@ fn overload(name: &str) -> &'static [Edit] {
 
 fn levels(name: &str) -> &'static [Edit] {
     match name {
+        "ADClip9" => &[
+            (
+                "//end ClipOnly3 as a little, compressed chunk that can be dropped into code",
+                r"// One effect instance and one precision per reference process.
+                const double drive = mode == 2 ? match : inputGain;
+                static double previousDrive = drive;
+                // Match the maximum transition gain of the reference ClipOnly3.
+                const double expansion = 0.94 / 0.9085097;
+                const double delayedGain = previousDrive;
+                previousDrive = drive;
+                inputSampleL = std::clamp(inputSampleL, -(expansion*fabs(overshootL)), (expansion*fabs(overshootL)));
+                inputSampleR = std::clamp(inputSampleR, -(expansion*fabs(overshootR)), (expansion*fabs(overshootR)));",
+            ),
+            (
+                "inputSampleL /= match; inputSampleR /= match;",
+                "inputSampleL /= delayedGain; inputSampleR /= delayedGain;",
+            ),
+            (
+                "(inputSampleL-overshootL)/inputGain",
+                "(inputSampleL-overshootL)/delayedGain",
+            ),
+            (
+                "(inputSampleR-overshootR)/inputGain",
+                "(inputSampleR-overshootR)/delayedGain",
+            ),
+        ],
         // Keep the original gain before emphasis. The mono AU alone
         // repeats it after hysteresis, before the transient smoothing.
         "ToTape9Mono" => &[(

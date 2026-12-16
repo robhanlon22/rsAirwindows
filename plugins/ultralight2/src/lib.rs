@@ -89,9 +89,7 @@ impl Kernel<6> for State {
                 self.distance.push_f32(mixed, &depth);
             }
             // Both paths advance the seeds without dither.
-            noise::xorshift(&mut self.noise.left);
-            noise::xorshift(&mut self.noise.right);
-            noise::decorrelate(self.noise.left, &mut self.noise.right);
+            self.noise.advance_decorrelated();
             [*l, *r] = self.distance.frame();
         }
     }

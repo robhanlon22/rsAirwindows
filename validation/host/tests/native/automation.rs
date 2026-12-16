@@ -1,6 +1,7 @@
 //! Automation, overload recovery and latency regressions.
 use super::{find, load, load_small};
 use airwindows_catalog::CATALOG;
+use airwindows_host::Vst3;
 
 #[derive(Clone, Copy, Debug)]
 enum Sweep {
@@ -624,7 +625,7 @@ fn high_gain_and_bias_do_not_excite_silent_channels() {
 }
 #[test]
 fn changing_resolution_cannot_quantize_silence_to_a_full_step() {
-    for name in ["DeRez", "DeRez2"] {
+    for name in ["DeRez", "DeRez2", "Pockey"] {
         let desc = find(name);
         for single in [false, true] {
             for initial in [0.0, 1.0] {
@@ -647,6 +648,21 @@ fn changing_resolution_cannot_quantize_silence_to_a_full_step() {
                     }
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn a_quiet_pockey_channel_stays_quiet_while_the_other_is_driven() {
+    let mut p = load_small(find("Pockey"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        for level in [1., 0., 0.5] {
+            let mut l = [0.25; 1024];
+            let mut r = [0.; 1024];
+            render(&mut p, 44_100., &[0., level, 1.], &mut l, &mut r);
+            assert!(l.iter().any(|x| x.abs() > 0.01));
+            assert!(r.iter().all(|x| x.abs() < 1e-7), "DeRez {level}");
         }
     }
 }

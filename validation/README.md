@@ -104,6 +104,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Monitoring, Monitoring2 and Monitoring3 | Use adjacent input samples for Slew. Reset inactive listening paths on entry and preserve the headphone history across Cans levels. |
 | DeCrackle | Keep the original forward-writing arrays and a fixed center tap. Read the detector window around that tap, limit the minimum fade step, compare magnitudes for Surface and continue the normal path when monitoring removed clicks. |
 | BezEQ2 | Keep the full delay arrays and both interpolators. Read unscaled audio at the two crossover delays before applying the three independent band gains. |
+| ADClip9 | Use the preceding frame’s drive for Match and ClipOnly. Limit the lift of the pending sample to ClipOnly3’s ceiling divided by its threshold. Keep silence exact before clipping. |
+| Pockey | Remove the tiny positive input on silence before µ-law encoding. Keep the original quantization loop and held samples. |
 | ADClip8 | Retain the six C++ clipping stages and overshoot calculation. Delay the output of shorter paths and apply controls according to the age of each frame. |
 | Pop2 | Keep the previous dry sample at every mix setting, including full wet. |
 | ADClip7 | Preserve the first clipped transient across startup and each write wrap. Allow headroom for the second difference in the Float32 enhancement history. |

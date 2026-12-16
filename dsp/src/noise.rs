@@ -70,14 +70,20 @@ impl Stereo {
         self.finish(frame, precision, 5.5e-36)
     }
 
+    /// Advance both generators and separate nearby states without adding dither.
+    #[inline]
+    pub fn advance_decorrelated(&mut self) {
+        self.advance();
+        decorrelate(self.left, &mut self.right);
+    }
+
     #[inline]
     pub fn output_decorrelated(
         &mut self,
         frame: [f64; 2],
         precision: crate::Precision,
     ) -> [f64; 2] {
-        self.advance();
-        decorrelate(self.left, &mut self.right);
+        self.advance_decorrelated();
         self.finish(frame, precision, 3.553e-44)
     }
 

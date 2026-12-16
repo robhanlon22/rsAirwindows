@@ -220,7 +220,7 @@ pub struct SlewLimits {
 }
 
 impl SlewLimits {
-    pub fn clip_only3(spacing: u32) -> Self {
+    pub const fn clip_only3(spacing: u32) -> Self {
         Self {
             threshold: 0.9085097,
             ceiling: 0.94,

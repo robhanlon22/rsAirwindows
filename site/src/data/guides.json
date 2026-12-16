@@ -1,7 +1,7 @@
 {
   "ADClip7": "Try Atten mode on a drum bus with Boost at 0 dB. Raise Boost a decibel at a time. Atten takes the added gain back out after clipping so you can judge the snare attack. Set Enhance to zero to hear Soften alone.",
   "ADClip8": "Leave Ceiling at 0.883, choose Atten and raise Boost gradually. Switch to Clips to hear what crosses the input threshold. Lower Boost before trying Afterbr through Apothes, which stack two to six clipping stages. All modes take six samples, so you can switch without moving the beat.",
-  "ADClip9": "Set Mode to Match and use the Match knob to judge clipping without the added gain. Copy that dB value to Boost before switching to ClipOnly, since the difference monitor follows Boost.",
+  "ADClip9": "Lower Noise to start clipping at a lower level. Use Match to judge the effect at the original level. Copy its dB setting to Boost before switching to ClipOnly to hear what’s removed.",
   "ADT": "On a lead vocal, raise A Level from zero and adjust A Delay until the voice thickens without a distinct repeat. Add a quieter second double with B Level and a slightly longer B Delay.",
   "AQuickVoiceClip": "Loop a clipped word beside a clean one from the same recording. Lower Highpass from the default if the voice sounds thin, then check whether the harsh edge of the overloaded word has eased.",
   "Acceleration": "Loop a vocal phrase with a sharp S. Start with Limit at 0.32 and Dry/Wet at 1. Raise Limit in small steps until the S softens, then check that the quieter consonants still come through.",
@@ -332,7 +332,7 @@
   "PitchNasty": "Set Bend to zero and leave Note at −12 for a single octave drop. Hold a low note and move Grind to change the length of the repeating slice, listening for a second pitch in the glitches.",
   "PlatinumSlew": "Loop a sharp rimshot alongside a sustained cymbal and bring Slew up from zero. The limiter considers how the slope has been changing, so check the leading edge of each hit separately from the wash.",
   "PocketVerbs": "Set Gating to zero and compare Chamber, Spring and Tiled on a snare. Sweep Size up to about 0.69, where all delays reach their longest setting. Raise Gating until the tail ends before the next hit.",
-  "Pockey": "Raise DeFreq on a drum break until the hi-hats develop a pitched edge. Leave DeRez at zero for the initial 12-bit grain, then increase it to hear quieter hits break into coarser steps.",
+  "Pockey": "Raise DeFreq on a drum break until the hi-hats develop a pitched edge. Start at zero DeRez for 12-bit grain, then raise it to break quieter hits into coarser steps. A silent channel stays silent.",
   "Pockey2": "Set DeRez to 12 and raise DeFreq slowly on a loop with short drum fills. The sample hold changes in steps, so find a rhythm you like before lowering DeRez toward 8 for more grit.",
   "Podcast": "Loop a sentence that starts loudly and trails off. Bring Boost up until the last words are clear, then use Dry/Wet to restore some expression if the stacked compressors and final clipper flatten the delivery.",
   "PodcastDeluxe": "Check plosives and held vowels as you raise Boost on a spoken passage. The compressor stages also shift phase, so compare at matching loudness and listen for changes to the weight of the voice.",
