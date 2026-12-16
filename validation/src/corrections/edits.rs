@@ -6,6 +6,7 @@ const QUIET_RIGHT: (&str, &str) = ("inputSampleR = fpdR * 1.18e-17;", "inputSamp
 
 pub(super) fn for_processor(name: &str) -> impl Iterator<Item = &'static Edit> {
     [
+        block_state(name),
         reconstruction(name),
         envelopes(name),
         delays(name),
@@ -18,6 +19,40 @@ pub(super) fn for_processor(name: &str) -> impl Iterator<Item = &'static Edit> {
     ]
     .into_iter()
     .flatten()
+}
+
+fn block_state(name: &str) -> &'static [Edit] {
+    match name {
+        // Both constructors already initialize chaseMax. A local with the
+        // same name was shadowing the detector at the start of every call.
+        "Surge" => &[("double chaseMax = 0.0;", "")],
+        "SurgeMono" => &[("Float64 chaseMax = 0.0;", "")],
+        "kCosmos" => &[("double feedbackSum = 0.0;", "")],
+        "Fracture2" => &[
+            ("double density = (densityA*temp)+(densityB*(1.0-temp));",
+            "double density = densityA == densityB ? densityA : (densityA*temp)+(densityB*(1.0-temp));"),
+            ("double threshold = (thresholdA*temp)+(thresholdB*(1.0-temp));",
+            "double threshold = thresholdA == thresholdB ? thresholdA : (thresholdA*temp)+(thresholdB*(1.0-temp));"),
+            ("double output = (outputA*temp)+(outputB*(1.0-temp));",
+            "double output = outputA == outputB ? outputA : (outputA*temp)+(outputB*(1.0-temp));"),
+            ("double wet = (wetA*temp)+(wetB*(1.0-temp));",
+            "double wet = wetA == wetB ? wetA : (wetA*temp)+(wetB*(1.0-temp));"),
+        ],
+        // Use the existing per-lane limit fields for the next target.
+        // Re-arm only the polarity whose threshold changed.
+        "OneCornerClip" => &[
+            ("double inputGain = pow(10.0,(((A*36.0)-12.0)/20.0));",
+             "double inputGain = A == 1.0f/3.0f ? 1.0 : pow(10.0,(((A*36.0)-12.0)/20.0));"),
+            ("if (voicing == 0.618)", "if (D == 0.618f)"),
+            ("double posTargetL = posThreshold;", "double &posTargetL = limitPosL;"),
+            ("double posTargetR = posThreshold;", "double &posTargetR = limitPosR;
+             if (posThreshold != previousPos) previousPos = posTargetL = posTargetR = posThreshold;"),
+            ("double negTargetL = negThreshold;", "double &negTargetL = limitNegL;"),
+            ("double negTargetR = negThreshold;", "double &negTargetR = limitNegR;
+             if (negThreshold != previousNeg) previousNeg = negTargetL = negTargetR = negThreshold;"),
+        ],
+        _ => &[],
+    }
 }
 
 // Upstream writes the two-thirds point into the first slot, but
@@ -394,7 +429,7 @@ fn quantization(name: &str) -> &'static [Edit] {
 
 fn channels(name: &str) -> &'static [Edit] {
     match name {
-        "Shape" => &[(
+        "Shape" | "PurestWarm2" => &[(
             "fixA[fix_sL1] = 0.0;\n\tfixA[fix_sL2] = 0.0;\n\tfixA[fix_sR1] = 0.0;\n\tfixA[fix_sR2] = 0.0;",
             "// The filter starts at zero once per instance.",
         )],

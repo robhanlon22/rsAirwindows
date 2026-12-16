@@ -68,13 +68,12 @@ pub struct Surge {
     chase: Chase,
     slope: f64,
     level: f64,
+    // The next frame uses the last maximum even across a host callback.
     maximum: f64,
 }
 impl Dynamics<2> for Surge {
     type Settings = Settings;
     fn prepare<const N: usize>(&mut self, rate: f64, &[surge, wet]: &[f32; 2]) -> Settings {
-        // Only the maximum starts over at a block boundary.
-        self.maximum = 0.0;
         let intensity = (1.0 - (1.0 - f64::from(surge)).powf(2.0)) * 0.7;
         Settings::new(rate, intensity, intensity, wet)
     }

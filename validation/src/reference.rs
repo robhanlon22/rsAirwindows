@@ -150,7 +150,8 @@ fn write_vst(
         b"}\n#undef __Gain_H\n#undef THREEBYTHREE\n#undef FOURBYFOUR\n#undef SIXBYSIX\n",
     )?;
     let signal = match name {
-        "kAlienSpaceship" | "kStation" | "kCathedral4" | "kCathedral5" | "VerbSixes" => "tail",
+        "kAlienSpaceship" | "kStation" | "kCathedral4" | "kCathedral5" | "kCosmos"
+        | "VerbSixes" => "tail",
         "AverMatrix" => "inverted",
         "Ultralight3" => "bypass",
         "PocketVerbs" => "room",

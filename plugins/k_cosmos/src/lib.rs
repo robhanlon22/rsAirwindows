@@ -116,6 +116,7 @@ impl EarlyFilter {
 struct Feedback {
     current: [Row; 2],
     previous: [Row; 2],
+    level: f64,
 }
 
 impl Feedback {
@@ -133,7 +134,7 @@ impl Feedback {
         send
     }
 
-    fn return_taps(&mut self, taps: [Row; 2]) -> f64 {
+    fn return_taps(&mut self, taps: [Row; 2]) {
         let [mut l, mut r] = taps.map(diffuse_five);
         // Only the first return crosses to the opposite channel.
         std::mem::swap(&mut l[0], &mut r[0]);
@@ -143,7 +144,7 @@ impl Feedback {
             level += a.abs();
             level += b.abs();
         }
-        level
+        self.level = level;
     }
 }
 
@@ -156,15 +157,12 @@ struct Room {
     feedback: Feedback,
 }
 
-// The level detector restarts at each host block. The return taps and
-// averaging history continue across blocks, including filter changes.
 struct Block {
     predelay: usize,
     filter: Filter,
     tone: f32,
     early_mix: f64,
     regen_max: f64,
-    level: f64,
 }
 
 impl Room {
@@ -176,15 +174,15 @@ impl Room {
         self.feedback = Feedback::default();
     }
 
-    fn reflect(&mut self, input: Frame, block: &mut Block) -> Frame {
+    fn reflect(&mut self, input: Frame, block: &Block) -> Frame {
         let delayed = self.predelay.process(input, block.predelay);
         let early = self.early.process(delayed.map(|x| [x; 5])).map(sum);
         let [l, r] = self.filter.process(early, &block.filter);
-        let attenuation = (block.level * 1e-5 + l.abs() + r.abs()) * 3e-5;
+        let attenuation = (self.feedback.level * 1e-5 + l.abs() + r.abs()) * 3e-5;
         let regen = (block.regen_max - attenuation).max(0.0);
         let sends = self.feedback.excite([l, r], regen, block.tone);
         let taps = self.tail.process(sends);
-        block.level = self.feedback.return_taps(taps);
+        self.feedback.return_taps(taps);
         std::array::from_fn(|i| sum(taps[i]) + early[i] * block.early_mix)
     }
 }
@@ -232,13 +230,12 @@ impl Kernel<6> for State {
             desired / (2.0 / scale.powf(0.5 - remainder))
         }
         .clamp(0.0005, 1.0);
-        let mut block = Block {
+        let block = Block {
             predelay: Predelay::length(predelay, &Clock::legacy(self.step)),
             filter: Filter::new(tone),
             tone,
             early_mix: f64::from(early),
             regen_max: (1.0 - (1.0 - f64::from(regen)).powf(3.0)) * 0.000321,
-            level: 0.0,
         };
         let wet = f64::from(wet);
         for (l, r, ramp) in ramp::frames(left, right) {
@@ -247,7 +244,7 @@ impl Kernel<6> for State {
             let pair = [dry[0] + self.previous[0], dry[1] + self.previous[1]];
             self.previous = dry;
             if let Some(input) = self.clock.accumulate(pair, step, 1.0, reset) {
-                self.clock.push(self.room.reflect(input, &mut block));
+                self.clock.push(self.room.reflect(input, &block));
             }
             let frame = self.clock.interpolate(1.0, 0.125);
             let output = std::array::from_fn(|ch| frame[ch] * wet + dry[ch] * (1.0 - wet));

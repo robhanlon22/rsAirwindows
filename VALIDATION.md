@@ -2,6 +2,14 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Block continuity
+
+[These tests](catalog/tests/continuity.rs) send two different tones to each channel with one silent block between phrases. After a common first block, they compare 1,024-frame buffers with chunks of 1, 31 and 257 frames at steady settings. All six processors now return identical samples in each precision. Genuine changes to Fracture2 Drive still ramp across the block.
+
+In a separate 24-block comparison, switching from 1,024 frames to one changed Surge and SurgeMono by as much as 1.94 at 44.1 kHz and PurestWarm2 by 0.54 at 192 kHz. The first kCosmos difference above the C++ tolerance at 44.1 kHz fell on frame 15,503, beyond the old test. Its reference now includes 32,768 extra frames of decay.
+
+Of 5,700 optimized renders at five rates, 46 changed across kCosmos, OneCornerClip, PurestWarm2, Surge and SurgeMono. Shape now shares the low-pass code with PurestWarm2 and matched bit for bit. Fracture2 needed a separate steady drive test with a 257-frame buffer to expose the rounding error. All reported latencies matched.
+
 ## Level detector windows
 
 [Independent tests](catalog/tests/envelopes.rs) check the recent input levels without relying on the C++ generator. Before the fixes, PowerSag2 at maximum Range and Inv/Wet returned a steady 0.5 input at 0.5. One step below maximum it returned about 0.0078. Now the longest window settles at 0.0078125. A Range change reads the new window on the first frame, including after overload.
@@ -251,12 +259,12 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 | Optimized Rust path | Effects within 1e-7 | Exact effects | Cases | Stereo frames | Peak error |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Double plus AU-only kernels at native precision | 567/567 | 542 | 2,835 | 13,471,805 | 6.4449e-10 |
-| Single | 540/540 | 539 | 2,700 | 12,869,300 | 2.9802e-8 |
+| Double plus AU-only kernels at native precision | 567/567 | 542 | 2,835 | 13,635,645 | 6.4449e-10 |
+| Single | 540/540 | 539 | 2,700 | 13,033,140 | 2.9802e-8 |
 
 All 5,535 cases passed in the debug build. Only PowerSag2 had any rounding difference, with a peak of `2.2204e-16` between the tree of partial sums and the independent linear sum in the C++ test host. The tests cover 44.1 kHz with defaults, 48, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 82 effects in the double and AU profile and 83 in the single profile, 86 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 88 effects in the double and AU profile and 88 in the single profile, 92 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

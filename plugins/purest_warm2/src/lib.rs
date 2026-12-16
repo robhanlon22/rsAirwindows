@@ -1,9 +1,5 @@
 //! PurestWarm2 · Airwindows (MIT)
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::approx_constant,
-    reason = "Keep the rounded coefficients used by the original processor"
-)]
 
 use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, biquad, noise};
 
@@ -19,6 +15,7 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 
 #[derive(Default)]
 struct State {
+    filter: biquad::Ultrasonic,
     noise: noise::Stereo,
 }
 
@@ -36,13 +33,10 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let [positive, negative] = params.map(f64::from);
-        // The original resets its ultrasonic filter at each block boundary.
-        let mut lowpass = biquad::Stereo::default();
-        lowpass.tune_lowpass((25000.0 / rate).min(0.49), 0.70710678);
-
+        self.filter.configure(rate);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let filtered = [lowpass.left(input[0]), lowpass.right(input[1])];
+            let filtered = self.filter.process(input);
             let output = filtered.map(|mut x| {
                 if x > 0.0 {
                     x = warm(x, positive);

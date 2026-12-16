@@ -1,9 +1,5 @@
 //! Shape · Airwindows (MIT)
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::approx_constant,
-    reason = "Keep the rounded coefficients used by the original processor"
-)]
 
 use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, biquad, noise};
 
@@ -16,7 +12,7 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
 
 #[derive(Default)]
 struct State {
-    filter: biquad::Stereo,
+    filter: biquad::Ultrasonic,
     noise: noise::Stereo,
 }
 
@@ -72,14 +68,11 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let curve = Curve::new(*params);
-        self.filter
-            .tune_lowpass((25000.0 / rate).min(0.49), 0.70710678);
+        self.filter.configure(rate);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let frame = [
-                curve.apply(input[0], self.filter.left(input[0])),
-                curve.apply(input[1], self.filter.right(input[1])),
-            ];
+            let filtered = self.filter.process(input);
+            let frame = std::array::from_fn(|i| curve.apply(input[i], filtered[i]));
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

@@ -243,7 +243,17 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         "PunchyGuitar" => Some(("bip[bip_total][12]", "bip[bip_total][16]")),
         _ if profile.upstream => None,
         // Initialize each instance once so its filters survive block boundaries.
-        "Shape" => Some(("double fixA[fix_total];", "double fixA[fix_total] = {};")),
+        "Shape" | "PurestWarm2" => {
+            Some(("double fixA[fix_total];", "double fixA[fix_total] = {};"))
+        }
+        "OneCornerClip" => Some((
+            "double lastSampleL;",
+            "double lastSampleL; double previousPos = 0.0, previousNeg = 0.0;",
+        )),
+        "kCosmos" => Some((
+            "double feedbackAL;",
+            "double feedbackAL; double feedbackSum = 0.0;",
+        )),
         // Mirrored writes need twice the ring length, including the full pitch sweep.
         "StarChild" | "StarChild2" => Some(("double d[45102];", "double d[65536] = {};")),
         _ => None,
