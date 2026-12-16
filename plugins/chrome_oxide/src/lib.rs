@@ -27,7 +27,9 @@ struct Channel {
 impl Channel {
     fn split(&mut self, x: f64, bank: usize, amount: f64, glitch: f64) -> (f64, f64) {
         let high = console::channel::highpass(x, &mut self.high[bank], amount);
-        let factor = high.abs() * glitch;
+        // The multiplier is squared. Leave up to 2x correction alone
+        // and keep it below 8x before it reaches the bass filter.
+        let factor = clip::soft_limit(high.abs() * glitch, std::f64::consts::SQRT_2);
         let bass = x - high * factor * factor;
         self.low[bank] = self.low[bank] * (1.0 - amount) + bass * amount;
         (self.low[bank], high)

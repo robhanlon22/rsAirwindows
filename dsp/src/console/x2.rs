@@ -522,6 +522,16 @@ impl Output {
             .process(frame, [self.low_freq.at(ramp), self.high_freq.at(ramp)])
     }
 
+    /// Standalone preamps keep up to 8x clean trim. Several EQ boosts,
+    /// compressor make-up and the fader can stack before the first attack.
+    // The filter and fader share the caller's ramp in this per-frame path.
+    #[inline(always)]
+    pub fn preamp(&mut self, frame: [f64; 2], ramp: Ramp) -> [f64; 2] {
+        let filtered = self.filter(frame, ramp);
+        let gain = self.gain(ramp);
+        filtered.map(|x| clip::soft_limit(x * gain, 8.0))
+    }
+
     #[inline]
     pub fn gain(&self, ramp: Ramp) -> f64 {
         self.fader.gain(ramp)

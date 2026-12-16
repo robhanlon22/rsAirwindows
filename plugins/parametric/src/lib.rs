@@ -3,7 +3,7 @@
 
 use airwindows_dsp::{
     Descriptor, Kernel, Parameter, Precision,
-    filters::parametric::{Band, Tuning},
+    filters::parametric::{self, Band, Tuning},
     noise,
 };
 
@@ -65,7 +65,8 @@ impl Kernel<10> for State {
             a.bound::<16>();
             b.bound::<16>();
             c.bound::<16>();
-            let frame = std::array::from_fn(|i| input[i] + (high[i] + mid[i] + low[i]) * wet);
+            let bands = std::array::from_fn(|i| high[i] + mid[i] + low[i]);
+            let frame = parametric::mix(input, bands, wet);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

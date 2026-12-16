@@ -117,8 +117,7 @@ impl Kernel<25> for State {
                 let gain = self.detectors[ch].gain(input[ch].abs(), &dynamics);
                 frame[ch] * gain
             });
-            let gain = self.output.gain(ramp);
-            let output = self.output.filter(compressed, ramp).map(|x| x * gain);
+            let output = self.output.preamp(compressed, ramp);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

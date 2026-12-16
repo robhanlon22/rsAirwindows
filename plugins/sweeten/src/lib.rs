@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use airwindows_dsp::console::Average;
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clip, math, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor =
@@ -36,7 +36,8 @@ impl Kernel<1> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let filtered = smooth(&mut self.pre[..stages], input);
-            let harmonic = filtered.map(|x| x * x * amount);
+            // A large square can otherwise be replayed by every postfilter.
+            let harmonic = filtered.map(|x| clip::soft_limit(x * x * amount, 8.0));
             let correction = smooth(&mut self.post[..stages], harmonic);
             let output = std::array::from_fn(|i| input[i] - correction[i]);
             [*l, *r] = self.noise.output(output, precision);

@@ -2,6 +2,23 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Resonant boosts and nonlinear overload
+
+The [overload tests](catalog/tests/overload.rs) cover both precisions, including dry and half-wet comparisons and a 0.25 peak input below the nonlinear guard thresholds. An offline sweep used 257-frame blocks, seven control settings, six signals and rates of 44.1 and 192 kHz. These are the highest measured absolute samples with a full-scale input.
+
+| Processor | Before | After | Worst trigger |
+| --- | ---: | ---: | --- |
+| Air3, Air4 | 311.55 | 15.79 | Two positive then two negative samples at 192 kHz |
+| Stonefire | 291.35 | 15.78 | Same waveform at 192 kHz |
+| ConsoleHPre | 183.14 | 15.65 | Polarity reversal at 192 kHz |
+| Parametric | 148.66 | 16.57 | Polarity reversal at 192 kHz |
+| BiquadStack | 65.21 | 16.00 | Polarity reversal at 44.1 kHz |
+| ChromeOxide | 12.82 | 3.52 | Polarity reversal at 192 kHz |
+
+**These outputs can still clip the next insert.** The two EQs limit only their parallel return. With an intentionally overloaded 256× input, peak output dropped from 211 million to 1,332 in ChromeOxide, from 2.1 million to 256 in Density3, and from 65,792 to 272 in Sweeten. The latter two retain their standard full-scale responses.
+
+After 32 driven blocks and 992 silent blocks, the highest remaining peak through the next 1,048 silent blocks was below 0.000019 across these effects and ConsoleX2Pre. Returning to defaults for another eight silent blocks kept peaks below 0.000001. In the optimized comparison, 46 of 5,700 renders changed across Air3, Air4, Stonefire, ChromeOxide and Parametric. All latency values matched. The C++ reference cases stayed within tolerance without changing their source.
+
 ## Cutoff automation and idle poles
 
 At 192 kHz, the [filter tests](catalog/tests/console_filters.rs) feed a steady level, lower the cutoff and switch to silence or a tone. With Hipass at 0.001, Cabs2 still added −0.5 to a 0.125 peak tone after 65,536 frames. At Lowpass 0.01, the output stayed at +0.5. In a longer run of the same test across ten processors and both precisions, the largest silent peak in the last 2,048 frames was below 0.000000082. The largest offset on the tone after moving the high-pass control was below 0.000000001.
