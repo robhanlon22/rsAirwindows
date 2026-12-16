@@ -213,3 +213,38 @@ fn compresaturator_at_full_expand_keeps_the_current_peak() {
         }
     }
 }
+
+#[test]
+fn a_desk_retires_the_first_sample_like_any_other() {
+    for (name, params, window, capacity) in [
+        ("TransDesk", &[][..], 3, 9),
+        ("TubeDesk", &[], 549, 2450),
+        ("Desk4", &[0., 0., 0.5, 0., 1., 1.], 1, 4900),
+    ] {
+        let mut p = load_small(find(name));
+        for process in [Vst3::process, Vst3::process_f32] {
+            // Two pulses, one detector window apart. Shift the right side
+            // by a frame so that only the left pulse hits the old wrap.
+            for start in [0, capacity + 1, 2 * (capacity + 1)] {
+                p.reset();
+                let end = start + window;
+                let mut l = vec![2f64.powi(-30); end + 2];
+                let mut r = l.clone();
+                l[start] = 1.;
+                l[end] = 1.;
+                r[start + 1] = 1.;
+                r[end + 1] = 1.;
+                for (x, y) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
+                    process(&mut p, 44_100., params, x, y);
+                }
+                assert!(l[end] > 0.5);
+                assert!(
+                    (l[end] - r[end + 1]).abs() < 1e-6,
+                    "{name} at {start}: {} vs {}",
+                    l[end],
+                    r[end + 1]
+                );
+            }
+        }
+    }
+}

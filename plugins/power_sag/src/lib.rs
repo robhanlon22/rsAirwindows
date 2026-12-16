@@ -10,15 +10,13 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 const SPAN: usize = 4000;
 #[derive(Default)]
 struct State {
-    supplies: [sag::Supply<SPAN>; 2],
+    supply: sag::StereoSupply<SPAN>,
     noise: noise::Stereo,
 }
 
 impl Kernel<2> for State {
     fn reset(&mut self) {
-        for supply in &mut self.supplies {
-            supply.reset();
-        }
+        self.supply.reset();
         self.noise = noise::Stereo::default();
     }
 
@@ -35,8 +33,7 @@ impl Kernel<2> for State {
         let delay = (speed.powf(2.0) * 3900.0) as usize + 1;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let frame =
-                std::array::from_fn(|ch| self.supplies[ch].apply(dry[ch], delay, intensity));
+            let frame = self.supply.apply(dry, delay, intensity);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

@@ -278,6 +278,18 @@ fn envelopes(name: &str) -> &'static [Edit] {
             "if (gcount < 0 || gcount > 499) {gcount = 499;}",
             "if (gcount < 0 || gcount >= 499) {gcount = 498;}",
         )],
+        "TransDesk" => &[(
+            "if (gcount < 0 || gcount > 9) {gcount = 9;}",
+            "if (gcount < 0 || gcount >= 9) {gcount = 8;}",
+        )],
+        "TubeDesk" => &[(
+            "if (gcount < 0 || gcount > 2450) {gcount = 2450;}",
+            "if (gcount < 0 || gcount >= 2450) {gcount = 2449;}",
+        )],
+        "Desk4" => &[(
+            "if (gcount < 0 || gcount > 4900) {gcount = 4900;}",
+            "if (gcount < 0 || gcount >= 4900) {gcount = 4899;}",
+        )],
         "PowerSag" => &[(
             "if (gcount < 0 || gcount > 4000) {gcount = 4000;}",
             "if (gcount < 0 || gcount >= 4000) {gcount = 3999;}",

@@ -1,4 +1,4 @@
-//! Desk-family slew saturation and optional level-dependent drive.
+//! Desk-family slew saturation.
 use crate::clip::SINE_LIMIT;
 
 #[derive(Debug)]
@@ -45,58 +45,5 @@ impl Desk {
         let mixed = self.output - self.slew * comb * response.comb;
         self.slew = slew;
         saturate(mixed * response.gain) / response.gain
-    }
-}
-
-#[derive(Debug)]
-pub struct Envelope<const SIZE: usize> {
-    history: Box<[[f64; 2]]>,
-    cursor: usize,
-    level: [f64; 2],
-}
-
-impl<const SIZE: usize> Default for Envelope<SIZE> {
-    fn default() -> Self {
-        Self {
-            history: vec![[0.0; 2]; SIZE].into_boxed_slice(),
-            cursor: 0,
-            level: [0.0; 2],
-        }
-    }
-}
-
-impl<const SIZE: usize> Envelope<SIZE> {
-    pub fn clear(&mut self) {
-        self.history.fill([0.0; 2]);
-        self.cursor = 0;
-        self.level = [0.0; 2];
-    }
-
-    pub fn apply(&mut self, frame: [f64; 2], offset: usize, intensity: f64) -> [f64; 2] {
-        let incoming = frame.map(|x| x.abs() * intensity);
-        self.history[self.cursor % SIZE] = incoming;
-        let leaving = self.history[(self.cursor + offset) % SIZE];
-        self.cursor = if self.cursor == 0 {
-            SIZE
-        } else {
-            self.cursor - 1
-        };
-        std::array::from_fn(|i| {
-            let level = &mut self.level[i];
-            *level += incoming[i] / offset as f64;
-            *level -= leaving[i] / offset as f64;
-            *level -= 1e-6;
-            let clamp = (1.0 - (*level - 1.0).max(0.0)).max(0.5);
-            *level = level.clamp(0.0, 1.0);
-            let thickness = (1.0 - *level) * 2.0 - 1.0;
-            let amount = thickness.abs();
-            let phase = frame[i].abs().min(SINE_LIMIT);
-            let shaped = if thickness > 0.0 {
-                phase.sin()
-            } else {
-                1.0 - phase.cos()
-            };
-            (frame[i] * (1.0 - amount) + shaped.copysign(frame[i]) * amount) * clamp
-        })
     }
 }

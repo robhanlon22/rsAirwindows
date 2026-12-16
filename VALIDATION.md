@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Desk detector timing
+
+Desk4, TransDesk and TubeDesk wrote the first two frames to the same history slot at each wrap. Only one of the two levels would leave the detector. With two equal pulses one detector window apart, shifting one channel by a frame changed the second pulse by up to 0.0672 in Desk4, 0.00228 in TransDesk and 0.00023 in TubeDesk. The [native test](validation/host/tests/native/envelopes.rs) checks agreement within 0.000001 at startup and on two later wraps.
+
+These three effects and PowerSag now use one stereo history with independent levels. The [unit test](dsp/src/sag.rs) compares it with two mono detectors at every window length in a small ring, with a changing window and after resets. The supply still loses a fixed amount each frame. Changing the window does not recompute the accumulated level.
+
 ## Square roots and silent inputs
 
 With a full-scale input on one side and silence on the other, LRConvolve2 at minimum Soar produced peaks of 0.0132 on **both** sides. SweetWide at minimum Soar and Un/Wide reached 0.0066 on the silent side. A fully driven SquareRoot reached 0.00178 with no input at all. Each processor used to take a square root after adding a small positive signal to silence.
@@ -667,7 +673,7 @@ Of 5,700 optimized renders at five rates, 46 changed across kCosmos, OneCornerCl
 
 [PowerSag2](plugins/power_sag2/src/lib.rs) keeps a tree of stereo sums. Writing one frame updates 14 ancestors. A direct sum test checks every width from 1 to 16,384 before and after wrap. Storage rose from 256 to 512 KiB. In a local optimized benchmark at 192 kHz, alternating all controls between their endpoints took 0.88% of the available time for one-frame calls, up from 0.43%. For 32-frame calls the median was 0.39%, up from 0.15%.
 
-[BrassRider](plugins/brass_rider/src/lib.rs) now removes exactly what each reading added and limits gain at the output. A quiet probe of 0.001 after a dry passage previously returned −0.00262 with the detector disabled and the mix fully wet. It now stays below 0.0000001. PowerSag, Logical4, Cabs and BussColors4 use the same [leaky detector](dsp/src/sag.rs) with their own window sizes and discharge rates. Inactive Logical4 stages continue to advance their clocks.
+[BrassRider](plugins/brass_rider/src/lib.rs) now removes exactly what each reading added and limits gain at the output. A quiet probe of 0.001 after a dry passage previously returned −0.00262 with the detector disabled and the mix fully wet. It now stays below 0.0000001. PowerSag, Logical4, Cabs and BussColors4 use [leaky detectors](dsp/src/sag.rs) with their own window sizes and discharge rates. Inactive Logical4 stages continue to advance their clocks.
 
 All four signal regressions failed before the changes and passed afterward. Only these six processors changed across 5,700 optimized renders. Every latency value matched. The 570-processor allocation test also passed during processing, automation and reset.
 
@@ -917,7 +923,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 228 effects in the double and AU profile and 220 in the single profile, 232 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 235 effects in the double and AU profile and 227 in the single profile, 239 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 
