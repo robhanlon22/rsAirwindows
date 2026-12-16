@@ -1,5 +1,5 @@
 //! Position and slope filters shared by the consoles and guitar processors.
-use crate::{math, stages::Depth};
+use crate::{math, stages::DampedDepth};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Pole {
@@ -39,8 +39,8 @@ impl Pole {
     }
 
     pub(crate) fn attenuate(&mut self, gain: f64) {
-        self.position *= gain;
-        self.angle *= gain;
+        self.position = crate::noise::flush_tiny(self.position * gain);
+        self.angle = crate::noise::flush_tiny(self.angle * gain);
     }
 
     #[inline]
@@ -100,45 +100,58 @@ impl StereoCuts {
 #[derive(Debug, Default)]
 pub(crate) struct VariableCut {
     poles: [Pole; 28],
-    depth: Depth<28>,
+    depth: DampedDepth<28, 1>,
+    active: bool,
 }
 impl VariableCut {
-    fn stages(&mut self, count: usize) -> &mut [Pole] {
-        self.depth.active(&mut self.poles, count, 1)
+    pub(crate) fn prepare(&mut self, count: usize, frames: usize, quiet: usize) {
+        self.depth
+            .prepare(&mut self.poles, count, frames, [quiet], |pole, _, gain| {
+                pole.attenuate(gain);
+            });
+    }
+
+    fn stages(&mut self) -> &mut [Pole] {
+        self.active = true;
+        &mut self.poles[..self.depth.active_count()]
     }
 
     pub(crate) fn reset(&mut self) {
         self.poles.fill(Pole::default());
-        self.depth = Depth::default();
+        self.depth = DampedDepth::default();
+        self.active = false;
     }
 
     fn bypass(&mut self) {
-        if self.depth.active_count() != 0 {
-            self.reset();
+        if self.active {
+            // The cutoff can move back into range in this block.
+            // Keep the depth selected at the block boundary.
+            self.poles.fill(Pole::default());
+            self.active = false;
         }
     }
 
     #[inline]
-    pub(crate) fn highpass(&mut self, mut sample: f64, frequency: f64, count: usize) -> f64 {
+    pub(crate) fn highpass(&mut self, mut sample: f64, frequency: f64, weight: f64) -> f64 {
         if frequency <= 0.0 {
             self.bypass();
             return sample;
         }
         let mut low = sample;
-        for pole in self.stages(count) {
+        for pole in self.stages() {
             low = pole.cut(low, frequency);
-            sample -= low * (1.0 / count as f64);
+            sample -= low * weight;
         }
         sample
     }
 
     #[inline]
-    pub(crate) fn lowpass(&mut self, mut sample: f64, frequency: f64, count: usize) -> f64 {
+    pub(crate) fn lowpass(&mut self, mut sample: f64, frequency: f64) -> f64 {
         if frequency >= 1.0 {
             self.bypass();
             return sample;
         }
-        for pole in self.stages(count) {
+        for pole in self.stages() {
             sample = pole.cut(sample, frequency);
         }
         sample
@@ -149,7 +162,7 @@ impl VariableCut {
 #[derive(Debug)]
 pub struct Bank {
     poles: [Pole; 35],
-    depth: Depth<35>,
+    depth: DampedDepth<35, 1>,
     frequency: f64,
     weight: f64,
 }
@@ -160,7 +173,7 @@ impl Default for Bank {
             poles: [Pole::default(); 35],
             frequency: 0.,
             weight: 0.,
-            depth: Depth::default(),
+            depth: DampedDepth::default(),
         }
     }
 }
@@ -175,19 +188,10 @@ impl Bank {
         self.frequency = frequency;
         self.weight = 1.0 / depth;
         let count = (depth.ceil() as usize).min(self.poles.len());
-        if quiet == 0 {
-            self.depth.active(&mut self.poles, count, frames);
-            return;
-        }
-        // A single frame of higher cutoff can keep a skipped pole from
-        // expiring. Let it release during sustained silence on this channel.
-        let (_, idle) = self.depth.split(&mut self.poles, count, frames);
-        if !idle.is_empty() {
-            let gain = crate::stages::release_gain(quiet);
-            for pole in idle {
+        self.depth
+            .prepare(&mut self.poles, count, frames, [quiet], |pole, _, gain| {
                 pole.attenuate(gain);
-            }
-        }
+            });
     }
 
     /// Return the high-pass residual and the last low-pass output.
@@ -271,11 +275,14 @@ mod tests {
     fn variable_cut_keeps_a_briefly_idle_stage_until_the_timeout() {
         for idle in [1, 2047, 2048] {
             let mut filter = VariableCut::default();
-            filter.lowpass(0.25, 0.5, 2);
+            filter.prepare(2, 1, 0);
+            filter.lowpass(0.25, 0.5);
+            filter.prepare(1, idle, 0);
             for _ in 0..idle {
-                filter.lowpass(0., 0.5, 1);
+                filter.lowpass(0., 0.5);
             }
-            let stage = &filter.stages(2)[1];
+            filter.prepare(2, 1, 0);
+            let stage = &filter.stages()[1];
             assert_eq!(stage.position == 0., idle == 2048);
             assert_eq!(stage.angle == 0., idle == 2048);
         }

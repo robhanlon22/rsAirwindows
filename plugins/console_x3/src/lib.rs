@@ -32,7 +32,7 @@ impl Kernel<22> for State {
     ) {
         let [controls @ .., pan, fader] = *params;
         let output = console::purest::pan(f64::from(fader).powf(2.0), pan);
-        let settings = Strip::<2>::settings(rate, &controls, output);
+        let settings = self.strip.prepare(rate, &controls, output, [left, right]);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.high_gain_input(*l, *r);
             let frame = self.strip.process(input, &settings);

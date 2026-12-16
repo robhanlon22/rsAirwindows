@@ -300,3 +300,49 @@ fn bypassed_lowpass_is_independent_of_depth() {
         }
     }
 }
+
+#[test]
+fn sparse_filter_depth_does_not_preserve_a_silent_note() {
+    for name in ["ConsoleX3", "ConsoleX3Mono"] {
+        let mut controls: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+        controls[13] = 0.5; // Neutral channel/bus mode
+        controls[16] = 0.125;
+        check_skipped_poles(name, 17, &mut controls);
+        controls[16] = 1.0;
+        controls[17] = 0.;
+        controls[18] = 0.5;
+        check_skipped_poles(name, 19, &mut controls);
+    }
+}
+
+fn check_skipped_poles(name: &str, index: usize, controls: &mut [f32]) {
+    let mut p = load_small(find(name));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        let mut block = |depth, signal, n: usize| {
+            controls[index] = depth;
+            let mut left = [signal; 1024];
+            let mut right = [0.125; 1024];
+            render(&mut p, 44_100., controls, &mut left[..n], &mut right[..n]);
+            assert!(
+                left[..n].iter().all(|s| s.is_finite()),
+                "{name} control {index}"
+            );
+            left[..n].iter().map(|x| x.abs()).fold(0.0, f64::max)
+        };
+        block(1.0, 0.125, 1024);
+        // Reopen the full cascade just often enough to restart its
+        // idle timer. The other channel never falls silent.
+        let mut last = 0.0;
+        for _ in 0..64 {
+            block(0.0, 0.0, 1024);
+            last = block(1.0, 0.0, 1);
+        }
+        let peak = last.max(block(1.0, 0.0, 1024));
+        assert!(peak < 1e-6, "{name} control {index} replayed {peak}");
+        assert!(
+            block(1.0, 0.125, 1024) > 0.05,
+            "{name} control {index} lost the next note"
+        );
+    }
+}

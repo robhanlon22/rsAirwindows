@@ -129,7 +129,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | BrassRider | Remove each detector reading with the same weight it had on entry. Clamp the gain only at the output and wrap the shared clock after 40,000 updates. |
 | BussColors4 | Wrap the envelope after 44 steps to match the mirrored writes. |
 | Cabs | Wrap the detector after ten steps. Advance both speaker histories through tap 87. The old shift stopped at tap 82, so the four longest responses lost their final taps. |
-| Cabs2, ConsoleHChannel, ConsoleHPre, ConsoleX2Channel, ConsoleX2Pre, ConsoleX3 and ConsoleX3Mono | Fade both position and angle below a coefficient of 0.00002. The ConsoleX3 kernels count inactive samples separately for each pole, clearing after 2,048. |
+| Cabs2, ConsoleHChannel, ConsoleHPre, ConsoleX2Channel, ConsoleX2Pre, ConsoleX3 and ConsoleX3Mono | Fade both position and angle below a coefficient of 0.00002. The ConsoleX3 kernels clear each pole after 2,048 inactive frames. On a channel silent for more than 2,048 frames, multiply skipped poles by 127/128 per frame. |
 | AngleFilter | Release the position and angle when both the base and modulated cutoff approach zero. |
 | Capacitor, Capacitor2, Tremolo and VoiceTrick | Start from the loaded values and keep the smoothing speed until a control changes. |
 | CStrip | Give the gate a hold time on a positive starting sample and write the timing ring at zero delay. |

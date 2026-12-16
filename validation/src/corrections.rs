@@ -385,7 +385,7 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         }
         "ConsoleX3" | "ConsoleX3Mono" => Some((
             "bool hBypass;",
-            "bool hBypass; unsigned idleH[28] = {}, idleL[28] = {}; bool controlsReady = false;",
+            "bool hBypass; unsigned idleH[28] = {}, idleL[28] = {}; bool controlsReady = false; unsigned silenceL = 0, silenceR = 0;",
         )),
         _ if chase::applies(name) => Some((
             "uint32_t fpdL;",
