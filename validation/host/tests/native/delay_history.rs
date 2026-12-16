@@ -454,3 +454,96 @@ fn a_filter_sweep_keeps_the_return_without_a_burst_or_a_reset() {
         }
     }
 }
+
+#[test]
+fn bright_ambience_keeps_polarity_and_continuity_when_taps_align() {
+    let mut p = load_small(find("BrightAmbience"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        let mut last = 0.0;
+        for _ in 0..14 {
+            let mut l = [0.5; 1024];
+            let mut r = [-0.5; 1024];
+            render(&mut p, 44100., &[1., 1., 0.], &mut l, &mut r);
+            for (x, y) in l.into_iter().zip(r) {
+                assert!(
+                    (-1e-6..4.000001).contains(&x) && (x + y).abs() < 1e-6,
+                    "returns {x}, {y}"
+                );
+                // A single new tap can add at most 0.5 / 4.
+                assert!((x - last).abs() < 0.125001, "jump from {last} to {x}");
+                last = x;
+            }
+        }
+        assert!(last > 3.9);
+    }
+}
+
+#[test]
+fn bright_ambience_keeps_recording_while_dry() {
+    let mut p = load_small(find("BrightAmbience"));
+    let mut l = [0.5];
+    let mut r = [-0.5];
+    p.process(44100., &[0., 0., 0.], &mut l, &mut r);
+    assert_eq!((l, r), ([0.5], [-0.5]));
+    let mut l = [0.; 11];
+    let mut r = l;
+    p.process(44100., &[1., 0., 0.], &mut l, &mut r);
+    assert_eq!([l[10], r[10]], [0.125, -0.125]);
+}
+
+#[test]
+fn bright_ambience2_does_not_replay_an_old_echo_when_feedback_reopens() {
+    let mut p = load_small(find("BrightAmbience2"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        let open = [0., 0., 1., 1.];
+        let mut l = [0.; 6];
+        let mut r = l;
+        l[0] = 1.;
+        render(&mut p, 44100., &open, &mut l, &mut r);
+        assert!((l[5] - 1.).abs() < 1e-6);
+        for _ in 0..64 {
+            render(
+                &mut p,
+                44100.,
+                &[0., 0., 0., 1.],
+                &mut [0.; 1024],
+                &mut [0.; 1024],
+            );
+        }
+        let mut l = [0.; 64];
+        let mut r = l;
+        render(&mut p, 44100., &open, &mut l, &mut r);
+        for x in l.into_iter().chain(r) {
+            assert!(x.abs() < 1e-6, "replayed echo {x}");
+        }
+    }
+}
+
+#[test]
+fn verbity_releases_its_last_reflection_in_the_dark() {
+    let mut p = load_small(find("Verbity"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        // Shortest path at 44.1 kHz returns after 33 + 46 + 159 frames.
+        let mut l = [0.; 239];
+        let mut r = l;
+        l[0] = 1.;
+        render(&mut p, 44100., &[0., 0., 0., 1.], &mut l, &mut r);
+        assert!(l[238].abs() > 0.1);
+        for block in 0..8 {
+            let mut l = [0.; 1024];
+            let mut r = l;
+            render(&mut p, 44100., &[0., 0., 1., 1.], &mut l, &mut r);
+            if block == 0 {
+                assert!(l[0].abs() > 0.1);
+            }
+            if block == 7 {
+                for x in l.into_iter().chain(r) {
+                    assert!(x.abs() < 1e-6, "stored output {x}");
+                }
+            }
+        }
+    }
+}

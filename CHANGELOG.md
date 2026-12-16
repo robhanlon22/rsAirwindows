@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **ButterComp and ButterComp2** no longer apply extreme gain when the waveform changes polarity after sustained one-sided input. **Dynamics3Mono** now responds equally to positive and negative signals. This can change how existing sessions compress or expand negative peaks.
+- **BrightAmbience** preserves polarity when many taps reinforce each other. The wet return softens above twice full scale. Fully dry blocks skip the sum and keep recording the input. **BrightAmbience2** lets old echoes fade when Feedbck closes. **Verbity** releases stored output at full Darkness.
+
 - **TapeDelay** no longer starts an echo from silence at high Feedbak. Real repeats can still build up. **TapeFat and TapeDelay** count the current sample in the average, preserve each tap across the buffer wrap and handle louder inputs without reversing polarity. Check the level and tone of existing sessions.
 - **ChimeyGuitar and ChimeyDeluxe** keep high EQ boosts from turning input noise into a tone on a silent track.
 

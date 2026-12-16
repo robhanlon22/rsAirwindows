@@ -472,6 +472,8 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
         "ADClip9",
         "TapeDelay",
         "TapeFat",
+        "ButterComp",
+        "ButterComp2",
     ] {
         assert!(needs_correction(name, Profile::default()));
         assert!(!needs_correction(
@@ -704,4 +706,23 @@ fn both_z_highpass_guards_change_but_only_double_has_duplicate_trim() {
         assert!(apply_corrections(name, &mut broken).is_err());
         assert_eq!(broken, original);
     }
+}
+
+#[test]
+fn bright_ambience_requires_all_bank_conversions_in_both_methods() {
+    let name = "BrightAmbience";
+    let method = |banks| {
+        format!(
+            "int32_t temp; {} {} if (gcount < 0 || gcount > 12680) {{gcount = 12680;}}",
+            "(int32_t)((double)temp/decay)".repeat(banks),
+            "((double)(temp/(8388352.0*scale))*wet)".repeat(2)
+        )
+    };
+    let mut source = paths(name, &method(66), &method(66));
+    apply_corrections(name, &mut source).unwrap();
+    assert_eq!(source.matches("(int64_t)((double)temp/decay)").count(), 132);
+    let mut missing = paths(name, &method(65), &method(67));
+    let before = missing.clone();
+    assert!(apply_corrections(name, &mut missing).is_err());
+    assert_eq!(before, missing);
 }

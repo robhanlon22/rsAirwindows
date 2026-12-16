@@ -98,3 +98,53 @@ fn shrinking_the_dark_noise_reservoir_does_not_burst_or_shift_dc() {
         }
     }
 }
+
+#[test]
+fn butter_compressors_keep_both_gain_banks_bounded_after_one_sided_audio() {
+    for (name, settings) in [
+        ("ButterComp", &[1., 1.][..]),
+        ("ButterComp2", &[1., 0.5, 1.]),
+    ] {
+        let mut p = load_small(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            p.reset();
+            for _ in 0..128 {
+                render(
+                    &mut p,
+                    44100.,
+                    settings,
+                    &mut [-0.25; 1024],
+                    &mut [0.25; 1024],
+                );
+            }
+            let mut l = [0.25; 1024];
+            let mut r = [-0.25; 1024];
+            render(&mut p, 44100., settings, &mut l, &mut r);
+            for (x, y) in l.into_iter().zip(r) {
+                assert!(
+                    (0.01..1.).contains(&x) && (x + y).abs() < 1e-5,
+                    "{name} on reversal {x}, {y}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn dynamics3_mono_detects_both_polarities_at_the_same_level() {
+    let mut p = load_small(find("Dynamics3Mono"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        for _ in 0..16 {
+            let mut l = [-1.; 1024];
+            let mut r = [1.; 1024];
+            render(&mut p, 44100., &[0., 0., 0., 0.75], &mut l, &mut r);
+            for (x, y) in l.into_iter().zip(r) {
+                assert!(
+                    x.abs() < 2. && (x + y).abs() < 1e-5,
+                    "asymmetric output {x}, {y}"
+                );
+            }
+        }
+    }
+}

@@ -250,9 +250,8 @@ impl Dynamics<4> for Dynamics3 {
                 x / threshold
             }
         });
-        // Dynamics3Mono uses a signed detector, unlike the stereo peak detector.
-        let level = if N == 1 { driven[0] } else { peak(driven) };
-        let gain = self.0.track(level, &s.timing);
+        // A signed level lets negative input lower the detector without bound.
+        let gain = self.0.track(peak(driven), &s.timing);
         let wet = 1.0 - s.dry;
         std::array::from_fn(|i| {
             let x = if s.compress {

@@ -198,6 +198,28 @@ fn reconstruction(name: &str) -> &'static [Edit] {
 
 fn envelopes(name: &str) -> &'static [Edit] {
     match name {
+        "ButterComp" | "ButterComp2" => &[
+            (
+                "targetposL += (inputposL * remainder);",
+                "targetposL += (inputposL * remainder); if (targetposL < 0.5) targetposL = 0.5;",
+            ),
+            (
+                "targetnegL += (inputnegL * remainder);",
+                "targetnegL += (inputnegL * remainder); if (targetnegL < 0.5) targetnegL = 0.5;",
+            ),
+            (
+                "targetposR += (inputposR * remainder);",
+                "targetposR += (inputposR * remainder); if (targetposR < 0.5) targetposR = 0.5;",
+            ),
+            (
+                "targetnegR += (inputnegR * remainder);",
+                "targetnegR += (inputnegR * remainder); if (targetnegR < 0.5) targetnegR = 0.5;",
+            ),
+        ],
+        "Dynamics3Mono" => &[(
+            "double ctrl = fmin(inputSampleL,",
+            "double ctrl = fmin(fabs(inputSampleL),",
+        )],
         "Cabs" => &[(
             "if (gcount < 0 || gcount > 10) gcount = 10;",
             "if (gcount < 0 || gcount >= 10) gcount = 9;",

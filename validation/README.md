@@ -114,7 +114,10 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ToTape9Mono | Apply Input once before emphasis. The upstream mono AU also applies it after hysteresis. Compare the two [input gain curves](../validation/host/tests/native/precision.rs) with Flutter and HeadBmp off. |
 | Deckwrecka and ToTape5 | Keep digital silence at zero before the resonators so the original positive denormal guard cannot drive the low end. Long releases and reopening controls are covered by the [subsonic tests](../validation/host/tests/native/subsonic.rs). |
 | BassAmp | The left filter adds its own correction term in both phases. Double precision uses the single-precision resonator weights, which sum to unity. |
-| BrightAmbience | Wrap after 12,680 samples so each reflection reads its intended input frame. |
+| BrightAmbience | Wrap after 12,680 samples. Accumulate all 657 taps in 64 bits. Keep truncation between banks and soften the wet return above magnitude two. |
+| BrightAmbience2 and Verbity | Discharge the cross-channel echo or the input and output filters as their coefficients approach zero. |
+| ButterComp and ButterComp2 | Give each polarity a minimum target of 0.5 before computing its reciprocal square. |
+| Dynamics3Mono | Use the magnitude of the driven sample for the detector, preserving the signed sample in the signal path. |
 | BrassRider | Remove each detector reading with the same weight it had on entry. Clamp the gain only at the output and wrap the shared clock after 40,000 updates. |
 | BussColors4 | Wrap the envelope after 44 steps to match the mirrored writes. |
 | Cabs | Wrap the detector after ten steps. Advance both speaker histories through tap 87. The old shift stopped at tap 82, so the four longest responses lost their final taps. |

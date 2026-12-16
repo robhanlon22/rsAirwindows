@@ -50,7 +50,7 @@
   "Bite": "Move Bite a little above and below zero on a crunchy rhythm guitar and match levels with Output Level. Listen for a change in the pick attack, especially if you switch the project to a higher sample rate.",
   "BlockParty": "Bring Pound up from zero until the loudest snare hits start to flatten. Lower Dry/Wet to bring the initial crack back, then recheck peak level because the dry signal bypasses the limiter.",
   "BrassRider": "Leave headroom on the overheads. Raise Thresh slightly to drive the cymbal detector, then ease Dry/Wet up from zero. Check a crash followed by a quiet passage. Gain can rise quickly even when the detector has been tracking with the mix dry.",
-  "BrightAmbience": "Raise Dry/Wet from zero to hear the first reflections around a snare hit. Increase Sustain to add more groups of reflections, then raise Decay to turn down the later groups and sharpen the cutoff.",
+  "BrightAmbience": "Start fully dry and add a little ambience to a snare hit. Sustain adds more taps. Raise Decay to tame the later reflections. Sustained sounds can still drive the wet return well above full scale.",
   "BrightAmbience2": "Leave Feedbck at zero and Length near 0.2 while you move Start to place the first echoes behind a spoken line. Increase Length until the separate echoes merge into a short room sound.",
   "BrightAmbience3": "Set Length to zero and Dry/Wet to 1. Play a click to hear one offset per channel. Raise Length for a denser burst, then add Feedback to hear the reflections repeat on opposite sides.",
   "BuildATPDF": "All ten weights start at zero. Set First to 1 and Second to −1, leaving the others at zero. Watch a spectrum analyzer while moving the negative weight to a later tap.",

@@ -2,6 +2,22 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Compressor polarity and ambience returns
+
+The [level tests](validation/host/tests/native/control_levels.rs) change polarity after a sustained signal. The [ambience tests](validation/host/tests/native/delay_history.rs) align the delay taps and close then reopen the feedback. Five of the six new tests failed on the previous signed builds. The dry recording test passed both versions.
+
+| Signed VST3 check | Earlier build | Updated build |
+| --- | --- | --- |
+| 192 reversals through ButterComp and ButterComp2 after 131,072 to 1,048,576 frames of one polarity | 114 peaks above 2. With 0.25 input and full compression at 44.1 kHz, both exceeded 230. | All peaks below 0.72. |
+| 160 Dynamics3Mono renders with opposite polarities on the two channels | 96 differed in magnitude by more than 0.00001. Worst peak above 90. | No such differences. Peak below 1.41, as in stereo Dynamics3. |
+| BrightAmbience at maximum Sustain and mix, minimum Decay, constant ±0.5 | A change of 127.88 in one frame reversed polarity. | No polarity reversal. Largest change below 0.126. |
+| BrightAmbience2 reopened after 65,536 silent frames at zero Feedbck | Peak 0.595. | Peak below 0.00000016. |
+| Verbity at full Darkness immediately after the first reflection | Held 0.125 on silent input. | Below 0.00000006 at the end of the hold. |
+
+The ButterComp detectors keep the reciprocal-square gain request at or below four. Dynamics3Mono tracks magnitude like the stereo version, so negative signals can change its response in older sessions. BrightAmbience still truncates between banks. It now sums all 657 taps in 64 bits, then softens only the wet contribution above magnitude two. That contribution can still approach four. The delay keeps recording at zero mix.
+
+These are offline signal checks. Leave headroom when monitoring, particularly with sustained material and high wet levels.
+
 ## Tape feedback and Chimey input noise
 
 The [native regressions](validation/host/tests/native/silent_filters.rs) start the delay in silence, check a real echo, move an impulse across the history boundary, and drive both Chimey models at 192 kHz. All three tests failed on the previous signed VST3s. The updated builds pass. The sweeps below used 44.1 and 96 kHz in double precision and 48 and 192 kHz in single precision.
@@ -757,7 +773,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 223 effects in the double and AU profile and 216 in the single profile, 227 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 224 effects in the double and AU profile and 216 in the single profile, 228 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 
