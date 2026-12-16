@@ -1,6 +1,6 @@
 //! Shared personality, saturation and output stages of the four-control preamps.
 use super::{History, Tap};
-use crate::{Kernel, Precision, noise};
+use crate::{Kernel, Precision, noise, stages};
 
 pub trait Model: Default + Send {
     const RESPONSE: &'static [Tap];
@@ -24,6 +24,7 @@ struct Channel {
 pub struct Preamp<M> {
     channels: [Channel; 2],
     noise: noise::Stereo,
+    idle: stages::Idle,
     model: std::marker::PhantomData<M>,
 }
 
@@ -74,7 +75,6 @@ impl Settings {
 
 impl Channel {
     fn color<M: Model>(&mut self, input: f64, personality: f64) -> f64 {
-        // Zero personality freezes the delay line, so automation can resume it.
         if personality > 0.0 {
             self.history.color(input, personality, M::RESPONSE)
         } else {
@@ -107,6 +107,13 @@ impl<M: Model> Kernel<4> for Preamp<M> {
         right: &mut [f64],
     ) {
         let settings = Settings::new::<M>(params);
+        // Zero personality bypasses the response. Keep the output smoother
+        // running, and preserve the taps across brief changes.
+        if self.idle.resumed(settings.personality > 0.0, left.len()) {
+            for channel in &mut self.channels {
+                channel.history = History::default();
+            }
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let [a, b] = self.noise.input(*l, *r);
             let processed = [

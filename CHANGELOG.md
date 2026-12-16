@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Channel9** clears bypassed ultrasonic filters before a desk change can replay an earlier note. **Apicolypse, Calibre, Cider, Crystal, Elation, Luxor, Neverland and Precious** clear the old response after 2,048 frames with personality at zero. Short pauses retain the response.
+- **Highpass2 and Lowpass2** track each alternating filter bank separately. A one-frame change to Poles can no longer bring back audio from the other bank.
+
 - **CStrip and CStrip2** keep the compressor from applying extreme gain when a sustained signal changes polarity.
 - **Weight** keeps repeated Freq moves from turning silence or a single impulse into a loud tone.
 - **Ultralight** keeps its infinite sustain at RT60 zero and prevents the wall filters from amplifying the tail on each pass. **Ultralight2 and Ultralight3** let the room decay while you monitor Predlay at Damping zero. All three soften strong feedback. Check existing long, loud tails and leave headroom on the return.

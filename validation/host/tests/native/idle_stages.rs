@@ -403,3 +403,80 @@ fn stationary_chimey_guitar_speed_is_independent_of_block_size() {
         assert_eq!(a, b, "frame {i}");
     }
 }
+
+#[test]
+fn reopening_the_desk_or_personality_retires_only_long_idle_filters() {
+    for name in [
+        "Channel9",
+        "Apicolypse",
+        "Calibre",
+        "Cider",
+        "Crystal",
+        "Luxor",
+        "Neverland",
+        "Precious",
+        "Elation",
+    ] {
+        let (on, index): (&[f32], usize) = if name == "Channel9" {
+            // At 44.1 kHz Mackie uses both ultrasonic filters. Neve bypasses them.
+            (&[1., 0.25, 1.], 0)
+        } else {
+            (&[1., 1. / 3., 1. / 3., 1.], 1)
+        };
+        let mut off = on.to_vec();
+        off[index] = 0.;
+        for process in [Vst3::process, Vst3::process_f32] {
+            for gap in [2047, 2048] {
+                let mut fx = load_small(find(name));
+                process(&mut fx, 44100., on, &mut [0.25], &mut [-0.125]);
+                let mut left = [0.; 1024];
+                let mut right = left;
+                for n in [1024, gap - 1024] {
+                    left.fill(0.);
+                    right.fill(0.);
+                    process(&mut fx, 44100., &off, &mut left[..n], &mut right[..n]);
+                }
+                left.fill(0.);
+                right.fill(0.);
+                process(&mut fx, 44100., on, &mut left, &mut right);
+                for lane in [&left, &right] {
+                    let peak = lane.iter().copied().map(f64::abs).fold(0., f64::max);
+                    if gap < 2048 {
+                        assert!(peak > 0.01, "{name} lost a short tail at {gap}: {peak}");
+                    } else {
+                        assert!(peak < 1e-5, "{name} replayed a note at {gap}: {peak}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn one_frame_of_automation_cannot_wake_the_other_filter_bank() {
+    for name in ["Highpass2", "Lowpass2"] {
+        let on = &[0.5, 0.5, 0.25, 1.];
+        let off = &[0.5, 0.5, 0., 1.];
+        for process in [Vst3::process, Vst3::process_f32] {
+            for first_bank in [true, false] {
+                let mut fx = load_small(find(name));
+                if !first_bank {
+                    process(&mut fx, 44100., on, &mut [0.], &mut [0.]);
+                }
+                process(&mut fx, 44100., on, &mut [0.5, 0.], &mut [-0.25, 0.]);
+                // The isolated active frame belongs to the bank that never
+                // saw the impulse. The first bank misses 1,024 visits.
+                process(&mut fx, 44100., off, &mut [0.; 1023], &mut [0.; 1023]);
+                process(&mut fx, 44100., on, &mut [0.], &mut [0.]);
+                process(&mut fx, 44100., off, &mut [0.; 1024], &mut [0.; 1024]);
+                let mut left = [0.; 2];
+                let mut right = left;
+                process(&mut fx, 44100., on, &mut left, &mut right);
+                assert!(
+                    left.into_iter().chain(right).all(|x| x.abs() < 1e-6),
+                    "{name} first bank={first_bank}: {left:?} {right:?}"
+                );
+            }
+        }
+    }
+}

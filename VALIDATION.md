@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Filter banks across bypass
+
+The [idle-stage checks](validation/host/tests/native/idle_stages.rs) failed against the previous signed VST3s and passed after the changes. Switching Channel9 from Mackie to Neve at 44.1 kHz bypasses both ultrasonic filters. On returning after 2,048 silent frames, the peak from a 0.25 impulse fell from 0.0883 to below 0.000006. Restoring personality after the same gap left peaks below 0.00000006 in all eight responses. A 2,047-frame gap retained the original tails.
+
+Highpass2 and Lowpass2 alternate filter banks every sample. On a 0.5 impulse followed by 2,048 silent frames, one active frame in the opposite bank let the old impulse return at magnitude 0.125. The two banks now count missed visits independently. Tests cover both initial phases and both precisions. A [kernel test](dsp/src/adaptive_cut.rs) splits the first restored pair across two calls.
+
 ## Reset, storage and host processing
 
 The [native Rust comparison](validation/README.md#comparing-rust-revisions) matched all 6,840 renders before and after the reset, history and adapter changes. The comparison includes 570 processors, six sample rates and both precisions. The largest local stack reservation observed in the optimized arm64 VST3 reset functions fell from 16,448 bytes to 3,120. This measures the individual function on this build. Total thread stack use also depends on the caller and its callees.
