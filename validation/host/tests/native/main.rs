@@ -15,6 +15,7 @@ mod console_filters;
 mod console_history;
 mod continuity;
 mod control_tails;
+mod decrackle;
 mod delay_history;
 mod display;
 mod envelopes;

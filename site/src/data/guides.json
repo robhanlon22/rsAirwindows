@@ -151,7 +151,7 @@
   "Dattorro": "Start with Output low and sweep Freq slowly through a bright synth chord. Raise Reso in small steps to pick out individual harmonics, leaving room for the extra gain the filter applies as resonance increases.",
   "DeBess": "Set Sense to Ess and bring up Intense until you hear the sibilants being removed. Adjust Sharp and Filter to keep vowels out of that signal, then switch back to Vox and check for a lisp.",
   "DeBez": "Set DeRez at 0.5 and play a short drum sample with DeBez centered. Move DeBez left to lower the internal rate in steps or right for a continuous sweep, listening for how the curved transitions soften each hit.",
-  "DeCrackle": "Find a loop containing a click and a clean snare hit. Adjust Thresld until the click recedes, then vary Window to keep the snare intact. Reduce Dry/Wet if the attack suffers.",
+  "DeCrackle": "Set Dry/Wet to zero to hear only the clicks being removed. Lower Thresld until you catch the clicks, then adjust Window so the snare stays out of the monitor. Return Dry/Wet to 1 and try a little Surface on quiet passages. Window keeps the same playback timing.",
   "DeEss": "Try Max DS around −6 to cap the reduction while you raise Intense on a bright vocal. Adjust Freq until the hiss of an S recedes without thinning the following vowel.",
   "DeHiss": "Find a noisy gap at the end of a recorded note and raise Thresh until the hiss falls away. If the note loses its last bit of sparkle too early, bring back some dry signal with Dry/Wet.",
   "DeNoise": "Find a gap with audible background noise and raise only the band that contains it. Check the ends of words or notes, adjusting Speed to keep them from being cut short.",
