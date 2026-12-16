@@ -62,10 +62,69 @@ impl Pole {
     }
 }
 
+/// A stereo bank with every pole fully engaged. Weight uses this path
+/// directly, while Holt mixes the last active pole at variable depth.
 #[derive(Debug)]
-pub struct Cascade<const N: usize> {
+pub struct FixedDepth<const N: usize> {
     poles: [[Pole; 2]; N],
     forecast: Forecast,
+}
+
+impl<const N: usize> Default for FixedDepth<N> {
+    fn default() -> Self {
+        Self {
+            poles: std::array::from_fn(|_| Default::default()),
+            forecast: Forecast::default(),
+        }
+    }
+}
+
+impl<const N: usize> FixedDepth<N> {
+    /// Weight has no minimum trend or offset on its fourth-power tuning.
+    pub fn tune(&mut self, frequency: f64, resonance: f64) {
+        let base = frequency.powf(4.);
+        let beta = base * resonance.powf(2.);
+        let alpha = base + (1. - beta) * frequency.powf(3.);
+        self.retune(Forecast { alpha, beta }, [1.; N]);
+    }
+
+    fn retune(&mut self, next: Forecast, weights: [f64; N]) {
+        let previous = std::mem::replace(&mut self.forecast, next);
+        if previous.beta == 0.0 || previous == next {
+            return;
+        }
+        // A slower forecast extrapolates the stored trend for longer.
+        // Its normalized slope is proportional to trend / sqrt(beta).
+        let slope = (next.beta / previous.beta).sqrt().min(1.0);
+        // At alpha = 0 the free oscillation has |1 - z|² = beta / decay.
+        // Earlier stages feed that frequency into every stage after them.
+        let frequency = next.beta / DECAY;
+        let old = previous.boost_at(frequency);
+        let new = next.boost_at(frequency);
+        let mut gain = 1.0;
+        for (pair, wet) in self.poles.iter_mut().zip(weights).rev() {
+            for pole in pair {
+                pole.trend *= slope * gain;
+                pole.sample *= gain;
+            }
+            gain *= upstream_gain(old, new, wet);
+        }
+    }
+
+    #[inline]
+    pub fn process(&mut self, mut frame: [f64; 2]) -> [f64; 2] {
+        for pair in &mut self.poles {
+            for (x, pole) in frame.iter_mut().zip(pair) {
+                *x = pole.process(*x, self.forecast);
+            }
+        }
+        frame
+    }
+}
+
+#[derive(Debug)]
+pub struct Cascade<const N: usize> {
+    bank: FixedDepth<N>,
     weights: [f64; N],
     depth: stages::Depth<N>,
 }
@@ -73,8 +132,7 @@ pub struct Cascade<const N: usize> {
 impl<const N: usize> Default for Cascade<N> {
     fn default() -> Self {
         Self {
-            poles: std::array::from_fn(|_| Default::default()),
-            forecast: Forecast::default(),
+            bank: FixedDepth::default(),
             weights: [0.0; N],
             depth: Default::default(),
         }
@@ -91,44 +149,24 @@ impl<const N: usize> Cascade<N> {
         frames: usize,
     ) {
         self.weights = math::stage_mix(depth);
-        self.retune(Forecast::new(frequency, resonance, minimum_trend));
+        self.bank.retune(
+            Forecast::new(frequency, resonance, minimum_trend),
+            self.weights,
+        );
         self.depth
             .advance(stages::count(&self.weights), frames, |i| {
-                self.poles[i] = Default::default();
+                self.bank.poles[i] = Default::default();
             });
-    }
-
-    fn retune(&mut self, next: Forecast) {
-        let previous = std::mem::replace(&mut self.forecast, next);
-        if previous.beta == 0.0 || previous == next {
-            return;
-        }
-        // A slower forecast extrapolates the stored trend for longer.
-        // Its normalized slope is proportional to trend / sqrt(beta).
-        let slope = (next.beta / previous.beta).sqrt().min(1.0);
-        // At alpha = 0 the free oscillation has |1 - z|² = beta / decay.
-        // Earlier stages feed that frequency into every stage after them.
-        let frequency = next.beta / DECAY;
-        let old = previous.boost_at(frequency);
-        let new = next.boost_at(frequency);
-        let mut gain = 1.0;
-        for (pair, wet) in self.poles.iter_mut().zip(self.weights).rev() {
-            for pole in pair {
-                pole.trend *= slope * gain;
-                pole.sample *= gain;
-            }
-            gain *= upstream_gain(old, new, wet);
-        }
     }
 
     #[inline]
     pub fn process(&mut self, mut frame: [f64; 2]) -> [f64; 2] {
         let count = self.depth.active_count();
-        for (poles, wet) in self.poles[..count].iter_mut().zip(self.weights) {
+        for (poles, wet) in self.bank.poles[..count].iter_mut().zip(self.weights) {
             // Only the last active pole can be fractional. Its dry side
             // is the preceding pole's output, never the strip input.
             for (x, pole) in frame.iter_mut().zip(poles) {
-                let next = pole.process(*x, self.forecast);
+                let next = pole.process(*x, self.bank.forecast);
                 *x = next * wet + *x * (1.0 - wet);
             }
         }
@@ -169,8 +207,8 @@ mod tests {
     #[test]
     fn changing_the_forecast_cannot_increase_a_poles_energy() {
         let energy = |filter: &Cascade<1>| {
-            let state = &filter.poles[0][0];
-            state.sample.powi(2) + state.trend.powi(2) * DECAY / filter.forecast.beta
+            let state = &filter.bank.poles[0][0];
+            state.sample.powi(2) + state.trend.powi(2) * DECAY / filter.bank.forecast.beta
         };
         for (r, minimum) in [(1., 1e-5), (0.12, 0.), (0.27, 0.)] {
             let mut filter = Cascade::<1>::default();
@@ -184,6 +222,24 @@ mod tests {
                 filter.process([0.; 2]);
             }
         }
+    }
+
+    #[test]
+    fn fixed_depth_uses_the_unshifted_tuning_at_every_pole() {
+        let mut filter = FixedDepth::<8>::default();
+        let frequency = 0.25_f64;
+        let base = frequency.powi(4);
+        let beta = base * 0.25_f64.powi(2);
+        let alpha = base + (1. - beta) * frequency.powi(3);
+        filter.tune(frequency, 0.25);
+        assert_eq!(filter.forecast, Forecast { alpha, beta });
+        let first = filter.process([1., -1.]);
+        let expected = (0..8).fold(1., |v, _| v * alpha);
+        assert_eq!(first, [expected, -expected]);
+        let before = filter.poles[7][0].trend;
+        filter.tune(frequency * 0.5, 0.25);
+        // Halving frequency divides beta by 16, and trend by four.
+        assert_eq!(filter.poles[7][0].trend, before * 0.25);
     }
 
     #[test]
@@ -207,12 +263,12 @@ mod tests {
         let mut cascade = Cascade::<4>::default();
         cascade.tune(0.4, 0.3, 0.375, 1e-05, 1);
         let output = cascade.process([1.0, -1.0]);
-        let first = cascade.poles[0][0].sample;
-        let second = cascade.poles[1][0].sample;
+        let first = cascade.bank.poles[0][0].sample;
+        let second = cascade.bank.poles[1][0].sample;
         assert_eq!(output[0], second * 0.5 + first * 0.5);
-        assert_eq!(cascade.poles[2][0].sample, 0.0);
+        assert_eq!(cascade.bank.poles[2][0].sample, 0.0);
         cascade.tune(0.4, 0.3, 0.25, 1e-05, 1);
         cascade.process([0.0; 2]);
-        assert_eq!(cascade.poles[1][0].sample, second);
+        assert_eq!(cascade.bank.poles[1][0].sample, second);
     }
 }

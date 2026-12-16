@@ -206,7 +206,7 @@ fn hard_pan_cannot_turn_a_muted_channel_into_gain() {
 
 #[test]
 fn subnormal_inputs_match_silence_before_quantization() {
-    for name in ["DeRez", "DeRez2", "DitherMeDiskers"] {
+    for name in ["DeRez", "DeRez2", "Pockey", "DitherMeDiskers"] {
         let desc = find(name);
         let params = vec![0.5; desc.params.len()];
         for single in [false, true] {

@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, delay::History, noise};
+use airwindows_dsp::{Kernel, Precision, clip, delay::History, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -22,18 +22,19 @@ impl State {
     }
 
     fn reflections(&self, sustain: usize, decay: f64) -> [f64; 2] {
-        let mut sum = [0_i32; 2];
+        // All 657 taps can add in phase. Only the individual samples fit in i32.
+        let mut sum = [0_i64; 2];
         // The switch in the original falls through toward the shortest delays.
         // Decay rounds to integer between banks, not between individual taps.
         for bank in BANKS[..=sustain].iter().rev() {
-            sum = sum.map(|x| (f64::from(x) / decay) as i32);
+            sum = sum.map(|x| (x as f64 / decay) as i64);
             for &offset in *bank {
                 let [l, r] = self.history.at(offset);
-                sum[0] = sum[0].wrapping_add(l);
-                sum[1] = sum[1].wrapping_add(r);
+                sum[0] += i64::from(l);
+                sum[1] += i64::from(r);
             }
         }
-        sum.map(|s| f64::from(s) / (SCALE * 4.0))
+        sum.map(|s| s as f64 / (SCALE * 4.0))
     }
 }
 
@@ -58,8 +59,17 @@ impl Kernel<3> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             self.record(dry);
-            let echoes = self.reflections(banks, decay);
-            let mixed = std::array::from_fn(|i| dry[i] * (1.0 - wet) + echoes[i] * wet);
+            // Recording continues at zero mix so opening the send keeps its tail.
+            let mixed = if wet == 0.0 {
+                dry
+            } else {
+                let echoes = self.reflections(banks, decay);
+                // Only the wet contribution needs overload protection. A quiet
+                // send should retain the original linear reflection levels.
+                std::array::from_fn(|i| {
+                    dry[i] * (1.0 - wet) + clip::soft_limit(echoes[i] * wet, 2.0)
+                })
+            };
             [*l, *r] = self.noise.output(mixed, precision);
         }
     }

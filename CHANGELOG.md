@@ -6,6 +6,30 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **CStrip and CStrip2** keep the compressor from applying extreme gain when a sustained signal changes polarity.
+- **Weight** keeps repeated Freq moves from turning silence or a single impulse into a loud tone.
+- **Ultralight** keeps its infinite sustain at RT60 zero and prevents the wall filters from amplifying the tail on each pass. **Ultralight2 and Ultralight3** let the room decay while you monitor Predlay at Damping zero. All three soften strong feedback. Check existing long, loud tails and leave headroom on the return.
+- **FastDistance2 and Ultralight3** release the previous sound as Distnce reaches its maximum.
+
+- **ButterComp and ButterComp2** no longer apply extreme gain when the waveform changes polarity after sustained one-sided input. **Dynamics3Mono** now responds equally to positive and negative signals. This can change how existing sessions compress or expand negative peaks.
+- **BrightAmbience** preserves polarity when many taps reinforce each other. The wet return softens above twice full scale. Fully dry blocks skip the sum and keep recording the input. **BrightAmbience2** lets old echoes fade when Feedbck closes. **Verbity** releases stored output at full Darkness.
+
+- **TapeDelay** no longer starts an echo from silence at high Feedbak. Real repeats can still build up. **TapeFat and TapeDelay** count the current sample in the average, preserve each tap across the buffer wrap and handle louder inputs without reversing polarity. Check the level and tone of existing sessions.
+- **ChimeyGuitar and ChimeyDeluxe** keep high EQ boosts from turning input noise into a tone on a silent track.
+
+- **ChimeyGuitar, ChimeyGuitar2, PointyDeluxe, PointyGuitar, PunchyDeluxe and PunchyGuitar** let bypassed EQ stages decay after silence even when short bursts of drive keep reopening them. ChimeyGuitar also holds Speed steady across host buffer sizes.
+- **ToTape5** no longer replays old head resonance after rapid Fatter changes leave a delay slot untouched.
+
+- **ADClip9** keeps quiet samples quiet at low Noise. Changing Boost, Match or Mode no longer applies the new gain to the previous sample. The one-frame delay stays the same.
+- **Pockey** no longer turns silence on either channel into a constant offset at coarse DeRez settings.
+
+- **XHighpass** can close and reopen the limiter with Nuke at high Freq without starting a sustained tone. In the original X and Z filters, including XRegion and ZRegion, a briefly enabled stage can no longer replay an old note indefinitely. The original Z filters and both Region effects feed less noise into high gain.
+- **Dirt, Edge and Isolator** keep rapid cutoff changes from turning silent input into a loud tone. **XRegion and ZRegion** account for the gain of later bands when First or Last moves. Leave headroom when several bands line up at low frequencies.
+- **Infinity, Infinity2 and MatrixVerb** keep the reverb tail through fast Filter sweeps without the burst that could accompany a large cutoff change.
+
+- **BigAmp, CrickBass, FireAmp, GrindAmp, LeadAmp, LilAmp and MidAmp** keep the six internal filters stable during fast Tone changes. FireAmp and LeadAmp now open the power-stage tone filter over up to 8 ms to prevent a jump when the preamp is already driven. Lowering Tone still takes effect immediately.
+- **The Y and YNot filters, ZBandpass2, ZHighpass2, ZLowpass2 and ZNotch2** keep cutoff changes from generating sound on a silent channel. The four Z filters also reduce the noise fed into high gain.
+
 - **BiquadHiLo, BiquadNonLin, BiquadPlus, PitchDelay and TapeDelay2** keep a quick filter sweep from starting a loud oscillation on a quiet or silent track. BiquadNonLin now fades both outer taps when switching Type.
 - **ZRegion2** keeps a note’s tail from jumping in level as the bands move apart and reduces the noise that high gain could amplify on silence. Widely spaced bands with high Poles can still overload on live input.
 

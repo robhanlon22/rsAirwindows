@@ -15,6 +15,21 @@ use crate::{
 
 pub use crate::clip::SINE_LIMIT as LIMIT;
 
+/// Tone at zero closes the power stage while the preamp keeps running.
+/// Limit an upward sweep to full travel in 8 ms. The first control and
+/// any downward change take effect immediately, including a full mute.
+#[derive(Debug, Default)]
+pub struct Tone(Option<f64>);
+
+impl Tone {
+    #[inline]
+    pub fn lowpass(&mut self, target: f64, rate: f64) -> f64 {
+        let position = self.0.get_or_insert(target);
+        *position = target.min(*position + 125.0 / rate);
+        *position / rate * 22050.0
+    }
+}
+
 pub fn cutoff(tone: f64, rate: f64) -> f64 {
     ((15000.0 + tone * 10000.0) / rate).clamp(0.001, 0.49)
 }
@@ -368,6 +383,22 @@ pub fn drives<const N: usize>(mut gain: f64, mut cut: f64, trim: f64) -> [(f64, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn power_tone_opens_over_eight_milliseconds_at_any_host_rate() {
+        for rate in [44_100., 48_000., 88_200., 96_000., 132_300., 192_000.] {
+            let mut tone = Tone::default();
+            let full = 22_050. / rate;
+            assert_eq!(tone.lowpass(1., rate), full);
+            assert_eq!(tone.lowpass(0., rate), 0.);
+            let frames = rate * 0.008;
+            for i in 1..=(frames.ceil() as usize + 1) {
+                let expected = full * (i as f64 / frames).min(1.);
+                assert!((tone.lowpass(1., rate) - expected).abs() < 1e-12);
+            }
+            assert_eq!(tone.lowpass(0.5, rate), 0.5 * full);
+        }
+    }
 
     #[test]
     fn speaker_reuses_a_phase_only_on_alternate_samples() {

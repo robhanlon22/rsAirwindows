@@ -32,8 +32,7 @@ impl Kernel<0> for State {
         for (l, r) in left.iter_mut().zip(right) {
             *l = self.left.slew_clip(*l, self.noise.left, limits);
             *r = self.right.slew_clip(*r, self.noise.right, limits);
-            noise::xorshift(&mut self.noise.left);
-            noise::xorshift(&mut self.noise.right);
+            self.noise.advance();
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Z2 cascades four resonant sections. The first runs continuously and its
 //! mix controls the entire processed path. Short depth changes keep feedback.
-use super::{Coefficients, Response, Section, lowpass, tune_pair};
+use super::{Coefficients, MovingSection, Response, lowpass, tune_pair};
 use crate::{Kernel, Precision, biquad::Stereo, math, noise, ramp, stages};
 
 pub trait Tuning: Default + Send {
@@ -44,7 +44,7 @@ impl Settings {
 
 #[derive(Debug, Default)]
 pub struct Filter<R> {
-    stages: [Section; 4],
+    stages: [MovingSection; 4],
     depth: stages::Depth<4>,
     previous: Option<Settings>,
     output: Output,
@@ -126,7 +126,7 @@ impl<R: Tuning> Kernel<4> for Filter<R> {
         let trim = 0.1 + 3.712 * frequency;
         self.output.tune(rate);
         for (l, r, ramp) in ramp::frames(left, right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let settings = previous.interpolate(target, ramp);
             let levels = math::stage_mix(settings.depth);
             let input = dry.map(|x| (x * settings.input).clamp(-1.0, 1.0) * trim);
@@ -151,15 +151,18 @@ mod tests {
             feedback: [-0.5, 0.0],
         };
         state.cascade([1.0, -1.0], coefficients, [1.0; 4], 1.0);
-        let tail = state.stages[3].history;
+        let tail = state.stages[3].state.history;
         assert_eq!(
             tail.map(|state| [state.z1, state.z2]),
             [[0.5, 0.0], [-0.5, 0.0]]
         );
         state.cascade([0.0; 2], coefficients, [0.0; 4], 1.0);
-        assert_eq!(state.stages[3].history, tail);
+        assert_eq!(state.stages[3].state.history, tail);
         assert_eq!(
-            state.stages[0].history.map(|state| [state.z1, state.z2]),
+            state.stages[0]
+                .state
+                .history
+                .map(|state| [state.z1, state.z2]),
             [[0.25, 0.0], [-0.25, 0.0]]
         );
     }

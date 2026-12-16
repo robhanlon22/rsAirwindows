@@ -417,3 +417,266 @@ fn bez_eq2_preserves_the_first_frame_at_equal_gains() {
         }
     }
 }
+
+#[test]
+fn a_filter_sweep_keeps_the_return_without_a_burst_or_a_reset() {
+    for name in ["Infinity", "Infinity2", "MatrixVerb"] {
+        let d = find(name);
+        let mut settings: Vec<_> = d.params.iter().map(|p| p.default).collect();
+        let mut p = load_small(d);
+        for render in [Vst3::process, Vst3::process_f32] {
+            p.reset();
+            let mut left = [0.; 1024];
+            let mut right = left;
+            let mut tail = 0f64;
+            for block in 0..130 {
+                settings[0] = if (32..=64).contains(&block) { 0. } else { 1. };
+                left.fill(0.);
+                right.fill(0.);
+                if block == 0 {
+                    left[0] = 0.25;
+                    right[15] = -0.125;
+                }
+                if block < 4 {
+                    for (i, x) in left.iter_mut().enumerate().skip(100) {
+                        *x = 0.125 * ((block * 1024 + i) as f64 * 0.13).sin();
+                    }
+                }
+                render(&mut p, 192_000., &settings, &mut left, &mut right);
+                for x in left.iter().chain(&right) {
+                    assert!(x.abs() < 0.3, "{name} block {block} peak {x}");
+                    if block > 80 {
+                        tail += x * x;
+                    }
+                }
+            }
+            assert!(tail > 1., "{name} lost its tail");
+        }
+    }
+}
+
+#[test]
+fn bright_ambience_keeps_polarity_and_continuity_when_taps_align() {
+    let mut p = load_small(find("BrightAmbience"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        let mut last = 0.0;
+        for _ in 0..14 {
+            let mut l = [0.5; 1024];
+            let mut r = [-0.5; 1024];
+            render(&mut p, 44100., &[1., 1., 0.], &mut l, &mut r);
+            for (x, y) in l.into_iter().zip(r) {
+                assert!(
+                    (-1e-6..4.000001).contains(&x) && (x + y).abs() < 1e-6,
+                    "returns {x}, {y}"
+                );
+                // A single new tap can add at most 0.5 / 4.
+                assert!((x - last).abs() < 0.125001, "jump from {last} to {x}");
+                last = x;
+            }
+        }
+        assert!(last > 3.9);
+    }
+}
+
+#[test]
+fn bright_ambience_keeps_recording_while_dry() {
+    let mut p = load_small(find("BrightAmbience"));
+    let mut l = [0.5];
+    let mut r = [-0.5];
+    p.process(44100., &[0., 0., 0.], &mut l, &mut r);
+    assert_eq!((l, r), ([0.5], [-0.5]));
+    let mut l = [0.; 11];
+    let mut r = l;
+    p.process(44100., &[1., 0., 0.], &mut l, &mut r);
+    assert_eq!([l[10], r[10]], [0.125, -0.125]);
+}
+
+#[test]
+fn bright_ambience2_does_not_replay_an_old_echo_when_feedback_reopens() {
+    let mut p = load_small(find("BrightAmbience2"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        let open = [0., 0., 1., 1.];
+        let mut l = [0.; 6];
+        let mut r = l;
+        l[0] = 1.;
+        render(&mut p, 44100., &open, &mut l, &mut r);
+        assert!((l[5] - 1.).abs() < 1e-6);
+        for _ in 0..64 {
+            render(
+                &mut p,
+                44100.,
+                &[0., 0., 0., 1.],
+                &mut [0.; 1024],
+                &mut [0.; 1024],
+            );
+        }
+        let mut l = [0.; 64];
+        let mut r = l;
+        render(&mut p, 44100., &open, &mut l, &mut r);
+        for x in l.into_iter().chain(r) {
+            assert!(x.abs() < 1e-6, "replayed echo {x}");
+        }
+    }
+}
+
+#[test]
+fn verbity_releases_its_last_reflection_in_the_dark() {
+    let mut p = load_small(find("Verbity"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        // Shortest path at 44.1 kHz returns after 33 + 46 + 159 frames.
+        let mut l = [0.; 239];
+        let mut r = l;
+        l[0] = 1.;
+        render(&mut p, 44100., &[0., 0., 0., 1.], &mut l, &mut r);
+        assert!(l[238].abs() > 0.1);
+        for block in 0..8 {
+            let mut l = [0.; 1024];
+            let mut r = l;
+            render(&mut p, 44100., &[0., 0., 1., 1.], &mut l, &mut r);
+            if block == 0 {
+                assert!(l[0].abs() > 0.1);
+            }
+            if block == 7 {
+                for x in l.into_iter().chain(r) {
+                    assert!(x.abs() < 1e-6, "stored output {x}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ultralight_sustains_a_note_without_amplifying_it() {
+    let mut p = load_small(find("Ultralight"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        for solid in [0., 1.] {
+            p.reset();
+            let mut last = 0_f64;
+            for block in 0..1000 {
+                let mut l = [0.; 960];
+                let mut r = l;
+                if block == 0 {
+                    l[1] = 0.125;
+                }
+                render(
+                    &mut p,
+                    48000.,
+                    &[0., 0., solid, 1., 0., 1., 0.],
+                    &mut l,
+                    &mut r,
+                );
+                assert!(r.iter().all(|x| x.abs() < 1e-4));
+                let peak = l.into_iter().map(f64::abs).fold(0., f64::max);
+                assert!(peak < 0.125, "block {block}, peak {peak}");
+                if block >= 950 {
+                    last = last.max(peak);
+                }
+            }
+            if solid == 1. {
+                assert!(last > 0.005, "lost infinite sustain");
+            }
+        }
+    }
+}
+
+#[test]
+fn ultralight_sustained_drive_stays_bounded_at_maximum_decay() {
+    let mut p = load_small(find("Ultralight"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        let mut peak = 0_f64;
+        for _ in 0..150 {
+            let mut l = [0.125; 960];
+            let mut r = [-0.125; 960];
+            render(
+                &mut p,
+                48000.,
+                &[0., 0., 1., 1., 0., 1., 0.],
+                &mut l,
+                &mut r,
+            );
+            for (x, y) in l.into_iter().zip(r) {
+                assert!((x + y).abs() < 1e-5);
+                peak = peak.max(x.abs());
+            }
+        }
+        assert!((1.0..2.0).contains(&peak), "{peak}");
+    }
+}
+
+#[test]
+fn predelay_monitor_does_not_charge_a_hidden_room() {
+    for (name, base) in [
+        ("Ultralight2", &[0f32, 1., 0., 0., 1., 0.][..]),
+        ("Ultralight3", &[0., 1., 0., 0., 1., 0., 0., 0.]),
+    ] {
+        let mut p = load_small(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            for wall in [0., 1.] {
+                let mut params = base.to_vec();
+                params[1] = wall;
+                p.reset();
+                let mut reopened_peak = 0_f64;
+                for block in 0..175 {
+                    let level = if block < 150 { 0.125 } else { 0. };
+                    let mut l = [level; 960];
+                    let mut r = l;
+                    if block == 150 {
+                        params[0] = 0.11;
+                    }
+                    render(&mut p, 48000., &params, &mut l, &mut r);
+                    if block == 149 {
+                        assert!((l[959] - 0.125).abs() < 1e-6);
+                    }
+                    if block > 150 {
+                        reopened_peak = l
+                            .into_iter()
+                            .chain(r)
+                            .map(f64::abs)
+                            .fold(reopened_peak, f64::max);
+                    }
+                }
+                assert!(reopened_peak < 1e-5, "{name} hidden tail {reopened_peak}");
+            }
+        }
+    }
+}
+
+#[test]
+fn maximum_distance_releases_both_position_and_velocity() {
+    for (name, base) in [
+        ("FastDistance2", &[0f32][..]),
+        ("Ultralight3", &[0., 1., 0., 0., 0., 0., 0., 0.]),
+    ] {
+        let mut p = load_small(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            for (rate, distance) in [(48000., 1.), (192000., 0.99)] {
+                let mut params = base.to_vec();
+                *params.last_mut().unwrap() = distance;
+                p.reset();
+                let mut l = [0.25; 256];
+                let mut r = [-0.25; 256];
+                render(&mut p, rate, base, &mut l, &mut r);
+                assert!(l[255] > 0.24 && r[255] < -0.24);
+                for block in 0..=32 {
+                    l.fill(0.);
+                    r.fill(0.);
+                    let current = if block == 32 { base } else { &params };
+                    render(&mut p, rate, current, &mut l, &mut r);
+                    if block == 0 {
+                        assert!(l[0] > 0.24);
+                    }
+                    if block >= 31 {
+                        assert!(
+                            l.iter().chain(&r).all(|x| x.abs() < 1e-6),
+                            "{name} {rate} {block}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

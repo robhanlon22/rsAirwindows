@@ -57,6 +57,10 @@ fn block_state(name: &str) -> &'static [Edit] {
             ("countdown--; //every buffer we'll do one of the recalculations for prime buffer sizes",
              "countdown--; pendingStages--; }"),
         ],
+        "ChimeyGuitar" => &[(
+             "double bezRez = (bezRezA*temp)+(bezRezB*(1.0-temp));",
+             "double bezRez = bezRezA == bezRezB ? bezRezB : (bezRezA*temp)+(bezRezB*(1.0-temp));",
+        )],
         "Fracture2" => &[
             ("double density = (densityA*temp)+(densityB*(1.0-temp));",
             "double density = densityA == densityB ? densityA : (densityA*temp)+(densityB*(1.0-temp));"),
@@ -194,6 +198,46 @@ fn reconstruction(name: &str) -> &'static [Edit] {
 
 fn envelopes(name: &str) -> &'static [Edit] {
     match name {
+        "CStrip" | "CStrip2" => &[
+            (
+                "targetposL += (inputpos * remainder);",
+                "targetposL += (inputpos * remainder); if (targetposL < 0.5) targetposL = 0.5;",
+            ),
+            (
+                "targetnegL += (inputneg * remainder);",
+                "targetnegL += (inputneg * remainder); if (targetnegL < 0.5) targetnegL = 0.5;",
+            ),
+            (
+                "targetposR += (inputpos * remainder);",
+                "targetposR += (inputpos * remainder); if (targetposR < 0.5) targetposR = 0.5;",
+            ),
+            (
+                "targetnegR += (inputneg * remainder);",
+                "targetnegR += (inputneg * remainder); if (targetnegR < 0.5) targetnegR = 0.5;",
+            ),
+        ],
+        "ButterComp" | "ButterComp2" => &[
+            (
+                "targetposL += (inputposL * remainder);",
+                "targetposL += (inputposL * remainder); if (targetposL < 0.5) targetposL = 0.5;",
+            ),
+            (
+                "targetnegL += (inputnegL * remainder);",
+                "targetnegL += (inputnegL * remainder); if (targetnegL < 0.5) targetnegL = 0.5;",
+            ),
+            (
+                "targetposR += (inputposR * remainder);",
+                "targetposR += (inputposR * remainder); if (targetposR < 0.5) targetposR = 0.5;",
+            ),
+            (
+                "targetnegR += (inputnegR * remainder);",
+                "targetnegR += (inputnegR * remainder); if (targetnegR < 0.5) targetnegR = 0.5;",
+            ),
+        ],
+        "Dynamics3Mono" => &[(
+            "double ctrl = fmin(inputSampleL,",
+            "double ctrl = fmin(fabs(inputSampleL),",
+        )],
         "Cabs" => &[(
             "if (gcount < 0 || gcount > 10) gcount = 10;",
             "if (gcount < 0 || gcount >= 10) gcount = 9;",
@@ -298,6 +342,16 @@ fn delays(name: &str) -> &'static [Edit] {
     if (retune) for(count = 1; count < 165; count++)",
             ),
         ],
+        "TapeFat" | "TapeDelay" => &[
+            ("int sumtotalL = 0;", "long long sumtotalL = 0;"),
+            ("int sumtotalR = 0;", "long long sumtotalR = 0;"),
+            (
+                "if (gcount < 0 || gcount > 128) {gcount = 128;}",
+                "if (gcount < 0 || gcount >= 128) {gcount = 127;}",
+            ),
+            ("(sumtotalL/fatness+1)", "(sumtotalL/(fatness+1))"),
+            ("(sumtotalR/fatness+1)", "(sumtotalR/(fatness+1))"),
+        ],
         "Hull" => &[
             ("bPointer += 2000;", "bPointer += 2001;"),
             ("bL[bPointer+2000]", "bL[bPointer+2001]"),
@@ -309,7 +363,9 @@ fn delays(name: &str) -> &'static [Edit] {
 
 fn quiet_inputs(name: &str) -> &'static [Edit] {
     match name {
-        "Deckwrecka" | "ToTape5" | "XBandpass" => &[QUIET_LEFT, QUIET_RIGHT],
+        "TapeDelay" | "TapeFat" | "ADClip9" | "Pockey" | "Deckwrecka" | "ToTape5" | "XBandpass" => {
+            &[QUIET_LEFT, QUIET_RIGHT]
+        }
         "Dirt" | "Edge" => &[(
             "if (iirAmount < 0.00000001)",
             "if (iirAmount > 0.0 && iirAmount < 0.00000001)",
@@ -352,8 +408,10 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
                 "slewR[x] = fabs(inputSampleR*0.5) < 1.18e-23 ? 0.0 : inputSampleR*0.5;",
             ),
         ],
-        "ChimeyGuitar2" | "PointyDeluxe" | "PointyDeluxe2" | "PunchyDeluxe" | "PunchyDeluxe2"
-        | "ZRegion2" => &[
+        "ChimeyGuitar" | "ChimeyDeluxe" | "ChimeyGuitar2" | "PointyDeluxe" | "PointyDeluxe2"
+        | "PunchyDeluxe" | "PunchyDeluxe2" | "ZLowpass" | "ZNotch" | "ZHighpass" | "ZBandpass"
+        | "XRegion" | "ZRegion" | "ZRegion2" | "ZBandpass2" | "ZHighpass2" | "ZLowpass2"
+        | "ZNotch2" => &[
             (
                 "inputSampleL = fpdL * 1.18e-17;",
                 "inputSampleL = fpdL * 1.18e-37;",
@@ -501,32 +559,6 @@ fn quantization(name: &str) -> &'static [Edit] {
                 "currentDither = (double(fpdL)/UINT32_MAX); fpdL ^= fpdL << 13; fpdL ^= fpdL >> 17; fpdL ^= fpdL << 5;",
             ),
         ],
-        "NotJustAnotherDither" => &[
-            (
-                "noiseShapingL += outputSample - drySampleL;",
-                "noiseShapingL += outputSample - drySampleL; const double quantizedL = outputSample;",
-            ),
-            (
-                "inputSampleL /= outScale;",
-                "inputSampleL = quantizedL / outScale;",
-            ),
-            (
-                "inputSampleR /= outScale;",
-                "inputSampleR = outputSample / outScale;",
-            ),
-        ],
-        "Highpass" | "Lowpass" => &[
-            ("frexpf((float)inputSampleL", "frexpf((float)outputSampleL"),
-            ("frexpf((float)inputSampleR", "frexpf((float)outputSampleR"),
-            (
-                "inputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36l",
-                "outputSampleL += ((double(fpdL)-uint32_t(0x7fffffff)) * 5.5e-36l",
-            ),
-            (
-                "inputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36l",
-                "outputSampleR += ((double(fpdR)-uint32_t(0x7fffffff)) * 5.5e-36l",
-            ),
-        ],
         _ => &[],
     }
 }
@@ -536,10 +568,6 @@ fn channels(name: &str) -> &'static [Edit] {
         "Shape" | "PurestWarm2" => &[(
             "fixA[fix_sL1] = 0.0;\n\tfixA[fix_sL2] = 0.0;\n\tfixA[fix_sR1] = 0.0;\n\tfixA[fix_sR2] = 0.0;",
             "// The filter starts at zero once per instance.",
-        )],
-        "ZHighpass" => &[(
-            "inputSampleR -= iirSampleAR;\n\t\t\n\t\tif (inTrim != 1.0) {inputSampleL *= inTrim; inputSampleR *= inTrim;}",
-            "inputSampleR -= iirSampleAR;",
         )],
         "kAlienSpaceship" | "kCathedral5" | "kStation" => &[(
             "bezF[bez_SampR] += ((inputSampleL+bezF[bez_InR]) * derezFreq);",
@@ -851,6 +879,32 @@ fn overload(name: &str) -> &'static [Edit] {
 
 fn levels(name: &str) -> &'static [Edit] {
     match name {
+        "ADClip9" => &[
+            (
+                "//end ClipOnly3 as a little, compressed chunk that can be dropped into code",
+                r"// One effect instance and one precision per reference process.
+                const double drive = mode == 2 ? match : inputGain;
+                static double previousDrive = drive;
+                // Match the maximum transition gain of the reference ClipOnly3.
+                const double expansion = 0.94 / 0.9085097;
+                const double delayedGain = previousDrive;
+                previousDrive = drive;
+                inputSampleL = std::clamp(inputSampleL, -(expansion*fabs(overshootL)), (expansion*fabs(overshootL)));
+                inputSampleR = std::clamp(inputSampleR, -(expansion*fabs(overshootR)), (expansion*fabs(overshootR)));",
+            ),
+            (
+                "inputSampleL /= match; inputSampleR /= match;",
+                "inputSampleL /= delayedGain; inputSampleR /= delayedGain;",
+            ),
+            (
+                "(inputSampleL-overshootL)/inputGain",
+                "(inputSampleL-overshootL)/delayedGain",
+            ),
+            (
+                "(inputSampleR-overshootR)/inputGain",
+                "(inputSampleR-overshootR)/delayedGain",
+            ),
+        ],
         // Keep the original gain before emphasis. The mono AU alone
         // repeats it after hysteresis, before the transient smoothing.
         "ToTape9Mono" => &[(

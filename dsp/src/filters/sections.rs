@@ -1,6 +1,6 @@
 //! Low- and high-pass banks, first-difference shaping and moving biquads.
 use super::{
-    CoefficientRamp, Coefficients, Feedback, Lowpass, Response, Section, integrator, limits::Direct,
+    CoefficientRamp, Coefficients, Lowpass, MovingSection, Response, integrator, limits::Direct,
 };
 use crate::{ramp::Ramp, stages};
 
@@ -16,8 +16,7 @@ impl<const N: usize> Tuning<N> {
 
 #[derive(Debug, Default)]
 pub struct Cut {
-    sections: [Section; 3],
-    feedback: [Feedback; 3],
+    sections: [MovingSection; 3],
     tuning: Option<Tuning<3>>,
     idle: stages::Idle,
 }
@@ -27,13 +26,11 @@ impl Cut {
             self.sections = Default::default();
         } else if self.tuning.is_some() && tuning.is_none() {
             // BiquadHiLo clears just the first section on a brief bypass.
-            self.sections[0] = Section::default();
+            self.sections[0] = MovingSection::default();
         }
         if let Some(next) = &tuning {
-            for ((filter, state), coefficients) in
-                self.feedback.iter_mut().zip(&mut self.sections).zip(next.0)
-            {
-                filter.retune(coefficients, &mut state.history);
+            for (stage, coefficients) in self.sections.iter_mut().zip(next.0) {
+                stage.retune(coefficients);
             }
         }
         self.tuning = tuning;
@@ -41,8 +38,8 @@ impl Cut {
     pub fn process(&mut self, mut input: Frame) -> Frame {
         if let Some(tuning) = &self.tuning {
             for (section, coefficients) in self.sections.iter_mut().zip(tuning.0) {
-                input = section.filter(input, coefficients);
-                section.bound::<16>();
+                input = section.state.filter(input, coefficients);
+                section.state.bound::<16>();
             }
         }
         input
@@ -90,8 +87,7 @@ impl Slew {
 #[derive(Debug, Default)]
 pub struct RampedSection {
     coefficients: CoefficientRamp,
-    feedback: Feedback,
-    section: Section,
+    section: MovingSection,
 }
 
 impl RampedSection {
@@ -101,7 +97,7 @@ impl RampedSection {
     }
 
     pub(super) fn attenuate(&mut self, gain: f64) {
-        for z in &mut self.section.history {
+        for z in &mut self.section.state.history {
             z.z1 *= gain;
             z.z2 *= gain;
         }
@@ -109,7 +105,7 @@ impl RampedSection {
 
     /// Clear signal history without discarding the coefficient ramp.
     pub fn clear(&mut self) {
-        self.section = Section::default();
+        self.section = MovingSection::default();
     }
 
     #[inline]
@@ -127,18 +123,17 @@ impl RampedSection {
         drive: impl Fn(f64, &mut [f64; 3]),
     ) -> Frame {
         let coefficients = self.coefficients.at(ramp);
-        self.feedback
-            .retune(coefficients, &mut self.section.history);
+        self.section.retune(coefficients);
         std::array::from_fn(|i| {
             let mut driven = coefficients;
             drive(frame[i], &mut driven.feedforward);
-            self.section.history[i].filter(frame[i], driven)
+            self.section.state.history[i].filter(frame[i], driven)
         })
     }
 
     #[inline]
     pub fn bound<const LIMIT: u16>(&mut self) {
-        self.section.bound::<LIMIT>();
+        self.section.state.bound::<LIMIT>();
     }
 }
 
@@ -172,7 +167,7 @@ impl IsolatorBank {
 #[derive(Debug, Default)]
 pub struct AmpUltrasonic {
     coefficients: [Coefficients; 6],
-    stages: [Section; 6],
+    stages: [MovingSection; 6],
 }
 
 impl AmpUltrasonic {
@@ -180,11 +175,14 @@ impl AmpUltrasonic {
         // The amps omit the fifth resonance of the seven-section bank.
         let [a, b, c, d, _, e, f] = super::limits::SEVEN;
         self.coefficients = [a, b, c, d, e, f].map(|q| Coefficients::tune::<Lowpass>(cutoff, q));
+        for (stage, coefficients) in self.stages.iter_mut().zip(self.coefficients) {
+            stage.retune(coefficients);
+        }
     }
 
     #[inline]
     pub fn stage(&mut self, index: usize, input: Frame) -> Frame {
-        let stage = &mut self.stages[index];
+        let stage = &mut self.stages[index].state;
         let frame = stage.filter(input, self.coefficients[index]);
         stage.bound::<64>();
         frame

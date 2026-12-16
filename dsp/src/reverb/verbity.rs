@@ -10,7 +10,7 @@ impl Lowpass {
             if history.abs() < 1.18e-37 {
                 *history = 0.0;
             }
-            *history = *history * (1.0 - amount) + x * amount;
+            *history = crate::math::one_pole(*history, x, amount);
         }
         self.0
     }

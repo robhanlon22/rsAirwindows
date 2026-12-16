@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, noise, propagation,
-    reverb::ultralight::{Delay, Predelay, delay_lengths},
+    reverb::ultralight::{Delay, Predelay, delay_lengths, feedback},
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -73,7 +73,10 @@ impl Default for State {
 
 impl State {
     fn reflect(&mut self, input: f32, damping: f32) -> [Row; 2] {
-        let mut frame = self.feedback.taps.map(|tap| tap * damping + input);
+        let mut frame = self
+            .feedback
+            .taps
+            .map(|tap| feedback(tap * damping) + input);
         let mut floor = [0.0; 4];
         for (stage, lines) in self.network.iter_mut().enumerate() {
             if stage != 0 {
@@ -127,7 +130,7 @@ impl Kernel<8> for State {
         let lengths = delay_lengths(pre);
         let bypass_pre = pre * 998.0 < 1.0;
         let damping = (damping * 9.99) as usize;
-        let decay = 0.0625 - damping as f32 * 0.003125;
+        let decay = 0.0625 - damping.max(1) as f32 * 0.003125;
         let solid = (solid * 4.99) as usize;
         let reflect = (reflect * 4.99) as usize;
         let distance = f64::from(1.0 - distance).powf(scale + 1.0) as f32;
@@ -138,7 +141,9 @@ impl Kernel<8> for State {
                 let mono = ((dry[0] + dry[1]) * 0.5) as f32;
                 let [delayed] = self.pre.process([mono], lengths);
                 let input = if bypass_pre { mono } else { delayed };
-                let room = self.reflect(input, decay);
+                // Damping zero auditions the predelay. Drain the old room
+                // at the longest finite decay without charging it again.
+                let room = self.reflect(if damping == 0 { 0. } else { input }, decay);
                 self.feedback.damp(solid, reflect);
                 let output = if damping == 0 {
                     [f64::from(input); 2]

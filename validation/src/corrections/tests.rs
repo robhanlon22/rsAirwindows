@@ -469,6 +469,13 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
         "BezEQ2",
         "Pop2",
         "ADClip8",
+        "ADClip9",
+        "TapeDelay",
+        "TapeFat",
+        "ButterComp",
+        "ButterComp2",
+        "CStrip",
+        "CStrip2",
     ] {
         assert!(needs_correction(name, Profile::default()));
         assert!(!needs_correction(
@@ -661,4 +668,63 @@ fn preponderant_needs_all_three_bands_in_both_precision_paths() {
         assert!(apply_corrections(name, &mut source).is_err());
         assert_eq!(source, pristine);
     }
+}
+
+#[test]
+fn both_z_highpass_guards_change_but_only_double_has_duplicate_trim() {
+    use std::fmt::Write as _;
+    let name = "ZHighpass";
+    let mut common = String::from(
+        "while (--sampleFrames >= 0) {\ninputSampleL = fpdL * 1.18e-17;\ninputSampleR = fpdR * 1.18e-17;\n",
+    );
+    for bank in 'A'..='D' {
+        let f = format!("biquad{bank}");
+        for (i, lane) in [(7, 'L'), (11, 'R')] {
+            writeln!(
+                common,
+                "{f}[{}] = {f}[{i}]; {f}[{i}] = inputSample{lane}; {f}[{}] = {f}[{}];",
+                i + 1,
+                i + 3,
+                i + 2
+            )
+            .unwrap();
+        }
+    }
+    let repeated = format!(
+        "{common}inputSampleR -= iirSampleAR;\n\t\t\n\t\tif (inTrim != 1.0) {{inputSampleL *= inTrim; inputSampleR *= inTrim;}}"
+    );
+    let mut source = paths(name, &common, &repeated);
+    apply_corrections(name, &mut source).unwrap();
+    assert_eq!(source.matches(" * 1.18e-37;").count(), 4);
+    assert!(!source.contains("inputSampleL *= inTrim;"));
+    let missing = common.replace("fpdR * 1.18e-17", "0");
+    for (single, double) in [
+        (&common, &common),
+        (&repeated, &repeated),
+        (&missing, &repeated),
+    ] {
+        let mut broken = paths(name, single, double);
+        let original = broken.clone();
+        assert!(apply_corrections(name, &mut broken).is_err());
+        assert_eq!(broken, original);
+    }
+}
+
+#[test]
+fn bright_ambience_requires_all_bank_conversions_in_both_methods() {
+    let name = "BrightAmbience";
+    let method = |banks| {
+        format!(
+            "int32_t temp; {} {} if (gcount < 0 || gcount > 12680) {{gcount = 12680;}}",
+            "(int32_t)((double)temp/decay)".repeat(banks),
+            "((double)(temp/(8388352.0*scale))*wet)".repeat(2)
+        )
+    };
+    let mut source = paths(name, &method(66), &method(66));
+    apply_corrections(name, &mut source).unwrap();
+    assert_eq!(source.matches("(int64_t)((double)temp/decay)").count(), 132);
+    let mut missing = paths(name, &method(65), &method(67));
+    let before = missing.clone();
+    assert!(apply_corrections(name, &mut missing).is_err());
+    assert_eq!(before, missing);
 }

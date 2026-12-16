@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise, tape};
+use airwindows_dsp::{Kernel, Precision, noise, tape::fatness};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -63,7 +63,7 @@ impl Delay {
 
 #[derive(Default)]
 struct State {
-    taps: tape::Fatness,
+    filter: fatness::Filter,
     delay: Delay,
     noise: noise::Stereo,
 }
@@ -74,7 +74,7 @@ impl Kernel<6> for State {
         self.delay.cursor = 0;
         self.delay.end = 0;
         self.delay.chase = 0;
-        self.taps = Default::default();
+        self.filter = Default::default();
         self.noise = Default::default();
     }
 
@@ -91,12 +91,11 @@ impl Kernel<6> for State {
         let wet = f64::from(wet).powf(2.0);
         let target = (MAX_DELAY as f32 * delay) as usize;
         let feedback = f64::from(feedback) * 1.3;
-        let balance = f64::from(balance) * 2.0 - 1.0;
-        let taps = (f64::from(depth) * 29.0 + 3.0).floor() as usize;
+        let tone = fatness::Settings::new(balance, depth);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = [*l, *r].map(noise::flush_tiny);
             let write = self.delay.feedback(input, feedback);
-            let colored = self.taps.process(write, balance, taps);
+            let colored = self.filter.process(write, tone);
             // Regeneration can exceed unity. Bound only the feedback path.
             let stored = colored.map(|x| x.clamp(-4.0, 4.0));
             let delayed = self.delay.write_and_read(stored, target);

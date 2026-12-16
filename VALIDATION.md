@@ -2,6 +2,116 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Channel strips, Weight and the Ultralight rooms
+
+Six new native tests failed against the previous signed VST3s and pass on these builds. The [compressor](validation/host/tests/native/control_levels.rs), [filter](validation/host/tests/native/silent_filters.rs) and [room](validation/host/tests/native/delay_history.rs) checks use both sample formats. The peaks below are absolute sample values measured offline.
+
+| Signal | Earlier build | Updated build |
+| --- | --- | --- |
+| 648 polarity changes through CStrip and CStrip2 with Compres active | 284 peaks above 2 | Maximum below 0.306 |
+| Weight on silence at 44.1 kHz, alternating Freq between 1 for 60 frames and 0 for 400 frames, 120 cycles | Above 10¹⁵ | Below 0.00000006 |
+| Ultralight at RT60 zero, all high-pass filters on, no low-pass filters, 0.125 impulse on the second frame, 21 seconds at 48 kHz | Above 112,000 | Below 0.058 |
+| Ultralight2 and Ultralight3 with the same impulse, 20 ms in the room, then Damping zero until 20 seconds, then Damping 1 | Reopening peaked above 207 and 810,000 respectively | Both below 0.000005 on reopening |
+| FastDistance2 and Ultralight3 with a 0.25 signal followed by 8,192 silent frames at Distnce 1 at 48 kHz or 0.99 at 192 kHz | Held 0.25 | Below 0.000001 during the last block and on reopening |
+
+Weight uses the same trend conversion as Holt, with all eight poles engaged and its original unshifted tuning. CStrip and CStrip2 share ButterComp’s minimum detector target. The two ButterComp effects kept identical output across 192 additional polarity tests.
+
+Ultralight still sustains a note indefinitely at RT60 zero with the wall filters and furnishing disabled. In that setting the impulse still produced peaks above 0.016 after 20 seconds. An active high-pass filter can amplify the top of the spectrum by 48/47, so this mode applies the reciprocal gain on each affected return. The other two versions let the hidden room decay during predelay monitoring.
+
+All three soften the signal entering each feedback delay above 0.5. The final wet mix can still exceed full scale. With 0.125 constant input and no wall filtering, the first version peaked at 1.65 instead of 22.6 in a three-second hold followed by a second of silence.
+
+## Compressor polarity and ambience returns
+
+The [level tests](validation/host/tests/native/control_levels.rs) change polarity after a sustained signal. The [ambience tests](validation/host/tests/native/delay_history.rs) align the delay taps and close then reopen the feedback. Five of the six new tests failed on the previous signed builds. The dry recording test passed both versions.
+
+| Signed VST3 check | Earlier build | Updated build |
+| --- | --- | --- |
+| 192 reversals through ButterComp and ButterComp2 after 131,072 to 1,048,576 frames of one polarity | 114 peaks above 2. With 0.25 input and full compression at 44.1 kHz, both exceeded 230. | All peaks below 0.72. |
+| 160 Dynamics3Mono renders with opposite polarities on the two channels | 96 differed in magnitude by more than 0.00001. Worst peak above 90. | No such differences. Peak below 1.41, as in stereo Dynamics3. |
+| BrightAmbience at maximum Sustain and mix, minimum Decay, constant ±0.5 | A change of 127.88 in one frame reversed polarity. | No polarity reversal. Largest change below 0.126. |
+| BrightAmbience2 reopened after 65,536 silent frames at zero Feedbck | Peak 0.595. | Peak below 0.00000016. |
+| Verbity at full Darkness immediately after the first reflection | Held 0.125 on silent input. | Below 0.00000006 at the end of the hold. |
+
+The ButterComp detectors keep the reciprocal-square gain request at or below four. Dynamics3Mono tracks magnitude like the stereo version, so negative signals can change its response in older sessions. BrightAmbience still truncates between banks. It now sums all 657 taps in 64 bits, then softens only the wet contribution above magnitude two. That contribution can still approach four. The delay keeps recording at zero mix.
+
+These are offline signal checks. Leave headroom when monitoring, particularly with sustained material and high wet levels.
+
+## Tape feedback and Chimey input noise
+
+The [native regressions](validation/host/tests/native/silent_filters.rs) start the delay in silence, check a real echo, move an impulse across the history boundary, and drive both Chimey models at 192 kHz. All three tests failed on the previous signed VST3s. The updated builds pass. The sweeps below used 44.1 and 96 kHz in double precision and 48 and 192 kHz in single precision.
+
+| Signed VST3 sweep | Earlier build | Updated build |
+| --- | --- | --- |
+| 1,800 silent TapeDelay settings | 496 reached the internal limit of 4. | Peak below 0.00000006. |
+| 480 TapeFat and TapeDelay impulses at 15 starting positions | 288 gave the wrong number of taps. All 480 gave the wrong amplitude. | All taps arrived once. Maximum amplitude error below 0.00000006. |
+| 800 constant signals through both effects, up to ±16 | 448 missed the expected level by more than 0.000004. | Maximum error below 0.000002. |
+| 576 silent ChimeyGuitar and ChimeyDeluxe renders | 349 peaked above 0.00001. ChimeyGuitar reached 0.559. | Peak below 0.00000006. |
+
+TapeFat and TapeDelay count the current sample in the divisor, use a wider sum and keep 128 distinct history slots. This changes the sound of existing settings. At minimum Depth, full Fat now averages four samples equally. Full Lean removes a constant input after the filter fills. TapeDelay still permits regeneration from real input because Feedbak multiplies the stored signal by up to 1.3.
+
+The Chimey effects use a lower input noise floor below the denormal threshold. Both still advance the generator and apply the same output dither.
+
+## Guitar depth and ToTape5 head delay
+
+Briefly opening a stage every 1,024 frames used to keep old audio alive even when the rest of the channel had been silent for seconds. The [native regressions](validation/host/tests/native/idle_stages.rs) exercise a silent channel alongside a live one. All three new tests failed on the previous signed builds and passed after the changes.
+
+| Signed VST3 sweep | Earlier build | Updated build |
+| --- | --- | --- |
+| 132 guitar depth schedules with a note at or below 0.0001, followed by about 131,072 silent frames | 28 exceeded 0.00002 after 65,536 silent frames or on reopening. ChimeyGuitar2 reached 1.4514. | None exceeded 0.00002. The highest return was below 0.000003. |
+| 76 ToTape5 schedules alternating Fatter and restoring it after silence | 48 returns above 0.000001. Maximum 1.33271. | No such returns. Maximum below 0.00000006. |
+| 84 pairs of identical inputs with one render split into blocks of at most 53 frames | Three ChimeyGuitar pairs differed at 192 kHz in double precision. | All pairs matched bit for bit. |
+
+The guitar stack counts skipped samples separately for each channel after the first 2,048 silent frames. Only the bypassed stages receive that extra decay. ToTape5 measures the age of the actual write to each slot. A change in Fatter can leave a slot unread even while it lies within the selected delay.
+
+At fixed settings, five guitar processors matched over 8,372,160 stereo frames across six rates and both precisions. In ChimeyGuitar, holding Speed exactly changed rounding in 153 of 288 renders. The maximum difference over 1,674,432 stereo frames in an isolated comparison of that change was below 0.0000000000000025. High Compres in ChimeyGuitar2 and high Fatter in ToTape5 can still amplify live signals past full scale.
+
+## ADClip9 and Pockey on quiet input
+
+All three new [clipper](validation/host/tests/native/clip_timing.rs) and [quantizer](validation/host/tests/native/automation.rs) tests failed on the previous signed builds. A separate ADClip9 sweep covered 10,368 combinations of rate, drive, mode, Noise, input and control movement. Each run lasted 256 frames with the last 128 silent. The right channel received only silence.
+
+| Native VST3 check | Earlier build | Updated build |
+| --- | --- | --- |
+| Peak above 0.1 during or after an input of at most 0.001 | 1,968 of 6,912 runs | None. Maximum 0.008219 at 18 dB drive. |
+| Silent right channel above 0.001 | 2,592 of 10,368 runs | None. All zero. |
+| Drop Match from +18 to 0 dB after a 0.001 sample | 0.007943 | 0.001 |
+| Switch from +18 dB Boost to 0 dB ClipOnly after a 0.7 sample | Absolute output above 4.8 | Below 0.61 |
+
+ADClip9 preserves the one-frame delay. Match and ClipOnly use the drive that produced the queued sample. The maximum lift from that driven level follows [ClipOnly3’s threshold and ceiling](dsp/src/clip.rs). The ceiling alone could make a nearly silent input loud when Noise brought the threshold close to zero.
+
+At six rates in both precisions, 1,080 renders at the default Noise and Ceiling matched exactly, including clipped peaks. Of 4,320 fixed ADClip9 renders, the 1,944 that changed all used lower Noise. With nonzero input Pockey matched across all 17,694,720 stereo frames. The earlier quantizer turned the guard signal into an offset as high as 0.006743 on silence.
+
+## Filter sweeps, intermittent bypass and reverb tails
+
+Nine [native regressions](validation/host/tests/native) failed on the previous signed builds. The new plug-ins passed them in both precisions. A separate sweep covered 1,628 silent schedules across 17 processors at 44.1 and 192 kHz. Previously 103 produced peaks above 0.001, including six in ZLowpass and ZNotch from the noise floor alone. None did after the changes.
+
+| Test | Earlier builds | Updated builds |
+| --- | ---: | ---: |
+| XHighpass tails above 0.1 after a quiet note and rapid Nuke changes, 2,464 runs | 110 | 0 |
+| XRegion and ZRegion tails above 0.5 after a note below 0.1, 987 runs | 411 | 0 |
+| Late peaks above 0.00002 with intermittent Nuke or Poles, 784 runs | 132 | 0 |
+
+The [depth tests](validation/host/tests/native/driven_filters.rs) briefly re-enable a filter as rarely as once per 1,024 frames. They check the tail after 131,072 silent frames. The highest remaining peak in the longer sweep was 0.00000758. The early ring is still audible. Several low bands in series can still push live input into clipping.
+
+With audio already in the reverb, changing Filter and returning it to its original position reduced the largest peak during the change from 1.593 to 0.074 in Infinity, 2.827 to 0.132 in Infinity2 and 0.426 to 0.238 in MatrixVerb. Across 360 runs the late RMS level after reopening stayed within 0.14% of the earlier value for tails with measurable energy. Reverb's shorter range of cutoff adjustments kept all 240 renders identical.
+
+With settings fixed, 131,861,520 stereo frames matched exactly at six rates in both precisions. The original Z filters and both Region processors used nonzero input because their silence guards changed. The [ZHighpass check](validation/src/corrections/tests.rs) distinguishes the guard on both paths from the duplicate trim found only in double precision.
+
+## Y and Z2 filters and amplifier models
+
+The [native tests](validation/host/tests/native/silent_filters.rs) play silence through rapidly changing cutoffs and tone controls. All four regressions failed on the previous signed plug-ins. A separate sweep at 44.1 and 192 kHz alternated control values in short, uneven buffers. These counts measure how often **digital silence** produced a peak above 0.001.
+
+| Family | Previous count | Previous maximum | New count |
+| --- | ---: | ---: | ---: |
+| Eight Y filters, including YNot | 165 | 1.954 | 0 |
+| ZBandpass2, ZHighpass2, ZLowpass2 and ZNotch2 | 14 | 11.991 | 0 |
+| Six guitar amps and CrickBass | 22 | 0.819 | 0 |
+
+All 2,860 silent schedules passed. A further 4,972 cutoff and Tone schedules included maximum gain and resonance controls at 44.1, 48, 96 and 192 kHz. Their peaks stayed below 0.0005. CrickBass combines its inputs, so both received silence.
+
+In 8,208 separate runs the controls moved once after a 1,024-frame note. Of the 7,644 runs that started below 0.01, 432 previously produced a peak above 0.1 after the note. None did after the fix. In FireAmp and LeadAmp the preamp still runs with Tone at zero. Opening the power stage now takes up to 8 ms. An immediate move down and the initial setting are unchanged. At six sample rates in both precisions the opening produced identical audio in one 1,024-frame block and six uneven blocks.
+
+With controls held fixed, 59,651,640 stereo frames matched bit for bit. Z2 used nonzero input because its high input gain now gets a quieter silence guard. BigAmp and GrindAmp still exceeded 0.1 in 21 of 154 repeated automation tests across the seven amps with a live 0.00125 to −0.0025 input. FireAmp at high Gain and Output can still exceed full scale. Leave headroom.
+
 ## Moving biquads and delay filters
 
 Five [native tests](validation/host/tests/native/silent_filters.rs) failed on the old signed builds. One changes BiquadNonLin's Type while the filter is ringing. Another turns a quiet note into a delay repeat before changing the tone. At 44.1 and 192 kHz a separate sweep alternated 0.00125 and −0.0025 on the left, then fed silence. The right channel received only silence. These counts include the tail.
@@ -676,12 +786,12 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 515 | 3.6864e-11 | 526 | 4.8169e-8 |
-| Release | 495 | 6.4449e-10 | 525 | 4.8169e-8 |
+| Debug | 492 | 3.6864e-11 | 526 | 4.8169e-8 |
+| Release | 472 | 6.4449e-10 | 525 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 209 effects in the double and AU profile and 202 in the single profile, 213 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 226 effects in the double and AU profile and 218 in the single profile, 230 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

@@ -72,6 +72,7 @@ impl State {
 struct State {
     channels: [Channel; 2],
     ultrasonic: AmpUltrasonic,
+    tone: amp::Tone,
     cabinets: amp::Cabinets<{ cabinets::BOUTIQUE.len() }>,
     noise: noise::Stereo,
 }
@@ -89,10 +90,10 @@ impl Kernel<4> for State {
 
         let trim = gain / 10.0;
         let bleed = output / 16.0;
-        let settings = Settings {
+        let mut settings = Settings {
             drives: amp::drives(gain, 0.99, trim),
             eq: trim / rate * 22050.0,
-            tone_eq: tone / rate * 22050.0,
+            tone_eq: 0.0,
             speaker_eq: bleed / rate * 22050.0,
             bleed,
             taps: amp::geometry(rate),
@@ -109,6 +110,7 @@ impl Kernel<4> for State {
         self.ultrasonic.tune(amp::cutoff(tone, rate));
         self.cabinets.configure(rate);
         for (l, r) in left.iter_mut().zip(right) {
+            settings.tone_eq = self.tone.lowpass(tone, rate);
             let dry = self.noise.input(*l, *r);
             let random = amp::fractions(&self.noise);
             let driven = self.amplify(dry, random, &settings);

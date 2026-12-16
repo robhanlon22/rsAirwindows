@@ -3,14 +3,14 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise, tape};
+use airwindows_dsp::{Kernel, Precision, noise, tape::fatness};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    taps: tape::Fatness,
+    filter: fatness::Filter,
 }
 
 impl Kernel<2> for State {
@@ -22,12 +22,11 @@ impl Kernel<2> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [tone, depth] = params.map(f64::from);
-        let balance = tone * 2.0 - 1.0;
-        let taps = (depth * 29.0 + 3.0).floor() as usize;
+        let &[balance, depth] = params;
+        let tone = fatness::Settings::new(balance, depth);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
-            let output = self.taps.process(input, balance, taps);
+            let input = [*l, *r].map(noise::flush_tiny);
+            let output = self.filter.process(input, tone);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

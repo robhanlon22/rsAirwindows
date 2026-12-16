@@ -1,12 +1,22 @@
 //! The comparison hosts keep the C++ delay arrays, write directions and
 //! interpolation arithmetic. Each host renders one case in its own process.
-use super::replace;
+use super::{cuts::discharge, replace};
 use std::io;
 
 pub(super) type Correction = fn(&mut String) -> io::Result<()>;
 
 pub(super) fn for_processor(name: &str) -> Option<Correction> {
     match name {
+        "BrightAmbience" => Some(bright_ambience),
+        "BrightAmbience2" => Some(bright_ambience2),
+        "Verbity" => Some(verbity),
+        "FastDistance2" => Some(|source| distance(source, "FastDistance2", ['l', 'r'])),
+        "Ultralight" => Some(ultralight),
+        "Ultralight2" => Some(|source| predelay_monitor(source, "Ultralight2", &["L", "R"])),
+        "Ultralight3" => Some(|source| {
+            distance(source, "Ultralight3", ['L', 'R'])?;
+            predelay_monitor(source, "Ultralight3", &[""])
+        }),
         "ChorusEnsemble" => Some(chorus_ensemble),
         "DeCrackle" => Some(decrackle),
         "Disintegrate" => Some(disintegrate),
@@ -16,6 +26,117 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "Wider" => Some(wider),
         _ => None,
     }
+}
+
+fn distance(source: &mut String, name: &str, lanes: [char; 2]) -> io::Result<()> {
+    let marker = format!("fd{}E = distance*", lanes[0]);
+    let states = lanes
+        .into_iter()
+        .flat_map(|ch| ('A'..='H').map(move |pole| format!("fd{ch}{pole}")));
+    discharge(name, source, &marker, "distance", states)
+}
+
+fn room_return(source: &mut String, name: &str) -> io::Result<()> {
+    let start = super::unique_offset(name, source, "while (--sampleFrames >= 0)")?;
+    source.insert_str(
+        start,
+        r"
+        auto roomReturn = [](float tap) {
+            const double x = fabs(tap);
+            if (x <= 0.5) return tap;
+            return float(copysign(0.5 + 0.5 * (x - 0.5) / x, tap));
+        };
+    ",
+    );
+    Ok(())
+}
+
+fn ultralight(source: &mut String) -> io::Result<()> {
+    let name = "Ultralight";
+    room_return(source, name)?;
+    for lane in 'A'..='D' {
+        for ch in ['L', 'R'] {
+            let tap = format!("f{lane}{ch}");
+            let product = format!("({tap} * rtSixty)");
+            replace(name, source, &product, 2, &format!("roomReturn{product}"))?;
+            let store = format!("fh{lane}{ch} += {tap};");
+            replace(
+                name,
+                source,
+                &store,
+                1,
+                &format!("{store} if(rtSixty==0.0625f) {tap} *= 47.f/48.f;"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn predelay_monitor(source: &mut String, name: &str, channels: &[&str]) -> io::Result<()> {
+    room_return(source, name)?;
+    for lane in 'A'..='D' {
+        for ch in channels {
+            let feed = format!("f{lane}{ch}*damping + oQ{ch}");
+            let return_only = format!(
+                "roomReturn(f{lane}{ch}*(bypassVerb ? 0.059375f : damping)) + (bypassVerb ? 0.f : oQ{ch})"
+            );
+            replace(name, source, &feed, 1, &return_only)?;
+        }
+    }
+    Ok(())
+}
+
+fn bright_ambience(source: &mut String) -> io::Result<()> {
+    let name = "BrightAmbience";
+    replace(
+        name,
+        source,
+        "int32_t temp;",
+        1,
+        r"int64_t temp;
+        const auto wetReturn = [](double x) {
+            return fabs(x) <= 2.0 ? x : copysign(4.0 - 4.0 / fabs(x), x);
+        };",
+    )?;
+    // All 33 banks truncate once per channel, even when Decay is zero.
+    replace(
+        name,
+        source,
+        "(int32_t)((double)temp/decay)",
+        66,
+        "(int64_t)((double)temp/decay)",
+    )?;
+    replace(
+        name,
+        source,
+        "((double)(temp/(8388352.0*scale))*wet)",
+        2,
+        "wetReturn(temp/(8388352.0*scale)*wet)",
+    )
+}
+
+fn bright_ambience2(source: &mut String) -> io::Result<()> {
+    discharge(
+        "BrightAmbience2",
+        source,
+        "feedbackA = (feedbackA *",
+        "feedbackAmount",
+        ["feedbackA", "feedbackB"].into_iter().map(String::from),
+    )
+}
+
+fn verbity(source: &mut String) -> io::Result<()> {
+    for bank in ['A', 'B'] {
+        let marker = format!("iir{bank}L = (iir{bank}L*");
+        discharge(
+            "Verbity",
+            source,
+            &marker,
+            "lowpass",
+            ['L', 'R'].into_iter().map(|ch| format!("iir{bank}{ch}")),
+        )?;
+    }
+    Ok(())
 }
 
 fn golem(source: &mut String) -> io::Result<()> {

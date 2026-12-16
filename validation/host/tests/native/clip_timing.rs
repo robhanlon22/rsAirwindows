@@ -133,3 +133,47 @@ fn pop2_aligns_dry_and_wet_even_when_leaving_full_wet() {
         }
     }
 }
+
+// The previous sample was driven with the old gain, even when the
+// first frame of the next buffer selects a different output mode.
+#[test]
+fn adclip9_uses_the_delayed_frames_gain_for_match_and_clip_only() {
+    let mut p = load_small(find("ADClip9"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        for rate in [44_100., 192_000.] {
+            p.reset();
+            let mut l = [0.01];
+            let mut r = [-0.02];
+            render(&mut p, rate, &[0., 1., 0.7, 0.75, 0.5], &mut l, &mut r);
+            assert_eq!((l, r), ([0.], [0.]));
+            render(&mut p, rate, &[0., 0., 0.7, 0.75, 0.5], &mut l, &mut r);
+            assert!((l[0] - 0.01).abs() < 1e-8 && (r[0] + 0.02).abs() < 1e-8);
+            p.reset();
+            let mut l = [0.7];
+            let mut r = [-0.7];
+            render(&mut p, rate, &[1., 0., 0.7, 0.75, 0.], &mut l, &mut r);
+            render(&mut p, rate, &[0., 0., 0.7, 0.75, 1.], &mut l, &mut r);
+            assert!((-0.71..-0.55).contains(&l[0]), "left {}", l[0]);
+            assert!((0.55..0.71).contains(&r[0]), "right {}", r[0]);
+        }
+    }
+}
+
+#[test]
+fn adclip9_at_minimum_noise_cannot_promote_quiet_samples_to_the_ceiling() {
+    let mut p = load_small(find("ADClip9"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        for level in [0., 1e-15, 0.001] {
+            p.reset();
+            let mut l = [level; 64];
+            let mut r = [-level; 64];
+            render(&mut p, 44_100., &[0., 0., 0., 1., 0.], &mut l, &mut r);
+            for sample in l.into_iter().chain(r) {
+                assert!(
+                    sample.abs() <= 1.035 * level,
+                    "input {level}, output {sample}"
+                );
+            }
+        }
+    }
+}

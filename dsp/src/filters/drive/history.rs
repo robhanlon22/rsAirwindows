@@ -3,7 +3,7 @@
 use super::Shape;
 use crate::filters::{
     Coefficients,
-    limits::Direct,
+    direct::Direct,
     retune::{Transition, Tuning, upstream_gain},
 };
 
@@ -12,6 +12,7 @@ pub(super) struct Levels {
     trim: f64,
     output: f64,
     cascade: f64,
+    ceiling: f64,
 }
 
 impl Levels {
@@ -27,8 +28,10 @@ impl Levels {
                 trim: drive.recip(),
                 output: compensation.recip(),
                 cascade: input * drive / compensation,
+                ceiling: 1.,
             },
-            Shape::Limit(_) => Self {
+            Shape::Limit(ceiling) => Self {
+                ceiling,
                 trim: 1.0,
                 output: 1.0,
                 cascade: 1.0,
@@ -37,6 +40,7 @@ impl Levels {
                 trim: 1.0,
                 output: 1.0,
                 cascade: gain,
+                ceiling: 1.,
             },
         }
     }
@@ -46,6 +50,7 @@ impl Levels {
             trim,
             output: clip.recip(),
             cascade: clip.recip(),
+            ceiling: 1.,
         }
     }
 }
@@ -65,6 +70,15 @@ impl History {
         let Some((previous, old)) = self.0.replace((tuning, levels)) else {
             return next;
         };
+        // With XHighpass at full Freq, Nuke can close the limiter.
+        // Clipping one output while retaining the other turns the next
+        // opening into a kick, even if the poles have not moved.
+        if levels.ceiling < old.ceiling || (old.ceiling == 0.0 && levels.ceiling > 0.0) {
+            let limit = old.ceiling.min(levels.ceiling);
+            for stage in &mut *stages {
+                stage.limit_history(limit);
+            }
+        }
         if previous == tuning {
             return next;
         }

@@ -104,6 +104,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Monitoring, Monitoring2 and Monitoring3 | Use adjacent input samples for Slew. Reset inactive listening paths on entry and preserve the headphone history across Cans levels. |
 | DeCrackle | Keep the original forward-writing arrays and a fixed center tap. Read the detector window around that tap, limit the minimum fade step, compare magnitudes for Surface and continue the normal path when monitoring removed clicks. |
 | BezEQ2 | Keep the full delay arrays and both interpolators. Read unscaled audio at the two crossover delays before applying the three independent band gains. |
+| ADClip9 | Use the preceding frame’s drive for Match and ClipOnly. Limit the lift of the pending sample to ClipOnly3’s ceiling divided by its threshold. Keep silence exact before clipping. |
+| Pockey | Remove the tiny positive input on silence before µ-law encoding. Keep the original quantization loop and held samples. |
 | ADClip8 | Retain the six C++ clipping stages and overshoot calculation. Delay the output of shorter paths and apply controls according to the age of each frame. |
 | Pop2 | Keep the previous dry sample at every mix setting, including full wet. |
 | ADClip7 | Preserve the first clipped transient across startup and each write wrap. Allow headroom for the second difference in the Float32 enhancement history. |
@@ -112,7 +114,10 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ToTape9Mono | Apply Input once before emphasis. The upstream mono AU also applies it after hysteresis. Compare the two [input gain curves](../validation/host/tests/native/precision.rs) with Flutter and HeadBmp off. |
 | Deckwrecka and ToTape5 | Keep digital silence at zero before the resonators so the original positive denormal guard cannot drive the low end. Long releases and reopening controls are covered by the [subsonic tests](../validation/host/tests/native/subsonic.rs). |
 | BassAmp | The left filter adds its own correction term in both phases. Double precision uses the single-precision resonator weights, which sum to unity. |
-| BrightAmbience | Wrap after 12,680 samples so each reflection reads its intended input frame. |
+| BrightAmbience | Wrap after 12,680 samples. Accumulate all 657 taps in 64 bits. Keep truncation between banks and soften the wet return above magnitude two. |
+| BrightAmbience2 and Verbity | Discharge the cross-channel echo or the input and output filters as their coefficients approach zero. |
+| ButterComp, ButterComp2, CStrip and CStrip2 | Give each polarity a minimum target of 0.5 before computing its reciprocal square. |
+| Dynamics3Mono | Use the magnitude of the driven sample for the detector, preserving the signed sample in the signal path. |
 | BrassRider | Remove each detector reading with the same weight it had on entry. Clamp the gain only at the output and wrap the shared clock after 40,000 updates. |
 | BussColors4 | Wrap the envelope after 44 steps to match the mirrored writes. |
 | Cabs | Wrap the detector after ten steps. Advance both speaker histories through tap 87. The old shift stopped at tap 82, so the four longest responses lost their final taps. |
@@ -120,8 +125,10 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | AngleFilter | Release the position and angle when both the base and modulated cutoff approach zero. |
 | Capacitor, Capacitor2, Tremolo and VoiceTrick | Start from the loaded values and keep the smoothing speed until a control changes. |
 | CStrip | Give the gate a hold time on a positive starting sample and write the timing ring at zero delay. |
+| TapeDelay and TapeFat | Use zero on silent input. Sum scaled samples in 64 bits, wrap after 128 slots and divide by the number of delayed taps plus one for the current sample. |
+| ChimeyGuitar | Hold the compressor step exactly when the two Speed endpoints match. Check the timing of intermittently bypassed EQ stages in the native host. |
 | ChimeyGuitar, ChimeyGuitar2, PointyGuitar and PunchyGuitar | Discharge the position and angle in each channel's bass and treble loops as the cutoff coefficient approaches zero. |
-| ChimeyGuitar2, PointyDeluxe, PointyDeluxe2, PunchyDeluxe and PunchyDeluxe2 | Reduce the input noise floor before high gain. Preserve output dither and random draw order. |
+| ChimeyGuitar, ChimeyGuitar2, ChimeyDeluxe, PointyDeluxe, PointyDeluxe2, PunchyDeluxe and PunchyDeluxe2 | Reduce the input noise floor before high gain. Preserve output dither and random draw order. |
 | Compresaturator | The 32-bit path updates each compression envelope separately before advancing the buffer index. It retains its dither and uses the square law shown by Expand. |
 | Console6Channel, Console8 outputs and Lite variants, Console9 including mono, ConsoleLA, ConsoleMC, ConsoleMD, ConsoleH, ConsoleX, ConsoleX2 and X2Buss | Initialize block ramps at the loaded levels, pan and filter settings. A muted preset stays quiet from the first sample. |
 | ConsoleR, ConsoleRMono and RetroBass | Taper the release of the stored low-frequency signal to zero at a coefficient of 0.00002. |
@@ -149,10 +156,13 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | StereoDoubler and Doublelay | Keep the forward buffers and save the two overwritten slots. Fade between complete reads at the writer. Score eligible heads for 1,100 internal frames and fade to one for the next 1,100. Doublelay removes DC and softens the feedback return before adding it to the input. |
 | StereoEnsemble | Move the read taps while the twelve original buffers keep their full lengths. Rust reads the same taps from one stereo history. |
 | TakeCare | Start each newly exposed slot at zero. Interpolate across the end of the ring using both neighboring samples. |
+| Dirt, Edge, Infinity, Infinity2, MatrixVerb and Isolator | Transfer the previous response through the pole angle in each low-pass stage. For Isolator reconstruct the two residuals from the last two inputs and outputs. |
+| XRegion and ZRegion | Reconstruct the direct-form histories at a block boundary. Account for the overlap of old and new bands, their level changes and the gain of later stages. Lower the noise floor before the input gain. |
+| Eight Y filters, four Z2 filters, BigAmp, CrickBass, FireAmp, GrindAmp, LeadAmp, LilAmp and MidAmp | Reconstruct the pole angles in the original biquads, including all six ultrasonic stages per amp. Retune Z2 stages only while active. Use a quieter noise floor before Z2 input gain. Limit the opening speed of the power-stage filter in FireAmp and LeadAmp to one full turn in 8 ms. |
 | BiquadHiLo, BiquadNonLin, BiquadPlus, PitchDelay, TapeDelay2 and ZRegion2 | Derive each pole angle from the C++ feedback coefficients. Carry both residuals through the angle change, allowing for the new decay time. Interpolate both outside taps in BiquadNonLin. In ZRegion2, ramp each band’s drive and compensation, account for downstream gain and use the quieter silence guard. |
 | Dattorro, Donut and Suzan | Reconstruct the filter energy from consecutive low values and carry the band into the new tuning. Keep Suzan’s third integrator one step ahead of the second. Release both states near a closed cutoff. |
-| Holt and Holt2 | Convert each stored trend to the new forecast interval. Use the complex response of a single stage to account for resonance and partial mixes downstream. |
-| XBandpass, XHighpass, XLowpass, XNotch, ZBandpass, ZHighpass, ZLowpass and ZNotch | Convert the last inputs and outputs to two delays, adjust for the downstream gain at the new cutoff and check both delays against the measured integrator response. Keep the same rounding order before high-pass clipping. |
+| Holt, Holt2 and Weight | Convert each stored trend to the new forecast interval. Use the complex response of a single stage to account for resonance and partial mixes downstream. |
+| XBandpass, XHighpass, XLowpass, XNotch, ZBandpass, ZHighpass, ZLowpass and ZNotch | Convert the last inputs and outputs to two delays, adjust for the downstream gain at the new cutoff and check both delays against the measured integrator response. Keep the same rounding order before high-pass clipping. In XHighpass respect the moving clip ceiling. In Z filters lower the noise floor before input gain. The [native tests](host/tests/native/driven_filters.rs) cover intermittent bypass over longer silences than the C++ fixtures. |
 | Biquad, BiquadDouble, BiquadOneHalf, BiquadStereo and BiquadTriple | Measure the first two zero-input samples of two independent integrator states, recover the old state and project it onto the new filter. Account for downstream resonance in cascades. Each alternating bank retunes independently. |
 | Preponderant | Solve three band-pass filters per channel. Normalize both integrators by frequency and the square root of each band’s Q so that retuning preserves the stored level. Keep the original peak tracking and gain transfers. |
 | Isolator2, Isolator3, ConsoleHBuss and ConsoleXBuss | Solve both trapezoidal filters independently on each sample. Interpolate their outputs and normalized integrator values. Rust instead interpolates the precomputed coefficients that update the integrators. |
@@ -195,6 +205,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Surge and SurgeMono | Use the persistent detector maximum through block boundaries. |
 | Texturize and TexturizeMS | Release both retained filter values after two consecutive silent samples on a channel, mid or side. Test for silence before injecting noise. |
 | Tape | Attenuate before the filter split in the single path. Positive Slam still drives only the filtered signal. |
+| FastDistance2 and Ultralight3 | Release the four positions and velocities as the distance filter closes. |
+| Ultralight, Ultralight2 and Ultralight3 | Soften each feedback lane above 0.5. At RT60 zero, normalize the first version’s high-pass gain at Nyquist. At Damping zero in versions 2 and 3, feed silence to the room at the longest finite decay while keeping the predelay live. |
 | Ultralight3 | Zero damping bypasses the reverb matrix before the wet and dry signals mix. |
 | VerbTiny | Use the same half-scale reconstruction gain as the original AU and single path. |
 | X2Buss | Omit the decoder found only in the original double-precision path. Both precisions now follow the standalone Mac AU and single-precision VST. ConsoleX2Buss still decodes the channel sum. |

@@ -110,7 +110,7 @@ impl Network {
     pub fn tune(&mut self, rate: f64, filter: f64, size: f64) {
         let cutoff = (filter.powf(2.0) * 9900.0 + 100.0) / rate;
         self.filters.tune(
-            cutoff,
+            super::tone::Cutoff::Swept(cutoff),
             0.6180339887498949,
             filter * 0.5 + 0.11803398874989485,
         );

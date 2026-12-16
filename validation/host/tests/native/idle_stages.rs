@@ -1,8 +1,8 @@
 //! A momentary change in the number of poles must preserve the filter
 //! history, while a stage that has been idle through silence must stay quiet.
-use super::{find, load};
-
+use super::{find, load, load_small};
 use airwindows_catalog::CATALOG;
+use airwindows_host::Vst3;
 
 #[test]
 fn restoring_filter_depth_does_not_replay_idle_stages() {
@@ -309,4 +309,97 @@ fn c_strip2_resumes_compression_without_switching_to_a_stale_eq_bank() {
     r.fill(0.);
     fx.process(192_000., &params, &mut l, &mut r);
     assert!(l.into_iter().chain(r).all(|x| x.abs() < 1e-6));
+}
+
+fn exercise_sparse_depth(name: &str, axis: usize) {
+    let desc = find(name);
+    let mut controls: Vec<_> = desc
+        .params
+        .iter()
+        .map(|parameter| parameter.default)
+        .collect();
+    controls[axis] = 1.;
+    let mut p = load_small(desc);
+    for process in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        let mut left =
+            std::array::from_fn::<_, 1024, _>(|i| 0.19 * (i as f64 * 881.1 / 192_000.).sin());
+        let mut right = left.map(|sample| 0.005 * sample);
+        let live = std::array::from_fn::<_, 1024, _>(|i| 0.002 * (i as f64 * 0.025).cos());
+        process(&mut p, 192_000., &controls, &mut left, &mut right);
+        let mut peak = 0f64;
+        // Opening for one frame prevents a timeout based only on
+        // consecutive inactive frames. Keep the other channel playing.
+        for cycle in 0..96 {
+            for (len, value) in [(1023, 0.), (1, 1.)] {
+                controls[axis] = value;
+                left[..len].fill(0.);
+                right[..len].copy_from_slice(&live[..len]);
+                process(
+                    &mut p,
+                    192_000.,
+                    &controls,
+                    &mut left[..len],
+                    &mut right[..len],
+                );
+                if cycle >= 64 {
+                    for x in &left[..len] {
+                        assert!(x.is_finite());
+                        peak = peak.max(x.abs());
+                    }
+                }
+            }
+        }
+        left.fill(0.);
+        right = live;
+        process(&mut p, 192_000., &controls, &mut left, &mut right);
+        assert!(peak < 2e-5, "{name} while switching {peak}");
+        assert!(left.into_iter().all(|x| x.abs() < 2e-5), "{name} on return");
+        assert!(
+            right.into_iter().any(|x| x.abs() > 1e-5),
+            "{name} lost live channel"
+        );
+    }
+}
+
+#[test]
+fn short_pulses_of_drive_cannot_hold_an_old_guitar_note() {
+    for name in [
+        "ChimeyGuitar",
+        "ChimeyGuitar2",
+        "PointyDeluxe",
+        "PunchyDeluxe",
+    ] {
+        exercise_sparse_depth(name, 0);
+    }
+}
+
+#[test]
+fn pulsing_fatter_cannot_replay_a_skipped_head_delay_slot() {
+    exercise_sparse_depth("ToTape5", 2);
+}
+
+#[test]
+fn stationary_chimey_guitar_speed_is_independent_of_block_size() {
+    let desc = find("ChimeyGuitar");
+    let mut controls: Vec<_> = desc
+        .params
+        .iter()
+        .map(|parameter| parameter.default)
+        .collect();
+    controls[0] = 1.;
+    let render = |size| {
+        let mut p = load_small(desc);
+        let mut l = (0..1024)
+            .map(|i| 0.19 * (f64::from(i) * 881.1 / 192_000.).sin())
+            .collect::<Vec<_>>();
+        let mut r = l.clone();
+        for (left, right) in l.chunks_mut(size).zip(r.chunks_mut(size)) {
+            p.process(192_000., &controls, left, right);
+        }
+        l
+    };
+    for (i, (a, b)) in render(1024).into_iter().zip(render(53)).enumerate() {
+        assert_eq!(a, b, "frame {i}");
+    }
 }

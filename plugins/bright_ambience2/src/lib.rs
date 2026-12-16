@@ -47,7 +47,7 @@ impl State {
         let echoes = sum.map(|x| x / settings.normalizer);
         // Each feedback smoother receives the opposite channel.
         self.feedback = std::array::from_fn(|ch| {
-            self.feedback[ch] * (1.0 - settings.amount) + echoes[1 - ch] * settings.amount
+            math::one_pole(self.feedback[ch], echoes[1 - ch], settings.amount)
         });
         echoes
     }

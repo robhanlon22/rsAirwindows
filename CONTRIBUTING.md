@@ -21,7 +21,7 @@ Check the single and double paths before sharing them. Preserve the order of ran
 
 A shared stage should own the history it updates and make its timing clear. For example, [ConsoleXChannel](plugins/console_x_channel/src/lib.rs) and [ConsoleXPre](plugins/console_x_pre/src/lib.rs) share a [strip](dsp/src/console/x.rs). Channel encodes the frame between the strip and its output filter. Buss keeps a separate signal path because its filters ramp differently.
 
-Keep [direct-form filters](dsp/src/filters/limits.rs) distinct from [transposed sections](dsp/src/biquad.rs). Specify whether a bypassed stage keeps running, freezes or clears its history. For a [delay](dsp/src/reverb/delay.rs), test the first impulse, wrap, retuning and reset. The processor decides when to advance noise, apply dither and interpolate controls.
+Keep [direct-form filters](dsp/src/filters/direct.rs) distinct from [transposed sections](dsp/src/biquad.rs). Specify whether a bypassed stage keeps running, freezes or clears its history. For a [delay](dsp/src/reverb/delay.rs), test the first impulse, wrap, retuning and reset. The processor decides when to advance noise, apply dither and interpolate controls.
 
 Allocate long histories when the effect is created and clear them in place in `reset`. Keep the cursor with the history unless several stages share a clock. [PowerSag](plugins/power_sag/src/lib.rs) advances its clock after each frame. [Logical4](plugins/logical4/src/lib.rs) advances before the frame, even when a stage is inactive. Both use the same [supply model](dsp/src/sag.rs).
 

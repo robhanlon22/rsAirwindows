@@ -1,6 +1,36 @@
 //! Track idle time for cascades with a variable number of active stages.
 
-const HISTORY_FRAMES: usize = 2048;
+/// Retire a bypassed stage after this many consecutive idle frames.
+pub const HISTORY_FRAMES: usize = 2048;
+
+/// Count frames of sustained silence separately for each channel.
+/// Preserve the ordinary tail for the first [`HISTORY_FRAMES`].
+#[derive(Debug, Default)]
+pub(crate) struct SilentFrames(usize);
+
+impl SilentFrames {
+    #[inline]
+    pub(crate) fn advance(&mut self, sample: f64) -> usize {
+        if sample.abs() >= crate::noise::DENORMAL_THRESHOLD {
+            self.0 = 0;
+            return 0;
+        }
+        self.0 = self.0.saturating_add(1);
+        self.0.saturating_sub(HISTORY_FRAMES)
+    }
+
+    /// Count just the samples beyond the unmodified tail. This can span
+    /// several separate quiet passages in a long buffer.
+    pub(crate) fn count_block(&mut self, input: &[f64]) -> usize {
+        let mut elapsed = 0;
+        for &sample in input {
+            if self.advance(sample) > 0 {
+                elapsed += 1;
+            }
+        }
+        elapsed
+    }
+}
 
 /// A single bypassable section, with no other stages in its bank.
 #[derive(Debug, Default)]
@@ -63,6 +93,21 @@ impl<const N: usize> Depth<N> {
         &mut stages[..count]
     }
 
+    /// Split off the recently bypassed stages that can still reopen
+    /// with their history. Expired stages reset on the next rising edge.
+    pub(crate) fn split<'a, T: Default>(
+        &mut self,
+        stages: &'a mut [T; N],
+        count: usize,
+        frames: usize,
+    ) -> (&'a mut [T], &'a mut [T]) {
+        self.advance(count, frames, |i| stages[i] = T::default());
+        let end = (count..N)
+            .find(|&i| self.frame.wrapping_sub(self.idle_since[i]) >= HISTORY_FRAMES)
+            .unwrap_or(N);
+        stages[..end].split_at_mut(count)
+    }
+
     /// Use a custom reset when a stage also stores tuning or spans multiple banks.
     #[inline]
     pub fn advance(&mut self, count: usize, frames: usize, mut retire: impl FnMut(usize)) {
@@ -82,7 +127,36 @@ impl<const N: usize> Depth<N> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Depth, Idle};
+    use super::{Depth, HISTORY_FRAMES, Idle, SilentFrames};
+
+    #[test]
+    fn silence_counts_multiple_gaps_across_arbitrary_block_boundaries() {
+        let mut counter = SilentFrames::default();
+        let mut input = vec![0.; 2 * HISTORY_FRAMES + 13];
+        input[HISTORY_FRAMES + 5] = 1.;
+        // Five frames beyond the first tail, seven beyond the second.
+        assert_eq!(counter.count_block(&input), 12);
+        assert_eq!(counter.advance(0.), 8);
+        for len in [1, 53, 1024, 2048, 4096] {
+            let mut split = SilentFrames::default();
+            let total: usize = input
+                .chunks(len)
+                .map(|block| split.count_block(block))
+                .sum();
+            assert_eq!(total, 12, "block length {len}");
+        }
+    }
+
+    #[test]
+    fn an_expired_stage_needs_no_more_decay_before_its_next_reset() {
+        let mut depth = Depth::<4>::default();
+        let mut stages = [1, 2, 3, 4];
+        depth.split(&mut stages, 4, 1);
+        assert_eq!(depth.split(&mut stages, 3, 1024).1, [4]);
+        assert_eq!(depth.split(&mut stages, 1, 1023).1, [2, 3, 4]);
+        assert_eq!(depth.split(&mut stages, 1, 1).1, [2, 3]);
+        assert_eq!(depth.split(&mut stages, 4, 1).0, [1, 2, 3, 0]);
+    }
 
     #[test]
     fn bypass_ages_only_while_the_stage_is_disabled() {

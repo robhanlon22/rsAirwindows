@@ -113,3 +113,270 @@ fn zregion2_gain_cannot_amplify_the_silence_guard() {
         }
     }
 }
+
+#[test]
+fn moving_the_y_filters_cannot_excite_the_unconnected_channel() {
+    let settings = |freq| [0.1, freq, 1., 0.1, 1., 1.];
+    for name in [
+        "YLowpass",
+        "YHighpass",
+        "YBandpass",
+        "YNotch",
+        "YNotLowpass",
+        "YNotHighpass",
+        "YNotBandpass",
+        "YNotNotch",
+    ] {
+        alternate(name, 44_100., (67, settings(1.)), (5, settings(0.)));
+    }
+}
+
+// Both inputs stay silent. Some cabinet models combine their two
+// channels, so a note on the left can legitimately reach the right.
+fn quiet_alternation(name: &str, rate: f64, first: (usize, &[f32]), second: (usize, &[f32])) {
+    let mut p = load_small(find(name));
+    let mut l = [0.; 128];
+    let mut r = l;
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        for i in 0..512 {
+            for (len, params) in [first, second] {
+                let l = &mut l[..len];
+                let r = &mut r[..len];
+                l.fill(0.);
+                r.fill(0.);
+                render(&mut p, rate, params, l, r);
+                assert!(
+                    l.iter().chain(r.iter()).all(|x| x.abs() < 0.0001),
+                    "{name} cycle {i}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn moving_cutoff_and_high_gain_do_not_start_z2_on_silence() {
+    for name in ["ZLowpass2", "ZHighpass2", "ZBandpass2", "ZNotch2"] {
+        let tone = |freq| [0.1, freq, 1., 0.5];
+        quiet_alternation(name, 44_100., (1, &tone(1.)), (1, &tone(0.)));
+        quiet_alternation(name, 44_100., (3, &tone(1.)), (1, &tone(0.01)));
+        quiet_alternation(
+            name,
+            44_100.,
+            (67, &[1., 0.5, 1., 0.5]),
+            (5, &[0., 0.5, 1., 0.5]),
+        );
+    }
+}
+
+#[test]
+fn alternating_tone_cannot_drive_an_idle_amp_cabinet() {
+    for name in [
+        "BigAmp", "FireAmp", "GrindAmp", "LeadAmp", "LilAmp", "MidAmp",
+    ] {
+        let tone = |freq| [0.5, freq, 0.8, 1.];
+        quiet_alternation(name, 44_100., (7, &tone(1.)), (7, &tone(0.)));
+        quiet_alternation(name, 44_100., (67, &tone(1.)), (5, &tone(0.)));
+        quiet_alternation(name, 44_100., (11, &tone(0.7)), (1, &tone(0.25)));
+    }
+    quiet_alternation("CrickBass", 44_100., (7, &[0.5, 1.]), (7, &[0.5, 0.]));
+}
+
+#[test]
+fn opening_the_power_stage_after_a_quiet_note_is_independent_of_block_splits() {
+    for name in ["FireAmp", "LeadAmp"] {
+        let mut p = load_small(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            for rate in [44_100., 48_000., 88_200., 96_000., 132_300., 192_000.] {
+                let mut tail = |blocks: &[usize]| {
+                    p.reset();
+                    let mut l =
+                        std::array::from_fn::<_, 1024, _>(|i| 0.00125 * (i as f64 * 0.371).sin());
+                    let mut r = [0.; 1024];
+                    r[1023] = 0.00125;
+                    render(&mut p, rate, &[1., 0., 1., 1.], &mut l, &mut r);
+                    l.fill(0.);
+                    r.fill(0.);
+                    let mut from = 0;
+                    for &size in blocks {
+                        let end = from + size;
+                        render(&mut p, rate, &[1.; 4], &mut l[from..end], &mut r[from..end]);
+                        from = end;
+                    }
+                    assert_eq!(from, l.len());
+                    let peak = l.iter().chain(&r).fold(0.0_f64, |m, v| m.max(v.abs()));
+                    assert!(peak < 0.1, "{name} at {rate}: {peak}");
+                    [l, r]
+                };
+                let one = tail(&[1024]);
+                let split = tail(&[1, 7, 31, 119, 512, 354]);
+                assert!(one == split, "{name} at {rate}");
+            }
+        }
+    }
+}
+
+// Move one control while every other parameter stays at its default.
+fn sweep_on_silence(name: &str, rate: f64, axis: usize, open: (usize, f32), shut: (usize, f32)) {
+    let mut high: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+    let mut low = high.clone();
+    high[axis] = open.1;
+    low[axis] = shut.1;
+    quiet_alternation(name, rate, (open.0, &high), (shut.0, &low));
+}
+
+#[test]
+fn idle_distortion_and_isolator_stay_quiet_across_cutoff_changes() {
+    for name in ["Dirt", "Edge"] {
+        sweep_on_silence(name, 44_100., 1, (67, 1.), (5, 0.));
+    }
+    sweep_on_silence("Isolator", 192_000., 0, (1, 1.), (1, 0.));
+}
+
+#[test]
+fn moving_the_tank_filters_on_silence_cannot_start_a_return() {
+    sweep_on_silence("Infinity", 44_100., 0, (1, 1.), (67, 0.));
+    sweep_on_silence("Infinity2", 44_100., 0, (1, 1.), (67, 0.1));
+    sweep_on_silence("MatrixVerb", 192_000., 0, (4, 0.96), (32, 0.001));
+}
+
+#[test]
+fn spreading_region_bands_cannot_amplify_silence() {
+    sweep_on_silence("XRegion", 192_000., 1, (1, 1.), (11, 0.1));
+    sweep_on_silence("ZRegion", 44_100., 1, (4, 0.96), (32, 0.001));
+}
+
+#[test]
+fn changing_the_high_pass_ceiling_does_not_start_an_oscillation() {
+    alternate(
+        "XHighpass",
+        44_100.,
+        (1, [0.5, 1., 1., 1.]),
+        (3, [0.5, 1., 0., 1.]),
+    );
+    alternate(
+        "XHighpass",
+        44_100.,
+        (1, [0.5, 1., 0.99999, 1.]),
+        (3, [0.5, 1., 0., 1.]),
+    );
+}
+
+#[test]
+fn full_input_gain_in_z_filters_does_not_amplify_silence() {
+    for name in ["ZLowpass", "ZNotch", "ZHighpass", "ZBandpass"] {
+        quiet_alternation(
+            name,
+            44_100.,
+            (67, &[1., 0.5, 1., 0.5]),
+            (5, &[0., 0.5, 1., 0.5]),
+        );
+        quiet_alternation(
+            name,
+            44_100.,
+            (67, &[1., 0.95, 1., 1.]),
+            (5, &[0., 0.95, 1., 1.]),
+        );
+    }
+}
+
+fn quiet_patch(name: &str, rate: f64, settings: &[f32]) {
+    let mut p = load_small(find(name));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        for block in 0..8 {
+            let mut left = [0.; 1024];
+            let mut right = left;
+            render(&mut p, rate, settings, &mut left, &mut right);
+            for x in left.into_iter().chain(right) {
+                assert!(
+                    x.abs() < 1e-7,
+                    "{name} at {rate} Hz, block {block}, sample {x}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn chimey_bands_do_not_multiply_silence_through_the_stack() {
+    quiet_patch(
+        "ChimeyGuitar",
+        192_000.,
+        &[1., 1., 1., 1., 0., 1., 1., 0., 0., 1.],
+    );
+    quiet_patch(
+        "ChimeyDeluxe",
+        192_000.,
+        &[1., 1., 1., 1., 1., 1., 1., 0., 1., 1.],
+    );
+}
+
+#[test]
+fn tape_delay_feedback_needs_an_input_signal() {
+    for balance in [0., 0.5, 1.] {
+        quiet_patch("TapeDelay", 44_100., &[0., 1., 0., 1., balance, 1.]);
+    }
+    // At zero delay and neutral tone a real input should still repeat.
+    let mut p = load_small(find("TapeDelay"));
+    let mut left = [0.25, 0., 0.];
+    let mut right = [0.; 3];
+    p.process(44_100., &[0., 1., 0., 0.5, 0.5, 0.], &mut left, &mut right);
+    assert_eq!(left, [0.25, 0.25 * 0.65, 0.25 * 0.65 * 0.65]);
+    assert_eq!(right, [0.; 3]);
+}
+
+#[test]
+fn tape_fat_and_delay_give_the_first_impulse_all_three_taps() {
+    for (name, settings) in [
+        ("TapeFat", &[1., 0.][..]),
+        ("TapeDelay", &[0., 1., 0., 0., 1., 0.]),
+    ] {
+        let mut p = load_small(find(name));
+        let mut l = [0.; 260];
+        let mut r = l;
+        for n in [0, 128, 256] {
+            l[n] = 0.5;
+            r[n] = -0.5;
+        }
+        p.process(44_100., settings, &mut l, &mut r);
+        for (i, (x, y)) in l.into_iter().zip(r).enumerate() {
+            let value = if i % 128 < 4 { 0.125 } else { 0. };
+            assert_eq!([x, y], [value, -value], "{name} at {i}");
+        }
+    }
+}
+
+#[test]
+fn weight_cannot_turn_silence_into_a_tone_when_frequency_moves() {
+    let mut p = load_small(find("Weight"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        for cycle in 0..120 {
+            for (freq, frames) in [(1., 60), (0., 400)] {
+                let mut l = [0.; 400];
+                let mut r = l;
+                if cycle == 0 && frames == 60 {
+                    l[0] = 0.125;
+                }
+                render(
+                    &mut p,
+                    44100.,
+                    &[freq, 1.],
+                    &mut l[..frames],
+                    &mut r[..frames],
+                );
+                let limit = if cycle < 60 { 0.126 } else { 1e-6 };
+                assert!(
+                    l[..frames].iter().all(|x| x.abs() < limit),
+                    "impulse cycle {cycle}"
+                );
+                assert!(
+                    r[..frames].iter().all(|x| x.abs() < 1e-6),
+                    "silence cycle {cycle}"
+                );
+            }
+        }
+    }
+}
