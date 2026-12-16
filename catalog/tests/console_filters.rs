@@ -1,5 +1,4 @@
-//! Cutoff automation must let go of the previous note on silence and
-//! during the next note. Check the channels independently in both paths.
+//! Check control smoothing, cutoff history and compressor timing in both precisions.
 #![forbid(unsafe_code)]
 use airwindows_catalog::CATALOG;
 use airwindows_dsp::{Descriptor, Effect};
@@ -121,7 +120,7 @@ fn restoring_console_x3_depth_does_not_replay_an_old_note() {
     for name in ["ConsoleX3", "ConsoleX3Mono"] {
         let d = named(name);
         for q in ["LowpasQ", "HipassQ"] {
-            let index = d.params.iter().position(|p| p.name == q).unwrap();
+            let index = d.params.iter().position(|p| p.name == q).expect("filter Q");
             for single in [false, true] {
                 for rate in [44_100., 192_000.] {
                     let mut p = (d.create)();
@@ -139,6 +138,141 @@ fn restoring_console_x3_depth_does_not_replay_an_old_note() {
                                 );
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The first control value may be zero or nonzero. These processors share
+// a quadratic control clock, including the wet blend in TapeHack3.
+const SMOOTHED: [&str; 11] = [
+    "ConsoleR",
+    "ConsoleRMono",
+    "ConsoleX3",
+    "ConsoleX3Mono",
+    "PurestConsole4",
+    "PurestConsole4Buss",
+    "PurestConsole4Channel",
+    "PurestConsole4Mono",
+    "Spiral3",
+    "TapeHack3",
+    "Weave",
+];
+
+fn fader(d: &Descriptor) -> usize {
+    d.params
+        .iter()
+        .position(|p| matches!(p.name, "Fader" | "Output"))
+        .expect("fader or output control")
+}
+
+#[test]
+fn the_first_note_matches_the_same_note_after_silence() {
+    let mut hit = [0.; 256];
+    hit[0] = 0.125;
+    for name in SMOOTHED {
+        let d = named(name);
+        let smooth = d
+            .params
+            .iter()
+            .position(|p| p.name == "Smooth")
+            .expect("Smooth control");
+        for single in [false, true] {
+            for rate in [44_100., 192_000.] {
+                let mut params = settings(d);
+                params[fader(d)] = 0.75;
+                let mut fx = (d.create)();
+                // Even at 192 kHz, 4,096 frames at minimum Smooth cover
+                // more than three complete control periods.
+                for _ in 0..16 {
+                    render(&mut *fx, single, rate, &params, [0.; 256]);
+                }
+                let steady = render(&mut *fx, single, rate, &params, hit);
+                for speed in [0.0, 0.5, 1.0] {
+                    params[smooth] = speed;
+                    fx.reset();
+                    let cold = render(&mut *fx, single, rate, &params, hit);
+                    for ch in 0..2 {
+                        let expected = steady[ch][0];
+                        let result = cold[ch][0];
+                        assert!(
+                            expected.abs() > 0.01 && (result - expected).abs() < 1e-5,
+                            "{name} ch {ch}, {rate} Hz single={single} smooth={speed}, first {result} vs {expected}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn opening_a_zero_fader_still_follows_the_control_clock() {
+    for name in SMOOTHED {
+        let d = named(name);
+        let mut params = settings(d);
+        let mut fx = (d.create)();
+        params[fader(d)] = 0.;
+        let muted = render(&mut *fx, false, 44_100., &params, [0.125; 256]);
+        assert!(muted.iter().flatten().all(|x| x.abs() < 1e-5), "{name}");
+        params[fader(d)] = 1.;
+        let opening = render(&mut *fx, false, 44_100., &params, [0.125; 256]);
+        for ch in opening {
+            assert!(ch[..32].iter().all(|x| x.abs() < 1e-5), "{name}");
+            assert!(ch[255].abs() > 0.01, "{name}");
+        }
+    }
+}
+
+fn x3_compression(d: &Descriptor, rate: f64, wet: f32, single: bool, size: usize) -> Vec<f64> {
+    let mut effect = (d.create)();
+    let mut params = settings(d);
+    params[9] = 0.0; // Fastest attack.
+    params[10] = 0.3;
+    params[14] = 0.37;
+    let mut output = Vec::new();
+    for threshold in [0.05, 0.05, 0.8, 0.1] {
+        params[8] = threshold;
+        params[11] = if threshold > 0.5 {
+            0.8 * wet + 0.1
+        } else {
+            wet
+        };
+        let mut left: [f64; 2048] = std::array::from_fn(|i| 0.92 * (i as f64 * 0.162).cos());
+        let mut right = left.map(|x| -0.5 * x);
+        for (l, r) in left.chunks_mut(size).zip(right.chunks_mut(size)) {
+            if single {
+                effect.process_f32(rate, &params, l, r);
+            } else {
+                effect.process(rate, &params, l, r);
+            }
+        }
+        output.extend(left);
+        output.extend(right);
+    }
+    output
+}
+
+#[test]
+fn x3_detector_and_mix_are_independent_of_host_block_size() {
+    for name in ["ConsoleX3", "ConsoleX3Mono"] {
+        let d = named(name);
+        for rate in [44_100., 192_000.] {
+            for wet in [0., 1.] {
+                for single in [false, true] {
+                    let reference = x3_compression(d, rate, wet, single, 2048);
+                    for size in [1, 127, 512] {
+                        let split = x3_compression(d, rate, wet, single, size);
+                        let mismatch = reference
+                            .iter()
+                            .zip(split)
+                            .position(|(&a, b)| !a.is_finite() || a.to_bits() != b.to_bits());
+                        assert_eq!(
+                            mismatch, None,
+                            "{name}, wet={wet}, single={single}, rate={rate}, size={size}"
+                        );
                     }
                 }
             }

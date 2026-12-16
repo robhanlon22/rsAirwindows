@@ -2,6 +2,14 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## First notes and console compression
+
+The [startup regressions](catalog/tests/console_filters.rs) check an immediate transient, the first transient after reset, and opening a fader that starts at zero. At 44.1 and 192 kHz a 0.125 click vanished on startup in ConsoleR, ConsoleX3, their mono versions, all four PurestConsole4 variants, Spiral3 and Weave. TapeHack3 passed the dry click even at full wet. With initial control histories set from the first block, the left channel of ConsoleR now starts at 0.1941 and ConsoleX3 at 0.1946. Both match the click after silence. Later fader changes still follow the smoothing clock.
+
+A separate comparison gave ConsoleX3 and ConsoleX3Mono 16,384 silent frames, then a cosine at 0.92 peak. Identical signals and controls were split into blocks of 1, 32, 127 or 512 samples and compared with blocks of 2,048. The largest sample difference was 0.8092 with fixed controls and 1.0029 with automation. All 384 comparisons now match exactly at 44.1 and 192 kHz in both precisions. The detector, threshold and mix use the same per-sample control values. ConsoleR still uses the peak of each input block by design.
+
+Only the 110 renders for these 11 processors changed in the 5,700-case optimized comparison. The remaining 5,590 renders and all latency values matched bit for bit. The [C++ host](validation/src/corrections/startup.rs) seeds the original three-point histories from the upstream control calculation. In ConsoleRMono at 48 kHz, full-level startup also reached the existing Rust limit on the console curve’s correction. Isolating that limit explained the entire 0.012315 peak difference. The comparison host now applies it in both ConsoleR variants.
+
 ## Preset changes during VST3 automation
 
 [Steinberg's guidance](https://forums.steinberg.net/t/clarification-about-icomponent-setstate-and-icomponent-getstate/201878) allows the host to continue processing audio while the UI loads a preset. The [handoff tests](vst3/src/state/presets.rs) cover repeated loads, a failed load, saving before playback, and a preset arriving between two automation intervals. Another test races 4,096 loads against 4,096 reads of a multi-control preset. The audio thread takes a single preset for the block. Switching slots and rendering with the new preset caused no measured Rust allocation or free.
@@ -345,7 +353,7 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 All 5,535 cases passed in the debug build. Only PowerSag2 had any rounding difference, with a peak of `2.2204e-16` between the tree of partial sums and the independent linear sum in the C++ test host. The tests cover 44.1 kHz with defaults, 48, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 94 effects in the double and AU profile and 93 in the single profile, 98 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 102 effects in the double and AU profile and 100 in the single profile, 106 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

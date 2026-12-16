@@ -67,16 +67,22 @@ pub fn pan(gain: f64, pan: f32) -> [f64; 2] {
 #[derive(Debug, Default)]
 pub struct Fader {
     phase: f64,
-    targets: [f64; 3],
+    targets: Option<[f64; 3]>,
     output: f64,
 }
 
 impl Fader {
     fn interpolate(&mut self, timing: &Timing, target: f64, hold: bool) -> f64 {
+        // Zero is a valid fader setting. Only the first sample after
+        // construction or reset begins with three identical control points.
+        let targets = self.targets.get_or_insert_with(|| {
+            self.output = target;
+            [target; 3]
+        });
         if timing.tick(&mut self.phase) {
-            self.targets = [target, self.targets[0], self.targets[1]];
+            *targets = [target, targets[0], targets[1]];
         }
-        let [current, previous, oldest] = self.targets;
+        let [current, previous, oldest] = *targets;
         // Only the combined channel/buss holds a settled gain and uses
         // half amplitude. The split versions keep their doubled output.
         if !hold || self.output != current {

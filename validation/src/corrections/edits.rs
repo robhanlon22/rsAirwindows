@@ -476,7 +476,10 @@ fn channels(name: &str) -> &'static [Edit] {
         )],
         "ConsoleX3" | "ConsoleX3Mono" => &[(
             "if (!compBypass) {",
-            "if (!compBypass && bezThresh > 0.0) {",
+            "bezThresh = bezier[bezierThresh];
+            invDry = bezier[bezierRatio];
+            sqrThresh = sqrt(bezThresh);
+            if (!compBypass && bezThresh > 0.0) {",
         )],
         // Third compressor stage, right positive detector. Include the
         // corresponding read to distinguish the left update above it.
