@@ -37,14 +37,15 @@ impl<const N: usize, const STAGES: usize> Stack<N, STAGES> {
 
     /// Models with variable depth call this once per block,
     /// including blocks with zero stages. Retire any associated shaper state
-    /// at the same time as the band histories.
+    /// at the same time as the band histories. Return the silent frames
+    /// beyond the original tail so the speaker can use the same clock.
     pub fn prepare(
         &mut self,
         count: usize,
         left: &[f64],
         right: &[f64],
         mut retire: impl FnMut(usize),
-    ) {
+    ) -> [usize; 2] {
         let previous = self.depth.active_count();
         self.depth.advance(count, left.len(), |stage| {
             self.stages[stage] = [[Pole::default(); 2]; N];
@@ -56,15 +57,18 @@ impl<const N: usize, const STAGES: usize> Stack<N, STAGES> {
         for stage in previous..count {
             self.resume(stage);
         }
-        for (ch, input) in [left, right].into_iter().enumerate() {
-            let elapsed = self.silence[ch].count_block(input);
-            if elapsed == 0 {
-                continue;
-            }
-            for stage in &mut self.skipped[count..] {
-                stage[ch] = stage[ch].saturating_add(elapsed);
+        let quiet = [
+            self.silence[0].count_block(left),
+            self.silence[1].count_block(right),
+        ];
+        for (ch, elapsed) in quiet.into_iter().enumerate() {
+            if elapsed > 0 {
+                for stage in &mut self.skipped[count..] {
+                    stage[ch] = stage[ch].saturating_add(elapsed);
+                }
             }
         }
+        quiet
     }
 
     fn resume(&mut self, stage: usize) {
@@ -190,9 +194,16 @@ pub struct Speaker {
 }
 
 impl Speaker {
-    pub fn process(&mut self, x: f64, low: f64, high: f64) -> f64 {
-        let (treble, _) = self.low.split(x, low);
-        self.high.split(treble, high).1
+    /// Use the silent-frame count returned for this channel by [`Stack::prepare`].
+    pub fn prepare(&mut self, low: f64, high: f64, frames: usize, quiet: usize) {
+        self.low.prepare(low, frames, quiet);
+        self.high.prepare(high, frames, quiet);
+    }
+
+    #[inline]
+    pub fn process(&mut self, x: f64) -> f64 {
+        let (treble, _) = self.low.split(x);
+        self.high.split(treble).1
     }
 }
 
@@ -262,10 +273,11 @@ mod tests {
     #[test]
     fn closed_gate_lets_speaker_tails_reach_zero_without_subnormals() {
         let mut speaker = Speaker::default();
-        speaker.process(0.5, 0.0625, 0.8);
+        speaker.prepare(0.0625, 0.8, 32769, 0);
+        speaker.process(0.5);
         let mut sample = 0.0;
         for _ in 0..32_768 {
-            sample = speaker.process(0.0, 0.0625, 0.8);
+            sample = speaker.process(0.0);
             assert!(!sample.is_subnormal());
         }
         assert_eq!(sample, 0.0);
@@ -275,14 +287,17 @@ mod tests {
     fn dormant_speaker_poles_do_not_replay_old_audio_on_silence() {
         for reduced in [0.25, 0.0] {
             let mut speaker = Speaker::default();
+            speaker.prepare(0., 0.75, 256, 0);
             for _ in 0..256 {
-                speaker.process(0.25, 0.0, 0.75);
+                speaker.process(0.25);
             }
+            speaker.prepare(0., reduced, 16_384, 16_384 - HISTORY_FRAMES);
             for _ in 0..16_384 {
-                speaker.process(0.0, 0.0, reduced);
+                speaker.process(0.0);
             }
+            speaker.prepare(0., 0.75, 128, 128);
             let peak = (0..128)
-                .map(|_| speaker.process(0.0, 0.0, 0.75).abs())
+                .map(|_| speaker.process(0.0).abs())
                 .fold(0.0_f64, f64::max);
             assert!(peak < 1e-8, "reopened at {reduced}: {peak}");
         }

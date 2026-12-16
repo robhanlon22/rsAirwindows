@@ -523,3 +523,94 @@ fn chimey_compression_recovers_when_the_whole_stack_has_been_idle() {
         }
     }
 }
+
+#[test]
+fn brief_cutoff_pulses_release_silent_poles_and_preserve_the_live_channel() {
+    // At 44.1 kHz this puts the fractional depth halfway between
+    // three and four poles. Keep the fourth active for 1 in 1,024 frames.
+    let fourth = 1.0_f32 / 64.;
+    let bass = fourth.sqrt().sqrt();
+    for name in [
+        "AngleEQ",
+        "ChimeyGuitar",
+        "ChimeyGuitar2",
+        "PointyGuitar",
+        "PunchyGuitar",
+    ] {
+        let guitar = [0., 0.5, 0.5, 0.5, 0.5, 0.5, 1., 0., 0., 1.];
+        let cases: &[(usize, f32, &[f32])] = if name == "AngleEQ" {
+            &[
+                (3, fourth, &[0.5, 0., 0., 1., 1., 1., 1., 1.]),
+                (4, fourth, &[0., 0.5, 0., 1., 1., 0., 1., 1.]),
+                (5, bass, &[0., 0.5, 0., 1., 1., 1., 1., 1.]),
+                (6, bass, &[0., 0., 0.5, 1., 1., 1., 1., 1.]),
+            ]
+        } else {
+            &[(6, fourth, &guitar), (7, bass, &guitar)]
+        };
+        for &(id, active, controls) in cases {
+            for process in [Vst3::process, Vst3::process_f32] {
+                let mut p = load_small(find(name));
+                let mut live = load_small(find(name));
+                let mut params = controls.to_vec();
+                let mut left = [0.; 1024];
+                let mut right = [0.; 1024];
+                let mut other = [0.; 1024];
+                let mut reference = [0.; 1024];
+                params[id] = active;
+                for _ in 0..4 {
+                    left.fill(0.25);
+                    right.fill(-0.25);
+                    other.fill(0.25);
+                    reference.fill(-0.25);
+                    process(&mut live, 44_100., &params, &mut other, &mut reference);
+                    process(&mut p, 44_100., &params, &mut left, &mut right);
+                }
+                assert!(
+                    left[1023].abs() > 1e-4,
+                    "{name} cutoff {id} did not warm up"
+                );
+                for pulse in 0..24 {
+                    other.fill(0.25);
+                    reference.fill(-0.25);
+                    left.fill(0.);
+                    right.fill(-0.25);
+                    params[id] = 0.;
+                    process(
+                        &mut live,
+                        44_100.,
+                        &params,
+                        &mut other[1..],
+                        &mut reference[1..],
+                    );
+                    process(&mut p, 44_100., &params, &mut left[1..], &mut right[1..]);
+                    params[id] = active;
+                    process(
+                        &mut live,
+                        44_100.,
+                        &params,
+                        &mut other[..1],
+                        &mut reference[..1],
+                    );
+                    process(&mut p, 44_100., &params, &mut left[..1], &mut right[..1]);
+                    assert_eq!(right[0], reference[0], "{name} cutoff {id} pulse {pulse}");
+                    if pulse < 2 {
+                        assert!(
+                            left[0].abs() > 1e-4,
+                            "{name} cutoff {id} lost its short tail"
+                        );
+                    }
+                }
+                assert!(
+                    left[0].abs() < 1e-6,
+                    "{name} cutoff {id} replayed {}",
+                    left[0]
+                );
+                assert!(
+                    right[0].is_finite() && right[0].abs() > 1e-4,
+                    "{name} cutoff {id} lost the live channel"
+                );
+            }
+        }
+    }
+}

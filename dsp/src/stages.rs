@@ -6,7 +6,7 @@ pub const HISTORY_FRAMES: usize = 2048;
 /// Count frames of sustained silence separately for each channel.
 /// Preserve the ordinary tail for the first [`HISTORY_FRAMES`].
 #[derive(Debug, Default)]
-pub(crate) struct SilentFrames(usize);
+pub struct SilentFrames(usize);
 
 impl SilentFrames {
     #[inline]
@@ -21,7 +21,17 @@ impl SilentFrames {
 
     /// Count just the samples beyond the unmodified tail. This can span
     /// several separate quiet passages in a long buffer.
-    pub(crate) fn count_block(&mut self, input: &[f64]) -> usize {
+    pub fn count_block(&mut self, input: &[f64]) -> usize {
+        // A live final sample resets the timer. If even an all-zero
+        // block couldn't have crossed the tail, no scan is needed.
+        if self.0.saturating_add(input.len()) <= HISTORY_FRAMES
+            && input
+                .last()
+                .is_some_and(|x| x.abs() >= crate::noise::DENORMAL_THRESHOLD)
+        {
+            self.0 = 0;
+            return 0;
+        }
         let mut elapsed = 0;
         for &sample in input {
             if self.advance(sample) > 0 {
@@ -128,6 +138,17 @@ impl<const N: usize> Depth<N> {
 #[cfg(test)]
 mod tests {
     use super::{Depth, HISTORY_FRAMES, Idle, SilentFrames};
+
+    #[test]
+    fn a_live_last_sample_does_not_hide_an_earlier_expired_tail() {
+        let mut counter = SilentFrames::default();
+        assert_eq!(counter.count_block(&[0.; HISTORY_FRAMES - 2]), 0);
+        assert_eq!(counter.count_block(&[0., 1.]), 0);
+        assert_eq!(counter.count_block(&[0.; HISTORY_FRAMES]), 0);
+        assert_eq!(counter.count_block(&[0., 1.]), 1);
+        assert_eq!(counter.count_block(&[]), 0);
+        assert_eq!(counter.advance(0.), 0);
+    }
 
     #[test]
     fn silence_counts_multiple_gaps_across_arbitrary_block_boundaries() {

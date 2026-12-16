@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Intermittent speaker and EQ cutoffs
+
+The [cutoff pulse test](validation/host/tests/native/idle_stages.rs) drives both channels at 44.1 kHz and silences only the left. One frame in every 1,024 reopens a fourth pole. The first two pulses retain history. At the 24th pulse, the largest old response was 0.229 in AngleEQ and 0.227 in ChimeyGuitar. Both precisions now stay below 0.000001 in all 12 cutoff cases. The right-channel output at each pulse matches a separate continuously driven instance exactly.
+
+Depth and the reciprocal of the fractional stage count are constant for each block. The normal per-pole path no longer tests the cutoff for extra near-DC damping. In ten alternating trials of the signed VST3 plug-ins at 96 kHz and 512 frames, the default AngleEQ took 6.3% less time in float and 7.8% less in double. The 1-frame comparisons varied in both directions. The 60 standard renders of these five plug-ins matched bit for bit.
+
 ## Gate attacks, compressor recovery and a growing tape loop
 
 The [gate](validation/host/tests/native/control_levels.rs), [compressor](validation/host/tests/native/idle_stages.rs) and [delay](validation/host/tests/native/delay_history.rs) checks failed on the previous signed VST3 plug-ins. These values were measured offline at 44.1 kHz.

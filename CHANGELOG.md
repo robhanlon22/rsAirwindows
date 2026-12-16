@@ -6,6 +6,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **AngleEQ**, **ChimeyGuitar**, **ChimeyGuitar2**, **PointyGuitar** and **PunchyGuitar** release old notes on a silent channel even if brief cutoff changes keep reopening the filter. The other channel keeps its full response.
 - **DigitalBlack, PointyGuitar and PunchyGuitar** let a positive first attack open the gate. The two guitar effects also keep the noise floor low while a gate closes after a loud note.
 - **ChimeyGuitar and ChimeyGuitar2** release the previous compression when all stages have been off for 2,048 frames. Earlier builds could heavily attenuate the next attack.
 
