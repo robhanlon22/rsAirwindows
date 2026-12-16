@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **AngleEQ**, **Air4**, **Kalman**, the guitar amp models and effects with adjustable one-pole filters now let go of the last note when a cutoff moves almost to zero. This also fixes a DC offset on the next note in **Density**, **Drive**, **Highpass**, **Hermepass** and **Mastering2**, among others. **Noise** fades the previous filter output when lowering HighCut would trap it. Maximum Decay still sustains the generator.
+
 - **Chorus**, **ChorusEnsemble**, **Ensemble**, **DustBunny**, **FastDistance2** and all three **Ultralight** versions now reject extreme samples before they can corrupt their single-precision histories. Dither skips values at the float limit. The Rust single-precision API silences an output that overflows during conversion, matching the plug-in hosts.
 
 - **Air3**, **Air4** and **Stonefire** soften extreme high-frequency peaks at high sample rates. **ConsoleHPre** now uses the same overload curve as ConsoleX2Pre. **BiquadStack** and **Parametric** apply it to the boosted bands before mixing them back into the dry signal. Leave headroom after these effects.

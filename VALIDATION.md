@@ -2,6 +2,16 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Almost closed filters
+
+The [cutoff tests](catalog/tests/closed_filters.rs) check a move from fully open to zero or a small positive value. The new cases exercise 44 control settings at two rates and both precisions. A separate sweep of 43 of these settings at eight positive values used 512 driven frames followed by 131,072 silent frames. In the final 4,096 frames, 696 of 1,376 cases exceeded a peak of 0.0002 before the fix and 94 after. Repeating those 94 cases with 2,097,152 silent frames left eight over threshold, all in Noise with sustained generation enabled.
+
+To separate new noise from old filter history, two instances received the same signal and random sequence. One started with HighCut at 1 and moved to 0.01. The other stayed at 0.01. With maximum Decay, the difference after 131,072 silent frames fell from 0.043945 to less than 0.000000072. All five standard Noise renders match the C++ output exactly.
+
+A regression test put a tone immediately after the control change. Comparing the left channel against an instance that had always used the low cutoff, the peak difference across the last 4,096 samples of the tone fell from 0.4293 to zero in AngleEQ at 44.1 kHz and from 0.3207 to zero in Hermepass at 192 kHz. The tone lasted 65,280 samples. In the optimized comparison, 212 of 5,700 renders changed across 22 processors, with no change in reported latency. Extreme cutoff moves can sound different.
+
+At 132.3 kHz, the old C++ fixtures for ChimeyGuitar, ChimeyGuitar2, PointyGuitar and PunchyGuitar differed by up to 0.000000164. The [temporary reference correction](validation/src/corrections/cuts.rs) applies the same release to both coordinates in the original per-channel loops. The tolerance remains 0.0000001.
+
 ## Float range and feedback recovery
 
 The [float tests](catalog/tests/float_range.rs) exercise the largest finite 32-bit input, the next note, both channels and both host precisions. A separate offline check covered all 570 effects with four input and control patterns at 44.1 or 192 kHz. Each case ran for 96 blocks of 129 samples. The first two blocks included a spike or sustained overload, then silence and a 0.25 peak tone. Never route this signal to speakers.
@@ -327,7 +337,7 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 All 5,535 cases passed in the debug build. Only PowerSag2 had any rounding difference, with a peak of `2.2204e-16` between the tree of partial sums and the independent linear sum in the C++ test host. The tests cover 44.1 kHz with defaults, 48, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 91 effects in the double and AU profile and 90 in the single profile, 95 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 94 effects in the double and AU profile and 93 in the single profile, 98 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 
