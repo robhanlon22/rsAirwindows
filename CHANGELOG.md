@@ -6,6 +6,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **RingModulator and RingModulatorMono** keep silence quiet at high Soar. A fixed Freq now gives the same modulation across host buffer sizes. The carrier keeps running while the input is silent or the mix is dry.
 - **BitGlitter** rounds a held pair of samples once and reuses it until the next capture. This reduces CPU use, especially at high Glitter settings.
 - **TakeCare** lets the modulation settle fully when Depth reaches zero. The oscillator keeps moving so that raising Depth again starts at the right phase.
 - **DeBez, DeRez3, Pockey, TakeCare and ZAcidLowpass** keep the same sample timing across buffer sizes when the controls are steady. Previously a rounding error could move a capture or an echo by one frame.

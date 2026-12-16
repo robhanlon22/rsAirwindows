@@ -3,7 +3,10 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise, ramp, ring::Carrier};
+use airwindows_dsp::{
+    Kernel, Precision, math, noise, ramp,
+    ring::{Carrier, Mix},
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -28,14 +31,13 @@ impl Kernel<4> for State {
         let increments = self
             .increments
             .update([left_freq, right_freq].map(|freq| freq.powf(5.) / scale));
-        let soar = 0.3 - soar * 0.3;
-        let wet = mix.powf(2.);
+        let mix = Mix::new(soar, mix);
         for (l, r, step) in ramp::frames(left, right) {
-            let dry = self.noise.input(*l, *r);
-            let increment = increments.at(step);
+            let input = [*l, *r];
+            let increment = increments.at_or_hold(step);
             let output =
-                std::array::from_fn(|i| self.carriers[i].process(dry[i], increment[i], soar));
-            [*l, *r] = self.noise.output(math::mix(dry, output, wet), precision);
+                std::array::from_fn(|i| self.carriers[i].process(input[i], increment[i], mix));
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

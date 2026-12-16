@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Ring modulation at silence and at a carrier boundary
+
+Both ring modulators used to turn the input noise floor into peaks around 0.00022 at maximum Soar and full wet. The [native tests](validation/host/tests/native/automation.rs) now require the silent channel to stay below 0.0000001. They also check that the next note is identical after 128 frames of silence, dry monitoring or active processing.
+
+At 48 kHz, grouping a steady double-precision input into seven-frame buffers changed one sample from 0.07106 to 0.08182. A small change in phase swapped which amplitude received the Soar bias. Buffer size no longer affects that decision. A second probe covers both formats at a fractional rate. A separate three-rate comparison of active signals and exactly representable control steps preserved all 1,633,584 stereo frames.
+
 ## BitGlitter holds
 
 The [capture test](plugins/bit_glitter/src/lib.rs) checks that crossing a clock boundary blends the two raw samples. The next frame uses the newly rounded pair. A separate comparison against the previous signed VST3 build covered six rates, both precisions, one-frame changes, fixed settings and automation. All 6,889,752 stereo frames were bit-identical.

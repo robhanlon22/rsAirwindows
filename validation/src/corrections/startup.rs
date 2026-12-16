@@ -120,6 +120,8 @@ fn hold_steady(name: &str, source: &mut String) -> io::Result<()> {
         "DeBez" | "DeRez3" => &["rez", "bit", "wet"],
         "Fracture2" => &["density", "threshold", "output", "wet"],
         "Pockey" => &["freq", "rez"],
+        "RingModulator" => &["incL", "incR"],
+        "RingModulatorMono" => &["inc"],
         "TakeCare" => &["derez", "out", "wet"],
         "ZAcidLowpass" => &["cutoff"],
         _ => return Ok(()),

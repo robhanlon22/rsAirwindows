@@ -1,5 +1,21 @@
 //! Sine carrier and transfer curve for both RingModulator layouts.
+use crate::noise;
 use std::f64::consts::TAU;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Mix {
+    soar: f64,
+    wet: f64,
+}
+
+impl Mix {
+    pub fn new(soar: f64, mix: f64) -> Self {
+        Self {
+            soar: 0.3 - soar * 0.3,
+            wet: mix.powf(2.),
+        }
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct Carrier {
@@ -8,12 +24,19 @@ pub struct Carrier {
 
 impl Carrier {
     #[inline]
-    pub fn process(&mut self, input: f64, increment: f64, soar: f64) -> f64 {
+    pub fn process(&mut self, input: f64, increment: f64, mix: Mix) -> f64 {
         self.phase += increment;
         if self.phase > TAU {
             self.phase -= TAU;
         }
-        modulate(input, self.phase.sin(), soar)
+        // Keep time through silence and dry blocks. Feeding the usual
+        // denormal noise into the square root makes silence audible.
+        let dry = noise::flush_tiny(input);
+        if mix.wet == 0. || dry == 0. {
+            return dry;
+        }
+        let output = modulate(dry, self.phase.sin(), mix.soar);
+        output * mix.wet + dry * (1. - mix.wet)
     }
 }
 
