@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **DeCrackle** now reports a fixed delay for each sample rate, about 2.25 ms. Moving Window can no longer skip a sample or bring back a previous note. Maximum Window still catches clicks and releases after them. Surface treats both polarities alike, which removes a DC offset on quiet and one-sided material. Dry/Wet at zero still plays just the removed clicks. Recheck timing in parallel chains and any automation near maximum Window.
+
 - **Isolator2, Isolator3, ConsoleHBuss and ConsoleXBuss** keep filter energy under control during fast sweeps. A cutoff change at the end of a note could produce a burst hundreds of times above full scale. The filters retain their response at fixed settings.
 - **Baxandall, Baxandall2, Baxandall3 and DubPlate2** keep the two alternating filter banks at the correct level when a shelf moves. Baxandall2 still offers up to 24 dB of boost. Leave room for peaks.
 - **Discontinuity, Distance3, ConsoleXChannel, ConsoleXPre, ConsoleXBuss, kCathedral3 and kGuitarHall** preserve the level of delayed samples when Top dB changes. Lowering it used to amplify an earlier sample by the entire gain change. The same fix applies to More in **Discontapeity, ConsoleHChannel, ConsoleHPre, ConsoleX2Channel and ConsoleX2Pre**.

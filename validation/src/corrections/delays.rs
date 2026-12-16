@@ -8,6 +8,7 @@ pub(super) type Correction = fn(&mut String) -> io::Result<()>;
 pub(super) fn for_processor(name: &str) -> Option<Correction> {
     match name {
         "ChorusEnsemble" => Some(chorus_ensemble),
+        "DeCrackle" => Some(decrackle),
         "Disintegrate" => Some(disintegrate),
         "Golem" => Some(golem),
         "StereoEnsemble" => Some(stereo_ensemble),
@@ -138,6 +139,75 @@ fn disintegrate(source: &mut String) -> io::Result<()> {
         ),
     ] {
         replace("Disintegrate", source, old, count, new)?;
+    }
+    Ok(())
+}
+
+// Compare with the original forward-writing C++ arrays. The center tap
+// has constant age at a given rate. Resize the read window around it.
+fn decrackle(source: &mut String) -> io::Result<()> {
+    let name = "DeCrackle";
+    for (old, new) in [
+        (
+            "int halfTrig =",
+            r"adjDelay = std::max(0,adjDelay);
+        const int full = int((kshort/8)*overallscale)-2;
+        const int center = (full+1)/2;
+        iirCut = fmax(iirCut, 0.5/(center+1));
+        int halfTrig =",
+        ),
+        (
+            "count++; if (count < 0 || count > adjDelay) count = 0;",
+            r"const int oldest = (count+kshort-center-halfRaw)%kshort;
+        count = (count+1)%kshort;
+        static int recorded=0;
+        if (recorded<kshort) ++recorded;
+        if (recorded>center+halfRaw-adjDelay) {",
+        ),
+        ("fmax(prevL,prevR)", "fmax(fabs(prevL),fabs(prevR))"),
+        (
+            "if (wet == 0.0) {\n\t\t\tinputSampleL = outL - inputSampleL;\n\t\t\tinputSampleR = outR - inputSampleR;\n\t\t}",
+            r"const double removedL = outL - inputSampleL;
+            const double removedR = outR - inputSampleR;",
+        ),
+        ("if (surface > 0.0 && wet > 0.0)", "if (surface > 0.0)"),
+        (
+            "double near = rect;",
+            "double near = aCL[(oldest+adjDelay)%kshort];",
+        ),
+        (
+            "aCL[count-((count > adjDelay)?adjDelay+1:0)]",
+            "aCL[oldest]",
+        ),
+        (
+            "} //if we're also adding surface noise reduction that goes here",
+            r"} else {
+            prevOutL = inputSampleL;
+            prevOutR = inputSampleR;
+        }
+        if (wet == 0.0) {
+            inputSampleL = removedL;
+            inputSampleR = removedR;
+        }
+        } else inputSampleL = inputSampleR = 0.0;",
+        ),
+    ] {
+        replace(name, source, old, 1, new)?;
+    }
+    for (tap, offset) in [
+        ("halfRaw+offset", "std::min(adjDelay,halfRaw+offset)"),
+        ("halfRaw", "halfRaw"),
+        ("halfBez", "halfBez"),
+        ("halfTrig", "halfTrig"),
+    ] {
+        let read = format!("[(count+{tap})-(((count+{tap}) > adjDelay)?adjDelay+1:0)]");
+        replace(
+            name,
+            source,
+            &read,
+            2,
+            &format!("[(oldest+{offset})%kshort]"),
+        )?;
     }
     Ok(())
 }

@@ -2,6 +2,14 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## DeCrackle timing and polarity
+
+The [native tests](validation/host/tests/native/decrackle.rs) track the first impulse, change Window between uneven blocks and check for audio from a previous note. The old build reported zero delay, lost 52 of 216 initial impulses and played later ones anywhere from 0 to 434 samples late. Both impulses now match the reported delay in every case. The delay is 99 samples at 44.1 kHz, 108 at 48 kHz, 199 at 88.2 kHz, 217 at 96 kHz, 399 at 176.4 kHz and 434 at 192 kHz. At a given rate only the detector moves.
+
+I compared runs with and without a 0.1 note, followed by 16,384 frames of silence. Restoring Window, Surface or Dry/Wet previously recalled audio in all 120 cases. The worst difference is now below 1e-12. At maximum Window the old envelope step was zero. It could ignore an isolated click or stay stuck on an earlier one. At 44.1 kHz the clicks-only monitor now returns about 0.396 for an isolated 0.8 test click. Playback after leaving the monitor matched uninterrupted playback on all 36 switches.
+
+On a 0.125 sine, the Surface volume estimate used the larger signed sample. Inverting both channels and summing the two outputs left a peak of 0.1875 and revealed a DC bias up to 0.0794. With the larger magnitude, the peak residual stayed below 3e-8 in 576 checks across six rates, two precisions, four frequencies, three stereo balances and four Surface settings.
+
 ## Filter sweeps and changes in drive
 
 The [native control tests](validation/host/tests/native/control_tails.rs) change one setting as a note ends. The left channel switches from a sine to alternating samples at 0.125. The right channel ends on a different sine. Each control in a separate sweep of 20 processors took 12 steps at six rates and both precisions, for 34,848 cases. These are the largest absolute samples in the first 1,024 frames of silence for each control.
@@ -567,7 +575,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 180 effects in the double and AU profile and 175 in the single profile, 185 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 181 effects in the double and AU profile and 176 in the single profile, 186 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

@@ -7,17 +7,18 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise};
+use airwindows_dsp::{Kernel, Precision, delay::History, math, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-const MAX_WINDOW: i32 = 1600;
+const HISTORY: usize = metadata::MAX_SPAN as usize + 1;
 
 #[derive(Clone, Copy, Default)]
 struct Frame {
     raw: [f64; 2],
     filtered: [f64; 2],
     level: f64,
+    recorded: bool,
 }
 
 #[derive(Default)]
@@ -38,6 +39,7 @@ impl Channel {
         }
         x
     }
+
     fn suppress(&mut self, dry: f64, filtered: f64, strength: f64, s: &Settings) -> f64 {
         self.target = (self.target - s.release).max(0.0);
         if strength > self.target {
@@ -45,17 +47,11 @@ impl Channel {
         }
         self.click = (self.click + s.release).min(self.target);
         let amount = self.click.min(1.0);
-        let mixed = filtered * amount + dry * (1.0 - amount);
-        if s.wet == 0.0 {
-            dry - mixed
-        } else if s.wet < 1.0 {
-            mixed * s.wet + dry * (1.0 - s.wet)
-        } else {
-            mixed
-        }
+        filtered * amount + dry * (1.0 - amount)
     }
+
     fn smooth_surface(&mut self, mut x: f64, change: f64, level: f64, s: &Settings) -> f64 {
-        if s.surface > 0.0 && s.wet > 0.0 {
+        if s.surface > 0.0 {
             let weight = (change.abs() / level * s.surface)
                 .min(3.14159265358979)
                 .sin()
@@ -64,18 +60,22 @@ impl Channel {
             x = self.previous * weight + x * (1.0 - weight);
             x = self.previous * gate + x * (1.0 - gate);
             self.previous = self.previous * gate + x * (1.0 - gate);
+        } else {
+            self.previous = x;
         }
         x
     }
 }
+
 struct Settings {
     filter: f64,
     reference: f64,
     threshold: f64,
-    delay: i32,
-    trigger: i32,
-    center: i32,
-    offset: i32,
+    near: usize,
+    far: usize,
+    trigger: usize,
+    output: usize,
+    preview: usize,
     release: f64,
     maximum: f64,
     wet: f64,
@@ -86,18 +86,27 @@ impl Settings {
     fn new(rate: f64, controls: [f32; 5]) -> Self {
         let [filter, window, threshold, surface, wet] = controls.map(f64::from);
         let scale = math::scale(rate);
-        // The shortest windows use signed delays of -2 and -1.
-        let samples = (window * (f64::from(MAX_WINDOW / 8) * scale)) as i32;
-        let delay = (samples - 2).min(MAX_WINDOW - 1);
+        // Keep the output centered at the longest lookahead. Resize the
+        // detector around that sample without changing the audio delay.
+        let output = metadata::latency(rate) as usize;
+        let span = metadata::span(rate, window) as usize;
+        let far = output + span / 2;
+        let near = far - span;
+        let trigger = ((0.5 + window.powf(3.0)).min(0.999) * span as f64) as usize;
+        let offset = (scale * 1.1) as usize;
+        // A zero step freezes both attack and release at maximum Window.
+        // Allow at least half a fade across the longest lookahead.
+        let minimum_step = 0.5 / (output + 1) as f64;
         Self {
             filter: (filter * 0.618 + 0.1).powf(2.0) / scale,
             reference: ((1.0 - window) * 0.618 + 0.1).powf(2.0) / scale,
             threshold: (threshold * 0.618).powf(2.0) - 0.1,
-            delay,
-            trigger: ((0.5 + window.powf(3.0)).min(0.999) * f64::from(delay)) as i32,
-            center: delay / 2,
-            offset: (scale * 1.1) as i32,
-            release: (1.0 - window).powf(2.0) * 0.2 / scale,
+            near,
+            far,
+            trigger: far - trigger,
+            output,
+            preview: output.saturating_sub(offset).max(near),
+            release: ((1.0 - window).powf(2.0) * 0.2 / scale).max(minimum_step),
             maximum: scale,
             wet,
             surface: (1.0 - (1.0 - surface).powf(3.0)) * 0.9,
@@ -105,24 +114,14 @@ impl Settings {
     }
 }
 
+#[derive(Default)]
 struct State {
     channels: [Channel; 2],
     reference: [f64; 6],
-    history: Box<[Frame]>,
-    cursor: i32,
+    history: History<Frame, HISTORY>,
     noise: noise::Stereo,
 }
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            channels: Default::default(),
-            reference: [0.0; 6],
-            history: vec![Frame::default(); MAX_WINDOW as usize + 5].into_boxed_slice(),
-            cursor: 1,
-            noise: Default::default(),
-        }
-    }
-}
+
 impl State {
     fn reference_level(&mut self, [l, r]: [f64; 2], rate: f64) -> f64 {
         let mut level = (l * r * 64.0).abs();
@@ -132,24 +131,56 @@ impl State {
         }
         level
     }
-    fn delayed(&self, delay: i32, offset: i32) -> Frame {
-        // Preserve the signed offsets of the shortest two Window settings.
-        let index = self.cursor + offset;
-        self.history[if index > delay {
-            index - (delay + 1)
-        } else {
-            index
-        } as usize]
+
+    fn process(&mut self, raw: [f64; 2], settings: &Settings) -> [f64; 2] {
+        let filtered = std::array::from_fn(|i| self.channels[i].filter(raw[i], settings.filter));
+        let level = self.reference_level(raw, settings.reference);
+        self.history.push(Frame {
+            raw,
+            filtered,
+            level,
+            recorded: true,
+        });
+        let near = self.history.at(settings.near);
+        if !near.recorded {
+            // A negative threshold can trigger even on silence. Start the
+            // detector when the first real frame enters the window.
+            return [0.; 2];
+        }
+        let background = near.level.max(self.history.at(settings.far).level);
+        let reference = self.history.at(settings.preview).raw;
+        let output = self.history.at(settings.output);
+        let peak = self.history.at(settings.trigger).raw;
+        let strength =
+            peak.map(|x| ((x.abs() - settings.threshold - background).max(0.0) * 16.0).powf(3.0));
+        let volume = background.max(reference[0].abs().max(reference[1].abs())) + 0.001;
+        std::array::from_fn(|i| {
+            let linked = strength[i].max(strength[1 - i] * 0.618);
+            let channel = &mut self.channels[i];
+            let dry = output.raw[i];
+            let clean = channel.suppress(dry, output.filtered[i], linked, settings);
+            let wet = settings.wet;
+            let mix = if wet > 0. && wet < 1. {
+                clean * wet + dry * (1.0 - wet)
+            } else {
+                clean
+            };
+            // At zero mix the monitor plays only the removed clicks.
+            // Keep the normal Surface path running behind it.
+            let audio = channel.smooth_surface(mix, dry - reference[i], volume, settings);
+            if wet == 0. { dry - clean } else { audio }
+        })
     }
 }
+
 impl Kernel<5> for State {
     fn reset(&mut self) {
-        self.history.fill(Frame::default());
+        self.history.reset();
         self.reference.fill(0.0);
-        self.cursor = 1;
         self.channels = Default::default();
         self.noise = Default::default();
     }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -161,39 +192,34 @@ impl Kernel<5> for State {
         let settings = Settings::new(sample_rate, *params);
         for (l, r) in left.iter_mut().zip(right) {
             let raw = self.noise.input(*l, *r);
-            let filtered =
-                std::array::from_fn(|i| self.channels[i].filter(raw[i], settings.filter));
-            let level = self.reference_level(raw, settings.reference);
-            self.history[self.cursor as usize] = Frame {
-                raw,
-                filtered,
-                level,
-            };
-            self.cursor += 1;
-            if self.cursor > settings.delay {
-                self.cursor = 0;
-            }
-            let background = level.max(self.delayed(settings.delay, 0).level);
-            let reference = self
-                .delayed(settings.delay, settings.center + settings.offset)
-                .raw;
-            let output = self.delayed(settings.delay, settings.center);
-            let peak = self.delayed(settings.delay, settings.trigger).raw;
-            let strength = peak
-                .map(|x| ((x.abs() - settings.threshold - background).max(0.0) * 16.0).powf(3.0));
-            let volume = background.max(reference[0].max(reference[1])) + 0.001;
-            let frame = std::array::from_fn(|i| {
-                let linked = strength[i].max(strength[1 - i] * 0.618);
-                let filtered =
-                    self.channels[i].suppress(output.raw[i], output.filtered[i], linked, &settings);
-                self.channels[i].smooth_surface(
-                    filtered,
-                    output.raw[i] - reference[i],
-                    volume,
-                    &settings,
-                )
-            });
+            let frame = self.process(raw, &settings);
             [*l, *r] = self.noise.output(frame, precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_tap_stays_in_the_recorded_window_at_every_span() {
+        for rate in [
+            44100., 44101., 48000., 88200., 96000., 132300., 176400., 191999., 192000.,
+        ] {
+            for n in 0..=2048 {
+                let window = n as f32 / 2048.;
+                let s = Settings::new(rate, [0.5, window, 1., 0., 1.]);
+                assert!(s.near <= s.trigger && s.trigger <= s.output);
+                assert!(s.near <= s.preview && s.preview <= s.output);
+                assert!(s.output <= s.far && s.far < HISTORY);
+                assert_eq!(s.output, metadata::METADATA.latency_at(rate) as usize);
+                assert_eq!(
+                    s.far - s.near,
+                    metadata::span(rate, f64::from(window)) as usize
+                );
+                assert!(s.release > 0.);
+            }
         }
     }
 }
