@@ -262,6 +262,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
     !profile.upstream
         && (cuts::filter(name).is_some()
             || startup::controls(name).is_some()
+            || startup::block_filter(name)
             || edits::for_processor(name).next().is_some()
             || MATRIX_REVERBS.contains(&name))
 }
@@ -296,6 +297,10 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         "ConsoleX3" | "ConsoleX3Mono" => Some((
             "bool hBypass;",
             "bool hBypass; unsigned idleH[28] = {}, idleL[28] = {}; bool controlsReady = false;",
+        )),
+        _ if startup::block_filter(name) => Some((
+            "uint32_t fpdL;",
+            "uint32_t fpdL; bool controlsReady = false;",
         )),
         _ if startup::controls(name).is_some() => Some((
             "double bezier[bezier_total];",

@@ -126,11 +126,7 @@ impl CoefficientRamp {
     /// Start at the requested response. Subsequent blocks ramp from
     /// the previous target, even if its first gain happened to be zero.
     pub fn retune(&mut self, target: Coefficients) {
-        self.retune_from(target, target);
-    }
-
-    fn retune_from(&mut self, target: Coefficients, initial: Coefficients) {
-        self.start = if self.initialized { self.end } else { initial };
+        self.start = if self.initialized { self.end } else { target };
         self.end = target;
         self.initialized = true;
     }

@@ -278,3 +278,28 @@ fn console_correction_checks_both_sides_of_the_mode_switch() {
     let mut missing = format!("{left}{right}{left}");
     assert!(limit_console_correction("ConsoleR", &mut missing).is_err());
 }
+
+#[test]
+fn first_filter_response_checks_each_method_before_editing() {
+    let name = "ZRegion2";
+    let body =
+        "while (--sampleFrames >= 0) { double temp = (double)sampleFrames/inFramesToProcess; }";
+    let mut source = paths(name, body, body);
+    apply_corrections(name, &mut source).expect("both precision paths");
+    assert_eq!(
+        source
+            .matches("const bool interpolate = controlsReady;")
+            .count(),
+        2
+    );
+    for broken in [
+        body.replace("while", "if"),
+        body.repeat(2),
+        body.replace("sampleFrames/", "other/"),
+    ] {
+        let original = paths(name, body, &broken);
+        let mut changed = original.clone();
+        assert!(apply_corrections(name, &mut changed).is_err());
+        assert_eq!(original, changed);
+    }
+}

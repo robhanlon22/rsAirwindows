@@ -8,7 +8,7 @@ use corrections::{
     header_edit, needs_correction,
 };
 
-use airwindows_validation::{Profile, RATES, path_error};
+use airwindows_validation::{BUFFERED_START_RATE, Profile, RATES, path_error};
 use clap::Parser;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
@@ -27,12 +27,20 @@ struct MakeReference {
     root: PathBuf,
 }
 
-fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -> io::Result<()> {
+fn block_sizes(rate: u32, tail_blocks: usize) -> Vec<u32> {
     let mut blocks = vec![1_u32, 7, 32, 173, 512, 257, 409, 1024, 2048];
     blocks.extend(std::iter::repeat_n(2048, tail_blocks));
+    if rate == BUFFERED_START_RATE {
+        blocks.swap(0, 4);
+    }
+    blocks
+}
+
+fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -> io::Result<()> {
     let rates = u32::try_from(RATES.len()).map_err(io::Error::other)?;
-    let block_count = u32::try_from(blocks.len()).map_err(io::Error::other)?;
     for (case, rate) in RATES.into_iter().enumerate() {
+        let blocks = block_sizes(rate, tail_blocks);
+        let block_count = u32::try_from(blocks.len()).map_err(io::Error::other)?;
         let signal = path.join(format!("{prefix}_{case}.dat"));
         let file = File::create(&signal).map_err(path_error(&signal))?;
         let mut writer = BufWriter::new(file);
@@ -418,4 +426,16 @@ mod tests {
         assert_eq!(args.root.as_os_str(), path);
         assert!(args.profile.single && args.profile.upstream);
     }
+}
+
+#[test]
+fn one_rate_starts_with_a_full_buffer_and_preserves_the_tail() {
+    let mut sizes = block_sizes(BUFFERED_START_RATE, 16);
+    assert_eq!(sizes[0], 512);
+    assert!(sizes[9..].iter().all(|&n| n == 2048));
+    let mut usual = block_sizes(44_100, 16);
+    assert_eq!(usual[0], 1);
+    sizes.sort_unstable();
+    usual.sort_unstable();
+    assert_eq!(sizes, usual);
 }

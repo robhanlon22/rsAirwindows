@@ -63,7 +63,7 @@ pub struct RampedRegion([super::sections::RampedSection; 5]);
 impl RampedRegion {
     pub fn tune(&mut self, bands: &Bands) {
         for (stage, band) in self.0.iter_mut().zip(&bands.0) {
-            stage.ramp_from_zero(band.tuning);
+            stage.retune(band.tuning);
         }
     }
     pub fn process(

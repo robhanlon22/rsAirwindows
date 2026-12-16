@@ -19,17 +19,6 @@ struct Settings {
     coefficients: Coefficients,
 }
 
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            input: 0.1,
-            output: 1.0,
-            depth: 0.5,
-            coefficients: Coefficients::default(),
-        }
-    }
-}
-
 impl Settings {
     fn new<R: Tuning>(frequency: f64, params: &[f32; 4]) -> Self {
         let [input, _, output, poles] = params.map(f64::from);
@@ -56,7 +45,7 @@ impl Settings {
 #[derive(Debug, Default)]
 pub struct Filter<R> {
     stages: [Section; 4],
-    previous: Settings,
+    previous: Option<Settings>,
     output: Output,
     noise: noise::Stereo,
     response: std::marker::PhantomData<R>,
@@ -132,12 +121,13 @@ impl<R: Tuning> Kernel<4> for Filter<R> {
         let control = f64::from(params[1]);
         let frequency = R::frequency(control, rate);
         let target = Settings::new::<R>(frequency, params);
+        let previous = self.previous.replace(target).unwrap_or(target);
         let clip = R::clip_factor(control);
         let trim = 0.1 + 3.712 * frequency;
         self.output.tune(rate);
         for (l, r, ramp) in ramp::frames(left, right) {
             let dry = self.noise.input(*l, *r);
-            let settings = self.previous.interpolate(target, ramp);
+            let settings = previous.interpolate(target, ramp);
             let levels = math::stage_mix(settings.depth);
             let input = dry.map(|x| (x * settings.input).clamp(-1.0, 1.0) * trim);
             let filtered = self.cascade(input, settings.coefficients, levels, clip);
@@ -146,7 +136,6 @@ impl<R: Tuning> Kernel<4> for Filter<R> {
                 .noise
                 .output(math::mix(dry, output, levels[0]), precision);
         }
-        self.previous = target;
     }
 }
 

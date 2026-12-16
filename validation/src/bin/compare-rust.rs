@@ -10,9 +10,15 @@ use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use airwindows_validation::RATES;
+use airwindows_validation::{BUFFERED_START_RATE, RATES};
 
-const SIZES: [usize; 8] = [1, 17, 64, 127, 257, 512, 1024, 2048];
+fn block_sizes(rate: u32) -> [usize; 8] {
+    let mut sizes = [1, 17, 64, 127, 257, 512, 1024, 2048];
+    if rate == BUFFERED_START_RATE {
+        sizes.swap(0, 5);
+    }
+    sizes
+}
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum Mode {
@@ -161,7 +167,7 @@ impl Run {
             Mode::Check => Reference::Check(BufReader::new(File::open(path)?)),
         };
         let header = format!(
-            "rust-1 {} {} {} {} {} {} {}\n",
+            "rust-2 {} {} {} {} {} {} {}\n",
             std::env::consts::ARCH,
             std::env::consts::OS,
             cfg!(debug_assertions),
@@ -176,7 +182,7 @@ impl Run {
             for single in [false, true] {
                 let case = Case {
                     desc,
-                    rate: f64::from(rate),
+                    rate,
                     single,
                     blocks: self.blocks,
                 };
@@ -185,14 +191,14 @@ impl Run {
                 elapsed += time;
                 let precision = if single { "f32" } else { "f64" };
                 reference.compare(&fresh, |offset| {
-                    format!("{rate} Hz {precision} {}", location(offset))
+                    format!("{rate} Hz {precision} {}", location(rate, offset))
                 })?;
                 processor.reset();
                 let (replay, _) = case.render(&mut *processor)?;
                 if let Some(i) = replay.iter().zip(&fresh).position(|(a, b)| a != b) {
                     return Err(io::Error::other(format!(
                         "{rate} Hz {precision} reset differs from fresh at {}",
-                        location(i)
+                        location(rate, i)
                     )));
                 }
             }
@@ -204,14 +210,15 @@ impl Run {
 
 // Each variable-size block starts with the reported latency, followed by
 // the two sample bit patterns for each frame in host order.
-fn location(mut offset: usize) -> String {
+fn location(rate: u32, mut offset: usize) -> String {
+    let sizes = block_sizes(rate);
     let mut block = 0;
     loop {
         if offset < 4 {
             return format!("block {block} latency");
         }
         offset -= 4;
-        let size = SIZES[block % SIZES.len()] * 16;
+        let size = sizes[block % sizes.len()] * 16;
         if offset < size {
             let channel = if offset % 16 < 8 { "left" } else { "right" };
             return format!("block {block} frame {} {channel}", offset / 16);
@@ -223,7 +230,7 @@ fn location(mut offset: usize) -> String {
 
 struct Case<'a> {
     desc: &'a Descriptor,
-    rate: f64,
+    rate: u32,
     single: bool,
     blocks: u32,
 }
@@ -232,6 +239,18 @@ impl Case<'_> {
     fn render(&self, processor: &mut dyn Effect) -> io::Result<(Vec<u8>, Duration)> {
         let mut output = Vec::new();
         let mut controls: Vec<_> = self.desc.params.iter().map(|p| p.default).collect();
+        let rate = f64::from(self.rate);
+        let sizes = block_sizes(self.rate);
+        if self.rate == BUFFERED_START_RATE {
+            // Loaded presets can expose a first-block fade even if a
+            // processor's default settings bypass it.
+            for (value, preset) in controls
+                .iter_mut()
+                .zip([0.18, 0.47, 0.34, 0.61, 0.73, 0.88].into_iter().cycle())
+            {
+                *value = preset;
+            }
+        }
         let mut seed = 0x25a4_13ef_u32;
         let mut signal = || {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -239,7 +258,7 @@ impl Case<'_> {
         };
         let mut elapsed = Duration::ZERO;
         for block in 0..self.blocks {
-            let frames = SIZES[block as usize % SIZES.len()];
+            let frames = sizes[block as usize % sizes.len()];
             let mut left = vec![0.; frames];
             let mut right = vec![0.; frames];
             if block == 0 {
@@ -269,13 +288,13 @@ impl Case<'_> {
                     right.fill_with(&mut signal);
                 }
             }
-            let latency = self.desc.configured_latency(self.rate, |i| controls[i]);
+            let latency = self.desc.configured_latency(rate, |i| controls[i]);
             output.extend(latency.to_le_bytes());
             let start = Instant::now();
             if self.single {
-                processor.process_f32(self.rate, &controls, &mut left, &mut right);
+                processor.process_f32(rate, &controls, &mut left, &mut right);
             } else {
-                processor.process(self.rate, &controls, &mut left, &mut right);
+                processor.process(rate, &controls, &mut left, &mut right);
             }
             elapsed += start.elapsed();
             for (frame, (l, r)) in left.into_iter().zip(right).enumerate() {
@@ -295,18 +314,24 @@ impl Case<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Case, Run, location};
+    use super::{BUFFERED_START_RATE, Case, Run, block_sizes, location};
     use airwindows_catalog::CATALOG;
     use clap::Parser;
 
     #[test]
     fn mismatch_reports_the_latency_word_or_exact_channel() {
-        assert_eq!(location(0), "block 0 latency");
-        assert_eq!(location(4), "block 0 frame 0 left");
-        assert_eq!(location(19), "block 0 frame 0 right");
-        assert_eq!(location(20), "block 1 latency");
-        assert_eq!(location(24 + 16 * 16 + 8), "block 1 frame 16 right");
-        assert_eq!(location(24 + 17 * 16), "block 2 latency");
+        assert_eq!(location(44_100, 0), "block 0 latency");
+        assert_eq!(location(44_100, 4), "block 0 frame 0 left");
+        assert_eq!(location(44_100, 19), "block 0 frame 0 right");
+        assert_eq!(location(44_100, 20), "block 1 latency");
+        assert_eq!(location(44_100, 24 + 16 * 16 + 8), "block 1 frame 16 right");
+        assert_eq!(location(44_100, 24 + 17 * 16), "block 2 latency");
+        assert_eq!(block_sizes(BUFFERED_START_RATE)[0], 512);
+        assert_eq!(location(BUFFERED_START_RATE, 20), "block 0 frame 1 left");
+        assert_eq!(
+            location(BUFFERED_START_RATE, 4 + 512 * 16),
+            "block 1 latency"
+        );
     }
 
     #[test]
@@ -337,14 +362,17 @@ mod tests {
         let mut processor = (desc.create)();
         let case = Case {
             desc,
-            rate: 132_300.0,
+            rate: 132_300,
             single: true,
             blocks: 32,
         };
         let (audio, _) = case.render(&mut *processor)?;
-        let frames = 4 * super::SIZES.iter().sum::<usize>();
+        let frames = 4 * block_sizes(case.rate).iter().sum::<usize>();
         assert_eq!(audio.len(), 32 * 4 + frames * 16);
-        assert_eq!(&audio[..4], &desc.latency_at(case.rate).to_le_bytes());
+        assert_eq!(
+            &audio[..4],
+            &desc.latency_at(f64::from(case.rate)).to_le_bytes()
+        );
         processor.reset();
         assert!(case.render(&mut *processor)?.0 == audio);
         Ok(())
