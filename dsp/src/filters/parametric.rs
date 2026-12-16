@@ -40,6 +40,14 @@ impl Tuning {
     }
 }
 
+/// Mix a parallel EQ return without limiting the direct signal. Preserve
+/// the full 8x nominal boost of the three-stage filter. Increasing Wet
+/// still scales the return linearly during a resonant overload.
+#[inline]
+pub fn mix(input: [f64; 2], bands: [f64; 2], wet: f64) -> [f64; 2] {
+    std::array::from_fn(|ch| input[ch] + crate::clip::soft_limit(bands[ch], 8.0) * wet)
+}
+
 #[derive(Debug, Default)]
 pub struct Band {
     stages: [[TransposedState; 2]; 3],

@@ -21,45 +21,55 @@ struct State {
     bass: [f64; 2],
 }
 
-fn saturate(mut sample: f64, density: f64) -> f64 {
-    let mut altered: f64 = sample;
-    if density > 1.0 {
-        altered = (sample * density * std::f64::consts::FRAC_PI_2)
-            .clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
-        let x: f64 = altered * altered;
-        let mut temp: f64 = altered * x;
-        altered -= temp / 6.0;
-        temp *= x;
-        altered += temp / 120.0;
-        temp *= x;
-        altered -= temp / 5040.0;
-        temp *= x;
-        altered += temp / 362880.0;
-        temp *= x;
-        altered -= temp / 39916800.0;
-    }
-    if density < 1.0 {
-        altered = sample.clamp(-1.0, 1.0);
-        let polarity: f64 = altered;
-        let x: f64 = sample * altered;
-        let mut temp: f64 = x;
-        altered = temp / 2.0;
-        temp *= x;
-        altered -= temp / 24.0;
-        temp *= x;
-        altered += temp / 720.0;
-        temp *= x;
-        altered -= temp / 40320.0;
-        temp *= x;
-        altered += temp / 3628800.0;
-        altered *= if polarity < 0.0 { -1.0 } else { 1.0 };
-    }
-    if density > 2.0 {
-        sample = altered;
+// Preserve the original series and evaluation order in both directions.
+fn overdrive(sample: f64, density: f64) -> f64 {
+    use std::f64::consts::FRAC_PI_2;
+    let mut shaped = (sample * density * FRAC_PI_2).clamp(-FRAC_PI_2, FRAC_PI_2);
+    let square = shaped * shaped;
+    let mut power = shaped * square;
+    shaped -= power / 6.0;
+    power *= square;
+    shaped += power / 120.0;
+    power *= square;
+    shaped -= power / 5040.0;
+    power *= square;
+    shaped += power / 362880.0;
+    power *= square;
+    shaped - power / 39916800.0
+}
+
+fn inverse_saturation(sample: f64) -> f64 {
+    // Above unity the original uses |sample| as the squared argument.
+    // Stop at the first maximum of 1 - cos(x). The polynomial alone
+    // would eventually amplify the input to the fifth power.
+    use std::f64::consts::PI;
+    let square = (sample * sample.clamp(-1.0, 1.0)).min(PI * PI);
+    let mut power = square;
+    let mut shaped = power / 2.0;
+    power *= square;
+    shaped -= power / 24.0;
+    power *= square;
+    shaped += power / 720.0;
+    power *= square;
+    shaped -= power / 40320.0;
+    power *= square;
+    shaped += power / 3628800.0;
+    if sample < 0.0 { -shaped } else { shaped }
+}
+
+fn saturate(sample: f64, density: f64) -> f64 {
+    let shaped = if density > 1.0 {
+        overdrive(sample, density)
+    } else if density < 1.0 {
+        inverse_saturation(sample)
     } else {
-        sample = sample * (1.0 - f64::abs(density - 1.0)) + altered * f64::abs(density - 1.0);
+        return sample;
+    };
+    if density > 2.0 {
+        return shaped;
     }
-    sample
+    let blend = (density - 1.0).abs();
+    sample * (1.0 - blend) + shaped * blend
 }
 
 impl Kernel<4> for State {

@@ -50,7 +50,7 @@ impl Channel {
     ) -> f64 {
         let ground = self.air.ground(input, tuning);
         let low = self.bass.process(ground, range) * 0.777;
-        low * stone + (ground - low) * fire + (input - ground) * air
+        air::mix(input, ground, air, low * stone + (ground - low) * fire)
     }
 }
 

@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Air3**, **Air4** and **Stonefire** soften extreme high-frequency peaks at high sample rates. **ConsoleHPre** now uses the same overload curve as ConsoleX2Pre. **BiquadStack** and **Parametric** apply it to the boosted bands before mixing them back into the dry signal. Leave headroom after these effects.
+- **ChromeOxide**, **Density3** and **Sweeten** limit the nonlinear terms that could multiply an already overloaded signal many times over. Check the tone of hot signals, particularly when pushing Intense in ChromeOxide.
+
 - **Cabs2**, **ConsoleHChannel**, **ConsoleHPre**, **ConsoleX2Channel**, **ConsoleX2Pre**, **ConsoleX3**, **ConsoleX3Mono**, **ConsoleR**, **ConsoleRMono** and **RetroBass** now release old audio when a cutoff moves close to zero. That audio could add a large DC offset to the next note. Both ConsoleX3 variants also clear filter stages after 2,048 unused frames, so raising Q after a pause no longer brings back an earlier note.
 
 - **Point** at center now passes the trimmed input immediately, including after a single sample at center. Expansion gain above 2× now approaches 4× smoothly. Input Trim remains independent. Recheck transients in sessions that used extreme expansion.

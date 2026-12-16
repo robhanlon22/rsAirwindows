@@ -43,10 +43,19 @@ pub struct Predictor {
     ground: f64,
 }
 
+/// Recombine the predicted bands after their individual gains. The
+/// predictor resonates near a quarter of the sample rate at 192 kHz.
+/// Preserve the dry level, even when it already exceeds the normal knee.
+#[inline]
+pub fn mix(input: f64, ground: f64, air_gain: f64, lower_bands: f64) -> f64 {
+    let output = (input - ground) * air_gain + lower_bands;
+    crate::clip::soft_limit(output, input.abs().max(8.0))
+}
+
 impl Predictor {
     pub fn process(&mut self, x: f64, gains: &Gains) -> f64 {
         let ground = self.ground(x, &gains.tuning);
-        (x - ground) * gains.air + ground * gains.ground
+        mix(x, ground, gains.air, ground * gains.ground)
     }
 
     /// ConsoleX and Stonefire split the averaged ground into two more

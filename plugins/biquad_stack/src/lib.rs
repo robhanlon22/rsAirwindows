@@ -3,7 +3,7 @@
 
 use airwindows_dsp::{
     Descriptor, Kernel, Parameter, Precision,
-    filters::parametric::{Band, Tuning},
+    filters::parametric::{self, Band, Tuning},
     noise, ramp,
 };
 
@@ -45,7 +45,7 @@ impl Kernel<3> for State {
             let settings = self.previous.interpolate(&target, ramp);
             let band = self.band.process(input, &settings);
             self.band.bound::<16>();
-            let output = std::array::from_fn(|i| input[i] + band[i]);
+            let output = parametric::mix(input, band, 1.0);
             [*l, *r] = self.noise.output(output, precision);
         }
         self.previous = target;

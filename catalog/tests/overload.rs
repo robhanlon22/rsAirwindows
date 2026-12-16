@@ -194,3 +194,173 @@ fn point_preserves_moderate_expansion() {
         assert!((right[0] + 0.125 * gain).abs() < 1e-7);
     }
 }
+
+fn stressed_peak(
+    name: &str,
+    params: &[f32],
+    single: bool,
+    rate: f64,
+    amplitude: f64,
+    alternating: bool,
+) -> f64 {
+    let d = airwindows_catalog::CATALOG
+        .iter()
+        .find(|d| d.name == name)
+        .expect("catalog entry");
+    assert_eq!(params.len(), d.params.len());
+    let mut effect = (d.create)();
+    let mut peak = 0.0_f64;
+    for block in 0..8 {
+        let mut left: [f64; 257] = std::array::from_fn(|i| {
+            let positive = if alternating {
+                (i + block * 257) % 4 < 2
+            } else {
+                block == 0
+            };
+            if block >= 4 {
+                0.
+            } else if positive {
+                amplitude
+            } else {
+                -amplitude
+            }
+        });
+        let mut right = left.map(|x| -x);
+        run(&mut *effect, single, rate, params, &mut left, &mut right);
+        for x in left.into_iter().chain(right) {
+            assert!(x.is_finite(), "{name} block {block}");
+            peak = peak.max(x.abs());
+        }
+    }
+    peak
+}
+
+#[test]
+fn high_rate_air_boosts_keep_the_predictor_peak_in_check() {
+    for (name, params) in [
+        ("Air3", &[1.0, 0.0][..]),
+        ("Air4", &[1., 0., 1., 0.]),
+        ("Stonefire", &[1., 0., 1., 0.]),
+    ] {
+        for single in [false, true] {
+            let peak = stressed_peak(name, params, single, 192_000., 1., true);
+            assert!((8.0..=16.00001).contains(&peak), "{name} {single} {peak}");
+        }
+    }
+}
+
+#[test]
+fn console_h_pre_controls_stacked_gain() {
+    let controls: [f32; 25] = std::array::from_fn(|i| if i % 2 == 0 { 1. } else { 0. });
+    for single in [false, true] {
+        let peak = stressed_peak("ConsoleHPre", &controls, single, 192_000., 0.25, false);
+        assert!((8.0..=16.00001).contains(&peak), "{single} {peak}");
+    }
+}
+
+#[test]
+fn stacked_bandpasses_limit_the_parallel_return() {
+    for (name, params, rate) in [
+        ("BiquadStack", &[0., 1., 1.][..], 44_100.),
+        (
+            "Parametric",
+            &[0., 1., 1., 1., 1., 1., 1., 1., 1., 1.],
+            192_000.,
+        ),
+    ] {
+        for single in [false, true] {
+            let peak = stressed_peak(name, params, single, rate, 1., false);
+            assert!((7.0..=17.00001).contains(&peak), "{name} {single} {peak}");
+        }
+    }
+}
+
+#[test]
+fn overload_protection_keeps_moderate_nonlinear_response() {
+    let level = 0.25;
+    for (name, params, expected) in [
+        // A polarity reversal at maximum Intense drives the bass correction
+        // close to its knee. This is the pre-change peak at 192 kHz.
+        ("ChromeOxide", &[1., 0.][..], 0.2964667),
+        ("Density3", &[0., 0., 1., 1.], 1. - f64::cos(level)),
+        ("Sweeten", &[1.], level + level * level),
+    ] {
+        for single in [false, true] {
+            let peak = stressed_peak(name, params, single, 192_000., level, false);
+            assert!((peak - expected).abs() < 1e-6, "{name} {single} {peak}");
+        }
+    }
+}
+
+#[test]
+fn nonlinear_terms_cannot_raise_an_overload_to_a_higher_power() {
+    for (name, params) in [
+        ("ChromeOxide", &[1., 0.][..]),
+        ("Density3", &[0., 0., 1., 1.]),
+        ("Sweeten", &[1.]),
+    ] {
+        for single in [false, true] {
+            for amplitude in [256., 4096.] {
+                let peak = stressed_peak(name, params, single, 192_000., amplitude, false);
+                assert!(
+                    peak <= amplitude * 10.,
+                    "{name} {single} {amplitude} {peak}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_hot_dry_signal_does_not_trigger_parallel_processing() {
+    let dry = [32.0, -64.0];
+    let overloaded = [500.0, -256.0];
+    let mix = airwindows_dsp::filters::parametric::mix;
+    assert_eq!(mix(dry, overloaded, 0.), dry);
+    let full = mix(dry, overloaded, 1.);
+    let half = mix(dry, overloaded, 0.5);
+    for i in 0..dry.len() {
+        assert!((full[i] - dry[i]).abs() < 16.0);
+        assert!((half[i] - dry[i] - (full[i] - dry[i]) * 0.5).abs() < 1e-12);
+        let ground = 0.75 * dry[i];
+        assert_eq!(airwindows_dsp::air::mix(dry[i], ground, 1., ground), dry[i]);
+        assert_eq!(airwindows_dsp::air::mix(dry[i], ground, 0., 0.), 0.);
+    }
+}
+
+#[test]
+fn resonant_boosts_decay_with_the_controls_still_at_maximum() {
+    for (name, params) in [
+        ("BiquadStack", &[0., 1., 1.][..]),
+        ("Parametric", &[0., 1., 1., 1., 1., 1., 1., 1., 1., 1.]),
+    ] {
+        let desc = airwindows_catalog::CATALOG
+            .iter()
+            .find(|p| p.name == name)
+            .expect("catalog entry");
+        for single in [false, true] {
+            let mut effect = (desc.create)();
+            for block in 0..512 {
+                let mut left = [match block {
+                    0..2 => 1.,
+                    2..32 => -1.,
+                    _ => 0.,
+                }; 257];
+                let mut right = left.map(|x| -x);
+                run(
+                    &mut *effect,
+                    single,
+                    192_000.,
+                    params,
+                    &mut left,
+                    &mut right,
+                );
+                if block >= 500 {
+                    for x in left.into_iter().chain(right) {
+                        assert!(x.abs() < 0.0001, "{name} {single} held {x}");
+                    }
+                }
+            }
+        }
+    }
+}
