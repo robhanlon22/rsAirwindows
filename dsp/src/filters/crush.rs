@@ -1,0 +1,177 @@
+//! Staggered resonant band-passes around the HipCrush quantizer.
+//! HipCrush uses three bands and ConsoleH adds a fourth.
+
+use super::{Bandpass, Coefficients};
+use crate::{biquad::TransposedState, noise};
+
+/// A fixed tuning uses the original transposed biquad. When tuning
+/// changes, carry the two physical integrator values to the new poles.
+#[derive(Debug, Default)]
+struct Resonator {
+    coefficients: Coefficients,
+    channels: [TransposedState; 2],
+}
+
+impl Resonator {
+    fn tune(&mut self, k: f64, previous_k: f64, resonance: f64) {
+        let next = Coefficients::from_warped::<Bandpass>(k, resonance);
+        let previous_gain = self.coefficients.feedforward[0];
+        let next_gain = next.feedforward[0];
+        if previous_k > 0.0 && (previous_k != k || previous_gain != next_gain) {
+            // For g = tan(pi*f) and a = g/Q * norm, the trapezoidal
+            // band and low integrator states are (z1-z2)*g/(2a) and
+            // -(z1+z2)/(2a). Preserve both when changing g or Q.
+            let sum_ratio = next_gain / previous_gain;
+            let difference_ratio = sum_ratio * (previous_k / k);
+            for state in &mut self.channels {
+                let sum = (state.z1 + state.z2) * sum_ratio;
+                let difference = (state.z1 - state.z2) * difference_ratio;
+                state.z1 = (sum + difference) * 0.5;
+                state.z2 = (sum - difference) * 0.5;
+            }
+        }
+        self.coefficients = next;
+    }
+
+    #[inline]
+    fn process(&mut self, sample: f64, channel: usize) -> f64 {
+        let state = &mut self.channels[channel];
+        let output = state.bandpass(sample, self.coefficients);
+        // A closed quantizer can feed exact zero into this resonator
+        // indefinitely. Retire both delays together after the tail.
+        if state.z1.abs() + state.z2.abs() < 1e-30 {
+            *state = TransposedState::default();
+        } else {
+            state.bound::<64>();
+        }
+        output
+    }
+}
+
+#[derive(Debug, Default)]
+struct Band {
+    first: Resonator,
+    second: Resonator,
+    previous_k: f64,
+    level: f64,
+    factor: f64,
+    bias: f64,
+}
+
+impl Band {
+    fn tune(&mut self, [frequency, drive, crush]: [f64; 3]) {
+        let k = (std::f64::consts::PI * frequency).tan();
+        let q = (drive + 0.6180339887498949).powf(2.0);
+        self.first.tune(k, self.previous_k, q * 0.6180339887498949);
+        self.second.tune(k, self.previous_k, q * 1.618033988749895);
+        self.previous_k = k;
+        self.level = (1.0 - (1.0 - drive).powf(2.0)) * 1.618033988749895;
+        let bit = crush * 2.0 - 1.0;
+        self.factor = if bit == 0.0 {
+            0.0
+        } else {
+            2.0_f64.powf(((1.0 - bit.abs()) * 16.0).clamp(0.5, 16.0))
+        };
+        self.bias = if bit < 0.0 { 0.5 / self.factor } else { 0.0 };
+    }
+
+    #[inline]
+    fn process(&mut self, sample: f64, channel: usize, amount: f64) -> f64 {
+        let mut x = self.first.process(sample * self.level.abs(), channel);
+        if self.factor != 0.0 {
+            x = (x * self.factor + self.bias).floor() / self.factor * amount;
+        }
+        self.second.process(x, channel) * self.level
+    }
+}
+
+#[derive(Debug)]
+pub struct Bank<const N: usize> {
+    bands: [Band; N],
+    remaining: [u16; 2],
+}
+
+impl<const N: usize> Default for Bank<N> {
+    fn default() -> Self {
+        Self {
+            bands: std::array::from_fn(|_| Band::default()),
+            remaining: [0; 2],
+        }
+    }
+}
+
+impl<const N: usize> Bank<N> {
+    /// Normalized cutoff, drive and crush for each band, highest first.
+    pub fn tune(&mut self, settings: [[f64; 3]; N]) {
+        for (band, setting) in self.bands.iter_mut().zip(settings) {
+            band.tune(setting);
+        }
+    }
+
+    /// The positive Crush range turns a negative rounding error into a
+    /// whole step. Key the quantizer from real samples, before the input
+    /// guard. Let each channel ring for 256 frames, then fade the drive
+    /// over 512 more. The second resonator continues its natural decay.
+    #[inline]
+    pub fn process(&mut self, input: [f64; 2], dry: [f64; 2]) -> [f64; 2] {
+        std::array::from_fn(|ch| {
+            let frames = &mut self.remaining[ch];
+            *frames = if dry[ch].abs() < noise::DENORMAL_THRESHOLD {
+                frames.saturating_sub(1)
+            } else {
+                768
+            };
+            let amount = f64::from((*frames).min(512)) / 512.0;
+            self.bands
+                .iter_mut()
+                .fold(0.0, |sum, band| sum + band.process(input[ch], ch, amount))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_closed_quantizer_does_not_leave_subnormal_feedback() {
+        let mut bank = Bank::<1>::default();
+        bank.tune([[0.1, 1., 1.]]);
+        bank.process([0.9, -0.9], [0.9, -0.9]);
+        for _ in 0..16_384 {
+            bank.process([0.; 2], [0.; 2]);
+        }
+        let band = &bank.bands[0];
+        for stage in [&band.first, &band.second] {
+            assert_eq!(stage.channels, [TransposedState::default(); 2]);
+        }
+    }
+
+    #[test]
+    fn retunes_follow_two_independent_integrators() {
+        // Direct trapezoidal state-variable recurrence, as derived by
+        // Andrew Simper (https://cytomic.com/files/dsp/SvfLinearTrapezoidalSin.pdf).
+        let mut section = Resonator::default();
+        let mut previous = 0.0;
+        let (mut band, mut low) = (0.0, 0.0);
+        for i in 0..12_000 {
+            let cutoff = [20. / 192000., 0.08, 17000. / 44100., 0.02][(i / 32) % 4];
+            let q = [0.25, 1., 4.][(i / 13) % 3];
+            let k = (std::f64::consts::PI * cutoff).tan();
+            section.tune(k, previous, q);
+            previous = k;
+            let input = (i as f64 * 0.035).sin() * 0.6;
+            let bp = (band + k * (input - low)) / (1.0 + k / q + k * k);
+            let lp = low + k * bp;
+            band = 2.0 * bp - band;
+            low = 2.0 * lp - low;
+            let actual = section.process(input, 0);
+            assert!(
+                (actual - bp / q).abs() < 1e-9,
+                "frame {i} expected {}, got {actual}",
+                bp / q
+            );
+            assert_eq!(section.process(0., 1), 0.);
+        }
+    }
+}

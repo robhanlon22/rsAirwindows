@@ -44,25 +44,10 @@ impl Kernel<10> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [
-            high,
-            high_mid,
-            low_mid,
-            bass,
-            high_f,
-            high_mid_f,
-            low_mid_f,
-            bass_f,
-            threshold,
-            fader,
-        ] = params.map(f64::from);
+        let [eq @ .., threshold, fader] = params.map(f64::from);
         let scale = math::scale(sample_rate);
         let limits = clip::SlewLimits::clip_only3(((scale * 2.0) as u32).clamp(2, 32));
-        self.eq.tune(
-            [high, high_mid, low_mid, bass],
-            [high_f, high_mid_f, low_mid_f, bass_f],
-            sample_rate,
-        );
+        self.eq.prepare(eq, sample_rate);
         let windows = buss::Windows::new(threshold, scale);
         self.fader.set(fader * 2.0);
         for (l, r, ramp) in ramp::frames(left, right) {

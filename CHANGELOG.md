@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **HipCrush, ConsoleHChannel and ConsoleHPre** no longer turn digital silence into loud steps in the positive Crush range. Quiet *audio* can still become loud. Lower the monitor level before raising Crush.
+- **ConsoleH and ConsoleX2** release stored notes after extended EQ, More or CrossFd bypass. **ConsoleX2 and X2Buss** release the lowest crossover near zero. Fast frequency changes in those crossovers and the Crush bands no longer build a tone from silence. Check existing automation and leave room for boosted transients.
+
 - **ToTape9Mono** applies Input once, before the encoder. **Check levels before playing old sessions.** On a quiet tone Input 0.1 is now about 28 dB louder and 0.25 is 12 dB louder. Center is unchanged. Above center the level and saturation fall.
 - **ToTape7, ToTape8 and ToTape9**, including mono, no longer replay a note when Flutter, Bias or HeadBmp returns after a long pause. ToTape7 also tracks the signal with EncAmt or DecAmt turned down. **TapeBias** and all six tape processors release a lingering DC offset at low Bias. Very quiet tails can change.
 

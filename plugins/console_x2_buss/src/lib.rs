@@ -43,24 +43,8 @@ impl Kernel<11> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [
-            high,
-            high_mid,
-            low_mid,
-            bass,
-            high_f,
-            high_mid_f,
-            low_mid_f,
-            bass_f,
-            threshold,
-            pan,
-            fader,
-        ] = params.map(f64::from);
-        self.eq.tune(
-            [high, high_mid, low_mid, bass],
-            [high_f, high_mid_f, low_mid_f, bass_f],
-            sample_rate,
-        );
+        let [eq @ .., threshold, pan, fader] = params.map(f64::from);
+        self.eq.prepare(eq, sample_rate, left.len());
         let scale = math::scale(sample_rate);
         self.compressor.prepare(threshold, scale);
         self.output.prepare(pan, fader, scale);

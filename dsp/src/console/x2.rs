@@ -2,10 +2,11 @@
 //! Each kernel chooses the sidechain signal, stereo linking and bypass timing.
 use super::strip::LinearControl;
 use crate::{
-    biquad::{self, TransposedState},
+    biquad::TransposedState,
     clip,
     filters::{Coefficients, Lowpass, angle},
     ramp::Ramp,
+    stages::Idle,
 };
 
 #[derive(Debug, Default)]
@@ -137,12 +138,14 @@ impl TapeSettings {
 
 #[derive(Debug, Default)]
 pub struct Tape {
+    idle: Idle,
     channels: [TapeChannel; 2],
     cursor: usize,
 }
 
 impl Tape {
     pub fn reset(&mut self) {
+        self.idle = Idle::default();
         for channel in &mut self.channels {
             channel.reset();
         }
@@ -151,6 +154,9 @@ impl Tape {
 
     #[inline(always)]
     pub fn process(&mut self, input: [f64; 2], settings: &TapeSettings) -> [f64; 2] {
+        if self.idle.resumed(settings.enabled, 1) {
+            self.reset();
+        }
         let frame = input.map(|x| x * settings.trim);
         if !settings.enabled {
             return frame;
@@ -166,19 +172,34 @@ impl Tape {
 struct Section {
     coefficients: Coefficients,
     channels: [TransposedState; 2],
-    cutoff: f64,
+    k: f64,
     resonance: f64,
+    norm: f64,
 }
 
 impl Section {
-    fn tune(&mut self, cutoff: f64, resonance: f64) -> bool {
-        if self.cutoff == cutoff && self.resonance == resonance {
-            return false;
+    fn tune(&mut self, k: f64, resonance: f64) {
+        if self.k == k && self.resonance == resonance {
+            return;
         }
-        self.cutoff = cutoff;
+        let norm = 1.0 / (1.0 + k / resonance + k * k);
+        if self.k > 0.0 {
+            // A transposed low-pass stores scaled sums of the trapezoidal
+            // band and low integrator states. Carry those states across a
+            // retune. Reusing z1 and z2 directly can pump a silent cascade.
+            let inv = 0.5 / self.norm;
+            for state in &mut self.channels {
+                let low = (state.z1 - state.z2) * inv;
+                let band = (state.z1 + state.z2) * inv / self.k - low / self.resonance;
+                let common = k * norm * (band + low / resonance);
+                state.z1 = common + norm * low;
+                state.z2 = common - norm * low;
+            }
+        }
+        self.k = k;
         self.resonance = resonance;
-        self.coefficients = Coefficients::tune::<Lowpass>(cutoff, resonance);
-        true
+        self.norm = norm;
+        self.coefficients = Coefficients::from_warped::<Lowpass>(k, resonance);
     }
 
     fn process<const LIMIT: u16>(&mut self, sample: f64, channel: usize) -> f64 {
@@ -192,39 +213,56 @@ impl Section {
 #[derive(Debug, Default)]
 struct Crossover {
     sections: [Section; 3],
+    cutoff: f64,
     coefficient: f64,
     tail: [f64; 2],
 }
 
 impl Crossover {
-    fn tune(&mut self, frequency: f64, q: f64, rate: f64, on_retune: fn(&mut Section)) {
+    fn tune(&mut self, frequency: f64, q: f64, rate: f64) {
         let normalized = frequency.powf(3.0) * 20000.0 / rate;
         // Only the three biquads clamp the cutoff. The one-pole tail
         // always follows the frequency that came from the controls.
         let k = 2.0 - (2.0 * std::f64::consts::PI * normalized).cos();
         self.coefficient = -(k * k - 1.0).sqrt() + k;
         let cutoff = normalized.clamp(0.00025, 0.4999);
+        let warped = if self.cutoff == cutoff {
+            self.sections[0].k
+        } else {
+            self.cutoff = cutoff;
+            (std::f64::consts::PI * cutoff).tan()
+        };
         let factors = [2.2469796, 0.80193774, 0.55495813];
         for (section, factor) in self.sections.iter_mut().zip(factors) {
-            if section.tune(cutoff, factor * q) {
-                on_retune(section);
-            }
+            section.tune(warped, factor * q);
         }
     }
 
     fn finish(&mut self, input: f64, channel: usize) -> f64 {
         let state = &mut self.tail[channel];
-        *state = *state * self.coefficient + input * (1.0 - self.coefficient);
+        let amount = 1.0 - self.coefficient;
+        let previous = crate::math::release_near_dc(*state, amount);
+        *state = previous * self.coefficient + input * amount;
         *state
     }
 }
 
 #[derive(Debug, Default)]
 pub struct Equalizer {
+    idle: Idle,
     gains: [f64; 4],
     high: Crossover,
     mid: Crossover,
     low: Crossover,
+}
+
+// All four X2 effects keep the same ordering in saved host state.
+fn split_controls(controls: [f64; 8]) -> ([f64; 4], [f64; 4]) {
+    let [high, upper, lower, bass, high_f, upper_f, lower_f, bass_f] = controls;
+    (
+        [high, upper, lower, bass],
+        [high_f, upper_f, lower_f, bass_f],
+    )
 }
 
 impl Equalizer {
@@ -234,7 +272,7 @@ impl Equalizer {
             1.0 + gain * gain.abs() * gain.abs()
         });
     }
-    fn update_sections(&mut self, frequencies: [f64; 4], rate: f64, on_retune: fn(&mut Section)) {
+    fn update_sections(&mut self, frequencies: [f64; 4], rate: f64) {
         let [treble, upper, lower, bass] = frequencies.map(|x| x - 0.5);
         let high = 0.75 + (treble + treble + treble + upper) * 0.125;
         let low = 0.25 + (lower + bass + bass + bass) * 0.125;
@@ -244,26 +282,25 @@ impl Equalizer {
             (&mut self.mid, mid, lower - upper),
             (&mut self.low, low, bass - lower),
         ] {
-            band.tune(frequency, (1.0 + delta).clamp(0.125, 4.0), rate, on_retune);
+            band.tune(frequency, (1.0 + delta).clamp(0.125, 4.0), rate);
         }
     }
 
-    /// Pre checks stored energy only when coefficients change, leaving
-    /// room for four successive 2x boosts when a pole moves near DC.
-    pub fn tune_pre(&mut self, gains: [f64; 4], frequencies: [f64; 4], rate: f64) {
+    fn active(&mut self, gains: [f64; 4], frames: usize) -> bool {
         self.set_gains(gains);
-        if self.gains != [1.0; 4] {
-            self.update_sections(frequencies, rate, |section| {
-                biquad::bound_retune::<64, 4>(section.coefficients, &mut section.channels);
-            });
+        let active = self.gains != [1.0; 4];
+        if self.idle.resumed(active, frames) {
+            self.high = Crossover::default();
+            self.mid = Crossover::default();
+            self.low = Crossover::default();
         }
+        active
     }
 
-    /// Channel and Buss keep the integrators unchanged on a retune.
-    pub fn tune(&mut self, gains: [f64; 4], frequencies: [f64; 4], rate: f64) {
-        self.set_gains(gains);
-        if self.gains != [1.0; 4] {
-            self.update_sections(frequencies, rate, |_| {});
+    pub fn prepare(&mut self, controls: [f64; 8], rate: f64, frames: usize) {
+        let (gains, frequencies) = split_controls(controls);
+        if self.active(gains, frames) {
+            self.update_sections(frequencies, rate);
         }
     }
 
@@ -306,35 +343,17 @@ impl Equalizer {
 #[derive(Debug, Default)]
 pub struct StandaloneEq {
     eq: Equalizer,
-    retunes: [super::strip::Retune; 3],
 }
 
 impl StandaloneEq {
-    pub fn tune(&mut self, gains: [f64; 4], frequencies: [f64; 4], rate: f64) {
+    pub fn prepare(&mut self, controls: [f64; 8], rate: f64) {
+        let (gains, frequencies) = split_controls(controls);
         self.eq.set_gains(gains);
-        self.eq.update_sections(frequencies, rate, |_| {});
-        for (retune, band) in
-            self.retunes
-                .iter_mut()
-                .zip([&mut self.eq.high, &mut self.eq.mid, &mut self.eq.low])
-        {
-            let gain = retune.gain(band.sections[0].cutoff);
-            if gain < 1.0 {
-                for section in &mut band.sections {
-                    for state in &mut section.channels {
-                        state.z1 *= gain;
-                        state.z2 *= gain;
-                    }
-                }
-            }
-        }
+        self.eq.update_sections(frequencies, rate);
     }
 
     #[inline]
     pub fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
-        for retune in &mut self.retunes {
-            retune.advance();
-        }
         self.eq.process_active::<4096>(input)
     }
 }
@@ -507,7 +526,7 @@ mod tests {
         let mut tape = Tape::default();
         let settings = TapeSettings::new(1.0, 1.0, 1.0);
         let mut noise = crate::noise::Stereo::default();
-        eq.tune_pre([1.0; 4], [1.0; 4], 44100.0);
+        eq.prepare([1.0; 8], 44100.0, 1);
         for i in 0..256 {
             let sample = (f64::from(i) * 0.37).sin();
             let input = tape.process(noise.input(sample, -sample), &settings);
@@ -516,7 +535,7 @@ mod tests {
         }
         // Muted bands keep updating histories that become audible when
         // the bands reopen. Bound their energy when moving the cutoff.
-        eq.tune_pre([0.0; 4], [0.0; 4], 44100.0);
+        eq.prepare([0.0; 8], 44100.0, 1);
         for _ in 0..256 {
             eq.process(noise.input(0.0, 0.0));
             noise.advance();
@@ -529,23 +548,43 @@ mod tests {
     }
 
     #[test]
-    fn only_pre_limits_stored_energy_on_a_retune() {
-        let mut pre = Equalizer::default();
-        let mut channel = Equalizer::default();
-        for eq in [&mut pre, &mut channel] {
-            eq.tune([1.0; 4], [1.0; 4], 44100.0);
-            eq.low.sections[0].channels[0].z1 = 16.0;
+    fn low_pass_retunes_match_independent_integrators() {
+        // Compare with the trapezoidal state-variable recurrence from
+        // https://cytomic.com/files/dsp/SvfLinearTrapezoidalSin.pdf.
+        let mut section = super::Section::default();
+        let (mut band, mut low) = (0., 0.);
+        for i in 0..12_000 {
+            let cutoff = [0.00025, 0.08, 0.4999, 0.02][(i / 32) % 4];
+            let q = [0.07, 1., 4.5][(i / 13) % 3];
+            let k = (std::f64::consts::PI * cutoff).tan();
+            let input = (i as f64 * 0.193).sin() * 0.25;
+            let bp = (band + k * (input - low)) / (1. + k * (k + 1. / q));
+            let lp = low + k * bp;
+            band = 2. * bp - band;
+            low = 2. * lp - low;
+            section.tune(k, q);
+            let actual = section.process::<64>(input, 0);
+            // At 0.4999 of the rate, norm is about 1e-7. Recovering
+            // low from nearly equal delays loses up to seven digits.
+            assert!((lp - actual).abs() < 1e-8, "frame {i}: {actual} vs {lp}");
+            assert_eq!(section.process::<64>(0., 1), 0.);
         }
-        pre.tune_pre([1.0; 4], [1.0; 4], 44100.0);
-        assert_eq!(pre.low.sections[0].channels[0].z1, 16.0);
-        pre.tune_pre([1.0; 4], [0.0; 4], 44100.0);
-        channel.tune([1.0; 4], [0.0; 4], 44100.0);
-        assert!(pre.low.sections[0].channels[0].z1.abs() < 4.0);
-        assert_eq!(channel.low.sections[0].channels[0].z1, 16.0);
     }
 
     #[test]
-    fn tape_bypass_keeps_the_trim_and_freezes_the_history() {
+    fn the_lowest_one_pole_setting_releases_previous_audio() {
+        let mut crossover = super::Crossover::default();
+        crossover.tune(0.25, 1., 192_000.);
+        assert!(crossover.finish(1., 0) > 0.001);
+        crossover.tune(0., 1., 192_000.);
+        for _ in 0..8192 {
+            crossover.finish(0., 0);
+        }
+        assert!(crossover.tail[0].abs() < 1e-24);
+    }
+
+    #[test]
+    fn a_short_tape_bypass_keeps_the_trim_and_freezes_the_history() {
         let mut tape = Tape::default();
         let active = TapeSettings::new(0.5, 0.6, 2.0);
         tape.process([0.2, 0.3], &active);

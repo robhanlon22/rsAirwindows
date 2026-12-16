@@ -69,22 +69,7 @@ impl Kernel<25> for State {
         let [
             trim,
             more,
-            high,
-            mid,
-            low,
-            blend,
-            treble_f,
-            treble,
-            treble_crush,
-            high_mid_f,
-            high_mid,
-            high_mid_crush,
-            low_mid_f,
-            low_mid,
-            low_mid_crush,
-            bass_f,
-            bass,
-            bass_crush,
+            eq @ ..,
             threshold,
             attack,
             release,
@@ -95,23 +80,13 @@ impl Kernel<25> for State {
         ] = params.map(f64::from);
         let scale = math::scale(sample_rate);
         let tape = x2::TapeSettings::new(trim, more, scale);
-        self.eq.tune(
-            [high, mid, low],
-            blend,
-            [
-                [treble_f, treble, treble_crush],
-                [high_mid_f, high_mid, high_mid_crush],
-                [low_mid_f, low_mid, low_mid_crush],
-                [bass_f, bass, bass_crush],
-            ],
-            sample_rate,
-        );
+        self.eq.prepare(eq, sample_rate, left.len());
         let dynamics = x2::Dynamics::new(threshold, attack, release, gate, scale);
         self.output.prepare(lowpass, highpass, fader, scale);
 
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.tape.process(self.noise.input(*l, *r), &tape);
-            let frame = self.eq.process(input, &dynamics);
+            let frame = self.eq.process(input, [*l, *r], &dynamics);
             // ConsoleH keeps the detector running on the tape signal even at bypass.
             let compressed = std::array::from_fn(|ch| {
                 let gain = self.detectors[ch].gain(input[ch].abs(), &dynamics);

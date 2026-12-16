@@ -15,6 +15,7 @@ pub mod angle;
 pub mod baxandall;
 pub mod classic;
 pub mod crossover;
+pub mod crush;
 pub mod drive;
 pub mod holt;
 pub mod kalman;
@@ -82,7 +83,10 @@ pub struct Coefficients {
 
 impl Coefficients {
     pub fn tune<R: Response>(frequency: f64, resonance: f64) -> Self {
-        let k = (std::f64::consts::PI * frequency).tan();
+        Self::from_warped::<R>((std::f64::consts::PI * frequency).tan(), resonance)
+    }
+
+    pub(crate) fn from_warped<R: Response>(k: f64, resonance: f64) -> Self {
         let norm = 1.0 / (1.0 + k / resonance + k * k);
         Self {
             feedforward: R::numerator(k, norm, resonance),
