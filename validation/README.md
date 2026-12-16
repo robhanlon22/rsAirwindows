@@ -52,7 +52,6 @@ The three additional processors have independent sound and timing requirements. 
 | --- | --- | --- |
 | ClipOnly3 | rsClipOnly3Mod | Clipping transitions at each lookahead length, with Moving Ceiling off and on. |
 | Mackity | rsMadoggy | Both input models, gain and oversampling from 1× to 8×. Verify the reported and bypass delays after setup changes. |
-| ResEQ | Compute the next two response coefficients per audio frame. The reference repeats the calculation even after the response settles. |
 | Slew4 | rsSlew4Mod | Independent channel depths, alias suppression and impulse alignment across the 88.2 kHz oversampling switch. |
 
 ## What the test checks
@@ -95,6 +94,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Cabs | Wrap the detector after ten steps. Advance both speaker histories through tap 87. The old shift stopped at tap 82, so the four longest responses lost their final taps. |
 | ChimeyGuitar2, PointyDeluxe, PointyDeluxe2, PunchyDeluxe and PunchyDeluxe2 | Reduce the input noise floor before high gain. Preserve output dither and random draw order. |
 | Compresaturator | The 32-bit path updates each compression envelope separately before advancing the buffer index. It keeps its original cubic range control and dither. |
+| ConsoleX2Pre | Keep the final gain linear through magnitude 8. Above it, keep the sign and use 16 minus 64 divided by the magnitude. |
 | ConsoleX3 and ConsoleX3Mono | The compressor waits for a positive smoothed threshold before dividing by it, preventing a startup pulse. |
 | Creature and XLowpass | Preserve digital silence on input so the feedback stages cannot start oscillating from denormal noise. Both clear tiny values in the cascade. On sustained silence XLowpass gradually reduces excess loop gain. |
 | DeBess | The second phase checks its own gain ratio on each channel. |
@@ -119,6 +119,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | NotJustAnotherDither | The 32-bit path returns each channel's selected quantized value. |
 | OneCornerClip | Keep each corner target until its threshold changes or the signal leaves that corner. Recognize unity gain and default Voicing at the control’s single precision. |
 | PocketVerbs | Set all delays before the first sample. Subsequent Size changes retune one stage per frame without restarting the sweep. Clear the played suffix of each delay only if its length changes. Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. |
+| Point | At center match both detector pairs, return the trimmed sample and pass exact dry audio at 0 dB. For expansion ratios above 2 use 4 minus 4 divided by the ratio. |
 | PowerSag | Wrap the supply detector after exactly 4,000 steps. |
 | PowerSag2 | Sum the selected number of recent magnitudes directly and apply the detector ceiling only to the result. |
 | PurestEcho | Wrap the write cursor after exactly 32,701 frames. The previous extra step overwrote the first frame at startup and once per revolution. |

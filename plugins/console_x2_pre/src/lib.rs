@@ -1,7 +1,9 @@
 //! ConsoleX2Pre · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, console::x2, math, noise, ramp};
+use airwindows_dsp::{
+    Descriptor, Kernel, Parameter, Precision, clip, console::x2, math, noise, ramp,
+};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -97,7 +99,10 @@ impl Kernel<17> for State {
 
             let filtered = self.output.filter(frame, ramp);
             let gain = self.output.gain(ramp);
-            let output = filtered.map(|x| x * gain);
+            // Preserve the maximum clean trim (8x). Four EQ boosts,
+            // make-up gain and fader gain can otherwise compound to
+            // 4,608x before the attack detector has a level to use.
+            let output = filtered.map(|x| clip::soft_limit(x * gain, 8.0));
             [*l, *r] = self.noise.output(output, precision);
         }
     }

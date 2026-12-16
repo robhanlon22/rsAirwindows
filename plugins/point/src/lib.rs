@@ -1,7 +1,7 @@
 //! Point · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, math, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, clip, math, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -16,60 +16,95 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Default)]
+#[derive(Debug)]
+struct Settings {
+    trim: f64,
+    fast: f64,
+    slow: f64,
+    neutral: bool,
+}
+
+impl Settings {
+    fn new(&[input, point, speed]: &[f32; 3], rate: f64) -> Self {
+        let trim = 10.0_f64.powf((f64::from(input) * 24.0 - 12.0) / 20.0);
+        let fast = 1.0 / (f64::from(speed) + 0.2).powf(7.0) / math::scale(rate);
+        let amount = f64::from(point) * 2.0 - 1.0;
+        let slow = if amount > 0.0 {
+            fast / (1.001 - amount)
+        } else {
+            fast * (1.001 - (amount * 0.75).powf(2.0))
+        };
+        Self {
+            trim,
+            fast,
+            slow,
+            neutral: point == 0.5,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
 struct Envelope {
     fast: f64,
     slow: f64,
 }
+
 impl Envelope {
-    fn shape(&mut self, x: f64, fast: f64, slow: f64) -> f64 {
-        self.fast = (self.fast + x.abs() / fast) / (1.0 + 1.0 / fast);
-        self.slow = (self.slow + x.abs() / slow) / (1.0 + 1.0 / slow);
-        if self.slow > 0.0 {
-            x * (self.fast / self.slow)
-        } else {
-            0.0
+    fn shape(&mut self, sample: f64, settings: &Settings) -> f64 {
+        let trimmed = sample * settings.trim;
+        let level = trimmed.abs();
+        self.fast = (self.fast + level / settings.fast) / (1.0 + 1.0 / settings.fast);
+        if settings.neutral {
+            // Center is dry. Match both histories so the next move starts
+            // from unity even after a long interval of expansion.
+            self.slow = self.fast;
+            return trimmed;
         }
+        self.slow = (self.slow + level / settings.slow) / (1.0 + 1.0 / settings.slow);
+        if self.slow == 0.0 {
+            return 0.0;
+        }
+        // A cold slow detector at full Point can ask for 1,000x gain.
+        // Round only the expansion above 2x, leaving the trim independent.
+        trimmed * clip::soft_limit(self.fast / self.slow, 2.0)
     }
 }
-#[derive(Default)]
+
+#[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
     lanes: [[Envelope; 2]; 2],
     lane: usize,
 }
+
 impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_input_trim, control_point, control_reaction_speed] = params;
-        let overallscale = math::scale(sample_rate);
-        let gaintrim = f64::powf(10.0, (f64::from(control_input_trim) * 24.0 - 12.0) / 20.0);
-        let mut nib_div: f64 = 1.0 / f64::powf(f64::from(control_reaction_speed) + 0.2, 7.0);
-        nib_div /= overallscale;
-
-        let nob_div: f64 = if f64::from(control_point) * 2.0 - 1.0 > 0.0 {
-            nib_div / (1.001 - (f64::from(control_point) * 2.0 - 1.0))
-        } else {
-            nib_div * (1.001 - f64::powf((f64::from(control_point) * 2.0 - 1.0) * 0.75, 2.0))
-        };
-
+        let settings = Settings::new(params, rate);
+        // With just one frame at center the other lane won't run,
+        // so release its ratio here too.
+        if settings.neutral && left.len() == 1 {
+            for detector in &mut self.lanes[self.lane ^ 1] {
+                detector.slow = detector.fast;
+            }
+        }
+        let transparent = settings.neutral && settings.trim == 1.0;
         for (l, r) in left.iter_mut().zip(right) {
             let [x, y] = self.noise.input(*l, *r);
             let [a, b] = &mut self.lanes[self.lane];
             self.lane ^= 1;
-            [*l, *r] = self.noise.output(
-                [
-                    a.shape(x * gaintrim, nib_div, nob_div),
-                    b.shape(y * gaintrim, nib_div, nob_div),
-                ],
-                precision,
-            );
+            let frame = [a.shape(x, &settings), b.shape(y, &settings)];
+            if transparent {
+                self.noise.advance();
+            } else {
+                [*l, *r] = self.noise.output(frame, precision);
+            }
         }
     }
 }

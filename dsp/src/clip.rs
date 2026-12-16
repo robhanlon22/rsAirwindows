@@ -33,6 +33,20 @@ impl Compensation {
     }
 }
 
+/// Linear through the knee, then approaches twice the knee. The slope
+/// is one on both sides of the join and falls smoothly toward zero.
+/// Used for positive expansion gains and for signed overrange samples.
+#[inline]
+pub fn soft_limit(value: f64, knee: f64) -> f64 {
+    debug_assert!(knee > 0.0);
+    let level = value.abs();
+    if level <= knee {
+        value
+    } else {
+        (2.0 * knee - knee * knee / level).copysign(value)
+    }
+}
+
 /// Odd polynomial used by the later Dynamics and tape processors.
 pub fn soft_saturate(mut sample: f64) -> f64 {
     sample = sample.clamp(-2.305929007734908, 2.305929007734908);
@@ -264,6 +278,27 @@ impl Lookahead {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overload_curve_is_linear_through_the_knee_and_monotone_above_it() {
+        for knee in [2.0, 8.0] {
+            let mut previous = 0.;
+            for i in 0..=4096 {
+                let input = knee * f64::from(i) / 256.;
+                let limited = soft_limit(input, knee);
+                if input <= knee {
+                    assert_eq!(limited, input);
+                }
+                assert!(limited >= previous && limited < 2. * knee);
+                assert_eq!(soft_limit(-input, knee), -limited);
+                previous = limited;
+            }
+            assert_eq!(soft_limit(f64::MAX, knee), 2.0 * knee);
+            let step = knee * 1e-6;
+            let slope = (soft_limit(knee + step, knee) - knee) / step;
+            assert!((slope - 1.).abs() < 2e-6);
+        }
+    }
 
     #[test]
     fn reverse_polarity_resolves_the_positive_edge_first() {
