@@ -3,59 +3,97 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, de_rez, math, noise};
+use airwindows_dsp::{Kernel, Precision, console::channel::spiral, de_rez, math, noise};
+use std::array;
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-#[derive(Default)]
+type Frame = [f64; 2];
+
+// Both channels capture on the same frame. Keep the raw samples for
+// the next transition and round the held pair at most once.
 struct Hold {
+    resolution: f64,
     position: f64,
-    value: f64,
+    value: Frame,
+    rounded: Option<Frame>,
 }
+
 impl Hold {
-    fn sample(&mut self, x: f64, rate: f64, resolution: f64) -> f64 {
-        self.position += rate;
-        let mut output = self.value;
-        if self.position > 1.0 {
-            self.position -= 1.0;
-            // BitGlitter's other interpolation tap stays at zero.
-            self.value = x * (1.0 - self.position);
-            output = output * 0.5 + self.value * 0.5;
-        }
-        let rounded = de_rez::round_away(output, resolution) * (1.0 - resolution);
-        if rounded.abs() < resolution {
-            0.0
-        } else {
-            rounded
+    fn new(resolution: f64) -> Self {
+        Self {
+            resolution,
+            position: 0.,
+            value: [0.; 2],
+            rounded: Some([0.; 2]),
         }
     }
+
+    fn sample(&mut self, input: Frame, rate: f64) -> Frame {
+        self.position += rate;
+        if self.position > 1. {
+            self.position -= 1.;
+            // BitGlitter's other interpolation tap stays at zero.
+            let next = input.map(|x| x * (1. - self.position));
+            let previous = std::mem::replace(&mut self.value, next);
+            // Only this frame blends two unrounded captures.
+            self.rounded = None;
+            return array::from_fn(|i| {
+                quantize(previous[i] * 0.5 + next[i] * 0.5, self.resolution)
+            });
+        }
+        *self
+            .rounded
+            .get_or_insert_with(|| self.value.map(|x| quantize(x, self.resolution)))
+    }
 }
-#[derive(Default)]
-struct Channel {
-    previous: f64,
+
+fn quantize(x: f64, resolution: f64) -> f64 {
+    let rounded = de_rez::round_away(x, resolution) * (1. - resolution);
+    if rounded.abs() < resolution {
+        0.
+    } else {
+        rounded
+    }
+}
+
+struct State {
+    previous: Frame,
     full: Hold,
     half: Hold,
-    output: f64,
-}
-impl Channel {
-    fn crush(&mut self, x: f64, rates: [f64; 2], wet: f64) -> f64 {
-        let limited = x.clamp(-1.0, 1.0) * 1.2533141373155;
-        let shaped =
-            (limited * limited.abs()).sin() / if limited == 0.0 { 1.0 } else { limited.abs() };
-        let halfway = (shaped + self.previous) / 2.0;
-        self.previous = shaped;
-        let full = self.full.sample(shaped, rates[0], 0.0016666666666667);
-        let half = self.half.sample(halfway, rates[1], 0.0026666666666667);
-        let crushed = (full + half) / 2.0;
-        let previous = std::mem::replace(&mut self.output, crushed);
-        crushed * (1.0 - wet / 2.0) + previous * (wet / 2.0)
-    }
-}
-#[derive(Default)]
-struct State {
-    channels: [Channel; 2],
+    output: Frame,
     noise: noise::Stereo,
 }
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            previous: [0.; 2],
+            full: Hold::new(0.0016666666666667),
+            half: Hold::new(0.0026666666666667),
+            output: [0.; 2],
+            noise: Default::default(),
+        }
+    }
+}
+
+impl State {
+    fn crush(&mut self, shaped: Frame, rates: [f64; 2], wet: f64) -> Frame {
+        let halfway = array::from_fn(|i| (shaped[i] + self.previous[i]) / 2.);
+        self.previous = shaped;
+        let full = self.full.sample(shaped, rates[0]);
+        let half = self.half.sample(halfway, rates[1]);
+        let crushed = array::from_fn(|i| (full[i] + half[i]) / 2.);
+        let previous = std::mem::replace(&mut self.output, crushed);
+        math::mix(crushed, previous, wet * 0.5)
+    }
+}
+
+// Both trims use the original 14 dB divisor.
+fn gain(control: f64) -> f64 {
+    10.0_f64.powf((control * 36.0 - 18.0) / 14.0)
+}
+
 impl Kernel<4> for State {
     fn render(
         &mut self,
@@ -65,33 +103,49 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[
-            control_input,
-            control_glitter,
-            control_output,
-            control_dry_wet,
-        ] = params;
-        let overallscale = math::scale(sample_rate);
-        let mut factor = f64::from(control_glitter) + 1.0;
-        factor = f64::powf(factor, 7.0) + 2.0;
-        let divvy: i32 = (factor * overallscale) as i32;
-        let rate_a: f64 = 1.0 / f64::from(divvy);
-        let rate_b: f64 = 1.61803398875 / f64::from(divvy);
-        let ingain = f64::powf(10.0, (f64::from(control_input) * 36.0 - 18.0) / 14.0);
-        let outgain = f64::powf(10.0, (f64::from(control_output) * 36.0 - 18.0) / 14.0);
-        let wet = f64::from(control_dry_wet);
+        let [input, glitter, output, wet] = params.map(f64::from);
+        let period = (((glitter + 1.0).powf(7.0) + 2.0) * math::scale(sample_rate)).trunc();
+        let rates = [1.0 / period, 1.61803398875 / period];
+        let input_gain = gain(input);
+        let output_gain = gain(output);
 
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let processed = std::array::from_fn(|i| {
-                let x = self.channels[i].crush(dry[i] * ingain, [rate_a, rate_b], wet) * outgain;
-                if wet < 1.0 {
-                    dry[i] * (1.0 - wet) + x * wet
-                } else {
-                    x
-                }
-            });
-            [*l, *r] = self.noise.output(processed, precision);
+            let shaped = dry.map(|x| spiral(x * input_gain));
+            let processed = self.crush(shaped, rates, wet).map(|x| x * output_gain);
+            [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_blends_raw_values_and_replaces_the_previous_hold() {
+        let mut hold = State::default().full;
+        let resolution = hold.resolution;
+        let rounded = |pair: Frame| pair.map(|x| quantize(x, resolution));
+        let silent = [0.; 2];
+
+        // Reaching one does not capture. The next step leaves 3/4
+        // of the incoming signal in the hold.
+        for _ in 0..2 {
+            assert_eq!(hold.sample([1., -1.], 0.5), silent);
+        }
+        let first = [0.1875, -0.375];
+        assert_eq!(
+            hold.sample([0.25, -0.5], 0.25),
+            rounded(first.map(|x| x * 0.5))
+        );
+        for _ in 0..3 {
+            assert_eq!(hold.sample(silent, 0.25), rounded(first));
+        }
+
+        let next = [-0.375, 0.09375];
+        let transition = array::from_fn(|i| (first[i] + next[i]) * 0.5);
+        assert_eq!(hold.sample([-0.5, 0.125], 0.25), rounded(transition));
+        assert_eq!(hold.sample(silent, 0.25), rounded(next));
     }
 }

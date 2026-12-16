@@ -2,6 +2,10 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## BitGlitter holds
+
+The [capture test](plugins/bit_glitter/src/lib.rs) checks that crossing a clock boundary blends the two raw samples. The next frame uses the newly rounded pair. A separate comparison against the previous signed VST3 build covered six rates, both precisions, one-frame changes, fixed settings and automation. All 6,889,752 stereo frames were bit-identical.
+
 ## TakeCare at zero Depth
 
 One tick at full Depth followed by zero used to leave a tiny modulation value stuck below the normal range after about 70,000 ticks. The [unit test](plugins/take_care/src/lib.rs) tracks 80,000 ticks and checks that the phase and random speed changes continue through the release. At zero depth all nine taps read from the same two indices. They now calculate that position once.
