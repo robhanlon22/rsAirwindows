@@ -73,6 +73,17 @@ impl Controls {
         Ok(pending)
     }
 
+    // The host can submit offsets up to the maximum slice size before it
+    // decides how many frames to request. Reject an invalid batch as a unit.
+    fn for_block(&self, frames: usize) -> Result<AtomicRefMut<'_, Vec<Change>>, i32> {
+        let mut pending = self.pending()?;
+        if pending.iter().any(|e| e.offset >= frames) {
+            pending.clear();
+            return Err(kAudioUnitErr_InvalidParameterValue);
+        }
+        Ok(pending)
+    }
+
     /// A direct write supersedes earlier pre-render events at frame zero.
     /// Keep it visible to readers immediately, even on a cached pull.
     pub(super) fn immediate(&self, id: usize, value: f32) {
@@ -207,6 +218,18 @@ impl Kernel {
         self.failed = false;
     }
 
+    pub(super) fn check_pull(&self, controls: &Controls, frames: usize) -> Status {
+        if self.failed {
+            return Err(kAudioUnitErr_FailedInitialization);
+        }
+        // Release the queue before calling the source. The callback can
+        // submit more events, so process checks the final batch as well.
+        if frames != 0 {
+            drop(controls.for_block(frames)?);
+        }
+        Ok(())
+    }
+
     pub(super) fn process(&mut self, controls: &Controls, rate: f64, frames: usize) -> Status {
         if self.failed {
             return Err(kAudioUnitErr_FailedInitialization);
@@ -214,12 +237,8 @@ impl Kernel {
         if frames == 0 {
             return Ok(());
         }
-        let mut pending = controls.pending()?;
+        let mut pending = controls.for_block(frames)?;
         order_changes(&mut pending);
-        if pending.last().is_some_and(|e| e.offset >= frames) {
-            pending.clear();
-            return Err(kAudioUnitErr_InvalidParameterValue);
-        }
         let [a, b] = &mut self.audio;
         let (left, right) = (&mut a[..frames], &mut b[..frames]);
         // Snapshot bypass with the controls. A preset arriving while the
@@ -306,14 +325,14 @@ impl Kernel {
 mod tests {
     use super::*;
 
-    fn slew() -> (Controls, Kernel) {
-        let desc = &crate::fixtures::slew4::DESCRIPTOR;
+    fn delayed() -> (Controls, Kernel) {
+        let desc = &airwindows_validation::fixtures::DELAY;
         (Controls::new(desc), Kernel::new(desc, 8, 48_000.0))
     }
 
     #[test]
     fn wet_to_bypass_keeps_prior_dry_samples_and_reset_clears_them() -> Status {
-        let (controls, mut kernel) = slew();
+        let (controls, mut kernel) = delayed();
         kernel.audio[0][..3].copy_from_slice(&[0.0, -0.25, 0.75]);
         kernel.process(&controls, 48_000.0, 3)?;
         controls.bypass.store(true, Relaxed);
@@ -332,7 +351,7 @@ mod tests {
 
     #[test]
     fn preset_restore_excludes_render_and_clears_pending_automation() -> Status {
-        let (controls, mut kernel) = slew();
+        let (controls, mut kernel) = delayed();
         controls.queue(0, 1, 0.25)?;
         let values = std::iter::once(0.75).inspect(|_| {
             assert_eq!(kernel.process(&controls, 48_000.0, 8), Err(BUSY));
@@ -345,14 +364,14 @@ mod tests {
     }
 
     #[test]
-    fn redundant_automation_does_not_shorten_a_filter_sweep() -> Status {
-        let desc = &crate::fixtures::biquad_plus::DESCRIPTOR;
+    fn redundant_automation_does_not_shorten_a_gain_ramp() -> Status {
+        let desc = &airwindows_validation::fixtures::RAMP;
         let render = |events: &[(usize, usize, f32)]| -> Result<_, i32> {
             let controls = Controls::new(desc);
             let mut kernel = Kernel::new(desc, 32, 48_000.0);
-            for freq in [0.25, 0.75] {
-                controls.queue(1, 0, freq)?;
-                if freq == 0.75 {
+            for gain in [0.25, 0.75] {
+                controls.queue(1, 0, gain)?;
+                if gain == 0.75 {
                     controls.schedule(events.iter().copied())?;
                 }
                 kernel.audio[0].fill(0.25);
@@ -378,7 +397,7 @@ mod tests {
 
     #[test]
     fn invalid_automation_is_rejected_before_render_and_cleared() -> Status {
-        let (controls, mut kernel) = slew();
+        let (controls, mut kernel) = delayed();
         controls.queue(0, 1, 0.25)?;
         controls.queue(0, 8, 0.75)?;
         assert_eq!(
@@ -396,7 +415,7 @@ mod tests {
 
     #[test]
     fn only_deferred_changes_consume_capacity() -> Status {
-        let (controls, _) = slew();
+        let (controls, _) = delayed();
         let value = || f32::from_bits(controls.params[0].load(Relaxed));
         controls.schedule(std::iter::repeat_n((0, 1, 0.5), MAX_CHANGES - 1))?;
         let batch = [(0, 0, 0.25), (0, 1, 0.75)];
@@ -413,7 +432,7 @@ mod tests {
 
     #[test]
     fn full_reverse_batches_preserve_submission_order_at_every_offset() -> Status {
-        let (controls, _) = slew();
+        let (controls, _) = delayed();
         let frames = MAX_CHANGES / 2;
         for value in [0.25, 0.75] {
             controls.schedule((0..frames).rev().map(|i| (0, i + 1, value)))?;

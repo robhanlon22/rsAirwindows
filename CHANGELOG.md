@@ -196,6 +196,8 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 ### Host behavior
 
+- **AUv2** checks output buffers and pending automation before asking the source for audio. A rejected block could advance the source and skip audio on a retry.
+- **AUv2 and VST3** reject misaligned render arguments before reading them. VST3 checks active buses, channel tables and samples at the selected precision.
 - **VST3** applies a loaded preset at the next audio block. Automation still queued in the current block could previously override the new preset’s bypass switch and cause a sudden jump in level. Latency queries and session saves see the loaded settings immediately.
 - **AUv2** accepts immediate edits outside rendering even when the queue for future changes is full. If a batch needs more slots than remain, the entire batch is rejected.
 - **VST3** accepts Unicode parameter edits, including narrow spaces before units, and keeps complete characters when shortening labels.

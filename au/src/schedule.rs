@@ -20,13 +20,13 @@ pub(super) struct Event {
 const _: () = assert!(size_of::<Event>() == 32 && align_of::<Event>() == 4);
 
 /// # Safety
-/// A non-null pointer must reference the host's array of count AU events
+/// An aligned non-null pointer must reference the host's array of count AU events
 /// for the duration of this call.
 pub(super) unsafe extern "C" fn parameters(unit: &Plugin, events: *const Event, count: u32) -> i32 {
     if count == 0 {
         return 0;
     }
-    if events.is_null() {
+    if events.is_null() || !events.is_aligned() {
         return au::kAudioUnitErr_InvalidParameter;
     }
     if count as usize > MAX_CHANGES {
@@ -90,10 +90,15 @@ mod tests {
 
     #[test]
     fn scheduled_events_use_host_order_for_equal_offsets_and_reject_partial_batches() -> Status {
-        let desc = &crate::fixtures::slew4::DESCRIPTOR;
-        let unit = Plugin::new(desc, u32::from_be_bytes(*b"slw4"));
+        let unit = crate::fixtures::stereo();
         unit.setup.borrow_mut().max_frames = 8;
         unit.initialize()?;
+        let events = [event(0, 0.25), event(1, 0.5)];
+        let misaligned = events.as_ptr().wrapping_byte_add(1);
+        // SAFETY: The byte-shifted address has a full event's storage and
+        // must fail the alignment check before any event is read.
+        let status = unsafe { parameters(&unit, misaligned, 1) };
+        assert_eq!(status, au::kAudioUnitErr_InvalidParameter);
         let value = || f32::from_bits(unit.controls.params[0].load(Relaxed));
         for bad in [
             event(8, 0.25),

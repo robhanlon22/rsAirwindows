@@ -1,6 +1,6 @@
 //! Render arbitrary reference blocks through the AU's native float interface.
 
-use super::{Component, Result, Unit, check_latency};
+use super::{Component, Output, Result, Unit, check_latency};
 use crate::MAX_FRAMES;
 use airwindows_dsp::Metadata;
 use std::fmt;
@@ -112,10 +112,12 @@ impl AuStream<'_> {
         }
         self.primary.supply(self.offset, [left, right]);
         let channels = if self.right.is_some() { 1 } else { 2 };
-        let [l, mut r] = self.primary.render(channels, self.offset, frames, false)?;
+        let [l, mut r] = self
+            .primary
+            .render(channels, self.offset, frames, Output::Host)?;
         if let Some(other) = &self.right {
             other.supply(self.offset, [right, &[]]);
-            [r, _] = other.render(1, self.offset, frames, false)?;
+            [r, _] = other.render(1, self.offset, frames, Output::Host)?;
         }
         for (dst, src) in [(left, &l), (right, &r)] {
             for (d, &s) in dst.iter_mut().zip(src) {

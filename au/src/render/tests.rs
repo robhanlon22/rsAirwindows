@@ -42,8 +42,8 @@ const START: AudioTimeStamp = AudioTimeStamp {
 };
 
 fn setup() -> (Plugin, Kernel, Setup) {
-    let desc = &crate::fixtures::slew4::DESCRIPTOR;
-    let unit = Plugin::new(desc, u32::from_be_bytes(*b"slw4"));
+    let unit = crate::fixtures::stereo();
+    let desc = unit.desc;
     let mut setup = Setup::default();
     setup.set_source(Source::Callback(Handler {
         function: input,
@@ -133,6 +133,145 @@ fn a_new_pull_starts_without_the_previous_output_silence_hint() -> Status {
 }
 
 #[test]
+fn misaligned_render_arguments_are_rejected_before_notification() -> Status {
+    let (unit, _, config) = setup();
+    *unit.setup.borrow_mut() = config;
+    unit.initialize()?;
+    let mut list = buffers();
+    let time = NonNull::from(&START);
+    let data = NonNull::from(&mut list).cast::<AudioBufferList>();
+    // SAFETY: The backing objects are live. Each misaligned pointer is a
+    // rejected argument and must never be dereferenced or sent to a callback.
+    unsafe {
+        for (stamp, output) in [(time.byte_add(1), data), (time, data.byte_add(1))] {
+            assert_eq!(
+                render(&unit, None, Some(stamp), 0, 8, Some(output)),
+                au::kAudioUnitErr_InvalidParameter
+            );
+        }
+    }
+    assert_eq!(PULLS.get(), 0);
+    Ok(())
+}
+
+#[test]
+fn rejected_output_never_advances_the_input_callback() -> Status {
+    let (unit, mut kernel, mut config) = setup();
+    let mut short = [0.0_f32; 7];
+    let mut list = buffers();
+    let mut run = |list: &mut List, setup: &Setup| {
+        Request {
+            time: NonNull::from(&START),
+            data: NonNull::from(list).cast(),
+            frames: 8,
+            channels: 2,
+        }
+        .run(
+            &unit,
+            setup,
+            &mut kernel,
+            &mut Flags::empty(),
+            Operation::Render(0),
+        )
+    };
+    let invalid = Err(au::kAudioUnitErr_FormatNotSupported);
+    list.count = 1;
+    assert_eq!(run(&mut list, &config), invalid);
+    list.count = 2;
+    list.buffers[1].mNumberChannels = 2;
+    assert_eq!(run(&mut list, &config), invalid);
+    list.buffers[1].mNumberChannels = 1;
+    list.buffers[1].mData = short.as_mut_ptr().cast();
+    list.buffers[1].mDataByteSize = size_of_val(&short) as u32;
+    assert_eq!(run(&mut list, &config), invalid);
+    list = buffers();
+    config.allocate[1] = false;
+    assert_eq!(run(&mut list, &config), invalid);
+    assert_eq!(PULLS.get(), 0, "invalid outputs must not consume input");
+    config.allocate[1] = true;
+    run(&mut list, &config)?;
+    assert_eq!(PULLS.get(), 1);
+    Ok(())
+}
+
+#[test]
+fn output_is_rechecked_after_a_source_queues_automation() -> Status {
+    use std::cell::RefCell;
+    thread_local! {
+        static UNIT: Plugin = setup().0;
+        static OUTPUT: RefCell<List> = RefCell::new(buffers());
+        static STATUS: Cell<i32> = const { Cell::new(BUSY) };
+    }
+    extern "C" fn source(
+        _: *mut c_void,
+        _: *mut Flags,
+        _: *const AudioTimeStamp,
+        _: u32,
+        _: u32,
+        _: *mut AudioBufferList,
+    ) -> i32 {
+        STATUS.set(UNIT.with(|unit| crate::set_parameter(unit, 0, 0, 0, 0.75, 2)));
+        OUTPUT.with_borrow_mut(|list| list.buffers[1].mDataByteSize = 0);
+        0
+    }
+
+    UNIT.with(|unit| {
+        // Let the callback reach the caller's output through its own context.
+        // The AU may not keep a Rust borrow of the headers across that call.
+        let mut right = [0.125_f32; 8];
+        let data = OUTPUT.with(|output| {
+            let mut list = output.borrow_mut();
+            list.buffers[1].mData = right.as_mut_ptr().cast();
+            list.buffers[1].mDataByteSize = size_of_val(&right) as u32;
+            drop(list);
+            NonNull::new(output.as_ptr()).unwrap().cast()
+        });
+        unit.setup
+            .borrow_mut()
+            .set_source(Source::Callback(Handler {
+                function: source,
+                context: null_mut(),
+            }));
+        unit.initialize()?;
+        let mut request = Request {
+            time: NonNull::from(&START),
+            data,
+            frames: 8,
+            channels: 2,
+        };
+        let result = request.run(
+            unit,
+            &unit.setup.borrow(),
+            unit.kernel.borrow_mut().as_mut().unwrap(),
+            &mut Flags::empty(),
+            Operation::Render(0),
+        );
+        OUTPUT.with_borrow_mut(|output| *output = buffers());
+        assert_eq!(STATUS.get(), 0);
+        assert_eq!(result, Err(au::kAudioUnitErr_FormatNotSupported));
+        assert_eq!(right, [0.125; 8]);
+        Ok(())
+    })
+}
+
+#[test]
+fn a_pending_offset_past_a_short_block_does_not_pull_input() -> Status {
+    let (unit, _, config) = setup();
+    *unit.setup.borrow_mut() = config;
+    unit.initialize()?;
+    assert_eq!(crate::set_parameter(&unit, 0, 0, 0, 0.75, 7), 0);
+    assert_eq!(
+        render_at(&unit, 0.0, 4),
+        au::kAudioUnitErr_InvalidParameterValue
+    );
+    assert_eq!(PULLS.get(), 0);
+    assert_eq!(render_at(&unit, 0.0, 8), 0);
+    assert_eq!(PULLS.get(), 1);
+    assert_eq!(f32::from_bits(unit.controls.params[0].load(Relaxed)), 0.5);
+    Ok(())
+}
+
+#[test]
 fn rejected_pulls_retire_only_their_own_schedule() -> Status {
     let (unit, _, mut config) = setup();
     config.max_frames = 8;
@@ -216,7 +355,7 @@ fn cache_depends_on_time_length_source_and_lifecycle() -> Status {
     let run = |kernel: &mut Kernel, setup: &Setup, time: &AudioTimeStamp, frames, op| -> Status {
         let mut list = buffers();
         let mut flags = Flags::UnitRenderAction_OutputIsSilence;
-        let request = Request {
+        let mut request = Request {
             time: NonNull::from(time),
             data: NonNull::from(&mut list).cast(),
             frames,

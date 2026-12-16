@@ -33,9 +33,12 @@ test process and keeps the libraries loaded until exit. It installs nothing.
 Core Audio instantiates, configures and renders each selected effect at
 44.1, 48, 88.2, 96, 132.3 and 192 kHz. The host checks
 parameter defaults and text conversion, preset names and restoration with
-both the original and prefixed names, rejection of
-invalid state and oversized blocks, sample-offset changes, bypass latency and
-reset. Wet renders are compared to a fresh instance of the Rust processor.
+both the original and prefixed names, invalid state, sample-offset changes,
+bypass latency and reset. For oversized requests and short output buffers the
+input callback returns a distinct error if invoked. This catches accidental
+reads from an upstream unit on a rejected render.
+
+Wet renders are compared to a fresh instance of the Rust processor.
 Each block is requested twice, alternating AU and host output storage. A
 48 kHz graph connects two instances and checks that a rejected bus change
 leaves the original connection intact.
@@ -75,7 +78,12 @@ An input connection adopts the upstream bus's supported format. Configure
 the output for the same sample rate before initialization. Replacing a
 source while initialized requires the current rate.
 
-For `AudioUnitRender`, the unit keeps the last successful block private.
+Before `AudioUnitRender` requests input, the adapter checks every output
+channel and any pending automation offsets against this block’s length.
+The callback can submit more events. The adapter checks the final batch
+and the host’s output headers again before processing.
+
+The unit keeps the last successful block private.
 Requests with the same valid sample time and frame count reuse it. Host time
 is the fallback when sample time is unavailable. Resetting or changing the
 source invalidates it. `AudioUnitProcess` always consumes its supplied audio.

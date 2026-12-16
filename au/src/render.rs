@@ -267,8 +267,34 @@ impl Request {
         }
     }
 
+    fn output(&mut self, can_allocate: bool) -> Result<&mut [AudioBuffer], i32> {
+        let channels = self.channels as usize;
+        let bytes = self.frames * 4;
+        // SAFETY: The host lends us a writable list for this request.
+        // Check the count before accessing its tail. The exclusive borrow
+        // ends before any subsequent call back into the host.
+        let output = unsafe {
+            if (*self.data.as_ptr()).mNumberBuffers != self.channels {
+                return Err(au::kAudioUnitErr_FormatNotSupported);
+            }
+            let first = (&raw mut (*self.data.as_ptr()).mBuffers).cast::<AudioBuffer>();
+            std::slice::from_raw_parts_mut(first, channels)
+        };
+        for out in output.iter() {
+            let writable = if out.mData.is_null() {
+                can_allocate
+            } else {
+                out.mDataByteSize >= bytes
+            };
+            if out.mNumberChannels != 1 || !writable {
+                return Err(au::kAudioUnitErr_FormatNotSupported);
+            }
+        }
+        Ok(output)
+    }
+
     fn run(
-        &self,
+        &mut self,
         unit: &Plugin,
         setup: &Setup,
         kernel: &mut Kernel,
@@ -280,53 +306,48 @@ impl Request {
         let bytes = self.frames * 4;
         let key = self.render_key(operation, setup);
         let cached = key.is_some() && key == kernel.last_render;
-        let input = if !cached && matches!(operation, Operation::Render(_)) {
+        let pulled = if !cached && matches!(operation, Operation::Render(_)) {
+            if matches!(setup.source, Source::None) {
+                return Err(au::kAudioUnitErr_NoConnection);
+            }
+            // Neither a bad destination nor an out-of-range automation
+            // offset should advance the source.
+            self.output(setup.allocate[1])?;
+            kernel.check_pull(&unit.controls, frames)?;
             Some(self.pull(setup, flags, kernel)?)
         } else {
             None
         };
-        // SAFETY: AudioToolbox passes a writable list with the declared
-        // number of buffers. Verify that count before accessing its tail.
-        let output = unsafe {
-            if (*self.data.as_ptr()).mNumberBuffers != self.channels {
-                return Err(au::kAudioUnitErr_FormatNotSupported);
-            }
-            let first = (&raw mut (*self.data.as_ptr()).mBuffers).cast::<AudioBuffer>();
-            std::slice::from_raw_parts_mut(first, channels)
-        };
-        for (ch, out) in output.iter().enumerate() {
-            if out.mNumberChannels != 1
-                || (out.mData.is_null() && !setup.allocate[1])
-                || (!out.mData.is_null() && out.mDataByteSize < bytes)
-            {
-                return Err(au::kAudioUnitErr_FormatNotSupported);
-            }
-            if cached {
-                continue;
-            }
-            let src = input.as_ref().map_or(out, |i| &i.buffers[ch]);
-            let samples = &mut kernel.audio[ch][..frames];
-            if flags.contains(Flags::UnitRenderAction_OutputIsSilence) || frames == 0 {
-                samples.fill(0.0);
-                continue;
-            }
-            let ptr = src.mData.cast::<f32>();
-            if src.mNumberChannels != 1
-                || src.mDataByteSize < bytes
-                || ptr.is_null()
-                || !ptr.is_aligned()
-            {
-                return Err(au::kAudioUnitErr_FormatNotSupported);
-            }
-            // SAFETY: A successful pull (or AudioUnitProcess caller) provides
-            // this many initialized samples. Read before writing any outputs
-            // so host-supplied in-place and aliased channel buffers work.
-            let values = unsafe { std::slice::from_raw_parts(ptr, frames) };
-            for (dst, &src) in samples.iter_mut().zip(values) {
-                *dst = if src.is_normal() { f64::from(src) } else { 0.0 };
-            }
-        }
+
+        // Recheck host-owned headers after the callback. Process and cached
+        // renders reach this point directly and need only this check.
+        let output = self.output(setup.allocate[1])?;
         if !cached {
+            let input = pulled
+                .as_ref()
+                .map_or(&*output, |list| &list.buffers[..channels]);
+            for (ch, src) in input.iter().enumerate() {
+                let samples = &mut kernel.audio[ch][..frames];
+                if flags.contains(Flags::UnitRenderAction_OutputIsSilence) || frames == 0 {
+                    samples.fill(0.0);
+                    continue;
+                }
+                let ptr = src.mData.cast::<f32>();
+                if src.mNumberChannels != 1
+                    || src.mDataByteSize < bytes
+                    || ptr.is_null()
+                    || !ptr.is_aligned()
+                {
+                    return Err(au::kAudioUnitErr_FormatNotSupported);
+                }
+                // SAFETY: A successful pull (or AudioUnitProcess caller) provides
+                // this many initialized samples. Read before writing any outputs
+                // so host-supplied in-place and aliased channel buffers work.
+                let values = unsafe { std::slice::from_raw_parts(ptr, frames) };
+                for (dst, &src) in samples.iter_mut().zip(values) {
+                    *dst = if src.is_normal() { f64::from(src) } else { 0.0 };
+                }
+            }
             if channels == 1 {
                 let [l, r] = &mut kernel.audio;
                 r[..frames].copy_from_slice(&l[..frames]);
@@ -363,7 +384,7 @@ impl Request {
 }
 
 /// # Safety
-/// Present pointers refer to a live timestamp and a writable variable-size
+/// Aligned, non-null pointers refer to a live timestamp and a writable variable-size
 /// list for this call. Process requires initialized samples unless silent.
 /// Installed callbacks uphold these invariants through the final notification.
 unsafe fn execute(
@@ -388,9 +409,13 @@ unsafe fn execute(
         if frames > setup.max_frames {
             return Err(au::kAudioUnitErr_TooManyFramesToProcess);
         }
-        let request = Request {
-            time: time.ok_or(au::kAudioUnitErr_InvalidParameter)?,
-            data: data.ok_or(au::kAudioUnitErr_InvalidParameter)?,
+        let mut request = Request {
+            time: time
+                .filter(|p| p.is_aligned())
+                .ok_or(au::kAudioUnitErr_InvalidParameter)?,
+            data: data
+                .filter(|p| p.is_aligned())
+                .ok_or(au::kAudioUnitErr_InvalidParameter)?,
             frames,
             channels: unit.channels(),
         };
@@ -420,8 +445,8 @@ unsafe fn execute(
 }
 
 /// # Safety
-/// Any non-null timestamp and output list must remain valid for synchronous
-/// host callbacks. List storage and its declared output bytes are writable.
+/// An aligned, non-null timestamp and output list must remain valid during
+/// synchronous callbacks. List storage and declared output bytes are writable.
 pub(super) unsafe extern "C" fn render(
     unit: &Plugin,
     action: Option<&mut Flags>,

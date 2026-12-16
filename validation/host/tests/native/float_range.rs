@@ -124,3 +124,13 @@ fn maximum_finite_float_cannot_produce_invalid_host_samples() {
         }
     }
 }
+
+#[test]
+fn float_subnormals_cannot_trigger_a_full_quantizer_step() {
+    // At the coarsest DeRez setting, normal samples round away from zero.
+    let mut left = [f64::from(f32::from_bits(1)); 256];
+    let mut right = [-f64::from(f32::MIN_POSITIVE); 256];
+    load(find("DeRez")).process_f32(48_000.0, &[1.0, 0.0], &mut left, &mut right);
+    assert!(left.iter().all(|x| x.abs() < f64::from(f32::EPSILON)));
+    assert!(right[255] < -0.05, "a normal sample should still quantize");
+}

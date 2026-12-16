@@ -299,11 +299,12 @@ extern "C" fn set_parameter(
 }
 
 #[cfg(test)]
-pub mod fixtures;
+mod fixtures;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixtures::{setup_delay, stereo};
     use objc2_audio_toolbox::{AudioUnitParameterValueFromString, AudioUnitRenderActionFlags};
     use objc2_core_audio_types::{AudioBufferList, AudioTimeStamp};
     use objc2_core_foundation::{CFNumber, CFRetained};
@@ -311,20 +312,10 @@ mod tests {
     use std::mem::MaybeUninit;
     use std::ptr::NonNull;
 
-    fn slew() -> Plugin {
-        let desc = &crate::fixtures::slew4::DESCRIPTOR;
-        Plugin::new(desc, u32::from_be_bytes(*b"slw4"))
-    }
-
-    fn madoggy() -> Plugin {
-        let desc = &crate::fixtures::madoggy::DESCRIPTOR;
-        Plugin::new(desc, u32::from_be_bytes(*b"Mdog"))
-    }
-
     #[test]
     fn setup_and_preset_changes_notify_after_publishing_new_latency() {
         thread_local! {
-            static UNIT: Plugin = madoggy();
+            static UNIT: Plugin = setup_delay();
             static OBSERVED: Cell<Option<f64>> = const { Cell::new(None) };
         }
         extern "C" fn observe(_: *mut c_void, _: AudioUnit, id: u32, scope: u32, elem: u32) {
@@ -382,7 +373,7 @@ mod tests {
 
     #[test]
     fn live_setup_changes_realign_bypass_without_a_host_reset() -> Status {
-        let unit = madoggy();
+        let unit = setup_delay();
         unit.initialize()?;
         unit.controls.bypass.store(true, Relaxed);
         let mut state = unit.kernel.borrow_mut();
@@ -399,7 +390,7 @@ mod tests {
 
     #[test]
     fn factory_rejects_missing_or_foreign_descriptions() {
-        let effect = slew().desc;
+        let effect = stereo().desc;
         assert!(factory(effect, None).is_null());
         let mut desc = AudioComponentDescription {
             componentType: TYPE,
@@ -409,9 +400,9 @@ mod tests {
             componentFlagsMask: 0,
         };
         assert!(factory(effect, Some(&desc)).is_null());
-        desc.componentSubType = madoggy().subtype;
+        desc.componentSubType = setup_delay().subtype;
         assert!(factory(effect, Some(&desc)).is_null());
-        desc.componentSubType = slew().subtype;
+        desc.componentSubType = stereo().subtype;
         desc.componentManufacturer = 0;
         assert!(factory(effect, Some(&desc)).is_null());
         assert!(lookup(-1).is_null());
@@ -419,7 +410,7 @@ mod tests {
 
     #[test]
     fn short_property_read_preserves_the_destination_and_last_error() {
-        let unit = slew();
+        let unit = stereo();
         unit.last_error.store(BUSY, Relaxed);
         let mut bytes = [0xa5u8; 3];
         let mut size = bytes.len() as u32;
@@ -442,10 +433,10 @@ mod tests {
 
     #[test]
     fn impossible_offsets_do_not_poison_the_next_render() {
-        let unit = slew();
+        let unit = stereo();
         unit.setup.borrow_mut().max_frames = 8;
         unit.initialize()
-            .expect("Slew4 supports the initial format");
+            .expect("the test unit supports the initial format");
         assert_eq!(set_parameter(&unit, 0, 0, 0, 0.25, 7), 0);
         assert_eq!(
             set_parameter(&unit, 0, 0, 0, 0.75, 8),
@@ -462,7 +453,7 @@ mod tests {
 
     #[test]
     fn frame_zero_honors_the_last_write_across_both_parameter_apis() -> Status {
-        let unit = slew();
+        let unit = stereo();
         unit.initialize()?;
         let mut state = unit.kernel.borrow_mut();
         let kernel = state.as_mut().expect("initialized");
@@ -487,7 +478,7 @@ mod tests {
 
     #[test]
     fn direct_offsets_must_fit_the_current_short_block() -> Status {
-        let unit = slew();
+        let unit = stereo();
         unit.initialize()?;
         let _scope = unit.controls.render_scope(4);
         assert_eq!(set_parameter(&unit, 0, 0, 0, 0.25, 3), 0);
@@ -506,7 +497,7 @@ mod tests {
 
     #[test]
     fn parameter_text_rejects_non_string_cf_objects() {
-        let unit = slew();
+        let unit = stereo();
         let number = CFNumber::new_i32(123);
         let mut query = AudioUnitParameterValueFromString {
             inParamID: 0,
@@ -533,7 +524,7 @@ mod tests {
     #[test]
     fn post_render_observer_can_consume_the_current_error_once() {
         thread_local! {
-            static UNIT: Plugin = slew();
+            static UNIT: Plugin = stereo();
             static OBSERVED: Cell<i32> = const { Cell::new(0) };
         }
         extern "C" fn observe(
@@ -563,7 +554,7 @@ mod tests {
         }
         UNIT.with(|unit| {
             unit.initialize()
-                .expect("Slew4 supports the initial format");
+                .expect("the test unit supports the initial format");
             // SAFETY: The observer has static lifetime and ignores its context.
             let status = unsafe { render::add_notify(unit, Some(observe), null_mut()) };
             assert_eq!(status, 0);

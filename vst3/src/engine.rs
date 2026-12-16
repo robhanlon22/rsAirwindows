@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn reactivation_starts_with_a_fresh_instance_and_preserves_parameters() {
-        let desc = &crate::fixtures::slew4::DESCRIPTOR;
+        let desc = &airwindows_validation::fixtures::DELAY;
         let state = State::new(desc);
         state.set(0, 0.875);
         let mut engine = Engine::new(desc);
@@ -225,7 +225,7 @@ mod tests {
 
     #[test]
     fn setup_changes_wait_for_the_next_block_even_during_automation() {
-        let desc = &crate::fixtures::madoggy::DESCRIPTOR;
+        let desc = &airwindows_validation::fixtures::SETUP_DELAY;
         let state = State::new(desc);
         state.set(state.bypass_id(), 1.0);
         let mut engine = Engine::new(desc);
@@ -255,7 +255,7 @@ mod tests {
     #[test]
     fn bypass_and_control_echoes_leave_the_wet_ramp_intact() {
         const FRAMES: usize = 128;
-        let desc = &crate::fixtures::biquad_plus::DESCRIPTOR;
+        let desc = &airwindows_validation::fixtures::RAMP;
         for precision in [Precision::Single, Precision::Double] {
             for bypass in [true, false] {
                 let state = State::new(desc);
@@ -269,7 +269,7 @@ mod tests {
                     if block == 1 {
                         state.set(1, 0.9);
                     }
-                    let params = std::array::from_fn::<_, 4, _>(|id| state.get(id as u32));
+                    let params = std::array::from_fn::<_, 3, _>(|id| state.get(id as u32));
                     let mut expected_l = left;
                     let mut expected_r = right;
                     match precision {
@@ -316,7 +316,7 @@ mod tests {
 
     #[test]
     fn real_control_change_inside_bypass_reaches_wet_history_at_its_offset() {
-        let desc = &crate::fixtures::biquad_plus::DESCRIPTOR;
+        let desc = &airwindows_validation::fixtures::RAMP;
         let state = State::new(desc);
         let mut engine = Engine::new(desc);
         engine.setup(48_000.0, 32, 0, Precision::Double);
@@ -326,7 +326,7 @@ mod tests {
         engine.left.copy_from_slice(&left);
         engine.right.copy_from_slice(&right);
         let mut reference = (desc.create)();
-        let mut params = std::array::from_fn::<_, 4, _>(|id| state.get(id as u32));
+        let mut params = std::array::from_fn::<_, 3, _>(|id| state.get(id as u32));
         reference.process(48_000.0, &params, &mut left[..12], &mut right[..12]);
         params[1] = 0.9;
         reference.process(48_000.0, &params, &mut left[12..], &mut right[12..]);
@@ -349,7 +349,7 @@ mod tests {
 
     #[test]
     fn switching_bypass_mid_block_keeps_both_histories_current() {
-        let desc = &crate::fixtures::slew4::DESCRIPTOR;
+        let desc = &airwindows_validation::fixtures::DELAY;
         let state = State::new(desc);
         let bypass = state.bypass_id();
         for precision in [Precision::Single, Precision::Double] {
@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn bypass_keeps_long_delays_aligned_across_blocks_and_clears_on_stop() {
         const BLOCK: usize = 127;
-        let desc = &crate::fixtures::sample_undelay::DESCRIPTOR;
+        let desc = &airwindows_validation::fixtures::LONG_DELAY;
         let state = State::new(desc);
         state.set(state.bypass_id(), 1.0);
         let mut engine = Engine::new(desc);

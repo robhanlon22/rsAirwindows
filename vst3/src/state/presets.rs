@@ -82,13 +82,13 @@ mod tests {
 
     #[test]
     fn restore_inside_a_block_does_not_leak_to_the_next_automation_point() {
-        let desc = &crate::fixtures::bit_shift_gain::DESCRIPTOR;
+        let desc = &airwindows_validation::fixtures::RAMP;
         let mut engine = Engine::new(desc);
         engine.setup(48_000., 8, 0, Precision::Double);
         assert!(engine.activate(desc));
         let presets = Presets::new(desc);
         let next = State::new(desc);
-        next.set(0, 0.625); // Four bits of gain with bypass enabled.
+        next.set(0, 0.625); // Increase gain and enable bypass together.
         next.set(next.bypass_id(), 1.);
         let bytes = next.encode();
 

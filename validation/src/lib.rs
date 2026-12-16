@@ -4,6 +4,8 @@
 #[doc(hidden)]
 pub mod checks;
 #[doc(hidden)]
+pub mod fixtures;
+#[doc(hidden)]
 pub mod schedule;
 
 use std::fs::{File, OpenOptions};

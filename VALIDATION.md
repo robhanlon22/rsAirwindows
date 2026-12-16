@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Host buffer checks
+
+With a short final output channel, the original [PurestGain](plugins/purest_gain/) and [ToTape9Mono](plugins/to_tape9_mono/) AUs called a deliberately unavailable input callback. The [native host](validation/host/src/au/native.rs) received `-10863` from the source instead of the expected format error `-10868`. Both rebuilt AUs returned the format error without reading input.
+
+The [AU tests](au/src/render/tests.rs) count source calls for malformed destinations and automation outside a shorter block. They also change an output header during the callback. The [VST3 tests](vst3/src/processor.rs) check misaligned addresses from the bus table down to a single channel, then process a valid block to check the dry history. The [DeRez quantization check](validation/host/tests/native/float_range.rs) runs through the native float interface.
+
 ## Shared plug-in declaration
 
 All 546 stereo and 24 mono crates kept their original kernel types and metadata when adopting [`plugin!`](dsp/src/descriptor.rs). Compiling [Balanced](plugins/balanced/src/lib.rs) with the opposite channel layout or an extra parameter still failed at compile time.

@@ -15,6 +15,12 @@ pub(super) fn precision(size: i32) -> Option<Precision> {
     }
 }
 
+// Check each level of the bus layout before dereferencing it. The caller
+// remains responsible for the lifetime and size of each non-null allocation.
+fn aligned_non_null<T>(p: *mut T) -> bool {
+    !p.is_null() && p.is_aligned()
+}
+
 enum Outputs {
     F32([*mut f32; 2]),
     F64([*mut f64; 2]),
@@ -49,9 +55,9 @@ impl<'call> Audio<'call> {
             return Ok(None);
         }
         if !(0..=1).contains(&data.numInputs)
-            || (buses.input && (data.numInputs != 1 || data.inputs.is_null()))
+            || (buses.input && (data.numInputs != 1 || !aligned_non_null(data.inputs)))
             || data.numOutputs != 1
-            || data.outputs.is_null()
+            || !aligned_non_null(data.outputs)
         {
             return Err(());
         }
@@ -139,9 +145,12 @@ unsafe fn load<T: Copy + Into<f64>>(
     outputs: *mut *mut T,
     is_normal: impl Fn(T) -> bool,
 ) -> Option<[*mut T; 2]> {
+    if !aligned_non_null(outputs) {
+        return None;
+    }
     // SAFETY: A stereo output holds two pointers of the selected sample type.
-    let outputs = unsafe { *outputs.cast::<[*mut T; 2]>().as_ref()? };
-    if outputs.iter().any(|p| p.is_null()) {
+    let outputs = unsafe { outputs.cast::<[*mut T; 2]>().read() };
+    if !outputs.into_iter().all(aligned_non_null) {
         return None;
     }
     let Some((silence, inputs)) = input else {
@@ -150,8 +159,11 @@ unsafe fn load<T: Copy + Into<f64>>(
         engine.right.get_mut(..frames)?.fill(0.0);
         return Some(outputs);
     };
+    if !aligned_non_null(inputs) {
+        return None;
+    }
     // SAFETY: The active input has the same stereo pointer array layout.
-    let inputs = unsafe { *inputs.cast::<[*mut T; 2]>().as_ref()? };
+    let inputs = unsafe { inputs.cast::<[*mut T; 2]>().read() };
     for (i, channel) in [&mut engine.left, &mut engine.right]
         .into_iter()
         .enumerate()
@@ -161,7 +173,7 @@ unsafe fn load<T: Copy + Into<f64>>(
             channel.fill(0.0);
             continue;
         }
-        if inputs[i].is_null() {
+        if !aligned_non_null(inputs[i]) {
             return None;
         }
         // SAFETY: This input is non-silent with a full block of samples.
