@@ -3,26 +3,30 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise};
+use airwindows_dsp::{Kernel, Precision, math, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
+const MAX_DELAY: usize = 1501;
+// Tap zero is a real setting. Only startup and reset lack a target.
+const UNTUNED: i32 = -1;
+
 #[derive(Debug)]
 struct State {
-    d_l: Box<[f64]>,
-    d_r: Box<[f64]>,
-    one: i32,
-    maxdelay: i32,
+    left: Box<[f64]>,
+    right: Box<[f64]>,
+    cursor: i32,
+    last: i32,
     noise: noise::Stereo,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
-            d_l: vec![0.0; 1503].into_boxed_slice(),
-            d_r: vec![0.0; 1503].into_boxed_slice(),
-            one: 1,
-            maxdelay: 9001,
+            left: vec![0.0; MAX_DELAY + 1].into_boxed_slice(),
+            right: vec![0.0; MAX_DELAY + 1].into_boxed_slice(),
+            cursor: 1,
+            last: UNTUNED,
             noise: noise::Stereo::default(),
         }
     }
@@ -30,67 +34,66 @@ impl Default for State {
 
 impl State {
     fn retune(&mut self, target: i32) {
-        if f64::abs(f64::from(self.maxdelay - target)) > 1500.0 {
-            self.maxdelay = target;
-        }
-        if self.maxdelay < target {
-            self.maxdelay += 1;
-            self.d_l[self.maxdelay as usize] =
-                (self.d_l[0] + self.d_l[(self.maxdelay - 1) as usize]) / 2.0;
-            self.d_r[self.maxdelay as usize] =
-                (self.d_r[0] + self.d_r[(self.maxdelay - 1) as usize]) / 2.0;
-        }
-        if self.maxdelay > target {
-            self.maxdelay -= 1;
-            self.d_l[self.maxdelay as usize] =
-                (self.d_l[0] + self.d_l[self.maxdelay as usize]) / 2.0;
-            self.d_r[self.maxdelay as usize] =
-                (self.d_r[0] + self.d_r[self.maxdelay as usize]) / 2.0;
+        // The endpoints differ by 1,501 taps.
+        // Only snap to the first preset. On subsequent moves initialize
+        // every returning tap before the feedback loop can read it.
+        if self.last == UNTUNED {
+            self.last = target;
+        } else if self.last < target {
+            self.last += 1;
+            let end = self.last as usize;
+            for line in [&mut self.left, &mut self.right] {
+                line[end] = (line[0] + line[end - 1]) * 0.5;
+            }
+        } else if self.last > target {
+            self.last -= 1;
+            let end = self.last as usize;
+            for line in [&mut self.left, &mut self.right] {
+                line[end] = (line[0] + line[end]) * 0.5;
+            }
         }
     }
 
     fn allpass(&mut self, input: [f64; 2]) -> [f64; 2] {
         const GAIN: f64 = 0.6180339887498949;
-        let write = self.one as usize;
-        self.one -= 1;
-        if self.one < 0 || self.one > self.maxdelay {
-            self.one = self.maxdelay;
+        let write = self.cursor as usize;
+        self.cursor -= 1;
+        if self.cursor < 0 || self.cursor > self.last {
+            self.cursor = self.last;
         }
-        let read = self.one as usize;
+        let read = self.cursor as usize;
         let process = |line: &mut [f64], sample: f64| {
             let send = sample - line[read] * GAIN;
+            // At zero delay the return includes the value just written.
             line[write] = send;
             send * GAIN + line[read]
         };
         [
-            process(&mut self.d_l, input[0]),
-            process(&mut self.d_r, input[1]),
+            process(&mut self.left, input[0]),
+            process(&mut self.right, input[1]),
         ]
     }
 }
 
+fn delay_tap(phase: f64) -> i32 {
+    (phase.powi(3) * MAX_DELAY as f64) as i32
+}
+
 fn drive(input: f64) -> f64 {
-    let sample = input / 4.0;
-    let shaped = sample.abs().sin();
-    if sample > 0.0 { shaped } else { -shaped }
+    (input * 0.25).sin()
 }
 
 fn restore(sample: f64) -> f64 {
-    let correction = 1.0 - sample.abs().cos();
-    let output = if sample > 0.0 {
-        sample - correction
-    } else {
-        sample + correction
-    };
-    output * 4.0
+    let correction = 1.0 - sample.cos();
+    (sample - correction.copysign(sample)) * 4.
 }
 
 impl Kernel<2> for State {
     fn reset(&mut self) {
-        self.d_l.fill(0.0);
-        self.d_r.fill(0.0);
-        self.one = 1;
-        self.maxdelay = 9001;
+        self.left.fill(0.0);
+        self.right.fill(0.0);
+        self.cursor = 1;
+        self.last = UNTUNED;
         self.noise = noise::Stereo::default();
     }
 
@@ -103,17 +106,30 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let [phase, wet] = params.map(f64::from);
-        let target = (phase.powf(3.0) * 1501.0) as i32;
+        let target = delay_tap(phase);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             self.retune(target);
             let output = self.allpass(dry.map(drive)).map(restore);
-            let frame = if wet < 1.0 {
-                std::array::from_fn(|ch| dry[ch] * (1.0 - wet) + output[ch] * wet)
-            } else {
-                output
-            };
+            let frame = math::mix(dry, output, wet);
             [*l, *r] = self.noise.output(frame, precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cubing_selects_the_upstream_tap_at_every_transition() {
+        for step in 1..=MAX_DELAY {
+            let center = (step as f64 / MAX_DELAY as f64).cbrt() as f32;
+            for control in [center.next_down(), center, center.next_up().min(1.)] {
+                let phase = f64::from(control);
+                let expected = (phase.powf(3.0) * 1501.0) as i32;
+                assert_eq!(delay_tap(phase), expected, "step {step} at {phase}");
+            }
         }
     }
 }

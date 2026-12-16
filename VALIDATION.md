@@ -2,6 +2,10 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## PhaseNudge at the ends of the dial
+
+A full sweep changes the delay by 1,501 positions. A startup shortcut used to skip interpolation on this one transition. After a 0.5 impulse at full delay and 8,192 frames at zero, reopening the tap produced a 0.29634 peak at frame 1,500. The [native test](validation/host/tests/native/delay_history.rs) checks opposite polarities on the two channels, starts at full delay or one control step below it, and verifies that an eight-frame visit to zero still returns the tail. After the long gap the peak stays below 0.000001.
+
 ## Compresaturator at maximum Expand
 
 The [native check](validation/host/tests/native/envelopes.rs) gives the detector 40,000 frames at full Expand with Clamp off. It then raises Clamp and feeds in two 0.75 samples in separate buffers. Both used to give 0.68163876. The second sample now gives 0.68142540 in double precision as the first peak starts to reduce gain.

@@ -326,6 +326,10 @@ pub(super) const BRASS_WINDOWS: &[Edit] = &[
 
 fn delays(name: &str) -> &'static [Edit] {
     match name {
+        "PhaseNudge" => &[(
+            "if (fabs(maxdelay - maxdelayTarget) > 1500) maxdelay = maxdelayTarget;",
+            "if (maxdelay == 9001) maxdelay = maxdelayTarget;",
+        )],
         "BrightAmbience" => &[(
             "if (gcount < 0 || gcount > 12680) {gcount = 12680;}",
             "if (gcount < 0 || gcount >= 12680) {gcount = 12679;}",

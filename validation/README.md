@@ -199,6 +199,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | PowerSag | Wrap the supply detector after exactly 4,000 steps. |
 | PowerSag2 | Sum the selected number of recent magnitudes directly and apply the detector ceiling only to the result. |
 | PurestEcho | Wrap the write cursor after exactly 32,701 frames. The previous extra step overwrote the first frame at startup and once per revolution. |
+| PhaseNudge | Use the initial delay sentinel for the startup jump. A later sweep across all 1,501 steps still initializes each returning tap. |
 | RawGlitters and RawTimbers | Use the current quantizer scale for all three samples, preventing spikes when Quant or DeRez changes. |
 | PurestWarm2 and Shape | Initialize the low-pass filter history to zero on construction and carry it across block boundaries. |
 | ResEQ | Compute the next two response coefficients per audio frame. The reference repeats the calculation even after the response settles. |

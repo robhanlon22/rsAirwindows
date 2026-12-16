@@ -6,6 +6,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **PhaseNudge** starts at the loaded setting and moves smoothly between the ends of the dial. A return from zero to maximum delay no longer replays an old note.
 - **Compresaturator** keeps compressing at maximum Expand. A full 5,000-sample window now retires the oldest peak before overwriting it.
 - **LRConvolve3** lets the gate close after a loud trigger. A silent channel no longer produces a hiss when the other side is playing. **ADClip7** fades leftover bass when Enhance closes, including in Clips mode.
 - **DeBess and DeEss** let a closed Filter or Freq forget the previous note. **DeBess** now follows the recent signal as Sharp narrows and widens. It also avoids rebuilding the whole detector history for each sample.
