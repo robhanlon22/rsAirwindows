@@ -120,6 +120,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Deckwrecka and ToTape5 | Keep digital silence at zero before the resonators so the original positive denormal guard cannot drive the low end. Long releases and reopening controls are covered by the [subsonic tests](../validation/host/tests/native/subsonic.rs). |
 | BassAmp | The left filter adds its own correction term in both phases. Double precision uses the single-precision resonator weights, which sum to unity. |
 | BrightAmbience | Wrap after 12,680 samples. Accumulate all 657 taps in 64 bits. Keep truncation between banks and soften the wet return above magnitude two. |
+| Chamber, Galactic and Galactic3 | Discharge the input and output filters as their coefficients approach zero. Apply the same release to Chamber's bass filter. |
 | BrightAmbience2 and Verbity | Discharge the cross-channel echo or the input and output filters as their coefficients approach zero. |
 | ButterComp, ButterComp2, CStrip and CStrip2 | Give each polarity a minimum target of 0.5 before computing its reciprocal square. |
 | Dynamics3Mono | Use the magnitude of the driven sample for the detector, preserving the signed sample in the signal path. |
@@ -135,6 +136,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ChimeyGuitar | Hold the compressor step exactly when the two Speed endpoints match. Check the timing of intermittently bypassed EQ stages in the native host. |
 | ChimeyGuitar, ChimeyGuitar2, PointyGuitar and PunchyGuitar | Discharge the position and angle in each channel's bass and treble loops as the cutoff coefficient approaches zero. |
 | DigitalBlack, PointyGuitar and PunchyGuitar | Let a positive attack open the gate before the first negative half-cycle. Preserve each channel’s measured release time. |
+| BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp, MidAmp, CrickBass, ZAcidLowpass and ZOutputStage | Use the lower input noise floor before high gain, with the original seeds and output dither. |
 | ChimeyGuitar, ChimeyGuitar2, ChimeyDeluxe, PointyGuitar, PunchyGuitar, PointyDeluxe, PointyDeluxe2, PunchyDeluxe and PunchyDeluxe2 | Reduce the input noise floor before high gain. Preserve output dither and random draw order. |
 | Compresaturator | The 32-bit path updates each compression envelope separately before advancing the buffer index. It retains its dither and uses the square law shown by Expand. At both precisions, bound each float tap and delay its mirror write until the oldest taps have been removed. |
 | Console6Channel, Console8 outputs and Lite variants, Console9 including mono, ConsoleLA, ConsoleMC, ConsoleMD, ConsoleH, ConsoleX, ConsoleX2 and X2Buss | Initialize block ramps at the loaded levels, pan and filter settings. A muted preset stays quiet from the first sample. |
@@ -143,6 +145,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ConsoleX2Channel, ConsoleX2Pre, ConsoleX2Buss and X2Buss | Preserve both low-pass integrators across frequency and resonance changes. Release near-closed one-pole tails below a coefficient of 0.00002. |
 | ConsoleX2Pre | Keep the final gain linear through magnitude 8. Above it, keep the sign and use 16 minus 64 divided by the magnitude. |
 | ConsoleR, ConsoleX3, their mono versions, the four PurestConsole4 variants, Spiral3, TapeHack3 and Weave | Seed all three history points and the current control value at startup. Start the compressors at unity gain. |
+| ConsoleX3Mono | Measure the absolute input level in the compressor, as in each side of the stereo detector. |
 | ConsoleX3 and ConsoleX3Mono | Follow the smoothed threshold and dry mix at each sample, including the threshold used to limit the detector. |
 | ConsoleR and ConsoleRMono | Clamp the difference between the dry and shaped signals to ±1 before updating the console correction history, in both modes. |
 | Creature, XBandpass and XLowpass | Preserve digital silence on input so the feedback stages cannot start oscillating from denormal noise. All three clear tiny values in the cascade. On sustained silence XLowpass gradually reduces excess loop gain. |

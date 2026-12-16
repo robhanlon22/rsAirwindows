@@ -201,6 +201,10 @@ fn reconstruction(name: &str) -> &'static [Edit] {
 
 fn envelopes(name: &str) -> &'static [Edit] {
     match name {
+        "ConsoleX3Mono" => &[(
+            "double ctrl = fmin(inputSampleL,sqrThresh*",
+            "double ctrl = fmin(fabs(inputSampleL),sqrThresh*",
+        )],
         // The double path supplies the stereo detector to both methods.
         // Delay only the mirror write, so the outgoing tap remains available
         // at width 5000 even as the current sample enters the running sum.
@@ -457,7 +461,9 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         "PointyGuitar" | "PunchyGuitar" | "ChimeyGuitar" | "ChimeyDeluxe" | "ChimeyGuitar2"
         | "PointyDeluxe" | "PointyDeluxe2" | "PunchyDeluxe" | "PunchyDeluxe2" | "ZLowpass"
         | "ZNotch" | "ZHighpass" | "ZBandpass" | "XRegion" | "ZRegion" | "ZRegion2"
-        | "ZBandpass2" | "ZHighpass2" | "ZLowpass2" | "ZNotch2" | "LRConvolve3" => &[
+        | "ZBandpass2" | "ZHighpass2" | "ZLowpass2" | "ZNotch2" | "LRConvolve3" | "BigAmp"
+        | "FireAmp" | "GrindAmp" | "LeadAmp" | "LilAmp" | "MidAmp" | "CrickBass"
+        | "ZOutputStage" | "ZAcidLowpass" => &[
             (
                 "inputSampleL = fpdL * 1.18e-17;",
                 "inputSampleL = fpdL * 1.18e-37;",

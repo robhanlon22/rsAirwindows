@@ -886,3 +886,51 @@ fn tape_flutter_keeps_moving_after_a_large_input() {
         assert_ne!(quiet[0], driven[0], "flutter stopped at {quiet:?}");
     }
 }
+
+#[test]
+fn closed_room_filters_release_the_last_sample() {
+    // Close the filter on a known nonzero sample. Chamber's first
+    // reflection takes 9 + 67 + 469 frames at the smallest size.
+    for (name, settings, frames, control, closed) in [
+        ("Chamber", &[0., 0., 1., 0., 1.][..], 1, 2, 0.),
+        ("Chamber", &[0., 0., 0., 0., 1.], 546, 3, 1.),
+        ("Galactic", &[1., 1., 0., 0., 1.], 2048, 1, 0.),
+        ("Galactic3", &[1., 1., 0., 1., 0., 1.], 2048, 1, 0.),
+    ] {
+        let mut p = load_small(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            p.reset();
+            let mut l = vec![0.; frames];
+            let mut r = l.clone();
+            l[0] = if frames == 1 { 0.5 } else { 1.0 };
+            for (x, y) in l.chunks_mut(1024).zip(r.chunks_mut(1024)) {
+                render(&mut p, 44_100., settings, x, y);
+            }
+            let mut params = settings.to_vec();
+            params[control] = closed;
+            let mut peak = 0.0_f64;
+            for block in 0..8 {
+                let mut left = [0.; 1024];
+                let mut right = left;
+                render(&mut p, 44_100., &params, &mut left, &mut right);
+                if frames > 1 && block == 0 {
+                    // The output filter should decay, not cut the tail.
+                    let before = l[frames - 1].abs().max(r[frames - 1].abs());
+                    assert!(before > 0.001);
+                    let after = left[0].abs().max(right[0].abs());
+                    assert!(after > before * 0.98 && after < before);
+                }
+                for sample in left.into_iter().chain(right) {
+                    peak = peak.max(sample.abs());
+                    if block == 7 {
+                        assert!(
+                            sample.abs() < 1e-6,
+                            "{name} control {control} held {sample}"
+                        );
+                    }
+                }
+            }
+            assert!(peak > 1e-4);
+        }
+    }
+}

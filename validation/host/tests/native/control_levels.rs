@@ -237,3 +237,30 @@ fn open_guitar_gates_do_not_amplify_the_silence_guard() {
         }
     }
 }
+
+#[test]
+fn console_x3_mono_detects_both_polarities() {
+    let d = find("ConsoleX3Mono");
+    let mut params: Vec<_> = d.params.iter().map(|p| p.default).collect();
+    params[8..12].copy_from_slice(&[0., 0., 0., 0.75]);
+    params[13] = 0.5;
+    let mut p = load_small(d);
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        // Partial compression mixes the detector gain back into the
+        // direct signal. On a negative input that gain used to grow.
+        for _ in 0..8 {
+            let mut l = [-0.5; 1024];
+            let mut r = [0.5; 1024];
+            render(&mut p, 44_100., &params, &mut l, &mut r);
+            for (x, y) in l.into_iter().zip(r) {
+                assert!((x + y).abs() < 1e-6 && x.abs() < 1.0, "left {x}, right {y}");
+            }
+            assert!(r[1023] > 0.1);
+        }
+        let mut l = [0.001];
+        let mut r = l;
+        render(&mut p, 44_100., &params, &mut l, &mut r);
+        assert!((l[0] - r[0]).abs() < 1e-6 && l[0].abs() < 0.001);
+    }
+}

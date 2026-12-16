@@ -97,7 +97,7 @@ impl Kernel<2> for State {
         self.ultrasonic.tune(amp::cutoff(high, rate));
         self.interpolation.configure(math::scale(rate));
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let driven = self.amplify(dry, &bass, &combo);
             let mono = self.cabinets(driven);
             [*l, *r] = self.noise.output([mono; 2], precision);

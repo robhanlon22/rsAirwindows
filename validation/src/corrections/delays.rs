@@ -9,7 +9,19 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
     match name {
         "BrightAmbience" => Some(bright_ambience),
         "BrightAmbience2" => Some(bright_ambience2),
-        "Verbity" => Some(verbity),
+        "Verbity" => Some(|source| tone_filters(source, "Verbity")),
+        "Galactic" => Some(|source| tone_filters(source, "Galactic")),
+        "Galactic3" => Some(|source| tone_filters(source, "Galactic3")),
+        "Chamber" => Some(|source| {
+            discharge(
+                "Chamber",
+                source,
+                "iirCL = (iirCL*",
+                "highpass",
+                ["iirCL", "iirCR"].into_iter().map(String::from),
+            )?;
+            tone_filters(source, "Chamber")
+        }),
         "FastDistance" => Some(|source| distance_steps(source, "FastDistance")),
         "FastDistance2" => Some(|source| distance(source, "FastDistance2", ['l', 'r'])),
         "Ultralight" => Some(ultralight),
@@ -145,11 +157,11 @@ fn bright_ambience2(source: &mut String) -> io::Result<()> {
     )
 }
 
-fn verbity(source: &mut String) -> io::Result<()> {
+fn tone_filters(source: &mut String, name: &str) -> io::Result<()> {
     for bank in ['A', 'B'] {
         let marker = format!("iir{bank}L = (iir{bank}L*");
         discharge(
-            "Verbity",
+            name,
             source,
             &marker,
             "lowpass",

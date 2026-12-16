@@ -2,6 +2,24 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## ConsoleX3Mono compressor polarity
+
+With Thresh, Attack and Release at zero, Inv/Wet at 0.75 and Cha/Bus centered, a constant −0.5 input reached +21.21 after 8,192 frames at 44.1 kHz. The following 0.001 probe came back at 1.033. The mono detector had allowed a negative level into the gain calculation.
+
+The [native test](validation/host/tests/native/control_levels.rs) feeds opposite polarities to the two mono instances in both host precisions. Both channels now settle near 0.194 in magnitude with the correct signs. The probe comes back at 0.000388 on both. ConsoleX3's linked stereo detector was already using magnitudes. Its standard renders stayed bit-identical.
+
+## Noise before high gain
+
+With both inputs silent, ZAcidLowpass and ZOutputStage reached 0.000573 at maximum drive and GrindAmp reached 0.000220. All nine affected processors now use the existing low-noise input guard. Their random draws and output dither keep the same order.
+
+The [high-gain test](validation/host/tests/native/silent_filters.rs) checks each processor at 44.1, 96 and 192 kHz in both precisions. Every sample stays below 0.0000001 on silence, and the first note still passes. The prior and updated builds matched exactly on 27,908,820 stereo frames with nonzero input across six rates.
+
+## A closed reverb filter can hold a DC offset
+
+A half-scale pulse with Chamber's Liteness at 1, followed by Liteness at 0 and silence, left the output at −1 with Longness at zero. Closing Darkness on the first reflection held 0.125 instead. Reducing brightness to zero in Galactic or Galactic3 held an offset of about 0.003 or 0.00135 after 65,536 frames.
+
+The [native test](validation/host/tests/native/delay_history.rs) checks a smooth first step and a peak below 0.000001 in the last 1,024 of 8,192 quiet frames. The [shared filter](dsp/src/reverb/galactic.rs) uses the existing release near zero. The room feedback and delay lengths are unchanged. A separate test across six sample rates matched the previous builds bit for bit on 15,234,336 stereo frames outside the release region.
+
 ## Desk detector timing
 
 Desk4, TransDesk and TubeDesk wrote the first two frames to the same history slot at each wrap. Only one of the two levels would leave the detector. With two equal pulses one detector window apart, shifting one channel by a frame changed the second pulse by up to 0.0672 in Desk4, 0.00228 in TransDesk and 0.00023 in TubeDesk. The [native test](validation/host/tests/native/envelopes.rs) checks agreement within 0.000001 at startup and on two later wraps.
@@ -923,7 +941,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 235 effects in the double and AU profile and 227 in the single profile, 239 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 236 effects in the double and AU profile and 228 in the single profile, 240 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 
