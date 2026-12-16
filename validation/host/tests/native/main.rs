@@ -14,6 +14,7 @@ mod closed_filters;
 mod console_filters;
 mod console_history;
 mod continuity;
+mod control_levels;
 mod control_tails;
 mod decrackle;
 mod delay_history;

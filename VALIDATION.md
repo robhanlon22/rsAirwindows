@@ -2,6 +2,23 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Changes to internal signal levels
+
+The [native tests](validation/host/tests/native/control_levels.rs) change Saturate or Cheapness in Coils2, Distance in Distance and Freq in DarkNoise. All three failed on the previous build. At fixed settings with Dry/Wet moving, 12,558,240 stereo frames matched that build bit for bit in both precisions over six rates.
+
+For Distance and Coils2, each case supplied a 1,024-frame input followed by 8,192 silent frames. The sweep used alternating samples, sines at two frequencies, a single impulse or a constant. Both precisions ran at 44.1, 96 and 192 kHz.
+
+| Control change | Trials | Old tails at or above full scale | New tails at or above full scale | Largest old peak | Largest new peak |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Coils2 Saturate | 4,320 | 354 | 0 | 2.081 | 0.261 |
+| Coils2 Cheapness | 5,760 | 10 | 0 | 1.227 | 0.269 |
+| Coils2 both controls | 5,760 | 524 | 0 | 2.092 | 0.269 |
+| Distance | 1,440 | 56 | 6 | 8.887 | 1.043 |
+
+All six remaining Distance peaks followed an output that had already exceeded full scale. In a separate 96 kHz Coils2 regression, reducing Saturate after a constant input of 0.0001 used to produce a peak above 1.61. It now stays below 0.00021.
+
+DarkNoise generated its own input at 44.1 kHz. Of 336 downward Freq changes, 188 produced at least one sample at or above full scale in the next 16,384 frames. The new count was zero and the highest peak fell from 22.49 to 0.627. For the 96 sweeps to the lowest setting, the largest absolute channel mean over the following 65,536 frames fell from 0.227 to 0.00147. The [reservoir test](plugins/dark_noise/src/lib.rs) checks the running sum through repeated changes and exercises the maximum random value.
+
 ## Driven X and Z filters
 
 The [native tests](validation/host/tests/native/driven_filters.rs) change Freq after an impulse and check that both channels keep a quiet tail. They also run XBandpass at maximum Nuke on digital silence. Both tests failed on the previous build. At 96 kHz, an impulse of 0.125 followed by a sweep from Freq 1 to 0 produced a peak of 32.62. The corrected peak was 0.131 or less. With silence throughout, the old peak was 0.366. The corrected output was zero in double precision and below 5.45e-8 with single-precision dither.
@@ -477,7 +494,7 @@ The [allocation test](validation/src/checks.rs) measured no Rust heap allocation
 
 The [signal regressions](validation/host/tests/native/automation.rs) switch Dirt’s cutoff every 11 samples and follow a sustained level with polarity reversals and silence. At 44.1 kHz the old Dirt output exceeded 10²⁶ times full scale in this test. The new peak was below 1.5. Console8, FatEQ and ToTape5 returned finite samples throughout the overload and subsequent silence.
 
-[Distance](plugins/distance/src/lib.rs) stores the detector’s last sample and slope in units set by the Distance control. At 44.1 kHz the endpoints differ by a factor of 161. The automated 96 kHz comparison now uses the [corrected detector](validation/README.md#auditing-behavior-changes). The largest absolute difference from the unmodified upstream version was 0.107 in both precisions.
+[Distance](plugins/distance/src/lib.rs) stores the detector’s last sample and slope in units set by the Distance control. At 44.1 kHz the endpoints differ by a factor of 161. The automated 96 kHz comparison uses the [corrected detector and output gain](validation/README.md#auditing-behavior-changes). The earlier detector-only fix differed from upstream by up to 0.107 in both precisions.
 
 An optimized comparison with `c7e4a1a20` covered [Pockey](plugins/pockey/src/lib.rs) and the [shared quantizer](dsp/src/de_rez.rs) in DeRez, DeRez2 and BitGlitter. All 3,854,112 stereo frames matched bit for bit across six rates, two precisions and blocks from 1 to 1,024 frames. The default Pockey setting skips up to 4,099 subtractions per channel. At maximum DeRez the old loop needed only a few iterations, and the new path took slightly longer in a local benchmark.
 
@@ -618,12 +635,12 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 526 | 3.6864e-11 | 526 | 4.8169e-8 |
-| Release | 506 | 6.4449e-10 | 525 | 4.8169e-8 |
+| Debug | 523 | 3.6864e-11 | 526 | 4.8169e-8 |
+| Release | 503 | 6.4449e-10 | 525 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 201 effects in the double and AU profile and 194 in the single profile, 205 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 203 effects in the double and AU profile and 196 in the single profile, 207 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

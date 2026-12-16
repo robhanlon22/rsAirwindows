@@ -20,13 +20,21 @@ struct Channel {
 }
 
 struct Settings {
-    core: Option<Coefficients>,
-    lowpass: Option<Coefficients>,
+    core: Coefficients,
+    lowpass: Coefficients,
     amount: f64,
     scale: f64,
 }
 
 impl Channel {
+    fn rescale(&mut self, band: f64, drive: f64) {
+        self.core.z1 *= band;
+        self.core.z2 *= band;
+        self.lowpass.z1 *= drive;
+        self.lowpass.z2 *= drive;
+        self.hysteresis = (self.hysteresis * drive).clamp(-1.571, 1.571);
+    }
+
     fn saturate(&mut self, mut difference: f64, amount: f64) -> f64 {
         self.hysteresis = self.hysteresis * (1.0 - amount) + difference * amount;
         if self.hysteresis.abs() < 1.18e-37 {
@@ -39,13 +47,10 @@ impl Channel {
     }
 
     fn process(&mut self, x: f64, settings: &Settings) -> f64 {
-        let core = settings
-            .core
-            .map_or(x, |tuning| self.core.bandpass(x, tuning));
-        let mut difference = (x - core) / settings.scale;
-        if let Some(tuning) = settings.lowpass {
-            difference = self.lowpass.filter(difference, tuning);
-        }
+        let core = self.core.bandpass(x, settings.core);
+        let difference = self
+            .lowpass
+            .filter((x - core) / settings.scale, settings.lowpass);
         core + self.saturate(difference, settings.amount) * settings.scale
     }
 }
@@ -53,7 +58,31 @@ impl Channel {
 #[derive(Debug, Default)]
 struct State {
     channels: [Channel; 2],
+    previous: Option<(f64, f64)>,
     noise: noise::Stereo,
+}
+
+impl State {
+    fn retune(&mut self, settings: &Settings) {
+        let gain = settings.core.feedforward[0];
+        let scale = settings.scale;
+        let Some((old_gain, old_scale)) = self.previous.replace((gain, scale)) else {
+            return;
+        };
+        if old_gain == gain && old_scale == scale {
+            return;
+        }
+
+        // With a fixed center frequency both band-pass delays have
+        // the same dependence on Q as the first tap. Carry the cut
+        // into the tail without boosting it when the band widens.
+        let band = (gain / old_gain).min(1.0);
+        // The difference path stores samples divided by the scale.
+        let drive = old_scale / scale;
+        for channel in &mut self.channels {
+            channel.rescale(band, drive);
+        }
+    }
 }
 
 impl Kernel<3> for State {
@@ -69,12 +98,14 @@ impl Kernel<3> for State {
         let resonance = 0.01 + cheapness.powf(2.0) * 0.5;
         let core = 600.0 / rate;
         let lowpass = (21890.0 - resonance * 890.0) / rate;
+        // Both filters stay below Nyquist at every supported host rate.
         let settings = Settings {
-            core: (core < 0.49999).then(|| Coefficients::tune::<Bandpass>(core, resonance)),
-            lowpass: (lowpass < 0.49999).then(|| Coefficients::tune::<Lowpass>(lowpass, 0.89)),
+            core: Coefficients::tune::<Bandpass>(core, resonance),
+            lowpass: Coefficients::tune::<Lowpass>(lowpass, 0.89),
             amount: resonance / math::scale(rate),
             scale: (1.0 - saturation).powf(2.0).max(0.0001),
         };
+        self.retune(&settings);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let processed = std::array::from_fn(|ch| self.channels[ch].process(dry[ch], &settings));

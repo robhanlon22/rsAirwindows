@@ -20,6 +20,13 @@ struct Channel {
 }
 
 impl Channel {
+    fn rescale(&mut self, units: f64, keep: f64) {
+        self.last *= units * keep;
+        self.slope *= units * keep;
+        self.previous *= keep;
+        self.older *= keep;
+    }
+
     fn process(&mut self, input: f64, slew: f64) -> f64 {
         let slope = input * slew - self.last;
         let change = (slope - self.slope).abs();
@@ -53,13 +60,14 @@ impl Kernel<2> for State {
     ) {
         let [distance, wet] = params.map(f64::from);
         let slew = ((distance * 2.0).powf(3.0) * 12.0 + 0.6) * math::scale(sample_rate);
-        // Only the detector stores samples in slew-scaled units. Reusing the
-        // old units after a full-range jump can multiply its level by 161.
+        // The detector uses slew-scaled units. All four histories
+        // feed the output makeup gain. Increasing the distance must
+        // not apply that extra gain to the preceding note.
         if self.previous_slew > 0.0 && self.previous_slew != slew {
-            let scale = slew / self.previous_slew;
+            let units = slew / self.previous_slew;
+            let keep = ((6.0 + self.previous_slew) / (6.0 + slew)).min(1.0);
             for channel in &mut self.channels {
-                channel.last *= scale;
-                channel.slope *= scale;
+                channel.rescale(units, keep);
             }
         }
         self.previous_slew = slew;

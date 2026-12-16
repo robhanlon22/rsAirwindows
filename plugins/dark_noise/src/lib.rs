@@ -19,12 +19,8 @@ struct Reservoir {
 
 impl Default for Reservoir {
     fn default() -> Self {
-        let mut bins = vec![[0.5; 2]; BINS + 1].into_boxed_slice();
-        // UINT_MAX addresses the inclusive endpoint. At full width this
-        // extra slot starts empty, unlike all the ordinary bins.
-        bins[BINS] = [0.0; 2];
         Self {
-            bins,
+            bins: vec![[0.5; 2]; BINS].into_boxed_slice(),
             active: 1,
             previous: [0.0; 2],
             level: [0.5; 2],
@@ -33,8 +29,7 @@ impl Default for Reservoir {
 }
 impl Reservoir {
     fn reset(&mut self) {
-        self.bins[..BINS].fill([0.5; 2]);
-        self.bins[BINS] = [0.0; 2];
+        self.bins.fill([0.5; 2]);
         self.active = 1;
         self.previous = [0.0; 2];
         self.level = [0.5; 2];
@@ -42,10 +37,13 @@ impl Reservoir {
 
     fn approach(&mut self, target: usize) {
         if target < self.active {
-            let decay = 1.0 - 1.0 / self.active as f64;
-            self.level = self.level.map(|x| (x - 0.5) * decay + 0.5);
-            self.bins[self.active] = [0.5; 2];
+            // The sum tracks deviations from 0.5. Remove the actual
+            // sample leaving the active prefix and park a neutral bin.
             self.active -= 1;
+            let removed = std::mem::replace(&mut self.bins[self.active], [0.5; 2]);
+            for (sum, sample) in self.level.iter_mut().zip(removed) {
+                *sum -= sample - 0.5;
+            }
         } else if target > self.active {
             self.active += 1;
         }
@@ -53,17 +51,30 @@ impl Reservoir {
 
     fn draw(&mut self, seeds: [u32; 2], settings: &Settings) -> [f64; 2] {
         self.approach(settings.target);
+        // The reservoir shrinks by one bin per frame. Scaling the entire
+        // sum by the smaller destination count would cause a burst.
+        let volume = if self.active > settings.target {
+            normalization(self.active)
+        } else {
+            settings.volume
+        };
         std::array::from_fn(|ch| {
             // The current draw chooses a bin. The preceding draw fills it.
             let value = f64::from(seeds[ch]) / noise::UINT_MAX;
-            let index = (value * self.active as f64) as usize;
+            // The largest seed maps to exactly 1.0.
+            let index = ((value * self.active as f64) as usize).min(self.active - 1);
             let old = std::mem::replace(&mut self.bins[index][ch], self.previous[ch]);
             self.level[ch] -= old;
             self.level[ch] += self.previous[ch];
             self.previous[ch] = value;
-            (self.level[ch] - 0.5) * settings.volume
+            (self.level[ch] - 0.5) * volume
         })
     }
+}
+
+fn normalization(count: usize) -> f64 {
+    let width = count as f64;
+    width.recip() * width.sqrt()
 }
 
 #[derive(Debug)]
@@ -86,7 +97,7 @@ impl Settings {
         let depth = frequency * 9.0 + 1.0;
         Self {
             target,
-            volume: 1.0 / target as f64 * (target as f64).sqrt(),
+            volume: normalization(target),
             weights: vinyl::weights(width),
             // At full width the original uses nine taps with a divisor of ten.
             taps: (width.ceil() as usize).min(9),
@@ -182,18 +193,42 @@ impl Kernel<4> for State {
 mod tests {
     use super::*;
     #[test]
-    fn reset_retains_full_width_storage_and_restores_the_endpoint() {
+    fn the_largest_seed_replaces_the_last_active_bin_and_reset_reuses_storage() {
         let mut state = State::default();
         let address = state.reservoir.bins.as_ptr();
         let settings = Settings::new(&[1.0; 4]);
         state.reservoir.active = BINS;
         state.reservoir.previous = [0.75, 0.25];
         state.reservoir.draw([u32::MAX; 2], &settings);
-        assert_eq!(state.reservoir.bins[BINS], [0.75, 0.25]);
+        assert_eq!(state.reservoir.bins[BINS - 1], [0.75, 0.25]);
         state.reset();
         assert_eq!(state.reservoir.bins.as_ptr(), address);
-        assert_eq!(state.reservoir.bins[BINS], [0.0, 0.0]);
         assert_eq!(state.reservoir.bins[BINS - 1], [0.5, 0.5]);
         assert_eq!(state.reservoir.active, 1);
+    }
+
+    #[test]
+    fn moving_the_boundary_keeps_the_sum_of_the_active_bins() {
+        let mut reservoir = Reservoir::default();
+        let mut noise = noise::Stereo::default();
+        for frequency in [0.25, 0., 0.15, 0.1, 0.25, 0.] {
+            let settings = Settings::new(&[frequency, 0., 1., 1.]);
+            for frame in 0..160 {
+                let seeds = if frame % 7 == 0 {
+                    [u32::MAX, 0]
+                } else {
+                    [noise.left, noise.right]
+                };
+                reservoir.draw(seeds, &settings);
+                noise.advance();
+                for ch in 0..2 {
+                    let sum: f64 = reservoir.bins[..reservoir.active]
+                        .iter()
+                        .map(|bin| bin[ch] - 0.5)
+                        .sum();
+                    assert!((reservoir.level[ch] - 0.5 - sum).abs() < 1e-12);
+                }
+            }
+        }
     }
 }

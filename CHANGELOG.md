@@ -6,6 +6,10 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Coils2** keeps the filter and hysteresis levels consistent when Saturate or Cheapness moves. Lowering Saturate could push even a very quiet tail past full scale.
+- **DarkNoise** no longer turns a downward Freq sweep into a burst or a persistent offset. A maximum random draw now replaces the last active sample.
+- **Distance** keeps the end of a note from jumping in level when Distance increases. High settings can still add substantial gain to incoming audio.
+
 - **XBandpass, XHighpass, XLowpass, XNotch, ZBandpass, ZHighpass, ZLowpass and ZNotch** keep a ringing note from jumping in level when you sweep Freq. XBandpass also stays quiet on a silent channel at high Nuke. These filters can still overload with strong drive.
 
 - **Biquad, BiquadDouble, BiquadOneHalf, BiquadStereo and BiquadTriple** keep a note’s tail at a more consistent level when Type, Freq or Q changes. A quiet note could previously turn into sustained clipping. Fixed filter settings sound the same. High Q can still overload the double and triple filters.
