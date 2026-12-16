@@ -101,9 +101,11 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | kAlienSpaceship, kBeyond, kCathedral4, kCathedral5, kCyberCity, kGuitarHall2, kRockstar, kRockstar2, kStation, kWoodRoom, VerbSixes and VerbSevens | Each right-channel delay advances once per reverb sample. The fifth stage advances ZA instead of advancing ZB twice. |
 | Logical4 | Update the positive right detector in the third stage before reading it. Leave the left detector alone. |
 | Mastering, Mastering2 and MasteringMono | NJAD returns each channel's selected 24-bit sample. Mastering and Mastering2 also map the six Dither menu entries to processing modes 1 through 6, from Dark to Bypass. MasteringMono advances the generator after each PaulDither draw. The original AU reused the same value, making the difference between successive draws zero after the first sample. |
+| Melt | Match the 16,000-sample cursor period to the mirrored writes. Keep feedback damping between zero and one and retire an overflowing accumulator on the affected channel. |
 | Meltdown | Divide the current frame number by the peak position in floating point on each channel. Exclude samples below the denormal threshold from both the peak scan and the wet gain path. |
 | NotJustAnotherDither | The 32-bit path returns each channel's selected quantized value. |
 | PocketVerbs | Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. |
+| PurestEcho | Wrap the write cursor after exactly 32,701 frames. The previous extra step overwrote the first frame at startup and once per revolution. |
 | RawGlitters and RawTimbers | Use the current quantizer scale for all three samples, preventing spikes when Quant or DeRez changes. |
 | Shape | Initialize the low-pass filter history to zero on construction and carry it across block boundaries. |
 | Slew4 | Each channel interpolates using its own filter depth. |

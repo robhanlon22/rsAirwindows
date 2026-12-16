@@ -11,8 +11,8 @@
 ///
 /// Empty or mismatched buffers, an invalid rate, a wrong control count or a
 /// nonfinite control value leave the buffers and processor state unchanged.
-/// In valid blocks, both paths replace any input sample that converts to a
-/// nonfinite `f32` with silence.
+/// Valid blocks replace subnormal inputs at the selected host precision
+/// and any sample that converts to a nonfinite `f32` with silence.
 pub trait Effect: Send {
     /// Clear all histories in place, retaining the allocated delay storage.
     fn reset(&mut self);
@@ -161,12 +161,25 @@ fn normalized<const N: usize>(params: &[f32]) -> Option<[f32; N]> {
 }
 
 fn prepare(samples: &mut [f64], precision: Precision) {
-    for x in samples {
-        let float = *x as f32;
-        if !float.is_finite() {
-            *x = 0.0;
-        } else if precision.is_single() {
-            *x = f64::from(float);
+    // A subnormal f32 becomes a normal f64 when widened. Classify at
+    // the requested host precision before it can trigger a quantizer.
+    match precision {
+        Precision::Single => {
+            for x in samples {
+                let sample = *x as f32;
+                *x = if sample.is_normal() {
+                    f64::from(sample)
+                } else {
+                    0.0
+                };
+            }
+        }
+        Precision::Double => {
+            for x in samples {
+                if !x.is_normal() || !(*x as f32).is_finite() {
+                    *x = 0.0;
+                }
+            }
         }
     }
 }
@@ -174,5 +187,42 @@ fn prepare(samples: &mut [f64], precision: Precision) {
 fn round_to_float(samples: &mut [f64]) {
     for x in samples {
         *x = f64::from(*x as f32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_smallest_normal_sample_stays_in_its_own_precision() {
+        let float_min = f64::from(f32::MIN_POSITIVE);
+        let float_sub = f64::from(f32::from_bits(1));
+        let input = [
+            float_min,
+            -float_min,
+            float_sub,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+            f64::MAX,
+            f64::NAN,
+        ];
+        let mut single = input;
+        let mut double = input;
+        prepare(&mut single, Precision::Single);
+        prepare(&mut double, Precision::Double);
+        assert_eq!(single, [float_min, -float_min, 0., 0., 0., 0., 0.]);
+        assert_eq!(
+            double,
+            [
+                float_min,
+                -float_min,
+                float_sub,
+                f64::MIN_POSITIVE,
+                0.,
+                0.,
+                0.
+            ]
+        );
     }
 }

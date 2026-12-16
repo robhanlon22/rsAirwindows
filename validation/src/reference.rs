@@ -335,6 +335,34 @@ fn corrections(name: &str) -> &'static [(&'static str, &'static str)] {
             ),
         ],
         // Interpolate gain with a floating-point fraction up to each peak.
+        "PurestEcho" => &[(
+            "if (gcount < 0 || gcount > loopLimit) gcount = loopLimit;",
+            "if (gcount < 0 || gcount >= loopLimit) gcount = loopLimit - 1;",
+        )],
+        "Melt" => &[
+            // The mirrored writes are 16,000 samples apart. Slot 16,000
+            // belongs to slot zero, so it cannot be the next write head.
+            (
+                "if (gcount < 0 || gcount > 16000) {gcount = 16000;}",
+                "if (gcount < 0 || gcount >= 16000) {gcount = 15999;}",
+            ),
+            (
+                "scalefactorL += (100.0 - fabs(combineL)) * 0.000001;",
+                "scalefactorL += (100.0 - fabs(combineL)) * 0.000001; scalefactorL = std::clamp(scalefactorL, 0.0f, 1.0f);",
+            ),
+            (
+                "scalefactorR += (100.0 - fabs(combineR)) * 0.000001;",
+                "scalefactorR += (100.0 - fabs(combineR)) * 0.000001; scalefactorR = std::clamp(scalefactorR, 0.0f, 1.0f);",
+            ),
+            (
+                "inputSampleL = combineL;",
+                "if (!isfinite(combineL)) combineL = 0.0f; inputSampleL = combineL;",
+            ),
+            (
+                "inputSampleR = combineR;",
+                "if (!isfinite(combineR)) combineR = 0.0f; inputSampleR = combineR;",
+            ),
+        ],
         "Meltdown" => &[
             (
                 "(double)((inFramesToProcess-sampleFrames)/highestGainPosL)",
