@@ -15,6 +15,7 @@ vst3.workspace = true
 
 [dev-dependencies]
 airwindows-catalog.workspace = true
+airwindows-validation.workspace = true
 allocation-counter = "0.8.1"
 clap.workspace = true
 libloading = "0.8"

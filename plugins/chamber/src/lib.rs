@@ -3,7 +3,7 @@
 
 use airwindows_dsp::{
     Descriptor, Kernel, Parameter, Precision, math, noise,
-    resample::Interpolator,
+    resample::Smoothed,
     reverb::galactic::{Tank, chamber_lengths, lowpass},
 };
 
@@ -29,8 +29,7 @@ struct State {
     input_low: [f64; 2],
     output_low: [f64; 2],
     previous: [[f64; 2]; 4],
-    interpolation: Interpolator,
-    smooth: [[f64; 3]; 2],
+    interpolation: Smoothed,
     noise: noise::Stereo,
 }
 
@@ -42,8 +41,7 @@ impl Default for State {
             input_low: [0.0; 2],
             output_low: [0.0; 2],
             previous: [[0.0; 2]; 4],
-            interpolation: Interpolator::default(),
-            smooth: [[0.0; 3]; 2],
+            interpolation: Smoothed::default(),
             noise: noise::Stereo::default(),
         }
     }
@@ -56,8 +54,7 @@ impl Kernel<5> for State {
         self.input_low = [0.0; 2];
         self.output_low = [0.0; 2];
         self.previous = [[0.0; 2]; 4];
-        self.interpolation = Interpolator::default();
-        self.smooth = [[0.0; 3]; 2];
+        self.interpolation = Smoothed::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -90,10 +87,7 @@ impl Kernel<5> for State {
                 self.interpolation
                     .push(self.tank.process(input, &lengths, regen));
             }
-            let frame = self.interpolation.frame();
-            let wet: [f64; 2] = std::array::from_fn(|ch| {
-                self.interpolation.smooth(frame[ch], &mut self.smooth[ch])
-            });
+            let wet = self.interpolation.frame();
             let wet = lowpass(&mut self.output_low, wet, lowpass_amount);
             let mixed = std::array::from_fn(|ch| wet[ch] * wet_gain + dry[ch] * dry_gain);
             [*l, *r] = self.noise.output(mixed, precision);

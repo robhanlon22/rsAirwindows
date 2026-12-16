@@ -5,16 +5,15 @@
 
 mod native;
 
-use airwindows_catalog::CATALOG;
+use airwindows_catalog::select;
 use airwindows_dsp::Descriptor;
+use airwindows_validation::RATES;
 use clap::Parser;
 use native::{Component, Unit};
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, String>;
 const MAX: usize = 257;
-const RATES: [f64; 4] = [44_100.0, 48_000.0, 96_000.0, 192_000.0];
 
 fn sample(channel: usize, index: usize) -> f32 {
     ((index as f32 + 1.0) * (channel + 1) as f32 * 0.125).sin() * 0.2
@@ -284,7 +283,7 @@ fn verify_bundle(root: &Path, desc: &Descriptor) -> Result<()> {
     check_manifest(&xml, desc).map_err(|e| format!("{}: {e}", manifest.display()))?;
     let path = contents.join("MacOS").join(&executable);
     let component = Component::load(&path, desc).map_err(|e| format!("{}: {e}", path.display()))?;
-    for rate in RATES {
+    for rate in RATES.map(f64::from) {
         verify(&component, desc, rate).map_err(|e| format!("{executable} at {rate} Hz: {e}"))?;
     }
     component
@@ -306,28 +305,15 @@ struct Args {
 
 fn main() -> Result<()> {
     let Args { root, effects } = Args::parse();
-    let mut selected = Vec::new();
-    let mut seen = HashSet::new();
-    for name in &effects {
-        let desc = CATALOG
-            .iter()
-            .find(|desc| desc.matches_name(name))
-            .ok_or_else(|| format!("unknown effect {name:?}, use its exact catalog name"))?;
-        if !seen.insert(desc.name) {
-            return Err(format!("duplicate effect {}", desc.plugin_name()));
-        }
-        selected.push(desc);
-    }
-    if selected.is_empty() {
-        selected.extend(CATALOG);
-    }
-    for desc in &selected {
+    let selected = select(&effects).map_err(|error| error.to_string())?;
+    let mut count = 0;
+    for (desc, _) in selected {
         verify_bundle(&root, desc)?;
+        count += 1;
     }
     println!(
         "Passed {} standalone Audio Units at {:?} Hz, graph connections, repeated renders, factory isolation, parameter/state, display, reset, direct render, sample-offset automation and delay-compensated bypass",
-        selected.len(),
-        RATES
+        count, RATES
     );
     Ok(())
 }

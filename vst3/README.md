@@ -26,7 +26,7 @@ cargo run --release --locked -p airwindows-vst3 --example check_vst3 -- dist/vst
 The host checks names, vendor and class IDs through both factory interfaces.
 Each factory must expose only its own processor and controller and reject
 both class IDs of every other effect. The host opens the pair, checks
-defaults and text conversions, and renders stereo at 44.1, 48, 96 and 192 kHz.
+defaults and text conversions, and renders stereo at 44.1, 48, 96, 132.3 and 192 kHz.
 It tests separate 32-bit buffers and in-place 64-bit buffers with bypass
 changes at frames 53 and 221. For wet samples it compares the binary to a
 second instance of the Rust DSP rendering uninterrupted across the bypass

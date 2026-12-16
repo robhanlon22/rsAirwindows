@@ -2,15 +2,14 @@
 #![forbid(unsafe_code)]
 
 mod corrections;
-mod profile;
 
 use corrections::{
     apply_corrections, check_occurrences, clamp_digits, correct_au, correct_compresaturator,
     header_edit, needs_correction,
 };
 
+use airwindows_validation::{Profile, RATES, path_error};
 use clap::Parser;
-use profile::{Profile, path_error};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -27,8 +26,6 @@ struct MakeReference {
     #[arg(value_name = "CHECKOUT")]
     root: PathBuf,
 }
-
-const RATES: [u32; 3] = [44_100, 48_000, 96_000];
 
 fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -> io::Result<()> {
     let mut blocks = vec![1_u32, 7, 32, 173, 512, 257, 409, 1024, 2048];
@@ -47,13 +44,13 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
         for (block, &frames) in (0_u16..32).cycle().zip(&blocks) {
             writer.write_all(&frames.to_le_bytes())?;
             for p in 0_u16..64 {
-                let value = match case {
-                    0 => -1.0, // Tell the reference host to keep constructor defaults.
-                    1 => fixed
+                let value = match rate {
+                    44_100 => -1.0, // Tell the reference host to keep constructor defaults.
+                    96_000 => 0.18 + f32::from((p * 29 + block * 7) % 32) * 0.02,
+                    _ => fixed
                         .get(usize::from(p))
                         .copied()
                         .unwrap_or_else(|| 0.13 + f32::from((p * 17 + 5) % 31) * 0.024),
-                    _ => 0.18 + f32::from((p * 29 + block * 7) % 32) * 0.02,
                 };
                 writer.write_all(&value.to_le_bytes())?;
             }
@@ -287,7 +284,7 @@ fn main() -> io::Result<()> {
     write_signals(&target, "signals", 0, &[])?;
     // kAlienSpaceship's second stage starts later than the ordinary test ends.
     write_signals(&target, "tail", 16, &[])?;
-    // Use the fixed 48 kHz case to exercise ten taps in inverse mode and the
+    // Use the fixed control cases to exercise ten taps in inverse mode and the
     // reverb bypass at damping zero, with no predelay or distance filtering.
     write_signals(&target, "inverted", 0, &[1.0, 0.0, 0.0])?;
     write_signals(&target, "bypass", 0, &[0., 0., 0., 0., 1., 0., 0., 0.])?;

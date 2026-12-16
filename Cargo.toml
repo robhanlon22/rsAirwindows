@@ -21,6 +21,7 @@ debug = 0
 [workspace.dependencies]
 airwindows-dsp = { path = "dsp" }
 airwindows-catalog = { path = "catalog" }
+airwindows-validation = { path = "validation" }
 airwindows-au = { path = "au" }
 airwindows-vst3 = { path = "vst3" }
 clap = { version = "4.6", features = ["derive"] }

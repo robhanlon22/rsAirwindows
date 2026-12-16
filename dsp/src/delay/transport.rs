@@ -4,7 +4,6 @@ use super::{behind, retreat};
 use crate::{
     biquad::TransposedState,
     filters::{Bandpass, Coefficients},
-    resample::Interpolator,
 };
 
 const LENGTH: usize = 88200;
@@ -79,27 +78,5 @@ impl Track {
         let output = self.playback.bandpass(input, tuning.playback);
         self.playback.bound::<16>();
         output
-    }
-}
-
-#[derive(Debug, Default)]
-pub struct Playback {
-    clock: Interpolator,
-    smooth: [[f64; 3]; 2],
-}
-
-impl Playback {
-    pub fn configure(&mut self, scale: f64) {
-        self.clock.configure(scale);
-    }
-    pub fn advance(&mut self) -> bool {
-        self.clock.advance()
-    }
-    pub fn push(&mut self, frame: [f64; 2]) {
-        self.clock.push(frame);
-    }
-    pub fn frame(&mut self) -> [f64; 2] {
-        let frame = self.clock.frame();
-        std::array::from_fn(|ch| self.clock.smooth(frame[ch], &mut self.smooth[ch]))
     }
 }

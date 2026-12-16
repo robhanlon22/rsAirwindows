@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- At sample rates from 132.3 kHz to just below 176.4 kHz, 35 effects now play the intermediate samples of each ramp in order. This reduces high-frequency images. See the [full list and measurements](VALIDATION.md#three-frame-reconstruction) for Air2, BrightAmbience3, six Amp models and the other affected processors. Returning to a higher sample rate can no longer recall old audio from the interpolator.
+
 - **BrassRider** can no longer invert the signal after a dry passage. Dry/Wet now limits the output gain without changing the detector history. Recheck levels on sessions that automate the mix.
 - **PowerSag2** now tracks the full 16,384-sample window at maximum Range. Sustained sounds can be much quieter at that setting. Changing Range uses the actual recent samples. **PowerSag**, **Logical4**, **Cabs** and **BussColors4** now retire each level reading once as their buffers wrap.
 - **Melt** and **PurestEcho** no longer drop a sample at startup and on each delay wrap. Existing sessions may sound different, especially on transients. Melt also recovers from sustained overload that could turn its damping into runaway feedback.

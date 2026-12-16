@@ -4,7 +4,7 @@ mod edits;
 #[cfg(test)]
 mod tests;
 
-use crate::profile::Profile;
+use airwindows_validation::Profile;
 use std::io;
 
 const MATRIX_REVERBS: &[&str] = &[

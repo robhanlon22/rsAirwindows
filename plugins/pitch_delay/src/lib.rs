@@ -2,8 +2,9 @@
 #![forbid(unsafe_code)]
 use airwindows_dsp::{
     Descriptor, Kernel, Parameter, Precision,
-    delay::transport::{Playback, Track, Tuning},
+    delay::transport::{Track, Tuning},
     math, noise,
+    resample::Smoothed,
 };
 use std::f64::consts::TAU;
 
@@ -54,7 +55,7 @@ impl Heads {
 struct State {
     tracks: [Track; 2],
     heads: [Heads; 2],
-    playback: Playback,
+    playback: Smoothed,
     noise: noise::Stereo,
 }
 

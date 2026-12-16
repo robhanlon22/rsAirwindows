@@ -3,7 +3,7 @@
 
 use airwindows_dsp::{
     Descriptor, Kernel, Parameter, Precision, math, noise,
-    resample::Interpolator,
+    resample::Smoothed,
     reverb::StereoDelay,
     reverb::galactic::{Tank, chamber_lengths},
 };
@@ -27,8 +27,7 @@ struct State {
     tank: Tank,
     predelay: StereoDelay,
     previous: [[f64; 2]; 4],
-    interpolation: Interpolator,
-    smooth: [[f64; 3]; 2],
+    interpolation: Smoothed,
     noise: noise::Stereo,
 }
 
@@ -38,8 +37,7 @@ impl Default for State {
             tank: Tank::new([[9900; 4]; 3]),
             predelay: StereoDelay::new(99),
             previous: [[0.0; 2]; 4],
-            interpolation: Interpolator::default(),
-            smooth: [[0.0; 3]; 2],
+            interpolation: Smoothed::default(),
             noise: noise::Stereo::default(),
         }
     }
@@ -50,8 +48,7 @@ impl Kernel<4> for State {
         self.tank.reset();
         self.predelay.reset();
         self.previous = [[0.0; 2]; 4];
-        self.interpolation = Interpolator::default();
-        self.smooth = [[0.0; 3]; 2];
+        self.interpolation = Smoothed::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -84,10 +81,7 @@ impl Kernel<4> for State {
                 // Only the first and third feedback lines cross channels.
                 self.tank.cross_feedback(&[0, 2]);
             }
-            let frame = self.interpolation.frame();
-            let wet: [f64; 2] = std::array::from_fn(|ch| {
-                self.interpolation.smooth(frame[ch], &mut self.smooth[ch])
-            });
+            let wet = self.interpolation.frame();
             let mixed = std::array::from_fn(|ch| wet[ch] * wet_gain + dry[ch] * dry_gain);
             [*l, *r] = self.noise.output(mixed, precision);
         }

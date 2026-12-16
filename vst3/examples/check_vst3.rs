@@ -13,8 +13,9 @@ use std::mem::MaybeUninit;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
-use airwindows_catalog::CATALOG;
+use airwindows_catalog::{CATALOG, select};
 use airwindows_dsp::Descriptor;
+use airwindows_validation::RATES;
 use clap::Parser;
 use libloading::{Library, Symbol};
 use vst3::Steinberg::Vst::{
@@ -433,7 +434,7 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor) {
     // Exercise the untouched defaults before the processor retains a setup
     // choice. Flush each menu value, including the default, on the same instance.
     let check_setting = |setting| {
-        for rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
+        for rate in RATES.map(f64::from) {
             render(&component, desc, rate, Format::Separate32, setting);
             render(&component, desc, rate, Format::InPlace64, setting);
         }
@@ -521,7 +522,7 @@ struct Args {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let Args { root, effects } = Args::parse();
-    let selected = airwindows_catalog::select(&effects).map_err(|error| error.to_string())?;
+    let selected = select(&effects)?;
     let mut ids = HashSet::new();
     for desc in CATALOG {
         if !desc.id.starts_with("rs") {
@@ -538,6 +539,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         check_bundle(&root, desc)?;
         count += 1;
     }
-    println!("{count} VST3 bundles passed, 4 rates × 2 precisions");
+    println!(
+        "{count} VST3 bundles passed, {} rates × 2 precisions",
+        RATES.len()
+    );
     Ok(())
 }

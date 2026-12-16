@@ -26,8 +26,7 @@ struct State {
     delay: Delay<f64>,
     feedback: [f64; 2],
     filters: [TransposedState; 2],
-    smoothing: [[f64; 3]; 2],
-    interpolation: resample::Interpolator,
+    interpolation: resample::Smoothed,
     noise: noise::Stereo,
 }
 
@@ -66,14 +65,6 @@ impl State {
         });
         self.interpolation.push(echoes);
     }
-
-    fn smoothed_frame(&mut self) -> [f64; 2] {
-        let frame = self.interpolation.frame();
-        std::array::from_fn(|ch| {
-            self.interpolation
-                .smooth(frame[ch], &mut self.smoothing[ch])
-        })
-    }
 }
 
 impl Kernel<4> for State {
@@ -81,8 +72,7 @@ impl Kernel<4> for State {
         self.delay.reset();
         self.feedback = [0.; 2];
         self.filters = Default::default();
-        self.smoothing = [[0.; 3]; 2];
-        self.interpolation = resample::Interpolator::default();
+        self.interpolation = resample::Smoothed::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -103,8 +93,58 @@ impl Kernel<4> for State {
             if self.interpolation.advance() {
                 self.reflect(dry, &settings);
             }
-            let mixed = math::mix(dry, self.smoothed_frame(), wet);
+            let mixed = math::mix(dry, self.interpolation.frame(), wet);
             [*l, *r] = self.noise.output(mixed, precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DESCRIPTOR;
+    use std::f64::consts::TAU;
+
+    fn amplitude(samples: &[f64], frequency: f64, rate: f64) -> f64 {
+        let mut real = 0.;
+        let mut imaginary = 0.;
+        for (i, sample) in samples.iter().enumerate() {
+            let (sin, cos) = (TAU * frequency * i as f64 / rate).sin_cos();
+            real += sample * cos;
+            imaginary += sample * sin;
+        }
+        2. * real.hypot(imaginary) / samples.len() as f64
+    }
+
+    #[test]
+    fn three_frame_reconstruction_suppresses_both_images_of_a_tone() {
+        for rate in [132_300, 144_000] {
+            for single in [false, true] {
+                let mut effect = (DESCRIPTOR.create)();
+                // Start at the last tap with no feedback. One second lets
+                // both echoes arrive, then 10 ms spans whole cycles of
+                // the tone and of each image at these two sample rates.
+                let hz = rate as f64;
+                let mut left: Vec<_> = (0..rate + rate / 100)
+                    .map(|i| 0.5 * (TAU * 1_000. * i as f64 / hz).sin())
+                    .collect();
+                let mut right = left.clone();
+                let controls = [1., 0., 0., 1.];
+                for (l, r) in left.chunks_mut(127).zip(right.chunks_mut(127)) {
+                    if single {
+                        effect.process_f32(hz, &controls, l, r);
+                    } else {
+                        effect.process(hz, &controls, l, r);
+                    }
+                }
+                for tail in [&left[rate..], &right[rate..]] {
+                    let tone = amplitude(tail, 1_000., hz);
+                    assert!((0.49..0.51).contains(&tone));
+                    for image in [hz / 3. - 1_000., hz / 3. + 1_000.] {
+                        let relative = amplitude(tail, image, hz) / tone;
+                        assert!(relative < 0.0003, "{rate} Hz, {image} Hz image {relative}");
+                    }
+                }
+            }
         }
     }
 }

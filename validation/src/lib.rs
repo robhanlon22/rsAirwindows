@@ -1,22 +1,34 @@
-//! Keep corrected and upstream renders separate for each processing precision.
+//! Test rates and on-disk C++ reference profiles shared by the validation tools.
+#![forbid(unsafe_code)]
+
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
 
+/// Exercise each reconstruction period, including the three-frame
+/// interval between 132.3 and 176.4 kHz. Both native hosts and both
+/// sample comparison tools use the same rates.
+pub const RATES: [u32; 5] = [44_100, 48_000, 96_000, 132_300, 192_000];
+
+/// Select a reference set by precision and whether DSP fixes are applied.
 #[derive(clap::Args, Debug, Copy, Clone, Default, PartialEq, Eq)]
-pub(super) struct Profile {
+pub struct Profile {
     /// Use upstream references without the fork's corrections.
     #[arg(long)]
-    pub(super) upstream: bool,
+    pub upstream: bool,
     /// Use single-precision VST references. The default covers double-precision VST and native AU.
     #[arg(long = "f32")]
-    pub(super) single: bool,
+    pub single: bool,
 }
 
 impl Profile {
     /// Readers hold a shared lock for the entire comparison. The generator
     /// holds the exclusive lock until it publishes the completed manifest.
-    pub(super) fn lock_file(self) -> io::Result<File> {
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error if the lock file cannot be opened or created.
+    pub fn lock_file(self) -> io::Result<File> {
         let path = self.dir().join("render.lock");
         OpenOptions::new()
             .create(true)
@@ -27,7 +39,8 @@ impl Profile {
             .map_err(path_error(&path))
     }
 
-    pub(super) fn dir(self) -> &'static Path {
+    /// Directory dedicated to this combination of precision and corrections.
+    pub fn dir(self) -> &'static Path {
         Path::new(match (self.single, self.upstream) {
             (false, false) => "target/reference",
             (false, true) => "target/reference-upstream",
@@ -37,6 +50,7 @@ impl Profile {
     }
 }
 
-pub(super) fn path_error(path: &Path) -> impl FnOnce(io::Error) -> io::Error + '_ {
+/// Include the path and keep the original error kind in I/O diagnostics.
+pub fn path_error(path: &Path) -> impl FnOnce(io::Error) -> io::Error + '_ {
     move |error| io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
