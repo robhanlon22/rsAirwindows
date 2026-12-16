@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Point** at center now passes the trimmed input immediately, including after a single sample at center. Expansion gain above 2× now approaches 4× smoothly. Input Trim remains independent. Recheck transients in sessions that used extreme expansion.
+- **ConsoleX2Pre** keeps the full range of clean Trim. When stacked boosts push a sample above 8× full scale, the output now bends toward 16×. Both effects can still overload the next processor.
+
 - **ResEQ** now tunes the full response in 30 samples. **PocketVerbs** starts with both banks set to the chosen Size, then retunes one stage per sample. Continuous Size changes no longer leave 25 stages behind, and a move that keeps a delay at the same length preserves its echoes. Existing sessions can sound different at the start of a note or during automation.
 - **PurestWarm2**, **Surge**, **SurgeMono**, **OneCornerClip** and **kCosmos** now carry their filter, detector, clipping or reverb history across buffers. **Fracture2** holds a steady Drive exactly, even at maximum Fractre. Changing the host buffer size could previously alter these sounds with the controls held still.
 - **OneCornerClip** now passes unclipped stereo input unchanged at 0 dB and uses the intended curve at the default Voicing. Recheck clips in sessions that use these settings.

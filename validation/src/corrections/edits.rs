@@ -9,6 +9,7 @@ pub(super) fn for_processor(name: &str) -> impl Iterator<Item = &'static Edit> {
         block_state(name),
         reconstruction(name),
         envelopes(name),
+        overload(name),
         delays(name),
         quiet_inputs(name),
         signal_history(name),
@@ -584,6 +585,56 @@ fn timing(name: &str) -> &'static [Edit] {
 }
 
 // Keep amplitude-dependent processing in the intended signal domain.
+fn overload(name: &str) -> &'static [Edit] {
+    match name {
+        // Reset both alternating lanes even when a single sample
+        // separates expansion from compression.
+        "Point" => &[
+            (
+                "inputSampleL *= nibnobFactor;",
+                r"if (B == 0.5f) {
+                    nobAL = nibAL;
+                    nobBL = nibBL;
+                    nibnobFactor = 1.0;
+                } else if (nibnobFactor > 2.0) nibnobFactor = 4.0 - 4.0 / nibnobFactor;
+                inputSampleL *= nibnobFactor;",
+            ),
+            (
+                "inputSampleR *= nibnobFactor;",
+                r"if (B == 0.5f) {
+                    nobAR = nibAR;
+                    nobBR = nibBR;
+                    nibnobFactor = 1.0;
+                } else if (nibnobFactor > 2.0) nibnobFactor = 4.0 - 4.0 / nibnobFactor;
+                inputSampleR *= nibnobFactor;",
+            ),
+            (
+                "*out1 = inputSampleL;",
+                "*out1 = A == 0.5f && B == 0.5f ? *in1 : inputSampleL;",
+            ),
+            (
+                "*out2 = inputSampleR;",
+                "*out2 = A == 0.5f && B == 0.5f ? *in2 : inputSampleR;",
+            ),
+        ],
+        "ConsoleX2Pre" => &[
+            (
+                "inputSampleL = inputSampleL * gain;",
+                r"inputSampleL *= gain;
+                if (fabs(inputSampleL) > 8.0)
+                    inputSampleL = copysign(16.0 - 64.0 / fabs(inputSampleL), inputSampleL);",
+            ),
+            (
+                "inputSampleR = inputSampleR * gain;",
+                r"inputSampleR *= gain;
+                if (fabs(inputSampleR) > 8.0)
+                    inputSampleR = copysign(16.0 - 64.0 / fabs(inputSampleR), inputSampleR);",
+            ),
+        ],
+        _ => &[],
+    }
+}
+
 fn levels(name: &str) -> &'static [Edit] {
     match name {
         // The offline reference can convert the whole buffer on a scale

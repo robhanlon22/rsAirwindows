@@ -2,6 +2,14 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Expansion and stacked gain
+
+The [overload tests](catalog/tests/overload.rs) cover the first transient, reset, moderate expansion, clean trim and returning to center for a single frame with either detector active. At 44.1 kHz, with a first input of 0.25, 0 dB trim, maximum Point and minimum Reaction Speed, Point produced 249.997 before the change and 0.999 after it. With the same input and maximum Trim, four EQ boosts, minimum Thresh, maximum Attack and maximum Fader, ConsoleX2Pre produced 1,152 before and 15.944 after.
+
+The shared [curve](dsp/src/clip.rs) stays linear up to a positive knee, then approaches twice the knee with matching slope at the join. Point applies it to the detector ratio with a knee of 2. ConsoleX2Pre applies it to the signed output with a knee of 8. These are deliberate changes to high-gain sounds. **Neither guarantees output below full scale.**
+
+In an offline stress test at 44.1, 96 and 192 kHz, blocks of 1 to 257 frames alternated control extremes or jumped between random values, defaults and endpoints. The input peaked at 0.25. Across both precisions Point's highest output fell from 841.07 to 3.83, ConsoleX2Pre's from 2,102.6 to 15.97. After 1,337,328 silent frames with controls back at defaults, peaks in the last 101 blocks were below 0.000000051. The optimized comparison with the previous revision changed 20 of 5,700 renders, all confined to these two effects. All latency values matched.
+
 ## Retuning across host buffers
 
 ResEQ and PocketVerbs used to count host calls to update their response. In [the same passage](catalog/tests/continuity.rs) played in one-frame and 1,024-frame blocks, the first differences occurred at offsets 3 and 4. All three new tests failed against the previous revision. Both precisions now match exactly with 1, 31, 257 and 1,024 frames, including Size moves during a pending change in each of the six reverb modes.
@@ -282,7 +290,7 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 All 5,535 cases passed in the debug build. Only PowerSag2 had any rounding difference, with a peak of `2.2204e-16` between the tree of partial sums and the independent linear sum in the C++ test host. The tests cover 44.1 kHz with defaults, 48, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 89 effects in the double and AU profile and 89 in the single profile, 93 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 90 effects in the double and AU profile and 90 in the single profile, 94 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 
