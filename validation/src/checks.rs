@@ -49,27 +49,36 @@ fn bundle_directory(format: &str) -> PathBuf {
         .join(format)
 }
 
+// Match the host precision and drop signed zeros and subnormals.
+// Leave NaN and infinity visible to Case::measure, even when a finite
+// kernel sample overflows during conversion to the host format.
+fn round_float(left: &mut [f64], right: &mut [f64]) {
+    for sample in left.iter_mut().chain(right) {
+        let value = *sample as f32;
+        *sample = if value == 0. || value.is_subnormal() {
+            0.
+        } else {
+            f64::from(value)
+        };
+    }
+}
+
 fn expected(case: &Case<'_>, desc: &Descriptor) -> io::Result<Vec<u8>> {
     let mut kernel = (desc.create)();
     let run = |effect: &mut dyn airwindows_dsp::Effect| {
         case.measure(|rate, controls, left, right| {
             if case.single {
-                effect.process_f32(rate, controls, left, right);
+                // The public process_f32 method substitutes silence for
+                // invalid output. Observe the kernel before that safeguard.
+                round_float(left, right);
+                effect.process_widened_f32(rate, controls, left, right);
+                round_float(left, right);
             } else {
                 effect.process(rate, controls, left, right);
-            }
-            // The adapters emit positive zero for either sign of zero
-            // and for subnormal output in the selected host format.
-            // Keep nonfinite results visible to the schedule's check.
-            for sample in left.iter_mut().chain(right) {
-                if *sample == 0.0
-                    || if case.single {
-                        (*sample as f32).is_subnormal()
-                    } else {
-                        sample.is_subnormal()
+                for sample in left.iter_mut().chain(right) {
+                    if *sample == 0. || sample.is_subnormal() {
+                        *sample = 0.;
                     }
-                {
-                    *sample = 0.0;
                 }
             }
             Ok(desc.configured_latency(rate, |i| controls[i]))
@@ -216,4 +225,48 @@ macro_rules! processor_tests {
             );
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airwindows_dsp::{Kernel, Metadata, Precision};
+
+    #[test]
+    fn float_conversion_drops_subnormals_but_exposes_invalid_samples() {
+        let mut left = [-0., f64::from(f32::from_bits(1)), 0.1];
+        let mut right = [f64::NAN, f64::INFINITY, -f64::MAX];
+        round_float(&mut left, &mut right);
+        assert_eq!(left.map(f64::to_bits), [0, 0, f64::from(0.1_f32).to_bits()]);
+        assert!(right[0].is_nan());
+        assert_eq!(right[1], f64::INFINITY);
+        assert_eq!(right[2], f64::NEG_INFINITY);
+    }
+
+    #[derive(Default)]
+    struct Overflow;
+    impl Kernel<0> for Overflow {
+        fn render(&mut self, _: Precision, _: f64, _: &[f32; 0], left: &mut [f64], _: &mut [f64]) {
+            // Finite in the kernel, infinite at the float boundary.
+            left[0] = f64::MAX;
+        }
+    }
+
+    #[test]
+    fn float_overflow_cannot_pass_as_matching_silence() {
+        let desc = Descriptor::stereo::<Overflow, _>(Metadata::stereo("Overflow", "rstOvf", &[]));
+        let case = Case {
+            desc: &desc,
+            rate: 44_100,
+            single: true,
+            blocks: 1,
+        };
+        let error =
+            expected(&case, &desc).expect_err("the native host would write zero for this overflow");
+        assert!(
+            error
+                .to_string()
+                .contains("nonfinite at 44100 Hz, block 0, frame 0")
+        );
+    }
 }

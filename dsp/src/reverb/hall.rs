@@ -266,3 +266,24 @@ impl<P: Profile> Kernel<5> for Hall<P> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Bass;
+
+    #[test]
+    fn sub_bass_recovers_from_a_sustained_overload() {
+        // A 4,096 burst with a send near 0.002 reaches about 8 at
+        // the filter. Check its output before a host can silence it.
+        for level in [8., -8.] {
+            let mut bass = Bass::default();
+            for _ in 0..8192 {
+                assert!(bass.extract(level).is_finite());
+            }
+            for _ in 0..8192 {
+                assert!(bass.extract(0.).is_finite());
+            }
+            assert_eq!(bass.extract(0.), 0.);
+        }
+    }
+}

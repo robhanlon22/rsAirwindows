@@ -16,6 +16,13 @@ struct IndexedEffect : AUEffectBase {
 };
 
 int main() {
+    assert((referenceHeader<AudioEffectX, false>("LeftoMono", false) ==
+            "AWREF1 vst64 corrected LeftoMono\n"));
+    assert((referenceHeader<AudioEffectX, true>("RightoMono", true) ==
+            "AWREF1 vst32 upstream RightoMono\n"));
+    assert((referenceHeader<Stereo<IndexedEffect>, false>("BiquadStereo", false) ==
+            "AWREF1 au corrected BiquadStereo\n"));
+
     // Some processors calculate coefficients before the host can set the rate.
     initialRate = 48000;
     AudioEffectX vst(nullptr, 0, 0);

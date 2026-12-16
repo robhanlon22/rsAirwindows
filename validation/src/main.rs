@@ -58,7 +58,17 @@ impl<'a> Comparison<'a> {
         }
     }
 
-    fn compare(&mut self, data: &[u8], mode: RenderMode, rates: &[u32]) -> io::Result<Stats> {
+    fn compare(&mut self, file: &[u8], mode: RenderMode, upstream: bool) -> io::Result<Stats> {
+        let data = fixture::payload(file, self.effect.name, mode, upstream)?;
+        self.compare_blocks(data, mode, &RATES)
+    }
+
+    fn compare_blocks(
+        &mut self,
+        data: &[u8],
+        mode: RenderMode,
+        rates: &[u32],
+    ) -> io::Result<Stats> {
         let cases = fixture::parse(self.effect, data, rates)?;
         if mode != RenderMode::Double && self.component.is_none() {
             self.component = Some(AudioUnit::load(self.effect).map_err(io::Error::other)?);
@@ -291,7 +301,9 @@ fn main() -> io::Result<ExitCode> {
         let path = dir.join(format!("{name}.bin"));
         let data = fs::read(&path).map_err(path_error(&path))?;
         // Isolate each processor so one panic still leaves a full failure report.
-        match std::panic::catch_unwind(|| Comparison::new(effect).compare(&data, mode, &RATES)) {
+        match std::panic::catch_unwind(|| {
+            Comparison::new(effect).compare(&data, mode, profile.upstream)
+        }) {
             Ok(Ok(stats)) => {
                 total.cases += stats.cases;
                 total.frames += stats.frames;
@@ -448,22 +460,61 @@ mod tests {
         }
     }
 
+    #[test]
+    fn rejects_incompatible_references_before_loading_a_host() {
+        let mut comparison = Comparison::new(mono());
+        for header in [
+            "",
+            "AWREF1 vst32 corrected LeftoMon",
+            "AWREF1 vst32 corrected LeftoMono",
+            "AWREF1 vst32 corrected RightoMono\n",
+            "AWREF1 vst64 corrected LeftoMono\n",
+            "AWREF1 au corrected LeftoMono\n",
+            "AWREF1 vst32 upstream LeftoMono\n",
+            "AWREF2 vst32 corrected LeftoMono\n",
+        ] {
+            let bytes = [header.as_bytes(), &fixture(0.25)].concat();
+            let error = comparison
+                .compare(&bytes, RenderMode::Single, false)
+                .expect_err("incompatible reference");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert!(error.to_string().contains("reference header"));
+            assert!(error.to_string().contains("make-reference"));
+            assert!(comparison.component.is_none());
+        }
+    }
+
+    #[test]
+    fn strips_only_the_header_written_by_each_reference_host() {
+        use RenderMode::{AudioUnit, Double, Single};
+        let body = fixture(0.25);
+        for (mode, upstream, header) in [
+            (Double, false, "AWREF1 vst64 corrected LeftoMono\n"),
+            (Single, true, "AWREF1 vst32 upstream LeftoMono\n"),
+            (AudioUnit, false, "AWREF1 au corrected LeftoMono\n"),
+        ] {
+            let bytes = [header.as_bytes(), &body].concat();
+            let payload = super::fixture::payload(&bytes, mono().name, mode, upstream).unwrap();
+            assert_eq!(payload, body);
+        }
+    }
+
     fn check_block(effect: &Metadata, data: &[u8], mode: RenderMode) -> io::Result<super::Stats> {
-        Comparison::new(effect).compare(data, mode, &[44_100])
+        Comparison::new(effect).compare_blocks(data, mode, &[44_100])
     }
 
     #[test]
     fn outdated_or_repeated_rates_cannot_count_as_full_coverage() {
         let data = fixture(0.25);
         let err = Comparison::new(mono())
-            .compare(&data, RenderMode::Double, &super::RATES)
+            .compare_blocks(&data, RenderMode::Double, &super::RATES)
             .expect_err("a previous reference file needs regeneration");
         assert!(err.to_string().contains("make-reference"));
         let mut repeated = data.clone();
         repeated[..4].copy_from_slice(&2u32.to_le_bytes());
         repeated.extend_from_slice(&data[8..]);
         let err = Comparison::new(mono())
-            .compare(&repeated, RenderMode::Double, &[44_100, 132_300])
+            .compare_blocks(&repeated, RenderMode::Double, &[44_100, 132_300])
             .expect_err("the second case must exercise the three-frame clock");
         assert!(err.to_string().contains("132300"));
     }
@@ -564,12 +615,12 @@ mod tests {
             RenderMode::AudioUnit,
         ] {
             let passing = comparison
-                .compare(&fixture(0.25), mode, &[44_100])
+                .compare_blocks(&fixture(0.25), mode, &[44_100])
                 .expect("the fixture contains a complete stereo block");
             assert_eq!((passing.frames, passing.failed, passing.peak), (1, 0, 0.0));
             for bad_sample in [-0.5, f64::INFINITY, f64::NAN] {
                 let failing = comparison
-                    .compare(&fixture(bad_sample), mode, &[44_100])
+                    .compare_blocks(&fixture(bad_sample), mode, &[44_100])
                     .expect(
                         "an incorrect sample should count as a difference, not a malformed block",
                     );
