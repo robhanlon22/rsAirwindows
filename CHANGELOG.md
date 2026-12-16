@@ -297,6 +297,7 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 ### Build and verification
 
+- Native verification now fails when a kernel's output overflows a float. It also checks that the hall reverbs still produce a tail after overload.
 - The C++ comparator checks each reference file's processor, render format and correction profile before loading the plug-in. Regenerate older reference files with `make-reference`.
 
 - The C++ comparison checks the complete VST and MacAU inventories. Native tests verify precision across delayed bypass transitions and a filter’s response to fresh input after rapid automation. The Rust timing tool excludes activation and measures one latency check per block.
