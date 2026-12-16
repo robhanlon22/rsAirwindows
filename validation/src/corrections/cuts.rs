@@ -6,14 +6,18 @@ use std::{fmt::Write as _, io};
 pub(super) enum Filter {
     Bass,
     Angle,
+    Clip,
     Fixed,
     Variable,
     Guitar,
+    DeEsser,
 }
 
 pub(super) fn filter(name: &str) -> Option<Filter> {
     match name {
         "AngleFilter" => Some(Filter::Angle),
+        "ADClip7" => Some(Filter::Clip),
+        "DeEss" | "DeBess" => Some(Filter::DeEsser),
         "RetroBass" | "ConsoleR" | "ConsoleRMono" => Some(Filter::Bass),
         "Cabs2" | "ConsoleX2Pre" | "ConsoleX2Channel" | "ConsoleHChannel" | "ConsoleHPre" => {
             Some(Filter::Fixed)
@@ -39,6 +43,16 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         return discharge(name, source, "rbSampleL = (rbSampleL *", amount, states);
     }
 
+    if matches!(kind, Filter::Clip) {
+        let states = ["iirLowsAL", "iirLowsAR", "iirLowsBL", "iirLowsBR"];
+        return discharge(
+            name,
+            source,
+            "iirLowsAL = (iirLowsAL *",
+            "calibsubs",
+            states.into_iter().map(String::from),
+        );
+    }
     if matches!(kind, Filter::Angle) {
         for ch in channels.chars() {
             let angle = format!("iirAngle{ch}[count]");
@@ -51,6 +65,18 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 "fmax(primary,FT)",
                 states.into_iter(),
             )?;
+        }
+        return Ok(());
+    }
+    if matches!(kind, Filter::DeEsser) {
+        // Each phase updates only its own low-pass state. Use the
+        // unmodulated cutoff, even when the input exceeds unity.
+        for phase in ['A', 'B'] {
+            for ch in channels.chars() {
+                let state = format!("iirSample{phase}{ch}");
+                let marker = format!("{state} = ({state} *");
+                discharge(name, source, &marker, "iirAmount", std::iter::once(state))?;
+            }
         }
         return Ok(());
     }

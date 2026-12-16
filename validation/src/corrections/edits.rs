@@ -198,6 +198,31 @@ fn reconstruction(name: &str) -> &'static [Edit] {
 
 fn envelopes(name: &str) -> &'static [Edit] {
     match name {
+        // The double path supplies the stereo detector to both methods.
+        // Delay only the mirror write, so the outgoing tap remains available
+        // at width 5000 even as the current sample enters the running sum.
+        "Compresaturator" => &[
+            (
+                "dL[dCount + 5000] = dL[dCount] = overspill * satComp;",
+                "const double tapLimit = std::numeric_limits<float>::max(); dL[dCount] = std::clamp(overspill * satComp, -tapLimit, tapLimit);",
+            ),
+            (
+                "if (padFactorL < 0) padFactorL = 0;",
+                "dL[dCount + 5000] = dL[dCount]; if (padFactorL < 0) padFactorL = 0;",
+            ),
+            (
+                "dR[dCount + 5000] = dR[dCount] = overspill * satComp;",
+                "dR[dCount] = std::clamp(overspill * satComp, -tapLimit, tapLimit);",
+            ),
+            (
+                "if (padFactorR < 0) padFactorR = 0;",
+                "dR[dCount + 5000] = dR[dCount]; if (padFactorR < 0) padFactorR = 0;",
+            ),
+        ],
+        "LRConvolve3" => &[(
+            "modulate = (iirSample*smooth)+(modulate*(1.0-smooth));",
+            "modulate = (iirSample*smooth)+(modulate*(1.0-smooth)); iirSample = modulate;",
+        )],
         "CStrip" | "CStrip2" => &[
             (
                 "targetposL += (inputpos * remainder);",
@@ -411,7 +436,7 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         "PointyGuitar" | "PunchyGuitar" | "ChimeyGuitar" | "ChimeyDeluxe" | "ChimeyGuitar2"
         | "PointyDeluxe" | "PointyDeluxe2" | "PunchyDeluxe" | "PunchyDeluxe2" | "ZLowpass"
         | "ZNotch" | "ZHighpass" | "ZBandpass" | "XRegion" | "ZRegion" | "ZRegion2"
-        | "ZBandpass2" | "ZHighpass2" | "ZLowpass2" | "ZNotch2" => &[
+        | "ZBandpass2" | "ZHighpass2" | "ZLowpass2" | "ZNotch2" | "LRConvolve3" => &[
             (
                 "inputSampleL = fpdL * 1.18e-17;",
                 "inputSampleL = fpdL * 1.18e-37;",
@@ -595,6 +620,16 @@ fn channels(name: &str) -> &'static [Edit] {
             "int console = (int)(A*11.999);",
         )],
         "DeBess" => &[
+            // Retain all 40 samples and explicitly terminate the
+            // current window. Keep the upstream slope calculations.
+            (
+                "for (int x = sharpness; x > 0; x--)",
+                "for (int x = 40; x > 0; x--)",
+            ),
+            (
+                "mL[1] = (sL[1]-sL[2])",
+                "mL[(int)sharpness] = mR[(int)sharpness] = 0.0; mL[1] = (sL[1]-sL[2])",
+            ),
             (
                 "if (ratioAL > 1.0) inputSampleL = iirSampleBL+",
                 "if (ratioBL > 1.0) inputSampleL = iirSampleBL+",

@@ -99,21 +99,34 @@ fn compressor_edits_require_ordered_markers() {
     let mut malformed = paths(name, &format!("{end} {start}"), &format!("{start} {end}"));
     assert!(apply_corrections(name, &mut malformed).is_err());
 
-    let double = format!("{start} dCount--; {end}");
-    let mut source = paths(
-        name,
-        &format!("int widestRange = C*C*C*5000; {start} //end pad R\n{end} dither"),
-        &double,
+    let double = format!(
+        "{start}
+        dL[dCount + 5000] = dL[dCount] = overspill * satComp;
+        padFactorL -= dL[dCount+lastWidthL];
+        if (padFactorL < 0) padFactorL = 0;
+        dR[dCount + 5000] = dR[dCount] = overspill * satComp;
+        padFactorR -= dR[dCount+lastWidthR];
+        if (padFactorR < 0) padFactorR = 0;
+        dCount--; {end}"
     );
+    let single = format!("int widestRange = C*C*C*5000; {start} //end pad R\n{end} dither");
+    let mut source = paths(name, &single, &double);
     apply_corrections(name, &mut source).expect("both ordered envelope blocks are present");
-    assert_eq!(
-        source,
-        paths(
-            name,
-            &format!("int widestRange = C*C*5000; {double} dither"),
-            &double
-        )
-    );
+    let (_, single_method, double_method) = vst_methods(name, &source).unwrap();
+    assert!(single_method.contains("int widestRange = C*C*5000;"));
+    assert!(single_method.contains("dither"));
+    for method in [single_method, double_method] {
+        for lane in ['L', 'R'] {
+            let subtract = format!("padFactor{lane} -= d{lane}[dCount+lastWidth{lane}];");
+            let mirror = format!("d{lane}[dCount + 5000] = d{lane}[dCount];");
+            assert!(method.find(&subtract).unwrap() < method.find(&mirror).unwrap());
+        }
+    }
+    let missing = double.replace("if (padFactorR < 0)", "if (changed)");
+    let mut source = paths(name, &single, &missing);
+    let original = source.clone();
+    assert!(apply_corrections(name, &mut source).is_err());
+    assert_eq!(source, original);
 }
 
 #[test]
@@ -728,4 +741,34 @@ fn bright_ambience_requires_all_bank_conversions_in_both_methods() {
     let before = missing.clone();
     assert!(apply_corrections(name, &mut missing).is_err());
     assert_eq!(before, missing);
+}
+
+#[test]
+fn de_essers_match_each_filter_lane_in_each_precision() {
+    use std::fmt::Write as _;
+    for name in ["DeBess", "DeEss"] {
+        assert!(needs_correction(name, Profile::default()));
+        assert!(!needs_correction(
+            name,
+            Profile {
+                upstream: true,
+                ..Profile::default()
+            }
+        ));
+        let mut method = edits::for_processor(name)
+            .map(|&(old, _)| old)
+            .collect::<Vec<_>>()
+            .join("\n");
+        for lane in ["AL", "AR", "BL", "BR"] {
+            write!(method, "\niirSample{lane} = (iirSample{lane} *").unwrap();
+        }
+        let mut valid = paths(name, &method, &method);
+        apply_corrections(name, &mut valid).unwrap();
+        assert_eq!(valid.matches("const double keep =").count(), 8);
+        let short = method.replace("iirSampleBR = (iirSampleBR *", "missing");
+        let mut broken = paths(name, &method, &short);
+        let before = broken.clone();
+        assert!(apply_corrections(name, &mut broken).is_err());
+        assert_eq!(broken, before);
+    }
 }

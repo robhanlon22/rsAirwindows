@@ -64,6 +64,60 @@ fn a_clipped_attack_drives_enhancement_at_every_write_position() {
 }
 
 #[test]
+fn adclip7_releases_bass_when_enhance_closes() {
+    for render in [Vst3::process, Vst3::process_f32] {
+        for rate in [44_100., 192_000.] {
+            for enhance in [0., 0.00001] {
+                let mut p = load_small(find("ADClip7"));
+                // Turn down Enhance immediately after the first bass tap.
+                let mut remaining = (612. * rate / 44_100.) as usize + 2;
+                let mut first = true;
+                while remaining > 0 {
+                    let n = remaining.min(1024);
+                    let mut left = [0.; 1024];
+                    if first {
+                        left[0] = 2.;
+                        first = false;
+                    }
+                    render(
+                        &mut p,
+                        rate,
+                        &[0., 1., 1., 1.],
+                        &mut left[..n],
+                        &mut [0.; 1024][..n],
+                    );
+                    remaining -= n;
+                }
+                let mut left = [0.; 1024];
+                let mut right = [0.; 1024];
+                for block in 0..8 {
+                    left.fill(0.);
+                    right.fill(0.);
+                    render(&mut p, rate, &[0., 1., enhance, 1.], &mut left, &mut right);
+                    if block == 0 {
+                        assert!(left[0] < -0.00009, "the tail should fade, got {}", left[0]);
+                    }
+                    assert!(right.iter().all(|x| x.abs() < 1e-6));
+                }
+                assert!(
+                    left.iter().all(|x| x.abs() < 1e-6),
+                    "{rate}, Enhance {enhance}, Clips {}",
+                    left[1023]
+                );
+                left.fill(0.);
+                right.fill(0.);
+                render(&mut p, rate, &[0., 1., 1., 0.], &mut left, &mut right);
+                assert!(
+                    left.iter().all(|x| x.abs() < 1e-6),
+                    "{rate}, Enhance {enhance}, Normal {}",
+                    left[0]
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn boost_cannot_poison_the_adclip7_enhancement_filters() {
     for single in [false, true] {
         let mut left = vec![0.; 8192];

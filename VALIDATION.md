@@ -2,6 +2,23 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Compresaturator at maximum Expand
+
+The [native check](validation/host/tests/native/envelopes.rs) gives the detector 40,000 frames at full Expand with Clamp off. It then raises Clamp and feeds in two 0.75 samples in separate buffers. Both used to give 0.68163876. The second sample now gives 0.68142540 in double precision as the first peak starts to reduce gain.
+
+The [window tests](plugins/compresaturator/src/lib.rs) exercise growth, shrinkage, full-width replacement and reset in place. On shrinkage the detector must subtract two outgoing taps before it overwrites the first one. The corrected C++ comparison delays the mirrored write. Rust uses one copy of the history.
+
+## Trigger and clip tails
+
+- [LRConvolve3](validation/host/tests/native/envelopes.rs) used to hold the highest trigger indefinitely. With Smooth at maximum and a 0.5 carrier at 44.1 kHz, a single full-scale trigger left the output at 0.5 throughout the following silence. The gate now follows the decaying envelope. Its magnitude stays below 1e-10 after 128 silent frames with either input muted. The tests cover channel reversal and a host block boundary.
+- [ADClip7](validation/host/tests/native/delay_history.rs) used to hold the first bass tap at −0.00010227 in Clips mode with Enhance off. The test checks the initial fade, both filter states after 8,192 frames, and the return to Normal mode at 44.1 and 192 kHz. A separate impulse test still checks the active treble response across a wrap.
+
+## DeBess and DeEss
+
+The [native checks](validation/host/tests/native/de_essers.rs) put a 0.5 sample through both phases, close the filter for 8,192 frames and raise Intense on a new note. At 44.1 kHz the first output used to be 0.49908 in DeBess and 0.24950 in DeEss. Both phases now match a fresh input to within 0.000001 at 44.1 and 192 kHz. DeEss uses the Freq setting to detect a closed filter. Peaks above unity can still reverse the filter weight.
+
+The [DeBess detector test](plugins/de_bess/src/lib.rs) recalculates every slope from 40 samples while the active width changes. The rolling version must match exactly. The native tests also check a falling Sharp on a flat input and a return to full width after silence. Only the first sample of the flat pair has a new edge.
+
 ## DeRez4 and DeRez5
 
 In the [native tests](validation/host/tests/native/de_rez.rs), reopening the sample clock, Bright or Bassis after 2,048 idle frames used to replay an earlier 0.5 impulse. Peaks reached 1.0 in DeRez4 and 0.5 in DeRez5. All six paths now stay below 0.000001. Both sides retain their previous response at 2,047 frames. A separate test keeps DownRez at 0.01 for 4,096 frames and confirms the deliberately held sample survives.
@@ -832,7 +849,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 227 effects in the double and AU profile and 219 in the single profile, 231 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 228 effects in the double and AU profile and 220 in the single profile, 232 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

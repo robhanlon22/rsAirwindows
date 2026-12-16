@@ -108,7 +108,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Pockey | Remove the tiny positive input on silence before µ-law encoding. Keep the original quantization loop and held samples. |
 | ADClip8 | Retain the six C++ clipping stages and overshoot calculation. Delay the output of shorter paths and apply controls according to the age of each frame. |
 | Pop2 | Keep the previous dry sample at every mix setting, including full wet. |
-| ADClip7 | Preserve the first clipped transient across startup and each write wrap. Allow headroom for the second difference in the Float32 enhancement history. |
+| ADClip7 | Preserve the first clipped transient across startup and each write wrap. Allow headroom for the second difference in the Float32 enhancement history. Release both bass filters near zero Enhance. |
 | AngleFilter, ChimeyGuitar, Dattorro, DeBez, DeRez3, Donut, Fracture2, Galactic2, Pear2, Pockey, PurestDualPan, RingModulator, RingModulatorMono, Stonefire, Suzan, TakeCare and ZAcidLowpass | Apply the original control calculations immediately on the first nonempty buffer. Preserve interpolation for subsequent blocks. |
 | AverMatrix | All ten taps contribute at maximum width. A short average still records the nine preceding samples. Dry gain stays at unity when the wet signal is inverted. |
 | ToTape9Mono | Apply Input once before emphasis. The upstream mono AU also applies it after hysteresis. Compare the two [input gain curves](../validation/host/tests/native/precision.rs) with Flutter and HeadBmp off. |
@@ -130,7 +130,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ChimeyGuitar, ChimeyGuitar2, PointyGuitar and PunchyGuitar | Discharge the position and angle in each channel's bass and treble loops as the cutoff coefficient approaches zero. |
 | DigitalBlack, PointyGuitar and PunchyGuitar | Let a positive attack open the gate before the first negative half-cycle. Preserve each channel’s measured release time. |
 | ChimeyGuitar, ChimeyGuitar2, ChimeyDeluxe, PointyGuitar, PunchyGuitar, PointyDeluxe, PointyDeluxe2, PunchyDeluxe and PunchyDeluxe2 | Reduce the input noise floor before high gain. Preserve output dither and random draw order. |
-| Compresaturator | The 32-bit path updates each compression envelope separately before advancing the buffer index. It retains its dither and uses the square law shown by Expand. |
+| Compresaturator | The 32-bit path updates each compression envelope separately before advancing the buffer index. It retains its dither and uses the square law shown by Expand. At both precisions, bound each float tap and delay its mirror write until the oldest taps have been removed. |
 | Console6Channel, Console8 outputs and Lite variants, Console9 including mono, ConsoleLA, ConsoleMC, ConsoleMD, ConsoleH, ConsoleX, ConsoleX2 and X2Buss | Initialize block ramps at the loaded levels, pan and filter settings. A muted preset stays quiet from the first sample. |
 | ConsoleR, ConsoleRMono and RetroBass | Taper the release of the stored low-frequency signal to zero at a coefficient of 0.00002. |
 | HipCrush, ConsoleHChannel and ConsoleHPre | Decode both integrators on each frequency or resonance change, then reproject them into both band-pass sections. After 256 frames of digital silence per channel, fade quantized drive over 512 frames. |
@@ -140,7 +140,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ConsoleX3 and ConsoleX3Mono | Follow the smoothed threshold and dry mix at each sample, including the threshold used to limit the detector. |
 | ConsoleR and ConsoleRMono | Clamp the difference between the dry and shaped signals to ±1 before updating the console correction history, in both modes. |
 | Creature, XBandpass and XLowpass | Preserve digital silence on input so the feedback stages cannot start oscillating from denormal noise. All three clear tiny values in the cascade. On sustained silence XLowpass gradually reduces excess loop gain. |
-| DeBess | The second phase checks its own gain ratio on each channel. |
+| DeBess | Check each phase's gain ratio, shift all 40 input samples and zero the difference outside the active window. Rust keeps the adjacent slope products in a ring. |
+| LRConvolve3 | Feed the smoothed trigger level back to the next sample. Reduce the denormal guard before the square root. |
+| DeBess and DeEss | Release both phases at near-zero cutoff. DeEss takes the cutoff before the signed input modulation. |
 | DeRez and DeRez2 | Feed the original input to the sample clock. Even a tiny positive offset could round up to a full step while resolution was smoothing. |
 | Dirt, Edge, Highpass2 and Lowpass2 | Allow exactly zero cutoff and decay stored values. The two cascades also release when the input-dependent coefficient hits its floor. In Lowpass2 remove the extra absolute tightness from the double cutoff. |
 | BassKit | Apply the same bound and release as DubSub to the six phases and 30 filter memories. Keep the detector's two low-pass filters active. |

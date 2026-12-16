@@ -16,6 +16,7 @@ mod console_history;
 mod continuity;
 mod control_levels;
 mod control_tails;
+mod de_essers;
 mod de_rez;
 mod decrackle;
 mod delay_history;

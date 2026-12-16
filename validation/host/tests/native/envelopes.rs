@@ -1,5 +1,5 @@
 //! Check envelope memory independently of the comparison fixtures.
-use super::{find, load};
+use super::{find, load, load_small};
 use airwindows_host::Vst3;
 
 fn render(
@@ -111,6 +111,105 @@ fn brass_rider_releases_after_dry_playback_without_reversing_polarity() {
             for x in left.iter().chain(&right) {
                 assert!(x.abs() < 1e-7, "wet {wet}, single={single} produced {x}");
             }
+        }
+    }
+}
+
+#[test]
+fn lr_convolve3_follows_the_decaying_trigger_in_either_direction() {
+    for render in [Vst3::process, Vst3::process_f32] {
+        for rate in [44_100., 96_000., 192_000.] {
+            for channel in [0., 0.5, 1.] {
+                let mut p = load_small(find("LRConvolve3"));
+                let mut carrier = [0.5, -0.5, 0.5];
+                let mut trigger = [1., -0.125, 0.125];
+                let (left, right) = if channel > 0.5 {
+                    (&mut trigger, &mut carrier)
+                } else {
+                    (&mut carrier, &mut trigger)
+                };
+                let controls = [1., channel];
+                // Cross the host buffer boundary just after the peak.
+                render(&mut p, rate, &controls, &mut left[..1], &mut right[..1]);
+                render(&mut p, rate, &controls, &mut left[1..], &mut right[1..]);
+                let release = 0.5 * 44100. / rate;
+                let next = 0.125 + (1. - 0.125) * release;
+                let last = 0.125 + (next - 0.125) * release;
+                for channel in [carrier, trigger] {
+                    for (actual, power) in channel.into_iter().zip([1., -next, last]) {
+                        let expected = (0.5 * power.abs()).sqrt().copysign(power);
+                        assert!(
+                            (actual - expected).abs() < 1e-6,
+                            "{rate} {actual} vs {expected}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn either_input_can_close_lr_convolve3_without_amplifying_noise() {
+    for render in [Vst3::process, Vst3::process_f32] {
+        for channel in [0., 1.] {
+            for smooth in [0., 1.] {
+                for (l, r) in [(0., 0.5), (0.5, 0.)] {
+                    let mut p = load_small(find("LRConvolve3"));
+                    let controls = [smooth, channel];
+                    render(&mut p, 44_100., &controls, &mut [1.], &mut [1.]);
+                    let mut left = [l; 256];
+                    let mut right = [r; 256];
+                    render(&mut p, 44_100., &controls, &mut left, &mut right);
+                    let start = if smooth == 0. { 0 } else { 128 };
+                    for sample in left[start..].iter().chain(&right[start..]) {
+                        assert!(
+                            sample.abs() < 1e-10,
+                            "channel {channel}, smooth {smooth}, input {l}/{r} produced {sample}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn compresaturator_at_full_expand_keeps_the_current_peak() {
+    for render in [Vst3::process, Vst3::process_f32] {
+        let mut p = load_small(find("Compresaturator"));
+        // Give the randomized window time to grow to all 5,000 samples.
+        for _ in 0..40 {
+            render(
+                &mut p,
+                44_100.,
+                &[0.5, 0., 1., 1., 1.],
+                &mut [0.; 1000],
+                &mut [0.; 1000],
+            );
+        }
+        let controls = [0.5, 1., 1., 1., 1.];
+        let mut left = [0.75; 2];
+        let mut right = [-0.75; 2];
+        render(&mut p, 44_100., &controls, &mut left[..1], &mut right[..1]);
+        render(&mut p, 44_100., &controls, &mut left[1..], &mut right[1..]);
+
+        let first = 0.75_f64.sin();
+        let strength = 2. + 5000. / 3000. * 2.;
+        let spill = ((0.75 - first) * strength) as f32;
+        let gain = 1. / (1. + f64::from(spill) / 5000. * strength);
+        let second = (0.75 * gain).sin();
+        for (frame, expected) in [first, second].into_iter().enumerate() {
+            assert!(
+                (left[frame] - expected).abs() < 1e-6,
+                "left frame {frame}: {}",
+                left[frame]
+            );
+            assert!(
+                (right[frame] + expected).abs() < 1e-6,
+                "right frame {frame}: {}",
+                right[frame]
+            );
         }
     }
 }
