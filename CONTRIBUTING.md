@@ -137,6 +137,10 @@ the same format, output directory and effect names to both commands.
 Each effect’s test executable compares its kernel with the AU and both VST3
 precisions, including a reset and replay. The [integration tests](validation/host/tests/)
 load native binaries directly for automation, signal and overload checks.
+Use the [test processors](validation/src/fixtures.rs) to exercise an adapter
+in isolation. Put regressions that depend on a particular effect in its
+crate or the [native host](validation/host/tests/native/). Importing an
+effect’s entire `lib.rs` would register its tests a second time.
 
 The [runner and packager](xtask/src/lib.rs) share the package arguments.
 The [packager](macos/src/build.rs) selects one feature at a time and writes

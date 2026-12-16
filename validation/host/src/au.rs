@@ -8,7 +8,7 @@ mod stream;
 pub use stream::{AuStream, AudioUnit};
 
 use airwindows_dsp::Descriptor;
-use native::{Component, Unit};
+use native::{Component, Output, Unit};
 use std::path::Path;
 
 type Result<T> = std::result::Result<T, String>;
@@ -100,8 +100,9 @@ fn verify(component: &Component, desc: &Descriptor, rate: f64) -> Result<()> {
     let channels = if desc.mono { 1 } else { 2 };
     unit.initialize(rate, channels)?;
     check_latency(&unit, rate, desc.latency_at(rate))?;
-    // The oversized request must fail before the unit touches any samples.
-    unit.render(channels, 0, MAX + 1, true)?;
+    // Reject invalid destinations before the unit pulls or processes input.
+    unit.render(channels, 0, MAX + 1, Output::Unit)?;
+    unit.render(channels, 0, MAX, Output::ShortLastChannel)?;
 
     let mut params: Vec<_> = desc.params.iter().map(|p| p.default).collect();
     // A second wet pass after advancing the bypassed DSP catches incomplete reset.
@@ -200,8 +201,13 @@ fn check_render(
         }
         // Two downstream consumers can request this same block in either
         // order. Change buffer ownership without advancing the processor.
-        let output = unit.render(channels, offset, frames, frames == 53)?;
-        let repeated = unit.render(channels, offset, frames, frames != 53)?;
+        let (first, second) = if frames == 53 {
+            (Output::Unit, Output::Host)
+        } else {
+            (Output::Host, Output::Unit)
+        };
+        let output = unit.render(channels, offset, frames, first)?;
+        let repeated = unit.render(channels, offset, frames, second)?;
         if output != repeated {
             return Err(format!("different audio on repeated render at {offset}"));
         }

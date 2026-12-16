@@ -1,9 +1,16 @@
-//! Adapter tests exercise a few real processors without linking other
-//! plug-ins or exporting factories from the test executable.
+//! Construct adapter test instances with the descriptor's own AU subtype.
+use super::{Descriptor, Plugin};
+use airwindows_validation::fixtures::{DELAY, SETUP_DELAY};
 
-#[path = "../../plugins/biquad_plus/src/lib.rs"]
-pub mod biquad_plus;
-#[path = "../../plugins/madoggy/src/lib.rs"]
-pub mod madoggy;
-#[path = "../../plugins/slew4/src/lib.rs"]
-pub mod slew4;
+fn unit(desc: &'static Descriptor) -> Plugin {
+    let subtype = desc.id.as_bytes()[2..].try_into().unwrap();
+    Plugin::new(desc, u32::from_be_bytes(subtype))
+}
+
+pub(super) fn stereo() -> Plugin {
+    unit(&DELAY)
+}
+
+pub(super) fn setup_delay() -> Plugin {
+    unit(&SETUP_DELAY)
+}

@@ -71,8 +71,12 @@ The Rust bindings declare the interface methods unsafe. The controller retains C
 references for setup changes until disconnection or termination. The adapter
 borrows the audio buffers and copies inputs into private storage before writing
 outputs, including in-place hosts. Audio blocks must match the sample format
-selected at setup. Hosts can flush controls with zero frames, no buses or
-zero channels. Disabling the input feeds silence so tails can finish.
+selected at setup. The adapter checks alignment of setup and process data,
+active buses, channel tables and sample addresses before accessing them.
+The host must keep the declared storage live for the call.
+
+Hosts can flush controls with zero frames, no buses or zero channels.
+Disabling the input feeds silence so tails can finish.
 Disabling the output leaves its buffers untouched and still accepts controls.
 
 The adapter uses a nonblocking borrow for render

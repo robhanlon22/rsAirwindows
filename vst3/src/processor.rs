@@ -236,6 +236,9 @@ impl IAudioProcessorTrait for Processor {
     }
 
     unsafe fn setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {
+        if !setup.is_aligned() {
+            return kInvalidArgument;
+        }
         // SAFETY: The host supplies initialized setup data during this call.
         let Some(setup) = (unsafe { setup.as_ref() }) else {
             return kInvalidArgument;
@@ -276,6 +279,9 @@ impl IAudioProcessorTrait for Processor {
     }
 
     unsafe fn process(&self, data: *mut ProcessData) -> tresult {
+        if !data.is_aligned() {
+            return kInvalidArgument;
+        }
         // SAFETY: The host owns a live ProcessData for the call. All pointers
         // in it are consumed below, never saved in an instance.
         let Some(data) = (unsafe { data.as_ref() }) else {
@@ -445,54 +451,6 @@ mod tests {
     };
 
     #[test]
-    fn float_subnormals_cannot_trigger_a_full_quantizer_step() {
-        let desc = &crate::fixtures::de_rez::DESCRIPTOR;
-        let processor = Processor::new(desc);
-        // Coarsest quantization rounds away from zero.
-        processor.presets.latest().set(1, 0.0);
-        let mut setup = ProcessSetup {
-            processMode: ProcessModes_::kRealtime as i32,
-            symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
-            maxSamplesPerBlock: 256,
-            sampleRate: 48_000.0,
-        };
-        let mut left = [f32::from_bits(1); 256];
-        let mut right = [-f32::MIN_POSITIVE; 256];
-        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
-        let mut input = AudioBusBuffers {
-            numChannels: 2,
-            silenceFlags: 0,
-            __field0: AudioBusBuffers__type0 {
-                channelBuffers32: channels.as_mut_ptr(),
-            },
-        };
-        let mut output = input;
-        let mut data = ProcessData {
-            processMode: setup.processMode,
-            symbolicSampleSize: setup.symbolicSampleSize,
-            numSamples: setup.maxSamplesPerBlock,
-            numInputs: 1,
-            numOutputs: 1,
-            inputs: &raw mut input,
-            outputs: &raw mut output,
-            inputParameterChanges: null_mut(),
-            outputParameterChanges: null_mut(),
-            inputEvents: null_mut(),
-            outputEvents: null_mut(),
-            processContext: null_mut(),
-        };
-        // SAFETY: Setup and both in-place stereo f32 buffers outlive the calls.
-        unsafe {
-            assert_eq!(processor.setupProcessing(&raw mut setup), kResultOk);
-            assert_eq!(processor.setActive(1), kResultOk);
-            assert_eq!(processor.process(&raw mut data), kResultOk);
-        }
-        // The processor still adds its ordinary output dither on silence.
-        assert!(left.iter().all(|x| x.abs() < f32::EPSILON));
-        assert!(right[255] < -0.05, "a normal sample should still quantize");
-    }
-
-    #[test]
     fn process_respects_setup_precision_and_active_buses() {
         for explicit in [false, true] {
             exercise_bus_changes(explicit);
@@ -500,7 +458,7 @@ mod tests {
     }
 
     fn exercise_bus_changes(explicit: bool) {
-        let desc = &crate::fixtures::slew4::DESCRIPTOR;
+        let desc = &airwindows_validation::fixtures::DELAY;
         let processor = Processor::new(desc);
         let state = processor.presets.latest();
         state.set(state.bypass_id(), 1.0);
@@ -513,11 +471,12 @@ mod tests {
         let mut left = [0.25, 0.5, 0.75, 1.0];
         let mut right = [-0.25, -0.5, -0.75, -1.0];
         let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let table = channels.as_mut_ptr();
         let mut input = AudioBusBuffers {
             numChannels: 2,
             silenceFlags: 0,
             __field0: AudioBusBuffers__type0 {
-                channelBuffers64: channels.as_mut_ptr(),
+                channelBuffers64: table,
             },
         };
         let mut output = input;
@@ -541,6 +500,10 @@ mod tests {
         // SAFETY: Both buses share live in-place f64 storage matching ProcessData.
         // The disabled input can be omitted, and a flush has no audio channels.
         unsafe {
+            // Byte-shifted pointers must be rejected before Rust borrows
+            // the setup, process data, bus, channel table or sample slice.
+            let bad_setup = (&raw mut setup).wrapping_byte_add(1);
+            assert_eq!(processor.setupProcessing(bad_setup), kInvalidArgument);
             assert_eq!(processor.setupProcessing(&raw mut setup), kResultOk);
             if explicit {
                 assert_eq!(processor.activateBus(audio, ins, 0, 1), kResultOk);
@@ -565,6 +528,41 @@ mod tests {
             };
             assert_eq!(processor.process(&raw mut flush), kResultOk);
             assert_eq!(processor.setActive(1), kResultOk);
+            assert_eq!(
+                processor.process((&raw mut data).wrapping_byte_add(1)),
+                kInvalidArgument
+            );
+            let mut bad_samples = [channels[0], channels[1].wrapping_byte_add(1)];
+            let mut bad_table = AudioBusBuffers {
+                __field0: AudioBusBuffers__type0 {
+                    channelBuffers64: table.wrapping_byte_add(1),
+                },
+                ..input
+            };
+            let mut bad_channel = AudioBusBuffers {
+                __field0: AudioBusBuffers__type0 {
+                    channelBuffers64: bad_samples.as_mut_ptr(),
+                },
+                ..input
+            };
+            for bus in [
+                (&raw mut input).wrapping_byte_add(1),
+                &raw mut bad_table,
+                &raw mut bad_channel,
+            ] {
+                let mut bad_in = ProcessData {
+                    inputs: bus,
+                    ..data
+                };
+                let mut bad_out = ProcessData {
+                    outputs: bus,
+                    ..data
+                };
+                assert_eq!(processor.process(&raw mut bad_in), kInvalidArgument);
+                assert_eq!(processor.process(&raw mut bad_out), kInvalidArgument);
+            }
+            assert_eq!(left, [0.25, 0.5, 0.75, 1.0]);
+            assert_eq!(right, [-0.25, -0.5, -0.75, -1.0]);
             let activity = allocation_counter::measure(|| {
                 assert_eq!(processor.process(&raw mut data), kResultOk);
             });

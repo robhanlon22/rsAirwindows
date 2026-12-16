@@ -142,7 +142,7 @@ impl Component {
         // rates, and a successful pull still requires the original connection.
         let status = unsafe { au::AudioUnitInitialize(destination.handle) };
         check(status, "AudioUnitInitialize after MakeConnection")?;
-        destination.render(channels, 0, 32, false)?;
+        destination.render(channels, 0, 32, Output::Host)?;
         destination.close()?;
         source.close()
     }
@@ -415,6 +415,13 @@ impl<const N: usize> Unit<N> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Output {
+    Host,
+    Unit,
+    ShortLastChannel,
+}
+
 // AudioBufferList has a trailing variable-length array. Reserve both channels.
 #[repr(C)]
 struct List {
@@ -446,7 +453,7 @@ impl<const N: usize> Unit<N> {
         channels: u32,
         offset: usize,
         frames: usize,
-        allocate: bool,
+        destination: Output,
     ) -> Result<[[f32; N]; 2]> {
         if !(1..=2).contains(&channels) || !(1..=N + 1).contains(&frames) {
             return Err(format!("invalid test dimensions {channels} × {frames}"));
@@ -464,13 +471,26 @@ impl<const N: usize> Unit<N> {
             buffers: std::array::from_fn(|ch| AudioBuffer {
                 mNumberChannels: 1,
                 mDataByteSize: if oversized { 0 } else { bytes },
-                mData: if allocate || oversized {
+                mData: if destination == Output::Unit || oversized {
                     null_mut()
                 } else {
                     output[ch].as_mut_ptr().cast()
                 },
             }),
         };
+        let expected_error = if oversized {
+            Some(au::kAudioUnitErr_TooManyFramesToProcess)
+        } else if destination == Output::ShortLastChannel {
+            // The storage stays live and large enough even if the AU ignores
+            // the advertised size. Only the final channel is short.
+            list.buffers[channels as usize - 1].mDataByteSize -= 1;
+            Some(au::kAudioUnitErr_FormatNotSupported)
+        } else {
+            None
+        };
+        // A premature pull would make input's try_borrow fail with a
+        // distinct OSStatus, exposing a source read on a rejected request.
+        let _blocked_input = expected_error.map(|_| self.input.borrow_mut());
         let mut flags = AudioUnitRenderActionFlags::empty();
         // SAFETY: The synchronous call has live flags, timestamp and storage
         // for both channels. Null sample pointers request AU allocation.
@@ -484,12 +504,12 @@ impl<const N: usize> Unit<N> {
                 NonNull::from(&mut list).cast(),
             )
         };
-        if oversized {
-            return if status == au::kAudioUnitErr_TooManyFramesToProcess {
+        if let Some(expected) = expected_error {
+            return if status == expected {
                 Ok(output)
             } else {
                 Err(format!(
-                    "oversized render returned unexpected OSStatus {status}"
+                    "invalid render returned OSStatus {status}, expected {expected}"
                 ))
             };
         }

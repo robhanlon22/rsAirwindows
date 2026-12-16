@@ -575,11 +575,7 @@ pub(super) unsafe extern "C" fn set(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn stereo() -> Plugin {
-        let desc = &crate::fixtures::slew4::DESCRIPTOR;
-        Plugin::new(desc, u32::from_be_bytes(*b"slw4"))
-    }
+    use crate::fixtures::stereo;
 
     fn present_name(unit: &Plugin) -> CFRetained<CFString> {
         let mut preset = AUPreset {
@@ -634,7 +630,7 @@ mod tests {
         let original = present_name(&unit);
         let custom = "Café – Drums";
         assert_eq!(rename(&unit, -1, Some(custom)), 0);
-        assert_eq!(original.to_string(), "rsSlew4");
+        assert_eq!(original.to_string(), "rsDelay");
         assert_eq!(present_name(&unit).to_string(), custom);
 
         let saved = NonNull::new(state::save(&unit)?).expect("ClassInfo");
@@ -656,7 +652,7 @@ mod tests {
         assert_eq!(rename(&unit, -1, Some("Busy")), BUSY);
         assert_eq!(state::save(&unit), Err(BUSY));
         drop(busy);
-        assert_eq!(present_name(&unit).to_string(), "rsSlew4");
+        assert_eq!(present_name(&unit).to_string(), "rsDelay");
     }
 
     fn source(output: u32) -> AudioUnitConnection {

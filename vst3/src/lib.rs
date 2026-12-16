@@ -224,9 +224,6 @@ pub fn factory(desc: &'static Descriptor) -> *mut IPluginFactory {
 }
 
 #[cfg(test)]
-pub mod fixtures;
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use airwindows_catalog::CATALOG;
