@@ -108,6 +108,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | BezEQ2 | Keep the full delay arrays and both interpolators. Read unscaled audio at the two crossover delays before applying the three independent band gains. |
 | ADClip9 | Use the preceding frame’s drive for Match and ClipOnly. Limit the lift of the pending sample to ClipOnly3’s ceiling divided by its threshold. Keep silence exact before clipping. |
 | PurestGain and PurestFade | Finish both ramps when they stop moving on the way to unity. Stop a fade to zero before double underflow. Preserve float silence after rounding without skipping the random draw. |
+| LRConvolve, LRConvolve2, SquareRoot and SweetWide | Keep zero input at zero so a square root cannot amplify the denormal guard. |
 | RingModulator and RingModulatorMono | Keep a silent input at zero before applying the square root. Use the exact carrier increment whenever Freq stays fixed. |
 | Pockey | Remove the tiny positive input on silence before µ-law encoding. Keep the original quantization loop and held samples. |
 | ADClip8 | Retain the six C++ clipping stages and overshoot calculation. Delay the output of shorter paths and apply controls according to the age of each frame. |

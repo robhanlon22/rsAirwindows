@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Square roots and silent inputs
+
+With a full-scale input on one side and silence on the other, LRConvolve2 at minimum Soar produced peaks of 0.0132 on **both** sides. SweetWide at minimum Soar and Un/Wide reached 0.0066 on the silent side. A fully driven SquareRoot reached 0.00178 with no input at all. Each processor used to take a square root after adding a small positive signal to silence.
+
+The [native tests](validation/host/tests/native/automation.rs) alternate positive and negative pulses with zeros, exchange channels and check both precisions. The quiet side stays below 0.0000001. Both convolution effects require two nonzero inputs and preserve the sign of their product. A separate comparison across six sample rates matched the previous builds exactly on 14,330,736 stereo frames with both inputs active.
+
 ## Ring modulation at silence and at a carrier boundary
 
 Both ring modulators used to turn the input noise floor into peaks around 0.00022 at maximum Soar and full wet. The [native tests](validation/host/tests/native/automation.rs) now require the silent channel to stay below 0.0000001. They also check that the next note is identical after 128 frames of silence, dry monitoring or active processing.

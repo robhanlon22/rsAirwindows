@@ -395,8 +395,10 @@ fn delays(name: &str) -> &'static [Edit] {
 
 fn quiet_inputs(name: &str) -> &'static [Edit] {
     match name {
-        "TapeDelay" | "TapeFat" | "ADClip9" | "Pockey" | "Deckwrecka" | "ToTape5" | "XBandpass"
-        | "RingModulator" => &[QUIET_LEFT, QUIET_RIGHT],
+        "LRConvolve" | "LRConvolve2" | "SquareRoot" | "SweetWide" | "TapeDelay" | "TapeFat"
+        | "ADClip9" | "Pockey" | "Deckwrecka" | "ToTape5" | "XBandpass" | "RingModulator" => {
+            &[QUIET_LEFT, QUIET_RIGHT]
+        }
         "RingModulatorMono" => &[("inputSample = fpd * 1.18e-17;", "inputSample = 0.0;")],
         "Dirt" | "Edge" => &[(
             "if (iirAmount < 0.00000001)",

@@ -812,3 +812,57 @@ fn ring_silence_and_dry_mix_keep_the_carrier_and_dither_in_step() {
         }
     }
 }
+
+#[test]
+fn a_square_root_cannot_turn_denormal_noise_into_a_signal() {
+    for (name, controls) in [
+        ("LRConvolve", &[][..]),
+        ("LRConvolve2", &[0.]),
+        ("LRConvolve2", &[1.]),
+        ("SweetWide", &[0., 0.]),
+        ("SweetWide", &[1., 1.]),
+        ("SquareRoot", &[1., 1., 1., 1.]),
+    ] {
+        let mut p = load_small(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            for side in 0..2 {
+                p.reset();
+                let mut lanes = [[0.; 128]; 2];
+                // A silent channel used to take the positive branch even
+                // when the only real signal was in the opposite channel.
+                for chunk in lanes[1 - side].chunks_exact_mut(4) {
+                    chunk.copy_from_slice(&[1., 0., -1., 0.]);
+                }
+                let [l, r] = &mut lanes;
+                render(&mut p, 44_100., controls, l, r);
+                assert!(
+                    lanes[side].iter().all(|x| x.abs() < 1e-7),
+                    "{name} {controls:?} side {side}"
+                );
+                if matches!(name, "LRConvolve" | "LRConvolve2") {
+                    assert!(lanes[1 - side].iter().all(|x| x.abs() < 1e-7));
+                } else {
+                    assert!(lanes[1 - side][0] > 0.4);
+                    assert!(lanes[1 - side][2] < -0.4);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn convolution_retains_the_sign_of_both_inputs() {
+    for (name, controls) in [("LRConvolve", &[][..]), ("LRConvolve2", &[1.])] {
+        let mut p = load_small(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            let mut l = [1., 1., -1., -1.];
+            let mut r = [0.25, -0.25, 0.25, -0.25];
+            render(&mut p, 44_100., controls, &mut l, &mut r);
+            for ch in [l, r] {
+                for (sample, expected) in ch.into_iter().zip([0.5, -0.5, -0.5, 0.5]) {
+                    assert!((sample - expected).abs() < 1e-6, "{name}: {sample}");
+                }
+            }
+        }
+    }
+}

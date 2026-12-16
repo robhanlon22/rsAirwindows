@@ -6,6 +6,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **LRConvolve, LRConvolve2, SweetWide and SquareRoot** keep silent inputs quiet. In particular, a loud signal on one side can no longer turn silence on the other side into a burst in both outputs of LRConvolve2.
 - **RingModulator and RingModulatorMono** keep silence quiet at high Soar. A fixed Freq now gives the same modulation across host buffer sizes. The carrier keeps running while the input is silent or the mix is dry.
 - **BitGlitter** rounds a held pair of samples once and reuses it until the next capture. This reduces CPU use, especially at high Glitter settings.
 - **TakeCare** lets the modulation settle fully when Depth reaches zero. The oscillator keeps moving so that raising Depth again starts at the right phase.
