@@ -17,6 +17,8 @@ pub mod classic;
 pub mod crossover;
 pub mod crush;
 pub mod drive;
+mod feedback;
+pub(crate) use feedback::Feedback;
 pub mod holt;
 pub(crate) mod integrator;
 pub use integrator::Resonator;

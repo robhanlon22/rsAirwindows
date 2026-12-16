@@ -68,11 +68,16 @@ impl Tuning {
     fn downstream_gain(self, next: Self) -> f64 {
         // The previous resonance only covers part of the new one.
         // Evaluate its band-pass magnitude at the new center frequency.
-        let detuning = self.q * (self.g / next.g - next.g / self.g);
-        let overlap = (1.0 + detuning * detuning).sqrt().recip();
+        let overlap = band_overlap(self.g, next.g, self.q);
         let available = (self.boost() * overlap).max(1.0);
         (available / next.boost()).min(1.0)
     }
+}
+
+/// Band-pass magnitude at the new center, using prewarped frequencies.
+pub(super) fn band_overlap(previous: f64, next: f64, q: f64) -> f64 {
+    let detuning = q * (previous / next - next / previous);
+    (1.0 + detuning * detuning).sqrt().recip()
 }
 
 struct Basis {

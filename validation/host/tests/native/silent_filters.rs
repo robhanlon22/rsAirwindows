@@ -55,3 +55,61 @@ fn alternating_resonance_does_not_drive_donut_on_silence() {
 fn suzan_keeps_its_coupled_stages_aligned_at_minimum_resonance() {
     alternate("Suzan", 44100., (1, [1., 0., 1.]), (1, [0.75, 0., 1.]));
 }
+
+#[test]
+fn opposing_cutoffs_cannot_start_a_biquad_oscillation() {
+    let plus = |freq| [1., freq, 0.5, 1.];
+    alternate("BiquadPlus", 44100., (7, plus(1.)), (7, plus(0.)));
+    let low = |freq| [0., freq, std::f32::consts::FRAC_1_SQRT_2, 0., 1.];
+    alternate("BiquadNonLin", 44100., (1, low(1.)), (1, low(0.)));
+    alternate("BiquadHiLo", 44100., (3, [0., 1.]), (1, [0., 0.01]));
+}
+
+#[test]
+fn nonlinear_filter_interpolates_the_sign_of_its_last_tap() {
+    let mode = |kind| [kind, 0.5, 0., 0., 1.];
+    alternate("BiquadNonLin", 44100., (1, mode(1.)), (67, mode(0.)));
+}
+
+#[test]
+fn changing_tone_during_playback_does_not_overdrive_either_delay_head() {
+    for (name, fifth) in [("TapeDelay2", 0.), ("PitchDelay", 0.5)] {
+        let tone = |freq| [1., 0., freq, 0., fifth, 1.];
+        alternate(name, 44100., (4, tone(0.96)), (32, tone(0.001)));
+    }
+}
+
+#[test]
+fn opening_zregion2_bands_after_a_note_keeps_the_tail_quiet() {
+    let mut p = load_small(find("ZRegion2"));
+    let settings = |first| [0.1, first, 1., 1., 1.];
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        let mut l = std::array::from_fn::<_, 1024, _>(|i| 0.00125 * (i as f64 * 0.371).sin());
+        let mut r = [0.; 1024];
+        r[1023] = 0.00125;
+        render(&mut p, 44100., &settings(0.5), &mut l, &mut r);
+        assert!(l.iter().any(|x| x.abs() > 0.01));
+        for i in 0..21 {
+            let n = if i == 0 { 512 } else { 1024 };
+            l.fill(0.);
+            r.fill(0.);
+            render(&mut p, 44100., &settings(0.), &mut l[..n], &mut r[..n]);
+            assert!(l.iter().chain(&r).all(|x| x.abs() < 0.06), "block {i}");
+        }
+    }
+}
+
+#[test]
+fn zregion2_gain_cannot_amplify_the_silence_guard() {
+    let mut p = load_small(find("ZRegion2"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        for _ in 0..16 {
+            let mut l = [0.; 1024];
+            let mut r = l;
+            render(&mut p, 44100., &[0.1, 0., 1., 1., 1.], &mut l, &mut r);
+            assert!(l.iter().chain(&r).all(|x| x.abs() < 1e-6));
+        }
+    }
+}

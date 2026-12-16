@@ -5,8 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    biquad::TransposedState,
-    filters::{Bandpass, CoefficientRamp, Coefficients, Lowpass},
+    filters::{Bandpass, Coefficients, Lowpass, sections::RampedSection},
     noise, ramp,
 };
 
@@ -15,8 +14,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
-    coefficients: CoefficientRamp,
-    history: [TransposedState; 2],
+    filter: RampedSection,
 }
 
 impl Kernel<5> for State {
@@ -41,23 +39,25 @@ impl Kernel<5> for State {
         } else {
             Coefficients::tune::<Lowpass>(cutoff, resonance)
         };
-        self.coefficients.retune(target);
+        self.filter.retune(target);
 
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);
-            let coefficients = self.coefficients.at(ramp);
+            let filtered = self.filter.filter_with(input, ramp, |x, taps| {
+                // Both outside taps follow the ramp when changing mode.
+                let scale = (1.0 + x * drive).abs();
+                for i in [0, 2] {
+                    taps[i] = (taps[i] * scale).clamp(-1.0, 1.0);
+                }
+            });
+            self.filter.bound::<16>();
             let output = std::array::from_fn(|ch| {
-                let x = input[ch];
-                let mut driven = coefficients;
-                let feed = (coefficients.feedforward[0] * (1.0 + x * drive))
-                    .abs()
-                    .min(1.0);
-                // The middle tap stays on the ramp even while switching modes.
-                driven.feedforward[0] = feed;
-                driven.feedforward[2] = if bandpass { -feed } else { feed };
-                let filtered = self.history[ch].filter(x, driven);
-                self.history[ch].bound::<16>();
-                filtered * wet + if wet > 0.0 { x * (1.0 - wet) } else { x }
+                let dry = if wet > 0.0 {
+                    input[ch] * (1.0 - wet)
+                } else {
+                    input[ch]
+                };
+                filtered[ch] * wet + dry
             });
             [*l, *r] = self.noise.output(output, precision);
         }

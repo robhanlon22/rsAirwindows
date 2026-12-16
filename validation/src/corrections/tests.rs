@@ -346,7 +346,7 @@ fn console_correction_checks_both_sides_of_the_mode_switch() {
 
 #[test]
 fn first_filter_response_checks_each_method_before_editing() {
-    let name = "ZRegion2";
+    let name = "PurestDualPan";
     let body =
         "while (--sampleFrames >= 0) { double temp = (double)sampleFrames/inFramesToProcess; }";
     let mut source = paths(name, body, body);
@@ -463,6 +463,7 @@ fn all_four_chorus_heads_are_checked_in_both_paths() {
 fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile() {
     for name in [
         "PitchDelay",
+        "TapeDelay2",
         "NonlinearSpace",
         "kCosmos",
         "BezEQ2",
@@ -477,10 +478,25 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
                 ..Profile::default()
             }
         ));
-        let method = edits::for_processor(name)
+        let mut method = edits::for_processor(name)
             .map(|&(marker, _)| marker)
             .collect::<Vec<_>>()
             .join("\n");
+        if matches!(name, "PitchDelay" | "TapeDelay2") {
+            method.push_str(
+                "while (--sampleFrames >= 0) {
+                    double tempSample = (newSample * regenFilterL[2]) + regenFilterL[7];
+                    tempSample = (inputSampleL * outFilterL[2]) + outFilterL[7];
+                }",
+            );
+            for marker in ["regenFilterL[7]", "outFilterL[7]"] {
+                let partial = method.replacen(marker, "missing", 1);
+                let mut broken = paths(name, &method, &partial);
+                let original = broken.clone();
+                assert!(apply_corrections(name, &mut broken).is_err());
+                assert_eq!(broken, original);
+            }
+        }
         let mut source = paths(name, &method, &method);
         apply_corrections(name, &mut source).expect("both processing methods are present");
         let mut broken = paths(name, &method, "");

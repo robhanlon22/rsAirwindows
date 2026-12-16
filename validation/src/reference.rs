@@ -53,6 +53,9 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
             for p in 0_u16..64 {
                 let value = match rate {
                     44_100 => -1.0, // Tell the reference host to keep constructor defaults.
+                    // Short delay times let the echo reach playback while
+                    // the filter is still moving. Time is a tape speed.
+                    96_000 if prefix == "repeats" && p == 0 => 1.0,
                     96_000 => 0.18 + f32::from((p * 29 + block * 7) % 32) * 0.02,
                     _ => fixed
                         .get(usize::from(p))
@@ -172,7 +175,7 @@ fn write_vst(
     let signal = match name {
         "kAlienSpaceship" | "kStation" | "kCathedral4" | "kCathedral5" | "kCosmos"
         | "VerbSixes" | "NonlinearSpace" => "tail",
-        "PitchDelay" => "repeats",
+        "PitchDelay" | "TapeDelay2" => "repeats",
         "GlitchShifter" | "TripleSpread" => "shift",
         "AverMatrix" => "inverted",
         "Ultralight3" => "bypass",
