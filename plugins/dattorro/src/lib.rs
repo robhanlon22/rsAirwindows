@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    filters::svf::{Section, Tuning},
+    filters::svf::{Filter, Tuning},
     math, noise, ramp,
 };
 
@@ -13,7 +13,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    channels: [Section; 2],
+    channels: [Filter; 2],
     previous: Option<Tuning>,
     noise: noise::Stereo,
 }

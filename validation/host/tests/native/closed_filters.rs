@@ -19,6 +19,7 @@ fn closing_a_filter_releases_both_channels_on_silence() {
         ("ChimeyGuitar", 7, TINY),
         ("ChimeyGuitar2", 6, TINY),
         ("ChimeyGuitar2", 7, TINY),
+        ("Dattorro", 0, 0.001),
         ("Density", 1, 0.001),
         ("Density2", 1, 0.001),
         ("Density3", 1, 0.001),
@@ -54,6 +55,7 @@ fn closing_a_filter_releases_both_channels_on_silence() {
         ("Sidepass", 0, 0.001),
         ("Spiral2", 1, 0.001),
         ("StereoFX", 1, 0.001),
+        ("Suzan", 0, 0.001),
         ("XLowpass", 0, TINY),
     ];
     for (name, control, low) in cases {

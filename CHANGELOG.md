@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Dattorro, Donut and Suzan** stop rapid cutoff and resonance changes from building up a loud tone on a silent input. Closing Freq in Dattorro or Suzan now releases the last note.
+
 - **Holt and Holt2** keep rapid Freq and Reso changes from turning a quiet note or even a silent channel into a loud tone. A sustained signal can still overload the filters at high resonance.
 
 - **Coils2** keeps the filter and hysteresis levels consistent when Saturate or Cheapness moves. Lowering Saturate could push even a very quiet tail past full scale.

@@ -2,9 +2,25 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Dattorro, Donut and Suzan
+
+The [silent-channel tests](validation/host/tests/native/silent_filters.rs) alternate short buffers at widely separated settings. The left input switches between 0.00125 and −0.0025, then stops. The right input is silent from the start. The three new tests failed on the previous release.
+
+A separate sweep covered 2,808 schedules per processor at 44.1 and 192 kHz. These counts measure how often the silent channel exceeded 0.001. Donut used neutral envelope modulation.
+
+| Processor | Previous count | New count | New maximum |
+| --- | ---: | ---: | ---: |
+| Dattorro | 130 | 0 | 1.034e-6 |
+| Donut | 130 | 0 | 1.034e-6 |
+| Suzan | 603 | 0 | 2.595e-6 |
+
+With both channels silent, switching Freq from 1 for one frame to 0.5 for three frames at full resonance produced peaks over 497 in Dattorro and 537 in Suzan. Alternating BaseRes at full cutoff in Donut produced a peak over 245. The new signed builds stayed below 0.001 across all 374 silent schedules. With fixed tuning, no envelope modulation and only Output moving, 3,139,560 stereo frames matched exactly across six rates and both precisions. High resonance and Donut's envelope modulation can still boost a live signal.
+
+In Dattorro and Suzan a closed filter could hold DC and replay it on reopening. In 36 tests, the peak after 2,048 silent frames and on reopening after 3,072 stayed below 1e-7. The [filter tests](dsp/src/filters/svf.rs) check the energy before and after each tuning change and silent step, including the damping compensation. Suzan's last low integrator uses the second band's current sample, so it needs a separate check for alignment.
+
 ## Holt and Holt2
 
-The [native tests](validation/host/tests/native/retuning.rs) close the cutoff immediately after an impulse, then alternate long and short forecasts on a separate render. Both tests failed on the previous build. In Holt at full resonance a 0.00125 impulse followed by a Freq change from 1 to 0.1 reached 0.851 on silence. The corrected peak was below 0.00169. With 0.125 input, 203 of 2,864 cutoff or resonance changes that started below 0.4 produced a tail above 0.79 in Holt. None did in the corrected build. At fixed settings, strong resonance can still drive the output into saturation.
+One [native test](validation/host/tests/native/retuning.rs) closes the cutoff immediately after an impulse. A [second test](validation/host/tests/native/silent_filters.rs) alternates long and short forecasts. Both tests failed on the previous build. In Holt at full resonance a 0.00125 impulse followed by a Freq change from 1 to 0.1 reached 0.851 on silence. The corrected peak was below 0.00169. With 0.125 input, 203 of 2,864 cutoff or resonance changes that started below 0.4 produced a tail above 0.79 in Holt. None did in the corrected build. At fixed settings, strong resonance can still drive the output into saturation.
 
 A separate automation sweep used 1,920 schedules per processor. The left input alternated between 0.00125 and −0.0025 before going silent. The right input stayed silent throughout. On the right, the old maxima were 0.851 for Holt and 64 for Holt2. The new maxima were below 6.1e-7 and 8.4e-8. With tuning held fixed and only Dry/Wet moving, 8,372,160 stereo frames matched the previous build bit for bit over six rates and both precisions.
 
@@ -643,8 +659,8 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 521 | 3.6864e-11 | 526 | 4.8169e-8 |
-| Release | 501 | 6.4449e-10 | 525 | 4.8169e-8 |
+| Debug | 520 | 3.6864e-11 | 526 | 4.8169e-8 |
+| Release | 500 | 6.4449e-10 | 525 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
