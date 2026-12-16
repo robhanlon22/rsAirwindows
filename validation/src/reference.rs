@@ -173,6 +173,7 @@ fn write_vst(
         "kAlienSpaceship" | "kStation" | "kCathedral4" | "kCathedral5" | "kCosmos"
         | "VerbSixes" | "NonlinearSpace" => "tail",
         "PitchDelay" => "repeats",
+        "GlitchShifter" | "TripleSpread" => "shift",
         "AverMatrix" => "inverted",
         "Ultralight3" => "bypass",
         "PocketVerbs" => "room",
@@ -308,6 +309,8 @@ fn main() -> io::Result<()> {
     write_signals(&target, "tail", 16, &[])?;
     // The old test stopped before the first repeat could feed the record head.
     write_signals(&target, "repeats", 16, &[1.0, 0.9, 0.5, 0.1, 0.5, 1.0])?;
+    // Both readers must splice during the first 3,200 active frames.
+    write_signals(&target, "shift", 0, &[0.89, 0.974, 0.95, 0.2, 1.0])?;
     // Use the fixed control cases to exercise ten taps in inverse mode and the
     // reverb bypass at damping zero, with no predelay or distance filtering.
     write_signals(&target, "inverted", 0, &[1.0, 0.0, 0.0])?;

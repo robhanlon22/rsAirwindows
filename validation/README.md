@@ -81,7 +81,7 @@ Each processor receives asymmetric impulses, two tones per channel and a silent 
 
 The [shared rate list](src/lib.rs) also drives the Rust comparison and the two native hosts. Regenerate old reference files with `make-reference`. The comparator checks the number and order of the rates before accepting a run.
 
-Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. PitchDelay uses maximum Time, Regen at 0.9 and centered Pitch to catch the second repeat. Most cases last 4,463 frames. PitchDelay, NonlinearSpace, kAlienSpaceship, kCathedral4, kCathedral5, kCosmos, kStation and VerbSixes get 16 more silent blocks for 37,231 frames in total.
+Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. PitchDelay uses maximum Time, Regen at 0.9 and centered Pitch to catch the second repeat. The fixed GlitchShifter and TripleSpread settings force the pitch readers to switch within 3,200 frames, while the tone is still playing. Most cases last 4,463 frames. PitchDelay, NonlinearSpace, kAlienSpaceship, kCathedral4, kCathedral5, kCosmos, kStation and VerbSixes get 16 more silent blocks for 37,231 frames in total.
 
 The comparator rejects mismatched defaults, nonfinite samples and absolute errors above `1e-7` on either channel. It reports the first differing frame and largest error for each failed case. Some long delays and timers outlast these tests. The comparison covers processor behavior for the given inputs. It does not exercise plug-in loading, DAW automation or every possible parameter combination.
 
@@ -142,6 +142,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | SubTight | Halve the retained bass history for each stage added when Steep increases. The new input has a separate trim. |
 | Golem and Wider | Write both microphones in Golem and the side in Wider on every frame, including zero offset. |
 | ChorusEnsemble | Limit the four read heads to the most recent write when Range is short. |
+| GlitchShifter and TripleSpread | Record into the original forward arrays. Find crossings directly in the audio and score three previous outputs at the current pitch. Rust keeps timestamps instead. Widen the tap sums and soften overload above full scale. GlitchShifter tunes Note in equal semitones and multiplies by the Trim ratio. |
 | Chorus, ChorusEnsemble, Doublelay, Ensemble, GlitchShifter, StereoChorus, StereoDoubler, TripleSpread and Vibrato | Apply the same decay to both alternating accumulators. Rust uses their symmetry to store one value per channel. The maximum filter gain is eight at Nyquist. |
 | StereoDoubler and Doublelay | Keep the forward buffers and save the two overwritten slots. Fade between complete reads at the writer. Score eligible heads for 1,100 internal frames and fade to one for the next 1,100. Doublelay removes DC and softens the feedback return before adding it to the input. |
 | StereoEnsemble | Move the read taps while the twelve original buffers keep their full lengths. Rust reads the same taps from one stereo history. |

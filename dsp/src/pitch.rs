@@ -2,176 +2,163 @@
 
 pub mod detune;
 
-// GlitchShifter and TripleSpread use zero crossings to choose a splice.
-use crate::{Precision, delay::modulation::Emphasis, noise};
+use crate::{
+    Precision, clip,
+    delay::{History, modulation::Emphasis},
+    math, noise,
+};
 
-const SCALE: f64 = 8388352.0;
+const SCALE: f64 = 8_388_352.0;
+const MAX_WIDTH: usize = 65_536;
 const CROSSINGS: usize = 256;
-
-#[derive(Debug, Default, Clone, Copy)]
-struct Crossing {
-    position: i32,
-    samples: [i32; 3],
-}
+// Note and Trim together span two octaves each way. At the oldest
+// crossing we may also score the two preceding output frames.
+const MAX_STRIDE: usize = 4;
+const SAMPLES: usize = MAX_WIDTH + 1 + 2 * MAX_STRIDE;
 
 fn crossed(a: i32, b: i32) -> bool {
-    a > 0 && b < 0 || a < 0 && b > 0
+    a < 0 && b >= 0 || a > 0 && b <= 0
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Channel {
-    line: Box<[i32]>,
-    crossings: Box<[Crossing]>,
-    next: usize,
+    line: History<i32, SAMPLES>,
+    crossings: History<u64, CROSSINGS>,
     count: usize,
+    clock: u64,
     position: f64,
-    history: [i32; 3],
-    since_crossing: i32,
-}
-
-impl Default for Channel {
-    fn default() -> Self {
-        Self {
-            line: vec![0; 131076].into_boxed_slice(),
-            crossings: vec![Crossing::default(); CROSSINGS + 1].into_boxed_slice(),
-            next: 0,
-            count: 0,
-            position: 0.0,
-            history: [0; 3],
-            since_crossing: 0,
-        }
-    }
+    output: [i32; 3],
+    since_crossing: Option<usize>,
 }
 
 impl Channel {
     fn reset(&mut self) {
-        self.line.fill(0);
-        self.crossings.fill(Crossing::default());
-        self.clear_crossings();
-        self.position = 0.0;
-        self.history = [0; 3];
-        self.since_crossing = 0;
+        self.line.reset();
+        self.retune();
+        self.clock = 0;
+        self.position = 0.;
+        self.output = [0; 3];
     }
 
-    fn clear_crossings(&mut self) {
-        self.next = 0;
+    // The count hides older timestamps. Retuning never clears audio.
+    fn retune(&mut self) {
         self.count = 0;
+        self.since_crossing = None;
     }
 
-    fn record(&mut self, input: f64, write: i32, width: i32, feedback: f64) {
-        let sample = (input * SCALE + f64::from(self.history[0]) * feedback) as i32;
-        self.line[write as usize] = sample;
-        self.line[(write + width) as usize] = sample;
-        let previous = |offset: i32| {
-            let index = write - offset;
-            self.line[if index < 0 { index + width } else { index } as usize]
-        };
-        if crossed(previous(1), sample) {
-            self.next = (self.next + 1) % (CROSSINGS + 1);
+    fn record(&mut self, input: f64, feedback: f64) {
+        let sample = (input * SCALE + f64::from(self.output[0]) * feedback) as i32;
+        self.clock = self.clock.wrapping_add(1);
+        if crossed(self.line.at(0), sample) {
+            self.crossings.push(self.clock);
             self.count = (self.count + 1).min(CROSSINGS);
-            self.crossings[self.next] = Crossing {
-                position: write,
-                samples: [sample, previous(1), previous(2)],
-            };
         }
+        self.line.push(sample);
     }
 
-    fn splice(&mut self, wrapped: f64, bias: f64) {
-        self.position = if self.count == 0 {
-            wrapped
+    // Find the tap that would have crossed zero at the same time as the
+    // output. Compare the preceding three frames and favor recent ties.
+    fn splice(&self, width: usize, speed: f64, bias: f64) -> Option<f64> {
+        let stride = 1. + speed;
+        let elapsed = (self.since_crossing? + 1) as f64 * stride;
+        let offsets = [1., 2., 3.].map(|i| i * stride);
+        // Allow 32 frames before the next switch, or a quarter of a
+        // very tight window. This bounds repeated searches on loud highs.
+        let margin = (speed.abs() * 32.).min(width as f64 * 0.25);
+        let usable = if speed > 0. {
+            margin..width as f64
         } else {
-            let [last, third, fourth] = self.history;
-            let mut lowest = 99999999.0;
-            let mut best = 0;
-            // Upstream compares the latest output twice and the fourth
-            // against silence. Preserve its signed score and tie order.
-            for scan in (0..self.count).rev() {
-                let mut i = scan + self.next;
-                if i > CROSSINGS {
-                    i -= CROSSINGS;
-                }
-                let [a, b, c] = self.crossings[i].samples;
-                let difference = last
-                    .wrapping_sub(a)
-                    .wrapping_add(last.wrapping_sub(b))
-                    .wrapping_add(third.wrapping_sub(c))
-                    .wrapping_add(fourth);
-                let score = f64::from(difference) - scan as f64 * bias;
-                if score < lowest {
-                    lowest = score;
-                    best = i;
-                }
-            }
-            f64::from(self.crossings[best].position - self.since_crossing)
+            0.0..width as f64 - margin
         };
-        self.clear_crossings();
+        let mut best = None;
+        let mut lowest = f64::INFINITY;
+        for rank in 0..self.count {
+            if lowest <= rank as f64 * bias {
+                break;
+            }
+            let age = self.clock.wrapping_sub(self.crossings.at(rank)) as usize;
+            if age >= width {
+                break;
+            }
+            let delay = age as f64 - elapsed;
+            if !usable.contains(&delay) {
+                continue;
+            }
+            let mut score = rank as f64 * bias;
+            // The tap center is half a frame past its first sample.
+            // Round that center to the nearest recorded frame.
+            for (offset, previous) in offsets.into_iter().zip(self.output) {
+                let source = self.line.at((delay + offset + 1.) as usize);
+                score += f64::from(previous.abs_diff(source));
+            }
+            if score < lowest {
+                lowest = score;
+                best = Some(delay);
+            }
+        }
+        best
     }
 
-    fn read(&self, write: i32, width: i32) -> i32 {
-        let raw = write - self.position.floor() as i32;
-        // Zero and width are distinct legal endpoints of the mirrored buffer.
-        let index = if raw > width {
-            1 + (raw - 1) % width
-        } else if raw < 0 {
-            raw.rem_euclid(width)
-        } else {
-            raw
-        } as usize;
-        let fraction = self.position - self.position.floor();
-        let a = self.line[index];
-        let b = self.line[index + 1];
-        let c = self.line[index + 2];
-        let correction = a.wrapping_sub(b).wrapping_sub(b.wrapping_sub(c)) / 50;
-        let first = (f64::from(a) * (1.0 - fraction)) as i32;
-        let last = (f64::from(c) * fraction) as i32;
-        first
-            .wrapping_add(b)
-            .wrapping_add(last)
-            .wrapping_sub(correction)
-            / 2
-    }
-
-    fn shift(&mut self, write: i32, width: i32, speed: f64, bias: f64) -> f64 {
+    fn advance(&mut self, width: usize, speed: f64, bias: f64) -> bool {
         self.position -= speed;
-        let limit = f64::from(width);
-        let mut splicing = false;
-        if self.position > limit {
-            self.splice(self.position - limit, bias);
-            splicing = true;
+        if (0.0..width as f64).contains(&self.position) {
+            return false;
         }
-        if self.position < 0.0 {
-            self.splice(self.position + limit, bias);
-            splicing = true;
-        }
-        let mut sample = self.read(write, width);
-        let [last, third, _] = self.history;
-        let predicted = last.wrapping_add(last.wrapping_sub(third));
-        if f64::from(sample.wrapping_abs()) > SCALE {
-            sample = predicted;
-        }
-        self.since_crossing += 1;
+        // Crossings remain valid for later splices until they leave the window.
+        self.position = match self.splice(width, speed, bias) {
+            Some(delay) => delay,
+            None => self.position.rem_euclid(width as f64),
+        };
+        true
+    }
+
+    fn read(&self) -> i32 {
+        // Increasing delay always moves toward older samples. Preserve
+        // the individual 24-bit truncations and widen before summing.
+        let age = self.position as usize;
+        let fraction = self.position.fract();
+        let [a, b, c] = [age, age + 1, age + 2].map(|index| self.line.at(index));
+        let curve = (i64::from(a) - 2 * i64::from(b) + i64::from(c)) / 50;
+        let first = (f64::from(a) * (1. - fraction)) as i64;
+        let last = (f64::from(c) * fraction) as i64;
+        let sample = (first + i64::from(b) + last - curve) / 2;
+        // Extrapolating from the previous two outputs during overload
+        // can grow without bound, even with no feedback.
+        clip::soft_limit(sample as f64, SCALE) as i32
+    }
+
+    fn shift(&mut self, width: usize, speed: f64, bias: f64) -> f64 {
+        let splicing = self.advance(width, speed, bias);
+        let mut sample = self.read();
+        let [last, previous, _] = self.output;
         if splicing {
-            sample = sample.wrapping_add(predicted) / 2;
+            sample = (sample + last) / 2;
         }
-        if self.since_crossing > width || crossed(last, sample) {
-            self.since_crossing = 0;
-        }
-        self.history = [sample, last, third];
+        self.since_crossing = if crossed(last, sample) {
+            Some(0)
+        } else {
+            self.since_crossing
+                .map(|age| age + 1)
+                .filter(|age| *age < width)
+        };
+        self.output = [sample, last, previous];
         f64::from(sample) / SCALE
     }
 }
 
+/// GlitchShifter and TripleSpread share the pitch reader. Each
+/// channel chooses its own splice and keeps a fixed recording history.
 #[derive(Debug, Default)]
 pub struct Shifter {
     channels: [Channel; 2],
     noise: noise::Stereo,
-    width: i32,
-    write: i32,
+    width: usize,
     emphasis: Emphasis,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct Tuning {
+    /// Extra source frames read per output frame. Zero is unison.
     pub speeds: [f64; 2],
     pub tightness: f32,
     pub feedback: f64,
@@ -183,7 +170,6 @@ impl Shifter {
         self.channels.iter_mut().for_each(Channel::reset);
         self.noise = Default::default();
         self.width = 0;
-        self.write = 0;
         self.emphasis = Emphasis::default();
     }
 
@@ -194,27 +180,26 @@ impl Shifter {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let width =
-            (65536.0 - (1.0 - f64::from(1.0 - tuning.tightness).powf(2.0)) * 65530.0) as i32;
+        let width = ((65536.0 - (1.0 - f64::from(1.0 - tuning.tightness).powi(2)) * 65530.0)
+            as usize)
+            .clamp(6, MAX_WIDTH);
+        let speeds = tuning
+            .speeds
+            .map(|x| x.clamp(-0.75, MAX_STRIDE as f64 - 1.));
         let bias = f64::from(tuning.tightness).powf(3.0);
-        let wet = tuning.wet;
+        if self.width != width {
+            self.channels.iter_mut().for_each(Channel::retune);
+            self.width = width;
+        }
         for (l, r) in left.iter_mut().zip(right) {
-            if self.width != width {
-                self.channels.iter_mut().for_each(Channel::clear_crossings);
-                self.width = width;
-            }
-            self.write += 1;
-            if self.write > width {
-                self.write = 0;
-            }
             let dry = self.noise.input(*l, *r);
             let input = self.emphasis.process(dry);
-            let frame = std::array::from_fn(|ch| {
+            let wet = std::array::from_fn(|ch| {
                 let channel = &mut self.channels[ch];
-                channel.record(input[ch], self.write, width, tuning.feedback);
-                let shifted = channel.shift(self.write, width, tuning.speeds[ch], bias);
-                (dry[ch] * (1.0 - wet) + shifted * wet).clamp(-4.0, 4.0)
+                channel.record(input[ch], tuning.feedback);
+                channel.shift(width, speeds[ch], bias)
             });
+            let frame = math::mix(dry, wet, tuning.wet).map(|s| s.clamp(-4., 4.));
             [*l, *r] = self.noise.output(frame, precision);
         }
     }
@@ -223,10 +208,67 @@ impl Shifter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn extreme_samples_use_fixed_width_arithmetic() {
+    fn fractional_delays_keep_moving_towards_older_samples() {
         let mut channel = Channel::default();
-        channel.line[..3].copy_from_slice(&[i32::MAX, i32::MIN, i32::MAX]);
-        assert_eq!(channel.read(0, 6), 0);
+        for i in 1..=10 {
+            channel.line.push(100 * i);
+        }
+        for (position, expected) in [(0., 950), (0.25, 925), (0.5, 900), (0.75, 875), (1., 850)] {
+            channel.position = position;
+            assert_eq!(channel.read(), expected);
+        }
+    }
+
+    #[test]
+    fn overload_preserves_sign_even_at_the_integer_limits() {
+        let mut channel = Channel::default();
+        for extreme in [i32::MAX, i32::MIN] {
+            for _ in 0..3 {
+                channel.line.push(extreme);
+            }
+            for position in [0., 0.5, 0.99] {
+                channel.position = position;
+                let sample = channel.read();
+                assert_eq!(sample.signum(), extreme.signum());
+                assert!((SCALE..2. * SCALE).contains(&f64::from(sample.abs())));
+            }
+        }
+    }
+
+    #[test]
+    fn crossings_expire_by_age_and_the_newest_match_wins_after_wrap() {
+        let mut channel = Channel {
+            clock: 2,
+            since_crossing: Some(0),
+            count: CROSSINGS,
+            ..Channel::default()
+        };
+        for age in (0..=CROSSINGS as u64).rev() {
+            channel.crossings.push(channel.clock.wrapping_sub(age * 4));
+        }
+        // Age zero cannot align with a previous output. At age four
+        // the matching signal has advanced one sample since crossing.
+        assert_eq!(channel.splice(16, 0., 0.), Some(3.));
+        channel.clock += 16;
+        assert_eq!(channel.splice(16, 0., 0.), None);
+        channel.retune();
+        assert_eq!(channel.splice(128, 0., 0.), None);
+    }
+
+    #[test]
+    fn oldest_candidate_has_room_to_score_all_three_frames_at_four_times_speed() {
+        let mut channel = Channel {
+            clock: MAX_WIDTH as u64,
+            since_crossing: Some(0),
+            count: 1,
+            ..Channel::default()
+        };
+        channel.crossings.push(1);
+        assert_eq!(
+            channel.splice(MAX_WIDTH, 3., 0.),
+            Some((MAX_WIDTH - 5) as f64)
+        );
     }
 }
