@@ -1,5 +1,5 @@
 //! Check control smoothing, cutoff history and compressor timing in both precisions.
-use super::{find, load};
+use super::{find, load, load_small};
 use airwindows_dsp::Metadata;
 use airwindows_host::Vst3;
 use std::f64::consts::TAU;
@@ -261,6 +261,40 @@ fn x3_detector_and_mix_are_independent_of_host_block_size() {
                             "{name}, wet={wet}, single={single}, rate={rate}, size={size}"
                         );
                     }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn bypassed_lowpass_is_independent_of_depth() {
+    for name in ["ConsoleX3", "ConsoleX3Mono"] {
+        let d = find(name);
+        let mut p = load_small(d);
+        let mut c: Vec<_> = d.params.iter().map(|p| p.default).collect();
+        // Use the neutral channel/bus setting. Keep the default smoothing period.
+        c[13] = 0.5;
+        assert_eq!(c[16], 1.0);
+        for rate in [44_100., 192_000.] {
+            for process in [Vst3::process_f32, Vst3::process] {
+                let mut run = |depth| {
+                    p.reset();
+                    c[17] = depth; // LowpasQ
+                    let mut l: [f64; 1024] =
+                        std::array::from_fn(|i| if i % 7 == 0 { 0.625 } else { -0.375 });
+                    let mut r = l.map(|sample| sample * (-0.25));
+                    process(&mut p, rate, &c, &mut l, &mut r);
+                    [l, r]
+                };
+                let shallow = run(0.0);
+                let deep = run(1.0);
+                for (a, b) in shallow
+                    .into_iter()
+                    .flatten()
+                    .zip(deep.into_iter().flatten())
+                {
+                    assert_eq!(a, b, "{name} at {rate} Hz, low-pass off");
                 }
             }
         }

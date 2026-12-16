@@ -1,7 +1,7 @@
 //! Three four-band EQ passes surround a compressor and a tape stage.
 //! Stereo links the detector across channels. Each mono instance uses
 //! its own detector and the original, stronger EQ curve.
-use super::strip::{ControlHistory, Correction, Transfer};
+use super::strip::{Correction, Transfer, interpolate};
 use super::{
     Timing,
     compressor::{self, Detector, Response},
@@ -102,27 +102,45 @@ pub struct Settings {
 
 #[derive(Debug)]
 struct Smoother {
-    slots: [ControlHistory; 14],
+    oldest: [f64; 14],
+    previous: [f64; 14],
+    target: [f64; 14],
     phase: f64,
+    steady: bool,
 }
+
 impl Smoother {
     fn new(initial: &Levels) -> Self {
+        let target = initial.values();
         Self {
-            slots: initial.values().map(ControlHistory::new),
+            oldest: target,
+            previous: target,
+            target,
             phase: 0.0,
+            steady: true,
         }
     }
 
     fn advance(&mut self, settings: &Settings) -> Levels {
         if settings.smoothing.tick(&mut self.phase) {
-            for (slot, target) in self.slots.iter_mut().zip(settings.targets.values()) {
-                slot.latch(target);
+            self.oldest = self.previous;
+            self.previous = self.target;
+            self.target = settings.targets.values();
+            self.steady = self.oldest == self.previous && self.previous == self.target;
+        }
+        if self.steady {
+            return Levels::from_values(self.target);
+        }
+        Levels::from_values(std::array::from_fn(|i| {
+            let (old, mid, new) = (self.oldest[i], self.previous[i], self.target[i]);
+            // A stationary low-pass must stay at exactly 1.0 while other
+            // controls move. A reversal can leave the middle point different.
+            if old == mid && mid == new {
+                new
+            } else {
+                interpolate(old, mid, new, self.phase)
             }
-        }
-        for slot in &mut self.slots {
-            slot.interpolate(self.phase);
-        }
-        Levels::from_values(self.slots.map(ControlHistory::output))
+        }))
     }
 }
 
@@ -305,5 +323,31 @@ impl<const N: usize> Strip<N> {
         std::array::from_fn(|i| {
             self.channels[i].output(processed[i], &levels, settings, levels.output[i])
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reversal_keeps_the_middle_control_point() {
+        let mut controls = [0.5; 20];
+        controls[16] = 1.0;
+        let mut settings = Strip::<2>::settings(44_100., &controls, [0.5; 2]);
+        settings.smoothing = Timing {
+            step: 0.5,
+            end: 0.75,
+        };
+        let mut smoother = Smoother::new(&settings.targets);
+        settings.targets.output[0] = 1.;
+        smoother.advance(&settings);
+        assert_eq!(smoother.advance(&settings).output[0], 0.5);
+        settings.targets.output[0] = 0.5;
+        smoother.advance(&settings);
+        assert_eq!(smoother.advance(&settings).output[0], 0.75);
+        let levels = smoother.advance(&settings);
+        assert_eq!(levels.output, [0.875, 0.5]);
+        assert_eq!(levels.lowpass, 1.);
     }
 }

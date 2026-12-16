@@ -148,6 +148,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ConsoleX2Pre | Keep the final gain linear through magnitude 8. Above it, keep the sign and use 16 minus 64 divided by the magnitude. |
 | ConsoleR, ConsoleX3, their mono versions, the four PurestConsole4 variants, Spiral3, TapeHack3 and Weave | Seed all three history points and the current control value at startup. Start the compressors at unity gain. |
 | ConsoleX3Mono | Measure the absolute input level in the compressor, as in each side of the stereo detector. |
+| ConsoleX3 and ConsoleX3Mono | Use the exact target when all three smoothing points agree so the low-pass stays off at 1.0. |
 | ConsoleX3 and ConsoleX3Mono | Follow the smoothed threshold and dry mix at each sample, including the threshold used to limit the detector. |
 | ConsoleR and ConsoleRMono | Clamp the difference between the dry and shaped signals to ±1 before updating the console correction history, in both modes. |
 | Creature, XBandpass and XLowpass | Preserve digital silence on input so the feedback stages cannot start oscillating from denormal noise. All three clear tiny values in the cascade. On sustained silence XLowpass gradually reduces excess loop gain. |

@@ -6,6 +6,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **ConsoleX3 and ConsoleX3Mono** keep the low-pass fully bypassed at its maximum cutoff. They also skip interpolation when the controls are stationary.
 - **Dynamics3, ConsoleX3 and their mono versions** let the compressor release while the threshold is at bypass. Turning inverse compression back on after a long pause could produce a loud transient. Inverse compression also uses a lower noise floor to avoid hiss on silent channels and after loud notes.
 - **Dynamics3, Dynamics4 and their mono versions** start with unity gain after reset. Previously full compression could mute the first sample.
 - **ConsoleX3Mono** fixes runaway gain on sustained negative signals. The compressor measures magnitude on each independent channel. Recheck levels in sessions that use this compressor, especially with a low threshold and a partial wet mix.

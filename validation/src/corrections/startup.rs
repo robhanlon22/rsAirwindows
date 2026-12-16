@@ -167,6 +167,20 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }}
         "
     );
+    if matches!(name, "ConsoleX3" | "ConsoleX3Mono") {
+        // A rounded-off 1.0 can turn the low-pass on again. Only override
+        // a stationary curve. The middle point can still carry a reversal.
+        replace(
+            name,
+            source,
+            "//end Bezier control smoothing engine",
+            1,
+            r"
+        for (int i=0; i < bezier_cycle; i+=4)
+            if (bezier[i] == bezier[i+1] && bezier[i+1] == bezier[i+2])
+                bezier[i+3] = bezier[i];",
+        )?;
+    }
     source.insert_str(end, &seed);
     source.replace_range(
         start..start + CLOCK.len(),
