@@ -23,7 +23,7 @@ use vst3::{Class, ComRef};
 use crate::{
     Role,
     engine::{Buses, Cursor, Engine},
-    state::State,
+    state::{Presets, State},
     wide,
 };
 
@@ -31,7 +31,7 @@ use crate::{
 const MAX_BLOCK_FRAMES: i32 = 1_048_576;
 
 pub(crate) struct Processor {
-    state: State,
+    presets: Presets,
     sample_rate: AtomicU64,
     engine: AtomicRefCell<Engine>,
 }
@@ -39,7 +39,7 @@ pub(crate) struct Processor {
 impl Processor {
     pub(crate) fn new(desc: &'static Descriptor) -> Self {
         Self {
-            state: State::new(desc),
+            presets: Presets::new(desc),
             sample_rate: AtomicU64::new(44_100.0_f64.to_bits()),
             engine: AtomicRefCell::new(Engine::new(desc)),
         }
@@ -61,7 +61,7 @@ impl IConnectionPointTrait for Processor {
         kResultOk
     }
     unsafe fn disconnect(&self, _: *mut IConnectionPoint) -> tresult {
-        self.state.disconnect();
+        self.presets.latest().disconnect();
         kResultOk
     }
     unsafe fn notify(&self, message: *mut IMessage) -> tresult {
@@ -69,7 +69,7 @@ impl IConnectionPointTrait for Processor {
         let Some(message) = (unsafe { ComRef::from_raw(message) }) else {
             return kInvalidArgument;
         };
-        crate::setup::receive(&self.state, message)
+        crate::setup::receive(self.presets.latest(), message)
     }
 }
 
@@ -97,7 +97,7 @@ impl IComponentTrait for Processor {
             return kInvalidArgument;
         }
         // SAFETY: The host provides storage for a VST3 ID.
-        unsafe { out.write(Role::Controller.id(self.state.desc)) };
+        unsafe { out.write(Role::Controller.id(self.presets.latest().desc)) };
         kResultOk
     }
 
@@ -168,20 +168,22 @@ impl IComponentTrait for Processor {
         };
         if active == 0 {
             engine.deactivate();
-        } else if !engine.activate(self.state.desc) {
+        } else if !engine.activate(self.presets.latest().desc) {
             return kResultFalse;
         }
         kResultOk
     }
 
     unsafe fn setState(&self, stream: *mut IBStream) -> tresult {
-        // SAFETY: Forward the borrowed host stream only for this callback.
-        unsafe { self.state.load(stream) }
+        self.presets.publish(|next| {
+            // SAFETY: Forward the borrowed stream only during this host call.
+            unsafe { next.load(stream) }
+        })
     }
 
     unsafe fn getState(&self, stream: *mut IBStream) -> tresult {
         // SAFETY: Forward the borrowed host stream only for this callback.
-        unsafe { self.state.save(stream) }
+        unsafe { self.presets.latest().save(stream) }
     }
 }
 
@@ -228,7 +230,7 @@ impl IAudioProcessorTrait for Processor {
 
     unsafe fn getLatencySamples(&self) -> u32 {
         let rate = f64::from_bits(self.sample_rate.load(Ordering::Relaxed));
-        self.state.latency(rate)
+        self.presets.latest().latency(rate)
     }
 
     unsafe fn setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {
@@ -247,7 +249,7 @@ impl IAudioProcessorTrait for Processor {
         let Ok(mut engine) = self.engine.try_borrow_mut() else {
             return kResultFalse;
         };
-        let latency = self.state.desc.max_latency_at(setup.sampleRate);
+        let latency = self.presets.latest().desc.max_latency_at(setup.sampleRate);
         engine.setup(
             setup.sampleRate,
             setup.maxSamplesPerBlock as usize,
@@ -291,6 +293,9 @@ impl IAudioProcessorTrait for Processor {
         let Ok(audio) = (unsafe { Audio::read(data, &mut engine, n) }) else {
             return kInvalidArgument;
         };
+        // A preset arriving while we consume host queues belongs to the
+        // next call, even if there are more automation boundaries in this one.
+        let state = self.presets.begin_block(&mut engine.preset);
         // SAFETY: The optional queue and its points belong to this process call.
         let changes = unsafe { ComRef::from_raw(data.inputParameterChanges) };
         // SAFETY: The host lends at most one queue per parameter.
@@ -299,8 +304,8 @@ impl IAudioProcessorTrait for Processor {
         engine.cursors[..count].fill(Cursor::Start);
         let mut at = 0;
         loop {
-            let end = advance(&self.state, changes, &mut engine.cursors[..count], at, n);
-            if audio.is_some() && !engine.render(&self.state, at..end, n) {
+            let end = advance(state, changes, &mut engine.cursors[..count], at, n);
+            if audio.is_some() && !engine.render(state, at..end, n) {
                 return kResultFalse;
             }
             if end >= n {
@@ -441,7 +446,8 @@ mod tests {
     fn float_subnormals_cannot_trigger_a_full_quantizer_step() {
         let desc = CATALOG.iter().find(|d| d.name == "DeRez").expect("DeRez");
         let processor = Processor::new(desc);
-        processor.state.set(1, 0.0); // Coarsest quantization rounds away from zero.
+        // Coarsest quantization rounds away from zero.
+        processor.presets.latest().set(1, 0.0);
         let mut setup = ProcessSetup {
             processMode: ProcessModes_::kRealtime as i32,
             symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
@@ -494,7 +500,8 @@ mod tests {
     fn exercise_bus_changes(explicit: bool) {
         let desc = CATALOG.iter().find(|d| d.name == "Slew4").expect("Slew4");
         let processor = Processor::new(desc);
-        processor.state.set(processor.state.bypass_id(), 1.0);
+        let state = processor.presets.latest();
+        state.set(state.bypass_id(), 1.0);
         let mut setup = ProcessSetup {
             processMode: ProcessModes_::kRealtime as i32,
             symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
