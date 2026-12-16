@@ -31,8 +31,10 @@ jobs:
       - name: Verify signed AU and VST3 bundles against the Rust kernels
         run: |
           effects=(BitShiftGain ClipOnly3 ClipOnly3Mod ConsoleX2Pre Madoggy PurestGain Slew4 ToTape9Mono)
-          cargo xtask package both --out target/pilot "${effects[@]}"
-          cargo xtask verify both --out target/pilot "${effects[@]}"
+          # Restored Cargo caches may contain partial bundles under target/.
+          out=$(mktemp -d "$RUNNER_TEMP/rsAirwindows.XXXXXX")
+          cargo xtask package both --out "$out" "${effects[@]}"
+          cargo xtask verify both --out "$out" "${effects[@]}"
       - name: Check documentation
         run: cargo doc --locked --workspace --all-features --no-deps
         env:
