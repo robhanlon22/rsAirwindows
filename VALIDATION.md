@@ -2,6 +2,22 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Brief pole changes in Holt and Holt2
+
+The [native test](validation/host/tests/native/idle_stages.rs) opens the filter for one frame in every 1,024. That pattern keeps every pole alive, even through silence. After 16,384 silent frames Holt used to return 0.23885 and Holt2 returned 0.17005. Both now keep the first two pulses and return less than 0.000001 from the fourth pulse on. The other channel matches a separate, continuously driven instance at every pulse.
+
+The [C++ comparison](validation/src/corrections/retuning/holt.rs) applies the release one sample at a time. Rust applies one gain per block to the idle poles. The largest difference across six additional pulse schedules was below 1e-16. A separate sweep of 17,067,888 stereo frames confirmed that moving the mix to the final active pole preserved the output exactly.
+
+## Distance after a shallow setting
+
+FastDistance, Ultralight and Ultralight2 reuse each stage's running average during brief changes in distance. Previously, raising Distance could bring back the last input even after 8,192 frames at zero. A stage that has missed 2,048 host frames now starts at the level passing through it, just as it does at first use. Frames between internal updates count toward that limit.
+
+The [native test](validation/host/tests/native/idle_stages.rs) keeps the right channel at −0.25 while switching the left from 0.5 to silence. At 44.1 kHz the old tail still plays after 2,047 frames. After 2,048 frames at either 44.1 or 192 kHz the left peak stays below 0.000001 and the right channel stays level. The reverb controls select the direct path.
+
+## PhaseNudge at the ends of the dial
+
+A full sweep changes the delay by 1,501 positions. A startup shortcut used to skip interpolation on this one transition. After a 0.5 impulse at full delay and 8,192 frames at zero, reopening the tap produced a 0.29634 peak at frame 1,500. The [native test](validation/host/tests/native/delay_history.rs) checks opposite polarities on the two channels, starts at full delay or one control step below it, and verifies that an eight-frame visit to zero still returns the tail. After the long gap the peak stays below 0.000001.
+
 ## Compresaturator at maximum Expand
 
 The [native check](validation/host/tests/native/envelopes.rs) gives the detector 40,000 frames at full Expand with Clamp off. It then raises Clamp and feeds in two 0.75 samples in separate buffers. Both used to give 0.68163876. The second sample now gives 0.68142540 in double precision as the first peak starts to reduce gain.

@@ -1,7 +1,7 @@
 //! Holt's linear trend forecast. Each pole predicts from the previous
 //! sample and previous trend before committing either new value.
 use super::retune::upstream_gain;
-use crate::{math, stages};
+use crate::{math, noise, stages};
 
 // Both control paths retain this much of the previous forecast.
 const DECAY: f64 = 0.999;
@@ -18,6 +18,11 @@ impl Forecast {
         let beta = base * resonance.powf(2.0) + minimum_trend;
         let alpha = (base + (1.0 - beta) * frequency.powf(3.0)).min(1.0);
         Self { alpha, beta }
+    }
+
+    #[inline]
+    fn process(self, [left, right]: &mut [Pole; 2], frame: [f64; 2]) -> [f64; 2] {
+        [left.process(frame[0], self), right.process(frame[1], self)]
     }
 
     // For a unit delay z, the transfer function has numerator
@@ -114,63 +119,80 @@ impl<const N: usize> FixedDepth<N> {
     #[inline]
     pub fn process(&mut self, mut frame: [f64; 2]) -> [f64; 2] {
         for pair in &mut self.poles {
-            for (x, pole) in frame.iter_mut().zip(pair) {
-                *x = pole.process(*x, self.forecast);
-            }
+            frame = self.forecast.process(pair, frame);
         }
         frame
     }
 }
 
-#[derive(Debug)]
+/// A variable-depth forecast with one partially engaged pole at most.
+#[derive(Debug, Default)]
 pub struct Cascade<const N: usize> {
     bank: FixedDepth<N>,
-    weights: [f64; N],
+    last_wet: f64,
     depth: stages::Depth<N>,
-}
-
-impl<const N: usize> Default for Cascade<N> {
-    fn default() -> Self {
-        Self {
-            bank: FixedDepth::default(),
-            weights: [0.0; N],
-            depth: Default::default(),
-        }
-    }
+    silence: [stages::SilentFrames; 2],
 }
 
 impl<const N: usize> Cascade<N> {
+    /// Tune once per block, before denormal protection replaces silent input.
+    /// Both channels must cover the frames passed to [`Self::process`].
     pub fn tune(
         &mut self,
         frequency: f64,
         resonance: f64,
         depth: f64,
         minimum_trend: f64,
-        frames: usize,
+        input: [&[f64]; 2],
     ) {
-        self.weights = math::stage_mix(depth);
-        self.bank.retune(
-            Forecast::new(frequency, resonance, minimum_trend),
-            self.weights,
-        );
-        self.depth
-            .advance(stages::count(&self.weights), frames, |i| {
-                self.bank.poles[i] = Default::default();
-            });
+        let weights = math::stage_mix(depth);
+        self.bank
+            .retune(Forecast::new(frequency, resonance, minimum_trend), weights);
+        let count = stages::count(&weights);
+        self.last_wet = weights[..count].last().copied().unwrap_or(0.);
+        let [left, right] = input;
+        let frames = left.len();
+        debug_assert_eq!(frames, right.len());
+        let quiet = [
+            self.silence[0].count_block(left),
+            self.silence[1].count_block(right),
+        ];
+        if quiet == [0; 2] {
+            self.depth.active(&mut self.bank.poles, count, frames);
+            return;
+        }
+        let (_, idle) = self.depth.split(&mut self.bank.poles, count, frames);
+        if idle.is_empty() {
+            return;
+        }
+        // Short bursts of extra poles can repeatedly keep a stalled
+        // forecast alive. Only age the dormant part of the quiet channel.
+        for (ch, elapsed) in quiet.into_iter().enumerate() {
+            if elapsed == 0 {
+                continue;
+            }
+            let gain = stages::release_gain(elapsed);
+            for pair in idle.iter_mut() {
+                let pole = &mut pair[ch];
+                pole.sample = noise::flush_tiny(pole.sample * gain);
+                pole.trend = noise::flush_tiny(pole.trend * gain);
+            }
+        }
     }
 
     #[inline]
     pub fn process(&mut self, mut frame: [f64; 2]) -> [f64; 2] {
         let count = self.depth.active_count();
-        for (poles, wet) in self.bank.poles[..count].iter_mut().zip(self.weights) {
-            // Only the last active pole can be fractional. Its dry side
-            // is the preceding pole's output, never the strip input.
-            for (x, pole) in frame.iter_mut().zip(poles) {
-                let next = pole.process(*x, self.bank.forecast);
-                *x = next * wet + *x * (1.0 - wet);
-            }
+        let Some((last, full)) = self.bank.poles[..count].split_last_mut() else {
+            return frame;
+        };
+        let forecast = self.bank.forecast;
+        for pair in full {
+            frame = forecast.process(pair, frame);
         }
-        frame
+        // Only the last active pole can be fractional. Its dry side
+        // is the preceding pole's output, never the strip input.
+        math::mix(frame, forecast.process(last, frame), self.last_wet)
     }
 }
 
@@ -212,11 +234,11 @@ mod tests {
         };
         for (r, minimum) in [(1., 1e-5), (0.12, 0.), (0.27, 0.)] {
             let mut filter = Cascade::<1>::default();
-            filter.tune(1., r, 1., minimum, 1);
+            filter.tune(1., r, 1., minimum, [&[0.125], &[-0.25]]);
             filter.process([0.125, -0.25]);
             for f in [0., 0.9, 0.1, 0.75, 0.0001, 1.] {
                 let before = energy(&filter);
-                filter.tune(f, r, 1., minimum, 1);
+                filter.tune(f, r, 1., minimum, [&[0.]; 2]);
                 assert!(energy(&filter) <= before * (1. + 1e-12));
                 assert!(energy(&filter) > 0.);
                 filter.process([0.; 2]);
@@ -249,9 +271,11 @@ mod tests {
             let high = i % 2 == 0;
             let v = f64::from(if high { 0.99_f32 } else { 0.01_f32 });
             let length = if high { 1 } else { 3 };
-            cascade.tune(v, v, v, 1e-05, length);
+            let x = if high { 0.125 } else { -0.25 };
+            let input = [x; 3];
+            let right = [x * -0.75; 3];
+            cascade.tune(v, v, v, 1e-05, [&input[..length], &right[..length]]);
             for _ in 0..length {
-                let x = if high { 0.125 } else { -0.25 };
                 let frame = cascade.process([x, x * (-0.75)]);
                 assert!(frame.iter().all(|x| x.abs() <= 64.0), "block {i}");
             }
@@ -261,13 +285,13 @@ mod tests {
     #[test]
     fn fractional_mix_keeps_unmixed_history_and_pauses_inactive_poles() {
         let mut cascade = Cascade::<4>::default();
-        cascade.tune(0.4, 0.3, 0.375, 1e-05, 1);
+        cascade.tune(0.4, 0.3, 0.375, 1e-05, [&[1.], &[-1.]]);
         let output = cascade.process([1.0, -1.0]);
         let first = cascade.bank.poles[0][0].sample;
         let second = cascade.bank.poles[1][0].sample;
         assert_eq!(output[0], second * 0.5 + first * 0.5);
         assert_eq!(cascade.bank.poles[2][0].sample, 0.0);
-        cascade.tune(0.4, 0.3, 0.25, 1e-05, 1);
+        cascade.tune(0.4, 0.3, 0.25, 1e-05, [&[0.]; 2]);
         cascade.process([0.0; 2]);
         assert_eq!(cascade.bank.poles[1][0].sample, second);
     }

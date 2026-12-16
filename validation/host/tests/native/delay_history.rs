@@ -768,3 +768,45 @@ fn tape_delay_does_not_replay_a_removed_slot_on_growth() {
         assert!(sample.into_iter().all(|x| x.abs() < 1e-6), "{sample:?}");
     }
 }
+
+#[test]
+fn phase_nudge_initializes_returning_taps_at_both_ends_of_the_dial() {
+    let d = find("PhaseNudge");
+    for render in [Vst3::process, Vst3::process_f32] {
+        for phase in [1., 1_f32.next_down()] {
+            let probe = |gap: usize| {
+                let mut p = load_small(d);
+                render(&mut p, 44_100., &[phase, 1.], &mut [0.5], &mut [-0.5]);
+                let mut remaining = gap;
+                while remaining > 0 {
+                    let n = remaining.min(1024);
+                    render(
+                        &mut p,
+                        44_100.,
+                        &[0., 1.],
+                        &mut [0.; 1024][..n],
+                        &mut [0.; 1024][..n],
+                    );
+                    remaining -= n;
+                }
+                let mut left = vec![0.; 3200];
+                let mut right = vec![0.; 3200];
+                for (l, r) in left.chunks_mut(127).zip(right.chunks_mut(127)) {
+                    render(&mut p, 44_100., &[1., 1.], l, r);
+                }
+                [left, right]
+            };
+            // The running all-pass still holds this impulse after a brief change.
+            let [left, right] = probe(8);
+            let arrival = if phase == 1. { 1491 } else { 1490 };
+            assert!(
+                left[arrival] > 0.29 && right[arrival] < -0.29,
+                "phase {phase}, arrival {arrival}"
+            );
+            for channel in probe(8192) {
+                let peak = channel.into_iter().map(f64::abs).fold(0., f64::max);
+                assert!(peak < 1e-6, "phase {phase} replayed {peak}");
+            }
+        }
+    }
+}

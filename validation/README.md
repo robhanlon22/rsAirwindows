@@ -164,6 +164,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Eight Y filters, four Z2 filters, BigAmp, CrickBass, FireAmp, GrindAmp, LeadAmp, LilAmp and MidAmp | Reconstruct the pole angles in the original biquads, including all six ultrasonic stages per amp. Retune Z2 stages only while active. Use a quieter noise floor before Z2 input gain. Limit the opening speed of the power-stage filter in FireAmp and LeadAmp to one full turn in 8 ms. |
 | BiquadHiLo, BiquadNonLin, BiquadPlus, PitchDelay, TapeDelay2 and ZRegion2 | Derive each pole angle from the C++ feedback coefficients. Carry both residuals through the angle change, allowing for the new decay time. Interpolate both outside taps in BiquadNonLin. In ZRegion2, ramp each band’s drive and compensation, account for downstream gain and use the quieter silence guard. |
 | Dattorro, Donut and Suzan | Reconstruct the filter energy from consecutive low values and carry the band into the new tuning. Keep Suzan’s third integrator one step ahead of the second. Release both states near a closed cutoff. |
+| Holt and Holt2 | Release bypassed samples and trends separately per channel after 2,048 silent input frames. Reset poles after 2,048 consecutive inactive frames. |
 | Holt, Holt2 and Weight | Convert each stored trend to the new forecast interval. Use the complex response of a single stage to account for resonance and partial mixes downstream. |
 | XBandpass, XHighpass, XLowpass, XNotch, ZBandpass, ZHighpass, ZLowpass and ZNotch | Convert the last inputs and outputs to two delays, adjust for the downstream gain at the new cutoff and check both delays against the measured integrator response. Keep the same rounding order before high-pass clipping. In XHighpass respect the moving clip ceiling. In Z filters lower the noise floor before input gain. The [native tests](host/tests/native/driven_filters.rs) cover intermittent bypass over longer silences than the C++ fixtures. |
 | Biquad, BiquadDouble, BiquadOneHalf, BiquadStereo and BiquadTriple | Measure the first two zero-input samples of two independent integrator states, recover the old state and project it onto the new filter. Account for downstream resonance in cascades. Each alternating bank retunes independently. |
@@ -199,6 +200,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | PowerSag | Wrap the supply detector after exactly 4,000 steps. |
 | PowerSag2 | Sum the selected number of recent magnitudes directly and apply the detector ceiling only to the result. |
 | PurestEcho | Wrap the write cursor after exactly 32,701 frames. The previous extra step overwrote the first frame at startup and once per revolution. |
+| PhaseNudge | Use the initial delay sentinel for the startup jump. A later sweep across all 1,501 steps still initializes each returning tap. |
 | RawGlitters and RawTimbers | Use the current quantizer scale for all three samples, preventing spikes when Quant or DeRez changes. |
 | PurestWarm2 and Shape | Initialize the low-pass filter history to zero on construction and carry it across block boundaries. |
 | ResEQ | Compute the next two response coefficients per audio frame. The reference repeats the calculation even after the response settles. |
@@ -208,6 +210,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Surge and SurgeMono | Use the persistent detector maximum through block boundaries. |
 | Texturize and TexturizeMS | Release both retained filter values after two consecutive silent samples on a channel, mid or side. Test for silence before injecting noise. |
 | Tape | Attenuate before the filter split in the single path. Positive Slam still drives only the filtered signal. |
+| FastDistance, Ultralight and Ultralight2 | Seed distance stages at the current input level after 2,048 inactive host frames. Count the frames between internal updates. |
 | FastDistance2 and Ultralight3 | Release the four positions and velocities as the distance filter closes. |
 | Ultralight, Ultralight2 and Ultralight3 | Soften each feedback lane above 0.5. At RT60 zero, normalize the first version’s high-pass gain at Nyquist. At Damping zero in versions 2 and 3, feed silence to the room at the longest finite decay while keeping the predelay live. |
 | Ultralight3 | Zero damping bypasses the reverb matrix before the wet and dry signals mix. |

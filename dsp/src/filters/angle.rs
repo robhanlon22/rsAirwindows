@@ -183,8 +183,7 @@ impl Bank {
         // expiring. Let it release during sustained silence on this channel.
         let (_, idle) = self.depth.split(&mut self.poles, count, frames);
         if !idle.is_empty() {
-            debug_assert!(quiet < crate::stages::HISTORY_FRAMES);
-            let gain = math::release(1.0).powi(quiet as i32);
+            let gain = crate::stages::release_gain(quiet);
             for pole in idle {
                 pole.attenuate(gain);
             }

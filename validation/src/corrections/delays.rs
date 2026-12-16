@@ -10,9 +10,13 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "BrightAmbience" => Some(bright_ambience),
         "BrightAmbience2" => Some(bright_ambience2),
         "Verbity" => Some(verbity),
+        "FastDistance" => Some(|source| distance_steps(source, "FastDistance")),
         "FastDistance2" => Some(|source| distance(source, "FastDistance2", ['l', 'r'])),
         "Ultralight" => Some(ultralight),
-        "Ultralight2" => Some(|source| predelay_monitor(source, "Ultralight2", &["L", "R"])),
+        "Ultralight2" => Some(|source| {
+            distance_steps(source, "Ultralight2")?;
+            predelay_monitor(source, "Ultralight2", &["L", "R"])
+        }),
         "Ultralight3" => Some(|source| {
             distance(source, "Ultralight3", ['L', 'R'])?;
             predelay_monitor(source, "Ultralight3", &[""])
@@ -26,6 +30,21 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "Wider" => Some(wider),
         _ => None,
     }
+}
+
+// Reuse upstream's first-use initialization. The reference counts each
+// missed update separately, including host frames between internal ticks.
+fn distance_steps(source: &mut String, name: &str) -> io::Result<()> {
+    let marker = "pointCycle += pointDerez;";
+    let update = r"pointCycle += pointDerez;
+        static unsigned idle[52] = {};
+        for (int index = 0; index < 52; ++index) {
+            if (pointCycle > 0.9999999f && index < distanceSteps) {
+                if (idle[index] == 2048 && index < prevDistance) prevDistance = index;
+                idle[index] = 0;
+            } else if (idle[index] < 2048) ++idle[index];
+        }";
+    replace(name, source, marker, 1, update)
 }
 
 fn distance(source: &mut String, name: &str, lanes: [char; 2]) -> io::Result<()> {
@@ -53,6 +72,7 @@ fn room_return(source: &mut String, name: &str) -> io::Result<()> {
 
 fn ultralight(source: &mut String) -> io::Result<()> {
     let name = "Ultralight";
+    distance_steps(source, name)?;
     room_return(source, name)?;
     for lane in 'A'..='D' {
         for ch in ['L', 'R'] {
