@@ -215,7 +215,7 @@ impl Detector {
         const WEIGHT: f64 = 0.6180339887498949;
         let level = (sample * WEIGHT + self.last * (1.0 - WEIGHT) + 1.0).max(0.0);
         self.last = sample;
-        integrate(&mut self.target, level * level, speed);
+        self.target = crate::linked::butter::detector_target(self.target, level, speed);
         if update {
             integrate(&mut self.gain[bank], (1.0 / self.target).powf(2.0), speed);
         }

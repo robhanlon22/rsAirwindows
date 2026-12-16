@@ -35,15 +35,21 @@ impl<const N: usize> Default for Channel<N> {
     }
 }
 
+/// ButterComp and the channel strips track each polarity separately.
+/// A sustained signal on one side can push the other target to zero.
+/// Keep its reciprocal square at or below four before updating the gain.
+#[inline]
+pub(crate) fn detector_target(previous: f64, level: f64, rate: f64) -> f64 {
+    (previous * (1.0 - rate) + level * level * rate).max(0.5)
+}
+
 impl<const N: usize> Channel<N> {
     fn compress(&mut self, input: f64, settings: &Settings, bank: usize, rate: f64) -> f64 {
         let sample = input * settings.drive;
         let weights = [sample, -sample].map(|x| (x + 1.0).max(0.0));
         let retain = 1.0 - rate;
         for (target, level) in self.targets.iter_mut().zip(weights) {
-            // Sustained input of the opposite polarity can drive a target to
-            // zero. Bound its reciprocal square to 4 before updating the gain.
-            *target = (*target * retain + level * level * rate).max(0.5);
+            *target = detector_target(*target, level, rate);
         }
         // Only the active polarity updates its gain. The output blends both.
         let polarity = usize::from(sample <= 0.0);

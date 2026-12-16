@@ -63,7 +63,7 @@ impl Kernel<6> for State {
         };
         let lengths = delay_lengths(predelay);
         let damping = (damping * 9.99) as usize;
-        let decay = 0.0625 - damping as f32 * 0.003_125;
+        let decay = 0.0625 - damping.max(1) as f32 * 0.003_125;
         let solid = (solid * 4.99) as usize;
         let reflect = (reflect * 4.99) as usize;
         let depth = Depth::new(distance);
@@ -74,11 +74,14 @@ impl Kernel<6> for State {
                     .noise
                     .float_history_input(f64::from(*l as f32), f64::from(*r as f32))
                     .map(|x| x as f32);
-                // Bypass changes the output tap but keeps both histories live.
+                // Keep predelay running even when listening to the direct tap.
                 let predelayed = self.predelay.process(dry, lengths);
                 let source = if bypass_predelay { dry } else { predelayed };
-                let sum = self.room.process(source, decay, 0);
-                self.room.damp_lows(4 - solid..4, 0.25, 0.125);
+                // Damping zero auditions the predelay alone. Let the room
+                // ring out at its longest finite decay without new input.
+                let send = if damping == 0 { [0.; 2] } else { source };
+                let sum = self.room.process(send, decay, 0);
+                self.room.damp_lows(4 - solid..4, 0.25, 0.125, 1.);
                 self.room.damp_highs(0..reflect);
                 let tail = if damping == 0 {
                     source

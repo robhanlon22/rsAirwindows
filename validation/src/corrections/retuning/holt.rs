@@ -5,20 +5,38 @@ use std::{fmt::Write as _, io};
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     let start = unique_offset(name, source, "while (--sampleFrames >= 0)")?;
-    let last = if name == "Holt2" { 'H' } else { 'D' };
     let mut setup = String::from(TRANSFER);
-    for stage in ('A'..=last).rev() {
+    if name == "Weight" {
         for lane in ['L', 'R'] {
-            let sample = format!("previousSample{stage}{lane}");
-            let trend = format!("previousTrend{stage}{lane}");
-            let write = format!("{sample} = inputSample{lane}; {trend} = trend;");
+            let write = format!(
+                "previousSample{lane}[i] = inputSample{lane}; previousTrend{lane}[i] = trend;"
+            );
             check_occurrences(name, &source[start..], &write, 1)?;
-            writeln!(setup, "{sample} *= level; {trend} *= slope * level;")
-                .expect("writing to a string cannot fail");
         }
-        if stage != 'A' {
-            writeln!(setup, "level *= carry({}Wet);", stage.to_ascii_lowercase())
-                .expect("writing to a string cannot fail");
+        setup.push_str(
+            r"
+           for(int i=7;i>=0;--i) {
+               previousSampleL[i] *= level; previousTrendL[i] *= slope*level;
+               previousSampleR[i] *= level; previousTrendR[i] *= slope*level;
+               level *= carry(1.);
+           }
+        ",
+        );
+    } else {
+        let last = if name == "Holt2" { 'H' } else { 'D' };
+        for stage in ('A'..=last).rev() {
+            for lane in ['L', 'R'] {
+                let sample = format!("previousSample{stage}{lane}");
+                let trend = format!("previousTrend{stage}{lane}");
+                let write = format!("{sample} = inputSample{lane}; {trend} = trend;");
+                check_occurrences(name, &source[start..], &write, 1)?;
+                writeln!(setup, "{sample} *= level; {trend} *= slope * level;")
+                    .expect("writing to a string cannot fail");
+            }
+            if stage != 'A' {
+                writeln!(setup, "level *= carry({}Wet);", stage.to_ascii_lowercase())
+                    .expect("writing to a string cannot fail");
+            }
         }
     }
     setup.push_str("}\noldAlpha = alpha; oldBeta = beta;\n");

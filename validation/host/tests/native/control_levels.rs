@@ -148,3 +148,36 @@ fn dynamics3_mono_detects_both_polarities_at_the_same_level() {
         }
     }
 }
+
+#[test]
+fn strip_compression_tracks_a_polarity_change_across_both_banks() {
+    for (name, compress) in [("CStrip", 8), ("CStrip2", 7)] {
+        let d = find(name);
+        let mut params: Vec<_> = d.params.iter().map(|parameter| parameter.default).collect();
+        params[compress] = 1.;
+        params[compress + 1] = 1.;
+        let mut p = load_small(d);
+        for render in [Vst3::process, Vst3::process_f32] {
+            p.reset();
+            for _ in 0..4 {
+                render(
+                    &mut p,
+                    44100.,
+                    &params,
+                    &mut [-0.25; 1024],
+                    &mut [0.25; 1024],
+                );
+            }
+            // The first positive sample still carries the previous negative
+            // level into the detector. Its gain bank is audible two frames later.
+            let mut l = [0.25; 128];
+            l[0] = 0.0625;
+            let mut r = l.map(|x| -x);
+            render(&mut p, 44100., &params, &mut l, &mut r);
+            assert!(l[2] > 0.1 && r[2] < -0.1);
+            for (x, y) in l.into_iter().zip(r) {
+                assert!(x.abs() < 1. && (x + y).abs() < 1e-5, "{name} {x}, {y}");
+            }
+        }
+    }
+}

@@ -198,6 +198,24 @@ fn reconstruction(name: &str) -> &'static [Edit] {
 
 fn envelopes(name: &str) -> &'static [Edit] {
     match name {
+        "CStrip" | "CStrip2" => &[
+            (
+                "targetposL += (inputpos * remainder);",
+                "targetposL += (inputpos * remainder); if (targetposL < 0.5) targetposL = 0.5;",
+            ),
+            (
+                "targetnegL += (inputneg * remainder);",
+                "targetnegL += (inputneg * remainder); if (targetnegL < 0.5) targetnegL = 0.5;",
+            ),
+            (
+                "targetposR += (inputpos * remainder);",
+                "targetposR += (inputpos * remainder); if (targetposR < 0.5) targetposR = 0.5;",
+            ),
+            (
+                "targetnegR += (inputneg * remainder);",
+                "targetnegR += (inputneg * remainder); if (targetnegR < 0.5) targetnegR = 0.5;",
+            ),
+        ],
         "ButterComp" | "ButterComp2" => &[
             (
                 "targetposL += (inputposL * remainder);",

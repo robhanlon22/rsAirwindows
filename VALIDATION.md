@@ -2,6 +2,24 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Channel strips, Weight and the Ultralight rooms
+
+Six new native tests failed against the previous signed VST3s and pass on these builds. The [compressor](validation/host/tests/native/control_levels.rs), [filter](validation/host/tests/native/silent_filters.rs) and [room](validation/host/tests/native/delay_history.rs) checks use both sample formats. The peaks below are absolute sample values measured offline.
+
+| Signal | Earlier build | Updated build |
+| --- | --- | --- |
+| 648 polarity changes through CStrip and CStrip2 with Compres active | 284 peaks above 2 | Maximum below 0.306 |
+| Weight on silence at 44.1 kHz, alternating Freq between 1 for 60 frames and 0 for 400 frames, 120 cycles | Above 10¹⁵ | Below 0.00000006 |
+| Ultralight at RT60 zero, all high-pass filters on, no low-pass filters, 0.125 impulse on the second frame, 21 seconds at 48 kHz | Above 112,000 | Below 0.058 |
+| Ultralight2 and Ultralight3 with the same impulse, 20 ms in the room, then Damping zero until 20 seconds, then Damping 1 | Reopening peaked above 207 and 810,000 respectively | Both below 0.000005 on reopening |
+| FastDistance2 and Ultralight3 with a 0.25 signal followed by 8,192 silent frames at Distnce 1 at 48 kHz or 0.99 at 192 kHz | Held 0.25 | Below 0.000001 during the last block and on reopening |
+
+Weight uses the same trend conversion as Holt, with all eight poles engaged and its original unshifted tuning. CStrip and CStrip2 share ButterComp’s minimum detector target. The two ButterComp effects kept identical output across 192 additional polarity tests.
+
+Ultralight still sustains a note indefinitely at RT60 zero with the wall filters and furnishing disabled. In that setting the impulse still produced peaks above 0.016 after 20 seconds. An active high-pass filter can amplify the top of the spectrum by 48/47, so this mode applies the reciprocal gain on each affected return. The other two versions let the hidden room decay during predelay monitoring.
+
+All three soften the signal entering each feedback delay above 0.5. The final wet mix can still exceed full scale. With 0.125 constant input and no wall filtering, the first version peaked at 1.65 instead of 22.6 in a three-second hold followed by a second of silence.
+
 ## Compressor polarity and ambience returns
 
 The [level tests](validation/host/tests/native/control_levels.rs) change polarity after a sustained signal. The [ambience tests](validation/host/tests/native/delay_history.rs) align the delay taps and close then reopen the feedback. Five of the six new tests failed on the previous signed builds. The dry recording test passed both versions.
@@ -768,12 +786,12 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 493 | 3.6864e-11 | 526 | 4.8169e-8 |
-| Release | 473 | 6.4449e-10 | 525 | 4.8169e-8 |
+| Debug | 492 | 3.6864e-11 | 526 | 4.8169e-8 |
+| Release | 472 | 6.4449e-10 | 525 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 224 effects in the double and AU profile and 216 in the single profile, 228 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 226 effects in the double and AU profile and 218 in the single profile, 230 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

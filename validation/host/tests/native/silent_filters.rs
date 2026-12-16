@@ -347,3 +347,36 @@ fn tape_fat_and_delay_give_the_first_impulse_all_three_taps() {
         }
     }
 }
+
+#[test]
+fn weight_cannot_turn_silence_into_a_tone_when_frequency_moves() {
+    let mut p = load_small(find("Weight"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        for cycle in 0..120 {
+            for (freq, frames) in [(1., 60), (0., 400)] {
+                let mut l = [0.; 400];
+                let mut r = l;
+                if cycle == 0 && frames == 60 {
+                    l[0] = 0.125;
+                }
+                render(
+                    &mut p,
+                    44100.,
+                    &[freq, 1.],
+                    &mut l[..frames],
+                    &mut r[..frames],
+                );
+                let limit = if cycle < 60 { 0.126 } else { 1e-6 };
+                assert!(
+                    l[..frames].iter().all(|x| x.abs() < limit),
+                    "impulse cycle {cycle}"
+                );
+                assert!(
+                    r[..frames].iter().all(|x| x.abs() < 1e-6),
+                    "silence cycle {cycle}"
+                );
+            }
+        }
+    }
+}

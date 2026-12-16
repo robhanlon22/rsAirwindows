@@ -474,6 +474,8 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
         "TapeFat",
         "ButterComp",
         "ButterComp2",
+        "CStrip",
+        "CStrip2",
     ] {
         assert!(needs_correction(name, Profile::default()));
         assert!(!needs_correction(

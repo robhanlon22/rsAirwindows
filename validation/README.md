@@ -116,7 +116,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | BassAmp | The left filter adds its own correction term in both phases. Double precision uses the single-precision resonator weights, which sum to unity. |
 | BrightAmbience | Wrap after 12,680 samples. Accumulate all 657 taps in 64 bits. Keep truncation between banks and soften the wet return above magnitude two. |
 | BrightAmbience2 and Verbity | Discharge the cross-channel echo or the input and output filters as their coefficients approach zero. |
-| ButterComp and ButterComp2 | Give each polarity a minimum target of 0.5 before computing its reciprocal square. |
+| ButterComp, ButterComp2, CStrip and CStrip2 | Give each polarity a minimum target of 0.5 before computing its reciprocal square. |
 | Dynamics3Mono | Use the magnitude of the driven sample for the detector, preserving the signed sample in the signal path. |
 | BrassRider | Remove each detector reading with the same weight it had on entry. Clamp the gain only at the output and wrap the shared clock after 40,000 updates. |
 | BussColors4 | Wrap the envelope after 44 steps to match the mirrored writes. |
@@ -161,7 +161,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Eight Y filters, four Z2 filters, BigAmp, CrickBass, FireAmp, GrindAmp, LeadAmp, LilAmp and MidAmp | Reconstruct the pole angles in the original biquads, including all six ultrasonic stages per amp. Retune Z2 stages only while active. Use a quieter noise floor before Z2 input gain. Limit the opening speed of the power-stage filter in FireAmp and LeadAmp to one full turn in 8 ms. |
 | BiquadHiLo, BiquadNonLin, BiquadPlus, PitchDelay, TapeDelay2 and ZRegion2 | Derive each pole angle from the C++ feedback coefficients. Carry both residuals through the angle change, allowing for the new decay time. Interpolate both outside taps in BiquadNonLin. In ZRegion2, ramp each band’s drive and compensation, account for downstream gain and use the quieter silence guard. |
 | Dattorro, Donut and Suzan | Reconstruct the filter energy from consecutive low values and carry the band into the new tuning. Keep Suzan’s third integrator one step ahead of the second. Release both states near a closed cutoff. |
-| Holt and Holt2 | Convert each stored trend to the new forecast interval. Use the complex response of a single stage to account for resonance and partial mixes downstream. |
+| Holt, Holt2 and Weight | Convert each stored trend to the new forecast interval. Use the complex response of a single stage to account for resonance and partial mixes downstream. |
 | XBandpass, XHighpass, XLowpass, XNotch, ZBandpass, ZHighpass, ZLowpass and ZNotch | Convert the last inputs and outputs to two delays, adjust for the downstream gain at the new cutoff and check both delays against the measured integrator response. Keep the same rounding order before high-pass clipping. In XHighpass respect the moving clip ceiling. In Z filters lower the noise floor before input gain. The [native tests](host/tests/native/driven_filters.rs) cover intermittent bypass over longer silences than the C++ fixtures. |
 | Biquad, BiquadDouble, BiquadOneHalf, BiquadStereo and BiquadTriple | Measure the first two zero-input samples of two independent integrator states, recover the old state and project it onto the new filter. Account for downstream resonance in cascades. Each alternating bank retunes independently. |
 | Preponderant | Solve three band-pass filters per channel. Normalize both integrators by frequency and the square root of each band’s Q so that retuning preserves the stored level. Keep the original peak tracking and gain transfers. |
@@ -205,6 +205,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Surge and SurgeMono | Use the persistent detector maximum through block boundaries. |
 | Texturize and TexturizeMS | Release both retained filter values after two consecutive silent samples on a channel, mid or side. Test for silence before injecting noise. |
 | Tape | Attenuate before the filter split in the single path. Positive Slam still drives only the filtered signal. |
+| FastDistance2 and Ultralight3 | Release the four positions and velocities as the distance filter closes. |
+| Ultralight, Ultralight2 and Ultralight3 | Soften each feedback lane above 0.5. At RT60 zero, normalize the first version’s high-pass gain at Nyquist. At Damping zero in versions 2 and 3, feed silence to the room at the longest finite decay while keeping the predelay live. |
 | Ultralight3 | Zero damping bypasses the reverb matrix before the wet and dry signals mix. |
 | VerbTiny | Use the same half-scale reconstruction gain as the original AU and single path. |
 | X2Buss | Omit the decoder found only in the original double-precision path. Both precisions now follow the standalone Mac AU and single-precision VST. ConsoleX2Buss still decodes the channel sum. |

@@ -6,6 +6,11 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **CStrip and CStrip2** keep the compressor from applying extreme gain when a sustained signal changes polarity.
+- **Weight** keeps repeated Freq moves from turning silence or a single impulse into a loud tone.
+- **Ultralight** keeps its infinite sustain at RT60 zero and prevents the wall filters from amplifying the tail on each pass. **Ultralight2 and Ultralight3** let the room decay while you monitor Predlay at Damping zero. All three soften strong feedback. Check existing long, loud tails and leave headroom on the return.
+- **FastDistance2 and Ultralight3** release the previous sound as Distnce reaches its maximum.
+
 - **ButterComp and ButterComp2** no longer apply extreme gain when the waveform changes polarity after sustained one-sided input. **Dynamics3Mono** now responds equally to positive and negative signals. This can change how existing sessions compress or expand negative peaks.
 - **BrightAmbience** preserves polarity when many taps reinforce each other. The wet return softens above twice full scale. Fully dry blocks skip the sum and keep recording the input. **BrightAmbience2** lets old echoes fade when Feedbck closes. **Verbity** releases stored output at full Darkness.
 

@@ -77,6 +77,10 @@ impl Kernel<7> for State {
         let [rt60, furnish, solid, reflect, predelay, wet, distance] = *params;
         let step = (1.0 / ((1.0 / 48_000.0) * sample_rate)) as f32;
         let decay = 0.0625 - ((f64::from(rt60) * 9.99) as i32) as f32 * 0.003_125;
+        // The high-pass peaks at Nyquist with gain (1+a)/(1+a-a*b),
+        // where a=1/2, b=1/16. At RT60 zero the loop has no other
+        // attenuation. Normalize just these lanes after updating history.
+        let highpass_gain = if decay == 0.0625 { 47. / 48. } else { 1. };
         let furnished = (f64::from(furnish) * 4.99) as usize;
         let solid = (f64::from(solid) * 4.99) as usize;
         let reflect = (f64::from(reflect) * 4.99) as usize;
@@ -89,7 +93,7 @@ impl Kernel<7> for State {
                 let delayed = self.predelay.push(dry.map(|x| x as f32), length);
                 let sum = self.room.process(delayed, decay, furnished);
                 self.room.damp_highs(reflect..4);
-                self.room.damp_lows(solid..4, 0.5, 0.0625);
+                self.room.damp_lows(solid..4, 0.5, 0.0625, highpass_gain);
                 self.mix(dry, sum, wet, &depth, precision);
             }
             [*l, *r] = self

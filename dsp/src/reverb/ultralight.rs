@@ -132,6 +132,14 @@ fn diffuse(lanes: Lanes) -> Lanes {
     lanes.map(|frame| array::from_fn(|ch| frame[ch] * 2.0 + (-total[ch])))
 }
 
+/// Limit the signal returning to a delay, after the four diffusion
+/// matrices have been scaled back to unit gain. Sustained input can
+/// otherwise add up even in a lossless room. Leave small tails alone.
+#[inline]
+pub fn feedback(sample: f32) -> f32 {
+    crate::clip::soft_limit(f64::from(sample), 0.5) as f32
+}
+
 #[derive(Debug)]
 pub struct Room {
     delays: [[Delay; 4]; 4],
@@ -162,7 +170,7 @@ impl Room {
     /// Return the unscaled sum so each output path can keep its precision.
     pub fn process(&mut self, input: Frame, decay: f32, furnished: usize) -> Frame {
         let mut taps = array::from_fn(|lane| {
-            let feedback = self.feedback[lane].map(|x| x * decay);
+            let feedback = self.feedback[lane].map(|x| feedback(x * decay));
             self.delays[0][lane].excite(input, feedback, lane < furnished)
         });
         for row in &mut self.delays[1..] {
@@ -187,13 +195,14 @@ impl Room {
         }
     }
 
-    pub fn damp_lows(&mut self, lanes: Range<usize>, memory: f32, amount: f32) {
+    pub fn damp_lows(&mut self, lanes: Range<usize>, memory: f32, amount: f32, gain: f32) {
         for lane in lanes {
             for ch in 0..2 {
                 let history = &mut self.high_pass[lane][ch];
                 *history *= memory;
                 self.feedback[lane][ch] -= *history * amount;
                 *history += self.feedback[lane][ch];
+                self.feedback[lane][ch] *= gain;
             }
         }
     }

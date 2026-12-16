@@ -10,6 +10,13 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "BrightAmbience" => Some(bright_ambience),
         "BrightAmbience2" => Some(bright_ambience2),
         "Verbity" => Some(verbity),
+        "FastDistance2" => Some(|source| distance(source, "FastDistance2", ['l', 'r'])),
+        "Ultralight" => Some(ultralight),
+        "Ultralight2" => Some(|source| predelay_monitor(source, "Ultralight2", &["L", "R"])),
+        "Ultralight3" => Some(|source| {
+            distance(source, "Ultralight3", ['L', 'R'])?;
+            predelay_monitor(source, "Ultralight3", &[""])
+        }),
         "ChorusEnsemble" => Some(chorus_ensemble),
         "DeCrackle" => Some(decrackle),
         "Disintegrate" => Some(disintegrate),
@@ -19,6 +26,64 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "Wider" => Some(wider),
         _ => None,
     }
+}
+
+fn distance(source: &mut String, name: &str, lanes: [char; 2]) -> io::Result<()> {
+    let marker = format!("fd{}E = distance*", lanes[0]);
+    let states = lanes
+        .into_iter()
+        .flat_map(|ch| ('A'..='H').map(move |pole| format!("fd{ch}{pole}")));
+    discharge(name, source, &marker, "distance", states)
+}
+
+fn room_return(source: &mut String, name: &str) -> io::Result<()> {
+    let start = super::unique_offset(name, source, "while (--sampleFrames >= 0)")?;
+    source.insert_str(
+        start,
+        r"
+        auto roomReturn = [](float tap) {
+            const double x = fabs(tap);
+            if (x <= 0.5) return tap;
+            return float(copysign(0.5 + 0.5 * (x - 0.5) / x, tap));
+        };
+    ",
+    );
+    Ok(())
+}
+
+fn ultralight(source: &mut String) -> io::Result<()> {
+    let name = "Ultralight";
+    room_return(source, name)?;
+    for lane in 'A'..='D' {
+        for ch in ['L', 'R'] {
+            let tap = format!("f{lane}{ch}");
+            let product = format!("({tap} * rtSixty)");
+            replace(name, source, &product, 2, &format!("roomReturn{product}"))?;
+            let store = format!("fh{lane}{ch} += {tap};");
+            replace(
+                name,
+                source,
+                &store,
+                1,
+                &format!("{store} if(rtSixty==0.0625f) {tap} *= 47.f/48.f;"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn predelay_monitor(source: &mut String, name: &str, channels: &[&str]) -> io::Result<()> {
+    room_return(source, name)?;
+    for lane in 'A'..='D' {
+        for ch in channels {
+            let feed = format!("f{lane}{ch}*damping + oQ{ch}");
+            let return_only = format!(
+                "roomReturn(f{lane}{ch}*(bypassVerb ? 0.059375f : damping)) + (bypassVerb ? 0.f : oQ{ch})"
+            );
+            replace(name, source, &feed, 1, &return_only)?;
+        }
+    }
+    Ok(())
 }
 
 fn bright_ambience(source: &mut String) -> io::Result<()> {
