@@ -3,18 +3,6 @@
 
 mod metadata;
 
-use airwindows_dsp::{Descriptor, gate::Linked};
+use airwindows_dsp::gate::Linked;
 
-/// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<Linked, _>(metadata::METADATA);
-
-#[cfg(not(test))]
-mod entry {
-    #[cfg(feature = "au")]
-    airwindows_au::export!(super::DESCRIPTOR);
-    #[cfg(feature = "vst3")]
-    airwindows_vst3::export!(super::DESCRIPTOR);
-}
-
-#[cfg(test)]
-airwindows_validation::processor_tests!(DESCRIPTOR);
+airwindows_dsp::plugin!(stereo, Linked, metadata::METADATA);

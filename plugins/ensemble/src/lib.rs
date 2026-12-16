@@ -4,25 +4,13 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Precision,
+    Kernel, Precision,
     delay::modulation::{ChorusLine, advance_phase},
     math, noise,
 };
 use std::f64::consts::FRAC_PI_2;
 
-/// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
-
-#[cfg(not(test))]
-mod entry {
-    #[cfg(feature = "au")]
-    airwindows_au::export!(super::DESCRIPTOR);
-    #[cfg(feature = "vst3")]
-    airwindows_vst3::export!(super::DESCRIPTOR);
-}
-
-#[cfg(test)]
-airwindows_validation::processor_tests!(DESCRIPTOR);
+airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 // The 48th voice reads at most 49 * 0.002 / 0.4^10 frames back,
 // plus the two older samples for interpolation.

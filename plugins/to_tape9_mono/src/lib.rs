@@ -3,21 +3,9 @@
 
 mod metadata;
 
-use airwindows_dsp::{Descriptor, MonoKernel, Precision, clip, math, tape};
+use airwindows_dsp::{MonoKernel, Precision, clip, math, tape};
 
-/// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::mono::<State, _>(metadata::METADATA);
-
-#[cfg(not(test))]
-mod entry {
-    #[cfg(feature = "au")]
-    airwindows_au::export!(super::DESCRIPTOR);
-    #[cfg(feature = "vst3")]
-    airwindows_vst3::export!(super::DESCRIPTOR);
-}
-
-#[cfg(test)]
-airwindows_validation::processor_tests!(DESCRIPTOR);
+airwindows_dsp::plugin!(mono, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {

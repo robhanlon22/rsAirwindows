@@ -4,23 +4,11 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Precision, math,
+    Kernel, Precision, math,
     reverb::four::{Resonance, Resonator},
 };
 
-/// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
-
-#[cfg(not(test))]
-mod entry {
-    #[cfg(feature = "au")]
-    airwindows_au::export!(super::DESCRIPTOR);
-    #[cfg(feature = "vst3")]
-    airwindows_vst3::export!(super::DESCRIPTOR);
-}
-
-#[cfg(test)]
-airwindows_validation::processor_tests!(DESCRIPTOR);
+airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 const PRESETS: [[usize; 16]; 17] = [
     [17, 10, 23, 3, 8, 7, 41, 6, 3, 6, 59, 61, 4, 71, 5, 4],

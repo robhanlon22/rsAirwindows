@@ -4,25 +4,13 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Descriptor, Kernel, Precision, noise,
+    Kernel, Precision, noise,
     reverb::{STAGE_DELAYS, reverse_index},
 };
 use metadata::MODES;
 use std::array;
 
-/// Host metadata and constructor for this processor.
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
-
-#[cfg(not(test))]
-mod entry {
-    #[cfg(feature = "au")]
-    airwindows_au::export!(super::DESCRIPTOR);
-    #[cfg(feature = "vst3")]
-    airwindows_vst3::export!(super::DESCRIPTOR);
-}
-
-#[cfg(test)]
-airwindows_validation::processor_tests!(DESCRIPTOR);
+airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 /// Backward mono delay. Like the allpass cascade, it wraps from zero to
 /// the active end. Retuning keeps all history for later length changes.

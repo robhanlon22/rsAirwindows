@@ -1,6 +1,6 @@
 //! Shared DSP primitives, kernel contracts and host-facing effect metadata.
 //!
-//! Each plug-in crate implements [`Kernel`] and exports a [`Descriptor`]. Use
+//! Use [`plugin!`] to bind a kernel to its [`Descriptor`] in an effect crate. Use
 //! `airwindows_catalog::CATALOG` to read [`Metadata`] without loading processors.
 #![forbid(unsafe_code)]
 

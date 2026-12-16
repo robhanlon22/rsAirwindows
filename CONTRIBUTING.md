@@ -35,15 +35,17 @@ Use [PurestGain](plugins/purest_gain/) as a template. The effect owns its signal
 
 1. Create `plugins/<stem>/` using snake case for the directory (`purest_gain`) and hyphens for the package name (`rs-purest-gain`). Copy the [manifest](plugins/purest_gain/Cargo.toml) and set the package name. The library is a `cdylib` with optional `au` and `vst3` features.
 2. In [src/metadata.rs](plugins/purest_gain/src/metadata.rs), define `METADATA` with the canonical upstream name, a unique six-byte ID, ordered controls and latency. Keep any display and menu selectors here so the kernel and both hosts use the same mappings. `Metadata::plugin_name()` adds the `rs` prefix.
-3. In [src/lib.rs](plugins/purest_gain/src/lib.rs), bind the metadata to the processor. Keep the feature-gated entry points, `processor_tests!` invocation and direct regression tests in the crate. Use `Descriptor::stereo` with `Kernel<N>` and `Descriptor::mono` with `MonoKernel<N>`. The mono adapter runs one history per channel. [SampleUndelay](plugins/sample_undelay/src/lib.rs) shows how to use `Dual` for a stereo host with a one-channel kernel.
+3. In [src/lib.rs](plugins/purest_gain/src/lib.rs), declare the plug-in once with [`airwindows_dsp::plugin!`](dsp/src/descriptor.rs). Pass `stereo` for `Kernel<N>` or `mono` for `MonoKernel<N>`, the kernel type and the metadata. The mono adapter runs one history per channel. [SampleUndelay](plugins/sample_undelay/src/lib.rs) shows how to use `Dual` for a stereo host with a one-channel kernel.
 4. Register the metadata module by path in the [catalog](catalog/src/lib.rs). Add the module name to `MODULES` and its `METADATA` to `CATALOG` at the same index. Preserve the existing order. The catalog depends only on `airwindows-dsp`.
 5. Update the [catalog completeness test](catalog/tests/catalog.rs) and [document the effect](#update-the-plug-in-manual). Run `cargo check -p rs-purest-gain --lib` with the new package name to update `Cargo.lock` before the locked checks.
 
 For example, [Balanced](plugins/balanced/src/metadata.rs) shares the `shift` function between the readout and the kernel. Its [library](plugins/balanced/src/lib.rs) binds the control count and channel layout at compile time.
 
 ```rust
-pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(metadata::METADATA);
+airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 ```
+
+The macro defines `DESCRIPTOR` and exports the enabled host entry points. Test builds use the same descriptor for [allocation, reset and native comparisons](validation/src/checks.rs). Keep direct regression tests alongside the kernel.
 
 The [Balanced kernel](plugins/balanced/src/lib.rs) implements `Kernel<1>` for `State`. Its `render` method takes `params: &[f32; 1]` and the current `airwindows_dsp::Precision`. The compiler checks that the parameter count matches the descriptor. For multiple controls, destructure the array in catalog order, as in [BitShiftPan](plugins/bit_shift_pan/src/lib.rs). The processor validates the host's dynamic parameter list before calling the kernel.
 

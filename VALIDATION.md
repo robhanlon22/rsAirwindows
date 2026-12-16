@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Shared plug-in declaration
+
+All 546 stereo and 24 mono crates kept their original kernel types and metadata when adopting [`plugin!`](dsp/src/descriptor.rs). Compiling [Balanced](plugins/balanced/src/lib.rs) with the opposite channel layout or an extra parameter still failed at compile time.
+
+I compared all 1,140 signed executables with the previous build on the same Mac. Every file kept its size and every machine instruction matched. The only differences in the Mach-O sections were 1,518 source line numbers for diagnostics. Each pointed to the same file, source text and column after the change. The build UUIDs and signatures changed.
+
 ## Standalone library migration
 
 The metadata-only catalog produced the same 411,554 bytes of JSON as `c0a54b34e`. Neither the documentation exporter nor the packaging tool depends on a processor crate. Each of the 570 AU libraries and 570 VST3 libraries had only the expected [compiler inputs](macos/src/build.rs) and [exports](macos/src/bundle.rs). Both archives matched the staged binaries.
