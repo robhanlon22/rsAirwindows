@@ -351,6 +351,10 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             "double lastSampleL;",
             "double lastSampleL; double previousPos = 0.0, previousNeg = 0.0;",
         )),
+        "NonlinearSpace" => Some((
+            "double nonlin;",
+            "double nonlin; double lastEnergy = 0.0; int energyFrames = 0;",
+        )),
         "kCosmos" => Some((
             "double feedbackAL;",
             "double feedbackAL; double feedbackSum = 0.0;",

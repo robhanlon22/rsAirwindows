@@ -50,14 +50,17 @@ impl Delay {
     fn push(&mut self, input: f64) -> f64 {
         self.line[self.cursor] = input;
         self.cursor = reverse_index(self.cursor, self.end);
+        self.tap()
+    }
+
+    fn tap(&self) -> f64 {
         self.line[self.cursor]
     }
 
-    fn allpass(&mut self, input: f64, energy: &mut f64) -> f64 {
+    fn allpass(&mut self, input: f64) -> f64 {
         const GAIN: f64 = 0.6180339887498949;
         let send = input - self.line[reverse_index(self.cursor, self.end)] * GAIN;
         let delayed = self.push(send);
-        *energy += delayed.abs();
         send * GAIN + delayed
     }
 }
@@ -130,13 +133,42 @@ impl Tone {
     }
 }
 
+/// The original scaled the sum of the previous host buffer. Measure a
+/// fixed number of frames so the same note always drives the same decay.
+/// A 256-frame host retains its original feedback curve and update timing.
+#[derive(Default)]
+struct Detector {
+    energy: f64,
+    frames: usize,
+    drive: f64,
+}
+
+impl Detector {
+    fn observe(&mut self, [mid, side]: [f64; 2], [left, right]: [f64; 2]) {
+        // Preserve the summation order of the two allpasses and returns.
+        for tap in [mid, side, left, right] {
+            self.energy += tap.abs();
+        }
+        self.frames += 1;
+        if self.frames == 256 {
+            self.drive = std::mem::take(&mut self.energy) * 0.001;
+            self.frames = 0;
+        }
+    }
+
+    fn feedback(&self, nonlinearity: f64, liveness: f64) -> f64 {
+        let base = 0.45 + self.drive * nonlinearity;
+        (base + liveness).clamp(0.4, 0.5)
+    }
+}
+
 struct State {
     predelay: [Delay; 2],
     diffusion: [Delay; 2],
     combs: [Comb; STAGE_DELAYS.len()],
     tone: [Tone; 2],
     feedback: [f64; 2],
-    energy: f64,
+    detector: Detector,
     bank: usize,
     noise: noise::Stereo,
 }
@@ -149,7 +181,7 @@ impl Default for State {
             combs: STAGE_DELAYS.map(Comb::new),
             tone: Default::default(),
             feedback: [0.0; 2],
-            energy: 0.0,
+            detector: Detector::default(),
             bank: 0,
             noise: Default::default(),
         }
@@ -175,8 +207,8 @@ impl State {
             self.predelay[ch].push(input[ch]) + self.feedback[1 - ch].clamp(-1.0, 1.0)
         });
         let [mid, side] = &mut self.diffusion;
-        let mid = mid.allpass(l + r, &mut self.energy);
-        let side = side.allpass(l - r, &mut self.energy);
+        let mid = mid.allpass(l + r);
+        let side = side.allpass(l - r);
         // The original L/R delay lines are fed the cleared feedback buffers.
         // Their only contribution is the direct allpass gain.
         [
@@ -193,7 +225,7 @@ impl Kernel<6> for State {
         self.combs.iter_mut().for_each(Comb::reset);
         self.tone = Default::default();
         self.feedback = [0.0; 2];
-        self.energy = 0.0;
+        self.detector = Detector::default();
         self.bank = 0;
         self.noise = Default::default();
     }
@@ -217,15 +249,15 @@ impl Kernel<6> for State {
             96.0 / 44.1,
         ][MODES.index(mode)];
         self.tune(scale);
-        let drive = std::mem::take(&mut self.energy) * 0.001;
-        let base = 0.45 + drive * (f64::from(nonlinear) * 2.0 - 1.0).powf(3.0);
-        let feedback = (base + f64::from(liveness).powf(2.0) * 0.05).clamp(0.4, 0.5);
+        let nonlinearity = (f64::from(nonlinear) * 2.0 - 1.0).powf(3.0);
+        let liveness = f64::from(liveness).powf(2.0) * 0.05;
         let treble = 1.0 - (1.0 - f64::from(treble)).powf(2.0);
         let treble = ((treble + treble / scale) / 2.0).min(1.1);
         let bass = ((1.0 - f64::from(bass).powf(2.0)) * 0.09 / scale + 0.001).clamp(0.001, 1.0);
         let wet = f64::from(mix);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
+            let feedback = self.detector.feedback(nonlinearity, liveness);
             let input = self.diffuse(dry);
             let frame = array::from_fn(|ch| {
                 let mut sum = 0.0;
@@ -234,9 +266,10 @@ impl Kernel<6> for State {
                 }
                 let output = self.tone[ch].process(sum, self.bank, bass, treble);
                 self.feedback[ch] = output * (0.5 - feedback);
-                self.energy += self.feedback[ch].abs();
                 output * wet + dry[ch] * (1.0 - wet)
             });
+            self.detector
+                .observe(self.diffusion.each_ref().map(Delay::tap), self.feedback);
             self.bank ^= 1;
             [*l, *r] = self.noise.output(frame, precision);
         }
@@ -245,7 +278,24 @@ impl Kernel<6> for State {
 
 #[cfg(test)]
 mod tests {
-    use super::{DESCRIPTOR, Delay};
+    use super::{DESCRIPTOR, Delay, Detector};
+
+    #[test]
+    fn decay_uses_the_last_complete_window_of_taps_and_returns() {
+        let mut detector = Detector::default();
+        for _ in 0..255 {
+            detector.observe([0.; 2], [0.; 2]);
+        }
+        assert_eq!(detector.feedback(1.0, 0.0), 0.45);
+        detector.observe([-1., 2.], [3., -4.]);
+        assert_eq!(detector.feedback(1.0, 0.0), 0.45 + 0.01);
+        for _ in 0..255 {
+            detector.observe([0.; 2], [0.; 2]);
+        }
+        assert_eq!(detector.feedback(-1.0, 0.0), 0.45 - 0.01);
+        detector.observe([0.; 2], [0.; 2]);
+        assert_eq!(detector.feedback(1.0, 0.0), 0.45);
+    }
 
     #[test]
     fn retuning_a_reverse_delay_preserves_the_inactive_history() {

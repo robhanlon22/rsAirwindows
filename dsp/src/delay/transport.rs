@@ -2,11 +2,61 @@
 //! TapeDelay2 and PitchDelay. The effect supplies its feedback and tap motion.
 use super::{behind, retreat};
 use crate::{
+    Precision,
     biquad::TransposedState,
     filters::{Bandpass, Coefficients},
+    math, noise,
+    resample::Smoothed,
 };
 
-const LENGTH: usize = 88200;
+const LENGTH: usize = 88_200;
+
+/// The tracks advance together. The playback filters, interpolator and
+/// dither must see the same sequence of samples across host buffer splits.
+#[derive(Debug, Default)]
+pub struct Transport {
+    tracks: [Track; 2],
+    playback: Smoothed,
+    noise: noise::Stereo,
+}
+
+impl Transport {
+    pub fn reset(&mut self) {
+        for track in &mut self.tracks {
+            track.reset();
+        }
+        self.playback = Smoothed::default();
+        self.noise = noise::Stereo::default();
+    }
+
+    /// Each head records and returns one tap per channel at the delay rate.
+    pub fn render(
+        &mut self,
+        rate: f64,
+        mix: f32,
+        precision: Precision,
+        [left, right]: [&mut [f64]; 2],
+        tuning: &Tuning,
+        mut head: impl FnMut(usize, &mut Track, f64) -> f64,
+    ) {
+        self.playback.configure(math::scale(rate));
+        let mix = math::WetDry::new(mix);
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            if self.playback.advance() {
+                let wet = std::array::from_fn(|i| {
+                    let track = &mut self.tracks[i];
+                    let tap = head(i, track, dry[i]);
+                    track.play(tap, tuning)
+                });
+                self.playback.push(wet);
+            }
+            [*l, *r] = self
+                .noise
+                .output(mix.mix(self.playback.frame(), dry), precision);
+        }
+    }
+}
 
 #[derive(Debug)]
 pub struct Tuning {
@@ -49,7 +99,7 @@ impl Default for Track {
 }
 
 impl Track {
-    pub fn reset(&mut self) {
+    fn reset(&mut self) {
         self.samples.fill(0.0);
         self.previous = 0.0;
         self.position = 0.0;
@@ -74,7 +124,7 @@ impl Track {
         self.samples[behind(self.position, distance, LENGTH) as usize]
     }
 
-    pub fn play(&mut self, input: f64, tuning: &Tuning) -> f64 {
+    fn play(&mut self, input: f64, tuning: &Tuning) -> f64 {
         let output = self.playback.bandpass(input, tuning.playback);
         self.playback.bound::<16>();
         output

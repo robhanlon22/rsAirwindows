@@ -176,7 +176,8 @@ fn write_vst(
     )?;
     let signal = match name {
         "kAlienSpaceship" | "kStation" | "kCathedral4" | "kCathedral5" | "kCosmos"
-        | "VerbSixes" => "tail",
+        | "VerbSixes" | "NonlinearSpace" => "tail",
+        "PitchDelay" => "repeats",
         "AverMatrix" => "inverted",
         "Ultralight3" => "bypass",
         "PocketVerbs" => "room",
@@ -310,6 +311,8 @@ fn main() -> io::Result<()> {
     write_signals(&target, "signals", 0, &[])?;
     // kAlienSpaceship's second stage starts later than the ordinary test ends.
     write_signals(&target, "tail", 16, &[])?;
+    // The old test stopped before the first repeat could feed the record head.
+    write_signals(&target, "repeats", 16, &[1.0, 0.9, 0.5, 0.1, 0.5, 1.0])?;
     // Use the fixed control cases to exercise ten taps in inverse mode and the
     // reverb bypass at damping zero, with no predelay or distance filtering.
     write_signals(&target, "inverted", 0, &[1.0, 0.0, 0.0])?;

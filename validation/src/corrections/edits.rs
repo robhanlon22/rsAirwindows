@@ -7,6 +7,7 @@ const QUIET_RIGHT: (&str, &str) = ("inputSampleR = fpdR * 1.18e-17;", "inputSamp
 pub(super) fn for_processor(name: &str) -> impl Iterator<Item = &'static Edit> {
     [
         block_state(name),
+        feedback(name),
         reconstruction(name),
         envelopes(name),
         overload(name),
@@ -28,7 +29,6 @@ fn block_state(name: &str) -> &'static [Edit] {
         // same name was shadowing the detector at the start of every call.
         "Surge" => &[("double chaseMax = 0.0;", "")],
         "SurgeMono" => &[("Float64 chaseMax = 0.0;", "")],
-        "kCosmos" => &[("double feedbackSum = 0.0;", "")],
         // Move both original tap calculations inside the sample loop.
         "ResEQ" => &[
             ("while (--sampleFrames >= 0)\n    {", ""),
@@ -79,6 +79,72 @@ fn block_state(name: &str) -> &'static [Edit] {
             ("double negTargetL = negThreshold;", "double &negTargetL = limitNegL;"),
             ("double negTargetR = negThreshold;", "double &negTargetR = limitNegR;
              if (negThreshold != previousNeg) previousNeg = negTargetL = negTargetR = negThreshold;"),
+        ],
+        _ => &[],
+    }
+}
+
+fn feedback(name: &str) -> &'static [Edit] {
+    match name {
+        "kCosmos" => &[
+            ("double feedbackSum = 0.0;", ""),
+            (
+                "if (derezB > 1.0) derezB = 1.0;",
+                "if (derezB > 1.0) derezB = 1.0;
+              if (derezA == 0.0) derezA = derezB;",
+            ),
+            (
+                "double derez = (derezA*temp)+(derezB*(1.0-temp));",
+                "double derez = derezA == derezB ? derezB : (derezA*temp)+(derezB*(1.0-temp));",
+            ),
+        ],
+        "PitchDelay" => &[
+            ("double feedbackL = B*(3.0-fabs(regenSampleL*2.0));", ""),
+            ("double feedbackR = B*(3.0-fabs(regenSampleR*2.0));", ""),
+            (
+                "double newSample = inputSampleL + (regenSampleL*feedbackL);",
+                "double feedbackL = B*(3.0-fabs(regenSampleL*2.0));
+              double newSample = inputSampleL + (regenSampleL*feedbackL);",
+            ),
+            (
+                "newSample = inputSampleR + (regenSampleR*feedbackR);",
+                "double feedbackR = B*(3.0-fabs(regenSampleR*2.0));
+              newSample = inputSampleR + (regenSampleR*feedbackR);",
+            ),
+        ],
+        // Keep the original feedback math and both clamps. Latch its input
+        // after 256 stereo frames, independently of processReplacing calls.
+        "NonlinearSpace" => &[
+            (
+                "nonlin *= 0.001;",
+                "auto feedbackFrom = [&](double energy) { energy *= 0.001;",
+            ),
+            (
+                "(nonlin * pow(((E*2.0)-1.0),3))",
+                "(energy * pow(((E*2.0)-1.0),3))",
+            ),
+            ("nonlin = 0.0;", ""),
+            (
+                "if (tankfeedback < 0.4) tankfeedback = 0.4;",
+                "if (tankfeedback < 0.4) tankfeedback = 0.4;
+              return tankfeedback; };",
+            ),
+            ("double outcouple = 0.5 - tankfeedback;", ""),
+            (
+                "while (--sampleFrames >= 0)\n    {",
+                "while (--sampleFrames >= 0) {
+                double tankfeedback = feedbackFrom(lastEnergy);
+                double outcouple = 0.5 - tankfeedback;",
+            ),
+            (
+                "nonlin += fabs(verboutR);",
+                "nonlin += fabs(verboutR);
+              if (++energyFrames == 256) {
+                  lastEnergy = nonlin;
+                  nonlin = 0.0;
+                  energyFrames = 0;
+              }",
+            ),
         ],
         _ => &[],
     }

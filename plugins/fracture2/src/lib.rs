@@ -40,18 +40,11 @@ impl Controls {
     fn at(self, target: Self, ramp: ramp::Ramp) -> Self {
         // A rounding error in a constant gain can change the sign of
         // the final sine after eight rounds of phase multiplication.
-        let interpolate = |from, to| {
-            if from == to {
-                to
-            } else {
-                ramp.between(from, to)
-            }
-        };
         Self {
-            density: interpolate(self.density, target.density),
-            threshold: interpolate(self.threshold, target.threshold),
-            output: interpolate(self.output, target.output),
-            wet: interpolate(self.wet, target.wet),
+            density: ramp.between_or_hold(self.density, target.density),
+            threshold: ramp.between_or_hold(self.threshold, target.threshold),
+            output: ramp.between_or_hold(self.output, target.output),
+            wet: ramp.between_or_hold(self.wet, target.wet),
         }
     }
 
