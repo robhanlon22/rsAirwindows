@@ -20,6 +20,7 @@ struct State {
     gloss: HighGloss,
     phase: dither::Phase,
     noise: noise::Stereo,
+    last_mode: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -41,7 +42,7 @@ enum Mode {
 }
 
 impl Mode {
-    fn select(control: f32, rate: f64, precision: Precision) -> (Self, f64) {
+    fn select(index: usize, rate: f64, precision: Precision) -> (Self, f64) {
         // The first two banks use the same algorithms at 16 and 24 bits.
         // The last three entries monitor the signal without quantizing it.
         let quantizers = [
@@ -57,7 +58,7 @@ impl Mode {
             Self::Natural,
             Self::Njad,
         ];
-        match MODES.index(control) {
+        match index {
             22 => (Self::SlewOnly, 1.0),
             23 => (Self::SubsOnly(SubsOnly::amount(rate)), 1.0),
             24 => (Self::Silhouette, 1.0),
@@ -90,7 +91,18 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let (mode, scale) = Mode::select(params[0], sample_rate, precision);
+        let index = MODES.index(params[0]);
+        let (mode, scale) = Mode::select(index, sample_rate, precision);
+        if index != self.last_mode {
+            for channel in [&mut self.left, &mut self.right] {
+                match mode {
+                    Mode::Silhouette => channel.silhouette = Silhouette::default(),
+                    Mode::SubsOnly(_) => channel.subs = SubsOnly::default(),
+                    _ => {}
+                }
+            }
+            self.last_mode = index;
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let [a, b] = self.noise.input(*l, *r);
             let gloss = if matches!(mode, Mode::HighGloss) {
@@ -117,8 +129,8 @@ impl Kernel<1> for State {
 
 #[derive(Debug, Default)]
 struct Channel {
-    // Keep shared histories intact across automated changes of mode.
-    previous: f64,    // Paul, SlewOnly and Silhouette
+    previous_draw: f64,
+    previous_input: f64,
     taps: SharedTaps, // DoublePaul, Tape and Vinyl
     vinyl: Vinyl,
     spatial: dither::Spatial,
@@ -135,6 +147,8 @@ impl Channel {
             phase,
             gloss,
         } = settings;
+        // SlewOnly differentiates adjacent audio even across a mode change.
+        let previous = std::mem::replace(&mut self.previous_input, input);
         let sample = input * scale;
         let quantized = match mode {
             Mode::Truncate => sample.floor(),
@@ -142,7 +156,7 @@ impl Channel {
             Mode::Triangular => (sample + draw(*seed) + next_draw(seed) - 1.0).floor(),
             Mode::Paul => {
                 let current = draw(*seed);
-                let last = std::mem::replace(&mut self.previous, current);
+                let last = std::mem::replace(&mut self.previous_draw, current);
                 (sample + current - last).floor()
             }
             Mode::DoublePaul => self.taps.double_paul(sample, draw(*seed)),
@@ -156,9 +170,9 @@ impl Channel {
             Mode::Spatial => self.spatial.add(sample, seed, phase).floor(),
             Mode::Natural => dither::naturalize(&mut self.benford, sample, *seed),
             Mode::Njad => self.benford.round_legacy(sample),
-            Mode::SlewOnly => return listening::slew_only(input, &mut self.previous),
+            Mode::SlewOnly => return listening::slew_only(input, previous),
             Mode::SubsOnly(amount) => return self.subs.process(input, amount),
-            Mode::Silhouette => return self.silhouette.process(input, &mut self.previous, seed),
+            Mode::Silhouette => return self.silhouette.process(input, seed),
         };
         quantized / scale
     }
@@ -226,7 +240,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn switching_to_slew_preserves_paul_draws_after_vinyl() {
+    fn paul_keeps_its_draws_separate_from_the_slew_monitor() {
         let mut state = State::default();
         let mut draws = noise::Stereo::default();
         // A Vinyl frame consumes all sixteen draws, including the final advance.
@@ -249,8 +263,10 @@ mod tests {
         // After Vinyl 16, Paul 24 saves the next draw on each side.
         render(7, 0.25, -0.25);
         render(14, 0.125, -0.125);
-        // Replaying the saved samples in SlewOnly must produce exactly zero.
-        let output = render(22, draw(draws.left), draw(draws.right));
-        assert_eq!(output.map(f64::to_bits), [0; 2]);
+        // Repeating the audio in SlewOnly produces zero. Paul keeps both
+        // random values for the next dither step.
+        assert_eq!(render(22, 0.125, -0.125), [0.0; 2]);
+        assert_eq!(state.left.previous_draw, draw(draws.left));
+        assert_eq!(state.right.previous_draw, draw(draws.right));
     }
 }

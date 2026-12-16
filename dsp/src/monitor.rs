@@ -2,6 +2,7 @@
 //! finishes with a different output quantizer.
 use crate::{
     Kernel, Menu, Precision, biquad,
+    delay::History,
     listening::{self, SubsOnly},
     noise,
     quantize::{self, Rounding, Scale},
@@ -14,56 +15,54 @@ pub const MODES: Menu = Menu::new(&[
     "MonoLat", "Phone", "Cans A", "Cans B", "Cans C", "Cans D", "V Trick",
 ]);
 
-#[derive(Debug)]
-struct Allpass {
-    history: Box<[Frame]>,
-    position: usize,
-    delay: usize,
-}
+// The longest delay is 223 * 192000 / 44100, under 1,024 frames.
+const CAPACITY: usize = 1024;
 
-impl Default for Allpass {
-    fn default() -> Self {
-        Self {
-            history: vec![[0.0; 2]; 1503].into_boxed_slice(),
-            position: 1,
-            delay: 0,
-        }
-    }
+#[derive(Debug, Default)]
+struct Allpass {
+    history: History<Frame, CAPACITY>,
+    delay: usize,
+    remaining: usize,
 }
 
 impl Allpass {
-    fn push(&mut self, input: Frame) -> Frame {
-        let next = self
-            .position
-            .checked_sub(1)
-            .filter(|&index| index <= self.delay)
-            .unwrap_or(self.delay);
-        let stored: Frame = std::array::from_fn(|i| input[i] - self.history[next][i] * 0.5);
-        self.history[self.position] = stored;
-        self.position = next;
-        stored.map(|x| x * 0.5)
+    // Invalidate the old mode's audio in constant time. By the first read
+    // the new mode has supplied a full delay of fresh samples.
+    fn restart(&mut self, delay: usize) {
+        self.delay = delay.clamp(1, CAPACITY);
+        self.remaining = self.delay;
+    }
+
+    fn push(&mut self, input: Frame) -> (Frame, Frame) {
+        let delayed = if self.remaining == 0 {
+            self.history.at(self.delay - 1)
+        } else {
+            self.remaining -= 1;
+            [0.; 2]
+        };
+        let stored = std::array::from_fn(|i| input[i] - delayed[i] * 0.5);
+        self.history.push(stored);
+        (stored, delayed)
     }
 
     fn peaks(&mut self, input: Frame) -> Frame {
-        let half = self.push(input);
-        std::array::from_fn(|i| half[i] + self.history[self.position][i])
+        let (stored, delayed) = self.push(input);
+        std::array::from_fn(|i| stored[i] * 0.5 + delayed[i])
     }
 
     fn headphones(&mut self, input: Frame) -> Frame {
-        let half = self.push(input);
-        let adjacent = if self.position == self.delay {
-            0
-        } else {
-            self.position + 1
-        };
-        std::array::from_fn(|i| {
-            half[i] + self.history[self.position][i] * 0.5 + self.history[adjacent][i] * 0.5
-        })
+        let (stored, delayed) = self.push(input);
+        // The adjacent tap in the descending ring is the slot just written.
+        // Preserve the original addition order, including that second half.
+        std::array::from_fn(|i| stored[i] * 0.5 + delayed[i] * 0.5 + stored[i] * 0.5)
     }
 }
 
 #[derive(Debug, Default)]
 struct Listening {
+    mode: usize,
+    scale: f64,
+    crossfeed: Frame,
     band: biquad::Stereo,
     subs: [SubsOnly; 2],
     previous: Frame,
@@ -76,15 +75,34 @@ fn decode(x: f64) -> f64 {
 
 impl Listening {
     fn tune(&mut self, mode: usize, scale: f64) {
-        for (stage, samples) in self.allpasses.iter_mut().zip([149., 179., 191., 223.]) {
-            stage.delay = (samples * scale) as usize;
+        if self.mode == mode && self.scale == scale {
+            return;
         }
-        let (frequency, resonance) = match mode {
-            7 => (0.0385, 0.0825), // vinyl
-            11 => (0.1245, 0.46),  // telephone
-            _ => (0.0375, 0.1575),
-        };
-        self.band.tune_bandpass(frequency / scale, resonance);
+
+        // The four headphone levels share a signal path. Other choices
+        // change the source or the filter, so start with a clean history.
+        match mode {
+            4 => self.subs = Default::default(),
+            7..=11 => {
+                self.band = Default::default();
+                let (frequency, resonance) = match mode {
+                    7 => (0.0385, 0.0825), // vinyl
+                    11 => (0.1245, 0.46),  // telephone
+                    _ => (0.0375, 0.1575),
+                };
+                self.band.tune_bandpass(frequency / scale, resonance);
+            }
+            12..=15 if matches!(self.mode, 12..=15) && self.scale == scale => {}
+            2 | 12..=15 => {
+                self.crossfeed = [0.; 2];
+                for (stage, samples) in self.allpasses.iter_mut().zip([149., 179., 191., 223.]) {
+                    stage.restart((samples * scale) as usize);
+                }
+            }
+            _ => {}
+        }
+        self.mode = mode;
+        self.scale = scale;
     }
 
     fn peaks(&mut self, mut frame: Frame) -> Frame {
@@ -111,8 +129,7 @@ impl Listening {
         let mut dry = input.map(|x| (x * gain).sin());
         let mid = dry[0] + dry[1];
         let mut side = dry[0] - dry[1];
-        // Both crossfeed filters borrow the first pole of the Subs bank.
-        let first = self.subs[0].bass_history();
+        let [first, last] = &mut self.crossfeed;
         *first = *first * (1.0 - bass * 0.618) + side * bass * 0.618;
         side -= *first;
         let send = [(mid + side) / 2.0, (mid - side) / 2.0];
@@ -124,7 +141,6 @@ impl Listening {
         dry[1] += late[0] * 0.25;
         let mid = dry[0] + dry[1];
         let mut side = dry[0] - dry[1];
-        let last = self.subs[1].bass_history();
         *last = *last * (1.0 - bass) + side * bass;
         side -= *last;
         [(mid + side) / 2.0, (mid - side) / 2.0].map(decode)
@@ -132,9 +148,10 @@ impl Listening {
 
     fn process(&mut self, mode: usize, frame: Frame, scale: f64, amount: f64) -> Frame {
         let [l, r] = frame;
+        let previous = std::mem::replace(&mut self.previous, frame);
         match mode {
             2 => self.peaks(frame),
-            3 => std::array::from_fn(|i| listening::slew_only(frame[i], &mut self.previous[i])),
+            3 => std::array::from_fn(|i| listening::slew_only(frame[i], previous[i])),
             4 => std::array::from_fn(|i| self.subs[i].process(frame[i], amount)),
             5 => [(l + r) / 2.0; 2],
             6 => [(l - r) / 2.0, (0.0 - (l - r)) / 2.0],
@@ -155,13 +172,9 @@ pub struct Monitor<Q> {
 
 impl<Q: Rounding> Kernel<1> for Monitor<Q> {
     fn reset(&mut self) {
-        for ap in &mut self.modes.allpasses {
-            ap.history.fill([0.0; 2]);
-            ap.position = 1;
-        }
-        self.modes.band = Default::default();
-        self.modes.subs = Default::default();
-        self.modes.previous = [0.0; 2];
+        // Force tune() to restart the next listening path in place.
+        self.modes.scale = 0.;
+        self.modes.previous = [0.; 2];
         self.quantizers = Default::default();
         self.noise = Default::default();
     }

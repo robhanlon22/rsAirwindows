@@ -172,6 +172,7 @@ fn one_sample_lookahead_matches_bypass_across_blocks() {
         "PointyDeluxe",
         "Pressure5",
         "PunchyDeluxe2",
+        "StudioTan",
         "ToTape7",
         "ToTape7Mono",
         "ToTape8",

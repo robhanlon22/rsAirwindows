@@ -24,8 +24,9 @@ impl Kernel<0> for State {
     ) {
         for (l, r) in left.iter_mut().zip(right) {
             let [a, b] = self.noise.input(*l, *r);
-            *l = slew_only(a, &mut self.previous[0]);
-            *r = slew_only(b, &mut self.previous[1]);
+            *l = slew_only(a, self.previous[0]);
+            *r = slew_only(b, self.previous[1]);
+            self.previous = [a, b];
         }
     }
 }

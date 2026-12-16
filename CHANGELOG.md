@@ -6,6 +6,9 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **StudioTan** keeps the pending audio at its original level when switching between 16 and 24 bits. A quiet input could cause a full-scale click. ST and DMT now measure rounding error against the original sample, so DMT no longer drifts on steady signals. All six modes report one sample of latency. NJAD now plays one sample later to stay aligned with ST and DMT.
+- **Ditherbox** no longer sends a stored Paul dither value into SlewOnly or Silhouette. Switching modes on silence could produce a full-scale click. **Monitoring**, **Monitoring2** and **Monitoring3** also use consecutive input samples for Slew and clear inactive listening paths when selected again.
+
 - **HipCrush, ConsoleHChannel and ConsoleHPre** no longer turn digital silence into loud steps in the positive Crush range. Quiet *audio* can still become loud. Lower the monitor level before raising Crush.
 - **ConsoleH and ConsoleX2** release stored notes after extended EQ, More or CrossFd bypass. **ConsoleX2 and X2Buss** release the lowest crossover near zero. Fast frequency changes in those crossovers and the Crush bands no longer build a tone from silence. Check existing automation and leave room for boosted transients.
 
@@ -174,7 +177,7 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 - **Clippers** — ClipOnly, ClipOnly2, ClipOnly3, ClipSoftly, FinalClip and ADClip9.
 - **Dynamics and tone** — BeziComp, BeziCompMono, Console8BussOut, Console8LiteBuss, FatEQ, Isolator3, PointyDeluxe, Pressure5, PunchyDeluxe2 and X2Buss.
-- **Mastering and dither** — Mastering, Mastering2, MasteringMono, DitherMeDiskers and DitherMeTimbers.
+- **Mastering and dither** — Mastering, Mastering2, MasteringMono, DitherMeDiskers, DitherMeTimbers and StudioTan.
 - **Tape** — ToTape7, ToTape8, ToTape9 and their Mono versions.
 
 ### Stability under automation and overload

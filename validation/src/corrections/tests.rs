@@ -472,3 +472,29 @@ fn detector_changes_require_both_paths_and_preserve_the_raw_profile() {
         assert_eq!(broken, original);
     }
 }
+
+#[test]
+fn quantizer_and_monitor_corrections_require_the_original_control_paths() {
+    let raw = Profile {
+        upstream: true,
+        ..Profile::default()
+    };
+    for name in [
+        "StudioTan",
+        "Ditherbox",
+        "Monitoring",
+        "Monitoring2",
+        "Monitoring3",
+    ] {
+        assert!(!needs_correction(name, raw));
+        assert!(header_edit(name, raw).is_none());
+        assert!(needs_correction(name, Profile::default()));
+        assert!(header_edit(name, Profile::default()).is_some());
+        let mut changed = paths(name, "while (--sampleFrames >= 0)", "return;");
+        let before = changed.clone();
+        assert!(apply_corrections(name, &mut changed).is_err());
+        assert_eq!(changed, before);
+    }
+    let mut reversed = paths("Ditherbox", "case 14: case 12:", "case 12: case 14:");
+    assert!(apply_corrections("Ditherbox", &mut reversed).is_err());
+}

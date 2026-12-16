@@ -7,4 +7,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
     "StudioTan",
     "rsstan",
     &[Parameter::new("Quantzr", 0.0).menu(MODES)],
-);
+)
+.with_latency(1);

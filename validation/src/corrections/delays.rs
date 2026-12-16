@@ -1,6 +1,6 @@
 //! The comparison hosts keep the C++ delay arrays, write directions and
 //! interpolation arithmetic. Each host renders one case in its own process.
-use super::check_occurrences;
+use super::replace;
 use std::io;
 
 pub(super) type Correction = fn(&mut String) -> io::Result<()>;
@@ -15,12 +15,6 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "Wider" => Some(wider),
         _ => None,
     }
-}
-
-fn replace(name: &str, source: &mut String, old: &str, count: usize, new: &str) -> io::Result<()> {
-    check_occurrences(name, source, old, count)?;
-    *source = source.replace(old, new);
-    Ok(())
 }
 
 fn golem(source: &mut String) -> io::Result<()> {
