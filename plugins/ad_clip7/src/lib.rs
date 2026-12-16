@@ -1,7 +1,9 @@
 //! ADClip7 · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, clip, math, noise};
+use airwindows_dsp::{
+    Descriptor, Kernel, Menu, Parameter, Precision, clip, delay::History, math, noise,
+};
 
 const MODES: Menu = Menu::new(&["Normal", "Atten", "Clips"]);
 
@@ -17,7 +19,8 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-const SPAN: usize = 11020;
+// At 192 kHz the last bass tap is floor(1224 * 192000 / 44100) + 127.
+const HISTORY: usize = 8192;
 const TAPS: [usize; 32] = [
     127, 113, 109, 107, 103, 101, 97, 89, 83, 79, 73, 71, 67, 61, 59, 53, 47, 43, 41, 37, 31, 29,
     23, 19, 17, 13, 11, 7, 5, 3, 2, 1,
@@ -34,7 +37,7 @@ struct Settings {
     bass: [usize; 2],
 }
 struct Channel {
-    history: Box<[f32]>,
+    history: History<f32, HISTORY>,
     previous: f64,
     ceiling: f64,
     low: f64,
@@ -43,7 +46,7 @@ struct Channel {
 impl Default for Channel {
     fn default() -> Self {
         Self {
-            history: vec![0.0; SPAN * 2 + 1].into_boxed_slice(),
+            history: History::default(),
             previous: 0.0,
             ceiling: 0.99,
             low: 0.0,
@@ -57,21 +60,21 @@ fn signed_sine(x: f64, gain: f64) -> f64 {
 }
 impl Channel {
     fn reset(&mut self) {
-        self.history.fill(0.0);
+        self.history.reset();
         self.previous = 0.0;
         self.ceiling = 0.99;
         self.low = 0.0;
         self.filters = [0.0; 2];
     }
-    fn treble(&self, cursor: usize, s: &Settings) -> f64 {
+    fn treble(&self, s: &Settings) -> f64 {
         let mut high = 0.0;
         for (offset, sign) in s.treble.into_iter().zip([-1.0, 1.0, -1.0]) {
-            let index = cursor + offset as usize;
+            let index = offset as usize;
             let fraction = offset.fract();
             let [a, b, c] = [
-                self.history[index],
-                self.history[index + 1],
-                self.history[index + 2],
+                self.history.at(index),
+                self.history.at(index + 1),
+                self.history.at(index + 2),
             ];
             high += sign * f64::from(a) * (1.0 - fraction);
             high += sign * f64::from(b);
@@ -81,12 +84,12 @@ impl Channel {
         }
         signed_sine(high, 1.0 - s.softness)
     }
-    fn bass(&mut self, cursor: usize, s: &Settings) {
+    fn bass(&mut self, s: &Settings) {
         if s.enhance {
             for (offset, sign) in s.bass.into_iter().zip([-1.0, 1.0]) {
                 self.low *= s.subs;
                 for tap in TAPS {
-                    self.low += sign * f64::from(self.history[cursor + offset + tap]);
+                    self.low += sign * f64::from(self.history.at(offset + tap));
                 }
                 self.low *= s.subs;
             }
@@ -108,17 +111,15 @@ impl Channel {
         self.previous = clip::soften_pair(self.previous, x, self.ceiling, softness, || {}).1;
         self.previous
     }
-    fn process(&mut self, input: f64, cursor: usize, s: &Settings) -> f64 {
+    fn process(&mut self, input: f64, s: &Settings) -> f64 {
         let mut x = input * s.gain;
         let excess = (x.abs() - self.ceiling).max(0.0);
-        self.history[cursor] = excess as f32;
-        self.history[cursor + SPAN] = excess as f32;
-        let high = if s.enhance {
-            self.treble(cursor, s)
-        } else {
-            0.0
-        };
-        self.bass(cursor, s);
+        // The curvature term a - 2b + c can reach twice the largest
+        // nonnegative history value. Leave room in its Float32 arithmetic.
+        let stored = excess.min(f64::from(f32::MAX) * 0.5);
+        self.history.push(stored as f32);
+        let high = if s.enhance { self.treble(s) } else { 0.0 };
+        self.bass(s);
         if s.enhance {
             x += high * (1.0 - (x * (1.0 - s.softness)).abs());
             x += self.low * (1.0 - (x * s.softness).abs());
@@ -135,7 +136,6 @@ impl Channel {
 #[derive(Default)]
 struct State {
     channels: [Channel; 2],
-    cursor: usize,
     noise: noise::Stereo,
 }
 impl Kernel<4> for State {
@@ -143,7 +143,6 @@ impl Kernel<4> for State {
         for channel in &mut self.channels {
             channel.reset();
         }
-        self.cursor = 0;
         self.noise = Default::default();
     }
     fn render(
@@ -178,9 +177,7 @@ impl Kernel<4> for State {
         };
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let frame =
-                std::array::from_fn(|i| self.channels[i].process(dry[i], self.cursor, &settings));
-            self.cursor = self.cursor.checked_sub(1).unwrap_or(SPAN);
+            let frame = std::array::from_fn(|i| self.channels[i].process(dry[i], &settings));
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

@@ -1,7 +1,9 @@
 //! NodeDither · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Menu, Parameter, Precision, math, noise, quantize};
+use airwindows_dsp::{
+    Descriptor, Kernel, Menu, Parameter, Precision, delay::History, math, noise, quantize,
+};
 
 const MODES: Menu = Menu::new(&["Out", "In"]);
 
@@ -17,32 +19,21 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
-struct State {
-    d_l: Box<[f64]>,
-    d_r: Box<[f64]>,
-    cursor: usize,
-    noise: noise::Stereo,
-}
+// Maximum Node at 192 kHz reaches 435 samples back.
+const HISTORY: usize = 512;
 
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            d_l: vec![0.0; 5000].into_boxed_slice(),
-            d_r: vec![0.0; 5000].into_boxed_slice(),
-            cursor: 0,
-            noise: noise::Stereo::default(),
-        }
-    }
+#[derive(Debug, Default)]
+struct State {
+    draws: History<[f64; 2], HISTORY>,
+    noise: noise::Stereo,
 }
 
 impl Kernel<2> for State {
     fn reset(&mut self) {
-        self.d_l.fill(0.0);
-        self.d_r.fill(0.0);
-        self.cursor = 0;
+        self.draws.reset();
         self.noise = noise::Stereo::default();
     }
+
     fn render(
         &mut self,
         _precision: Precision,
@@ -51,50 +42,25 @@ impl Kernel<2> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_node, control_phase] = params;
-        let overallscale = math::scale(sample_rate);
-
-        let offset = ((f64::from(control_node * 100.0) * overallscale) as usize).clamp(1, 2440);
-        let in_phase = MODES.index(control_phase) == 1;
+        let &[node, phase] = params;
+        let offset =
+            ((f64::from(node * 100.0) * math::scale(sample_rate)) as usize).clamp(1, HISTORY - 1);
+        let in_phase = MODES.index(phase) == 1;
         for (l, r) in left.iter_mut().zip(right) {
-            let [x, y] = self.noise.input(*l, *r);
-            *l = quantize(
-                x,
-                self.noise.left,
-                &mut self.d_l,
-                self.cursor,
-                offset,
-                in_phase,
-            );
-            *r = quantize(
-                y,
-                self.noise.right,
-                &mut self.d_r,
-                self.cursor,
-                offset,
-                in_phase,
-            );
-            self.cursor = self.cursor.checked_sub(1).unwrap_or(SPAN);
+            let input = self.noise.input(*l, *r);
+            let draws =
+                [self.noise.left, self.noise.right].map(|seed| f64::from(seed) / noise::UINT_MAX);
+            self.draws.push(draws);
+            let delayed = self.draws.at(offset);
+            [*l, *r] =
+                std::array::from_fn(|ch| quantize(input[ch], draws[ch], delayed[ch], in_phase));
             self.noise.advance();
         }
     }
 }
 
-const SPAN: usize = 2450;
-
-fn quantize(
-    input: f64,
-    seed: u32,
-    history: &mut [f64],
-    cursor: usize,
-    offset: usize,
-    in_phase: bool,
-) -> f64 {
+fn quantize(input: f64, draw: f64, delayed: f64, in_phase: bool) -> f64 {
     use quantize::HD;
-    let draw = f64::from(seed) / noise::UINT_MAX;
-    let delayed = history[cursor + offset];
-    history[cursor] = draw;
-    history[cursor + SPAN] = draw;
     let scaled = input * HD + draw;
     let dithered = if in_phase {
         scaled - 1.0 + delayed

@@ -3,6 +3,7 @@
 //! In the speaker layout, the left channel traverses rows and the right
 //! channel traverses columns from right to left. Headphones use rows for both.
 
+pub mod ambience;
 mod delay;
 pub mod four;
 pub mod galactic;

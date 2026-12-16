@@ -1,7 +1,7 @@
 //! Hull · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, delay::History, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -13,58 +13,60 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-#[derive(Debug)]
+type Frame = [f64; 2];
+
+#[derive(Debug, Default)]
 struct State {
-    b_l: Box<[f64]>,
-    b_r: Box<[f64]>,
-    b_pointer: i32,
-    c_l: [f64; 105],
-    c_r: [f64; 105],
-    c_pointer: i32,
+    // The longest average includes the current frame and 2,000 older frames.
+    input: History<Frame, 2048>,
+    estimates: History<Frame, 64>,
     noise: noise::Stereo,
 }
 
-impl Default for State {
-    fn default() -> Self {
+struct Windows {
+    long: usize,
+    short: usize,
+    smoothing: usize,
+}
+
+impl Windows {
+    fn new(frequency: f64, rate: f64) -> Self {
+        let scale = ((1.0 / 96000.0) * rate).min(1.0);
+        let depth = frequency.powf(3.0) * scale;
         Self {
-            b_l: vec![0.0; 4005].into_boxed_slice(),
-            b_r: vec![0.0; 4005].into_boxed_slice(),
-            b_pointer: 1,
-            c_l: [0.0; 105],
-            c_r: [0.0; 105],
-            c_pointer: 1,
-            noise: noise::Stereo::default(),
+            long: (depth * 2000.0 + 1.0) as usize,
+            short: (depth * 1000.0 + 1.0) as usize,
+            smoothing: ((depth * 2000.0).sqrt() + 1.0) as usize,
         }
     }
 }
 
-fn moving_average(history: &mut [f64], position: usize, input: f64, window: usize) -> f64 {
-    history[position] = input;
-    history[position + 50] = input;
-    let sum = history[position..position + window]
-        .iter()
-        .fold(0.0, |sum, x| sum + x);
-    sum * (1.0 / window as f64)
+fn add(a: Frame, b: Frame) -> Frame {
+    [a[0] + b[0], a[1] + b[1]]
 }
 
-fn extrapolate(line: &mut [f64], position: usize, input: f64, long: usize, short: usize) -> f64 {
-    line[position] = input;
-    line[position + 2000] = input;
-    let history = &line[position..position + long];
-    let initial = history[..short].iter().fold(0.0, |sum, x| sum + x);
-    let total = history[short..].iter().fold(initial, |sum, x| sum + x);
-    let recent = initial * (1.0 / short as f64);
-    recent + (recent - total * (1.0 / long as f64))
+impl State {
+    fn low_pass(&mut self, input: Frame, windows: &Windows) -> Frame {
+        self.input.push(input);
+        let sum = |sum, offset| add(sum, self.input.at(offset));
+        // Continue the long sum from the short one, preserving the
+        // original newest-to-oldest addition order for both channels.
+        let initial = (0..windows.short).fold([0.; 2], sum);
+        let total = (windows.short..windows.long).fold(initial, sum);
+        let recent = initial.map(|x| x * (1.0 / windows.short as f64));
+        let estimate = std::array::from_fn(|ch| {
+            recent[ch] + (recent[ch] - total[ch] * (1.0 / windows.long as f64))
+        });
+        self.estimates.push(estimate);
+        let smooth = (0..windows.smoothing).fold([0.; 2], |sum, i| add(sum, self.estimates.at(i)));
+        smooth.map(|x| x * (1.0 / windows.smoothing as f64))
+    }
 }
 
 impl Kernel<2> for State {
     fn reset(&mut self) {
-        self.b_l.fill(0.0);
-        self.b_r.fill(0.0);
-        self.b_pointer = 1;
-        self.c_l = [0.0; 105];
-        self.c_r = [0.0; 105];
-        self.c_pointer = 1;
+        self.input.reset();
+        self.estimates.reset();
         self.noise = noise::Stereo::default();
     }
 
@@ -77,26 +79,16 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let [frequency, brightness] = params.map(f64::from);
-        let scale = ((1.0 / 96000.0) * sample_rate).min(1.0);
-        let depth = frequency.powf(3.0) * scale;
-        let long = (depth * 2000.0 + 1.0) as usize;
-        let short = (depth * 1000.0 + 1.0) as usize;
-        let smoothing = ((depth * 2000.0).sqrt() + 1.0) as usize;
+        let windows = Windows::new(frequency, sample_rate);
         let wet = -(brightness * 2.0 - 1.0);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            self.b_pointer = (self.b_pointer - 1).rem_euclid(2000);
-            self.c_pointer = (self.c_pointer - 1).rem_euclid(50);
-            let mut history = [&mut self.b_l, &mut self.b_r];
-            let mut smooth = [&mut self.c_l, &mut self.c_r];
+            let low = self.low_pass(dry, &windows);
             let frame = std::array::from_fn(|ch| {
-                let signal =
-                    extrapolate(history[ch], self.b_pointer as usize, dry[ch], long, short);
-                let low = moving_average(smooth[ch], self.c_pointer as usize, signal, smoothing);
                 if wet > 0.0 {
-                    low * wet + dry[ch] * (1.0 - wet)
+                    low[ch] * wet + dry[ch] * (1.0 - wet)
                 } else {
-                    (dry[ch] - low) * wet.abs() + dry[ch] * (1.0 + wet)
+                    (dry[ch] - low[ch]) * wet.abs() + dry[ch] * (1.0 + wet)
                 }
             });
             [*l, *r] = self.noise.output(frame, precision);

@@ -1,9 +1,11 @@
 //! StarChild's moving delay taps. The original runs at host rate, while
 //! StarChild2 interpolates the same reflections between lower-rate updates.
 
-use crate::{Kernel, Precision, noise, resample::Interpolator};
+use crate::{Kernel, Precision, delay::History, noise, resample::Interpolator};
 
-const MIRROR: usize = 22050;
+// At maximum spacing the 163rd active tap starts at 21,923 samples.
+// Its upward sweep can add another 1,002 before the first tap turns.
+const HISTORY: usize = 32_768;
 const MAX_TAPS: usize = 163;
 const WEAR: usize = 10;
 
@@ -65,9 +67,10 @@ impl Wear {
 
 #[derive(Debug)]
 struct Sweep {
-    offsets: [i32; MAX_TAPS],
+    offsets: [usize; MAX_TAPS],
+    tuning: Option<(usize, f32)>,
     next: usize,
-    direction: i32,
+    growing: bool,
     elapsed: u32,
 }
 
@@ -76,16 +79,27 @@ impl Default for Sweep {
         Self {
             offsets: [0; MAX_TAPS],
             next: 1,
-            direction: 1,
+            growing: true,
+            tuning: None,
             elapsed: 1,
         }
     }
 }
 
 impl Sweep {
-    fn tune(&mut self, spacing: f32) {
-        for (offset, prime) in self.offsets.iter_mut().zip(PRIMES) {
-            *offset = (f32::from(prime) * spacing) as i32;
+    fn configure(&mut self, grain: &Grain) {
+        // A host block boundary or a change to the dry/wet mix must not
+        // reset pitch motion. Keep the clock and direction on a retune.
+        let tuning = (grain.count, grain.spacing);
+        if self.tuning != Some(tuning) {
+            self.tuning = Some(tuning);
+            self.tune(grain);
+        }
+    }
+
+    fn tune(&mut self, grain: &Grain) {
+        for (offset, &prime) in self.offsets[..grain.count].iter_mut().zip(&PRIMES) {
+            *offset = (f32::from(prime) * grain.spacing) as usize;
         }
     }
 
@@ -95,7 +109,16 @@ impl Sweep {
             return;
         }
         self.elapsed = 1;
-        self.offsets[self.next] += self.direction;
+        // After reducing Grain the next tap may no longer be active.
+        // Finish its turn without touching an old or uninitialized offset.
+        if self.next < grain.count {
+            let offset = &mut self.offsets[self.next];
+            if self.growing {
+                *offset += 1;
+            } else {
+                *offset -= 1;
+            }
+        }
         self.next += 1;
         if self.next < grain.count {
             return;
@@ -103,64 +126,46 @@ impl Sweep {
         self.next = 0;
         let first = self.offsets[0] as f32;
         let origin = 11.0 * grain.spacing;
-        if self.direction > 0 {
+        if self.growing {
             if first > origin + 1000.0 {
-                self.direction = -1;
+                self.growing = false;
             }
         } else if first < origin {
-            self.direction = 1;
-            self.tune(grain.spacing);
+            self.growing = true;
+            self.tune(grain);
         }
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Reflections<const INTERPOLATE: bool> {
     noise: noise::Stereo,
-    delay: Box<[f64]>,
-    cursor: usize,
+    delay: History<f64, HISTORY>,
     sweep: Sweep,
     wear: [Wear; 2],
     interpolation: Interpolator,
 }
 
-impl<const INTERPOLATE: bool> Default for Reflections<INTERPOLATE> {
-    fn default() -> Self {
-        Self {
-            noise: noise::Stereo::default(),
-            delay: vec![0.0; 45102].into_boxed_slice(),
-            cursor: 0,
-            sweep: Sweep::default(),
-            wear: Default::default(),
-            interpolation: Interpolator::default(),
-        }
-    }
-}
-
 impl<const INTERPOLATE: bool> Reflections<INTERPOLATE> {
     fn reflections(&mut self, input: [f64; 2], grain: &Grain) -> [f64; 2] {
-        let mono = input[0] + input[1];
-        self.delay[self.cursor] = mono;
-        self.delay[self.cursor + MIRROR] = mono;
+        self.delay.push(input[0] + input[1]);
         self.sweep.advance(grain);
 
         // The original decrements the cursor before reading the taps.
         let mut sum = [0_i32; 2];
         for (&offset, gains) in self.sweep.offsets[..grain.count].iter().zip(&PAN).rev() {
-            let sample = self.delay[self.cursor + offset as usize - 1];
+            let sample = self.delay.at(offset - 1);
             for (lane, gain) in sum.iter_mut().zip(gains) {
                 *lane = lane.wrapping_add((sample * gain) as i32);
             }
         }
-        self.cursor = self.cursor.checked_sub(1).unwrap_or(MIRROR);
         std::array::from_fn(|i| self.wear[i].apply(f64::from(sum[i]), &grain.weights) / grain.level)
     }
 }
 
 impl<const INTERPOLATE: bool> Kernel<3> for Reflections<INTERPOLATE> {
     fn reset(&mut self) {
-        self.delay.fill(0.0);
-        self.cursor = 0;
+        self.delay.reset();
         self.sweep = Sweep::default();
         self.wear = Default::default();
         self.noise = noise::Stereo::default();
@@ -177,8 +182,7 @@ impl<const INTERPOLATE: bool> Kernel<3> for Reflections<INTERPOLATE> {
     ) {
         let &[sustain, grain, mix] = params;
         let grain = Grain::new(sustain, grain, INTERPOLATE);
-        // Retune at each host block while preserving the direction and tap cursor.
-        self.sweep.tune(grain.spacing);
+        self.sweep.configure(&grain);
         if INTERPOLATE {
             self.interpolation.configure(crate::math::scale(rate));
         }
@@ -229,3 +233,38 @@ const PRIMES: [u16; MAX_TAPS] = [
     821, 823, 827, 829, 839, 853, 857, 859, 863, 877, 881, 883, 887, 907, 911, 919, 929, 937, 941,
     947, 953, 967, 971, 977, 983, 991,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_covers_every_tap_at_maximum_spacing_and_pitch_excursion() {
+        // Sustain can only shorten this spacing for a fixed count.
+        for count in 7..=MAX_TAPS {
+            let spacing = (3280.0 / count as f64 + 2.0) as f32;
+            let longest = (spacing * f32::from(PRIMES[count - 1])) as usize;
+            assert!(longest + 1002 <= HISTORY, "tap {count} starts at {longest}");
+        }
+    }
+
+    #[test]
+    fn the_pitch_sweep_can_turn_both_ways_across_short_blocks() {
+        let grain = Grain::new(0., 0., false);
+        let mut sweep = Sweep::default();
+        sweep.configure(&grain);
+        let first = sweep.offsets[0];
+        let mut turned = false;
+        for _ in 0..31000 {
+            sweep.configure(&grain);
+            sweep.advance(&grain);
+            if !sweep.growing {
+                turned = true;
+            } else if turned {
+                assert_eq!(sweep.offsets[0], first);
+                return;
+            }
+        }
+        panic!("pitch sweep never returned to its starting offset");
+    }
+}

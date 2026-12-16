@@ -16,6 +16,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Automation, delay and recovery fixes
 
+- **StarChild** and **StarChild2** keep the pitch sweep running across host buffers. This can change the sound of existing sessions. Their delay lines now have room for the full sweep. Both effects and **BrightAmbience** retain attacks that previously disappeared at startup and on each delay wrap.
+- **ADClip7** preserves enhancement on the first clipped transient and protects its filters from extreme input after Boost. **NodeDither** now uses the correct earlier noise sample across a wrap. At maximum Freq and rates of 96 kHz and up, **Hull** uses all 2,001 samples in its longest average.
 - **Biquad2** now recalculates the filter coefficients when either Freq or Q changes. Previously a sweep with Q held steady could make the output nonfinite and leave the filter unable to recover on silence.
 
 - **PitchDelay and TapeDelay2** could hang the audio thread when a fractional speed change put the record head just past zero. Both delays now finish the wrap in a bounded number of writes.

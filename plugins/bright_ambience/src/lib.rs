@@ -1,7 +1,7 @@
 //! BrightAmbience · Airwindows (MIT)
 #![forbid(unsafe_code)]
 
-use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, noise};
+use airwindows_dsp::{Descriptor, Kernel, Parameter, Precision, delay::History, noise};
 
 /// Host metadata and constructor for this processor.
 pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
@@ -14,32 +14,18 @@ pub const DESCRIPTOR: Descriptor = Descriptor::stereo::<State, _>(
     ],
 );
 
-const LENGTH: usize = 12680;
 const SCALE: f64 = 8388352.0;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
-    history: Box<[[i32; 2]]>,
-    cursor: usize,
+    // The last bank reaches 12,679 samples back.
+    history: History<[i32; 2], 16_384>,
     noise: noise::Stereo,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            history: vec![[0; 2]; 2 * LENGTH + 1].into_boxed_slice(),
-            cursor: 0,
-            noise: noise::Stereo::default(),
-        }
-    }
 }
 
 impl State {
     fn record(&mut self, input: [f64; 2]) {
-        let fixed = input.map(|x| (x * SCALE) as i32);
-        // Mirror each write so every tap is a forward offset without wrapping.
-        self.history[self.cursor] = fixed;
-        self.history[self.cursor + LENGTH] = fixed;
+        self.history.push(input.map(|x| (x * SCALE) as i32));
     }
 
     fn reflections(&self, sustain: usize, decay: f64) -> [f64; 2] {
@@ -49,7 +35,7 @@ impl State {
         for bank in BANKS[..=sustain].iter().rev() {
             sum = sum.map(|x| (f64::from(x) / decay) as i32);
             for &offset in *bank {
-                let [l, r] = self.history[self.cursor + offset];
+                let [l, r] = self.history.at(offset);
                 sum[0] = sum[0].wrapping_add(l);
                 sum[1] = sum[1].wrapping_add(r);
             }
@@ -60,8 +46,7 @@ impl State {
 
 impl Kernel<3> for State {
     fn reset(&mut self) {
-        self.history.fill([0; 2]);
-        self.cursor = 0;
+        self.history.reset();
         self.noise = noise::Stereo::default();
     }
 
@@ -81,7 +66,6 @@ impl Kernel<3> for State {
             let dry = self.noise.input(*l, *r);
             self.record(dry);
             let echoes = self.reflections(banks, decay);
-            self.cursor = self.cursor.checked_sub(1).unwrap_or(LENGTH);
             let mixed = std::array::from_fn(|i| dry[i] * (1.0 - wet) + echoes[i] * wet);
             [*l, *r] = self.noise.output(mixed, precision);
         }
@@ -227,16 +211,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mirrored_taps_round_decay_between_banks() {
-        let mut state = State {
-            cursor: 643,
-            ..State::default()
-        };
-        // A write at 643 also appears 643 samples beyond the wrap point.
-        state.record([5.0 / SCALE, -5.0 / SCALE]);
-        state.cursor = 11;
-        state.record([1.0 / SCALE, -1.0 / SCALE]);
-        state.cursor = LENGTH;
+    fn taps_round_decay_between_banks() {
+        let mut state = State::default();
+        for delay in (0..=643).rev() {
+            let x = match delay {
+                643 => 5.,
+                11 => 1.,
+                _ => 0.,
+            };
+            state.record([x / SCALE, -x / SCALE]);
+        }
         let unit = 1.0 / (SCALE * 4.0);
         assert_eq!(state.reflections(0, 1.5), [unit, -unit]);
         assert_eq!(state.reflections(1, 1.5), [4.0 * unit, -4.0 * unit]);

@@ -70,7 +70,7 @@ The comparator rejects mismatched defaults, nonfinite samples and absolute error
 
 ## Auditing behavior changes
 
-The default reference applies reviewed corrections to temporary C++ sources. Each edit checks the expected occurrence count in the upstream source. The separate `--upstream` profile omits these changes to show their effect. A nonzero exit from these two comparison commands is expected when they detect the fixes.
+The default reference applies reviewed corrections to temporary C++ sources. The [comparison tool](src/corrections.rs) checks each edit separately in the 32-bit and 64-bit methods. If a marker moves to the wrong method or disappears, generation stops before publishing the new manifest. The separate `--upstream` profile omits these changes to show their effect. A nonzero exit from these two comparison commands is expected when they detect the fixes.
 
 ```sh
 cargo run -p airwindows-validation --bin make-reference -- --upstream ../upstream
@@ -81,8 +81,10 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 
 | Processor | Corrected behavior |
 | --- | --- |
+| ADClip7 | Preserve the first clipped transient across startup and each write wrap. Allow headroom for the second difference in the Float32 enhancement history. |
 | AverMatrix | All ten taps contribute at maximum width. Dry gain stays at unity when the wet signal is inverted. |
 | BassAmp | The left filter adds its own correction term in both phases. Double precision uses the single-precision resonator weights, which sum to unity. |
+| BrightAmbience | Wrap after 12,680 samples so each reflection reads its intended input frame. |
 | Cabs | Advance both speaker histories through tap 87. The old shift stopped at tap 82, so the four longest responses lost their final taps. |
 | ChimeyGuitar2, PointyDeluxe, PointyDeluxe2, PunchyDeluxe and PunchyDeluxe2 | Reduce the input noise floor before high gain. Preserve output dither and random draw order. |
 | Compresaturator | The 32-bit path updates each compression envelope separately before advancing the buffer index. It keeps its original cubic range control and dither. |
@@ -97,12 +99,14 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | EveryConsole | Scale the normalized selector before the integer conversion so all twelve consoles are audible. |
 | Highpass and Lowpass | In the single-precision path, measure the exponent of the filtered output and add dither to that same sample. |
 | Huge, Pafnuty and Pafnuty2 | Limit the Chebyshev polynomial inputs to [−1, 1] to prevent extreme harmonic gain on overload. Preserve the unclipped direct signal. Huge applies its trim before splitting the two paths. |
+| Hull | At maximum depth the long average uses 2,001 distinct frames. The temporary C++ host mirrors the full window. |
 | kAlienSpaceship, kCathedral5 and kStation | The right reverb accumulator combines the current and previous right samples. |
 | kAlienSpaceship, kBeyond, kCathedral4, kCathedral5, kCyberCity, kGuitarHall2, kRockstar, kRockstar2, kStation, kWoodRoom, VerbSixes and VerbSevens | Each right-channel delay advances once per reverb sample. The fifth stage advances ZA instead of advancing ZB twice. |
 | Logical4 | Update the positive right detector in the third stage before reading it. Leave the left detector alone. |
 | Mastering, Mastering2 and MasteringMono | NJAD returns each channel's selected 24-bit sample. Mastering and Mastering2 also map the six Dither menu entries to processing modes 1 through 6, from Dark to Bypass. MasteringMono advances the generator after each PaulDither draw. The original AU reused the same value, making the difference between successive draws zero after the first sample. |
 | Melt | Match the 16,000-sample cursor period to the mirrored writes. Keep feedback damping between zero and one and retire an overflowing accumulator on the affected channel. |
 | Meltdown | Divide the current frame number by the peak position in floating point on each channel. Exclude samples below the denormal threshold from both the peak scan and the wet gain path. |
+| NodeDither | Keep every random draw until it reaches the selected offset, including the first one after each wrap. |
 | NotJustAnotherDither | The 32-bit path returns each channel's selected quantized value. |
 | PocketVerbs | Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. |
 | PurestEcho | Wrap the write cursor after exactly 32,701 frames. The previous extra step overwrote the first frame at startup and once per revolution. |
@@ -110,6 +114,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Shape | Initialize the low-pass filter history to zero on construction and carry it across block boundaries. |
 | Slew4 | Each channel interpolates using its own filter depth. |
 | SoftClock3 | Recompute swing from Flavor each block, including blocks where the tempo is unchanged. |
+| StarChild and StarChild2 | Retune the taps only when the spacing or count changes. Preserve the original clock and the reset at the bottom of the pitch sweep. Use a 32,768-frame history for its full travel. |
 | Texturize and TexturizeMS | Release both retained filter values after two consecutive silent samples on a channel, mid or side. Test for silence before injecting noise. |
 | Ultralight3 | Zero damping bypasses the reverb matrix before the wet and dry signals mix. |
 | ZHighpass | The 64-bit path applies input trim once. |
