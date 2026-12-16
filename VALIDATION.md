@@ -2,6 +2,16 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Cutoff automation and idle poles
+
+At 192 kHz, the [filter tests](catalog/tests/console_filters.rs) feed a steady level, lower the cutoff and switch to silence or a tone. With Hipass at 0.001, Cabs2 still added −0.5 to a 0.125 peak tone after 65,536 frames. At Lowpass 0.01, the output stayed at +0.5. In a longer run of the same test across ten processors and both precisions, the largest silent peak in the last 2,048 frames was below 0.000000082. The largest offset on the tone after moving the high-pass control was below 0.000000001.
+
+Raising LowpasQ or HipassQ after 16,384 silent frames in ConsoleX3 and ConsoleX3Mono could replay a peak of 0.677. The new peak was below 0.00000009. [Stage tests](dsp/src/filters/angle.rs) check that 2,047 idle frames preserve the history and 2,048 retire it.
+
+The extra damping falls to zero at a filter coefficient of 0.00002. The RetroBass test compared eight-second, 0.5 peak sine waves across 26 coefficient settings at 44.1 and 192 kHz. The largest changes in final-second RMS were 0.086 dB at 20 Hz, 0.0281 dB at 50 Hz, 0.0108 dB at 100 Hz and 0.00018 dB at 1 kHz. With a separate 50 Hz input at 0.75 peak and Freq at 0.5, the strongest added harmonics were the third and fifth. Reversing polarity reversed the complete waveform exactly.
+
+In the optimized comparison, 86 of 5,700 renders changed across nine processors. The other 561 matched bit for bit, including RetroBass, whose normal comparison settings stay above the release range. Latency matched throughout.
+
 ## Expansion and stacked gain
 
 The [overload tests](catalog/tests/overload.rs) cover the first transient, reset, moderate expansion, clean trim and returning to center for a single frame with either detector active. At 44.1 kHz, with a first input of 0.25, 0 dB trim, maximum Point and minimum Reaction Speed, Point produced 249.997 before the change and 0.999 after it. With the same input and maximum Trim, four EQ boosts, minimum Thresh, maximum Attack and maximum Fader, ConsoleX2Pre produced 1,152 before and 15.944 after.
@@ -290,7 +300,7 @@ The [reference harness](validation/README.md) uses deterministic seeds and initi
 
 All 5,535 cases passed in the debug build. Only PowerSag2 had any rounding difference, with a peak of `2.2204e-16` between the tree of partial sums and the independent linear sum in the C++ test host. The tests cover 44.1 kHz with defaults, 48, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 90 effects in the double and AU profile and 90 in the single profile, 94 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 91 effects in the double and AU profile and 90 in the single profile, 95 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](catalog/tests/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

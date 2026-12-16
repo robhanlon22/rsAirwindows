@@ -18,6 +18,15 @@ impl Pole {
         output
     }
 
+    #[inline]
+    fn cut(&mut self, input: f64, frequency: f64) -> f64 {
+        // The position and slope belong to the same stored note.
+        // Damping just one can resurrect the other on reopening.
+        self.position = math::release_near_dc(self.position, frequency);
+        self.angle = math::release_near_dc(self.angle, frequency);
+        self.filter(input, frequency)
+    }
+
     fn release(&mut self) -> f64 {
         self.angle = math::release(self.angle);
         self.position = math::release(self.position);
@@ -59,6 +68,97 @@ impl<const N: usize> Depth<N> {
         }
         self.active = count;
         self.frame = self.frame.wrapping_add(frames);
+    }
+}
+
+/// Map the two cutoff controls in Cabs2 and the console strips.
+/// Keep the low-pass minimum before applying the rate exponent.
+pub fn cutoffs(lowpass: f64, highpass: f64, scale: f64) -> [f64; 2] {
+    [lowpass.max(0.002).powf(scale), highpass.powf(scale + 2.0)]
+}
+
+/// The fixed stereo cascade shared by Cabs2, ConsoleH and ConsoleX2.
+#[derive(Debug, Default)]
+pub struct StereoCuts {
+    high: [[Pole; 2]; 21],
+    low: [[Pole; 2]; 13],
+    high_active: bool,
+    low_active: bool,
+}
+
+impl StereoCuts {
+    /// Discard a bypassed section once, leaving the other history intact.
+    #[inline]
+    pub fn process(&mut self, mut frame: [f64; 2], [low, high]: [f64; 2]) -> [f64; 2] {
+        // Both channels can advance together within each stage.
+        if high > 0.0 {
+            let mut bass = frame;
+            for [left, right] in &mut self.high {
+                bass[0] = left.cut(bass[0], high);
+                bass[1] = right.cut(bass[1], high);
+                frame[0] -= bass[0] * (1.0 / 21.0);
+                frame[1] -= bass[1] * (1.0 / 21.0);
+            }
+        } else if self.high_active {
+            self.high = Default::default();
+        }
+        self.high_active = high > 0.0;
+        if low < 1.0 {
+            for [left, right] in &mut self.low {
+                frame[0] = left.cut(frame[0], low);
+                frame[1] = right.cut(frame[1], low);
+            }
+        } else if self.low_active {
+            self.low = Default::default();
+        }
+        self.low_active = low < 1.0;
+        frame
+    }
+}
+
+/// The two ConsoleX3 filter banks have independent depth controls.
+#[derive(Debug, Default)]
+pub(crate) struct VariableCut {
+    poles: [Pole; 28],
+    depth: Depth<28>,
+}
+impl VariableCut {
+    fn stages(&mut self, count: usize) -> &mut [Pole] {
+        self.depth
+            .advance(count, 1, |index| self.poles[index] = Pole::default());
+        &mut self.poles[..count]
+    }
+
+    fn bypass(&mut self) {
+        if self.depth.active != 0 {
+            *self = Self::default();
+        }
+    }
+
+    #[inline]
+    pub(crate) fn highpass(&mut self, mut sample: f64, frequency: f64, count: usize) -> f64 {
+        if frequency <= 0.0 {
+            self.bypass();
+            return sample;
+        }
+        let mut low = sample;
+        for pole in self.stages(count) {
+            low = pole.cut(low, frequency);
+            sample -= low * (1.0 / count as f64);
+        }
+        sample
+    }
+
+    #[inline]
+    pub(crate) fn lowpass(&mut self, mut sample: f64, frequency: f64, count: usize) -> f64 {
+        if frequency >= 1.0 {
+            self.bypass();
+            return sample;
+        }
+        for pole in self.stages(count) {
+            sample = pole.cut(sample, frequency);
+        }
+        sample
     }
 }
 
@@ -109,6 +209,55 @@ impl Bank {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_cutoffs_follow_the_original_position_and_angle() {
+        let mut plain = Pole::default();
+        let mut cut = Pole::default();
+        for frequency in [0.8, 0.00002, 0.001, 0.1, 1.0] {
+            for i in 0..512 {
+                let sample = (0.11 * f64::from(i)).sin();
+                assert_eq!(plain.filter(sample, frequency), cut.cut(sample, frequency));
+            }
+        }
+    }
+
+    #[test]
+    fn near_closed_cutoffs_release_both_coordinates_without_a_step() {
+        let mut previous = 0.0;
+        for i in 0..=128 {
+            let amount = f64::from(i) * (0.00002 / 128.0);
+            let value = math::release_near_dc(1., amount);
+            assert!((previous..=1.).contains(&value));
+            previous = value;
+        }
+        assert_eq!(previous, 1.);
+        let mut pole = Pole {
+            position: 1.0,
+            angle: -0.25,
+        };
+        assert!((0.99..1.).contains(&pole.cut(0., 1e-12)));
+        for _ in 0..10_000 {
+            pole.cut(0., 1e-12);
+        }
+        assert_eq!(pole.position, 0.);
+        assert_eq!(pole.angle, 0.);
+        assert_eq!(pole.cut(0., 0.5), 0.);
+    }
+
+    #[test]
+    fn variable_cut_keeps_a_briefly_idle_stage_until_the_timeout() {
+        for idle in [1, 2047, 2048] {
+            let mut filter = VariableCut::default();
+            filter.lowpass(0.25, 0.5, 2);
+            for _ in 0..idle {
+                filter.lowpass(0., 0.5, 1);
+            }
+            let stage = &filter.stages(2)[1];
+            assert_eq!(stage.position == 0., idle == 2048);
+            assert_eq!(stage.angle == 0., idle == 2048);
+        }
+    }
 
     #[test]
     fn idle_time_is_per_stage_and_independent_of_block_size() {

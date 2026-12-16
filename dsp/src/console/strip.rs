@@ -1,6 +1,6 @@
 //! Controls, filters and transfer stages shared by the ConsoleR and ConsoleX families.
 use super::purest::{self, Compensation};
-use crate::{filters::angle::Pole, ramp::Ramp};
+use crate::{math, ramp::Ramp};
 
 /// A succession of large cutoff jumps can excite the same resonator
 /// over and over, even without a signal. Count relative movement, allowing
@@ -112,47 +112,6 @@ impl LinearControl {
     }
 }
 
-#[derive(Debug, Default)]
-pub(super) struct Filter {
-    poles: [Pole; 28],
-    active: bool,
-}
-impl Filter {
-    fn bypass(&mut self) {
-        if self.active {
-            *self = Self::default();
-        }
-    }
-
-    #[inline]
-    pub(super) fn highpass(&mut self, mut sample: f64, frequency: f64, count: usize) -> f64 {
-        if frequency <= 0.0 {
-            self.bypass();
-            return sample;
-        }
-        self.active = true;
-        let mut low = sample;
-        for pole in &mut self.poles[..count] {
-            low = pole.filter(low, frequency);
-            sample -= low * (1.0 / count as f64);
-        }
-        sample
-    }
-
-    #[inline]
-    pub(super) fn lowpass(&mut self, mut sample: f64, frequency: f64, count: usize) -> f64 {
-        if frequency >= 1.0 {
-            self.bypass();
-            return sample;
-        }
-        self.active = true;
-        for pole in &mut self.poles[..count] {
-            sample = pole.filter(sample, frequency);
-        }
-        sample
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Correction {
     Raw,
@@ -229,7 +188,8 @@ pub struct RetroBass {
 
 impl RetroBass {
     pub fn process(&mut self, x: f64, amount: f64) -> f64 {
-        self.bass = crate::math::one_pole(self.bass, x, amount);
+        let previous = math::release_near_dc(self.bass, amount);
+        self.bass = previous * (1.0 - amount) + x * amount;
         let mut sample = x;
         if self.bass.abs() > 1.18e-37 {
             let biased = super::curve::bias(x, self.bass * 0.96);

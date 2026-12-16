@@ -397,7 +397,7 @@
   "Remap": "Reshapes flattened peaks to restore contrast in heavily limited audio.",
   "ResEQ": "Blends eight tuned resonances into the dry sound to bring out midrange overtones.",
   "ResEQ2": "Sweeps one narrow midrange peak to emphasize the note or texture of a track.",
-  "RetroBass": "Adds even harmonics as it rolls away bass to keep low notes audible on smaller speakers.",
+  "RetroBass": "Trims the fundamental and adds odd harmonics that can make bass lines easier to follow on small speakers.",
   "Reverb": "Adjusts a family of reverb settings together as the virtual space grows.",
   "Righteous4": "Sets a loudness target and output word length as the last stage of a master.",
   "RightoMono": "Routes the right input to both outputs for monitoring a single recorded channel.",

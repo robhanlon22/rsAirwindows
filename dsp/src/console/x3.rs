@@ -2,7 +2,8 @@
 //! Stereo links the detector across channels. Each mono instance uses
 //! its own signed detector and the original, stronger EQ curve.
 use super::Timing;
-use super::strip::{ControlHistory, Correction, Filter, Transfer};
+use super::strip::{ControlHistory, Correction, Transfer};
+use crate::filters::angle::{VariableCut, cutoffs};
 
 #[derive(Debug)]
 struct Compression {
@@ -222,8 +223,8 @@ impl Compressor {
 struct Channel {
     transfer: Transfer,
     eq: [Equalizer; 3],
-    highpass: Filter,
-    lowpass: Filter,
+    highpass: VariableCut,
+    lowpass: VariableCut,
 }
 impl Channel {
     fn input(&mut self, mut sample: f64, levels: &Levels, settings: &Settings) -> f64 {
@@ -298,6 +299,7 @@ impl<const N: usize> Strip<N> {
         let top = 0.75 + a * 0.25;
         let bottom = 0.25 + d * 0.25;
         let middle = (top + bottom + b + c) * 0.25;
+        let [lowpass, highpass] = cutoffs(lowpass, highpass, scale);
         let targets = Levels {
             gain: [high, upper, lower, low].map(|x| {
                 let gain = (x + 0.5).powf(3.0);
@@ -311,8 +313,8 @@ impl<const N: usize> Strip<N> {
             threshold: (threshold + 0.6180339887498949).powf(2.0) * 1.618033988749895,
             dry: (1.0 - (mix - 0.5).abs() * 2.0).powf(1.618033988749895),
             tape: tape * 3.0 + 1.0,
-            lowpass: lowpass.max(0.002).powf(scale),
-            highpass: highpass.powf(scale + 2.0),
+            lowpass,
+            highpass,
             output,
         };
         let poles = |q: f64| ((q * 3.0).powf(3.0) + 1.0) as usize;

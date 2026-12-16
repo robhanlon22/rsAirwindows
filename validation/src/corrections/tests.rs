@@ -207,3 +207,38 @@ fn room_length_checks_cover_each_channel_before_clearing_history() {
     preserve_unchanged_delays(&mut source).unwrap();
     assert_eq!(source.matches("== previousDelay) break;").count(), 52);
 }
+
+#[test]
+fn filter_reference_requires_both_precision_paths() {
+    let name = "Cabs2";
+    let method = "iirHAngleL[count] = (x); iirLAngleL[count] = (x);";
+    let mut source = paths(name, method, method);
+    assert!(needs_correction(name, Profile::default()));
+    assert!(!needs_correction(
+        name,
+        Profile {
+            upstream: true,
+            ..Profile::default()
+        }
+    ));
+    apply_corrections(name, &mut source).expect("both paths");
+    for band in ['L', 'H'] {
+        for channel in ['L', 'R'] {
+            for state in ["Position", "Angle"] {
+                let term = format!("iir{band}{state}{channel}[count] * keep");
+                assert_eq!(source.matches(&term).count(), 2);
+            }
+        }
+    }
+    for mut broken in [paths(name, method, ""), paths(name, "", method)] {
+        assert!(apply_corrections(name, &mut broken).is_err());
+    }
+}
+
+#[test]
+fn mono_bass_correction_never_writes_a_right_channel() {
+    let mut source = "rbSampleL = (rbSampleL * feedback);".to_owned();
+    correct_au("ConsoleRMono", &mut source).expect("one mono history");
+    assert!(source.contains("rbSampleL * keep"));
+    assert!(!source.contains("rbSampleR"));
+}
