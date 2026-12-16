@@ -48,7 +48,10 @@ impl Kernel<10> for State {
         let threshold = f64::from(params[8]).powf(3.0) / 3.0 + 0.00018;
         let frequency = 0.9 / scale;
         let tuning = 0.618033988749894;
-        self.eq.prepare(poles, left, right, |_| {});
+        let quiet = self.eq.prepare(poles, left, right, |_| {});
+        for (speaker, silent) in self.speaker.iter_mut().zip(quiet) {
+            speaker.prepare(low, high, left.len(), silent);
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.high_gain_input(*l, *r);
             for (gate, x) in self.gate.iter_mut().zip(frame) {
@@ -60,7 +63,7 @@ impl Kernel<10> for State {
             }
             let output = std::array::from_fn(|ch| {
                 let sample = self.gate[ch].apply(frame[ch]);
-                self.speaker[ch].process(sample, low, high) * trim
+                self.speaker[ch].process(sample) * trim
             });
             [*l, *r] = self.noise.output(output, precision);
         }

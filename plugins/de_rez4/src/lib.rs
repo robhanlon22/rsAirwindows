@@ -3,16 +3,20 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise};
+use airwindows_dsp::{
+    Kernel, Precision,
+    de_rez::{Clock, Stereo, Tone},
+    math, noise,
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-use airwindows_dsp::de_rez::{Clock, Interpolator, Tone};
 #[derive(Default)]
 struct State {
-    channels: [Interpolator; 2],
+    filters: Stereo,
     noise: noise::Stereo,
 }
+
 impl Kernel<4> for State {
     fn render(
         &mut self,
@@ -22,28 +26,25 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[
-            control_down_rez,
-            control_bright,
-            control_bassis,
-            control_output,
-        ] = params;
-        let overallscale = math::scale(sample_rate);
-        let tone = Tone::new(control_bright, control_bassis, overallscale);
-        let output = f64::from(control_output);
-        let clock = Clock::new(f64::from(control_down_rez).powf(2.0 + overallscale));
+        let &[down_rez, bright, bass, output] = params;
+        let scale = math::scale(sample_rate);
+        let tone = Tone::new(bright, bass, scale);
+        let output = f64::from(output);
+        let clock = Clock::new(f64::from(down_rez).powf(2.0 + scale));
+        self.filters.prepare(&tone, clock.step > 0., left.len());
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let processed = std::array::from_fn(|i| {
-                self.channels[i].process(dry[i], &tone, |points, x| {
-                    points.advance(x, clock.step);
-                    if clock.step > 0.0 {
+            let processed = self
+                .filters
+                .process(dry, &tone, |_, points, x| {
+                    if clock.step > 0. {
+                        points.advance(x, clock.step);
                         points.interpolate(clock.trim) / clock.trim
                     } else {
-                        0.0
+                        0.
                     }
-                }) * output
-            });
+                })
+                .map(|x| x * output);
             [*l, *r] = self.noise.output_decorrelated(processed, precision);
         }
     }

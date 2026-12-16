@@ -7,6 +7,7 @@ use airwindows_dsp::{
     Kernel, Precision,
     air::{Pair, Triplet},
     clip, math, noise, resample,
+    stages::Idle,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -16,6 +17,9 @@ struct State {
     noise: noise::Stereo,
     interpolation: resample::Smoothed,
     channels: [Channel; 2],
+    hiss_idle: Idle,
+    glitter_idle: Idle,
+    air_idle: [Idle; 2],
 }
 
 #[derive(Debug, Default)]
@@ -36,13 +40,18 @@ impl Band {
         let level = control * 2.0 - 1.0;
         let level = if level < 0.0 { level * cut } else { level };
         let intensity = -level.powf(3.0);
+        let intensity = if intensity.abs() > 0.0001 {
+            intensity
+        } else {
+            0.
+        };
         Self {
             intensity,
             damping: 1.5 + (intensity * 0.5).abs(),
         }
     }
     fn enabled(&self) -> bool {
-        self.intensity.abs() > 0.0001
+        self.intensity != 0.
     }
 }
 
@@ -69,6 +78,9 @@ impl Settings {
     }
 
     fn shape(&self, correction: f64) -> f64 {
+        if correction == 0. {
+            return 0.;
+        }
         let offset = correction * self.silk - 1.0;
         let bent = offset.abs().min(clip::SINE_LIMIT).sin();
         let signed = if offset > 0.0 { bent } else { -bent };
@@ -98,6 +110,40 @@ impl Channel {
     }
 }
 
+impl State {
+    fn prepare_bands(&mut self, settings: &Settings, frames: usize) {
+        let updates = self.interpolation.updates(frames);
+        let hiss = settings.hiss.enabled();
+        if updates.resumed(&mut self.hiss_idle, hiss) {
+            for channel in &mut self.channels {
+                channel.hiss.clear_history();
+            }
+        }
+        if updates.resumed(&mut self.glitter_idle, settings.glitter.enabled()) {
+            for channel in &mut self.channels {
+                channel.glitter = Triplet::default();
+            }
+        }
+
+        // Hiss changes phase before Air runs. Both channels use that
+        // same phase. With Hiss bypassed only one Air bank advances.
+        let first = self.channels[0].hiss.bank() ^ usize::from(hiss);
+        let air = settings.air.enabled();
+        for (bank, idle) in self.air_idle.iter_mut().enumerate() {
+            let resumed = if hiss {
+                updates.alternating(bank != first).resumed(idle, air)
+            } else {
+                updates.resumed(idle, air && bank == first)
+            };
+            if resumed {
+                for channel in &mut self.channels {
+                    channel.air[bank].clear_history();
+                }
+            }
+        }
+    }
+}
+
 impl Kernel<5> for State {
     fn render(
         &mut self,
@@ -109,6 +155,7 @@ impl Kernel<5> for State {
     ) {
         self.interpolation.configure(math::scale(sample_rate));
         let settings = Settings::new(params);
+        self.prepare_bands(&settings, left.len());
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             if self.interpolation.advance() {

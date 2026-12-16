@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, filters::angle::Bank, math, noise};
+use airwindows_dsp::{Kernel, Precision, filters::angle::Bank, math, noise, stages::SilentFrames};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -15,17 +15,26 @@ struct State {
 
 #[derive(Default)]
 struct Channel {
+    silence: SilentFrames,
     high: Bank,
     mid_low: Bank,
     mid_high: Bank,
     low: Bank,
 }
 impl Channel {
-    fn equalize(&mut self, input: f64, [hi, upper, lower, lo]: [f64; 4], gains: [f64; 3]) -> f64 {
-        let (high, _) = self.high.split(input, hi);
-        let (mid, low) = self.mid_low.split(input, lower);
-        let (_, mid) = self.mid_high.split(mid, upper);
-        let (_, low) = self.low.split(low, lo);
+    fn prepare(&mut self, input: &[f64], [hi, upper, lower, lo]: [f64; 4]) {
+        let quiet = self.silence.count_block(input);
+        self.high.prepare(hi, input.len(), quiet);
+        self.mid_high.prepare(upper, input.len(), quiet);
+        self.mid_low.prepare(lower, input.len(), quiet);
+        self.low.prepare(lo, input.len(), quiet);
+    }
+
+    fn equalize(&mut self, input: f64, gains: [f64; 3]) -> f64 {
+        let (high, _) = self.high.split(input);
+        let (mid, low) = self.mid_low.split(input);
+        let (_, mid) = self.mid_high.split(mid);
+        let (_, low) = self.low.split(low);
         high * gains[0] + mid * gains[1] + low * gains[2]
     }
 }
@@ -46,13 +55,15 @@ impl Kernel<8> for State {
             lower.powf(scale + 3.0),
             lo.powf(scale + 3.0),
         ];
+        self.channels[0].prepare(left, cutoffs);
+        self.channels[1].prepare(right, cutoffs);
         let gains = [high, mid, low].map(|x| (x * 2.0).powf(2.0));
         let wet = mix * 2.0 - 1.0;
         let dry = (2.0 - mix * 2.0).min(1.0);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let frame = std::array::from_fn(|i| {
-                input[i] * dry + self.channels[i].equalize(input[i], cutoffs, gains) * wet
+                input[i] * dry + self.channels[i].equalize(input[i], gains) * wet
             });
             [*l, *r] = self.noise.output(frame, precision);
         }

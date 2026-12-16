@@ -85,11 +85,14 @@ impl Kernel<10> for State {
         let speed = (f64::from(params[8]) * 180.0 + 20.0) * scale;
         let frequency = 0.9 / scale;
         let tuning = 0.618033988749894;
-        self.eq.prepare(poles, left, right, |stage| {
+        let quiet = self.eq.prepare(poles, left, right, |stage| {
             if stage == 0 {
                 self.compressor = Default::default();
             }
         });
+        for (speaker, silent) in self.speaker.iter_mut().zip(quiet) {
+            speaker.prepare(low, high, left.len(), silent);
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.high_gain_input(*l, *r);
             for stage in 0..poles {
@@ -102,7 +105,7 @@ impl Kernel<10> for State {
                 let sample = frame[ch]
                     .clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2)
                     .sin();
-                self.speaker[ch].process(sample, low, high) * trim
+                self.speaker[ch].process(sample) * trim
             });
             [*l, *r] = self.noise.output(output, precision);
         }

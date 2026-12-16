@@ -17,8 +17,6 @@ struct Settings {
     gains: [f64; 10],
     poles: usize,
     frequency: f64,
-    high: f64,
-    low: f64,
     output: f64,
 }
 
@@ -51,10 +49,7 @@ impl State {
             );
         }
         std::array::from_fn(|ch| {
-            self.channels[ch]
-                .speaker
-                .process(frame[ch].sin(), settings.low, settings.high)
-                * settings.output
+            self.channels[ch].speaker.process(frame[ch].sin()) * settings.output
         })
     }
 }
@@ -79,12 +74,10 @@ impl Kernel<10> for State {
             gains: guitar::voicing(params),
             poles: (f64::from(params[0]).powf(2.0) * 20.0) as usize,
             frequency: 0.9 / scale,
-            high: f64::from(params[6]).powf(scale),
-            low: f64::from(params[7]).powf(scale + 3.0),
             output: f64::from(params[9]),
         };
         let step = ((f64::from(params[8]).powf(4.0) * 0.5 + INITIAL_SPEED) / scale).min(1.0);
-        self.eq.prepare(settings.poles, left, right, |stage| {
+        let quiet = self.eq.prepare(settings.poles, left, right, |stage| {
             // The stages share one detector per band. Retire those
             // detectors only after the entire stack has been idle.
             if stage == 0 {
@@ -93,6 +86,11 @@ impl Kernel<10> for State {
                 }
             }
         });
+        let high = f64::from(params[6]).powf(scale);
+        let low = f64::from(params[7]).powf(scale + 3.);
+        for (channel, silent) in self.channels.iter_mut().zip(quiet) {
+            channel.speaker.prepare(low, high, left.len(), silent);
+        }
         let speed = self.speed.update([step]);
         for (l, r, ramp) in ramp::frames(left, right) {
             let [step] = speed.at_or_hold(ramp);

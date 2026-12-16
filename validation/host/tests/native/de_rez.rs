@@ -1,0 +1,106 @@
+//! A long sample hold is different from switching a section out of the signal path.
+use super::{Vst3, find, load_small};
+
+#[test]
+fn resuming_one_section_does_not_replay_a_previous_note() {
+    for (name, base, rate, off) in [
+        ("DeRez4", &[1., 1., 0., 1.][..], 1., 0.),
+        ("DeRez5", &[1., 1., 0., 1., 0., 1.][..], 0.875, 1.),
+    ] {
+        let mut p = load_small(find(name));
+        let bright = base.len() - 3;
+        let bass = base.len() - 2;
+        for (slot, on, bypass) in [(0, rate, off), (bright, 0.8125, 1.), (bass, 1., 0.)] {
+            let mut params = base.to_vec();
+            for render in [Vst3::process, Vst3::process_f32] {
+                for gap in [2047, 2048] {
+                    p.reset();
+                    params[slot] = on;
+                    render(&mut p, 44_100., &params, &mut [0.5], &mut [-0.5]);
+                    params[slot] = bypass;
+                    for frames in [1024, gap - 1024] {
+                        render(
+                            &mut p,
+                            44_100.,
+                            &params,
+                            &mut [0.; 1024][..frames],
+                            &mut [0.; 1024][..frames],
+                        );
+                    }
+                    params[slot] = on;
+                    let mut left = [0.; 16];
+                    let mut right = left;
+                    render(&mut p, 44_100., &params, &mut left, &mut right);
+                    for lane in [left, right] {
+                        assert!(lane.iter().all(|x| x.is_finite()));
+                        let peak = lane.into_iter().map(f64::abs).fold(0., f64::max);
+                        if gap == 2047 {
+                            assert!(peak > 0.1, "{name} slot {slot} lost the tail");
+                        } else {
+                            assert!(peak < 1e-6, "{name} slot {slot} replayed {peak}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn slow_downrez_still_holds_the_current_capture() {
+    for render in [Vst3::process, Vst3::process_f32] {
+        let mut p = load_small(find("DeRez4"));
+        let active = [1., 1., 0., 1.];
+        render(&mut p, 44_100., &active, &mut [0.5], &mut [-0.5]);
+        // Fewer than one capture over this entire interval. DownRez
+        // remains active, so the previous note is still part of the output.
+        for _ in 0..4 {
+            render(
+                &mut p,
+                44_100.,
+                &[0.01, 1., 0., 1.],
+                &mut [0.; 1024],
+                &mut [0.; 1024],
+            );
+        }
+        let mut left = [0.];
+        let mut right = left;
+        render(&mut p, 44_100., &active, &mut left, &mut right);
+        assert!((left[0] - 1.).abs() < 1e-6 && (right[0] + 1.).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn derez5_resumes_with_a_fresh_capture_interval() {
+    for render in [Vst3::process, Vst3::process_f32] {
+        let mut p = load_small(find("DeRez5"));
+        // Start a long adaptive interval and bypass its clock mid-note.
+        render(
+            &mut p,
+            44_100.,
+            &[0.25, 0., 0., 1., 0., 1.],
+            &mut [0.5],
+            &mut [-0.5],
+        );
+        for _ in 0..2 {
+            render(
+                &mut p,
+                44_100.,
+                &[1., 1., 0., 1., 0., 1.],
+                &mut [0.; 1024],
+                &mut [0.; 1024],
+            );
+        }
+        let mut left = [0.25, 0.125];
+        let mut right = left.map(|x| -x);
+        render(
+            &mut p,
+            44_100.,
+            &[0.875, 1., 0., 1., 0., 1.],
+            &mut left,
+            &mut right,
+        );
+        assert!(left[0].abs() < 1e-6 && right[0].abs() < 1e-6);
+        assert!((left[1] - 0.25).abs() < 1e-6 && (right[1] + 0.25).abs() < 1e-6);
+    }
+}
