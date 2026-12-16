@@ -6,6 +6,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **ConsoleX3Mono** fixes runaway gain on sustained negative signals. The compressor measures magnitude on each independent channel. Recheck levels in sessions that use this compressor, especially with a low threshold and a partial wet mix.
 - **BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp, MidAmp, CrickBass, ZAcidLowpass and ZOutputStage** reduce the hiss that high drive could bring up on a silent track.
 - **Chamber, Galactic and Galactic3** let a closed filter release the last sample. Moving Liteness or Darkness to an endpoint in Chamber could previously leave a full-scale DC offset even with Longness at zero. Both Galactic effects had a similar problem at minimum brightness.
 - **Desk4, TransDesk and TubeDesk** let the first peak leave the power supply detector on time. Previously, one sample per trip around the buffer could change the response to later notes.

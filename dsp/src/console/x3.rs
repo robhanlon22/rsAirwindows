@@ -1,6 +1,6 @@
 //! Three four-band EQ passes surround a compressor and a tape stage.
 //! Stereo links the detector across channels. Each mono instance uses
-//! its own signed detector and the original, stronger EQ curve.
+//! its own detector and the original, stronger EQ curve.
 use super::Timing;
 use super::strip::{ControlHistory, Correction, Transfer};
 use crate::filters::angle::{VariableCut, cutoffs};
@@ -215,7 +215,7 @@ impl Compressor {
             }
         });
         let level = if N == 1 {
-            scaled[0]
+            scaled[0].abs()
         } else {
             scaled[0].abs().max(scaled[1].abs())
         };

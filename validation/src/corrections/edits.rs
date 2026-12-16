@@ -201,6 +201,10 @@ fn reconstruction(name: &str) -> &'static [Edit] {
 
 fn envelopes(name: &str) -> &'static [Edit] {
     match name {
+        "ConsoleX3Mono" => &[(
+            "double ctrl = fmin(inputSampleL,sqrThresh*",
+            "double ctrl = fmin(fabs(inputSampleL),sqrThresh*",
+        )],
         // The double path supplies the stereo detector to both methods.
         // Delay only the mirror write, so the outgoing tap remains available
         // at width 5000 even as the current sample enters the running sum.

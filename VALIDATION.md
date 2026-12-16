@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## ConsoleX3Mono compressor polarity
+
+With Thresh, Attack and Release at zero, Inv/Wet at 0.75 and Cha/Bus centered, a constant −0.5 input reached +21.21 after 8,192 frames at 44.1 kHz. The following 0.001 probe came back at 1.033. The mono detector had allowed a negative level into the gain calculation.
+
+The [native test](validation/host/tests/native/control_levels.rs) feeds opposite polarities to the two mono instances in both host precisions. Both channels now settle near 0.194 in magnitude with the correct signs. The probe comes back at 0.000388 on both. ConsoleX3's linked stereo detector was already using magnitudes. Its standard renders stayed bit-identical.
+
 ## Noise before high gain
 
 With both inputs silent, ZAcidLowpass and ZOutputStage reached 0.000573 at maximum drive and GrindAmp reached 0.000220. All nine affected processors now use the existing low-noise input guard. Their random draws and output dither keep the same order.
@@ -935,7 +941,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 235 effects in the double and AU profile and 227 in the single profile, 239 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 236 effects in the double and AU profile and 228 in the single profile, 240 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 
