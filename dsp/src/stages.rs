@@ -50,11 +50,17 @@ impl Idle {
     /// True on the first active block after the old state has expired.
     pub fn resumed(&mut self, enabled: bool, frames: usize) -> bool {
         if enabled {
-            std::mem::take(&mut self.0) >= HISTORY_FRAMES
+            self.visit(0, 0)
         } else {
             self.0 = self.0.saturating_add(frames);
             false
         }
+    }
+
+    /// A regular sequence of updates can leave idle frames at either
+    /// end of a block. Only the leading gap belongs to the previous run.
+    pub(crate) fn visit(&mut self, before: usize, after: usize) -> bool {
+        std::mem::replace(&mut self.0, after).saturating_add(before) >= HISTORY_FRAMES
     }
 }
 

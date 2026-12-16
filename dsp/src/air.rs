@@ -87,6 +87,14 @@ pub struct Pair {
 }
 
 impl Pair {
+    /// Drop the stored audio but keep the next odd/even selection.
+    /// The two accumulators decay in a fixed order.
+    pub fn clear_history(&mut self) {
+        self.previous = 0.;
+        self.even = 0.;
+        self.odd = 0.;
+    }
+
     pub fn bank(&self) -> usize {
         usize::from(self.add_even)
     }

@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Air2 and Energy2 resonators
+
+The [band tests](validation/host/tests/native/resonators.rs) open one band on a 0.5 impulse and bring it back on silence. After 2,048 inactive frames at 44.1 kHz, the previous Air2 returned a peak of 1.618 and Energy2 reached 0.249. The new peaks stay below 0.00001 on all eleven bands. A 2,047-frame interruption retains the previous response. The tests include a 96 kHz case where the band switches on only between DSP updates and a 132.3 kHz case where one update spans three host frames.
+
+The two Air banks follow Hiss, which can stay on one phase during bypass. Tests exercise both ends of the first and last gap, split a two-frame call in half and check which accumulator processes the next attack. Energy2 keeps the shared input history moving. The signed automation schedule changed all 24 renders of these two plug-ins. Disabling only the new timeouts restored all 24 previous renders exactly.
+
 ## Intermittent speaker and EQ cutoffs
 
 The [cutoff pulse test](validation/host/tests/native/idle_stages.rs) drives both channels at 44.1 kHz and silences only the left. One frame in every 1,024 reopens a fourth pole. The first two pulses retain history. At the 24th pulse, the largest old response was 0.229 in AngleEQ and 0.227 in ChimeyGuitar. Both precisions now stay below 0.000001 in all 12 cutoff cases. The right-channel output at each pulse matches a separate continuously driven instance exactly.

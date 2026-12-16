@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise, resample};
+use airwindows_dsp::{Kernel, Precision, math, noise, resample, stages::Idle};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -13,19 +13,19 @@ type Frame = [f64; 2];
 /// already decayed odd value, so the order matters even on the even phase.
 #[derive(Debug, Default)]
 struct Hiss {
-    odd: Frame,
-    even: Frame,
+    phases: [Frame; 2],
     use_even: bool,
 }
 
 impl Hiss {
     fn add(&mut self, previous: Frame, input: Frame, intensity: f64, correction: &mut Frame) {
-        if intensity.abs() <= 0.0001 {
+        if intensity == 0. {
             return;
         }
+        let [odd, even] = &mut self.phases;
         for ch in 0..2 {
             let delta = previous[ch] - input[ch];
-            let (odd, even) = (&mut self.odd[ch], &mut self.even[ch]);
+            let (odd, even) = (&mut odd[ch], &mut even[ch]);
             if self.use_even {
                 *even += delta;
                 *odd -= delta;
@@ -43,7 +43,8 @@ impl Hiss {
 }
 
 /// Each active band transfers the difference from N-1 samples ago between
-/// neighboring phases. Inactive bands freeze while input history advances.
+/// neighboring phases. Short pauses retain the phase accumulators.
+/// Input history always advances, even when all bands are bypassed.
 #[derive(Debug)]
 struct Band<const N: usize> {
     phases: [Frame; N],
@@ -61,7 +62,7 @@ impl<const N: usize> Default for Band<N> {
 
 impl<const N: usize> Band<N> {
     fn add(&mut self, history: &[Frame; 8], input: Frame, intensity: f64, correction: &mut Frame) {
-        if intensity.abs() <= 0.0001 {
+        if intensity == 0. {
             return;
         }
         let previous = (self.next + N - 1) % N;
@@ -82,6 +83,7 @@ impl<const N: usize> Band<N> {
 #[derive(Debug, Default)]
 struct Bands {
     history: [Frame; 8],
+    idle: [Idle; 8],
     hiss: Hiss,
     glitter: Band<3>,
     rat: Band<4>,
@@ -93,6 +95,26 @@ struct Bands {
 }
 
 impl Bands {
+    fn prepare(&mut self, updates: resample::Updates, levels: &[f64; 8]) {
+        // Keep the odd/even selection and phase counters. Only the
+        // captured audio belongs to the old note.
+        let phases: [&mut [Frame]; 8] = [
+            &mut self.hiss.phases,
+            &mut self.glitter.phases,
+            &mut self.rat.phases,
+            &mut self.fizz.phases,
+            &mut self.scrape.phases,
+            &mut self.chug.phases,
+            &mut self.yowr.phases,
+            &mut self.snarl.phases,
+        ];
+        for ((idle, cells), &level) in self.idle.iter_mut().zip(phases).zip(levels) {
+            if updates.resumed(idle, level != 0.) {
+                cells.fill([0.; 2]);
+            }
+        }
+    }
+
     fn correction(&mut self, input: Frame, levels: &[f64; 8]) -> Frame {
         let mut sum = [0.0; 2];
         let history = &self.history;
@@ -128,7 +150,12 @@ impl Kernel<9> for State {
     ) {
         self.interpolation.configure(math::scale(rate));
         let [bands @ .., mix] = *params;
-        let levels = bands.map(|x| -(f64::from(x) * 2.0 - 1.0).powf(3.0));
+        let levels = bands.map(|x| {
+            let amount = -(f64::from(x) * 2.0 - 1.0).powf(3.0);
+            if amount.abs() <= 0.0001 { 0. } else { amount }
+        });
+        self.bands
+            .prepare(self.interpolation.updates(left.len()), &levels);
         let mix = f64::from(mix) * 2.0 - 1.0;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);

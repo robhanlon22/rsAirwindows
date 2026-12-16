@@ -90,7 +90,53 @@ pub struct Smoothed {
     stages: [[f64; 2]; 3],
 }
 
+/// Host frames on which a slower processor will receive fresh input.
+/// The first and last gaps decide whether a dormant stage has expired.
+#[derive(Debug, Clone, Copy)]
+pub struct Updates {
+    frames: usize,
+    first: usize,
+    period: usize,
+}
+
+impl Updates {
+    /// Select one of a pair of alternating banks.
+    #[must_use]
+    pub fn alternating(mut self, skip_first: bool) -> Self {
+        if skip_first {
+            self.first += self.period;
+        }
+        self.period *= 2;
+        self
+    }
+
+    /// Account for every host frame, including blocks between DSP ticks.
+    /// Interior gaps between visits are too short to expire a stage.
+    #[inline]
+    pub fn resumed(self, idle: &mut crate::stages::Idle, enabled: bool) -> bool {
+        if !enabled || self.first >= self.frames {
+            return idle.resumed(false, self.frames);
+        }
+        let remaining = self.frames - self.first - 1;
+        let trailing = if remaining < self.period {
+            remaining
+        } else {
+            remaining % self.period
+        };
+        idle.visit(self.first, trailing)
+    }
+}
+
 impl Smoothed {
+    /// Call after configuring the clock and before advancing the block.
+    pub fn updates(&self, frames: usize) -> Updates {
+        Updates {
+            frames,
+            first: self.clock.period - 1 - self.clock.position,
+            period: self.clock.period,
+        }
+    }
+
     pub fn configure(&mut self, scale: f64) {
         let previous = self.clock.period;
         self.clock.configure(scale);
@@ -130,6 +176,46 @@ impl Smoothed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inactive_periods_count_host_frames_even_between_updates() {
+        use crate::stages::{HISTORY_FRAMES, Idle};
+
+        // Compare the block clock to an explicit walk of every host frame.
+        for period in 1..=4 {
+            for phase in 0..period {
+                let mut clock = super::Smoothed::default();
+                clock.configure(f64::from(period));
+                for _ in 0..phase {
+                    clock.advance();
+                }
+                for mut gap in [0, HISTORY_FRAMES - 2, HISTORY_FRAMES - 1, HISTORY_FRAMES] {
+                    let mut idle = Idle::default();
+                    idle.resumed(false, gap);
+                    for frames in [1, 2, 0, 7, 32, 2048, 3] {
+                        for skip_first in [false, true] {
+                            let updates = clock.updates(frames).alternating(skip_first);
+                            let mut expected = false;
+                            let mut skip = skip_first;
+                            for _ in 0..frames {
+                                let tick = clock.advance();
+                                if tick && !skip {
+                                    expected |= gap >= HISTORY_FRAMES;
+                                    gap = 0;
+                                } else {
+                                    gap += 1;
+                                }
+                                if tick {
+                                    skip = !skip;
+                                }
+                            }
+                            assert_eq!(updates.resumed(&mut idle, true), expected);
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn default_clock_runs_at_the_host_rate() {
