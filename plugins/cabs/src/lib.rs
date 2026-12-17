@@ -211,6 +211,7 @@ impl Channel {
 
 #[derive(Default)]
 struct State {
+    window: usize,
     channels: [Channel; 2],
     cabinet: Cabinet,
     interpolation: resample::Interpolator,
@@ -228,6 +229,12 @@ impl Kernel<6> for State {
     ) {
         let settings = Settings::new(params);
         self.interpolation.configure(math::scale(rate));
+        if self.window != settings.window && self.interpolation.updates(left.len()).has_tick() {
+            for channel in &mut self.channels {
+                channel.envelope.resize(self.window, settings.window);
+            }
+            self.window = settings.window;
+        }
         for (l, r) in left.iter_mut().zip(right) {
             if self.interpolation.advance() {
                 let input = self.noise.high_gain_input(*l, *r);
