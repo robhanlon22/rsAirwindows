@@ -3,13 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise, pear::Pole, stages::Depth};
+use airwindows_dsp::{Kernel, Precision, math, noise, pear::Pole, stages::StereoDepth};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    depth: Depth<10>,
+    depth: StereoDepth<10>,
     poles: [[Pole; 2]; 10],
     noise: noise::Stereo,
 }
@@ -31,7 +31,9 @@ impl Kernel<3> for State {
         let count = (poles * 10.0).ceil() as usize;
         let wet = f64::from(mix) * 2.0 - 1.0;
         let dry = (2.0 - f64::from(mix) * 2.0).min(1.0);
-        let stages = self.depth.active(&mut self.poles, count, left.len());
+        let stages = self
+            .depth
+            .active(&mut self.poles, count, [left, right], Pole::attenuate);
         for (l, r) in left.iter_mut().zip(right) {
             let [dry_l, dry_r] = self.noise.input(*l, *r);
             let (mut a, mut b) = (dry_l, dry_r);
@@ -44,4 +46,9 @@ impl Kernel<3> for State {
                 .output([a * wet + dry_l * dry, b * wet + dry_r * dry], precision);
         }
     }
+}
+
+#[test]
+fn brief_returns_release_the_quiet_channel() {
+    airwindows_validation::checks::assert_depth_release::<State, _>([0.3, 1., 1.], 1);
 }

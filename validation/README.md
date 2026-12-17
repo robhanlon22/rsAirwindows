@@ -131,6 +131,8 @@ The [strip regressions](host/tests/recovery/filters.rs) use 1e−5 input on the 
 
 The [MV and MV2 checks](host/tests/recovery/feedback.rs) count delay updates, including at 192 kHz. Compare 2,047 and 2,048 missed updates, repeated brief activations and an impulse after a silent lead-in. The [other reverb tests](host/tests/recovery/reverb.rs) check the first increase of Distnce in kRockstar2, then restore it after the tail has faded. They also switch PocketVerbs to Zarathu after Tiled, Room or Stretch. The 88.2 kHz PocketVerbs reference now changes Type after a stereo impulse. The [offline measurements](../VALIDATION.md#reverb-controls-and-retained-audio) give the full settings.
 
+The [variable-depth checks](host/tests/recovery/history.rs) briefly re-enable skipped stages while only one side carries audio. Compare that side with a separate VST3 receiving a signal on both inputs. Inspect the entire block after raising Depth in Creature. Its first sample alone can miss a delayed burst. The [raw checks](src/checks.rs) repeat the short returns before host output conversion.
+
 ## Auditing behavior changes
 
 The [provenance ledger](PROVENANCE.md) groups related fixes across effects and distinguishes inherited defects, port regressions and deliberate changes. It lists the revisions covered and the evidence for each attribution.

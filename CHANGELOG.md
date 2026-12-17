@@ -6,6 +6,12 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Creature** could produce a loud burst in silence when you repeatedly lowered and restored Depth at high Drive. After 2,048 quiet samples, the stages skipped on that channel now forget the old signal.
+
+- **Pear, Pear2, AverMatrix and EverySlew** could bring back an earlier sound when you raised Poles or Depth after briefly returning to higher settings during silence. Short changes still keep the filter tail.
+
+- **GrooveWear, CrunchyGrooveWear and Disintegrate** could replay part of a transient after repeated changes to Dry/Wet, Apply or Layers. The channel carrying continuous audio keeps its history.
+
 - **MV and MV2** could replay an earlier echo when you raised Depth again or bring back a pulse when you lowered Bright after a long gap. Brief changes still preserve the tail. Regen can still sustain a real input.
 
 - **PocketVerbs** could feed an old sound back into the reverb when you switched from Tiled, Room or Stretch to Zarathu. Zarathu now uses the most recent audio.

@@ -55,13 +55,47 @@ impl SilentFrames {
             return 0;
         }
         let mut elapsed = 0;
-        for &sample in input {
-            if self.advance(sample) > 0 {
-                elapsed += 1;
+        for chunk in input.chunks(HISTORY_FRAMES) {
+            let tail = quiet_tail(chunk);
+            let hold = HISTORY_FRAMES.saturating_sub(self.0);
+            // A run starting inside this chunk cannot exceed the hold.
+            // Only the leading run can count, and only the last carries.
+            if tail == chunk.len() {
+                self.0 = self.0.saturating_add(tail);
+                elapsed += tail.saturating_sub(hold);
+            } else {
+                if chunk.len() > hold {
+                    let leading = chunk
+                        .iter()
+                        .take_while(|x| x.abs() < crate::noise::DENORMAL_THRESHOLD)
+                        .count();
+                    elapsed += leading.saturating_sub(hold);
+                }
+                self.0 = tail;
             }
         }
         elapsed
     }
+}
+
+// Test groups together so a long quiet tail has no per-frame dependency.
+// Finish in the group containing the last live sample.
+fn quiet_tail(mut input: &[f64]) -> usize {
+    let len = input.len();
+    while let Some((before, group)) = input.split_last_chunk::<16>() {
+        if !group.iter().fold(true, |quiet, x| {
+            quiet & (x.abs() < crate::noise::DENORMAL_THRESHOLD)
+        }) {
+            break;
+        }
+        input = before;
+    }
+    len - input.len()
+        + input
+            .iter()
+            .rev()
+            .take_while(|x| x.abs() < crate::noise::DENORMAL_THRESHOLD)
+            .count()
 }
 
 /// Observe both channels before denormal protection adds noise.
@@ -471,11 +505,23 @@ impl<const N: usize> StereoDepth<N> {
         [left, right]: [&[f64]; 2],
         mut attenuate: impl FnMut(&mut T, f64),
     ) -> &'a mut [[T; 2]] {
+        self.active_with(stages, count, [left, right], |pair, ch, gain| {
+            attenuate(&mut pair[ch], gain);
+        })
+    }
+
+    /// For stages that store both channels in a single value.
+    #[inline]
+    pub fn active_with<'a, T: Default>(
+        &mut self,
+        stages: &'a mut [T; N],
+        count: usize,
+        [left, right]: [&[f64]; 2],
+        attenuate: impl FnMut(&mut T, usize, f64),
+    ) -> &'a mut [T] {
         let quiet = self.silence.count_block([left, right]);
         self.depth
-            .prepare(stages, count, left.len(), quiet, |pair, ch, gain| {
-                attenuate(&mut pair[ch], gain);
-            })
+            .prepare(stages, count, left.len(), quiet, attenuate)
     }
 }
 
@@ -582,6 +628,24 @@ mod tests {
         assert_eq!(counter.count_block(&[0., 1.]), 1);
         assert_eq!(counter.count_block(&[]), 0);
         assert_eq!(counter.advance(0.), 0);
+    }
+
+    #[test]
+    fn counting_quiet_runs_matches_individual_frames() {
+        let mut input = vec![0.; HISTORY_FRAMES * 2 + 17];
+        for i in [0, 16, HISTORY_FRAMES - 1, HISTORY_FRAMES * 2 + 1] {
+            input[i] = -crate::noise::DENORMAL_THRESHOLD;
+        }
+        input[HISTORY_FRAMES] = crate::noise::DENORMAL_THRESHOLD * 0.5;
+        for size in [1, 15, 16, 17, 255, 2047, 2048, 2049, input.len()] {
+            let mut block = SilentFrames::default();
+            let mut scalar = SilentFrames::default();
+            for samples in input.chunks(size) {
+                let expected = samples.iter().filter(|&&x| scalar.advance(x) > 0).count();
+                assert_eq!(block.count_block(samples), expected);
+                assert_eq!(block.0, scalar.0);
+            }
+        }
     }
 
     #[test]

@@ -24,3 +24,8 @@ impl Kernel<2> for State {
         self.0.process(precision, wear, mix, left, right);
     }
 }
+
+#[test]
+fn brief_returns_release_the_quiet_channel() {
+    airwindows_validation::checks::assert_depth_release::<State, _>([1., 1.], 1);
+}

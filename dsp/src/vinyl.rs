@@ -24,7 +24,7 @@ impl<const N: usize> MovingAverage<N>
 where
     [f64; N]: Default,
 {
-    /// Scale the history once when a feedback loop changes coefficients.
+    /// Scale all stored samples together before the next update.
     pub fn attenuate(&mut self, gain: f64) {
         debug_assert!((0.0..=1.0).contains(&gain));
         for tap in &mut self.0 {
@@ -58,6 +58,11 @@ impl<const N: usize> Groove<N>
 where
     [f64; N]: Default,
 {
+    fn attenuate(&mut self, gain: f64) {
+        self.previous = noise::flush_tiny(self.previous * gain);
+        self.velocity.attenuate(gain);
+    }
+
     pub fn correction(&mut self, sample: f64, weights: &[f64; N]) -> f64 {
         let delta = sample - self.previous;
         self.previous = sample;
@@ -69,7 +74,7 @@ where
 #[derive(Debug, Default)]
 pub struct Wear {
     stages: [[Groove<20>; 2]; 4],
-    depth: stages::Depth<4>,
+    depth: stages::StereoDepth<4>,
     noise: noise::Stereo,
 }
 
@@ -83,9 +88,12 @@ impl Wear {
         right: &mut [f64],
     ) {
         let weights = weights(wear.powf(2.0) * 19.0 + 1.0);
-        let stages = self
-            .depth
-            .active(&mut self.stages, stages::count(&mix), left.len());
+        let stages = self.depth.active(
+            &mut self.stages,
+            stages::count(&mix),
+            [left, right],
+            Groove::attenuate,
+        );
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.input(*l, *r);
             for (stage, wet) in stages.iter_mut().zip(mix) {

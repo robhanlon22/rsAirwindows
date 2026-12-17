@@ -2,6 +2,36 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Brief changes in the number of active stages
+
+The [offline renders](validation/host/tests/recovery/history.rs) compare single-precision AU and VST3 and repeat the test in double-precision VST3 at 44.1 and 192 kHz. The [processor checks](validation/src/checks.rs) read the output before host conversion.
+
+### Creature
+
+At maximum Drive, Depth and Inv/Wet, feed 1,024 samples at 0.125 on the left. Keep the right input at −0.125 throughout. Send zeros on the left while repeating 1,024 frames at minimum Depth and one frame at maximum. Leave Depth at maximum and measure the next 1,024 samples. The earlier build could return a peak of 0.997188 after 64 cycles.
+
+An intermediate release passed that long test. At 192 kHz after just six cycles, the first output was below 1e−10 but the following block still peaked at 0.997188. A tiny value in an early stage can grow through the remaining stages. After the first 2,048 quiet frames, [Creature](plugins/creature/src/lib.rs) clears only the skipped stages on that side. After 2, 3, 6 and 64 cycles, double-precision output on the left is zero. A single short change preserves the original tail.
+
+### Filter, slew and delay histories
+
+Use the normalized controls in the table at 44.1 kHz. Feed 8,191 samples at 0.125 and one at −0.25 on the left. Keep the right input at −0.125. With zeros on the left, lower the named control to zero for 2,047 frames and restore it for one. Repeat 16 times. Measure the next 2,048 samples at the original settings against a second render with zeros on the left from the start.
+
+| Effect | Controls in order | Control changed | Previous peak difference | Current peak difference |
+| --- | --- | --- | ---: | ---: |
+| Pear | 0.3, 1, 1 | Poles | 0.125000 | < 1e−9 |
+| Pear2 | 0.08, 0.5, 1, 1 | Poles | 0.125000 | < 1e−9 |
+| AverMatrix | 1, 1, 1 | Depth | 0.124099 | < 1e−9 |
+| GrooveWear | 1, 1 | Dry/Wet | 0.012977 | < 1e−9 |
+| CrunchyGrooveWear | 1, 1 | Apply | 0.052002 | < 1e−9 |
+| Disintegrate | 1, 1, 1, 0.75, 1 | Layers | 0.212083 | < 1e−9 |
+| EverySlew | 0.84, 1, 0.16, 1 | Depth | 0.005784 | < 1e−9 |
+
+Lowering the same controls to 0.34 also passes. The original right channel remains identical to the comparison throughout the native test. The short delay in Disintegrate clears once on the quiet side. Its other channel keeps the same write position. EverySlew retains its active sample hold at maximum Slew and zero Halo.
+
+### Unchanged audio
+
+Compared the eight effects and both reverbs using the shared Pear filter in 7,488 fixed-setting VST3 renders. Each render contained 8,192 stereo frames at one of six rates from 44.1 to 192 kHz. Both precisions matched the earlier build for offset impulses, two tones, overload followed by silence and a constant input of ±1e−12. Another 864 renders of the eight effects matched across brief changes in silence and repeated changes with continuous input from 1e−20 to 3 in magnitude.
+
 ## Reverb controls and retained audio
 
 These tests run offline. The measurements use double-precision VST3 at 44.1 kHz unless stated otherwise. Controls are normalized. The [native tests](validation/host/tests/recovery/reverb.rs) compare AU and VST3 at single precision and repeat the checks at double precision in VST3.
