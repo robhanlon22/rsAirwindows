@@ -6,6 +6,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Cabs** no longer generates a bass signal from silence at high OffAxis settings. The resonance now decays symmetrically on quiet signals. Room Loud keeps its different rise and fall rates.
 - **Holt and Holt2** clear tiny filter values when repeated retuning would otherwise push unused stages into the subnormal range.
 - **AngleFilter, ConsoleX3 and ConsoleX3Mono** release inactive filter stages during sustained silence. Brief pulses of filter depth could keep bringing back an earlier note.
 - **ConsoleX3 and ConsoleX3Mono** keep the low-pass fully bypassed at its maximum cutoff. They also skip interpolation when the controls are stationary.

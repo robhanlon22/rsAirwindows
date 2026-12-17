@@ -1,6 +1,14 @@
 //! Octave divider and three-phase excitation shared by the bass synthesizers.
 use crate::{clip, math, noise};
 
+/// Pull a bass resonator toward zero. The usual DC correction is a fixed
+/// step. Limit it to half the remaining amplitude to keep quiet notes
+/// from changing sign or falling into a dead zone.
+#[inline]
+pub fn discharge(sample: f64, step: f64) -> f64 {
+    noise::flush_tiny(sample - (sample * 0.5).clamp(-step, step))
+}
+
 #[inline]
 pub fn lowpass(state: &mut f64, x: f64, amount: f64) -> f64 {
     *state = noise::flush_tiny(*state * (1.0 - amount) + x * amount);

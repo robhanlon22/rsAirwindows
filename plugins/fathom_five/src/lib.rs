@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    bass::resonance::{Octave, lowpass},
+    bass::resonance::{Octave, discharge, lowpass},
     math, noise,
 };
 
@@ -32,10 +32,7 @@ impl Channel {
         let octave = self.octave.rectify(low);
         self.bump += (octave * sub + input * root) * frequency;
         math::cubic_feedback(&mut self.bump, frequency);
-        let dc = frequency / 320.0;
-        // A fixed step can cross zero every sample. Taper the step on
-        // quiet signals so the integrator settles without a dead zone.
-        self.bump = noise::flush_tiny(self.bump - (self.bump * 0.5).clamp(-dc, dc));
+        self.bump = discharge(self.bump, frequency / 320.);
         let mut signal = self.bump * (0.01 / frequency + 1.0);
         for stage in &mut self.output {
             signal = lowpass(stage, signal, frequency);

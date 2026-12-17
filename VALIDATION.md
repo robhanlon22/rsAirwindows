@@ -2,6 +2,10 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Cabs bass resonance
+
+With CabSize at zero and Intense, Rm Loud, OffAxis and Output at maximum, the signed VST3 produced a 0.01446 peak from silence at 44.1 kHz. A fixed DC correction could push a small negative value above zero. Both bass paths now use the same tapered correction as FathomFive. A separate test checks that the original correction is unchanged on larger signals. The [host regression](validation/host/tests/native/envelopes.rs) checks silence and opposite polarities below the slew limits at 44.1, 96 and 192 kHz in both precisions.
+
 ## Intermittent filter depth
 
 The [filter test](validation/host/tests/native/console_filters.rs) holds the right channel at 0.125 while the left goes quiet. It restores full depth for one frame every 1,025 frames. This restarts the 2,048-frame idle timer before it can clear the previous note. After 64 cycles ConsoleX3 could still return 0.134 through the low-pass or 0.073 through the high-pass. AngleFilter could reach 0.167 with its Poles control. AngleFilter and both versions of ConsoleX3 now stay below 0.000001 and pass the next note.

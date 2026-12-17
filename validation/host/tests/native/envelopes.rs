@@ -248,3 +248,34 @@ fn a_desk_retires_the_first_sample_like_any_other() {
         }
     }
 }
+
+#[test]
+fn off_axis_cabs_stays_quiet_and_tracks_both_polarities() {
+    let mut p = load_small(find("Cabs"));
+    for rate in [44_100., 96_000., 192_000.] {
+        for process in [Vst3::process, Vst3::process_f32] {
+            p.reset();
+            let mut l = [0.; 1024];
+            let mut r = l;
+            process(&mut p, rate, &[0., 1., 1., 0., 1., 1.], &mut l, &mut r);
+            for sample in l.into_iter().chain(r) {
+                assert!(
+                    sample.abs() < 1e-7,
+                    "Cabs at {rate} Hz returned {sample} on silence"
+                );
+            }
+            // Below the slew limits the opposite input should produce
+            // the opposite output. Use both sides of the old DC step.
+            for x in [1e-8, 0.005, 0.025] {
+                p.reset();
+                l.fill(x);
+                r.fill(-x);
+                process(&mut p, rate, &[0., 0., 0., 0., 1., 1.], &mut l, &mut r);
+                for (a, b) in l.into_iter().zip(r) {
+                    assert!((a + b).abs() < 2e-7, "Cabs at {rate}, {x} gave {a} and {b}");
+                }
+                assert!(l.iter().any(|s| s.abs() > x * 0.1), "Cabs lost {x}");
+            }
+        }
+    }
+}

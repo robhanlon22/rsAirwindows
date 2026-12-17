@@ -128,7 +128,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Dynamics3Mono | Use the magnitude of the driven sample for the detector, preserving the signed sample in the signal path. |
 | BrassRider | Remove each detector reading with the same weight it had on entry. Clamp the gain only at the output and wrap the shared clock after 40,000 updates. |
 | BussColors4 | Wrap the envelope after 44 steps to match the mirrored writes. |
-| Cabs | Wrap the detector after ten steps. Advance both speaker histories through tap 87. The old shift stopped at tap 82, so the four longest responses lost their final taps. |
+| Cabs | Wrap the detector after ten steps. Advance both speaker histories through tap 87. The old shift stopped at tap 82, so the four longest responses lost their final taps. Limit the DC correction in each bass path to half the remaining magnitude and lower the input noise guard. |
 | Cabs2, ConsoleHChannel, ConsoleHPre, ConsoleX2Channel, ConsoleX2Pre, ConsoleX3 and ConsoleX3Mono | Fade both position and angle below a coefficient of 0.00002. The ConsoleX3 kernels clear each pole after 2,048 inactive frames. On a channel silent for more than 2,048 frames, multiply skipped poles by 127/128 per frame. |
 | AngleFilter | Release the position and angle when both the base and modulated cutoff approach zero. Apply the same idle timeout and quiet-channel decay as ConsoleX3. |
 | Capacitor, Capacitor2, Tremolo and VoiceTrick | Start from the loaded values and keep the smoothing speed until a control changes. |

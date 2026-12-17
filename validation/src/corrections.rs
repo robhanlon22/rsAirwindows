@@ -73,6 +73,26 @@ fn unique_offset(name: &str, source: &str, marker: &str) -> io::Result<usize> {
     }
 }
 
+fn correct_cabinet_bass(name: &str, source: &mut String) -> io::Result<()> {
+    for path in ["HeadBump", "HalfHeadBump"] {
+        for lane in ["AL", "AR", "BL", "BR"] {
+            let x = format!("iir{path}{lane}");
+            let positive = format!("if ({x} > 0) {x} -= dcblock;");
+            let negative = format!("if ({x} < 0) {x} += dcblock;");
+            let update = format!("{x} -= fmax(-dcblock, fmin(dcblock, {x}*0.5));");
+            replace(name, source, &positive, 1, &update)?;
+            replace(
+                name,
+                source,
+                &negative,
+                1,
+                &format!("if (fabs({x}) < 1.18e-23) {x}=0.0;"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn correct_filters(name: &str, source: &mut String) -> io::Result<()> {
     // Retain the small positive cutoff floor, but discharge stored energy
     // when the control is exactly zero. The cascades use alternating banks.
@@ -195,6 +215,9 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
         "ConsoleX3" | "ConsoleX3Mono" | "Dynamics3" | "Dynamics3Mono"
     ) {
         release_compressor(name, source)?;
+    }
+    if name == "Cabs" {
+        correct_cabinet_bass(name, source)?;
     }
     correct_filters(name, source)?;
     for &(old, new) in edits::for_processor(name) {

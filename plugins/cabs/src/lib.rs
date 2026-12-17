@@ -5,6 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
+    bass::resonance::discharge,
     convolution::{History, Tap, cabinets},
     math, noise, resample, sag,
 };
@@ -120,12 +121,7 @@ impl Channel {
         let bass = &mut self.bass[path][self.phase];
         *bass += sample * settings.resonance;
         *bass -= *bass * *bass * *bass * settings.resonance;
-        if *bass > 0.0 {
-            *bass -= settings.dc;
-        }
-        if *bass < 0.0 {
-            *bass += settings.dc;
-        }
+        *bass = discharge(*bass, settings.dc);
         if bass.abs() > 100.0 {
             self.bass = [[0.0; 2]; 2];
         }
@@ -180,7 +176,7 @@ impl Kernel<6> for State {
         self.interpolation.configure(math::scale(rate));
         for (l, r) in left.iter_mut().zip(right) {
             if self.interpolation.advance() {
-                let input = self.noise.input(*l, *r);
+                let input = self.noise.high_gain_input(*l, *r);
                 let frame = std::array::from_fn(|i| self.channels[i].process(input[i], &settings));
                 self.interpolation.push(frame);
             }
@@ -192,6 +188,27 @@ impl Kernel<6> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bass_resonance_keeps_quiet_notes_and_the_normal_discharge() {
+        for size in [0., 0.5, 1.] {
+            let settings = Settings::new(&[0., 0., 0., size, 1., 1.]);
+            for sample in [0.005, -0.005, 0.5, -0.5] {
+                let mut ch = Channel::default();
+                let output = ch.head_bump(0, sample, &settings);
+                let initial = sample * settings.resonance;
+                let resonant = initial - initial * initial * initial * settings.resonance;
+                // The quiet signal survives even when one full step
+                // would exceed its amplitude.
+                if sample.abs() < 0.01 {
+                    assert!(output * sample > 0.);
+                    assert!(ch.bass[0][0].abs() < resonant.abs());
+                } else {
+                    assert_eq!(ch.bass[0][0], resonant - settings.dc.copysign(sample));
+                }
+            }
+        }
+    }
 
     #[test]
     fn every_speaker_can_reach_its_last_tap() {
