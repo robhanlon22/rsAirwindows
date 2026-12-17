@@ -258,10 +258,10 @@ fn logical4_does_not_boost_silence_or_remember_the_last_sign() {
                     host.render(&controls, &mut l, &mut r);
                     [l[0], r[0]]
                 });
-                for (reference, overload) in probe_outputs[0].into_iter().zip(probe_outputs[1]) {
+                for (reference, after_load) in probe_outputs[0].into_iter().zip(probe_outputs[1]) {
                     assert!(
-                        reference > 0.005 && (overload - reference).abs() < 1e-5,
-                        "{controls:?}: {reference}, {overload}"
+                        reference > 0.005 && (after_load - reference).abs() < 1e-5,
+                        "{controls:?}: unprimed {reference}, after 0.75 input {after_load}"
                     );
                 }
             }
@@ -273,7 +273,7 @@ fn logical4_releases_between_sparse_ratio_changes(host: &mut super::Offline<'_>)
     for (hi, lo) in [(0.7, 0.4), (1., 0.4), (1., 0.7)] {
         let on = [0.5, hi, 0.2, 0.5, 1.];
         let off = [0.5, lo, 0.2, 0.5, 1.];
-        let [rested, loaded] = [0., 0.75].map(|level| {
+        let [unprimed, loaded] = [0., 0.75].map(|level| {
             host.reset();
             for _ in 0..4 {
                 host.render(&on, &mut [level; 1024], &mut [level; 1024]);
@@ -287,14 +287,14 @@ fn logical4_releases_between_sparse_ratio_changes(host: &mut super::Offline<'_>)
             host.render(&on, &mut l, &mut r);
             [l, r]
         });
-        for (reference, overload) in rested
+        for (reference, after_load) in unprimed
             .into_iter()
             .flatten()
             .zip(loaded.into_iter().flatten())
         {
             assert!(
-                reference > 0.005 && (reference - overload).abs() < 1e-5,
-                "{hi} {lo}: {reference}, {overload}"
+                reference > 0.005 && (reference - after_load).abs() < 1e-5,
+                "Ratio {hi} to {lo}, unprimed {reference}, after 0.75 input {after_load}"
             );
         }
     }
