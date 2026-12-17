@@ -50,33 +50,30 @@ type Frame = [f64; 2];
 
 struct Allpass {
     line: ReverseAllpass,
-    history: [Frame; 3],
+    history: [Frame; 2],
 }
 
 impl Allpass {
     fn new(limit: usize) -> Self {
         Self {
             line: ReverseAllpass::new(limit, limit),
-            history: [[0.0; 2]; 3],
+            history: [[0.0; 2]; 2],
         }
     }
 
     fn reset(&mut self) {
         self.line.reset();
-        self.history = [[0.0; 2]; 3];
+        self.history = [[0.0; 2]; 2];
     }
 
-    /// Run one allpass and return the two or three taps the mode uses.
-    /// Two-tap modes leave tap three untouched across mode changes.
+    /// The three-tap modes use the new output and both saved samples.
     #[inline]
     fn process<const N: usize>(&mut self, input: Frame) -> [Frame; N] {
         const COEFFICIENT: f64 = 0.6180339887498949;
-        if N == 3 {
-            self.history[2] = self.history[1];
-        }
-        self.history[1] = self.history[0];
-        self.history[0] = self.line.process(input, COEFFICIENT);
-        std::array::from_fn(|i| self.history[i])
+        let current = self.line.process(input, COEFFICIENT);
+        let saved = [current, self.history[0]];
+        let previous = std::mem::replace(&mut self.history, saved);
+        std::array::from_fn(|i| if i == 0 { current } else { previous[i - 1] })
     }
 }
 
@@ -121,6 +118,7 @@ struct Controls {
 struct Network {
     first: [Allpass; STAGES],
     second: [Allpass; STAGES],
+    z_feedback: Frame,
 }
 
 impl Network {
@@ -134,10 +132,12 @@ impl Network {
         Self {
             first: STAGE_DELAYS.map(Allpass::new),
             second: STAGE_DELAYS.map(Allpass::new),
+            z_feedback: [0.; 2],
         }
     }
 
     fn reset(&mut self) {
+        self.z_feedback = [0.; 2];
         for stage in self.first.iter_mut().chain(&mut self.second) {
             stage.reset();
         }
@@ -190,7 +190,7 @@ impl Network {
         }
         self.second[0].process::<2>(dry);
         for (stage, source) in self.second[1..].iter_mut().zip(&self.first) {
-            let [now, previous, _] = source.history;
+            let [now, previous] = source.history;
             stage.process::<2>(average([now, previous]));
         }
         // Preserve the summation order across the current and prior taps.
@@ -210,11 +210,11 @@ impl Network {
         })
     }
 
-    fn zarathustra(&mut self, input: Frame) -> Frame {
+    fn zarathustra(&mut self, input: Frame, feedback: Frame) -> Frame {
         // Feed Z's delayed tap back to A. Use C's newest tap for the
         // corresponding stage at the start of the second bank.
         let mut taps = self.first[0].process::<3>(input);
-        taps[2] = self.first[Z].history[2];
+        taps[2] = feedback;
         let sample = cascade::<3>(&mut self.first[1..], average(taps));
         let mut taps = self.second[0].process::<3>(sample);
         taps[0] = self.first[2].history[0];
@@ -223,6 +223,9 @@ impl Network {
     }
 
     fn process(&mut self, input: Frame, dry: Frame, controls: &Controls) -> Frame {
+        // Only Zarathu reads Z three frames back. Advance this tap in
+        // every mode so a mode change cannot feed old audio back to A.
+        let feedback = std::mem::replace(&mut self.z_feedback, self.first[Z].history[1]);
         match controls.mode {
             Mode::Chamber => self.chamber::<3>(input),
             Mode::Spring => self.spring(input),
@@ -232,7 +235,7 @@ impl Network {
                 let sample = cascade::<2>(&mut self.first, input);
                 cascade::<2>(&mut self.second, sample)
             }
-            Mode::Zarathustra => self.zarathustra(input),
+            Mode::Zarathustra => self.zarathustra(input, feedback),
         }
     }
 }
@@ -379,16 +382,49 @@ mod tests {
     use super::{Kernel, State};
 
     #[test]
-    fn a_two_tap_mode_leaves_the_oldest_sample_untouched() {
-        let mut stage = super::Allpass::new(9);
-        let first = stage.process::<3>([1.0, -1.0])[0];
-        stage.process::<3>([0.5, 0.25]);
-        stage.process::<3>([0.0; 2]);
-        stage.line.retune(8);
-        stage.process::<2>([0.0; 2]);
-        assert_eq!(stage.history[2], first);
-        stage.reset();
-        assert_eq!(stage.history, [[0.0; 2]; 3]);
+    fn every_mode_advances_the_feedback_tap_before_zarathu() {
+        for mode in [0., 0.2, 0.4, 0.6, 0.8, 1.] {
+            let mut network = super::Network::new();
+            let controls = super::Controls::new(&[mode, 0., 0., 1.]);
+            let mut frames = [[0.; 2]; 3];
+            for i in 0..8 {
+                let input = [0.125 * f64::from(i + 1), -0.25];
+                network.process(input, input, &controls);
+                frames.rotate_left(1);
+                frames[2] = network.first[super::Z].history[0];
+                assert_eq!(network.z_feedback, frames[0], "mode {mode}, frame {i}");
+            }
+            assert_ne!(frames[0], [0.; 2]);
+            network.reset();
+            assert_eq!(network.z_feedback, [0.; 2]);
+            assert_eq!(network.first[super::Z].history, [[0.; 2]; 2]);
+        }
+    }
+
+    #[test]
+    fn switching_to_zarathu_cannot_recall_the_previous_room() {
+        for precision in [
+            airwindows_dsp::Precision::Single,
+            airwindows_dsp::Precision::Double,
+        ] {
+            let mut state = State::default();
+            let mut render = |mode, l: &mut [f64], r: &mut [f64]| {
+                state.render(precision, 44100., &[mode, 0., 0., 1.], l, r);
+            };
+            render(0.6, &mut [0.5], &mut [0.]);
+            render(0., &mut [0.; 2], &mut [0.; 2]);
+            for _ in 0..64 {
+                render(0.6, &mut [0.; 1024], &mut [0.; 1024]);
+            }
+            for block in 0..12 {
+                let mut l = [0.; 1024];
+                let mut r = l;
+                render(1., &mut l, &mut r);
+                for x in l.into_iter().chain(r) {
+                    assert!(x.abs() < 1e-6, "block {block}, sample {x}");
+                }
+            }
+        }
     }
 
     #[test]

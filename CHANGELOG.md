@@ -6,6 +6,12 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **MV and MV2** could replay an earlier echo when you raised Depth again or bring back a pulse when you lowered Bright after a long gap. Brief changes still preserve the tail. Regen can still sustain a real input.
+
+- **PocketVerbs** could feed an old sound back into the reverb when you switched from Tiled, Room or Stretch to Zarathu. Zarathu now uses the most recent audio.
+
+- **kRockstar2** could bring back a burst of the old reverb when you raised Distnce after the tail had faded. The returning filters now start from the current level.
+
 - **EQ and CStrip** could replay old audio when fast automation switched a filter or tone band on every second or third sample. CStrip could also alternate between two gain levels after rapid changes to Compres. Only the parts of the filter or compressor that missed the signal now pick up from the active ones.
 
 - **CStrip2** could bring back an old bass sound when Compres started alternating between EQ filters again. In both strips, cycling Bass with the input cut by Gate or HiCap now lets the old sound fade.

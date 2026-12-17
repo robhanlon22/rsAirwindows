@@ -889,6 +889,16 @@
   },
   {
     "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "kRockstar2"
+    ],
+    "note": "Raising Distnce after the reverb faded could bring back a burst of the earlier sound. The filters now follow the current level when they come back in."
+  },
+  {
+    "records": [
       "U082"
     ],
     "effects": [
@@ -1003,6 +1013,15 @@
       "PocketVerbs"
     ],
     "note": "The Size sweep continues across blocks, keeping the room motion independent of buffer size."
+  },
+  {
+    "records": [
+      "U026"
+    ],
+    "effects": [
+      "PocketVerbs"
+    ],
+    "note": "Switching to Zarathu after Tiled, Room or Stretch could bring back a faint echo of an earlier sound. Zarathu now takes its feedback from the current tail."
   },
   {
     "records": [
@@ -2566,6 +2585,17 @@
       "MV2"
     ],
     "note": "At zero Depth and full Regen, pausing could build up a DC offset and cause a click when you turned Regen down. The silent channel now stays quiet."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "MV",
+      "MV2"
+    ],
+    "note": "Raising Depth or turning Bright back down after a long gap could bring back an old echo. Brief changes keep the tail, and Regen still feeds back the sound passing through the reverb."
   },
   {
     "records": [
