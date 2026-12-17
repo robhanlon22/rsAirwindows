@@ -144,12 +144,7 @@ struct Position {
 
 impl Position {
     fn advance(&mut self, delay: usize) {
-        for (stage, cursor) in self.windows.iter_mut().enumerate() {
-            *cursor += 1;
-            if *cursor == 2 * (stage + 1) {
-                *cursor = 0;
-            }
-        }
+        slew::advance_windows(&mut self.windows);
         self.dry += 1;
         if self.dry == delay {
             self.dry = 0;

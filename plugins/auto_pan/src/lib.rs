@@ -1,29 +1,40 @@
 //! AutoPan · Airwindows (MIT)
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::approx_constant,
-    reason = "Keep the rounded coefficients used by the original processor"
-)]
 
 mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise};
+use std::f64::consts::{PI, TAU};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
+// Start the first half-cycle at the same lower bound used by
+// every subsequent cycle. The random speed changes only on wrap.
+const MIN_SPEED: f64 = 0.4294967295;
+
 #[derive(Debug)]
 struct State {
-    rate_val: f64,
-    oldfpd: f64,
+    phase: f64,
+    speed: f64,
     noise: noise::Stereo,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
-            rate_val: 3.0,
-            oldfpd: 429496.7295,
+            phase: 3.0,
+            speed: MIN_SPEED,
             noise: noise::Stereo::default(),
+        }
+    }
+}
+
+impl State {
+    fn advance(&mut self, increment: f64) {
+        self.phase += self.speed * increment;
+        if self.phase > TAU {
+            self.phase = 0.0;
+            self.speed = MIN_SPEED + f64::from(self.noise.left) * 6.18e-11;
         }
     }
 }
@@ -37,36 +48,47 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[
-            control_rate_val,
-            control_phase,
-            control_wide,
-            control_dry_wet,
-        ] = params;
-        let overallscale = math::scale(sample_rate);
-        let drift = f64::powf(f64::from(control_rate_val), 4.0) * 0.01 / overallscale;
-        let offset: f64 = std::f64::consts::PI + f64::from(control_phase) * 6.283185307179586;
-        let panlaw: f64 = 1.0 - f64::powf(f64::from(control_wide), 2.0);
-        let wet = f64::from(control_dry_wet);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*left_sample, *right_sample);
-            let [mut input_sample_l, mut input_sample_r] = dry;
-            self.rate_val += self.oldfpd * drift;
-            if self.rate_val > 6.283185307179586 {
-                self.rate_val = 0.0;
-                self.oldfpd = 0.4294967295 + f64::from(self.noise.left) * 6.18e-11;
-            } else if self.rate_val < 0.0 {
-                self.rate_val = 6.283185307179586;
-                self.oldfpd = 0.4294967295 + f64::from(self.noise.left) * 6.18e-11;
-            }
-            input_sample_l *= f64::sin(self.rate_val) + 1.0;
-            input_sample_r *= f64::sin(self.rate_val + offset) + 1.0;
-            let mid: f64 = (input_sample_l + input_sample_r) * panlaw;
-            let side: f64 = input_sample_l - input_sample_r;
-            input_sample_l = (mid + side) / 4.0;
-            input_sample_r = (mid - side) / 4.0;
-            let mixed = math::mix(dry, [input_sample_l, input_sample_r], wet);
-            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
+        let [rate, phase, wide, wet] = params.map(f64::from);
+        let increment = rate.powf(4.0) * 0.01 / math::scale(sample_rate);
+        let offset = PI + phase * TAU;
+        let pan_law = 1.0 - wide * wide;
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            self.advance(increment);
+            let a = dry[0] * (self.phase.sin() + 1.0);
+            let b = dry[1] * ((self.phase + offset).sin() + 1.0);
+            let mid = (a + b) * pan_law;
+            let side = a - b;
+            let panned = [(mid + side) / 4.0, (mid - side) / 4.0];
+            [*l, *r] = self.noise.output(math::mix(dry, panned, wet), precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_sweep_starts_at_the_normal_speed_after_reset_too() {
+        let mut state = State::default();
+        for _ in 0..2 {
+            let controls = [1., 0.5, 0., 1.];
+            let mut left = [0.25; 764];
+            let mut right = left;
+            state.render(Precision::Double, 44_100., &controls, &mut left, &mut right);
+            assert!((state.phase - (3. + 764. * 0.004294967295)).abs() < 1e-12);
+            assert!(left.windows(2).all(|p| (p[1] - p[0]).abs() < 0.001));
+            state.render(
+                Precision::Double,
+                44_100.,
+                &controls,
+                &mut [0.25],
+                &mut [0.25],
+            );
+            assert_eq!(state.phase, 0.);
+            assert!((0.429..0.696).contains(&state.speed));
+            state.reset();
         }
     }
 }

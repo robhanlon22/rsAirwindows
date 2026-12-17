@@ -4,6 +4,18 @@
 
 pub const MAX_DEPTH: usize = 9;
 
+/// Advance each even-width window once per host frame. Both channels
+/// and all oversampling phases use the same slots for that frame.
+#[inline]
+pub fn advance_windows(cursors: &mut [usize; MAX_DEPTH]) {
+    for (stage, cursor) in cursors.iter_mut().enumerate() {
+        *cursor += 1;
+        if *cursor == 2 * (stage + 1) {
+            *cursor = 0;
+        }
+    }
+}
+
 pub fn depth_scale(compres: f32, rate: f64) -> f64 {
     (f64::from(compres) * 0.95).powi(2) * 8.0 * crate::math::scale(rate)
 }
@@ -20,8 +32,19 @@ pub struct Curvature {
 impl Curvature {
     pub fn push(&mut self, input: f64, scale: f64) -> (f64, f64) {
         let change = (input - self.recent) - (self.recent - self.delayed);
-        self.envelope = (self.envelope + change.abs()) * 0.9;
-        let depth = self.envelope.min(std::f64::consts::FRAC_PI_2).sin() * scale;
+        // On DC the last few subnormals otherwise round back to
+        // themselves forever. Stop before multiplying into that range.
+        let level = self.envelope + change.abs();
+        self.envelope = if level < f64::MIN_POSITIVE / 0.9 {
+            0.0
+        } else {
+            level * 0.9
+        };
+        let depth = if self.envelope >= std::f64::consts::FRAC_PI_2 {
+            scale
+        } else {
+            self.envelope.sin() * scale
+        };
         let sample = self.delayed;
         self.delayed = self.recent;
         self.recent = input;
@@ -99,4 +122,32 @@ impl Stage {
 pub fn sinew(input: f64, previous: f64, threshold: f64, unchanged: f64) -> f64 {
     let amount = threshold * (previous * previous).cos();
     limit(unchanged, previous, input - previous, amount)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_advance_through_two_full_periods() {
+        let mut slots = [0; MAX_DEPTH];
+        for position in 0..=10_080 {
+            for (stage, slot) in slots.iter().enumerate() {
+                assert_eq!(*slot, position % (2 * (stage + 1)));
+            }
+            advance_windows(&mut slots);
+        }
+    }
+
+    #[test]
+    fn steady_input_lets_the_detector_reach_zero() {
+        let mut detector = Curvature::default();
+        let scale = depth_scale(1., 192_000.);
+        for _ in 0..8192 {
+            detector.push(0.125, scale);
+        }
+        assert_eq!(detector.envelope, 0.0);
+        assert_eq!(detector.push(0.125, scale), (0.125, 0.0));
+        assert!(detector.push(-0.125, scale).1 > 0.0);
+    }
 }
