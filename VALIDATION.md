@@ -105,7 +105,7 @@ The [native room tests](validation/host/tests/recovery/reverb.rs) exercise the c
 
 The [C++ comparison](validation/src/reference.rs) also strikes the reopened room at frame 135,193. With a full wet mix the first hit should expire and the second should be audible. The corrected references peaked between 0.00074 and 0.0044 after reopening. Use 132.3 kHz for kPlate140 and kPlate240 and 48 kHz for the other six. Setting the slow control to 0.0001 reaches the minimum step without converting infinity to an integer in the upstream code. The native tests include zero.
 
-A change exactly on a normal wrap must keep the completed lap. The [kCosmos regression](plugins/k_cosmos/src/lib.rs) moves Derez down for one frame on the wrap or immediately afterward. Both runs retained a peak of 0.003825. A [separate bass test](dsp/src/plate.rs) makes the same number of writes at two speeds and checks which low notes are still recent.
+A change exactly on a normal wrap must keep the completed lap. The [kCosmos regression](plugins/k_cosmos/src/lib.rs) moves Derez down for one frame on the wrap or immediately afterward. Both runs retained a peak of 0.003825. A [separate bass test](dsp/src/plate.rs) makes the same number of writes at two speeds and checks which bass samples remain in the buffer.
 
 ## Gain recovery and delay timing
 
@@ -124,14 +124,14 @@ The [dynamics](validation/host/tests/recovery/dynamics.rs), [filters](validation
 
 - Feed Smooth 1,024 frames alternating between ±0.03125 with all three controls at 1. Use either silence or a steady 0.125 during the release. A [processor test](plugins/smooth/src/lib.rs) also checks a sustained slew with a zero gain target.
 - Set Preponderant to 0.75, 0.25, 0.875, 0 and 1. The same hit on a fresh instance gives 0.110811 on both sides. The small drift during the pause comes from the original pull toward a common gain.
-- With SubTight at full Trim and Steep 0.5, feed the left channel 256 frames of an 80 Hz sine at 0.125 starting one sample past zero. Alternate 1,024 silent frames at Steep 0.49 with one at 0.5. Both builds give −0.067393 on the first return. The native test also keeps the right channel playing.
+- With SubTight at full Trim and Steep 0.5, feed the left channel 256 frames of an 80 Hz sine at 0.125 starting one sample past zero. Alternate 1,024 silent frames at Steep 0.49 with one at 0.5. Both builds give −0.067393 on the first return. The native test also keeps the right channel active.
 - Start ADT at 1, 0.95, 1, 0, 0.5 and 0.5. After one frame switch A Delay to 1, wait 32,768 frames and send a 0.25 impulse. Both voices now match a fresh instance at the destination. In a separate test, moving from 0.9885033 to 0.9293715 after the same wait gave the first echo at frame 3,600 after a glide and 3,573 after a direct start. Both now arrive at 3,573.
 
-The [shared detector](dsp/src/linked/curve.rs) preserves the ordinary hold. Recovery can start only if gain has reached 1/32 or lower. After 2,048 updates without further compression, gain eases toward the original maximum. A new note can interrupt recovery only if it actually reduces gain. The mono version has an independent detector in each channel.
+The [shared detector](dsp/src/linked/curve.rs) preserves the ordinary hold. Recovery can start only if gain has reached 1/32 or lower. After 2,048 updates without further compression, gain eases toward the original maximum. New input interrupts recovery only if it reduces gain. The mono version has an independent detector in each channel.
 
-For kCathedral use full wet gain and a 32,768-frame sine at 0.0625. A fresh instance also peaked at 0.086191. Releasing the output gain while the old tail was still audible caused a second swell in a trial build. The faster release now waits for 2,048 consecutive returns at or below 1/32768 before trim. Each channel waits independently. The [native test](validation/host/tests/recovery/reverb.rs) checks the tail and both channels of the next note.
+For kCathedral use full wet gain and a 32,768-frame sine at 0.0625. A fresh instance also peaked at 0.086191. Releasing the output gain while the old tail was still audible caused a second swell in a trial build. The faster release now waits for 2,048 consecutive returns at or below 1/32768 before trim. Each channel waits independently. The [native test](validation/host/tests/recovery/reverb.rs) checks the tail and the response to the next signal on both channels.
 
-A new source can keep the room ringing indefinitely. While either input exceeds 1/32768 in magnitude, the output detector can also recover slowly under the new material. After a hit at 128 and only 8,192 silent frames, start the same sine and keep playing. In the fourteenth second, left and right peaks rose from 0.000321 and 0.000806 to 0.04193 and 0.10863.
+A new source can keep the room ringing indefinitely. While either input exceeds 1/32768 in magnitude, the output detector can also recover slowly under the new material. After a hit at 128 and only 8,192 silent frames, feed the same continuous sine. In the fourteenth second, left and right peaks rose from 0.000321 and 0.000806 to 0.04193 and 0.10863.
 
 For kPlateA through kPlateD set the controls to 1, 0.5, 1, 0 and 1. Ramp both inputs from zero to −1.6 over 4,096 frames, hold for 4,096 more, send one sample at 6 and wait 100,000 silent frames. Peaks of the same sine rose from 0.00058–0.00177 to 0.07679–0.25170. The native test compares both channels against cold starts after 102,400 frames of silence.
 
@@ -237,9 +237,9 @@ The [filter test](dsp/src/biquad.rs) and [MV stage test](dsp/src/reverb/mv.rs) c
 
 ## Quiet channels and short returns
 
-The [native history tests](validation/host/tests/recovery/history.rs) let automation bring a stage back briefly between 1,024-frame gaps. At 44.1 kHz the first return of ConsoleHPre’s Low band still peaks at 0.09338. After 64 returns, it fell from 0.03392 to below 0.0000001. ConsoleX2Pre’s Bass band went from 0.22343 to below 0.0000001 at the same point. At 96 kHz a 0.5 probe with More enabled used to play a sample near ±0.808 from the previous note. Reversing that note now leaves the probe within 0.00001 of a silent lead-in.
+The [native history tests](validation/host/tests/recovery/history.rs) let automation bring a stage back briefly between 1,024-frame gaps. At 44.1 kHz the first return of ConsoleHPre’s Low band still peaks at 0.09338. After 64 returns, it fell from 0.03392 to below 0.0000001. ConsoleX2Pre’s Bass band went from 0.22343 to below 0.0000001 at the same point. At 96 kHz a 0.5 probe with More enabled used to return a sample near ±0.808 from the earlier input. Reversing the polarity of that input now leaves the probe within 0.00001 of a silent lead-in.
 
-The same tests keep one channel playing through a pause on the other. Eight preamps have to preserve the first short tail and forget the old note by the 16th return. Air2 and Energy2 get one detector update at a time across four sample rates. Each of the 44 band and rate combinations must settle by the eighth return. In both tests the live channel has to match a separate instance sample for sample.
+The same tests keep one channel active through a pause on the other. Eight preamps have to preserve the first short tail and clear the residual signal by the 16th return. Air2 and Energy2 get one detector update at a time across four sample rates. Each of the 44 band and rate combinations must settle by the eighth return. In both tests the live channel has to match a separate instance sample for sample.
 
 ## Grain length and linked gain
 
@@ -247,9 +247,9 @@ At 44.1 kHz [PitchNasty](validation/host/tests/recovery/automation.rs) gets 512 
 
 The [Overheads test](validation/host/tests/recovery/dynamics.rs) starts at maximum Compr. After turning it to zero and waiting 65,536 frames, a ±0.125 probe now comes back at full level instead of 0.002085. At Compr 0.05, a ±0.00125 probe after the pause rose from 0.00004038 to 0.00125031, matching a fresh instance. The [processor test](plugins/overheads/src/lib.rs) keeps the gain down while one side is still active.
 
-## Quiet input between notes
+## Feedback and gain recovery near silence
 
-The [PitchNasty test](plugins/pitch_nasty/src/lib.rs) starts the shortest grain with silence at 44.1 kHz. With Feedbck at maximum the last block of a 65,536-frame pause used to peak at 0.00019044. The double-precision wet signal now stays at zero. A played note still sustains. The [Overheads test](plugins/overheads/src/lib.rs) holds one channel at a single 24-bit step and checks that the linked gain stays down. With both channels below that level the detector starts to release on frame 2,049. The audio still passes.
+The [PitchNasty test](plugins/pitch_nasty/src/lib.rs) starts the shortest grain with silence at 44.1 kHz. With Feedbck at maximum the last block of a 65,536-frame pause used to peak at 0.00019044. The double-precision wet signal now stays at zero. Feedback still sustains a nonzero input signal. The [Overheads test](plugins/overheads/src/lib.rs) holds one channel at a single 24-bit step and checks that the linked gain stays down. With both channels below that level the detector starts to release on frame 2,049. The audio still passes.
 
 At full Voicing in [Aura](plugins/aura/src/lib.rs), a steady input of `2^-30` during a 65,536-frame pause kept an earlier 0.25 impulse ringing. Returning from dry to wet gave a peak of 0.00519444. The peak is now below 0.000000001. Returning from 1% wet gave 0.00474238 and now stays below 0.00000019. In separate VST3 renders at six rates and both precisions, the three plug-ins matched their previous builds bit for bit across 27,608,544 stereo frames. These used fixed Aura settings and continuous signals under automation for PitchNasty and Overheads, including peaks above full scale.
 
@@ -263,7 +263,7 @@ For Slew4, a signal alternating between ±0.125 cancels at Compres 0.375. A sepa
 
 The [offline AU and VST3 test](validation/host/tests/recovery/filters.rs) switches Voicing between 1 for four frames and 0.5 for three at full wet. At 44.1 kHz with silent input, the previous double-precision build reached 173,931 by the end of cycle 129. With the fix, the peak stays below 0.000000054 over 513 cycles. A second case holds Voicing at 1 and alternates five wet frames with 57 dry frames. A third moves Voicing while fully dry. The [processor tests](plugins/aura/src/lib.rs) inspect the filter before mixing, since a dry output can hide a growing signal.
 
-A 0.25 impulse followed by 65,536 silent frames at maximum Voicing and full dry used to return at 0.01798 when the mix went wet again. The peak is now below 0.00000008. A separate check keeps the other channel playing. With five fixed settings and gaps shorter than 2,048 frames, 9,202,848 stereo frames across six rates and both VST3 precisions matched the previous build bit for bit.
+A 0.25 impulse followed by 65,536 silent frames at maximum Voicing and full dry used to return at 0.01798 when the mix went wet again. The peak is now below 0.00000008. A separate check keeps the other channel active. With five fixed settings and gaps shorter than 2,048 frames, 9,202,848 stereo frames across six rates and both VST3 precisions matched the previous build bit for bit.
 
 ## Compressor recovery and strip automation
 
@@ -282,9 +282,9 @@ The [filter test](validation/host/tests/native/idle_stages.rs) drives the strips
 
 ## Moving crossovers
 
-The [offline crossover test](validation/host/tests/recovery/filters.rs) feeds a bipolar signal at ±0.125, switches all controls between opposite extremes and keeps switching after the source stops. The first 32 blocks vary from one to 1,024 frames. At 192 kHz the old SmoothEQ peaked at 314.59 during the note and still reached 105.38 after another 100 silent blocks. The corresponding peaks fell to 1.09 and below 0.000001. SmoothEQ2’s first 16 silent blocks peaked at 111.19 before the fix and 0.86 after it.
+The [offline crossover test](validation/host/tests/recovery/filters.rs) feeds a bipolar signal at ±0.125, switches all controls between opposite extremes and keeps switching after the source stops. The first 32 blocks vary from one to 1,024 frames. At 192 kHz the old SmoothEQ peaked at 314.59 while the input was active and still reached 105.38 after another 100 silent blocks. The corresponding peaks fell to 1.09 and below 0.000001. SmoothEQ2’s first 16 silent blocks peaked at 111.19 before the fix and 0.86 after it.
 
-A separate case boosts Bass, then turns LMidF and BassF down together at note-off. SmoothEQ2 previously held a DC offset of 1.0 with both controls at zero. At 0.015 the late peak still reached 0.97. Both now fall below 0.000001. The tests compare AU and VST3 float output and check VST3 double output separately. The two processor crates also check the tail directly, before host conversion. Across six rates and both precisions, 18,405,696 frames with fixed controls outside the near-DC region matched the previous build bit for bit.
+A separate case boosts Bass, then turns LMidF and BassF down together when the input stops. SmoothEQ2 previously held a DC offset of 1.0 with both controls at zero. At 0.015 the late peak still reached 0.97. Both now fall below 0.000001. The tests compare AU and VST3 float output and check VST3 double output separately. The two processor crates also check the tail directly, before host conversion. Across six rates and both precisions, 18,405,696 frames with fixed controls outside the near-DC region matched the previous build bit for bit.
 
 ## Brief filter returns
 
@@ -318,7 +318,7 @@ The [clock tests](validation/host/tests/native/clock.rs) start the three clocks 
 
 With accent depth at maximum, a one-frame visit to Count 4 before Count 0 left a pulse where a fresh instance was quiet. The old peaks were 0.176, 0.154 and 0.033 in version order. The renders now match the fresh instances exactly. A [separate test](dsp/src/clock.rs) follows the silent oscillator through both sides of its envelope until it stops, checking for subnormal samples and increments.
 
-The [C++ clock cases](validation/src/reference.rs) run for 69,999 frames each. The old 4,463-frame inputs ended before the first downbeat at the default settings. At 240 BPM, Tuple 13 plays 13 notes in the space of four quarter notes. All four fixed sample rates give fractional periods at that setting. At 44.1 kHz, the first difference from the unmodified reference appeared on frame 44,100 in all three clocks in both precisions.
+The [C++ clock cases](validation/src/reference.rs) run for 69,999 frames each. The old 4,463-frame inputs ended before the first downbeat at the default settings. At 240 BPM, Tuple 13 produces 13 pulses in the space of four quarter notes. All four fixed sample rates give fractional periods at that setting. At 44.1 kHz, the first difference from the unmodified reference appeared on frame 44,100 in all three clocks in both precisions.
 
 Calculating only the current beat matched the corrected table over 50,521,896 frames at six rates. The [SoftClock3 tempo test](plugins/soft_clock3/src/lib.rs) checks the new calculation against the original for every integer BPM from 40 through 240.
 
@@ -368,7 +368,7 @@ The [GalacticVibe regression](validation/host/tests/native/modulation.rs) uses a
 
 ## Input noise at high gain
 
-The [high-gain test](validation/host/tests/native/silent_filters.rs) sends 4,096 silent frames through each effect, then plays a short note. At the tested settings Edge reached 0.000591, MultiBandDistortion reached 0.000122 and both ConsoleX2 input stages exceeded 0.00007 on silence. With a lower denormal guard the peak stayed below 6e−24 for all eight additional effects. The test covers both VST3 precisions at 44.1, 96 and 192 kHz.
+The [high-gain test](validation/host/tests/native/silent_filters.rs) sends 4,096 silent frames through each effect, then sends a short signal. At the tested settings Edge reached 0.000591, MultiBandDistortion reached 0.000122 and both ConsoleX2 input stages exceeded 0.00007 on silence. With a lower denormal guard the peak stayed below 6e−24 for all eight additional effects. The test covers both VST3 precisions at 44.1, 96 and 192 kHz.
 
 To isolate the guard, a separate run used only inputs above its threshold and kept the tape head correction in both DubSub2 versions. All 12,367,872 stereo frames matched at six rates with fixed and automated settings.
 
@@ -400,21 +400,21 @@ The [silent filter tests](validation/host/tests/native/silent_filters.rs) altern
 
 The SlewSonic bypass test moves Mute while Bright is zero, then returns both controls to their previous positions. The first attempt to correct an active sweep also retuned the paused filters. It changed the first returning sample from 0.001995 to −0.000520. The test requires identical output with and without the dry excursion at three depths.
 
-At maximum drive and resonance, alternating between 0.25 and 0.875 on the first frequency control took BiquadStack and Parametric to 15.67 on silence. Sweeping Exciter at maximum boost reached 0.998. The ConsoleXChannel and ConsoleXPre bass sweeps reached 0.343 and 0.362. The maximum after the change was below 0.000002 over 27,216 silent VST3 cases, including ConsoleXBuss. A separate short note checks the timing of BiquadStack's ramp against Parametric's immediate change. All 14,885,280 stereo frames at fixed settings matched the previous binaries bit for bit.
+At maximum drive and resonance, alternating between 0.25 and 0.875 on the first frequency control took BiquadStack and Parametric to 15.67 on silence. Sweeping Exciter at maximum boost reached 0.998. The ConsoleXChannel and ConsoleXPre bass sweeps reached 0.343 and 0.362. The maximum after the change was below 0.000002 over 27,216 silent VST3 cases, including ConsoleXBuss. A separate short input checks the timing of BiquadStack's ramp against Parametric's immediate change. All 14,885,280 stereo frames at fixed settings matched the previous binaries bit for bit.
 
 At 48 kHz, MidBump produced an 8.0 peak on silence with HighF alternating every three frames. ConsoleR and ConsoleRMono reached the same peak with their middle frequency alternating every 192 and 128 frames. The [regressions](validation/host/tests/native/silent_filters.rs) cover those cases and the low band at 384 and 64 frames. With each band's history transferred when its actual tuning changes, the worst silent peak stayed below 0.000002 in the six-rate test.
 
-A separate 0.00125 note followed by simultaneous changes in frequency and Q produced tail peaks of 0.167, 8 and 8 in MidBump's three bands. Accounting for makeup gain in the resonator and its smoothing taps reduced those peaks to 0.000534, 0.000578 and 0.001034. The dry signal, level control and input used for oversampling retain their original behavior.
+A separate input at 0.00125 followed by simultaneous changes in frequency and Q produced tail peaks of 0.167, 8 and 8 in MidBump's three bands. Accounting for makeup gain in the resonator and its smoothing taps reduced those peaks to 0.000534, 0.000578 and 0.001034. The dry signal, level control and input used for oversampling retain their original behavior.
 
 The middle resonator also has a test that cancels both pole delays with a three-sample input. Its remaining smoothing taps peak at 0.000042 after the switch. This isolates the gain change from the transfer of the pole history.
 
-ConsoleR and ConsoleRMono smooth the level separately and calculate makeup gain from the current frequency and Q. With Smooth at zero, moving MidF from 1 to 0 and MidQ from 0 to 1 drove a 0.00125 tone to 1.24, even from silence. Both versions now peak at 0.00976 or below. A low-band sweep during the tail of a 0.00125 note peaked at 0.174 before the change and 0.00107 afterward. At fixed settings 5,254,320 stereo frames matched the preceding binaries exactly.
+ConsoleR and ConsoleRMono smooth the level separately and calculate makeup gain from the current frequency and Q. With Smooth at zero, moving MidF from 1 to 0 and MidQ from 0 to 1 drove a 0.00125 tone to 1.24, even from silence. Both versions now peak at 0.00976 or below. A low-band sweep as an input at 0.00125 decayed peaked at 0.174 before the change and 0.00107 afterward. At fixed settings 5,254,320 stereo frames matched the preceding binaries exactly.
 
 The high-pass and low-pass filters in ConsoleXPre and ConsoleXChannel bypass at zero. The [cutoff test](validation/host/tests/native/silent_filters.rs) keeps them active by alternating 0.01 and 1. At 96 kHz the high-pass schedule holds each setting for 384 and 56 frames. Silent input reached peaks of 23.6 and 17.0. At 44.1 kHz the low-pass schedule holds 1 for four frames and 0.01 for 24. Peaks reached 3.46 and 2.22. Transferring the history at each change kept all four peaks below 0.000000037 in both VST3 precisions.
 
 ## Cabinet changes during silence
 
-The [envelope tests](validation/host/tests/native/envelopes.rs) compare a fixed setting with the same patch after changing CabSize or Color during a 512-frame gap. The old Cabs response differed by 0.000861 on sample 10 of the next note. BussColors4 differed by 0.000378 on sample 2. In both host precisions the differences are now below 0.000001. The level detector adjusts by the change in the mean of its history. It still discharges and limits once per processed sample.
+The [envelope tests](validation/host/tests/native/envelopes.rs) compare a fixed setting with the same patch after changing CabSize or Color during a 512-frame gap. The old Cabs response differed by 0.000861 at sample 10 of the probe response. BussColors4 differed by 0.000378 on sample 2. In both host precisions the differences are now below 0.000001. The level detector adjusts by the change in the mean of its history. It still discharges and limits once per processed sample.
 
 At 192 kHz Cabs updates once every four frames. A second test moves CabSize between updates and requires exactly the same output as a stationary control. The [Cabs unit tests](plugins/cabs/src/lib.rs) also compare the reconstruction against the original two integrators and read the last tap of the longest speaker after recording at zero Intense.
 
@@ -424,7 +424,7 @@ With CabSize at zero and Intense, Rm Loud, OffAxis and Output at maximum, the si
 
 ## Intermittent filter depth
 
-The [filter test](validation/host/tests/native/console_filters.rs) holds the right channel at 0.125 while the left goes quiet. It restores full depth for one frame every 1,025 frames. This restarts the 2,048-frame idle timer before it can clear the previous note. After 64 cycles ConsoleX3 could still return 0.134 through the low-pass or 0.073 through the high-pass. AngleFilter could reach 0.167 with its Poles control. AngleFilter and both versions of ConsoleX3 now stay below 0.000001 and pass the next note.
+The [filter test](validation/host/tests/native/console_filters.rs) holds the right channel at 0.125 while the left goes quiet. It restores full depth for one frame every 1,025 frames. This restarts the 2,048-frame idle timer before it can clear the filter history. After 64 cycles ConsoleX3 could still return 0.134 through the low-pass or 0.073 through the high-pass. AngleFilter could reach 0.167 with its Poles control. AngleFilter and both versions of ConsoleX3 now stay below 0.000001 and pass the next input.
 
 The first 2,048 quiet frames keep their original tail. After that, skipped poles lose 1/128 of their state per quiet frame. Rust accumulates quiet time and applies the gain when the depth changes. The C++ comparison applies it once per frame. A unit test splits a 2,047-frame gap into 17 and 2,030 frames, reopens one pole and checks that the deeper pole expires on the next frame.
 
@@ -438,7 +438,7 @@ The [native tests](validation/host/tests/native/control_levels.rs) check the fir
 
 A separate test drives Dynamics3 and ConsoleX3 with 256 samples at 0.875, puts the compressor in bypass, then sends 0.00125 with inverse compression. After 2,047 silent frames at 44.1 kHz, the old output was 1.077 in Dynamics3 and 0.630 in ConsoleX3. Both now agree with the quiet control run to within 0.000001. At 128, 256 and 512 frames the test also checks that the old gain releases gradually.
 
-With full inverse compression, Thresh at 0.25, Attack at zero and Release at maximum, driving one channel at 0.875 could send the silent side to 0.000315. Both mono variants reached the same level after a 256-frame note stopped. At 44.1, 96 and 192 kHz the worst peak is now below 0.000000000001 in both host precisions. Another 23,189,760 stereo frames of nonzero input matched the previous input guard bit for bit.
+With full inverse compression, Thresh at 0.25, Attack at zero and Release at maximum, driving one channel at 0.875 could send the silent side to 0.000315. Both mono variants reached the same level after a 256-frame signal stopped. At 44.1, 96 and 192 kHz the worst peak is now below 0.000000000001 in both host precisions. Another 23,189,760 stereo frames of nonzero input matched the previous input guard bit for bit.
 
 ## ConsoleX3Mono compressor polarity
 
@@ -450,7 +450,7 @@ The [native test](validation/host/tests/native/control_levels.rs) feeds opposite
 
 With both inputs silent, ZAcidLowpass and ZOutputStage reached 0.000573 at maximum drive and GrindAmp reached 0.000220. All nine affected processors now use the existing low-noise input guard. Their random draws and output dither keep the same order.
 
-The [high-gain test](validation/host/tests/native/silent_filters.rs) checks each processor at 44.1, 96 and 192 kHz in both precisions. Every sample stays below 0.0000001 on silence, and the first note still passes. The prior and updated builds matched exactly on 27,908,820 stereo frames with nonzero input across six rates.
+The [high-gain test](validation/host/tests/native/silent_filters.rs) checks each processor at 44.1, 96 and 192 kHz in both precisions. Every sample stays below 0.0000001 on silence, and the initial signal still passes. The prior and updated builds matched exactly on 27,908,820 stereo frames with nonzero input across six rates.
 
 ## A closed reverb filter can hold a DC offset
 
@@ -464,7 +464,7 @@ Desk4, TransDesk and TubeDesk wrote the first two frames to the same history slo
 
 These three effects and PowerSag now use one stereo history with independent levels. The [unit test](dsp/src/sag.rs) compares it with two mono detectors at every window length in a small ring, with a changing window and after resets. The supply still loses a fixed amount each frame. PowerSag and Desk4 account for changes in the averaging window before applying the next discharge. They keep the original weight of each recorded sample and exclude the one due to leave. TransDesk and TubeDesk keep their fixed windows.
 
-The [supply tests](validation/host/tests/native/envelopes.rs) compare the next note after a rest at two different window lengths. Previously a 0.125 probe fell from 0.12488 to 0.02345 in PowerSag and from 0.12476 to 0.05946 in Desk4. Each pair now agrees within 0.000001. A separate test puts the largest finite float at the first tap outside the new window. Including it even briefly used to change the next PowerSag output by 0.00108.
+The [supply tests](validation/host/tests/native/envelopes.rs) compare the response to a single sample at ±0.125 after a gap at ±2⁻³⁰. Each test compares the shortest and longest detector windows during the gap. The gap lasts 4,096 frames in PowerSag and 2,048 in Desk4. Previously the probe output fell from 0.12488 to 0.02345 in PowerSag and from 0.12476 to 0.05946 in Desk4. Each pair now agrees within 0.000001. A separate test puts the largest finite float at the first tap outside the new window. Including it even briefly used to change the next PowerSag output by 0.00108.
 
 Direct sums check all 4,096 history lengths around wrap. The two plug-ins store a stereo sum for each group of 64 frames. Each window measurement reads at most 64 sums and 63 individual frames. The C++ comparison reads each frame independently.
 
@@ -476,7 +476,7 @@ The [native tests](validation/host/tests/native/automation.rs) alternate positiv
 
 ## Ring modulation at silence and at a carrier boundary
 
-Both ring modulators used to turn the input noise floor into peaks around 0.00022 at maximum Soar and full wet. The [native tests](validation/host/tests/native/automation.rs) now require the silent channel to stay below 0.0000001. They also check that the next note is identical after 128 frames of silence, dry monitoring or active processing.
+Both ring modulators used to turn the input noise floor into peaks around 0.00022 at maximum Soar and full wet. The [native tests](validation/host/tests/native/automation.rs) now require the silent channel to stay below 0.0000001. They also check that the response to the next input is identical after 128 frames of silence, dry monitoring or active processing.
 
 At 48 kHz, grouping a steady double-precision input into seven-frame buffers changed one sample from 0.07106 to 0.08182. A small change in phase swapped which amplitude received the Soar bias. Buffer size no longer affects that decision. A second probe covers both formats at a fractional rate. A separate three-rate comparison of active signals and exactly representable control steps preserved all 1,633,584 stereo frames.
 
@@ -549,7 +549,7 @@ The [window tests](plugins/compresaturator/src/lib.rs) exercise growth, shrinkag
 
 ## DeBess and DeEss
 
-The [native checks](validation/host/tests/native/de_essers.rs) put a 0.5 sample through both phases, close the filter for 8,192 frames and raise Intense on a new note. At 44.1 kHz the first output used to be 0.49908 in DeBess and 0.24950 in DeEss. Both phases now match a fresh input to within 0.000001 at 44.1 and 192 kHz. DeEss uses the Freq setting to detect a closed filter. Peaks above unity can still reverse the filter weight.
+The [native checks](validation/host/tests/native/de_essers.rs) put a 0.5 sample through both phases, close the filter for 8,192 frames and raise Intense when the signal returns. At 44.1 kHz the first output used to be 0.49908 in DeBess and 0.24950 in DeEss. Both phases now match a fresh input to within 0.000001 at 44.1 and 192 kHz. DeEss uses the Freq setting to detect a closed filter. Peaks above unity can still reverse the filter weight.
 
 The [DeBess detector test](plugins/de_bess/src/lib.rs) recalculates every slope from 40 samples while the active width changes. The rolling version must match exactly. The native tests also check a falling Sharp on a flat input and a return to full width after silence. Only the first sample of the flat pair has a new edge.
 
@@ -608,7 +608,7 @@ Six new native tests failed against the previous signed VST3s and pass on these 
 
 Weight uses the same trend conversion as Holt, with all eight poles engaged and its original unshifted tuning. CStrip and CStrip2 share ButterComp’s minimum detector target. The two ButterComp effects kept identical output across 192 additional polarity tests.
 
-Ultralight still sustains a note indefinitely at RT60 zero with the wall filters and furnishing disabled. In that setting the impulse still produced peaks above 0.016 after 20 seconds. An active high-pass filter can amplify the top of the spectrum by 48/47, so this mode applies the reciprocal gain on each affected return. The other two versions let the hidden room decay during predelay monitoring.
+Ultralight still sustains reflections indefinitely at RT60 zero with the wall filters and furnishing disabled. In that setting the impulse still produced peaks above 0.016 after 20 seconds. An active high-pass filter can amplify the top of the spectrum by 48/47, so this mode applies the reciprocal gain on each affected return. The other two versions let the hidden room decay during predelay monitoring.
 
 All three soften the signal entering each feedback delay above 0.5. The final wet mix can still exceed full scale. With 0.125 constant input and no wall filtering, the first version peaked at 1.65 instead of 22.6 in a three-second hold followed by a second of silence.
 
@@ -649,7 +649,7 @@ Briefly opening a stage every 1,024 frames used to keep old audio alive even whe
 
 | Signed VST3 sweep | Earlier build | Updated build |
 | --- | --- | --- |
-| 132 guitar depth schedules with a note at or below 0.0001, followed by about 131,072 silent frames | 28 exceeded 0.00002 after 65,536 silent frames or on reopening. ChimeyGuitar2 reached 1.4514. | None exceeded 0.00002. The highest return was below 0.000003. |
+| 132 guitar depth schedules with input at or below 0.0001, followed by about 131,072 silent frames | 28 exceeded 0.00002 after 65,536 silent frames or on reopening. ChimeyGuitar2 reached 1.4514. | None exceeded 0.00002. The highest return was below 0.000003. |
 | 76 ToTape5 schedules alternating Fatter and restoring it after silence | 48 returns above 0.000001. Maximum 1.33271. | No such returns. Maximum below 0.00000006. |
 | 84 pairs of identical inputs with one render split into blocks of at most 53 frames | Three ChimeyGuitar pairs differed at 192 kHz in double precision. | All pairs matched bit for bit. |
 
@@ -678,8 +678,8 @@ Nine [native regressions](validation/host/tests/native) failed on the previous s
 
 | Test | Earlier builds | Updated builds |
 | --- | ---: | ---: |
-| XHighpass tails above 0.1 after a quiet note and rapid Nuke changes, 2,464 runs | 110 | 0 |
-| XRegion and ZRegion tails above 0.5 after a note below 0.1, 987 runs | 411 | 0 |
+| XHighpass tails above 0.1 after a low-level signal and rapid Nuke changes, 2,464 runs | 110 | 0 |
+| XRegion and ZRegion tails above 0.5 after a signal below 0.1, 987 runs | 411 | 0 |
 | Late peaks above 0.00002 with intermittent Nuke or Poles, 784 runs | 132 | 0 |
 
 The [depth tests](validation/host/tests/native/driven_filters.rs) briefly re-enable a filter as rarely as once per 1,024 frames. They check the tail after 131,072 silent frames. The highest remaining peak in the longer sweep was 0.00000758. The early ring is still audible. Several low bands in series can still push live input into clipping.
@@ -700,13 +700,13 @@ The [native tests](validation/host/tests/native/silent_filters.rs) play silence 
 
 All 2,860 silent schedules passed. A further 4,972 cutoff and Tone schedules included maximum gain and resonance controls at 44.1, 48, 96 and 192 kHz. Their peaks stayed below 0.0005. CrickBass combines its inputs, so both received silence.
 
-In 8,208 separate runs the controls moved once after a 1,024-frame note. Of the 7,644 runs that started below 0.01, 432 previously produced a peak above 0.1 after the note. None did after the fix. In FireAmp and LeadAmp the preamp still runs with Tone at zero. Opening the power stage now takes up to 8 ms. An immediate move down and the initial setting are unchanged. At six sample rates in both precisions the opening produced identical audio in one 1,024-frame block and six uneven blocks.
+In 8,208 separate runs the controls moved once after a 1,024-frame input. Of the 7,644 runs that started below 0.01, 432 previously produced a peak above 0.1 after the input stopped. None did after the fix. In FireAmp and LeadAmp the preamp still runs with Tone at zero. Opening the power stage now takes up to 8 ms. An immediate move down and the initial setting are unchanged. At six sample rates in both precisions the opening produced identical audio in one 1,024-frame block and six uneven blocks.
 
 With controls held fixed, 59,651,640 stereo frames matched bit for bit. Z2 used nonzero input because its high input gain now gets a quieter silence guard. BigAmp and GrindAmp still exceeded 0.1 in 21 of 154 repeated automation tests across the seven amps with a live 0.00125 to −0.0025 input. FireAmp at high Gain and Output can still exceed full scale. Leave headroom.
 
 ## Moving biquads and delay filters
 
-Five [native tests](validation/host/tests/native/silent_filters.rs) failed on the old signed builds. One changes BiquadNonLin's Type while the filter is ringing. Another turns a quiet note into a delay repeat before changing the tone. At 44.1 and 192 kHz a separate sweep alternated 0.00125 and −0.0025 on the left, then fed silence. The right channel received only silence. These counts include the tail.
+Five [native tests](validation/host/tests/native/silent_filters.rs) failed on the old signed builds. One changes BiquadNonLin's Type while the filter is ringing. Another turns a low-level signal into a delay repeat before changing the tone. At 44.1 and 192 kHz a separate sweep alternated 0.00125 and −0.0025 on the left, then fed silence. The right channel received only silence. These counts include the tail.
 
 | Processor | Schedules | Previous left peaks over 0.1 | New left maximum | New right maximum |
 | --- | ---: | ---: | ---: | ---: |
@@ -717,7 +717,7 @@ Five [native tests](validation/host/tests/native/silent_filters.rs) failed on th
 | PitchDelay | 88 | 28 | 0.00454 | 5.45e-8 |
 | ZRegion2 | 66 | 15 | 0.01730 | <1e-10 |
 
-In 3,456 separate renders the controls changed once, as the note stopped. The worst BiquadPlus tail fell from 7.633 to 0.01355. In 525 ZRegion2 cases that started below full scale, 64 tails exceeded it before the change and none after. Wide spacing and high Poles can still overload ZRegion2 on a quiet input at fixed settings. For example, spreading First and Last to opposite ends of the dial with Poles at maximum drove a 0.00125 tone above full scale.
+In 3,456 separate renders the controls changed once, as the input stopped. The worst BiquadPlus tail fell from 7.633 to 0.01355. In 525 ZRegion2 cases that started below full scale, 64 tails exceeded it before the change and none after. Wide spacing and high Poles can still overload ZRegion2 on a quiet input at fixed settings. For example, spreading First and Last to opposite ends of the dial with Poles at maximum drove a 0.00125 tone above full scale.
 
 The [feedback tests](dsp/src/filters/feedback.rs) check that changing the poles cannot increase stored energy or the sum of squared outputs on silence. The [C++ check](validation/src/corrections/retuning/feedback.rs) uses angles instead of the Rust algebra. At fixed settings the previous and new builds matched bit for bit over 62,791,200 stereo frames. This check used nonzero input for ZRegion2 because it now feeds much less noise into high gain on silence.
 
@@ -766,7 +766,7 @@ DarkNoise generated its own input at 44.1 kHz. Of 336 downward Freq changes, 188
 
 The [native tests](validation/host/tests/native/driven_filters.rs) change Freq after an impulse and check that both channels keep a quiet tail. They also run XBandpass at maximum Nuke on digital silence. Both tests failed on the previous build. At 96 kHz, an impulse of 0.125 followed by a sweep from Freq 1 to 0 produced a peak of 32.62. The corrected peak was 0.131 or less. With silence throughout, the old peak was 0.366. The corrected output was zero in double precision and below 5.45e-8 with single-precision dither.
 
-A separate VST3 sweep used 1,024 frames of alternating samples, a sine, an impulse or a constant, followed by 8,192 silent frames. Of 14,400 cases at 44.1, 96 and 192 kHz, 12,480 changed the cutoff. When the output before the change peaked below 0.5, 844 of 11,850 tails reached full scale in the old build and none did in the new build. Four tails still exceeded full scale across the entire sweep. All four had already exceeded full scale during the note.
+A separate VST3 sweep used 1,024 frames of alternating samples, a sine, an impulse or a constant, followed by 8,192 silent frames. Of 14,400 cases at 44.1, 96 and 192 kHz, 12,480 changed the cutoff. When the output before the change peaked below 0.5, 844 of 11,850 tails reached full scale in the old build and none did in the new build. Four tails still exceeded full scale across the entire sweep. All four had already exceeded full scale while the input was active.
 
 At fixed tuning, 33,488,640 stereo frames matched the old build bit for bit at six rates in both precisions with Dry/Wet or Output moving. For XBandpass this comparison used nonzero inputs because its silence handling changed. The [reference host](validation/src/corrections/retuning/driven.rs) checks both reconstructed delays against an independent solution before processing the next block. In the high-pass filters it also fixes the rounding order because a last-bit change before hard clipping grew to 0.00015 in the 96 kHz test.
 
@@ -774,7 +774,7 @@ At fixed tuning, 33,488,640 stereo frames matched the old build bit for bit at s
 
 [Native tests](validation/host/tests/native/retuning.rs) switch from low-pass to notch on silence in Biquad, BiquadDouble, BiquadOneHalf, BiquadStereo and BiquadTriple. They also raise Q between blocks in a three-stage high-pass. Both regressions failed on the previous build. The [state test](dsp/src/filters/retune.rs) checks changes between 36 settings, including both frequency extremes, in all four modes.
 
-In a separate sweep, each input lasted 1,024 frames at 44.1 kHz. A three-block silent tail followed. Of 28,800 cases, 25,360 changed a filter control. The old build reached its output ceiling in 5,558 of those cases. The new build did so in 615, all of which also clipped before. When the output during the note stayed below 0.4, the number fell from 4,540 to zero in 23,911 retunings. A high-Q cascade can still clip with the controls held fixed.
+In a separate sweep, each input lasted 1,024 frames at 44.1 kHz. A three-block silent tail followed. Of 28,800 cases, 25,360 changed a filter control. The old build reached its output ceiling in 5,558 of those cases. The new build did so in 615, all of which also clipped before. When the output while the input was active stayed below 0.4, the number fell from 4,540 to zero in 23,911 retunings. A high-Q cascade can still clip with the controls held fixed.
 
 With only the wet mix moving, 7,200 renders at six rates and both precisions matched the preceding build bit for bit over 20,930,400 stereo frames. In the corrected C++ comparison the maximum double error was below 5e-14. The single-precision and original AU cases matched exactly.
 
@@ -794,7 +794,7 @@ SampleUndelay passed 2,700 checks at nine rates, including 46,560 Hz. Each case 
 
 ## GlitchShifter and TripleSpread
 
-The [pitch tests](validation/host/tests/native/pitch.rs) check centered impulses, retuning into silence, overload and splice timing. All five failed on the preceding release and passed on the corrected one. In a separate sweep, 48 of 48 centered impulses produced a second attack above 0.1 in the previous build. None did after the fix. After 68,000 silent frames at maximum Tighten, widening the window replayed the old note in 96 of 144 trials. The new maximum was 5e-8.
+The [pitch tests](validation/host/tests/native/pitch.rs) check centered impulses, retuning into silence, overload and splice timing. All five failed on the preceding release and passed on the corrected one. In a separate sweep, 48 of 48 centered impulses produced a second attack above 0.1 in the previous build. None did after the fix. After 68,000 silent frames at maximum Tighten, widening the window replayed old audio in 96 of 144 trials. The new maximum was 5e-8.
 
 On alternating input at 44.1 kHz with feedback off, the former output reached ±4 in 36 of 240 trials at 0.125 and 134 of 240 at 0.9. Maximum levels including the return to silence were 0.149 and 1.068 in the new build. These are measured peaks for the tested signals.
 
@@ -806,21 +806,21 @@ The [modulation tests](validation/host/tests/native/modulation.rs) check delay t
 
 On a sine peaking at 0.25 with a period of 250 internal frames, the largest single step fell from 0.4685 to 0.00644. Both doublers were tested in both precisions at six rates. The timing checks also cover the extra interpolation period at higher rates.
 
-A separate sweep applied a half-second note at 0.125 and measured Doublelay for five seconds. The 972 cases included DC, a single impulse, tones from 20 Hz through 10 kHz and an alternating input at 44.1 kHz. The previous maximum exceeded 2,000 during silence. With a 5 Hz low cut and a soft knee on the return, the largest peak was 0.835. Feedback can still sustain pitched echoes at maximum.
+A separate sweep applied a half-second signal at 0.125 and measured Doublelay for five seconds. The 972 cases included DC, a single impulse, tones from 20 Hz through 10 kHz and an alternating input at 44.1 kHz. The previous maximum exceeded 2,000 during silence. With a 5 Hz low cut and a soft knee on the return, the largest peak was 0.835. Feedback can still sustain pitched echoes at maximum.
 
 Across the nine effects sharing the pre-emphasis filter, the largest peak in the first 1,024 silent frames after a control change fell from 13.642 to 0.503 in 4,608 checks. Different input levels or settings can produce higher peaks.
 
 ## DeCrackle timing and polarity
 
-The [native tests](validation/host/tests/native/decrackle.rs) track the first impulse, change Window between uneven blocks and check for audio from a previous note. The old build reported zero delay, lost 52 of 216 initial impulses and played later ones anywhere from 0 to 434 samples late. Both impulses now match the reported delay in every case. The delay is 99 samples at 44.1 kHz, 108 at 48 kHz, 199 at 88.2 kHz, 217 at 96 kHz, 399 at 176.4 kHz and 434 at 192 kHz. At a given rate only the detector moves.
+The [native tests](validation/host/tests/native/decrackle.rs) track the first impulse, change Window between uneven blocks and check for audio left in the buffer. The old build reported zero delay, lost 52 of 216 initial impulses and played later ones anywhere from 0 to 434 samples late. Both impulses now match the reported delay in every case. The delay is 99 samples at 44.1 kHz, 108 at 48 kHz, 199 at 88.2 kHz, 217 at 96 kHz, 399 at 176.4 kHz and 434 at 192 kHz. At a given rate only the detector moves.
 
-I compared runs with and without a 0.1 note, followed by 16,384 frames of silence. Restoring Window, Surface or Dry/Wet previously recalled audio in all 120 cases. The worst difference is now below 1e-12. At maximum Window the old envelope step was zero. It could ignore an isolated click or stay stuck on an earlier one. At 44.1 kHz the clicks-only monitor now returns about 0.396 for an isolated 0.8 test click. Playback after leaving the monitor matched uninterrupted playback on all 36 switches.
+I compared runs with and without an input at 0.1, followed by 16,384 frames of silence. Restoring Window, Surface or Dry/Wet previously recalled audio in all 120 cases. The worst difference is now below 1e-12. At maximum Window the old envelope step was zero. It could ignore an isolated click or stay stuck on an earlier one. At 44.1 kHz the clicks-only monitor now returns about 0.396 for an isolated 0.8 test click. Playback after leaving the monitor matched uninterrupted playback on all 36 switches.
 
 On a 0.125 sine, the Surface volume estimate used the larger signed sample. Inverting both channels and summing the two outputs left a peak of 0.1875 and revealed a DC bias up to 0.0794. With the larger magnitude, the peak residual stayed below 3e-8 in 576 checks across six rates, two precisions, four frequencies, three stereo balances and four Surface settings.
 
 ## Filter sweeps and changes in drive
 
-The [native control tests](validation/host/tests/native/control_tails.rs) change one setting as a note ends. The left channel switches from a sine to alternating samples at 0.125. The right channel ends on a different sine. Each control in a separate sweep of 20 processors took 12 steps at six rates and both precisions, for 34,848 cases. These are the largest absolute samples in the first 1,024 frames of silence for each control.
+The [native control tests](validation/host/tests/native/control_tails.rs) change one setting as the input stops. The left channel switches from a sine to alternating samples at 0.125. The right channel ends on a different sine. Each control in a separate sweep of 20 processors took 12 steps at six rates and both precisions, for 34,848 cases. These are the largest absolute samples in the first 1,024 frames of silence for each control.
 
 | Control | Before | After |
 | --- | ---: | ---: |
@@ -841,11 +841,11 @@ At steady settings, 1,122 of 1,440 paired renders matched bit for bit. The large
 
 The [delay tests](validation/host/tests/native/delay_history.rs) change Mid from just above the original division threshold to full gain. I also checked 72 switches with a 0.125 alternating input followed by silence, six rates and both precisions. The largest absolute sample on raising Mid fell from 5,446.596 to 0.250431. Setting Mid to zero still passes highs. The first sample now survives with both crossovers at their shortest delays.
 
-After a 0.1 note and 16,384 silent frames at shorter delay settings, 48 crossover changes previously recalled the note. In the new builds every return matched a silence-only render. Both precisions matched the corrected C++ reference exactly. With equal gains the two crossover delays still add. At 44.1 kHz the default is seven samples. The extremes are zero and 4,094 samples. The host receives no fixed compensation for this variable delay.
+After an input at 0.1 and 16,384 silent frames at shorter delay settings, 48 crossover changes previously replayed that input. In the new builds every return matched a silence-only render. Both precisions matched the corrected C++ reference exactly. With equal gains the two crossover delays still add. At 44.1 kHz the default is seven samples. The extremes are zero and 4,094 samples. The host receives no fixed compensation for this variable delay.
 
 ## Clipper timing and dry paths
 
-The [timing tests](validation/host/tests/native/clip_timing.rs) send different controls on successive frames, switch clipping depth after a note and compare whole blocks to three-frame chunks. ADClip8 previously reported zero latency. Its actual delays in menu order were 1, 1, 0, 2, 3, 4, 5 and 6 frames. After a 0.2 note in Apothes and 32,000 silent frames in Normal, returning to Apothes replayed five frames at 0.19551. The rebuilt output matched the silence-only control.
+The [timing tests](validation/host/tests/native/clip_timing.rs) send different controls on successive frames, switch clipping depth after the signal ends and compare whole blocks to three-frame chunks. ADClip8 previously reported zero latency. Its actual delays in menu order were 1, 1, 0, 2, 3, 4, 5 and 6 frames. After an input at 0.2 in Apothes and 32,000 silent frames in Normal, returning to Apothes replayed five frames at 0.19551. The rebuilt output matched the silence-only control.
 
 Pop2 used to split a 0.125 impulse into two samples of about 0.0625 at half mix with Compres at zero and Drive at one. At these settings the dry and wet paths now agree. The test checks every sample of an alternating signal across five mix settings.
 
@@ -855,7 +855,7 @@ All 108 impulse comparisons in both precisions at six rates agreed with host lat
 
 The [mode tests](validation/host/tests/native/mode_changes.rs) compare both channels across all 36 StudioTan transitions. With an input of 0.0125 the first output on switching from ST 24 to ST 16 reached 1.0. The pending sample now keeps its level. All six modes deliver the previous frame. With a constant 0.5 input for 524,288 frames, DMT 16 ended at 0.55499 before the feedback correction and 0.5 afterward. The tests also check steady signals and 20 Hz, 440 Hz and 22.05 kHz tones against the original delayed input.
 
-For Ditherbox I rendered all 625 pairs of menu choices in both precisions at six rates on digital silence. Of 7,500 switches, 24 reached full scale and 24 more exceeded 0.01. The new maximum was 0.00006104, two 16-bit steps. The three Monitoring versions also passed all 10,404 silent switches below 0.0001. After a note, a long pause in another mode and a return to Subs, Monitoring previously replayed a peak of 0.5666. The regression checks for peaks below 0.00001 in the first 2,048 frames after returning.
+For Ditherbox I rendered all 625 pairs of menu choices in both precisions at six rates on digital silence. Of 7,500 switches, 24 reached full scale and 24 more exceeded 0.01. The new maximum was 0.00006104, two 16-bit steps. The three Monitoring versions also passed all 10,404 silent switches below 0.0001. Monitoring previously replayed a peak of 0.5666 when I sent audio through Subs, switched modes for a long silence and returned to Subs. The regression checks for peaks below 0.00001 in the first 2,048 frames after returning.
 
 All 984 fixed-setting renders for Ditherbox, the three Monitoring versions, SlewOnly and Silhouette matched the previous release sample for sample. This included ring wraps and resets. StudioTan intentionally changes the error feedback and NJAD timing. Both precisions of all seven processors matched the [corrected C++ hosts](validation/src/corrections/listening.rs) exactly.
 
@@ -883,7 +883,7 @@ Both the debug libraries and the signed release bundles passed the [C++ audio co
 
 ## Silence and retuning in the console strips
 
-The [console tests](validation/host/tests/native/console_history.rs) exercise flat EQ, tape bypass, crossfades, frequency steps and digital silence on one or both channels. In a separate set of 320 renders at 44.1 and 192 kHz in both precisions, one instance played a note and another received silence. After 65,536 silent frames the largest difference as controls returned fell from 10.489 to below 0.000000056. The largest absolute peak during that return was below 0.0000008. A further 48 cases set both low frequency controls to 0, 0.00001 or 0.005. The largest difference on reopening fell from 3.449 to below 0.000000001. An audible cutoff still allows the filter to ring.
+The [console tests](validation/host/tests/native/console_history.rs) exercise flat EQ, tape bypass, crossfades, frequency steps and digital silence on one or both channels. In a separate set of 320 renders at 44.1 and 192 kHz in both precisions, one instance received audio and another received silence. After 65,536 silent frames the largest difference as controls returned fell from 10.489 to below 0.000000056. The largest absolute peak during that return was below 0.0000008. A further 48 cases set both low frequency controls to 0, 0.00001 or 0.005. The largest difference on reopening fell from 3.449 to below 0.000000001. An audible cutoff still allows the filter to ring.
 
 At positive Crush settings, rounding down even a tiny negative sample can produce a whole quantizer step. The [Crush bank](dsp/src/filters/crush.rs) checks the original input separately for each channel. Once the signal drops below the input guard, it waits 256 frames and fades the quantized drive over 512 frames. The output resonator finishes ringing. The first real sample immediately restores the full drive. Low-level noise on a recording can still become loud.
 
@@ -893,7 +893,7 @@ Against the previous build, 84 of 6,840 optimized renders changed, confined to H
 
 ## Tape controls across pauses and changes in drive
 
-The [tape tests](validation/host/tests/native/tape_decay.rs) play a note, turn a stage off for 65,536 silent frames and restore it with silence still coming in. In a separate render at 44.1 and 192 kHz I compared both precisions against an instance that received silence throughout.
+The [tape tests](validation/host/tests/native/tape_decay.rs) send audio, turn a stage off for 65,536 silent frames and restore it with silence still coming in. In a separate render at 44.1 and 192 kHz I compared both precisions against an instance that received silence throughout.
 
 | Control restored | Largest difference before the fix |
 | --- | ---: |
@@ -905,13 +905,13 @@ The [tape tests](validation/host/tests/native/tape_decay.rs) play a note, turn a
 
 All 112 off-and-on comparisons matched the silent control for the next 4,096 frames. At zero Flutter the delay keeps recording, with its phase and random sequence paused. After 2,048 inactive frames Bias and HeadBmp discard their stored audio. The split-band filter releases its low end even with HeadBmp at zero.
 
-At minimum Bias each stage could hold a small DC offset as the new sample's weight fell toward zero. Below one 16-bit step the blend now follows the input more closely. In 336 comparisons of the six tape processors and TapeBias, I varied Bias, rate, precision and the signal after a loud note. After 65,536 frames the difference from an unprimed processor fell from 0.000114 to below 1e-12 on silence and on a 0.00001-peak signal. Stronger signals can still exhibit the long decay of underbias.
+At minimum Bias each stage could hold a small DC offset as the new sample's weight fell toward zero. Below one 16-bit step the blend now follows the input more closely. In 336 comparisons of the six tape processors and TapeBias, I varied Bias, rate, precision and the input level after a loud passage. After 65,536 frames the difference from an unprimed processor fell from 0.000114 to below 1e-12 on silence and on a 0.00001-peak signal. Stronger signals can still exhibit the long decay of underbias.
 
 The [gain regression](validation/host/tests/native/precision.rs) compares the left channel of ToTape9 and ToTape9Mono with Flutter and HeadBmp off. Only the upstream mono AU applied Input a second time after hysteresis. With a 0.001-peak signal at 48 kHz, removing that stage changed RMS level by +27.96 dB at 0.1, +12.04 dB at 0.25, 0 dB at 0.5 and −12.04 dB at 1. These are signal-dependent changes. Across 360 mono and stereo comparisons of versions 7–9, the largest difference after the fix was below 5.45e-8.
 
 ## Bass and tape filters after automation
 
-The [subsonic tests](validation/host/tests/native/subsonic.rs) cover sustained notes, clearing and reopening controls, and a quiet signal after a loud note. The 26 filter memories now decay with the resonators as the input envelope drops below one 16-bit step. FromTape also releases nearly closed filters while audio is playing. ToTape5 ages unused head delay slots after 2,048 frames.
+The [subsonic tests](validation/host/tests/native/subsonic.rs) cover sustained signals, clearing and reopening controls, and the transition from loud to quiet input. The 26 filter memories now decay with the resonators as the input envelope drops below one 16-bit step. FromTape also releases nearly closed filters while audio passes through. ToTape5 ages unused head delay slots after 2,048 frames.
 
 For the 192 kHz cases below I compared 16,384 frames of stereo audio followed by 131,072 silent frames against a silent run with identical controls. The tones peaked at 0.8 on the left and 0.66 on the right.
 
@@ -923,13 +923,13 @@ For the 192 kHz cases below I compared 16,384 frames of stereo audio followed by
 | FromTape, keep Softer at maximum | 0.252 |
 | ToTape5, restore Fatter | 0.720 |
 
-Across 80 comparisons at 44.1 and 192 kHz, both precisions and five settings per effect, the difference was below 1e-12 over the last 4,096 frames of the pause and the following 8,192 frames. In a separate 192 kHz test at maximum settings, ToTape5's output on a 0.00001-peak tone after a loud note fell from 0.0666 to 0.00184. The same quiet tone without the preceding note peaked at 0.00183. Extreme settings still need headroom. With a 0.9-peak signal ToTape5 reached 12.19 both before and after the change.
+Across 80 comparisons at 44.1 and 192 kHz, both precisions and five settings per effect, the difference was below 1e-12 over the last 4,096 frames of the pause and the following 8,192 frames. In a separate 192 kHz test at maximum settings, ToTape5's output on a 0.00001-peak tone after a loud signal fell from 0.0666 to 0.00184. The same quiet tone without the preceding loud signal peaked at 0.00183. Extreme settings still need headroom. With a 0.9-peak signal ToTape5 reached 12.19 both before and after the change.
 
 All 240 comparisons across five buffer sizes, six rates and two precisions matched exactly. The 48 optimized renders that changed all belonged to these four processors. No latency changed.
 
-## Bass resonance after a note
+## Bass resonance after the input stops
 
-The [bass tests](validation/host/tests/native/bass.rs) cover sustained bass, raising the output as a note ends, quiet opposite inputs and closing both FathomFive inputs. I also compared a 32,768-frame signal followed by 262,144 silent frames with an otherwise identical silent run. Each processor ran with seven control patterns, two levels, two rates and both precisions.
+The [bass tests](validation/host/tests/native/bass.rs) cover sustained bass, raising the output as the input stops, quiet opposite inputs and closing both FathomFive inputs. I also compared a 32,768-frame signal followed by 262,144 silent frames with an otherwise identical silent run. Each processor ran with seven control patterns, two levels, two rates and both precisions.
 
 - **BassKit** could get louder during the pause. At 192 kHz the 0.9-peak signal played at the defaults. On the first silent block I set Drive, BassOut and SubOut to maximum and Voicing to minimum. The peak during the pause fell from 13.25 to 3.26. All 56 runs matched the silent comparison from frame 16,384 of the pause. The highest peak across all settings was 4.60.
 - **FathomFive** stepped past zero each time the DC correction exceeded the remaining signal. At 44.1 kHz and maximum controls, a silent run still produced a peak of 0.000614 in the last 16,384 of 524,288 frames after a 16,384-frame lead-in. Tapering the step and clearing tiny filter histories brought that peak to zero. The largest difference from the silent comparison after 16,384 frames in the 56 runs was below 0.000000005.
@@ -949,7 +949,7 @@ Six [precision tests](validation/host/tests/native/precision.rs) and a [bass rel
 | DustBunny | Widening a float leaves zero bits under the mask in the low word of a double. | Inspect the original float word for both the input and the interpolated sample. |
 | Tape | The float path left the residual and head bump at full level when cutting Slam. | Follow the AU and double path. Cut before filtering and boost inside saturation. |
 
-In 432 additional tests of DubSub and DubCenter, I compared a note followed by silence with a silent run using the same controls. At 192 kHz with 0.9 peak input, both Voice controls at zero and all other controls at maximum, DubSub reached 90.48 in the float path. During the last 65,536 of 262,144 silent frames it still differed from the silent run by 22.37. The corrected peak was 10.88, with no difference over the final 65,536 frames. Across the sweep the difference after 4,096 silent frames was at most 0.000000055. These processors can still exceed full scale.
+In 432 additional tests of DubSub and DubCenter, I compared a signal followed by silence with a silent run using the same controls. At 192 kHz with 0.9 peak input, both Voice controls at zero and all other controls at maximum, DubSub reached 90.48 in the float path. During the last 65,536 of 262,144 silent frames it still differed from the silent run by 22.37. The corrected peak was 10.88, with no difference over the final 65,536 frames. Across the sweep the difference after 4,096 silent frames was at most 0.000000055. These processors can still exceed full scale.
 
 Only 54 of 6,840 optimized renders changed across the seven affected processors. All latencies matched.
 
@@ -972,11 +972,11 @@ Across 6,840 optimized renders, 19 changed in PitchDelay, NonlinearSpace and kCo
 
 ## Delay history under automation
 
-The [delay tests](validation/host/tests/native/delay_history.rs) check what happens at zero offset, at a change of direction and when a short delay grows again. In Golem I switched between microphones and moved away from zero Offset. In Wider I moved Center away from Width. The controls after the switch matched a second instance that had used the new delay all along. All 1,728 comparisons at six rates and both precisions now match exactly. Previously, Golem could read the opposite channel or lose the previous note, and Wider could lose a side transient. The largest differences were 0.405 and 0.476 respectively.
+The [delay tests](validation/host/tests/native/delay_history.rs) check what happens at zero offset, at a change of direction and when a short delay grows again. In Golem I switched between microphones and moved away from zero Offset. In Wider I moved Center away from Width. The controls after the switch matched a second instance that had used the new delay all along. All 1,728 comparisons at six rates and both precisions now match exactly. Previously, Golem could read the opposite channel or lose buffered audio, and Wider could lose a side transient. The largest differences were 0.405 and 0.476 respectively.
 
 With ChorusEnsemble fully wet and Range at 0, 0.015 or 0.04, a 0.25 click produced a second hit near sample 8,175 in all 540 checks. The largest late peak fell from 0.2443 to below 0.000438. Another 360 cases at 0.1 and 0.5 had no such repeat in either build.
 
-I compared pairs of renders with and without an earlier note in Golem, Wider, StereoEnsemble, Disintegrate and TakeCare. After 65,536 silent frames, 360 of 528 pairs had differed by more than `1e-7`. All now match exactly. Reopening Buffer in TakeCare after 1,048,576 silent frames with Regen off previously returned up to 0.4621. All 48 cases now match the silent control. At maximum Filter, Disintegrate still holds the first sample, then releases its output. A 0.5 test signal previously stayed at 0.5 through 131,072 silent frames.
+I compared pairs of renders with and without an earlier signal in Golem, Wider, StereoEnsemble, Disintegrate and TakeCare. After 65,536 silent frames, 360 of 528 pairs had differed by more than `1e-7`. All now match exactly. Reopening Buffer in TakeCare after 1,048,576 silent frames with Regen off previously returned up to 0.4621. All 48 cases now match the silent control. At maximum Filter, Disintegrate still holds the first sample, then releases its output. A 0.5 test signal previously stayed at 0.5 through 131,072 silent frames.
 
 The optimized comparison found 64 changed renders across these six processors. The other 6,776 matched bit for bit, including the related changes in ADT, Chorus, CStrip, Ensemble, StereoChorus and Vibrato. Latencies matched throughout. The C++ comparison keeps the original write directions and independent delay arrays where the Rust code uses one stereo history.
 
@@ -986,7 +986,7 @@ The [SubTight regression](validation/host/tests/native/idle_stages.rs) raises St
 
 I compared 2,592 runs at six rates in both precisions with blocks of 1, 7, 32, 127, 512 and 1,024 frames. The control stayed at maximum, alternated endpoints, swept or jumped to pseudorandom settings. All 648 fixed runs had identical peaks and energy. At default Trim with 0.1-peak input, 192 of 216 moving runs exceeded full scale before the change and none after it. The new maximum was 0.2893 or less. At maximum Trim, 50 of 216 moving runs still exceeded full scale. Both fixed and moving settings reached 2.928 in this test.
 
-Across 1,440 [depth and window comparisons](validation/host/tests/native/idle_stages.rs) in 14 processors, I compared the same render with and without a previous note. After 16,384 silent frames, 1,408 differences exceeded `1e-7`. The new maximum is below `5.42e-8`. All 288 separate [BiquadHiLo comparisons](plugins/biquad_hi_lo/src/lib.rs) now match exactly. The previous peaks were 0.5636 for the high-pass and 0.4807 for the low-pass. A short bypass still clears just the first of the three sections.
+Across 1,440 [depth and window comparisons](validation/host/tests/native/idle_stages.rs) in 14 processors, I compared the same render with and without a preceding signal. After 16,384 silent frames, 1,408 differences exceeded `1e-7`. The new maximum is below `5.42e-8`. All 288 separate [BiquadHiLo comparisons](plugins/biquad_hi_lo/src/lib.rs) now match exactly. The previous peaks were 0.5636 for the high-pass and 0.4807 for the low-pass. A short bypass still clears just the first of the three sections.
 
 The shared bass filter clears its remaining state before reaching subnormal values. In the optimized ClearCoat comparison, 64 samples at 192 kHz in double precision changed from at most `3.17e-321` in magnitude to zero. The console and plate renders matched bit for bit. In total, 181 of 6,840 renders changed across 16 processors. Latencies matched throughout.
 
@@ -994,19 +994,19 @@ The shared bass filter clears its remaining state before reaching subnormal valu
 
 I compared one uninterrupted call per control change against calls of 1, 32, 127 and 512 frames. The signal and automation were identical at six rates in both precisions. In Capacitor, Capacitor2, VoiceTrick and Tremolo, 48 of 192 starts and 576 of 672 later moves differed by more than `1e-7`. The largest difference was 0.08365 or less. All 864 comparisons now match exactly. The [continuity tests](validation/host/tests/native/continuity.rs) check both the loaded settings and later changes.
 
-I also closed a cutoff while a signal was still playing and then rendered 131,072 silent frames. Across AngleFilter, the two Capacitors and VoiceTrick, all 288 cases previously held a peak above `1e-7` in the last 4,096 frames. The highest peak fell from 0.125 to below `5.45e-8`. In 72 additional [CStrip2 cutoff tests](validation/host/tests/native/closed_filters.rs), the largest peak fell from 0.29236 to below `5.45e-8`.
+I also closed a cutoff while the input was still active and then rendered 131,072 silent frames. Across AngleFilter, the two Capacitors and VoiceTrick, all 288 cases previously held a peak above `1e-7` in the last 4,096 frames. The highest peak fell from 0.125 to below `5.45e-8`. In 72 additional [CStrip2 cutoff tests](validation/host/tests/native/closed_filters.rs), the largest peak fell from 0.29236 to below `5.45e-8`.
 
 In the [idle history tests](validation/host/tests/native/idle_stages.rs), a stage can pause briefly and still resume with the same feedback. After 2,048 inactive frames, the stage discards its history on re-entry. Each stage has its own timer. ZRegion2 keeps interpolating its tuning even while a section is idle.
 
-For the 15 X and Z filters, I compared runs with and without a previous note, varying the reduced depth, the first block length, the sample rate and the precision. Restoring full depth after 16,384 silent frames produced a difference above 0.001 in 1,406 of 1,440 cases. Now none exceed that level. The largest difference fell from 1.455 to 0.000525 or less. After 131,072 silent frames the maximum was below `6.70e-12`. The still-active DC blockers can ring longer than the bypassed stages.
+For the 15 X and Z filters, I compared runs with and without a preceding signal, varying the reduced depth, the first block length, the sample rate and the precision. Restoring full depth after 16,384 silent frames produced a difference above 0.001 in 1,406 of 1,440 cases. Now none exceed that level. The largest difference fell from 1.455 to 0.000525 or less. After 131,072 silent frames the maximum was below `6.70e-12`. The still-active DC blockers can ring longer than the bypassed stages.
 
-In CStrip, CStrip2 and EQ, all 228 comparisons after a long bypass now match the run without the previous note. Switching CStrip2 compression back on during an EQ passage exercises a separate half-rate bank. That difference fell from 0.05835 to zero in 12 additional cases. The tests also check the first sample of each polarity above CStrip's gate threshold and the 700-frame delay after increasing TimeLag from zero.
+In CStrip, CStrip2 and EQ, all 228 comparisons after a long bypass now match the run without the preceding signal. Switching CStrip2 compression back on during an EQ passage exercises a separate half-rate bank. That difference fell from 0.05835 to zero in 12 additional cases. The tests also check the first sample of each polarity above CStrip's gate threshold and the 700-frame delay after increasing TimeLag from zero.
 
 Of 6,840 optimized renders, only the 276 cases for these 23 processors changed. All latency reports matched.
 
-## First note with a loaded preset
+## Initial output with a loaded preset
 
-The [startup tests](validation/host/tests/native/startup.rs) check 17 more effects at non-default settings. With Output at zero, Dattorro, Donut, Fracture2, Suzan and ZAcidLowpass could pass part of a note. Galactic2 passed dry signal at full Wetness. The tests also check reset.
+The [startup tests](validation/host/tests/native/startup.rs) check 17 more effects at non-default settings. With Output at zero, Dattorro, Donut, Fracture2, Suzan and ZAcidLowpass could pass some of the initial audio. Galactic2 passed dry signal at full Wetness. The tests also check reset.
 
 I rendered 1,024 frames of a 997 Hz cosine at 0.125 peak and compared blocks of 32, 127 and 512 against one-frame calls. Across six rates and both precisions, 1,656 of 2,016 comparisons exceeded `1e-7` before the fix and none after. The largest difference fell from 1.2432 to less than `1.25e-13`. The highest peak in 180 muted cases fell from 0.12443 to less than `5.45e-8`. The same check on the first 1,024 frames of 36 full-wet Galactic2 renders went from 0.09357 to less than `5.45e-8`.
 
@@ -1030,7 +1030,7 @@ A separate sweep tested Isolator2, Isolator3, the four smoothed Y filters and th
 
 The previous Rust and C++ comparisons started every render with a single frame, which finished the unwanted fade immediately. All 5,700 Rust renders and the 110 original C++ cases for these filters matched at the old settings. Both tools now also start a fresh instance with 512 frames at 88.2 kHz and non-default controls. That case caught all 11 differences from upstream in each precision. The original five rates retain their existing schedules.
 
-## First notes and console compression
+## Startup levels and console compression
 
 The [startup regressions](validation/host/tests/native/console_filters.rs) check an immediate transient, the first transient after reset, and opening a fader that starts at zero. At 44.1 and 192 kHz a 0.125 click vanished on startup in ConsoleR, ConsoleX3, their mono versions, all four PurestConsole4 variants, Spiral3 and Weave. TapeHack3 passed the dry click even at full wet. With initial control histories set from the first block, the left channel of ConsoleR now starts at 0.1941 and ConsoleX3 at 0.1946. Both match the click after silence. Later fader changes still follow the smoothing clock.
 
@@ -1058,7 +1058,7 @@ At 132.3 kHz, the old C++ fixtures for ChimeyGuitar, ChimeyGuitar2, PointyGuitar
 
 ## Float range and feedback recovery
 
-The [float tests](validation/host/tests/native/float_range.rs) exercise the largest finite 32-bit input, the next note, both channels and both host precisions. A separate offline check covered all 570 effects with four input and control patterns at 44.1 or 192 kHz. Each case ran for 96 blocks of 129 samples. The first two blocks included a spike or sustained overload, then silence and a 0.25 peak tone. Never route this signal to speakers.
+The [float tests](validation/host/tests/native/float_range.rs) check both channels in both host precisions during and after the largest finite 32-bit input. A separate offline check covered all 570 effects with four input and control patterns at 44.1 or 192 kHz. Each case ran for 96 blocks of 129 samples. The first two blocks included a spike or sustained overload, then silence and a 0.25 peak tone. Never route this signal to speakers.
 
 Before this change, 321 effects returned nonfinite samples on the single-precision path and ten on the double-precision path. Five still returned invalid samples in block 96. All 4,560 cases now produce finite samples. Finite samples can still be far above full scale.
 
@@ -1106,7 +1106,7 @@ In an offline stress test at 44.1, 96 and 192 kHz, blocks of 1 to 257 frames alt
 ResEQ and PocketVerbs used to count host calls to update their response. In [the same passage](validation/host/tests/native/continuity.rs) played in one-frame and 1,024-frame blocks, the first differences occurred at offsets 3 and 4. All three new tests failed against the previous revision. Both precisions now match exactly with 1, 31, 257 and 1,024 frames, including Size moves during a pending change in each of the six reverb modes.
 
 - [ResEQ](plugins/res_eq/src/lib.rs) updates two taps per sample and finishes all 59 in 30 frames. A unit impulse checks each active coefficient from startup through the final reflection. The cursor continues to rotate when the response is current.
-- [PocketVerbs](plugins/pocket_verbs/src/lib.rs) initializes every delay before writing the first note. Later changes visit one stage per sample from Z to A. The lookup table matches the original divisor search for every starting length in each stage. The [reverse allpass test](dsp/src/reverb/delay.rs) compares 80,000 frames of rapid changes and resets against physically clearing the played suffix. It includes repeated lengths, which preserve the full tail.
+- [PocketVerbs](plugins/pocket_verbs/src/lib.rs) initializes every delay before writing the first sample. Later changes visit one stage per sample from Z to A. The lookup table matches the original divisor search for every starting length in each stage. The [reverse allpass test](dsp/src/reverb/delay.rs) compares 80,000 frames of rapid changes and resets against physically clearing the samples already read. It includes repeated lengths, which preserve the full tail.
 
 The table shows the median percentage of available render time over seven alternating runs at 192 kHz. Fixed holds every control at maximum. Switching alternates all normalized controls between zero and one on each call.
 
@@ -1121,7 +1121,7 @@ Only the 20 optimized renders of these two processors changed across five rates 
 
 ## Block continuity
 
-[These tests](validation/host/tests/native/continuity.rs) send two different tones to each channel with one silent block between phrases. After a common first block, they compare 1,024-frame buffers with chunks of 1, 31 and 257 frames at steady settings. All six processors now return identical samples in each precision. Genuine changes to Fracture2 Drive still ramp across the block.
+[These tests](validation/host/tests/native/continuity.rs) send two different tones to each channel with one silent block between test signals. After a common first block, they compare 1,024-frame buffers with chunks of 1, 31 and 257 frames at steady settings. All six processors now return identical samples in each precision. Genuine changes to Fracture2 Drive still ramp across the block.
 
 In a separate 24-block comparison, switching from 1,024 frames to one changed Surge and SurgeMono by as much as 1.94 at 44.1 kHz and PurestWarm2 by 0.54 at 192 kHz. The first kCosmos difference above the C++ tolerance at 44.1 kHz fell on frame 15,503, beyond the old test. Its reference now includes 32,768 extra frames of decay.
 
@@ -1183,7 +1183,7 @@ Before refreshing the [corrected C++ fixtures](validation/README.md#auditing-beh
 | Probe | Observed before the fix | Required result |
 | --- | --- | --- |
 | [Close a filter](validation/host/tests/native/closed_filters.rs) after 512 frames of a half-scale signal | Lowpass2 held 0.346 at an extreme tightness setting. XLowpass repeated an alternating 0.364 at 44.1 kHz. | The last 512 of 16,384 silent frames peak below 0.0002 on both channels at 44.1 and 192 kHz. |
-| [Reopen a stage](validation/host/tests/native/idle_stages.rs) or [close a tape filter](validation/host/tests/native/tape_decay.rs) | Inactive poles could replay an earlier note. Tape emphasis could keep the last low band audible. | A long pause retires dormant stages. Endpoint changes let stored samples decay. |
+| [Reopen a stage](validation/host/tests/native/idle_stages.rs) or [close a tape filter](validation/host/tests/native/tape_decay.rs) | Inactive poles could replay stored audio. Tape emphasis could keep the last low band audible. | A long pause retires dormant stages. Endpoint changes let stored samples decay. |
 | [Start in silence, then drive the other channel](validation/host/tests/native/automation.rs) | Creature reached 0.997 on silence at maximum Drive and Depth. Distance2 produced a 0.123 offset at maximum settings. | The silent channel stays below `1e-7` in both precisions. |
 | [Overload Thunder](validation/host/tests/native/automation.rs) and [Galactic2](plugins/galactic2/src/lib.rs) | Extreme input sent a cubic resonator or feedback filter out of range. | The internal histories stay finite and recover on silence. |
 | [Repeat an AU value](au/src/kernel.rs) or [schedule VST3 bypass](vst3/src/engine.rs) during a BiquadPlus sweep | A future event shortened the smoothing interval and changed earlier samples. | The wet signal matches an uninterrupted render until an actual control change. |

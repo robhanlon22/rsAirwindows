@@ -158,3 +158,9 @@ When fixing a bug, update the [provenance ledger](validation/PROVENANCE.md)
 and [CSV](validation/provenance.csv). Reuse an ID for the same cause in
 another effect. For a new cause, assign the next ID in its category and
 link the source, test or pull request. Keep the coverage and totals current.
+
+Describe the failure mechanism in the ledger and the audible effect in the
+manual and changelog. In validation reports, name the test signal. For
+example, a filter can retain its state during bypass and replay old audio
+when reactivated. Use musical terms such as “note” for listening examples,
+named controls and processors that actually use them.
