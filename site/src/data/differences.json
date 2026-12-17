@@ -3490,5 +3490,44 @@
       "CStrip"
     ],
     "note": "Boosting Treble could let a short, bright click through a closed gate. The EQ now uses only audio that passed the gate."
+  },
+  {
+    "records": [
+      "U035",
+      "I014"
+    ],
+    "effects": [
+      "ConsoleHBuss",
+      "ConsoleX2Buss",
+      "ConsoleX2Channel"
+    ],
+    "note": "After leaving Thresh at 1, lowering it could mute the start of a quiet sound on either channel. The compressor now drops old gain reduction after 2,048 bypassed frames or repeated brief changes during silence on both inputs."
+  },
+  {
+    "records": [
+      "U029"
+    ],
+    "effects": [
+      "PurestSquish"
+    ],
+    "note": "Lowering BassBlm to or near zero could keep one side much quieter even after silence. Each detector now lets go of its earlier bass estimate as its cutoff falls below about 2 Hz."
+  },
+  {
+    "records": [
+      "U165"
+    ],
+    "effects": [
+      "ShortBuss"
+    ],
+    "note": "High positive ShortBs could turn a steady loud input into a much louder, one-sided signal. The feedback now preserves polarity. Reverse drive also handles large alternating peaks without amplifying them on each pass."
+  },
+  {
+    "records": [
+      "U159"
+    ],
+    "effects": [
+      "ShortBuss"
+    ],
+    "note": "Returning ShortBs to zero could leave audible distortion for several seconds. The earlier coloration now fades quickly around center."
   }
 ]

@@ -81,6 +81,47 @@ fn console_tape(host: &mut Offline<'_>) {
     }
 }
 
+// A previous loud left input must not suppress a quiet right input after
+// a long compressor bypass. Short gaps retain completed detector windows.
+fn linked_console_detector(host: &mut Offline<'_>) {
+    let name = host.desc.name;
+    let channel = name == "ConsoleX2Channel";
+    let (level, blocks) = if channel { (0.25, 16) } else { (0.75, 4) };
+    let mut edits = vec![("Thresh", 0.25)];
+    if channel {
+        edits.push(("Attack", 0.875));
+    }
+    let on = settings(host.desc, &edits);
+    edits[0].1 = 1.;
+    let off = settings(host.desc, &edits);
+    let mut response = |input, frames, cycles| {
+        host.reset();
+        for _ in 0..blocks {
+            host.render(&on, &mut [input; 1024], &mut [0.; 1024]);
+        }
+        for _ in 0..cycles {
+            host.render(&off, &mut [0.; 1023], &mut [0.; 1023]);
+            host.render(&on, &mut [0.], &mut [0.]);
+        }
+        for start in (0..frames).step_by(1024) {
+            console_block(host, &off, 0., (frames - start).min(1024));
+        }
+        let mut right = [0.01];
+        host.render(&on, &mut [0.], &mut right);
+        right[0]
+    };
+    let short = response(level, 2047, 0);
+    assert!(short.abs() < 1e-6, "{name} lost short compression {short}");
+    for (frames, cycles) in [(2048, 0), (0, 64)] {
+        let fresh = response(0., frames, cycles);
+        let resumed = response(level, frames, cycles);
+        assert!(
+            fresh > 0.01 && (resumed - fresh).abs() < 1e-6,
+            "{name} {frames} frames {cycles} cycles: right {resumed} vs {fresh}"
+        );
+    }
+}
+
 #[test]
 fn quiet_console_stages_retire_even_with_one_frame_returns() {
     for name in [
@@ -100,6 +141,9 @@ fn quiet_console_stages_retire_even_with_one_frame_returns() {
             if host.rate == 96_000. {
                 console_tape(host);
                 return;
+            }
+            if matches!(name, "ConsoleHBuss" | "ConsoleX2Buss" | "ConsoleX2Channel") {
+                linked_console_detector(host);
             }
             let tone = if name.starts_with("ConsoleH") {
                 "Low"
@@ -367,4 +411,29 @@ fn sparse_depth_changes_release_the_silent_channel() {
             }
         });
     }
+}
+
+#[test]
+fn purest_squish_releases_bass_estimates_when_bass_bloom_falls() {
+    super::check_formats("PurestSquish", |host| {
+        for bass in [0., 0.067, 0.1] {
+            host.reset();
+            host.render(&[1.; 4], &mut [0.25; 6], &mut [0.; 6]);
+            for _ in 0..64 {
+                host.render(&[1., bass, 1., 1.], &mut [0.; 1024], &mut [0.; 1024]);
+            }
+            let mut left = [0.01];
+            let mut right = left;
+            host.render(&[1.; 4], &mut left, &mut right);
+            // At high rates there can still be a small amount of
+            // ordinary gain reduction from the original six samples.
+            assert!(
+                right[0] > 0.16 && (left[0] / right[0] - 1.).abs() < 0.03,
+                "{} Hz BassBlm {bass} left {} vs right {}",
+                host.rate,
+                left[0],
+                right[0]
+            );
+        }
+    });
 }

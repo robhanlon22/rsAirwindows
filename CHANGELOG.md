@@ -6,6 +6,12 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **ShortBuss** could turn a loud, steady input into a much louder, one-sided signal at high positive ShortBs. The feedback now preserves polarity, including during overload on the reverse setting. Returning ShortBs to zero also lets the old distortion fade. Positive settings can still raise peaks above full scale.
+
+- **ConsoleHBuss, ConsoleX2Buss and ConsoleX2Channel** could suppress both channels when you lowered Thresh after leaving it at 1. A long bypass or repeated brief changes during silence now clear the old gain reduction. Short bypasses retain it.
+
+- **PurestSquish** could leave one side of a stereo signal much quieter after lowering BassBlm to or near zero. The old bass estimate now releases as the detector cutoff approaches zero.
+
 - **Creature** could produce a loud burst in silence when you repeatedly lowered and restored Depth at high Drive. After 2,048 quiet samples, the stages skipped on that channel now forget the old signal.
 
 - **Pear, Pear2, AverMatrix and EverySlew** could bring back an earlier sound when you raised Poles or Depth after briefly returning to higher settings during silence. Short changes still keep the filter tail.
