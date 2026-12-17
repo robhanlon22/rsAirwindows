@@ -46,7 +46,7 @@ impl Kernel<4> for State {
                     let frequency = (base + sample.abs() * (hardness - 0.5)).clamp(0., limit);
                     let feedback = frequency * (1. - resonance) + resonance;
                     // Hardness can close a pole for just part of a waveform.
-                    // Release old notes only when the control also closes.
+                    // Damp the stored state only if the cutoff control also closes.
                     if base < math::NEAR_DC {
                         pole.release_near_dc(base.max(frequency));
                     }

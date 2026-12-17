@@ -94,8 +94,8 @@ impl StereoSilence {
         debug_assert_eq!(left.len(), right.len());
         if self.needs_scan([left, right]) {
             for (l, r) in left.iter_mut().zip(right) {
-                let resting = self.count_frame([*l, *r]).map(|n| n != 0);
-                process(l, r, resting);
+                let past_hold = self.count_frame([*l, *r]).map(|n| n != 0);
+                process(l, r, past_hold);
             }
         } else {
             for (l, r) in left.iter_mut().zip(right) {
@@ -122,8 +122,8 @@ impl StereoSilence {
 pub struct Idle(usize);
 
 impl Idle {
-    /// True on the first active block after the old state has expired.
-    pub fn resumed(&mut self, enabled: bool, frames: usize) -> bool {
+    /// Count inactive frames. Return true only on reactivation after at least 2,048 frames.
+    pub fn expired_on_resume(&mut self, enabled: bool, frames: usize) -> bool {
         if enabled {
             self.visit(0, 0)
         } else {
@@ -154,7 +154,7 @@ impl TapIdle {
     #[must_use]
     #[inline]
     pub fn retire(&mut self, active: bool, frames: usize, quiet: [usize; 2]) -> [bool; 2] {
-        let reset = self.idle.resumed(active, frames);
+        let reset = self.idle.expired_on_resume(active, frames);
         if active {
             for (armed, elapsed) in self.armed.iter_mut().zip(quiet) {
                 *armed = elapsed < frames || (!reset && *armed);
@@ -199,7 +199,7 @@ impl Resume {
 impl DampedIdle {
     #[inline]
     pub fn advance(&mut self, enabled: bool, frames: usize, quiet: [usize; 2]) -> Resume {
-        let reset = self.idle.resumed(enabled, frames);
+        let reset = self.idle.expired_on_resume(enabled, frames);
         self.transition(enabled, quiet, reset)
     }
 
@@ -214,7 +214,7 @@ impl DampedIdle {
         quiet: [usize; 2],
         mut release: impl FnMut(usize, f64),
     ) {
-        let reset = updates.resumed(&mut self.idle, enabled);
+        let reset = updates.expired_on_resume(&mut self.idle, enabled);
         if enabled && !updates.has_tick() {
             return;
         }
@@ -250,7 +250,7 @@ pub fn count(levels: &[f64]) -> usize {
 }
 
 /// History survives short depth changes. After 2,048 idle frames, reopening
-/// the stage would replay part of an earlier note. Track each falling edge
+/// a stage could replay stale audio. Track each falling edge
 /// separately so modulating one stage does not keep deeper stages alive.
 #[derive(Debug)]
 pub struct Depth<const N: usize> {
@@ -566,12 +566,12 @@ mod tests {
     #[test]
     fn bypass_ages_only_while_the_stage_is_disabled() {
         let mut history = Idle::default();
-        assert!(!history.resumed(false, 2047));
-        assert!(!history.resumed(true, 4096));
-        assert!(!history.resumed(false, 2000));
-        assert!(!history.resumed(false, 48));
-        assert!(history.resumed(true, 1));
-        assert!(!history.resumed(true, 1));
+        assert!(!history.expired_on_resume(false, 2047));
+        assert!(!history.expired_on_resume(true, 4096));
+        assert!(!history.expired_on_resume(false, 2000));
+        assert!(!history.expired_on_resume(false, 48));
+        assert!(history.expired_on_resume(true, 1));
+        assert!(!history.expired_on_resume(true, 1));
     }
 
     #[test]
@@ -588,7 +588,7 @@ mod tests {
     }
 
     #[test]
-    fn a_short_gap_preserves_a_note_but_a_long_gap_forgets_it() {
+    fn inactive_stages_reset_after_2048_frames() {
         for frames in [1, 2047, 2048, 4096] {
             let mut depth = Depth::default();
             let mut stages = [0; 3];
@@ -617,9 +617,9 @@ mod tests {
                     r[i] = -0.25;
                 }
             }
-            by_block.visit(&mut l, &mut r, |left, right, resting| {
+            by_block.visit(&mut l, &mut r, |left, right, past_hold| {
                 assert_eq!(
-                    resting,
+                    past_hold,
                     clock.count_frame([*left, *right]).map(|n| n > 0),
                     "frame {at}"
                 );

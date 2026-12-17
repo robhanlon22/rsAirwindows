@@ -1,4 +1,4 @@
-//! A control move at the end of a note must not magnify old filter or
+//! Changing a control as input stops must not magnify old filter or
 //! delay samples. Exercise the two channels with different spectra.
 use super::{find, load_small};
 use airwindows_host::Vst3;
@@ -55,7 +55,7 @@ fn check_tail(name: &str, control: &str, limit: f64) {
 }
 
 #[test]
-fn changing_drive_does_not_amplify_a_delayed_note() {
+fn changing_drive_does_not_amplify_buffered_audio() {
     for name in [
         "Discontinuity",
         "Distance3",

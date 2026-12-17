@@ -610,14 +610,14 @@ mod tests {
     }
 
     #[test]
-    fn a_new_tape_peak_cannot_find_the_old_note_on_the_quiet_side() {
+    fn tape_delay_discards_stale_samples_on_the_quiet_channel() {
         let mut tape = Tape::default();
         let mut reference = Tape::default();
         let mut silence = crate::stages::StereoSilence::default();
         let mut block = |more, frames, left| {
             let in_progress = [left; 1024];
-            let playing = [-0.125; 1024];
-            let quiet = silence.count_block([&in_progress[..frames], &playing[..frames]]);
+            let active_right = [-0.125; 1024];
+            let quiet = silence.count_block([&in_progress[..frames], &active_right[..frames]]);
             let scale = 96_000. / 44_100.;
             let settings = tape.prepare(1., more, scale, frames, quiet);
             let live = reference.prepare(1., more, scale, frames, [0; 2]);

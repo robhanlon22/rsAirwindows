@@ -58,7 +58,7 @@ fn window_changes_never_move_the_audio_or_lose_the_first_sample() {
 }
 
 #[test]
-fn a_disabled_surface_or_shorter_window_cannot_store_a_note() {
+fn restoring_surface_or_window_length_does_not_replay_stale_audio() {
     let mut p = load_small(find("DeCrackle"));
     for process in [Vst3::process, Vst3::process_f32] {
         for rate in [44100., 192000.] {
@@ -110,7 +110,7 @@ fn surface_treats_both_polarities_as_equally_loud() {
 }
 
 #[test]
-fn maximum_window_removes_a_click_and_returns_to_normal() {
+fn maximum_window_attenuates_the_click_and_passes_the_later_pulse() {
     let mut p = load_small(find("DeCrackle"));
     for process in [Vst3::process, Vst3::process_f32] {
         for rate in [44100., 192000.] {
@@ -146,7 +146,7 @@ fn leaving_click_monitor_does_not_send_a_removed_click_through_surface() {
     for process in [Vst3::process, Vst3::process_f32] {
         for rate in [44100., 96000., 192000.] {
             for window in [0., 0.5, 1.] {
-                let [heard, monitored] = [1., 0.].map(|wet| {
+                let [processed, monitored] = [1., 0.].map(|wet| {
                     p.reset();
                     let mut left = [0.; 1024];
                     let mut right = left;
@@ -168,8 +168,8 @@ fn leaving_click_monitor_does_not_send_a_removed_click_through_surface() {
                     );
                     (left[after - 1], left[after..].to_vec())
                 });
-                assert_ne!(heard.0, monitored.0);
-                for (a, b) in heard.1.into_iter().zip(monitored.1) {
+                assert_ne!(processed.0, monitored.0);
+                for (a, b) in processed.1.into_iter().zip(monitored.1) {
                     assert_eq!(a, b, "{rate} Hz at Window {window}");
                 }
             }

@@ -91,7 +91,7 @@ impl<const N: usize> PearChain<N> {
     ) -> [f64; 2] {
         // Count actual network ticks. Derez can skip many host samples.
         let enabled = frequency < 1.0;
-        let restart = self.idle.resumed(enabled, 1);
+        let restart = self.idle.expired_on_resume(enabled, 1);
         if !enabled {
             self.release_quiet_channels(frame);
             return frame;

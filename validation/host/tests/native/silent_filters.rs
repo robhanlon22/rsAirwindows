@@ -80,7 +80,7 @@ fn changing_tone_during_playback_does_not_overdrive_either_delay_head() {
 }
 
 #[test]
-fn opening_zregion2_bands_after_a_note_keeps_the_tail_quiet() {
+fn spreading_zregion2_bands_after_input_stops_limits_the_tail_peak() {
     let mut p = load_small(find("ZRegion2"));
     let settings = |first| [0.1, first, 1., 1., 1.];
     for render in [Vst3::process, Vst3::process_f32] {
@@ -132,7 +132,7 @@ fn moving_the_y_filters_cannot_excite_the_unconnected_channel() {
 }
 
 // Both inputs stay silent. Some cabinet models combine their two
-// channels, so a note on the left can legitimately reach the right.
+// channels, so left input can reach the right output.
 fn quiet_alternation(name: &str, rate: f64, first: (usize, &[f32]), second: (usize, &[f32])) {
     let mut p = load_small(find(name));
     let mut l = [0.; 384];
@@ -251,7 +251,7 @@ fn resonator_changes_do_not_amplify_the_silence_guard() {
 }
 
 #[test]
-fn resonator_changes_keep_a_quiet_note_audible_without_a_burst() {
+fn mid_bump_retuning_preserves_a_bounded_filter_tail() {
     let mut p = load_small(find("MidBump"));
     for render in [Vst3::process, Vst3::process_f32] {
         for band in [0, 3, 6] {
@@ -324,7 +324,7 @@ fn console_r_normalizes_gain_at_the_current_frequency_and_q() {
         defaults[1] = 0.;
         for render in [Vst3::process, Vst3::process_f32] {
             // Start from silence to isolate the gain on new input. In
-            // the low band, use just the tail of the preceding note.
+            // the low band, measure only the filter tail.
             for (index, n, omega, low, high) in [
                 (7, 1024, 1.9, 0.002, 0.005),
                 (10, 1024, 0.23, 0.008, 0.012),
@@ -363,7 +363,7 @@ fn console_r_normalizes_gain_at_the_current_frequency_and_q() {
 }
 
 #[test]
-fn moving_mute_while_slew_sonic_is_dry_keeps_the_paused_note() {
+fn changing_mute_with_bright_off_preserves_slew_sonic_filter_history() {
     let mut p = load_small(find("SlewSonic"));
     for render in [Vst3::process, Vst3::process_f32] {
         for bright in [0.25, 0.5, 1.] {
@@ -413,7 +413,7 @@ fn alternating_tone_cannot_drive_an_idle_amp_cabinet() {
 }
 
 #[test]
-fn opening_the_power_stage_after_a_quiet_note_is_independent_of_block_splits() {
+fn opening_the_power_stage_after_quiet_input_is_independent_of_block_splits() {
     for name in ["FireAmp", "LeadAmp"] {
         let mut p = load_small(find(name));
         for render in [Vst3::process, Vst3::process_f32] {
@@ -617,7 +617,7 @@ fn high_gain_amps_and_output_stages_keep_the_input_guard_quiet() {
     channel[16] = 0.5; // Centered pan
     let mut pre = [1.0; 17];
     pre[15] = 0.0;
-    // Test both channels at rest. Some cabinets intentionally crossfeed.
+    // Send silence to both channels. Some cabinets intentionally crossfeed.
     for (name, settings) in [
         ("Density", &[1.0, 0.01, 1.0, 1.0][..]),
         ("Density2", &[1.0, 0.01, 1.0, 1.0]),
@@ -658,7 +658,7 @@ fn high_gain_amps_and_output_stages_keep_the_input_guard_quiet() {
                 render(&mut p, rate, settings, &mut l, &mut r);
                 assert!(
                     l.iter().any(|x| x.abs() > 1e-4),
-                    "{name} lost the note at {rate} Hz"
+                    "{name} suppressed the test signal at {rate} Hz"
                 );
             }
         }

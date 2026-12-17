@@ -2,7 +2,7 @@
 //!
 //! With zero input the first output is z1. The second depends on
 //! both z1 and z2. Changing frequency or Q while reusing both numbers
-//! can turn a quiet note into a much larger one. In the coordinates of
+//! can amplify the filter tail. In the coordinates of
 //! the normalized trapezoidal integrators, z1 is a projection and
 //! z2 = along * z1 + across * quadrature. Rotate both projections into
 //! the new basis, keeping their length or reducing it on a gain cut.

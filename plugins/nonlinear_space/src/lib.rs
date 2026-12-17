@@ -223,7 +223,7 @@ impl Tone {
 }
 
 /// The original scaled the sum of the previous host buffer. Measure a
-/// fixed number of frames so the same note always drives the same decay.
+/// fixed number of frames so decay is independent of the host buffer size.
 /// A 256-frame host retains its original feedback curve and update timing.
 #[derive(Default)]
 struct Detector {

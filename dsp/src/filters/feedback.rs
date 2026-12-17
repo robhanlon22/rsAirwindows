@@ -52,7 +52,7 @@ impl Feedback {
         // The overlap of the half angles approaches one on smooth
         // sweeps and vanishes for opposite ends of the spectrum.
         // This keeps a repeated input from driving a different resonance
-        // with the full energy of the previous note at each switch.
+        // with all the energy stored at the previous tuning.
         // The same state rings longer as |b2| approaches one. Each
         // silent step loses (1 - b2²) * z1², so the remaining sum of
         // squared outputs is the state energy divided by 1 - b2².

@@ -91,13 +91,13 @@ fn parameter_value(prefix: &str, rate: u32, block: u16, p: u16, fixed: &[f32]) -
             4 | 5 => 0.5,
             _ => 1.,
         },
-        // Change Notch to Bandpass immediately after a hit.
+        // Switch from Notch to Bandpass after the right-channel impulse.
         48_000 if prefix == "type" => match p {
             0 if block == 8 => 0.625,
             1 => 0.,
             _ => 1.,
         },
-        // Put one hit near the far end of the predelay. Open the
+        // Put an impulse near the end of the predelay. Open the
         // room after more than two spans at the shortest setting.
         48_000 if prefix == "space" => match p {
             0 => f32::from(!(2..12).contains(&block)),
@@ -146,8 +146,8 @@ fn parameter_value(prefix: &str, rate: u32, block: u16, p: u16, fixed: &[f32]) -
             _ => 1.,
         },
         44_100 => -1.0, // Tell the reference host to keep constructor defaults.
-        // Move into the near-dry resonance while the signal
-        // is playing. Keep it there across the quiet hold.
+        // Select the near-dry resonance before the input stops.
+        // Keep it there across the quiet hold.
         96_000 if prefix == "aura" && block >= 8 => {
             if p == 0 {
                 1.
@@ -166,7 +166,7 @@ fn parameter_value(prefix: &str, rate: u32, block: u16, p: u16, fixed: &[f32]) -
             _ => 1.,
         },
         // Disable compression during the tone and re-enable
-        // the detector at a low setting before the quiet hit.
+        // the detector at a low setting before the low-level probe.
         96_000 if prefix == "overheads" && p == 0 => match block {
             0..5 => 1.,
             5 | 6 => 0.,
@@ -321,7 +321,7 @@ fn input_sample(prefix: &str, rate: u32, block: u16, i: u32, channel: u32) -> f6
         (0, 0) => 1.13,
         (3, 1) => -0.87,
         // One release frame follows the 2,048 quiet
-        // frames, then a hit while the block continues.
+        // frames, then a bipolar stereo probe in the same block.
         (3200..=5248, _) if prefix == "overheads" && rate == 96_000 => {
             if channel == 0 {
                 2.0f64.powi(-24)
@@ -345,7 +345,7 @@ fn input_sample(prefix: &str, rate: u32, block: u16, i: u32, channel: u32) -> f6
 fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -> io::Result<()> {
     let rates = u32::try_from(RATES.len()).map_err(io::Error::other)?;
     for (case, rate) in RATES.into_iter().enumerate() {
-        // Feed one hit at minimum predelay, wait beyond two complete
+        // Send an impulse at minimum predelay, wait beyond two complete
         // storage spans and open the line for another 36,864 frames.
         let plate = matches!(prefix, "plate" | "modplate") && rate == 48_000;
         let derez = slow_tank(prefix, rate);
@@ -354,7 +354,7 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
             blocks.extend(std::iter::repeat_n(2048, 64 + 18));
             blocks
         } else if derez.is_some() {
-            // First move a hit beyond the shortened delay, then slow
+            // First move an impulse beyond the shortened delay, then slow
             // the clock for four windows and reopen for one full lap.
             let mut blocks = vec![2048, 2048, 24, 1];
             blocks.extend(std::iter::repeat_n(2048, 64));

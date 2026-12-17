@@ -99,8 +99,8 @@ struct Bands {
 
 impl Bands {
     fn prepare(&mut self, updates: resample::Updates, levels: &[f64; 8], quiet: [usize; 2]) {
-        // Keep the odd/even selection and phase counters. Only the
-        // captured audio belongs to the old note.
+        // Clear stale band samples without resetting the odd/even
+        // selection or phase counters.
         let phases: [&mut [Frame]; 8] = [
             &mut self.hiss.phases,
             &mut self.glitter.phases,

@@ -1473,7 +1473,7 @@ fn levels(name: &str) -> &'static [Edit] {
             "//begin Left",
         )],
         // The small-signal gain of each new stage is -2 at DC. The input
-        // has its own trim, but the earlier note is already in the filters.
+        // has its own trim, but the stored filter state still reflects the old trim.
         "SubTight" => &[
             (
                 "double inputSampleR = *in2;",

@@ -120,7 +120,7 @@ const DECKS: &[&str] = &[
 ];
 
 #[test]
-fn changing_head_frequency_does_not_turn_dc_into_a_note() {
+fn retuning_the_head_bump_limits_ringing_on_constant_input() {
     for name in std::iter::once("DubSub2").chain(DECKS.iter().copied()) {
         let desc = find(name);
         let mut effect = load_small(desc);
@@ -174,7 +174,7 @@ fn changing_head_frequency_does_not_turn_dc_into_a_note() {
 }
 
 #[test]
-fn flutter_cannot_read_a_note_from_before_the_pause() {
+fn resuming_flutter_after_silence_does_not_replay_old_samples() {
     check(DECKS, &[("Flutter", 1.0, 0.0)]);
 }
 
@@ -184,7 +184,7 @@ fn neutral_bias_lets_the_slew_history_expire() {
 }
 
 #[test]
-fn reopening_the_head_bump_cannot_replay_the_previous_note() {
+fn restoring_head_bump_after_silence_does_not_replay_stale_audio() {
     check(DECKS, &[("HeadBmp", 0.8, 0.0)]);
 }
 

@@ -1,4 +1,4 @@
-//! Loaded controls must take effect on the first note in a session.
+//! Check the initial output and its dependence on the first buffer size.
 use super::{find, load};
 use airwindows_dsp::Metadata;
 use airwindows_host::Vst3;
@@ -86,7 +86,7 @@ fn a_muted_preset_keeps_the_first_buffer_quiet() {
 }
 
 #[test]
-fn pan_and_fader_are_at_their_targets_from_the_first_sample() {
+fn console_startup_with_pan_and_fader_settings_matches_across_block_sizes() {
     for name in CONSOLES {
         let d = find(name);
         let mut controls = settings(d);
@@ -115,7 +115,7 @@ fn compare_block_sizes(d: &Metadata, controls: &[f32]) {
 }
 
 #[test]
-fn a_non_default_patch_starts_at_the_loaded_values() {
+fn nondefault_preset_startup_matches_across_block_sizes() {
     for name in [
         "AngleFilter",
         "ChimeyGuitar",
@@ -144,7 +144,7 @@ fn a_non_default_patch_starts_at_the_loaded_values() {
 }
 
 #[test]
-fn zero_output_and_full_reverb_do_not_leak_the_first_dry_note() {
+fn muted_outputs_and_fully_wet_galactic2_start_without_dry_leakage() {
     for name in [
         "Dattorro",
         "Donut",

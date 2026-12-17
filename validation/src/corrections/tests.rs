@@ -844,7 +844,7 @@ fn preponderant_needs_all_three_bands_in_both_precision_paths() {
     method.push('}');
     let mut source = paths(name, &method, &method);
     apply_corrections(name, &mut source).unwrap();
-    assert_eq!(source.matches("if (!rest").count(), 4);
+    assert_eq!(source.matches("if (!bandsQuiet").count(), 4);
     assert_eq!(source.matches("= bandpass(inputSample").count(), 12);
     let damaged = method.replace("biquadC[10]", "biquadC[8]");
     for mut source in [

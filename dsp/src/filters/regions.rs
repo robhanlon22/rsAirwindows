@@ -21,8 +21,8 @@ impl Band {
     }
 }
 
-// Work backwards through the five bands. A stored sample can pass through
-// four more gain stages after the controls change. Count each gain once.
+// Work backwards through the five bands. Stored audio can pass through four
+// more gain stages after the controls change. Count each gain once.
 fn carry_gain(
     [old_drive, old_compensation, old_frequency]: [f64; 3],
     [drive, compensation, frequency]: [f64; 3],

@@ -103,8 +103,8 @@ impl<T: Copy + Default> VariableDelay<T> {
 }
 
 /// Predelay and bass lines shorten as the tank clock slows. One write
-/// can take 2,001 host frames, so counting writes alone can preserve an
-/// abandoned hit for minutes.
+/// can take 2,001 host frames, so counting writes alone can preserve a
+/// sample in a skipped slot for minutes.
 #[derive(Debug)]
 pub(crate) struct CompensatedDelay<T> {
     line: Forward<T>,
@@ -320,8 +320,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_stretched_lap_keeps_the_active_delay_but_loses_a_skipped_hit() {
-        // Slot 100 holds a hit. Lower DeRez for a complete short
+    fn slow_clock_preserves_active_delay_slots_and_expires_skipped_slots() {
+        // Slot 100 holds the impulse. Lower DeRez for a complete short
         // lap, then raise it for only the tick on every 2,000th frame.
         // The head advances in the long line without wrapping again.
         for shorten in [true, false] {

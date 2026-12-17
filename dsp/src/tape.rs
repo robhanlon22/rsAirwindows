@@ -56,7 +56,7 @@ impl Bias {
 
     #[inline]
     pub fn process(&self, input: f64, history: &mut BiasHistory) -> f64 {
-        if history.idle.resumed(self.enabled, 1) {
+        if history.idle.expired_on_resume(self.enabled, 1) {
             *history = BiasHistory::default();
         }
         if !self.enabled {
@@ -142,7 +142,7 @@ pub struct HeadBump {
 
 impl HeadBump {
     fn tune(&mut self, amount: f32, frequency: f64, scale: f64, frames: usize) {
-        if self.idle.resumed(amount > 0.0, frames) {
+        if self.idle.expired_on_resume(amount > 0.0, frames) {
             *self = Self::default();
         }
         self.drive = f64::from(amount) * 0.1 / scale;

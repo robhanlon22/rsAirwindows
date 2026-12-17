@@ -250,20 +250,26 @@ pub struct Stereo {
 }
 
 impl Stereo {
-    /// A slow active clock may hold a note much longer than the timeout.
+    /// A slow active clock may hold a sample longer than the timeout.
     /// Return true only when the reducer resumes after a long bypass.
     pub fn prepare(&mut self, tone: &Tone, reducing: bool, frames: usize) -> bool {
-        if self.bright_idle.resumed(tone.bright.is_some(), frames) {
+        if self
+            .bright_idle
+            .expired_on_resume(tone.bright.is_some(), frames)
+        {
             for filter in self.pre.iter_mut().chain(&mut self.post) {
                 filter.bright = Quadratic::default();
             }
         }
-        if self.bass_idle.resumed(tone.bass.step > 0., frames) {
+        if self
+            .bass_idle
+            .expired_on_resume(tone.bass.step > 0., frames)
+        {
             for filter in self.pre.iter_mut().chain(&mut self.post) {
                 filter.bass = Quadratic::default();
             }
         }
-        let restart = self.reducer_idle.resumed(reducing, frames);
+        let restart = self.reducer_idle.expired_on_resume(reducing, frames);
         if restart {
             self.points = Default::default();
         }

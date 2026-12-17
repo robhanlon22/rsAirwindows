@@ -94,7 +94,7 @@ impl Kernel<5> for State {
 }
 
 #[test]
-fn rate_changes_do_not_sustain_a_single_hit() {
+fn impulse_response_decays_across_alternating_sample_rates() {
     airwindows_validation::checks::assert_rate_decay::<State, _>(
         &[0., 1., 0., 0., 1.],
         [(44_100, 3), (192_000, 9)],

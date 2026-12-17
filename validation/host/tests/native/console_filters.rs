@@ -39,7 +39,7 @@ fn offset_after_move(d: &Metadata, index: usize, highpass: bool, single: bool, t
     };
     let mut peak = 0.0f64;
     // Load the filter, lower the cutoff, wait for the controls to
-    // settle, then measure complete cycles of the following note.
+    // settle, then measure complete cycles of the test tone.
     for block in 0..104 {
         params[index] = match (highpass, block < 32) {
             (true, true) => 0.8,
@@ -56,7 +56,7 @@ fn offset_after_move(d: &Metadata, index: usize, highpass: bool, single: bool, t
             assert!(samples.iter().all(|x| x.is_finite()), "{}", d.name);
             let level = samples.iter().copied().map(f64::abs).fold(0., f64::max);
             if highpass && tone {
-                assert!(level > 0.01, "{} muted the next note", d.name);
+                assert!(level > 0.01, "{} suppressed the test tone", d.name);
                 let mean = samples.iter().sum::<f64>() / samples.len() as f64;
                 peak = peak.max(mean.abs());
             } else {
@@ -103,7 +103,7 @@ fn near_closed_filters_release_the_previous_level() {
 }
 
 #[test]
-fn restoring_console_x3_depth_does_not_replay_an_old_note() {
+fn restoring_console_x3_depth_does_not_replay_stale_audio() {
     for name in ["ConsoleX3", "ConsoleX3Mono"] {
         let d = find(name);
         for q in ["LowpasQ", "HipassQ"] {
@@ -156,9 +156,9 @@ fn fader(d: &Metadata) -> usize {
 }
 
 #[test]
-fn the_first_note_matches_the_same_note_after_silence() {
-    let mut hit = [0.; 256];
-    hit[0] = 0.125;
+fn initial_impulse_sample_matches_the_response_after_silence() {
+    let mut impulse = [0.; 256];
+    impulse[0] = 0.125;
     for name in SMOOTHED {
         let d = find(name);
         let smooth = d
@@ -176,11 +176,11 @@ fn the_first_note_matches_the_same_note_after_silence() {
                 for _ in 0..16 {
                     render(&mut fx, single, rate, &params, [0.; 256]);
                 }
-                let steady = render(&mut fx, single, rate, &params, hit);
+                let steady = render(&mut fx, single, rate, &params, impulse);
                 for speed in [0.0, 0.5, 1.0] {
                     params[smooth] = speed;
                     fx.reset();
-                    let cold = render(&mut fx, single, rate, &params, hit);
+                    let cold = render(&mut fx, single, rate, &params, impulse);
                     for ch in 0..2 {
                         let expected = steady[ch][0];
                         let result = cold[ch][0];
@@ -302,7 +302,7 @@ fn bypassed_lowpass_is_independent_of_depth() {
 }
 
 #[test]
-fn sparse_filter_depth_does_not_preserve_a_silent_note() {
+fn brief_returns_to_full_depth_allow_the_silent_channel_to_decay() {
     check_skipped_poles("AngleFilter", 3, &mut [0.5, 0.5, 1., 1.]);
     for name in ["ConsoleX3", "ConsoleX3Mono"] {
         let mut controls: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
@@ -343,7 +343,7 @@ fn check_skipped_poles(name: &str, index: usize, controls: &mut [f32]) {
         assert!(peak < 1e-6, "{name} control {index} replayed {peak}");
         assert!(
             block(1.0, 0.125, 1024) > 0.05,
-            "{name} control {index} lost the next note"
+            "{name} control {index} failed to pass the 0.125 input"
         );
     }
 }

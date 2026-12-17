@@ -6,13 +6,13 @@ fn infinity_damping_edits_do_not_amplify_silence() {
         check_rates(name, &[44_100.], |host| {
             let second = name == "Infinity2";
             let blocks = if second { 16_384 } else { 87_382 };
-            for hit in [0., 1e-6] {
+            for impulse_amplitude in [0., 1e-6] {
                 host.reset();
                 let mut peak = 0_f64;
                 for i in 0..blocks {
                     let mut left = [0.; 3];
                     if i == 0 {
-                        left[0] = hit;
+                        left[0] = impulse_amplitude;
                     }
                     let mut right = [0.; 3];
                     let damping = if i % 2 == 0 { 1. } else { 0. };
@@ -26,8 +26,11 @@ fn infinity_damping_edits_do_not_amplify_silence() {
                         peak = peak.max(x.abs());
                     }
                 }
-                assert!(peak < 1e-6, "{name} grew to {peak} after {hit}");
-                if hit != 0. {
+                assert!(
+                    peak < 1e-6,
+                    "{name} grew to {peak} after {impulse_amplitude}"
+                );
+                if impulse_amplitude != 0. {
                     assert!(peak > 5e-8);
                 }
             }
@@ -99,7 +102,7 @@ fn check_room_history(host: &mut Offline<'_>) {
     }
 }
 
-// A single hit can remain in a slot just beyond a shortened delay.
+// An impulse can remain in a slot just beyond a shortened delay.
 // Subtract the matching silent run so the seeded noise cancels.
 fn plate_return(host: &mut Offline<'_>, bass: bool, pause: usize) -> f64 {
     let normal = [1., 0., 1., 0., 1.];
@@ -109,7 +112,7 @@ fn plate_return(host: &mut Offline<'_>, bass: bool, pause: usize) -> f64 {
     } else {
         (1, normal, [1., 0., 1., 1., 1.])
     };
-    let mut render = |strike| {
+    let mut render = |impulse_amplitude| {
         host.reset();
         let mut output = Vec::with_capacity(36 * 2048);
         for (stage, controls, frames) in
@@ -120,7 +123,7 @@ fn plate_return(host: &mut Offline<'_>, bass: bool, pause: usize) -> f64 {
                 let mut left = [0.; 1024];
                 let mut right = left;
                 if stage == 0 && start + n == prime {
-                    left[n - 1] = strike;
+                    left[n - 1] = impulse_amplitude;
                 }
                 host.render(&controls, &mut left[..n], &mut right[..n]);
                 if stage == 2 {
@@ -145,36 +148,36 @@ fn check_plate_predelay(host: &mut Offline<'_>) {
     assert!(old < 1e-6, "{name} predelay returned {old}");
 }
 
-// Lower DeRez after the hit has reached a predelay slot above
+// Lower DeRez after the impulse reaches a predelay slot above
 // the new length. Slow and then sparsely advance the tank clock.
-// Subtract the same run without a hit to cancel the noise guards.
+// Subtract the same run without the impulse to cancel the noise guards.
 fn check_slow_predelay<const N: usize>(host: &mut Offline<'_>, open: [f32; N], index: usize) {
     let name = host.desc.name;
     let mut slow = open;
     slow[index] = 0.;
-    let mut run = |hit, gap: usize, sparse| {
+    let mut run = |impulse_amplitude, gap: usize, sparse| {
         host.reset();
         let mut l = [0.; 399];
-        l[198] = hit;
+        l[198] = impulse_amplitude;
         host.render(&open, &mut l, &mut [0.; 399]);
-        let mut rest = |settings: &[f32], frames: usize| {
+        let mut render_silence = |settings: &[f32], frames: usize| {
             for start in (0..frames).step_by(1024) {
                 let n = (frames - start).min(1024);
                 host.render(settings, &mut [0.; 1024][..n], &mut [0.; 1024][..n]);
             }
         };
-        rest(&slow, 1);
-        rest(&slow, gap - 1);
+        render_silence(&slow, 1);
+        render_silence(&slow, gap - 1);
         if sparse {
             // One full-speed frame per 2,000 keeps the write head
             // moving in the long line without a wrap until after the read.
             for _ in 0..100 {
-                rest(&slow, 1);
-                rest(&slow, 1998);
-                rest(&open, 1);
+                render_silence(&slow, 1);
+                render_silence(&slow, 1998);
+                render_silence(&open, 1);
             }
         }
-        rest(&open, 1);
+        render_silence(&open, 1);
         let mut result = Vec::with_capacity(128 * 1024);
         for _ in 0..64 {
             let mut l = [0.; 1024];
@@ -198,7 +201,7 @@ fn check_slow_predelay<const N: usize>(host: &mut Offline<'_>, open: [f32; N], i
             .map(|(a, b)| (a - b).abs())
             .fold(0., f64::max);
         if gap == 300 {
-            assert!(peak > 1e-4, "{name} lost a recent hit");
+            assert!(peak > 1e-4, "{name} lost a recent impulse");
         } else {
             assert!(peak < 1e-6, "{name} returned {peak} after {gap} frames");
         }
@@ -215,7 +218,7 @@ fn early_reflections_keep_a_recent_predelay_through_clock_changes() {
 }
 
 #[test]
-fn modulated_plates_retain_recent_hits_and_retire_abandoned_delay_slots() {
+fn modulated_plates_preserve_recent_impulses_and_expire_skipped_slots() {
     for name in ["kPlate140", "kPlate240"] {
         check_rates(name, &[44_100.], |host| {
             check_plate_predelay(host);
@@ -303,18 +306,18 @@ fn check_plate_bias(host: &mut Offline<'_>) {
     }
 }
 
-// A sustaining room should keep a hit alive, not charge up from its own
-// noise floor. Dropping regeneration exposes the stored DC in some rooms.
+// At full feedback the impulse response should persist. With silent input
+// the noise guard can build up DC that appears when feedback drops.
 fn check_sustain(host: &mut Offline<'_>, controls: &mut [f32]) {
-    for (strike, delayed) in [(0., false), (0., true), (0.125, false)] {
+    for (impulse_amplitude, delayed) in [(0., false), (0., true), (0.125, false)] {
         host.reset();
         let mut tail = 0_f64;
         for block in 0..1032 {
             let mut l = [0.; 1024];
             let mut r = l;
             if block == 0 {
-                l[0] = strike;
-                r[0] = -strike;
+                l[0] = impulse_amplitude;
+                r[0] = -impulse_amplitude;
             }
             controls[1] = if (delayed && block < 4) || block >= 1024 {
                 0.
@@ -322,7 +325,7 @@ fn check_sustain(host: &mut Offline<'_>, controls: &mut [f32]) {
                 1.
             };
             host.render(controls, &mut l, &mut r);
-            if strike == 0. {
+            if impulse_amplitude == 0. {
                 assert!(
                     l.iter().chain(&r).all(|x| x.abs() < 1e-7),
                     "{} block {block}",
@@ -334,14 +337,14 @@ fn check_sustain(host: &mut Offline<'_>, controls: &mut [f32]) {
                 }
             }
         }
-        if strike != 0. {
+        if impulse_amplitude != 0. {
             assert!(tail > 0.0001, "{} {tail}", host.desc.name);
         }
     }
 }
 
 #[test]
-fn sustaining_coats_keep_the_hit_and_reject_input_bias() {
+fn coat_reverbs_sustain_an_impulse_without_building_dc_on_silence() {
     check_rates("CreamCoat", &[44_100.], |host| {
         check_sustain(host, &mut [0., 1., 1., 0., 1.]);
         check_slow_predelay(host, [0., 0., 1., 1., 1.], 2);
@@ -405,7 +408,7 @@ fn check_nonlinear_room(host: &mut Offline<'_>) {
 }
 
 #[test]
-fn a_room_overload_cannot_permanently_attenuate_the_next_note() {
+fn reverb_gain_recovers_after_overload() {
     check_rates("kCathedral", &[44_100.], |host| {
         check_overload(host, &[1.]);
     });
@@ -483,10 +486,10 @@ fn check_overload(host: &mut Offline<'_>, params: &[f32]) {
     };
     let before = measure(false);
     let after = measure(true);
-    for (fresh, played) in before.into_iter().zip(after) {
+    for (fresh, after_overload) in before.into_iter().zip(after) {
         assert!(
-            fresh > 0.01 && (played - fresh).abs() < fresh * 0.01,
-            "{name} {fresh} vs {played}"
+            fresh > 0.01 && (after_overload - fresh).abs() < fresh * 0.01,
+            "{name} {fresh} vs {after_overload}"
         );
     }
 }

@@ -46,8 +46,8 @@ pub fn check_storage(desc: &Descriptor, measure: impl FnOnce(&mut dyn FnMut())) 
 /// second half of the response inside the kernel, before host conversion.
 ///
 /// # Panics
-/// Panics on a nonfinite sample, an inaudible impulse or a tail above
-/// the calling filter's bound.
+/// Panics if a sample is nonfinite, the peak is at most `1e-4`, or the
+/// peak over the final 96 cycles reaches or exceeds `tail_limit`.
 pub fn assert_rate_decay<T: airwindows_dsp::Kernel<N>, const N: usize>(
     controls: &[f32; N],
     schedule: [(u32, usize); 2],
@@ -61,7 +61,7 @@ pub fn assert_rate_decay<T: airwindows_dsp::Kernel<N>, const N: usize>(
         let mut tail = 0.0_f64;
         for cycle in 0..192 {
             for (index, (rate, left, right)) in blocks.iter_mut().enumerate() {
-                // Stay above the denormal guard on both sides of the hit.
+                // Keep the baseline above the noise injection threshold.
                 left.fill(1e-20);
                 right.fill(1e-20);
                 if cycle == 0 && index == 0 {

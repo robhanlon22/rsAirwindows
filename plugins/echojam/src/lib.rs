@@ -100,14 +100,14 @@ impl Kernel<4> for State {
 
 #[test]
 fn full_resonance_holds_audio_without_building_dc_from_silence() {
-    for (hit, delayed) in [(0., false), (0.25, false), (0., true), (0.25, true)] {
+    for (impulse_amplitude, delayed) in [(0., false), (0.25, false), (0., true), (0.25, true)] {
         let mut state = State::default();
         let mut peak = 0_f64;
         for block in 0..64 {
             let mut l = [0.; 1024];
             let mut r = l;
             if block == 0 {
-                l[0] = hit;
+                l[0] = impulse_amplitude;
             }
             let regen = if delayed && block < 32 { 0. } else { 1. };
             state.render(
@@ -124,7 +124,7 @@ fn full_resonance_holds_audio_without_building_dc_from_silence() {
                 }
             }
         }
-        if hit == 0. || delayed {
+        if impulse_amplitude == 0. || delayed {
             assert_eq!(peak, 0.);
         } else {
             assert!(peak > 1e-5);

@@ -31,7 +31,7 @@ fn centered_pitch_returns_one_attack_across_a_full_window() {
 }
 
 #[test]
-fn widening_after_silence_cannot_recover_an_old_note() {
+fn widening_after_silence_does_not_restore_stale_audio() {
     for (name, start, control) in [
         ("GlitchShifter", &[0.5, 0.875, 0., 0., 1.][..], 2),
         ("TripleSpread", &[0.875, 0., 1.][..], 1),
@@ -124,12 +124,12 @@ fn glitch_shifter_tracks_the_displayed_interval_and_trim() {
             .enumerate()
             .filter(|(_, w)| w[0] < 0. && w[1] >= 0.)
             .map(|(index, w)| index as f64 - w[0] / (w[1] - w[0]));
-        let first = rises.next().expect("audible pitch");
+        let first = rises.next().expect("at least one rising zero crossing");
         let (periods, last) = rises.enumerate().last().expect("at least two rising edges");
         let actual = (periods + 1) as f64 * 48_000. / (last - first);
         assert!(
             (actual - expected_hz).abs() < 0.01,
-            "note {note}, trim {trim}: {actual} Hz"
+            "Note {note}, Trim {trim}: {actual} Hz"
         );
     }
 }

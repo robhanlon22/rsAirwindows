@@ -82,13 +82,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn idle_bass_expires_only_on_the_resting_channel() {
+    fn idle_bass_expires_only_on_the_quiet_channel() {
         let mut state = State::default();
-        let mut hit = std::array::from_fn::<_, 256, _>(|i| {
+        let mut bass_tone = std::array::from_fn::<_, 256, _>(|i| {
             0.125 * ((i + 1) as f64 * std::f64::consts::TAU * 80. / 44100.).sin()
         });
-        let mut other = hit;
-        state.render(Precision::Double, 44100., &[1., 0.5], &mut hit, &mut other);
+        let mut other = bass_tone;
+        state.render(
+            Precision::Double,
+            44100.,
+            &[1., 0.5],
+            &mut bass_tone,
+            &mut other,
+        );
         let previous = state.sub[1][3];
         assert_ne!(previous, 0.);
         for gap in [1024, 1024, 1] {

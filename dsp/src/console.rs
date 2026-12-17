@@ -231,7 +231,7 @@ impl Servo {
             channels[ch].correct(input[ch], output[ch], self);
         }
         // Test the driven inputs, including the fader ramp. Upstream guard
-        // noise and float dither can remain at the input during a rest.
+        // noise and float dither can remain after the source stops.
         let quiet = input.map(|x| x.abs() < f64::from(f32::EPSILON));
         if quiet == [false, false] {
             for channel in channels {
@@ -251,7 +251,7 @@ impl ServoChannel {
     fn correct(&mut self, input: f64, output: f64, servo: &Servo) {
         let next = self.correction + (input - output);
         // Ignore a step the servo cannot follow. In particular a single
-        // extreme sample must not pin the correction on the next note.
+        // extreme sample must not pin the correction when normal levels return.
         if next.abs() <= servo.limit {
             self.correction = next;
         } else {

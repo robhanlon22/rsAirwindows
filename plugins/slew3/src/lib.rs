@@ -15,7 +15,7 @@ struct State {
     noise: noise::Stereo,
 }
 
-fn limit_acceleration(history: &mut [f64; 3], input: f64, threshold: f64) -> f64 {
+fn limit_weighted_slew(history: &mut [f64; 3], input: f64, threshold: f64) -> f64 {
     const OLD: f64 = 0.381966011250105;
     const NEW: f64 = 0.6180339887498949;
     let [a, b, c] = *history;
@@ -38,7 +38,7 @@ impl Kernel<1> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let frame = std::array::from_fn(|i| {
-                limit_acceleration(&mut self.history[i], input[i], threshold)
+                limit_weighted_slew(&mut self.history[i], input[i], threshold)
             });
             [*l, *r] = self.noise.output(frame, precision);
         }

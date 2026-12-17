@@ -195,6 +195,8 @@ pub fn dither(x: &mut f64, seed: u32, weight: f64) {
     *x += (f64::from(seed) - f64::from(i32::MAX)) * weight * float_dither_scale(*x);
 }
 
+/// Input magnitude below which the noise guard replaces a sample.
+/// This includes normal floating-point values as well as subnormals.
 pub const DENORMAL_THRESHOLD: f64 = 1.18e-23;
 
 /// Keep silence exact when even a tiny excitation can trigger an oscillator.

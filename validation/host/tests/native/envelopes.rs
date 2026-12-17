@@ -224,7 +224,7 @@ fn a_desk_retires_the_first_sample_like_any_other() {
         let mut p = load_small(find(name));
         for process in [Vst3::process, Vst3::process_f32] {
             // Two pulses, one detector window apart. Shift the right side
-            // by a frame so that only the left pulse hits the old wrap.
+            // by a frame so that only the left pulse falls on the old wrap point.
             for start in [0, capacity + 1, 2 * (capacity + 1)] {
                 p.reset();
                 let end = start + window;
@@ -346,7 +346,7 @@ fn cabs_size_automation_between_updates_does_not_touch_the_envelope() {
 }
 
 #[test]
-fn changing_supply_depth_during_silence_releases_the_last_note() {
+fn supply_window_changes_during_quiet_input_preserve_the_probe_level() {
     const LOW: f64 = 1. / 1073741824.;
     for (name, start, index, warm, frames) in [
         ("PowerSag", &[0.5, 0.][..], 1, 0.25, 4096),
@@ -432,7 +432,7 @@ fn inactive_logical4_stages_release_their_supply_history() {
                 [l[0], r[0]]
             };
             // Same gain lane. Only the first probe could retire the
-            // original note a second time after 64 turns of the old ring.
+            // original sample a second time after 64 turns of the old ring.
             for (a, b) in run(499 * 64 + 1).into_iter().zip(run(499 * 64 + 3)) {
                 assert!(
                     a.abs() > 0.01 && (a - b).abs() < 1e-6,

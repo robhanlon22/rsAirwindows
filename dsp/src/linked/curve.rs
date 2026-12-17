@@ -54,7 +54,7 @@ impl<const MAX_GAIN: u8> Follower<MAX_GAIN> {
         self.gain = frame.into_iter().fold(gain, |g, x| g + gain_delta(x));
         // The fifth-power update can round away near the gain floor.
         // Keep the ordinary hold until then. Only actual compression
-        // can cancel recovery, even if full gain would compress the hit.
+        // can cancel recovery, even if full gain would compress this sample.
         if self.gain <= 1.0 / 32.0 || self.recovery.is_some() {
             if self.gain >= maximum || math::peak(frame) > 0.25 {
                 self.recovery = None;
@@ -70,7 +70,7 @@ impl Follower<1> {
     /// Follow one return independently. Recover quickly only after the
     /// unattenuated tail has stayed below a 16-bit step. New material
     /// can keep a room ringing indefinitely, so allow a slow release
-    /// while a source is playing. A silent input leaves the tail alone.
+    /// while input is present. A silent input leaves the tail alone.
     #[inline]
     pub fn room_return(&mut self, sample: f64, trim: f64, dry: [f64; 2]) -> f64 {
         const QUIET: f64 = 1.0 / 32768.0;
@@ -100,10 +100,10 @@ mod tests {
     use crate::stages::HISTORY_FRAMES;
 
     #[test]
-    fn a_quiet_note_is_not_locked_at_the_gain_floor() {
-        for hit in [1.071, 1.1] {
+    fn gain_recovers_from_the_floor_under_constant_low_input() {
+        for peak in [1.071, 1.1] {
             let mut stage = Follower::<2>::default();
-            stage.apply([hit; 2]);
+            stage.apply([peak; 2]);
             let first = stage.apply([0.03125; 2])[0];
             assert!(first < 0.0003);
             for _ in 1..HISTORY_FRAMES {
@@ -133,9 +133,9 @@ mod tests {
             for _ in 1..HISTORY_FRAMES {
                 stage.apply([0.; 2]);
             }
-            let mut hit = [0.; 2];
-            hit[ch] = 128.;
-            assert_eq!(stage.apply(hit)[ch], 1.);
+            let mut overload = [0.; 2];
+            overload[ch] = 128.;
+            assert_eq!(stage.apply(overload)[ch], 1.);
         }
         for _ in 0..8192 {
             stage.apply([0.; 2]);
@@ -184,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn a_playing_source_can_keep_the_room_above_the_quiet_threshold() {
+    fn continuous_input_can_keep_the_reverb_above_the_release_threshold() {
         let mut stage = Follower::<1>::default();
         stage.room_return(8., 0.25, [8.; 2]);
         let mut last = 0.;

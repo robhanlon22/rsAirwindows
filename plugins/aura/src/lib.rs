@@ -13,7 +13,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 // Voicing spans ten samples. Dry/Wet adds at most one fractional tap.
 const TAPS: usize = 11;
-// Above this feedback, the alternating component can survive a long rest.
+// Above this feedback, the alternating component can persist during silence.
 const TAIL_LIMIT: f64 = 0.99;
 
 #[derive(Debug, Default)]

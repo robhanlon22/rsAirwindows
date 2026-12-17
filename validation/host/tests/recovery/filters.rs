@@ -21,7 +21,7 @@ fn check_crossover_tail(host: &mut Offline<'_>, close_to: Option<f32>) {
     let mut pos = 0;
     for block in 0..128 {
         let (controls, frames) = if let Some(low) = close_to {
-            // Boost Bass and close both low frequency controls at note-off.
+            // Boost Bass and close both low frequency controls as the input stops.
             let low = if block < 16 { 0.5 } else { low };
             ([0.5, 0.5, 0.5, 1., 0.5, 0.5, low, low], 1024)
         } else {
@@ -169,7 +169,7 @@ fn biquad2_sweeps_cannot_excite_resonance_from_silence() {
 }
 
 #[test]
-fn preponderant_does_not_pan_the_first_note_after_silence() {
+fn preponderant_preserves_channel_balance_on_identical_impulses_after_silence() {
     check_formats("Preponderant", |host| {
         for params in [[0.75, 0.25, 0.875, 0., 1.], [0.25, 0.5, 0.75, 0.5, 1.]] {
             let mut first = 0.;
@@ -193,9 +193,9 @@ fn preponderant_does_not_pan_the_first_note_after_silence() {
 }
 
 #[test]
-fn subtight_forgets_the_resting_channel_during_brief_slope_changes() {
+fn subtight_clears_stale_bass_on_the_quiet_channel_during_slope_changes() {
     check_formats("SubTight", |host| {
-        let mut render = |rest: bool| {
+        let mut render = |silence_left: bool| {
             host.reset();
             let tone =
                 |i: usize| 0.125 * ((i + 1) as f64 * std::f64::consts::TAU * 80. / host.rate).sin();
@@ -206,7 +206,7 @@ fn subtight_forgets_the_resting_channel_during_brief_slope_changes() {
             for _ in 0..4 {
                 host.render(
                     &[1., 0.49],
-                    &mut [if rest { 0. } else { 0.125 }; 1024],
+                    &mut [if silence_left { 0. } else { 0.125 }; 1024],
                     &mut [0.125; 1024],
                 );
                 let mut left = [0.];
@@ -229,7 +229,7 @@ fn subtight_forgets_the_resting_channel_during_brief_slope_changes() {
 }
 
 #[test]
-fn acceleration2_limit_edits_cannot_amplify_the_next_hit() {
+fn acceleration2_bounds_peaks_and_decay_during_rapid_limit_changes() {
     super::check_rates("Acceleration2", &[44_100., 48_000., 192_000.], |host| {
         let mut peak = 0_f64;
         for cycle in 0..32 {

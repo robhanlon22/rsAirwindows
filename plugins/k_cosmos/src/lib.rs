@@ -255,10 +255,10 @@ mod tests {
         for precision in [Precision::Single, Precision::Double] {
             for start in [29_998, 29_999] {
                 let mut state = State::default();
-                let mut block = |derez, frames, hit| {
+                let mut block = |derez, frames, inject_impulse| {
                     let mut left = vec![0.; frames];
                     let mut right = left.clone();
-                    if hit {
+                    if inject_impulse {
                         left[29_798] = 0.125;
                     }
                     state.render(

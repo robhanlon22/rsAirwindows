@@ -378,7 +378,7 @@ fn limit_console_correction(name: &str, source: &mut String) -> io::Result<()> {
     Ok(())
 }
 
-// The C++ host still clears the played suffix explicitly when the
+// The C++ host still explicitly clears the samples already read when the
 // selected delay changes. Each channel has its own switch statement.
 fn preserve_unchanged_delays(source: &mut String) -> io::Result<()> {
     for stage in 'A'..='Z' {

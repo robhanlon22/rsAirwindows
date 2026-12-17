@@ -29,7 +29,7 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify both rsPurestGain'
       <li>
         Find <code>PurestGain</code> in the <a href={catalog}>catalog</a>. Its{' '}
         <a href={api + 'struct.Metadata.html'}>metadata</a> lists the plug-in ID, ordered controls
-        and latency.
+        and the latency reported to the host for delay compensation.
       </li>
       <li>
         The <a href={source('plugins/purest_gain/src/metadata.rs')}>control declaration</a> sets the
@@ -69,10 +69,11 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify both rsPurestGain'
     <Copy command={bundles.join('\n')} />
     <p>
       When refactoring, record a VST3 baseline before editing the processor. Rebuild the bundles and
-      compare both precisions. For audio fixes, add a regression test and compare with the original
-      Airwindows code. The <a href={source('validation/README.md')}>comparison guide</a> covers both
-      workflows. The <a href={source('VALIDATION.md')}>validation record</a> lists the signals,
-      sample rates, known differences and limits of each comparison.
+      compare both processing precisions. The AU processes 32-bit float audio. VST3 supports both
+      32-bit and 64-bit float audio. For audio fixes, add a regression test and compare with the
+      original Airwindows code. The <a href={source('validation/README.md')}>comparison guide</a>{' '}
+      covers both workflows. The <a href={source('VALIDATION.md')}>validation record</a> lists the
+      signals, sample rates, known differences and limits of each comparison.
     </p>
 
     <h2 id="contributing">Contribute</h2>

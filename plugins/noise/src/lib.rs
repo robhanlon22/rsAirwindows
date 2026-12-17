@@ -22,7 +22,7 @@ struct Channel {
 }
 impl Channel {
     // Only the signal captured before HighCut moved needs extra damping.
-    // A small envelope can also close the filter during a quiet note.
+    // A low envelope can close the filter even while input continues.
     fn lower_cutoff(&mut self, target: f64) {
         if (target * self.surge).powf(5.0) >= math::NEAR_DC {
             return;

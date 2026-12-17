@@ -45,7 +45,7 @@ impl Tuning {
             Pass::Band => {
                 // Split the band-pass gain 1/Q between drive and pickup.
                 // With sqrt(Q) makeup gain the pickup then stays bounded
-                // even when resonance drops in the middle of a note.
+                // even if Q drops while the filter is ringing.
                 let level = resonance.sqrt();
                 drive = drive.map(|x| x / level);
                 let pickup = norm * scale / level;

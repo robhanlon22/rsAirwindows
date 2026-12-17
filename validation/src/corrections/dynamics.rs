@@ -182,19 +182,19 @@ fn logical(source: &mut String) -> io::Result<()> {
         auto resume = [&](int stage,int ch,unsigned quiet,double& supply,
                           double& avg,double& nvg,std::initializer_list<double*> gains) {
             unsigned& lapse=idle[stage-1][ch];
-            unsigned& skipped=missed[stage-1][ch];
+            unsigned& skippedQuietFrames=missed[stage-1][ch];
             if(ratioselector<stage) {
                 lapse=std::min(2048u,lapse+1);
-                if(quiet>2048) skipped=std::min(2048u,skipped+1);
+                if(quiet>2048) skippedQuietFrames=std::min(2048u,skippedQuietFrames+1);
             } else if(lapse) {
                 if(lapse>=2048) supply=0.;
-                double retained=lapse>=2048 ? 0. : pow(127./128.,skipped);
+                double retained=lapse>=2048 ? 0. : pow(127./128.,skippedQuietFrames);
                 if(retained!=1.) {
                     avg*=retained;
                     nvg*=retained;
                     for(double* value:gains) *value=1.+(*value-1.)*retained;
                 }
-                lapse=skipped=0;
+                lapse=skippedQuietFrames=0;
             }
         };
     ",
@@ -278,7 +278,7 @@ fn balance(source: &mut String) -> io::Result<()> {
             &update,
             1,
             &format!(
-                "const bool rest{ch} = fabs(*{input}) < 1.18e-23 &&
+                "const bool bandsQuiet{ch} = fabs(*{input}) < 1.18e-23 &&
                  bassTrack{ch}<=quickness{ch} && midTrack{ch}<=quickness{ch} &&
                  highTrack{ch}<=quickness{ch};
              {update}"
@@ -291,7 +291,7 @@ fn balance(source: &mut String) -> io::Result<()> {
             source,
             &first,
             1,
-            &format!("if (!rest{ch}) {{ {first}"),
+            &format!("if (!bandsQuiet{ch}) {{ {first}"),
         )?;
         replace("Preponderant", source, &last, 1, &format!("}} {last}"))?;
     }

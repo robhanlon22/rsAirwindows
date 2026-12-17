@@ -85,7 +85,7 @@ Keep these tests offline. The first case changes a plug-in control at a constant
 
 ### Acceleration2
 
-At 44.1 kHz set Dry/Wet to 1. Repeat two frames at Limit 0 and one at Limit 1 for 32 cycles. Use two 0.125 impulses at frames 0 and 95 with 1e−20 between them. On a second channel use a 0.125 sine at 1 kHz. Hold Limit at 1 for a silent block after the test. The [native regression](validation/host/tests/recovery/filters.rs) compares AU and VST3 at float precision and checks double VST3 as well.
+At 44.1 kHz set Dry/Wet to 1. Repeat two frames at Limit 0 and one at Limit 1 for 32 cycles. Use two 0.125 impulses at frames 0 and 95 with 1e−20 between them. On a second channel use a 0.125 sine at 1 kHz. Then hold Limit at 1 and feed 1e−20 to both channels for 1,024 frames. The [native regression](validation/host/tests/recovery/filters.rs) compares AU and VST3 at float precision and checks double VST3 as well.
 
 | Double VST3 | Before | After |
 | --- | ---: | ---: |
@@ -137,7 +137,7 @@ To isolate the DSP, the [impulse tests](validation/src/checks.rs) call the kerne
 
 Use factory settings for the first three. For the last two set High, Mid and Bass or Low to 0, 1 and 0. The Rust tests also excite the lower crossover with 50 frames followed by 211. They check each precision before host conversion. No output limiter or gain correction is involved.
 
-PurestConsole2Channel and PurestConsole2Buss bypass their 30 kHz filters at the lower rates. Send one stereo hit at 0.125 at 96 kHz, then 65,536 frames at 44.1 kHz with both inputs at 1e−20. On returning to 96 kHz the first samples fell from 0.07717 and 0.09457 to below 1e−19.
+PurestConsole2Channel and PurestConsole2Buss bypass their 30 kHz filters at the lower rates. Send one stereo impulse at 0.125 at 96 kHz, then 65,536 frames at 44.1 kHz with both inputs at 1e−20. On returning to 96 kHz the first samples fell from 0.07717 and 0.09457 to below 1e−19.
 
 With Big at 0 and Wet at 1, Reverb reached 3.6233 on digital silence over 3,072 repetitions of one frame at 44.1 kHz and three at 192 kHz. The peak stayed below 5.45e−8 at Big 0, 0.5 and 1 in both precisions. The [kernel regression](plugins/reverb/src/lib.rs) inserts empty callbacks too.
 
@@ -145,7 +145,7 @@ With Big at 0 and Wet at 1, Reverb reached 3.6233 on digital silence over 3,072 
 
 At full wet with Regen and Low Cut at zero, set kChamberAR’s Input and Delay to 1. At 64 kHz send a left impulse of 0.5 on frame zero, then switch after 64,000 frames. Run three seconds at 44.1 kHz. Over the first 22,000 frames back at 64 kHz the peak fell from 0.1071 to below 3.33e−11. The [predelay tests](plugins/k_chamber_ar/src/lib.rs) check that increasing the length still returns a valid echo from the shorter lap.
 
-For kCathedral, ClearCoat and CloudCoat, compare two starts with the same number of room updates. At 96 kHz send a left 0.5 on frame 1 and render 9,329, 1,355 and 5 frames respectively. At 44.1 kHz put the hit at frame 0 and halve the frame counts, rounding down. Use a wet mix, the first Select setting and zero Sustain where available. Give both starts another 65,536 frames at 44.1 kHz. On the first frame at 96 kHz the absolute differences fell from 0.00414, 0.03108 and 0.06955 to below 1e−10. The [output average](dsp/src/reverb/render.rs) keeps the most recent direct sample.
+For kCathedral, ClearCoat and CloudCoat, compare two starts with the same number of room updates. At 96 kHz send a 0.5 impulse on the left at frame 1 and render 9,329, 1,355 and 5 frames respectively. At 44.1 kHz put the impulse at frame 0 and halve the frame counts, rounding down. Use a wet mix, the first Select setting and zero Sustain where available. Give both starts another 65,536 frames at 44.1 kHz. On the first frame at 96 kHz the absolute differences fell from 0.00414, 0.03108 and 0.06955 to below 1e−10. The [output average](dsp/src/reverb/render.rs) keeps the most recent direct sample.
 
 ### Internal clock changes
 
@@ -153,9 +153,9 @@ The [native room tests](validation/host/tests/recovery/reverb.rs) exercise the c
 
 - Across eight rooms and both precisions, all 128 short pauses of 300 frames preserved the previous peaks and onset times.
 - After 131,072 frames, residual peaks ranged from 0.000428 to 0.00436. All 128 differences now measure zero.
-- At 44.1 kHz, put the hit at frame 198 and lower resolution after 399 frames. Wait 2,001 or 18,009 frames. Give the room one full-resolution frame per 2,000 for 100 cycles. Peaks of 0.00186 to 0.00436 fell to zero in all 32 cases.
+- At 44.1 kHz, put the impulse at frame 198 and lower resolution after 399 frames. Wait 2,001 or 18,009 frames. Give the room one full-resolution frame per 2,000 for 100 cycles. Peaks of 0.00186 to 0.00436 fell to zero in all 32 cases.
 
-The [C++ comparison](validation/src/reference.rs) also strikes the reopened room at frame 135,193. With a full wet mix the first hit should expire and the second should be audible. The corrected references peaked between 0.00074 and 0.0044 after reopening. Use 132.3 kHz for kPlate140 and kPlate240 and 48 kHz for the other six. Setting the slow control to 0.0001 reaches the minimum step without converting infinity to an integer in the upstream code. The native tests include zero.
+The [C++ comparison](validation/src/reference.rs) sends a second impulse at frame 135,193 after restoring full resolution. At full wet gain the first impulse should have decayed and the second should produce a measurable response. The corrected references peaked between 0.00074 and 0.0044 after reopening. Use 132.3 kHz for kPlate140 and kPlate240 and 48 kHz for the other six. Setting the slow control to 0.0001 reaches the minimum step without converting infinity to an integer in the upstream code. The native tests include zero.
 
 A change exactly on a normal wrap must keep the completed lap. The [kCosmos regression](plugins/k_cosmos/src/lib.rs) moves Derez down for one frame on the wrap or immediately afterward. Both runs retained a peak of 0.003825. A [separate bass test](dsp/src/plate.rs) makes the same number of writes at two speeds and checks which bass samples remain in the buffer.
 
@@ -170,12 +170,12 @@ The [dynamics](validation/host/tests/recovery/dynamics.rs), [filters](validation
 | Preponderant | Left and right output for identical 0.125 impulses after 8,192 silent frames | 0.102698 and 0.039100 | 0.11071976 and 0.11071974 |
 | SubTight | Left output on the second return to Steep 0.5 | −0.025272 | −0.00000000246 |
 | ADT | Output at frames 4,789 and 4,790 after a glide to maximum A Delay | −0.002499 and 0.130195 | 0 and 0.122660 |
-| curve | Last magnitude of 65,536 alternating samples at ±0.03125 after a stereo hit at 2 | 0.00024414 | 0.03125 |
-| Recurve | Same probe after a hit at 1.1 | 0.00024414 | 0.0625 |
-| kCathedral | Peak of a 997 Hz probe after a hit at 64 and 882,000 silent frames | 0.00064576 | 0.086191 |
+| curve | Last magnitude of 65,536 alternating samples at ±0.03125 after a stereo impulse at 2 | 0.00024414 | 0.03125 |
+| Recurve | Same probe after an impulse at 1.1 | 0.00024414 | 0.0625 |
+| kCathedral | Peak of a 997 Hz probe after an impulse at 64 and 882,000 silent frames | 0.00064576 | 0.086191 |
 
 - Feed Smooth 1,024 frames alternating between ±0.03125 with all three controls at 1. Use either silence or a steady 0.125 during the release. A [processor test](plugins/smooth/src/lib.rs) also checks a sustained slew with a zero gain target.
-- Set Preponderant to 0.75, 0.25, 0.875, 0 and 1. The same hit on a fresh instance gives 0.110811 on both sides. The small drift during the pause comes from the original pull toward a common gain.
+- Set Preponderant to 0.75, 0.25, 0.875, 0 and 1. The same impulse on a fresh instance gives 0.110811 on both sides. The small drift during the pause comes from the original pull toward a common gain.
 - With SubTight at full Trim and Steep 0.5, feed the left channel 256 frames of an 80 Hz sine at 0.125 starting one sample past zero. Alternate 1,024 silent frames at Steep 0.49 with one at 0.5. Both builds give −0.067393 on the first return. The native test also keeps the right channel active.
 - Start ADT at 1, 0.95, 1, 0, 0.5 and 0.5. After one frame switch A Delay to 1, wait 32,768 frames and send a 0.25 impulse. Both voices now match a fresh instance at the destination. In a separate test, moving from 0.9885033 to 0.9293715 after the same wait gave the first echo at frame 3,600 after a glide and 3,573 after a direct start. Both now arrive at 3,573.
 
@@ -183,7 +183,7 @@ The [shared detector](dsp/src/linked/curve.rs) preserves the ordinary hold. Reco
 
 For kCathedral use full wet gain and a 32,768-frame sine at 0.0625. A fresh instance also peaked at 0.086191. Releasing the output gain while the old tail was still audible caused a second swell in a trial build. The faster release now waits for 2,048 consecutive returns at or below 1/32768 before trim. Each channel waits independently. The [native test](validation/host/tests/recovery/reverb.rs) checks the tail and the response to the next signal on both channels.
 
-A new source can keep the room ringing indefinitely. While either input exceeds 1/32768 in magnitude, the output detector can also recover slowly under the new material. After a hit at 128 and only 8,192 silent frames, feed the same continuous sine. In the fourteenth second, left and right peaks rose from 0.000321 and 0.000806 to 0.04193 and 0.10863.
+A new source can keep the room ringing indefinitely. While either input exceeds 1/32768 in magnitude, the output detector can also recover slowly under the new material. After an impulse at 128 and only 8,192 silent frames, feed the same continuous sine. In the fourteenth second, left and right peaks rose from 0.000321 and 0.000806 to 0.04193 and 0.10863.
 
 For kPlateA through kPlateD set the controls to 1, 0.5, 1, 0 and 1. Ramp both inputs from zero to −1.6 over 4,096 frames, hold for 4,096 more, send one sample at 6 and wait 100,000 silent frames. Peaks of the same sine rose from 0.00058–0.00177 to 0.07679–0.25170. The native test compares both channels against cold starts after 102,400 frames of silence.
 
@@ -220,7 +220,7 @@ The original Biquad2 sweep first exceeded 0.99 on cycle 1,927. A separate test c
 
 For the two plates, feed −0.1 on the left and +0.1 on the right for 63,999 frames at zero Regen. Raise Regen to maximum, reverse the signs and use 0.25 for 16,000 frames. Feed silence for 180,224 frames and measure the next 65,536. Set Input, DeRez and Wetness to 1 and Predlay to zero throughout. The bias can now decay at maximum Regen. Real reflections remain.
 
-For all six plates, subtract a render of silence from a unit impulse at minimum predelay. Set the second control to zero and all remaining controls to 1. Wait 131,072 silent frames and measure the next 36,864 at maximum predelay. Peaks ranged from 0.000653 to 0.008924 before the change. All six now stay below 0.00000021. A short pause of 300 frames retained the hit in every plate, with peaks above 0.0098.
+For all six plates, subtract a render of silence from a unit impulse at minimum predelay. Set the second control to zero and all remaining controls to 1. Wait 131,072 silent frames and measure the next 36,864 at maximum predelay. Peaks ranged from 0.000653 to 0.008924 before the change. All six now stay below 0.00000021. A short pause of 300 frames preserved the impulse response in every plate, with peaks above 0.0098.
 
 In the NonlinearSpace size test the remaining controls were 0, 0.5, 1, 0.5 and 1. A short visit of 300 frames to the smaller room retained a peak of 0.01667. The [processor test](plugins/nonlinear_space/src/lib.rs) compares the packed history masks with independent timestamps.
 
@@ -410,7 +410,7 @@ Chamber2 deliberately recalls stored audio when Thick returns to zero. Its exist
 
 ## Predelay after silence
 
-The [predelay test](validation/host/tests/native/delay_history.rs) strikes the first frame with zero predelay and regeneration, then processes 131,072 silent frames at 44.1 kHz. With the predelay open, the old plug-ins returned peaks from 0.008 to 0.018 compared with an unstruck instance. All six corrected outputs matched the controls in both VST3 precisions.
+The [predelay test](validation/host/tests/native/delay_history.rs) sends an impulse at frame zero with predelay and regeneration set to zero, then processes 131,072 silent frames at 44.1 kHz. With the predelay open, the old plug-ins returned peaks from 0.008 to 0.018 compared with an instance fed only silence. All six corrected outputs matched the controls in both VST3 precisions.
 
 A line can still play recent history during a short size change. Every completed lap has written a prefix of the ring. The processor tracks the longest such prefix in each buffer span, measured in internal delay ticks. It keeps this span and the previous one. No audio callback scans for old slots or allocates a timestamp array. The offline C++ comparison instead tags individual slots and clears expired data. Fixed delay lines keep their original cost.
 
@@ -988,7 +988,7 @@ The [bass tests](validation/host/tests/native/bass.rs) cover sustained bass, rai
 
 In 6,840 optimized renders, only the 24 BassKit and FathomFive cases changed. DubSub and DubCenter stayed bit exact with the shared octave divider, gate and oscillator. All latencies stayed the same.
 
-## Control behavior in 32-bit and 64-bit sessions
+## Control behavior at single and double precision
 
 Six [precision tests](validation/host/tests/native/precision.rs) and a [bass release test](validation/host/tests/native/bass.rs) failed on the previous code. I also compared the output of both precisions on the same float inputs in 257-frame calls, with 11 settings, six rates and two levels per processor. Of 1,188 comparisons, 636 previously differed by more than 0.00001. None do now. The largest remaining absolute difference was 0.00000128. DustBunny matched bit for bit. Highpass2 and VerbThic were included as checks on the shared code.
 
@@ -1026,7 +1026,7 @@ Across 6,840 optimized renders, 19 changed in PitchDelay, NonlinearSpace and kCo
 
 The [delay tests](validation/host/tests/native/delay_history.rs) check what happens at zero offset, at a change of direction and when a short delay grows again. In Golem I switched between microphones and moved away from zero Offset. In Wider I moved Center away from Width. The controls after the switch matched a second instance that had used the new delay all along. All 1,728 comparisons at six rates and both precisions now match exactly. Previously, Golem could read the opposite channel or lose buffered audio, and Wider could lose a side transient. The largest differences were 0.405 and 0.476 respectively.
 
-With ChorusEnsemble fully wet and Range at 0, 0.015 or 0.04, a 0.25 click produced a second hit near sample 8,175 in all 540 checks. The largest late peak fell from 0.2443 to below 0.000438. Another 360 cases at 0.1 and 0.5 had no such repeat in either build.
+With ChorusEnsemble fully wet and Range at 0, 0.015 or 0.04, a 0.25 click repeated near sample 8,175 in all 540 checks. The largest late peak fell from 0.2443 to below 0.000438. Another 360 cases at 0.1 and 0.5 had no such repeat in either build.
 
 I compared pairs of renders with and without an earlier signal in Golem, Wider, StereoEnsemble, Disintegrate and TakeCare. After 65,536 silent frames, 360 of 528 pairs had differed by more than `1e-7`. All now match exactly. Reopening Buffer in TakeCare after 1,048,576 silent frames with Regen off previously returned up to 0.4621. All 48 cases now match the silent control. At maximum Filter, Disintegrate still holds the first sample, then releases its output. A 0.5 test signal previously stayed at 0.5 through 131,072 silent frames.
 

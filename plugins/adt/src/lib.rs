@@ -129,11 +129,11 @@ mod tests {
 
     #[test]
     fn raising_headroom_can_recall_an_attack_but_cannot_create_one() {
-        for hit in [0., 1e-8] {
+        for impulse_amplitude in [0., 1e-8] {
             let mut state = State::default();
             let mut left = [0.; 512];
             let mut right = left;
-            left[0] = hit;
+            left[0] = impulse_amplitude;
             for (gain, range) in [(1e-8, 0..64), (1., 64..512)] {
                 state.render(
                     Precision::Double,
@@ -144,7 +144,7 @@ mod tests {
                 );
             }
             assert_eq!(right, [0.; 512]);
-            if hit == 0. {
+            if impulse_amplitude == 0. {
                 assert_eq!(left, [0.; 512]);
             } else {
                 assert!(left[298..302].iter().any(|s| s.abs() > 0.1));

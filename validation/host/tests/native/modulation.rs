@@ -2,7 +2,7 @@
 use super::{find, load_small, render_in_blocks};
 
 #[test]
-fn a_fractional_tap_near_wrap_plays_the_impulse_once() {
+fn galactic_vibe_returns_the_impulse_at_frame_two_after_phase_wrap() {
     for single in [false, true] {
         let mut vibe = load_small(find("GalacticVibe"));
         let mut left = [0.0; 3];
@@ -35,7 +35,7 @@ fn doublelay_returns_one_echo_per_channel_at_the_requested_time() {
             (132_300., 3, [5_512, 11_024]),
             (192_000., 4, [5_999, 11_999]),
         ] {
-            // Strike on the internal clock. At higher rates the host
+            // Align the impulse with the internal clock. At higher rates the host
             // interpolator reaches each new endpoint one tick later.
             let mut left = vec![0.; 15_000 * period];
             left[period - 1] = 0.25;
@@ -112,7 +112,7 @@ fn stereo_doubler_changes_heads_without_a_step_in_a_low_tone() {
 }
 
 #[test]
-fn doublelay_feedback_cannot_integrate_a_held_note_or_dc() {
+fn doublelay_feedback_decays_after_dc_or_periodic_input() {
     for single in [false, true] {
         for frequency in [0., 20., 22_050.] {
             let mut left = vec![0.; 88_200];

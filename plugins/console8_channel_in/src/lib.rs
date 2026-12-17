@@ -16,7 +16,7 @@ impl Tuning for Model {
 }
 
 #[test]
-fn rate_changes_do_not_sustain_a_single_hit() {
+fn impulse_response_decays_across_alternating_sample_rates() {
     airwindows_validation::checks::assert_rate_decay::<InputPlugin<Model>, _>(
         &[],
         [(64_000, 2), (192_000, 1)],
