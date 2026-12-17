@@ -176,6 +176,7 @@ fn write_vst(
     let signal = match name {
         "kAlienSpaceship" | "kStation" | "kCathedral4" | "kCathedral5" | "kCosmos"
         | "VerbSixes" | "NonlinearSpace" => "tail",
+        "SoftClock" | "SoftClock2" | "SoftClock3" => "clock",
         "PitchDelay" | "TapeDelay2" => "repeats",
         "GlitchShifter" | "TripleSpread" => "shift",
         "AverMatrix" => "inverted",
@@ -311,6 +312,9 @@ fn main() -> io::Result<()> {
     write_signals(&target, "signals", 0, &[])?;
     // kAlienSpaceship's second stage starts later than the ordinary test ends.
     write_signals(&target, "tail", 16, &[])?;
+    // Run past the default first beat at 44.1 kHz. A 13-way division
+    // puts several nonintegral periods in the fixed cases, even at 192 kHz.
+    write_signals(&target, "clock", 32, &[1.0, 0.125, 0.8125])?;
     // The old test stopped before the first repeat could feed the record head.
     write_signals(&target, "repeats", 16, &[1.0, 0.9, 0.5, 0.1, 0.5, 1.0])?;
     // Both readers must splice during the first 3,200 active frames.

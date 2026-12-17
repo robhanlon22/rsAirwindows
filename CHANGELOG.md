@@ -6,6 +6,10 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **SoftClock, SoftClock2 and SoftClock3** keep subdivisions together over long takes. The previous versions added up to a sample per pulse. Recheck existing arrangements that use a clock as a cue or a sound source.
+
+- **SoftClock, SoftClock2 and SoftClock3** clear the downbeat accent when you turn Count down to zero. The underlying pulse still follows Accents or Flavor.
+
 - **kAlienSpaceship, kCathedral5, kGuitarHall2, kStation and kWoodRoom** retire old early reflections when you move Positin. Returning to an earlier position after a long rest no longer repeats a note.
 
 - **MatrixVerb and Reverb** keep old audio out of the predelay and the modulated taps after a large room has been closed down for a long rest.
@@ -281,6 +285,10 @@ The [three variants](README.md#fork-variants) bring the catalog to 570 standalon
 Twelve reverbs now advance the right ZA and ZB delays once each. The fifth stage previously advanced ZB twice and left ZA stationary. This affects **kAlienSpaceship, kBeyond, kCathedral4, kCathedral5, kCyberCity, kGuitarHall2, kRockstar, kRockstar2, kStation, kWoodRoom, VerbSixes and VerbSevens**.
 
 ### DSP maintenance
+
+- The clocks now calculate the active beat on demand. **SoftClock3** calculates swing depth once per tempo and keeps Flavor responsive at a fixed tempo.
+
+- **SoftClock, SoftClock2 and SoftClock3** let a silent oscillator come to rest before it can produce subnormal values.
 
 - **kCyberCity, kRockstar and kRockstar2** change quiet reflection taps without clearing whole delay buffers in the audio callback. Their output and the timing of position changes stay the same.
 

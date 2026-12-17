@@ -83,7 +83,7 @@ Each processor receives asymmetric impulses, two tones per channel and a silent 
 
 The [shared rate list](src/lib.rs) also drives the Rust comparison and the two native hosts. Regenerate old reference files with `make-reference`. The comparator checks the number and order of the rates before accepting a run.
 
-Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. PitchDelay and TapeDelay2 use maximum Time and Regen at 0.9 to catch the second repeat. Pitch and Flutter stay centered. The fixed GlitchShifter and TripleSpread settings force the pitch readers to switch within 3,200 frames, while the tone is still playing. Most cases last 4,463 frames. PitchDelay, TapeDelay2, NonlinearSpace, kAlienSpaceship, kCathedral4, kCathedral5, kCosmos, kStation and VerbSixes get 16 more silent blocks for 37,231 frames in total.
+Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. PitchDelay and TapeDelay2 use maximum Time and Regen at 0.9 to catch the second repeat. Pitch and Flutter stay centered. The fixed GlitchShifter and TripleSpread settings force the pitch readers to switch within 3,200 frames, while the tone is still playing. Most cases last 4,463 frames. PitchDelay, TapeDelay2, NonlinearSpace, kAlienSpaceship, kCathedral4, kCathedral5, kCosmos, kStation and VerbSixes get 16 more silent blocks for 37,231 frames in total. The three SoftClocks run for 69,999 frames so the default pattern reaches its first downbeat. Their fixed cases use Tempo 240, Count 4 and Tuple 13 to check the remainder over several periods at each rate.
 
 The comparator rejects mismatched defaults, nonfinite samples and absolute errors above `1e-7` on either channel. It reports the first differing frame and largest error for each failed case. Some long delays and timers outlast these tests. The comparison covers processor behavior for the given inputs. It does not exercise plug-in loading, DAW automation or every possible parameter combination.
 
@@ -237,6 +237,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ResEQ | Compute the next two response coefficients per audio frame. The reference repeats the calculation even after the response settles. |
 | Slew4 | Each channel interpolates using its own filter depth. |
 | SoftClock3 | Recompute swing from Flavor each block, including blocks where the tempo is unchanged. |
+| SoftClock, SoftClock2 and SoftClock3 | Give Count zero a finite initial beat and remove the downbeat accent left by the previous Count. |
+| SoftClock, SoftClock2 and SoftClock3 | Stop the internal pitch increment before a silent pulse produces subnormal values. Leave the phase and dither sequence alone. |
+| SoftClock, SoftClock2 and SoftClock3 | Carry fractional sample time between beats and wrap at the exact period. Tempo or Tuple changes preserve elapsed samples. A shorter period that has already elapsed advances one beat. |
 | StarChild and StarChild2 | Retune the taps only when the spacing or count changes. Preserve the original clock and the reset at the bottom of the pitch sweep. Use a 32,768-frame history for its full travel. |
 | Surge and SurgeMono | Use the persistent detector maximum through block boundaries. |
 | Texturize and TexturizeMS | Release both retained filter values after two consecutive silent samples on a channel, mid or side. Test for silence before injecting noise. |

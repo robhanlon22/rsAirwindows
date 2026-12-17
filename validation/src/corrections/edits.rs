@@ -16,6 +16,7 @@ pub(super) fn for_processor(name: &str) -> impl Iterator<Item = &'static Edit> {
         signal_history(name),
         quantization(name),
         channels(name),
+        clock(name),
         timing(name),
         levels(name),
     ]
@@ -725,6 +726,51 @@ fn channels(name: &str) -> &'static [Edit] {
             (
                 "if (ratioAR > 1.0) inputSampleR = iirSampleBR+",
                 "if (ratioBR > 1.0) inputSampleR = iirSampleBR+",
+            ),
+        ],
+        _ => &[],
+    }
+}
+
+fn clock(name: &str) -> &'static [Edit] {
+    match name {
+        "SoftClock" | "SoftClock2" | "SoftClock3" => &[
+            (
+                "sinePos += inc;",
+                "if (inc < sqrt(std::numeric_limits<double>::min())) inc = 0.0; sinePos += inc;",
+            ),
+            (
+                "int beatMax = beatTable[beatCode];",
+                "int beatMax = beatTable[beatCode];
+        const double units = bpm * notes;
+        const double period = getSampleRate() * 60.0;
+        if (units != previousUnits) {
+            barPos = (barPos / previousUnits) * units;
+            previousUnits = units;
+        }",
+            ),
+            ("barPos += 1.0;", "barPos += units;"),
+            ("if (barPos>bpmTarget)", "if (barPos >= period)"),
+            (
+                "barPos=0.0;",
+                "barPos -= period;
+                if (barPos >= units) barPos = 0.0;",
+            ),
+            (
+                "barPos < (pulseWidth+beatSwing[beatPos])",
+                "barPos < (pulseWidth+beatSwing[beatPos])*units",
+            ),
+            (
+                "barPos > beatSwing[beatPos]",
+                "barPos > beatSwing[beatPos]*units",
+            ),
+            (
+                "(beatMax*1.618033988749894)",
+                "(std::max(beatMax, 1)*1.618033988749894)",
+            ),
+            (
+                "if (beatCode > 0) beatAccent[1] = ",
+                "beatAccent[1] = (beatCode == 0) ? 0.0 : ",
             ),
         ],
         _ => &[],

@@ -78,25 +78,30 @@ struct Beat {
 pub struct Clock {
     phase: f64,
     position: f64,
+    step: f64,
     increment: f64,
     index: usize,
-    beats: [Beat; 33],
+    beat: Beat,
+    pattern: Pattern,
     noise: crate::noise::Stereo,
 }
+
 impl Default for Clock {
     fn default() -> Self {
         Self {
             phase: 0.0,
             position: 0.0,
+            step: 1.0,
             increment: 0.0,
             index: 0,
-            beats: [Beat::default(); 33],
+            beat: Beat::default(),
+            pattern: Pattern::default(),
             noise: Default::default(),
         }
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Pattern {
     pub first: f64,
     pub first_offset: f64,
@@ -104,6 +109,7 @@ pub struct Pattern {
     pub swing: f64,
     pub swagger: f64,
 }
+
 #[derive(Debug, Clone, Copy)]
 pub struct Pulse {
     pub accent: f64,
@@ -129,61 +135,107 @@ impl Pulse {
 pub struct Timing {
     pub bpm: f64,
     pub samples: f64,
+    step: f64,
+    period: f64,
     code: usize,
     length: usize,
 }
+
 impl Timing {
     pub fn new(rate: f64, tempo_control: f32, count: f32, tuple: f32) -> Self {
         let bpm = tempo(f64::from(tempo_control));
         let notes = (subdivision(f64::from(tuple)) / 4.0).max(0.125);
         let code = COUNTS.index(count);
+        // Advance by BPM times notes per beat. This is an exact multiple
+        // of 1/8 even when the period in samples is fractional.
+        let step = bpm * notes;
+        let period = rate * 60.0;
         Self {
             bpm,
-            samples: rate * 60.0 / (bpm * notes),
+            samples: period / step,
+            step,
+            period,
             code,
             length: BEATS[code] as usize,
         }
     }
 }
 
-impl Clock {
-    pub fn pattern(&mut self, t: &Timing, p: Pattern) {
-        let length = t.length as f64;
-        // When the count changes mid-bar, leave the active beat in the old tail intact.
-        for (i, beat) in self.beats[..=t.length].iter_mut().enumerate() {
-            beat.accent = (length - i as f64 * 2.0).abs() / (length.max(1.0) * 1.618033988749894);
-            beat.offset = if i % 2 == 0 {
-                p.swing
-            } else {
-                p.swagger * (1.0 - beat.accent)
+impl Pattern {
+    fn beat(self, t: &Timing, index: usize) -> Beat {
+        if index == 1 {
+            // Count zero still wraps to beat one. It has no downbeat accent.
+            return Beat {
+                accent: if t.code == 0 { 0.0 } else { self.first },
+                offset: self.first_offset,
             };
         }
-        if t.code > 0 {
-            self.beats[1].accent = p.first;
-        }
-        self.beats[1].offset = p.first_offset;
-        for &(index, accent) in ACCENTS[t.code] {
-            self.beats[index] = Beat {
-                accent,
-                offset: p.accent_offset,
-            };
-        }
-    }
-    fn tick(&mut self, t: &Timing, p: &Pulse) -> f64 {
-        self.position += 1.0;
-        if self.position > t.samples {
-            self.position = 0.0;
-            self.index += 1;
-            if self.index > t.length {
-                self.index = 1;
+        for &(position, accent) in ACCENTS[t.code] {
+            if position == index {
+                return Beat {
+                    accent,
+                    offset: self.accent_offset,
+                };
             }
         }
-        let beat = self.beats[self.index];
-        if self.position < p.width + beat.offset && self.position > beat.offset {
+        let length = t.length as f64;
+        let accent = (length - index as f64 * 2.0).abs() / (length.max(1.0) * 1.618033988749894);
+        let offset = if index.is_multiple_of(2) {
+            self.swing
+        } else {
+            self.swagger * (1.0 - accent)
+        };
+        Beat { accent, offset }
+    }
+}
+
+impl Clock {
+    pub fn pattern(&mut self, t: &Timing, p: Pattern) {
+        // Retuning preserves the elapsed time in samples.
+        if self.step != t.step {
+            self.position = (self.position / self.step) * t.step;
+            self.step = t.step;
+        }
+        self.pattern = p;
+        // If Count shrinks mid-bar, finish the old beat with its existing accent and offset.
+        if self.index <= t.length || self.index == 1 {
+            self.beat = p.beat(t, self.index);
+        }
+    }
+
+    // Keep pattern lookup out of the sample loop between beats.
+    #[cold]
+    fn next_beat(&mut self, t: &Timing) {
+        self.position -= t.period;
+        // A shorter period can put the cursor beyond the next beat.
+        // Advance once on that edit and start the new beat here.
+        if self.position >= t.step {
+            self.position = 0.0;
+        }
+        self.index += 1;
+        if self.index > t.length {
+            self.index = 1;
+        }
+        self.beat = self.pattern.beat(t, self.index);
+    }
+
+    fn tick(&mut self, t: &Timing, p: &Pulse) -> f64 {
+        self.position += t.step;
+        if self.position >= t.period {
+            self.next_beat(t);
+        }
+        let beat = self.beat;
+        if self.position < (p.width + beat.offset) * t.step && self.position > beat.offset * t.step
+        {
             self.increment = (beat.accent * p.accent + (1.0 - p.accent)) * p.chase
                 + self.increment * (1.0 - p.chase);
         } else {
             self.increment *= p.decay;
+        }
+        // A silent pulse can keep decaying inside either branch. Stop
+        // before the oscillator product can enter the subnormal range.
+        if self.increment < f64::MIN_POSITIVE.sqrt() {
+            self.increment = 0.0;
         }
         self.phase += self.increment;
         if self.phase > std::f64::consts::TAU {
@@ -191,6 +243,7 @@ impl Clock {
         }
         self.phase.sin() * self.increment
     }
+
     pub fn render(
         &mut self,
         t: &Timing,
@@ -204,6 +257,7 @@ impl Clock {
             [*l, *r] = self.noise.output([sample; 2], precision);
         }
     }
+
     pub fn render_triplet(
         &mut self,
         t: &Timing,
@@ -215,6 +269,88 @@ impl Clock {
         for (l, r) in left.iter_mut().zip(right) {
             let sample = (self.tick(t, &pulse) * 5.0).sin();
             [*l, *r] = self.noise.output_decorrelated([sample; 2], precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Clock, Pattern, Pulse, Timing};
+
+    #[test]
+    fn a_tempo_change_keeps_elapsed_samples_and_wraps_at_most_once() {
+        let mut clock = Clock::default();
+        let slow = Timing::new(44_100., 0., 0.5, 0.25);
+        let fast = Timing::new(44_100., 1., 0.5, 0.25);
+        let pattern = Pattern {
+            first: 1.,
+            first_offset: 0.,
+            accent_offset: 0.,
+            swing: 0.,
+            swagger: 0.,
+        };
+        let pulse = Pulse::new(44_100., 1., 1., 1.);
+        clock.pattern(&slow, pattern);
+        clock.position = 8_000. * slow.step;
+        clock.pattern(&fast, pattern);
+        assert_eq!(clock.position, 8_000. * fast.step);
+        clock.pattern(&slow, pattern);
+        clock.position = 50_000. * slow.step;
+        clock.pattern(&fast, pattern);
+        clock.tick(&fast, &pulse);
+        assert_eq!((clock.index, clock.position), (1, 0.));
+    }
+
+    #[test]
+    fn shortening_a_pattern_finishes_the_current_beat() {
+        let pattern = Pattern {
+            first: 1.,
+            swing: 1.,
+            accent_offset: 2.,
+            ..Default::default()
+        };
+        let mut clock = Clock {
+            index: 3,
+            ..Default::default()
+        };
+        let four = Timing::new(44_100., 0.4, 0.125, 0.25);
+        clock.pattern(&four, pattern);
+        assert_eq!(clock.beat.offset, 2.);
+        let two = Timing::new(44_100., 0.4, 0.0625, 0.25);
+        clock.pattern(&two, pattern);
+        assert_eq!(clock.beat.offset, 2.);
+        clock.position = two.period - two.step;
+        clock.tick(&two, &Pulse::new(44_100., 1., 1., 1.));
+        assert_eq!((clock.index, clock.beat.offset), (1, 0.));
+    }
+
+    #[test]
+    fn silent_pulses_come_to_rest_in_both_envelope_branches() {
+        let timing = Timing::new(44_100., 1., 0., 1.);
+        for boost in [0., 1.] {
+            let mut clock = Clock::default();
+            clock.pattern(
+                &timing,
+                Pattern {
+                    first: 1.,
+                    first_offset: 0.,
+                    accent_offset: 0.,
+                    swing: 0.,
+                    swagger: 0.,
+                },
+            );
+            let strike = Pulse::new(44_100., 0., 1., 0.75);
+            assert!(clock.tick(&timing, &strike) > 0.);
+            let silent = Pulse::new(44_100., 1., boost, 0.75);
+            for _ in 0..2_500_000 {
+                let sample = clock.tick(&timing, &silent);
+                assert!(!sample.is_subnormal() && !clock.increment.is_subnormal());
+                if clock.increment == 0. {
+                    break;
+                }
+            }
+            assert_eq!(clock.increment, 0.);
+            assert!(clock.phase > 0.);
         }
     }
 }

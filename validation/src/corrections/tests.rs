@@ -21,7 +21,14 @@ fn soft_clock_recomputes_swing_in_both_precision_paths() {
     let method = "if (bpm != currentBPM) {
             swagger = pow((0.5-fabs(step-0.5))*2.0,1.618033988749894) * 0.5 * accent;
         }
-        double swing = (triplet+swagger)*bpmTarget*0.33333;";
+        double swing = (triplet+swagger)*bpmTarget*0.33333;
+        (beatMax*1.618033988749894)
+        if (beatCode > 0) beatAccent[1] = 0.9;
+        int beatMax = beatTable[beatCode];
+        barPos += 1.0;
+        if (barPos>bpmTarget) {barPos=0.0;}
+        if ((barPos < (pulseWidth+beatSwing[beatPos])) && (barPos > beatSwing[beatPos]))
+        sinePos += inc;";
     let mut source = paths(name, method, method);
     assert!(!needs_correction(
         name,
@@ -33,6 +40,13 @@ fn soft_clock_recomputes_swing_in_both_precision_paths() {
     assert!(needs_correction(name, Profile::default()));
     apply_corrections(name, &mut source).expect("both swing calculations must move");
     let compact = source.split_whitespace().collect::<String>();
+    assert_eq!(
+        compact
+            .matches("beatAccent[1]=(beatCode==0)?0.0:0.9;")
+            .count(),
+        2
+    );
+    assert_eq!(compact.matches("barPos-=period;").count(), 2);
     assert_eq!(compact.matches("}swagger=").count(), 2);
     assert_eq!(compact.matches("accent;doubleswing=").count(), 2);
 }

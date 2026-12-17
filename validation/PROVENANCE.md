@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 226 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 229 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
-Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #90](https://github.com/robhanlon22/rsAirwindows/pull/90) and the [reflection and predelay changes](https://github.com/robhanlon22/rsAirwindows/tree/a833337f052f81d816cacbd75c85c23c77b55a93). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
+Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #91](https://github.com/robhanlon22/rsAirwindows/pull/91) and the [clock changes](https://github.com/robhanlon22/rsAirwindows/tree/3978d85c5fc809e23ab1c8685ebcb06897fdaa29). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 137 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Upstream (U) | 140 | The failure mechanism appears in the inherited algorithm or implementation. |
 | Port (P) | 57 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 17 | Intermediate revisions introduced eleven processor errors, two control conversion errors, two host errors and two tooling errors. |
 | Intentional (I) | 15 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **211 defect families**. The 74 port findings span 12 processor changes, 12 shared API issues, 32 host integration issues and 18 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **214 defect families**. The 74 port findings span 12 processor changes, 12 shared API issues, 32 host integration issues and 18 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## How to read a record
 
@@ -23,13 +23,13 @@ Each ID groups one mechanism across effects. For example, twelve reverbs advance
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 137 upstream findings, 112 map to a C++ correction. The other 25 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 140 upstream findings, 116 map to a C++ correction. The other 24 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 
 ## Since the first 79 pull requests
 
-The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78c09adb5058ac5619ce8d567bc43234b82/validation/PROVENANCE.md) attributed 198 defect families. [PR #85](https://github.com/robhanlon22/rsAirwindows/pull/85) added six more. [PR #87](https://github.com/robhanlon22/rsAirwindows/pull/87) added five. [PR #88](https://github.com/robhanlon22/rsAirwindows/pull/88) extended three existing families. [PR #90](https://github.com/robhanlon22/rsAirwindows/pull/90) added one timing defect. The next delay review added one Rust API issue. The [validation record](../VALIDATION.md) gives the test inputs and measurements.
+The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78c09adb5058ac5619ce8d567bc43234b82/validation/PROVENANCE.md) attributed 198 defect families. [PR #85](https://github.com/robhanlon22/rsAirwindows/pull/85) added six more. [PR #87](https://github.com/robhanlon22/rsAirwindows/pull/87) added five. [PR #88](https://github.com/robhanlon22/rsAirwindows/pull/88) extended three existing families. [PR #90](https://github.com/robhanlon22/rsAirwindows/pull/90) added one timing defect. [PR #91](https://github.com/robhanlon22/rsAirwindows/pull/91) added one Rust API issue. The clock review added three upstream findings. The [validation record](../VALIDATION.md) gives the test inputs and measurements.
 
 | IDs | Evidence |
 | --- | --- |
@@ -76,6 +76,16 @@ The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78
 | P057 | The [previous Rust delay](https://github.com/robhanlon22/rsAirwindows/blob/0a265ce90dce88e39a292c8e2c358a9f1354edee/dsp/src/reverb/ultralight.rs#L14-L30) indexed past its single slot with zero maximum delay. The [regression](https://github.com/robhanlon22/rsAirwindows/blob/a833337f052f81d816cacbd75c85c23c77b55a93/dsp/src/reverb/ultralight.rs#L269) covers construction and reset. No shipping processor requested that maximum. |
 
 The [quiet position test](https://github.com/robhanlon22/rsAirwindows/blob/a833337f052f81d816cacbd75c85c23c77b55a93/dsp/src/reverb/matrix.rs#L247) covers the cost of clearing a buffer in kCyberCity and both kRockstar versions. The new code preserves the audio and quiet threshold. This performance change adds no defect to the count.
+
+### Clock timing after PR #91
+
+| IDs | Evidence |
+| --- | --- |
+| U110, U138 | Count zero had two separate problems in all three SoftClocks. The formula for beat zero divided by zero. Beat one kept the previous accent after a change of Count. The [native comparison](https://github.com/robhanlon22/rsAirwindows/blob/3978d85c5fc809e23ab1c8685ebcb06897fdaa29/validation/host/tests/native/clock.rs#L6) isolates the second problem with an otherwise silent pattern. |
+| U139 | The [silent-pulse test](https://github.com/robhanlon22/rsAirwindows/blob/3978d85c5fc809e23ab1c8685ebcb06897fdaa29/dsp/src/clock.rs#L328) follows the oscillator into silence. The internal increment could become subnormal in either envelope branch. |
+| U140 | At 120 BPM, Tuple 4 and Tuple 7 drifted three samples apart in two seconds at 44.1 kHz. The [timing test](https://github.com/robhanlon22/rsAirwindows/blob/3978d85c5fc809e23ab1c8685ebcb06897fdaa29/validation/host/tests/native/clock.rs#L41) checks four subdivisions in both precisions at two sample rates. |
+
+The [tempo curve test](https://github.com/robhanlon22/rsAirwindows/blob/3978d85c5fc809e23ab1c8685ebcb06897fdaa29/plugins/soft_clock3/src/lib.rs#L94) checks all 201 tempo settings in SoftClock3. The faster curve evaluation and smaller pattern state preserve the corrected signal and add no defect to the count.
 
 ## Resolved attributions
 
