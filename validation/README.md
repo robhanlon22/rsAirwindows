@@ -184,6 +184,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | DitherFloat | Keep the last finite float when the unsigned draw would otherwise overflow. |
 | BrightAmbience2 and Verbity | Discharge the cross-channel echo or the input and output filters as their coefficients approach zero. |
 | ButterComp, ButterComp2, CStrip and CStrip2 | Give each polarity a minimum target of 0.5 before computing its reciprocal square. |
+| Dynamics and DynamicsMono | Bound each stored gain at four and keep detector targets at or above `1e-30`. Count quiet samples before adding input noise. After 2,048 consecutive quiet samples, release the inactive gain as well. Give the first positive input a hold of at least one frame. |
+| Dynamics, DynamicsMono, CStrip, PointyGuitar and PunchyGuitar | Let the gate hold count down to one between the opening and retrigger thresholds. Resume the full hold if the signal crosses the opening threshold during the fade. |
 | Dynamics3, Dynamics4 and their mono versions | Start the detector at unity so the first sample reaches the mix. |
 | Dynamics3, ConsoleX3 and their mono versions | Run the release with zero detector input while the compressor is bypassed, until the envelope and interpolation history have drained. Lower the input noise floor before inverse compression. |
 | Dynamics3Mono | Use the magnitude of the driven sample for the detector, preserving the signed sample in the signal path. |
@@ -194,7 +196,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Cabs2, ConsoleHChannel, ConsoleHPre, ConsoleX2Channel, ConsoleX2Pre, ConsoleX3 and ConsoleX3Mono | Fade both position and angle below a coefficient of 0.00002. The ConsoleX3 kernels clear each pole after 2,048 inactive frames. On a channel silent for more than 2,048 frames, multiply skipped poles by 127/128 per frame. |
 | AngleFilter | Release the position and angle when both the base and modulated cutoff approach zero. Apply the same idle timeout and quiet-channel decay as ConsoleX3. |
 | Capacitor, Capacitor2, Tremolo and VoiceTrick | Start from the loaded values and keep the smoothing speed until a control changes. |
-| CStrip | Give the gate a hold time on a positive starting sample and write the timing ring at zero delay. |
+| CStrip | Give the gate a hold time on a positive starting sample and write the timing ring at zero delay. Feed the treble history from the gate output before the high-pass and compressor. |
 | TapeDelay and TapeFat | Use zero on silent input. Sum scaled samples in 64 bits, wrap after 128 slots and divide by the number of delayed taps plus one for the current sample. Clear a newly exposed TapeDelay slot before the loop grows into it. |
 | DeBez, DeRez3, Pockey, TakeCare and ZAcidLowpass | Use an unchanged clock increment directly, even when another control is moving. Apply the same rule to the resolution controls in DeBez, DeRez3 and Pockey, the mix in DeBez and DeRez3, and the output and mix in TakeCare. |
 | ChimeyGuitar | Hold the compressor step exactly when the two Speed endpoints match. Check the timing of intermittently bypassed EQ stages in the native host. |

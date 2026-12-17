@@ -6,7 +6,13 @@ use std::{fmt::Write as _, io};
 pub(super) fn applies(name: &str) -> bool {
     matches!(
         name,
-        "Smooth"
+        "Dynamics"
+            | "DynamicsMono"
+            | "CStrip"
+            | "Logical4"
+            | "PointyGuitar"
+            | "PunchyGuitar"
+            | "Smooth"
             | "Preponderant"
             | "curve"
             | "Recurve"
@@ -22,6 +28,23 @@ pub(super) fn applies(name: &str) -> bool {
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
+        "Dynamics" | "DynamicsMono" | "CStrip" | "PointyGuitar" | "PunchyGuitar" => {
+            let channels: &[&str] = if name == "DynamicsMono" {
+                &[""]
+            } else {
+                &["L", "R"]
+            };
+            for ch in channels {
+                let detector = if matches!(name, "Dynamics" | "DynamicsMono") {
+                    classic(name, source, ch)?;
+                    "drySample"
+                } else {
+                    "inputSample"
+                };
+                gate(name, source, ch, detector)?;
+            }
+            Ok(())
+        }
         "Logical4" => logical(source),
         "Smooth" => smooth(source),
         "Preponderant" => balance(source),
@@ -50,6 +73,102 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+// Trigger on the monitored signal, which can differ from the
+// sample passing through the gate. Keep the higher retrigger level.
+fn gate(name: &str, source: &mut String, ch: &str, detector: &str) -> io::Result<()> {
+    let input = format!("fabs({detector}{ch})");
+    let hold = format!("gateroller{ch}");
+    let length = format!("ZeroCross{ch}");
+    replace(
+        name,
+        source,
+        &format!("if (gate{ch} == 0.0)\n"),
+        1,
+        &format!("if ({hold} < 1.)\n"),
+    )?;
+    replace(
+        name,
+        source,
+        &format!("if ({hold} == 0.0)"),
+        1,
+        &format!("if ({hold} < 1.)"),
+    )?;
+    if name != "CStrip" {
+        replace(
+            name,
+            source,
+            &format!("{input} > offthreshold"),
+            1,
+            &format!("{input} > ({length} <= 1 ? onthreshold : offthreshold)"),
+        )?;
+        replace(
+            name,
+            source,
+            &format!("if ({hold} < 1.) {hold} = {length};"),
+            1,
+            &format!("if ({hold} < 1.) {hold} = fmax(1.0, {length});"),
+        )?;
+        replace(
+            name,
+            source,
+            &format!("if ({hold} < {length}) {hold} = {length};"),
+            1,
+            &format!("if ({length} <= 1 || {hold} < {length}) {hold} = fmax(1.0, {length});"),
+        )?;
+    }
+    replace(
+        name,
+        source,
+        &format!("{hold} -= release;"),
+        4,
+        &format!("{hold}=fmax({hold}-release, {input}>onthreshold ? 1. : 0.);"),
+    )
+}
+
+// The sign of the sample selects the gain. After 2,048 quiet frames
+// also release the opposite gain without any boost.
+fn classic(name: &str, source: &mut String, ch: &str) -> io::Result<()> {
+    let dry = format!("if (fabs(inputSample{ch})<1.18e-23)");
+    replace(
+        name,
+        source,
+        &dry,
+        1,
+        &format!(
+            "quiet{ch}=fabs(inputSample{ch})<1.18e-23 ? std::min(2049u,quiet{ch}+1) : 0; {dry}"
+        ),
+    )?;
+    for (active, idle) in [("pos", "neg"), ("neg", "pos")] {
+        let target = format!("target{active}{ch}");
+        let update = format!("{target} += (input{active} * remainder);");
+        replace(
+            name,
+            source,
+            &update,
+            1,
+            &format!("{update} {target}=fmax({target},1e-30);"),
+        )?;
+        for bank in ['A', 'B'] {
+            let gain = format!("control{bank}{active}{ch}");
+            let other = format!("control{bank}{idle}{ch}");
+            let update = format!("{gain} += (calc{active}*remainder);");
+            replace(
+                name,
+                source,
+                &update,
+                1,
+                &format!(
+                    "{update}
+                 {gain}=fmin(4.,{gain});
+                 if(quiet{ch}>2048)
+                    {other}={other}*divisor+(1./fmax(1.,target{idle}{ch}))*remainder;"
+                ),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 // Keep the original per-polarity updates and the left-to-right

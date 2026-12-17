@@ -1153,32 +1153,6 @@ fn timing(name: &str) -> &'static [Edit] {
                 "gaterollerR = fmax(gaterollerR, fmax(1.0, ZeroCrossR));",
             ),
         ],
-        "PointyGuitar" | "PunchyGuitar" => &[
-            (
-                "fabs(inputSampleL) > offthreshold",
-                "fabs(inputSampleL) > (ZeroCrossL <= 1 ? onthreshold : offthreshold)",
-            ),
-            (
-                "fabs(inputSampleR) > offthreshold",
-                "fabs(inputSampleR) > (ZeroCrossR <= 1 ? onthreshold : offthreshold)",
-            ),
-            (
-                "if (gaterollerL == 0.0) gaterollerL = ZeroCrossL;",
-                "if (gaterollerL == 0.0) gaterollerL = fmax(1.0, ZeroCrossL);",
-            ),
-            (
-                "if (gaterollerR == 0.0) gaterollerR = ZeroCrossR;",
-                "if (gaterollerR == 0.0) gaterollerR = fmax(1.0, ZeroCrossR);",
-            ),
-            (
-                "if (gaterollerL < ZeroCrossL) gaterollerL = ZeroCrossL;",
-                "if (ZeroCrossL <= 1 || gaterollerL < ZeroCrossL) gaterollerL = fmax(1.0, ZeroCrossL);",
-            ),
-            (
-                "if (gaterollerR < ZeroCrossR) gaterollerR = ZeroCrossR;",
-                "if (ZeroCrossR <= 1 || gaterollerR < ZeroCrossR) gaterollerR = fmax(1.0, ZeroCrossR);",
-            ),
-        ],
         "SampleUndelay" => &[
             ("count < 16385;", "count < 19302;"),
             (
@@ -1302,6 +1276,12 @@ fn timing(name: &str) -> &'static [Edit] {
         // A gate with no preceding negative half-cycle needs a hold time.
         // The timing ring must also receive samples at zero delay.
         "CStrip" => &[
+            // Store the samples that passed the gate, before the
+            // high-pass and compressor. This feeds the treble EQ.
+            (
+                "flip = !flip;",
+                "lastSampleL=inputSampleL; lastSampleR=inputSampleR; flip = !flip;",
+            ),
             (
                 "if (WasNegativeL == true)",
                 "if (WasNegativeL || ZeroCrossL == 0)",

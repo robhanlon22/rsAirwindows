@@ -34,6 +34,10 @@ impl SilentFrames {
         self.0.saturating_sub(HISTORY_FRAMES)
     }
 
+    pub(crate) fn past_hold(&self) -> bool {
+        self.0 > HISTORY_FRAMES
+    }
+
     fn ends_live_before_timeout(&self, input: &[f64]) -> bool {
         self.0.saturating_add(input.len()) <= HISTORY_FRAMES
             && input

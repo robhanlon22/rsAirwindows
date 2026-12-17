@@ -126,7 +126,17 @@ fn test() -> io::Result<()> {
             "--tests",
         ])
         .env("RSAIRWINDOWS_TEST_LIBS", root))?;
-    cargo(&["test", "--locked", "--workspace", "--all-features", "--doc"])
+    // Cargo cannot link cdylib-only plug-ins into doctests. Their unit
+    // tests run in the workspace pass above.
+    cargo(&[
+        "test",
+        "--locked",
+        "--workspace",
+        "--all-features",
+        "--exclude",
+        "rs-*",
+        "--doc",
+    ])
 }
 
 fn package(binary: &str) -> io::Result<()> {

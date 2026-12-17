@@ -2,6 +2,28 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Dynamics gain recovery and gate thresholds
+
+Run the following tests offline. Measurements in the table use the double-precision Dynamics VST3 at 44.1 kHz. With normalized Comp, Speed, Gate and Dry/Wet set to `[1, 1, 0, 1]`, repeat 1,023 samples of 0.75 followed by one sample of −0.0002. Then send 65,536 zeros and measure the peak over 1,024 samples of 0.005.
+
+| Repetitions | Before | After |
+| ---: | ---: | ---: |
+| 64 | 0.098509396 | 0.004999868 |
+| 256 | 0.182634483 | 0.004999868 |
+| 1,024 | 0.195398743 | 0.004999868 |
+
+Each reversal updated the same alternating gain bank with the reciprocal of a depleted target. The input noise then kept selecting the other polarity throughout the zeros. [Dynamics and DynamicsMono](dsp/src/linked/classic.rs) now bound each stored gain at four and release the unused gain after 2,048 quiet frames. The [native regression](validation/host/tests/recovery/dynamics.rs) inverts the right input and checks both alternating banks against an unprimed processor. The [C++ reference](validation/src/reference.rs) runs the 64-repetition case at 48 kHz. A second test uses `[0, 0.5, 0, 1]` and 4,096 samples of 0.125 from reset. The entire signal used to be muted. The first output is now 0.12499998.
+
+At 44.1 kHz the two versions of Dynamics matched the preceding build sample for sample in 3,240 renders. Each used 16,384 frames starting negative, both precisions, Gate at zero and Dry/Wet at one. Test sine, square, rising sawtooth and two 25% duty pulses, one alternating between −1 and 1 and the other between −1 and ⅓ before scaling. Use peak levels 0.044, 0.2 and 0.75 at 20, 55, 110, 440, 1,000 and 8,000 Hz. Set Comp and Speed independently to 0, 0.5 and 1. More asymmetric pulses can reach the new gain bound.
+
+### Gate release and treble leakage
+
+With Dynamics at `[0, 0.5, 0.5, 1]`, send 80 samples of −0.044, then one of 0.044. The magnitude stays above the opening threshold (0.04185) and below the retrigger threshold (0.04603). The old gate repeatedly closed and reopened. Repeat with signs reversed, then with a one-sample dip to magnitude 0.04 on the second frame. The [shared gate](dsp/src/gate.rs) lets the hold expire without closing on the steady input. A dip can still start a fade. CStrip at normalized Gate 0.59460354 and PointyGuitar and PunchyGuitar at 0.5 exercise the same transition.
+
+A trial change passed the constant-level test but left the gate fading in and out on a quiet sine. At 44.1 kHz, send a 1 kHz sine of amplitude 0.044 starting one sample after a rising zero crossing. Discard 4,096 frames and measure the next 44,100. In Dynamics and CStrip the third harmonic went from −52.22 dB relative to the fundamental to −15.99 dB in that trial. Restoring the hold when the signal crosses the opening threshold during release brings it to −58.57 dB.
+
+For [CStrip](plugins/c_strip/src/lib.rs), set Gate and Treble to maximum with other controls at their defaults. Send two frames of 0.125 left and −0.125 right at 44.1 kHz. The gate shut on the first frame, but the treble path saved its input. The second output was −0.219529 left and 0.219529 right. Both channels now give zero before dither, including when Treble moves from center to maximum on the second frame.
+
 ## Logical4 polarity and Ratio
 
 Run these checks offline without monitoring. A compressor can produce a large sample from a small input when only one half of its detector has been active.
@@ -1374,7 +1396,7 @@ The optimized Rust comparison against `67f84392c` found exactly 70 differences i
 
 The [reference harness](validation/README.md) uses deterministic seeds and initialized histories. It builds the original C++ in temporary test hosts with the documented corrections. Peak error is the largest absolute difference in sample value across both channels. An exact effect matched every sample in every tested case.
 
-Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 20,880,785 stereo frames. The single profile covers 3,240 cases and 20,157,779 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
+Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 21,134,011 stereo frames. The single profile covers 3,240 cases and 20,284,392 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
@@ -1383,7 +1405,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 289 effects in the double and AU profile and 277 in the single profile, 293 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 291 effects in the double and AU profile and 278 in the single profile, 295 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

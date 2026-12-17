@@ -3,74 +3,20 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, delay::History, noise};
-
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 use airwindows_dsp::{
+    Kernel, Precision,
+    delay::History,
+    gate::ZeroCrossing,
+    noise,
     stages::{DampedIdle, Resume, StereoSilence},
     strip::{Compression, Compressor, Cuts, Filters, Tone},
 };
 
 #[derive(Default)]
-struct Gate {
-    negative: bool,
-    crossing: u16,
-    hold: f64,
-}
-
-impl Gate {
-    const RELEASE: f64 = 0.028331119964586;
-
-    fn release(&mut self, missed: usize) {
-        if missed > 0 {
-            self.hold = (self.hold - Self::RELEASE * missed as f64).max(0.0);
-            self.negative = false;
-            self.crossing = 66;
-        }
-    }
-
-    fn process(&mut self, input: f64, threshold: f64) -> f64 {
-        if input > 0.0 {
-            // Before any negative half-cycle, a zero hold time would
-            // mute every initial positive sample, even above threshold.
-            if self.negative || self.crossing == 0 {
-                self.crossing = 66;
-            }
-            self.negative = false;
-        } else {
-            self.crossing = (self.crossing + 1).min(220);
-            self.negative = true;
-        }
-        let duration = f64::from(self.crossing);
-        let reopen = if self.hold == 0.0 {
-            input.abs() > threshold
-        } else {
-            input.abs() > threshold * 1.1 && self.hold < duration
-        };
-        self.hold = if reopen {
-            duration
-        } else {
-            (self.hold - Self::RELEASE).max(0.0)
-        };
-        if self.hold >= 1.0 {
-            return input;
-        }
-        if self.hold == 0.0 {
-            return 0.0;
-        }
-        let bleed = (1.0 - input.abs().cos()) * (1.0 - self.hold);
-        if input > 0.0 {
-            input * self.hold + bleed
-        } else {
-            input * self.hold - bleed
-        }
-    }
-}
-
-#[derive(Default)]
 struct State {
-    gate: [Gate; 2],
+    gate: [ZeroCrossing; 2],
     gate_idle: DampedIdle,
     silence: StereoSilence,
     filters: Filters,
@@ -125,7 +71,7 @@ impl Kernel<12> for State {
             Resume::Reset => self.gate = Default::default(),
             Resume::Release(missed) => {
                 for (gate, elapsed) in self.gate.iter_mut().zip(missed) {
-                    gate.release(elapsed);
+                    gate.skip(elapsed);
                 }
             }
             _ => {}
@@ -139,11 +85,13 @@ impl Kernel<12> for State {
             let input = self.noise.input(*l, *r);
             let frame = std::array::from_fn(|i| {
                 let filters = &mut channels[i];
-                let reference = filters.eq.advance(input[i]);
                 let mut sample = input[i];
                 if gate_active {
-                    sample = self.gate[i].process(sample, threshold);
+                    sample = self.gate[i].process_strip(sample, threshold);
                 }
+                // A dry sample stored before the gate can reach the
+                // treble enhancer on the next frame, even at full cut.
+                let reference = filters.eq.advance(sample);
                 let source = if sample == 0. { 0. } else { raw[i] };
                 sample = filters.highpass(sample, self.bank, &cuts);
                 if compression.active() {
@@ -186,6 +134,22 @@ fn a_closed_gate_releases_both_polarities_even_with_a_live_source() {
         let after = block(0., 0.00125);
         for (sample, expected) in after.into_iter().zip(fresh) {
             assert!((sample - expected).abs() < 1e-7, "{sample} vs {expected}");
+        }
+    }
+}
+
+#[test]
+fn a_closed_gate_cannot_feed_the_treble_history() {
+    for precision in [Precision::Single, Precision::Double] {
+        for first in [0.5, 1.] {
+            let mut state = State::default();
+            for treble in [first, 1.] {
+                let mut l = [0.125];
+                let mut r = [-0.125];
+                let params = [treble, 0.5, 0.5, 1., 0.4, 0.4, 0., 1., 0., 0., 0., 0.5];
+                state.render(precision, 44100., &params, &mut l, &mut r);
+                assert!(l[0].abs() < 1e-7 && r[0].abs() < 1e-7);
+            }
         }
     }
 }
