@@ -468,7 +468,7 @@ mod tests {
         let kernel = state.as_mut().expect("initialized");
         let value = || f32::from_bits(unit.controls.params[0].load(Relaxed));
         {
-            let _scope = unit.controls.render_scope(8);
+            let _scope = unit.controls.render_scope(8)?;
             unit.controls.schedule(std::iter::once((0, 0, 0.25)))?;
             assert_eq!(set_parameter(&unit, 0, 0, 0, 0.75, 0), 0);
             assert_eq!(value(), 0.75);
@@ -476,7 +476,7 @@ mod tests {
             assert_eq!(value(), 0.75);
         }
         {
-            let _scope = unit.controls.render_scope(8);
+            let _scope = unit.controls.render_scope(8)?;
             assert_eq!(set_parameter(&unit, 0, 0, 0, 0.5, 0), 0);
             unit.controls.schedule(std::iter::once((0, 0, 0.25)))?;
             kernel.process(&unit.controls, 44_100.0, 8)?;
@@ -489,7 +489,7 @@ mod tests {
     fn direct_offsets_must_fit_the_current_short_block() -> Status {
         let unit = stereo();
         unit.initialize()?;
-        let _scope = unit.controls.render_scope(4);
+        let _scope = unit.controls.render_scope(4)?;
         assert_eq!(set_parameter(&unit, 0, 0, 0, 0.25, 3), 0);
         assert_eq!(
             set_parameter(&unit, 0, 0, 0, 0.75, 4),

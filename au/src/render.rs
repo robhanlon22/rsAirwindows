@@ -399,7 +399,7 @@ unsafe fn execute(
         let kernel = state.as_mut().ok_or(au::kAudioUnitErr_Uninitialized)?;
         // A rejected slice must not leave scheduled changes for a later
         // render. Enter only after acquiring exclusive access to this unit.
-        let scope = unit.controls.render_scope(frames);
+        let scope = unit.controls.render_scope(frames)?;
         let setup = unit.setup.try_borrow().map_err(|_| BUSY)?;
         if matches!(operation, Operation::Render(bus) if bus != 0) {
             return Err(au::kAudioUnitErr_InvalidElement);

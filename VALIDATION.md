@@ -8,6 +8,8 @@ The [render tests](au/src/render/tests.rs) count source pulls when two clients a
 
 The [kernel tests](au/src/kernel.rs) interrupt a reset and check that neither a pull nor direct processing can reuse the partially cleared processor. They also run three bypass blocks with a rate-dependent two-sample delay. The latency function runs once at initialization.
 
+After the last automation boundary, a batch with offsets 0 and 3 must update the immediate value and reach the next block. After a skipped pull, the old event at offset 7 must disappear before a four-frame pull, even if a conflicting write temporarily prevents cleanup. The direct change at offset 1 must survive.
+
 ## Fast filter changes on silent input
 
 The [silent filter tests](validation/host/tests/native/silent_filters.rs) alternate between controls for 512 cycles in both VST3 precisions. At 48 kHz, switching Channel9 between two models every two and seven frames produced a peak above 10¹¹⁷ in double precision. Sweeping SlewSonic across its range every frame at 44.1 kHz clipped 1,005 of 1,024 silent frames. Retuning the two remaining filter contributions before each cutoff change kept both tests below 0.00001. SlewSonic keeps the previous actual output for its first difference.
