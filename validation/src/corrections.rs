@@ -415,6 +415,11 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             "double barPos;",
             "double barPos; double previousUnits = 1.0;",
         )),
+        "Overheads" => Some(("double ovhGain;", "double ovhGain; unsigned quiet = 0;")),
+        "PitchNasty" => Some((
+            "int inCount;",
+            "int inCount; uint64_t written[10002] = {}, clock = 0, valid = 0;",
+        )),
         "Aura" => Some((
             "double previousVelocityL;",
             "double previousVelocityL; double priorFeedback = 0; unsigned quietL = 0, quietR = 0;",

@@ -14,6 +14,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
+    silence: airwindows_dsp::stages::StereoSilence,
     tape: x2::Tape,
     eq: h::Equalizer,
     detector: x2::Detector,
@@ -25,6 +26,7 @@ impl Kernel<26> for State {
     fn reset(&mut self) {
         self.noise = Default::default();
         self.tape.reset();
+        self.silence = Default::default();
         self.eq = Default::default();
         self.detector = Default::default();
         self.pan = Default::default();
@@ -53,8 +55,9 @@ impl Kernel<26> for State {
             fader,
         ] = params.map(f64::from);
         let scale = math::scale(sample_rate);
-        let tape = x2::TapeSettings::new(trim, more, scale);
-        self.eq.prepare(eq, sample_rate, left.len());
+        let quiet = self.silence.count_block([left, right]);
+        let tape = self.tape.prepare(trim, more, scale, left.len(), quiet);
+        self.eq.prepare(eq, sample_rate, left.len(), quiet);
         let dynamics = x2::Dynamics::new(threshold, attack, release, gate, scale);
         self.output.prepare(lowpass, highpass, fader, scale);
         self.pan.set(pan);

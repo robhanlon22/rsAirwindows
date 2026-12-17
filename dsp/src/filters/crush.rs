@@ -98,6 +98,23 @@ impl<const N: usize> Default for Bank<N> {
 }
 
 impl<const N: usize> Bank<N> {
+    /// ConsoleH bypasses the whole bank when CrossFd reaches zero.
+    /// Advance the quantizer fade too. Even a tiny negative residual
+    /// can otherwise produce a full step when the bank returns.
+    pub(crate) fn release(&mut self, missed: [usize; 2]) {
+        for (ch, frames) in missed.into_iter().enumerate() {
+            if frames == 0 {
+                continue;
+            }
+            let gain = crate::stages::release_gain(frames);
+            self.remaining[ch] = self.remaining[ch].saturating_sub(frames as u16);
+            for band in &mut self.bands {
+                band.first.channels[ch].decay(gain);
+                band.second.channels[ch].decay(gain);
+            }
+        }
+    }
+
     /// Normalized cutoff, drive and crush for each band, highest first.
     pub fn tune(&mut self, settings: [[f64; 3]; N]) {
         for (band, setting) in self.bands.iter_mut().zip(settings) {

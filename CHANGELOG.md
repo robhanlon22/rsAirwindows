@@ -6,7 +6,19 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
-- **Aura** stays quiet when you automate Voicing or Dry/Wet over silence. At maximum Voicing, turning the wet signal back up after a pause no longer brings back a high ringing tone.
+- **ConsoleH and ConsoleX2** release old EQ tails between short bursts of automation. Their preamp and channel versions also forget old tape samples, and ConsoleH clears the idle crush bands behind CrossFd.
+
+- **Apicolypse, Calibre, Cider, Crystal, Elation, Luxor, Neverland and Precious** let the old preamp tail fade even if you keep switching the coloration on during a pause. **Air2 and Energy2** release idle bands on the quiet channel while the other side keeps playing.
+
+- **PitchDelay** and **BrightAmbience3** no longer start a loud tone from digital silence. A very quiet sound can still start a sustained tone at high feedback. **MV** and **MV2** no longer build a DC offset from silence at zero Depth and maximum Regen.
+
+- **PitchNasty** keeps expired grains from returning when you change Grind or raise the sample rate. Maximum feedback can still sustain a note, but no longer builds a signal from silence.
+
+- **Overheads** releases gain reduction when you turn Compr down to zero or leave a long gap between hits, even with a low noise floor.
+
+- **AutoPan** starts at the selected speed. **Slew4** keeps its smoothing windows in step on long sessions. Slew4 and Slew4Mod let the detector settle completely on a constant input.
+
+- **Aura** stays quiet when you automate Voicing or Dry/Wet over silence. At maximum Voicing, turning the wet signal back up after a pause no longer brings back a high ringing tone, even if a little noise comes through during the pause.
 
 - **ButterComp, ButterComp2, CStrip and CStrip2** recover on both halves of the waveform during a long silence. Turning Compress down to zero on either ButterComp now releases the previous gain reduction while you play.
 

@@ -53,7 +53,10 @@ impl State {
         let sum = settings.cluster.reflect(&mut self.delay, input);
         let echoes = sum.map(|x| x / settings.normalizer);
         self.feedback = std::array::from_fn(|ch| {
-            self.filters[ch].bandpass(echoes[ch], settings.tuning).sin() * settings.amount
+            self.filters[ch]
+                .feedback_bandpass(echoes[ch], settings.tuning)
+                .sin()
+                * settings.amount
         });
         self.interpolation.push(echoes);
     }
@@ -83,7 +86,9 @@ impl Kernel<4> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             if self.interpolation.advance() {
-                self.reflect(dry, &settings);
+                // A resonant cluster can sustain a drone. Only external
+                // audio should excite it, even before Feedback comes up.
+                self.reflect([*l, *r].map(noise::flush_tiny), &settings);
             }
             let mixed = math::mix(dry, self.interpolation.frame(), wet);
             [*l, *r] = self.noise.output(mixed, precision);
@@ -137,6 +142,25 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn feedback_starts_with_a_clean_delay() {
+        use super::{Kernel, Precision, State};
+        let mut state = State::default();
+        for _ in 0..16 {
+            let mut l = [0.; 1024];
+            let mut r = l;
+            state.render(
+                Precision::Double,
+                44_100.,
+                &[0.006, 0.326, 1., 1.],
+                &mut l,
+                &mut r,
+            );
+            assert!(l.iter().chain(&r).all(|&s| s == 0.));
+            assert_eq!(state.feedback, [0.; 2]);
         }
     }
 }

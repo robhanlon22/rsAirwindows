@@ -83,7 +83,17 @@ Each processor receives asymmetric impulses, two tones per channel and a silent 
 
 The [shared rate list](src/lib.rs) also drives the Rust comparison and the two native hosts. Regenerate old reference files with `make-reference`. The comparator checks the number and order of the rates before accepting a run.
 
-Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. PitchDelay and TapeDelay2 use maximum Time and Regen at 0.9 to catch the second repeat. Pitch and Flutter stay centered. The fixed GlitchShifter and TripleSpread settings force the pitch readers to switch within 3,200 frames, while the tone is still playing. Most cases last 4,463 frames. PitchDelay, TapeDelay2, NonlinearSpace, kAlienSpaceship, kCathedral4, kCathedral5, kCosmos, kStation and VerbSixes get 16 more silent blocks for 37,231 frames in total. The three SoftClocks run for 69,999 frames so the default pattern reaches its first downbeat. Their fixed cases use Tempo 240, Count 4 and Tuple 13 to check the remainder over several periods at each rate.
+Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. PitchDelay and TapeDelay2 use maximum Time and Regen at 0.9 to catch the second repeat. Pitch and Flutter stay centered. The fixed GlitchShifter and TripleSpread settings force the pitch readers to switch within 3,200 frames, while the tone is still playing. Most cases last 4,463 frames.
+
+At 48 kHz, BrightAmbience3 receives digital silence with Start at 0.006, Length at 0.326 and Feedback at maximum. MV and MV2 get silence at zero Depth and full Regen. The [longer native tests](host/tests/recovery/feedback.rs) also check a real note, a quiet channel and a change of feedback during a rest.
+
+Three cases extend the 96 kHz automation past a 2,048-frame pause. The sample indices start at zero.
+
+- Aura runs for 6,511 frames. An alternating tone at full Voicing and 7.5% wet stops at frame 3,200. Releasing a frame early changes the output at frame 5,248.
+- Overheads runs for 8,559 frames. Compr drops to zero during the tone and returns to 0.02. The left channel holds half a 24-bit step through the pause. A probe at frame 5,249 measures one frame of gain recovery.
+- PitchNasty also runs for 8,559 frames. It closes Grind to its shortest grain for 3,738 frames, then restores the longest grain in silence. A separate 192 kHz case starts with silence at maximum feedback.
+
+PitchDelay, TapeDelay2, NonlinearSpace, kAlienSpaceship, kCathedral4, kCathedral5, kCosmos, kStation and VerbSixes get 16 more silent blocks for 37,231 frames in total. The three SoftClocks run for 69,999 frames so the default pattern reaches its first downbeat. Their fixed cases use Tempo 240, Count 4 and Tuple 13 to check the remainder over several periods at each rate.
 
 The comparator rejects mismatched defaults, nonfinite samples and absolute errors above `1e-7` on either channel. It reports the first differing frame and largest error for each failed case. Some long delays and timers outlast these tests. The comparison covers processor behavior for the given inputs. It does not exercise plug-in loading, DAW automation or every possible parameter combination.
 
@@ -194,7 +204,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | BiquadStack, Parametric, ConsoleXBuss, ConsoleXChannel, ConsoleXPre and Exciter | Carry both residuals through the new pole angle. Use each interpolated pair in BiquadStack and the block coefficients in the other effects. Keep the original input-dependent numerator and drive timing. |
 | ConsoleR and ConsoleRMono | Smooth the level numerator separately, then divide by the square root of the current frequency times Q. Account for the treble integrator's two half steps at lower rates. |
 | MidBump, ConsoleR and ConsoleRMono | Solve for each resonator's old pole angle and convert its delays to the new angle. Reduce the stored values, including the smoothing taps, when the tuning increases makeup gain. Use the actual smoothed controls in both ConsoleR versions. |
-| Aura | When the feedback factor changes, reduce the stored velocity and correction taps by the absolute change. After 2,048 silent samples on one channel, let its fully dry feedback fall to at most 0.99. |
+| Overheads | Return the linked gain to unity when Compr reaches zero or after 2,048 frames with both inputs below one 24-bit step. Keep writing the detector delay. |
+| PitchNasty | Discard both interpolation taps and the direct tap independently when their samples are older than the longest grain. After a rate increase, only new writes can extend the available history. With feedback active, keep the dry noise guard out of the loop. |
+| Aura | When the feedback factor changes, reduce the stored velocity and correction taps by the absolute change. When raising feedback above 0.99, reduce motion further in proportion to the remaining damping. After 2,048 silent samples on one channel, cap its feedback at 0.99. |
 | SmoothEQ and SmoothEQ2 | Project both residuals of each crossover into the new pole coordinates before the first sample at the new cutoff. Apply the existing paired history bound after each channel update. |
 | SmoothEQ2 | Let the final low-pass release a captured sample as its input weight approaches zero. |
 | Channel9 and SlewSonic | Reconstruct the two residuals of each direct-form section from its four stored samples and project them at the new pole angle. Channel9 skips both sections when the selected model bypasses them. SlewSonic retains the last active cutoff of each paused section. |
@@ -233,6 +245,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | NonlinearSpace | Latch the sum of the last 256 frames for the feedback calculation. A host buffer boundary no longer resets the sum. |
 | NotJustAnotherDither | The 32-bit path returns each channel's selected quantized value. |
 | OneCornerClip | Keep each corner target until its threshold changes or the signal leaves that corner. Recognize unity gain and default Voicing at the control’s single precision. |
+| BrightAmbience3, MV, MV2 and PitchDelay | Save the original dry mix, then record exact zeros on a silent input. Keep real input, internal regeneration and output dither intact. |
 | PitchDelay | Calculate each channel's feedback gain at its record head using the last crossfade. |
 | PocketVerbs | Set all delays before the first sample. Subsequent Size changes retune one stage per frame without restarting the sweep. Clear the played suffix of each delay only if its length changes. Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. |
 | Point | At center match both detector pairs, return the trimmed sample and pass exact dry audio at 0 dB. For expansion ratios above 2 use 4 minus 4 divided by the ratio. |
@@ -245,7 +258,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | RawGlitters and RawTimbers | Use the current quantizer scale for all three samples, preventing spikes when Quant or DeRez changes. |
 | PurestWarm2 and Shape | Initialize the low-pass filter history to zero on construction and carry it across block boundaries. |
 | ResEQ | Compute the next two response coefficients per audio frame. The reference repeats the calculation even after the response settles. |
-| Slew4 | Each channel interpolates using its own filter depth. |
+| Slew4 | Each channel interpolates using its own filter depth. Wrap after a whole number of every window and let a constant input release the detector before it reaches subnormal values. |
+| AutoPan | Start at the lower end of the normal speed range, keeping the initial phase and the random speed changes on later cycles. |
 | SoftClock3 | Recompute swing from Flavor each block, including blocks where the tempo is unchanged. |
 | SoftClock, SoftClock2 and SoftClock3 | Give Count zero a finite initial beat and remove the downbeat accent left by the previous Count. |
 | SoftClock, SoftClock2 and SoftClock3 | Stop the internal pitch increment before a silent pulse produces subnormal values. Leave the phase and dither sequence alone. |

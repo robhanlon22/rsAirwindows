@@ -87,12 +87,11 @@ pub struct Pair {
 }
 
 impl Pair {
-    /// Drop the stored audio but keep the next odd/even selection.
-    /// The two accumulators decay in a fixed order.
-    pub fn clear_history(&mut self) {
-        self.previous = 0.;
-        self.even = 0.;
-        self.odd = 0.;
+    /// Release the stored audio without changing odd/even selection.
+    pub fn decay(&mut self, gain: f64) {
+        self.previous = crate::noise::flush_tiny(self.previous * gain);
+        self.even = crate::noise::flush_tiny(self.even * gain);
+        self.odd = crate::noise::flush_tiny(self.odd * gain);
     }
 
     pub fn bank(&self) -> usize {
@@ -127,6 +126,14 @@ pub struct Triplet {
     phase: usize,
 }
 impl Triplet {
+    /// The previous two inputs and the accumulated corrections all
+    /// belong to the suspended band. Keep the next phase selection.
+    pub fn decay(&mut self, gain: f64) {
+        for value in self.cells.iter_mut().chain(&mut self.history) {
+            *value = crate::noise::flush_tiny(*value * gain);
+        }
+    }
+
     #[inline]
     pub fn process(&mut self, x: f64, level: f64, damping: f64) -> f64 {
         let delta = self.history[1] - x;

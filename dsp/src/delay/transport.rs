@@ -29,7 +29,8 @@ impl Transport {
         self.noise = noise::Stereo::default();
     }
 
-    /// Each head records and returns one tap per channel at the delay rate.
+    /// Each head receives both the raw frame and the guarded dry mix.
+    /// A regenerative head can record true silence without changing the mix.
     pub fn render(
         &mut self,
         rate: f64,
@@ -37,7 +38,7 @@ impl Transport {
         precision: Precision,
         [left, right]: [&mut [f64]; 2],
         tuning: &Tuning,
-        mut heads: impl FnMut(&mut [Track; 2], [f64; 2]) -> [f64; 2],
+        mut heads: impl FnMut(&mut [Track; 2], [f64; 2], [f64; 2]) -> [f64; 2],
     ) {
         self.playback.configure(math::scale(rate));
         // Both heads see the same settings for the whole block. A
@@ -52,7 +53,7 @@ impl Transport {
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             if self.playback.advance() {
-                let taps = heads(&mut self.tracks, dry);
+                let taps = heads(&mut self.tracks, [*l, *r], dry);
                 let wet = std::array::from_fn(|i| self.tracks[i].play(taps[i], tuning));
                 self.playback.push(wet);
             }
@@ -95,7 +96,7 @@ impl HeadFilter {
     }
 
     fn filter(&mut self, input: f64, coefficients: Coefficients) -> f64 {
-        let output = self.history.bandpass(input, coefficients);
+        let output = self.history.feedback_bandpass(input, coefficients);
         self.history.bound::<16>();
         output
     }

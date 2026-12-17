@@ -3,7 +3,10 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise, resample, stages::Idle};
+use airwindows_dsp::{
+    Kernel, Precision, math, noise, resample,
+    stages::{DampedIdle, StereoSilence},
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -83,7 +86,7 @@ impl<const N: usize> Band<N> {
 #[derive(Debug, Default)]
 struct Bands {
     history: [Frame; 8],
-    idle: [Idle; 8],
+    idle: [DampedIdle; 8],
     hiss: Hiss,
     glitter: Band<3>,
     rat: Band<4>,
@@ -95,7 +98,7 @@ struct Bands {
 }
 
 impl Bands {
-    fn prepare(&mut self, updates: resample::Updates, levels: &[f64; 8]) {
+    fn prepare(&mut self, updates: resample::Updates, levels: &[f64; 8], quiet: [usize; 2]) {
         // Keep the odd/even selection and phase counters. Only the
         // captured audio belongs to the old note.
         let phases: [&mut [Frame]; 8] = [
@@ -109,9 +112,11 @@ impl Bands {
             &mut self.snarl.phases,
         ];
         for ((idle, cells), &level) in self.idle.iter_mut().zip(phases).zip(levels) {
-            if updates.resumed(idle, level != 0.) {
-                cells.fill([0.; 2]);
-            }
+            idle.on_updates(updates, level != 0., quiet, |ch, gain| {
+                for frame in cells.iter_mut() {
+                    frame[ch] = noise::flush_tiny(frame[ch] * gain);
+                }
+            });
         }
     }
 
@@ -134,6 +139,7 @@ impl Bands {
 
 #[derive(Debug, Default)]
 struct State {
+    silence: StereoSilence,
     bands: Bands,
     interpolation: resample::Smoothed,
     noise: noise::Stereo,
@@ -154,8 +160,9 @@ impl Kernel<9> for State {
             let amount = -(f64::from(x) * 2.0 - 1.0).powf(3.0);
             if amount.abs() <= 0.0001 { 0. } else { amount }
         });
+        let quiet = self.silence.count_block([left, right]);
         self.bands
-            .prepare(self.interpolation.updates(left.len()), &levels);
+            .prepare(self.interpolation.updates(left.len()), &levels, quiet);
         let mix = f64::from(mix) * 2.0 - 1.0;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);

@@ -2037,22 +2037,15 @@
       "I014"
     ],
     "effects": [
-      "Air2",
       "AngleFilter",
-      "Apicolypse",
       "AverMatrix",
-      "Calibre",
-      "Cider",
       "ConsoleX3",
       "ConsoleX3Mono",
       "Creature",
       "CrunchyGrooveWear",
-      "Crystal",
       "DeRez4",
       "DeRez5",
       "Disintegrate",
-      "Elation",
-      "Energy2",
       "EverySlew",
       "FastDistance",
       "GrooveWear",
@@ -2060,11 +2053,8 @@
       "Holt",
       "Holt2",
       "Lowpass2",
-      "Luxor",
-      "Neverland",
       "Pear",
       "Pear2",
-      "Precious",
       "SubTight",
       "ToTape7",
       "ToTape7Mono",
@@ -2419,6 +2409,164 @@
     "effects": [
       "Aura"
     ],
-    "note": "With Voicing all the way up, you can turn Dry/Wet down for a pause and bring it back without hearing a high ring from the previous note."
+    "note": "At full Voicing, turning Dry/Wet down for a pause and back up again used to bring back a high ring. The old note now fades even with a little background noise."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "ConsoleHBuss",
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "ConsoleX2Buss",
+      "ConsoleX2Channel",
+      "ConsoleX2Pre"
+    ],
+    "note": "Briefly switching the EQ in and out during a pause now lets the old bass note fade between moves."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "ConsoleX2Channel",
+      "ConsoleX2Pre"
+    ],
+    "note": "After a pause, automating More no longer brings a sample of the last note into the next attack."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "ConsoleHChannel",
+      "ConsoleHPre"
+    ],
+    "note": "When CrossFd returns to zero, the idle crush bands settle. Raising it again after a pause no longer adds a burst of grit."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "Apicolypse",
+      "Calibre",
+      "Cider",
+      "Elation",
+      "Luxor",
+      "Neverland",
+      "Precious"
+    ],
+    "note": "Short moves of Persnlty during a pause no longer keep a preamp tail alive on the quiet channel."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "Crystal"
+    ],
+    "note": "Short moves of Personl during a pause no longer keep a preamp tail alive on the quiet channel."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "Air2",
+      "Energy2"
+    ],
+    "note": "If you keep raising and lowering a band during a pause, its old ringing dies away on the quiet side while the other channel keeps playing."
+  },
+  {
+    "records": [
+      "U044"
+    ],
+    "effects": [
+      "PitchNasty"
+    ],
+    "note": "Making the slices longer again with Grind no longer brings back an old note after a pause."
+  },
+  {
+    "records": [
+      "U028"
+    ],
+    "effects": [
+      "PitchNasty"
+    ],
+    "note": "With Feedbck turned up, a played note can still sustain. Starting from silence no longer builds up a tone on its own."
+  },
+  {
+    "records": [
+      "U028"
+    ],
+    "effects": [
+      "PitchDelay"
+    ],
+    "note": "With Regen high, the delay used to start repeating on its own from digital silence. It now needs an input, even if you raise Regen partway through a pause."
+  },
+  {
+    "records": [
+      "U028"
+    ],
+    "effects": [
+      "BrightAmbience3"
+    ],
+    "note": "High Feedback could build a loud drone from digital silence. A sound can still start the drone, even at a very low level."
+  },
+  {
+    "records": [
+      "U028"
+    ],
+    "effects": [
+      "MV",
+      "MV2"
+    ],
+    "note": "At zero Depth and full Regen, pausing could build up a DC offset and cause a click when you turned Regen down. The silent channel now stays quiet."
+  },
+  {
+    "records": [
+      "U035"
+    ],
+    "effects": [
+      "Overheads"
+    ],
+    "note": "Turning Compr down to zero now lets the level return to unity even while the drums keep playing."
+  },
+  {
+    "records": [
+      "U143"
+    ],
+    "effects": [
+      "Overheads"
+    ],
+    "note": "With Compr above zero, a long pause on both channels lets the gain recover before the next hit, even with a little background noise."
+  },
+  {
+    "records": [
+      "U144"
+    ],
+    "effects": [
+      "AutoPan"
+    ],
+    "note": "The first sweep follows Rate from the start. A slow setting used to produce a brief, fast pulse on the first note after loading or resetting the effect."
+  },
+  {
+    "records": [
+      "U021"
+    ],
+    "effects": [
+      "Slew4"
+    ],
+    "note": "The smoothing windows stay in step when their counters wrap. This removes a possible click after nearly four hours at 44.1 kHz."
   }
 ]

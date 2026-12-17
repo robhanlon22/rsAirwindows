@@ -27,32 +27,24 @@ const TAPS: usize = GAINS.len() * (GAINS.len() + 1);
 struct Channel {
     detector: slew::Curvature,
     history: [f64; TAPS],
-    seed: u32,
 }
 
-impl Channel {
-    fn new(seed: u32) -> Self {
+impl Default for Channel {
+    fn default() -> Self {
         Self {
             detector: slew::Curvature::default(),
             history: [0.0; TAPS],
-            seed,
         }
     }
+}
 
-    fn process(&mut self, input: f64, amount: f64, position: usize, precision: Precision) -> f64 {
-        let input = noise::denormal(input, self.seed);
-
+impl Channel {
+    fn process(&mut self, input: f64, amount: f64, slots: &[usize; slew::MAX_DEPTH]) -> f64 {
         let (sample, depth) = self.detector.push(input, amount);
-        let mut output = self.filter(sample, position, depth);
-
-        noise::xorshift(&mut self.seed);
-        if precision.is_single() {
-            noise::dither(&mut output, self.seed, 5.5e-36);
-        }
-        output
+        self.filter(sample, slots, depth)
     }
 
-    fn filter(&mut self, mut sample: f64, position: usize, depth: f64) -> f64 {
+    fn filter(&mut self, mut sample: f64, slots: &[usize; slew::MAX_DEPTH], depth: f64) -> f64 {
         let full = depth.floor() as usize;
         let fraction = depth - full as f64;
         let mut partial = 0.0;
@@ -63,7 +55,7 @@ impl Channel {
             let (window, tail) = remaining.split_at_mut(width);
             remaining = tail;
             // Warm every unused stage with the last fully filtered sample.
-            window[position % width] = sample;
+            window[slots[stage]] = sample;
             if stage < full {
                 sample = window_sum(window) * gain;
             } else if stage == full {
@@ -86,23 +78,23 @@ fn window_sum(window: &[f64]) -> f64 {
     a.iter().sum::<f64>() + b.iter().sum::<f64>()
 }
 
+#[derive(Default)]
 struct State {
-    left: Channel,
-    right: Channel,
-    position: usize,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            left: Channel::new(123456789),
-            right: Channel::new(987654321),
-            position: 0,
-        }
-    }
+    channels: [Channel; 2],
+    cursors: [usize; slew::MAX_DEPTH],
+    noise: noise::Stereo,
 }
 
 impl Kernel<1> for State {
+    fn reset(&mut self) {
+        for channel in &mut self.channels {
+            channel.history.fill(0.);
+            channel.detector = slew::Curvature::default();
+        }
+        self.noise = noise::Stereo::default();
+        self.cursors.fill(0);
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -113,12 +105,11 @@ impl Kernel<1> for State {
     ) {
         let amount = slew::depth_scale(params[0], sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
-            *l = self.left.process(*l, amount, self.position, precision);
-            *r = self.right.process(*r, amount, self.position, precision);
-            self.position += 1;
-            if self.position > 619_315_200 {
-                self.position = 0;
-            }
+            let dry = self.noise.input(*l, *r);
+            let frame =
+                std::array::from_fn(|ch| self.channels[ch].process(dry[ch], amount, &self.cursors));
+            [*l, *r] = self.noise.output(frame, precision);
+            slew::advance_windows(&mut self.cursors);
         }
     }
 }
@@ -169,6 +160,21 @@ mod tests {
                     let expected_r = if i == 4 { -0.25 } else { 0.0 };
                     assert!((l - expected_l).abs() < 1e-6 && (r - expected_r).abs() < 1e-6);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn alternating_samples_cancel_across_complete_window_cycles() {
+        let mut state = State::default();
+        let wave: [f64; 1008] = std::array::from_fn(|i| if i % 2 == 0 { 0.125 } else { -0.125 });
+        // Five blocks span the common period of all nine windows.
+        for block in 0..11 {
+            let mut left = wave;
+            let mut right = wave.map(|x| -x);
+            state.render(Precision::Double, 44_100., &[0.375], &mut left, &mut right);
+            if block > 0 {
+                assert!(left.iter().chain(&right).all(|&x| x == 0.));
             }
         }
     }

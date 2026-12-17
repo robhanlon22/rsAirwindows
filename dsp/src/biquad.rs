@@ -25,6 +25,13 @@ pub struct TransposedState {
 }
 
 impl TransposedState {
+    /// Attenuate both delays together to preserve the filter phase.
+    #[inline]
+    pub(crate) fn decay(&mut self, gain: f64) {
+        self.z1 = crate::noise::flush_tiny(self.z1 * gain);
+        self.z2 = crate::noise::flush_tiny(self.z2 * gain);
+    }
+
     #[inline]
     pub fn filter(&mut self, input: f64, coefficients: Coefficients) -> f64 {
         self.filter_with(input, coefficients, std::convert::identity)
@@ -54,6 +61,18 @@ impl TransposedState {
         let output = input * a0 + self.z1;
         self.z1 = -(output * b1) + self.z2;
         self.z2 = input * a2 - output * b2;
+        output
+    }
+
+    /// A regenerative path receives exact silence. Retire both residuals
+    /// together before rounding can sustain a subnormal oscillation.
+    #[inline]
+    pub fn feedback_bandpass(&mut self, input: f64, coefficients: Coefficients) -> f64 {
+        let output = self.bandpass(input, coefficients);
+        // Leave exponent headroom for the next filter and its feedback gain.
+        if self.z1.abs().max(self.z2.abs()) < f64::MIN_POSITIVE * 65536.0 {
+            *self = Self::default();
+        }
         output
     }
 
@@ -332,5 +351,21 @@ mod tests {
         ];
         bound_retune::<4, 2>(coefficients, &mut channels);
         assert_eq!(channels.map(|s| [s.z1, s.z2]), [[0.25, -0.25], [8.0, 8.0]]);
+    }
+
+    #[test]
+    fn a_decaying_feedback_filter_finishes_at_zero() {
+        let c = Coefficients::tune::<super::Bandpass>(0.0501, 0.26);
+        let mut state = TransposedState::default();
+        assert!(state.feedback_bandpass(0.25, c) > 0.);
+        for _ in 0..16_384 {
+            state.feedback_bandpass(0., c);
+        }
+        assert_eq!(state, TransposedState::default());
+
+        // A zero crossing in just one delay is part of the response.
+        let mut state = TransposedState { z1: 0., z2: 1e-40 };
+        state.feedback_bandpass(0., c);
+        assert_eq!(state.z1, 1e-40);
     }
 }

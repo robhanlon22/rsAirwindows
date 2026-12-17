@@ -7,7 +7,7 @@ use crate::{
     filters::{Coefficients, Lowpass, angle},
     propagation::Discontinuity,
     ramp::Ramp,
-    stages::Idle,
+    stages::{DampedIdle, Resume, TapIdle, release_gain},
 };
 
 #[derive(Debug, Default)]
@@ -88,7 +88,7 @@ pub struct TapeSettings {
 }
 
 impl TapeSettings {
-    pub fn new(trim: f64, more: f64, scale: f64) -> Self {
+    fn new(trim: f64, more: f64, scale: f64) -> Self {
         let gain = match (trim * 4.0) as i32 {
             0 => 0.5,
             2 => 2.0,
@@ -108,25 +108,47 @@ impl TapeSettings {
 
 #[derive(Debug, Default)]
 pub struct Tape {
-    idle: Idle,
+    idle: TapIdle,
     channels: [TapeChannel; 2],
     cursor: usize,
 }
 
 impl Tape {
     pub fn reset(&mut self) {
-        self.idle = Idle::default();
+        self.idle = TapIdle::default();
         for channel in &mut self.channels {
             channel.reset();
         }
         self.cursor = 0;
     }
 
+    /// More is fixed for this render call. Advance the bypass timer
+    /// once and retire just the expired channel's averages and delay.
+    pub fn prepare(
+        &mut self,
+        trim: f64,
+        more: f64,
+        scale: f64,
+        frames: usize,
+        quiet: [usize; 2],
+    ) -> TapeSettings {
+        let settings = TapeSettings::new(trim, more, scale);
+        let expired = self.idle.retire(settings.enabled, frames, quiet);
+        // Each quiet side can expire in a different host block.
+        // Only the shared return from sustained bypass restarts the clock.
+        if settings.enabled && expired == [true; 2] {
+            self.cursor = 0;
+        }
+        for (channel, clear) in self.channels.iter_mut().zip(expired) {
+            if clear {
+                channel.reset();
+            }
+        }
+        settings
+    }
+
     #[inline(always)]
     pub fn process(&mut self, input: [f64; 2], settings: &TapeSettings) -> [f64; 2] {
-        if self.idle.resumed(settings.enabled, 1) {
-            self.reset();
-        }
         let frame = input.map(|x| x * settings.trim);
         if !settings.enabled {
             return frame;
@@ -219,7 +241,7 @@ impl Crossover {
 
 #[derive(Debug, Default)]
 pub struct Equalizer {
-    idle: Idle,
+    idle: DampedIdle,
     gains: [f64; 4],
     high: Crossover,
     mid: Crossover,
@@ -256,20 +278,36 @@ impl Equalizer {
         }
     }
 
-    fn active(&mut self, gains: [f64; 4], frames: usize) -> bool {
+    fn active(&mut self, gains: [f64; 4], frames: usize, quiet: [usize; 2]) -> bool {
         self.set_gains(gains);
         let active = self.gains != [1.0; 4];
-        if self.idle.resumed(active, frames) {
-            self.high = Crossover::default();
-            self.mid = Crossover::default();
-            self.low = Crossover::default();
+        match self.idle.advance(active, frames, quiet) {
+            Resume::Reset => {
+                self.high = Crossover::default();
+                self.mid = Crossover::default();
+                self.low = Crossover::default();
+            }
+            Resume::Release(missed) => {
+                for (ch, frames) in missed.into_iter().enumerate() {
+                    if frames > 0 {
+                        let gain = release_gain(frames);
+                        for band in [&mut self.high, &mut self.mid, &mut self.low] {
+                            for section in &mut band.sections {
+                                section.channels[ch].decay(gain);
+                            }
+                            band.tail[ch] = crate::noise::flush_tiny(band.tail[ch] * gain);
+                        }
+                    }
+                }
+            }
+            Resume::Hold => {}
         }
         active
     }
 
-    pub fn prepare(&mut self, controls: [f64; 8], rate: f64, frames: usize) {
+    pub fn prepare(&mut self, controls: [f64; 8], rate: f64, frames: usize, quiet: [usize; 2]) {
         let (gains, frequencies) = split_controls(controls);
-        if self.active(gains, frames) {
+        if self.active(gains, frames, quiet) {
             self.update_sections(frequencies, rate);
         }
     }
@@ -496,7 +534,7 @@ mod tests {
         let mut tape = Tape::default();
         let settings = TapeSettings::new(1.0, 1.0, 1.0);
         let mut noise = crate::noise::Stereo::default();
-        eq.prepare([1.0; 8], 44100.0, 1);
+        eq.prepare([1.0; 8], 44100.0, 1, [0; 2]);
         for i in 0..256 {
             let sample = (f64::from(i) * 0.37).sin();
             let input = tape.process(noise.input(sample, -sample), &settings);
@@ -505,7 +543,7 @@ mod tests {
         }
         // Muted bands keep updating histories that become audible when
         // the bands reopen. Bound their energy when moving the cutoff.
-        eq.prepare([0.0; 8], 44100.0, 1);
+        eq.prepare([0.0; 8], 44100.0, 1, [0; 2]);
         for _ in 0..256 {
             eq.process(noise.input(0.0, 0.0));
             noise.advance();
@@ -556,9 +594,9 @@ mod tests {
     #[test]
     fn a_short_tape_bypass_keeps_the_trim_and_freezes_the_history() {
         let mut tape = Tape::default();
-        let active = TapeSettings::new(0.5, 0.6, 2.0);
+        let active = tape.prepare(0.5, 0.6, 2.0, 1, [0; 2]);
         tape.process([0.2, 0.3], &active);
-        let bypass = TapeSettings::new(0.5, 0.0, 2.0);
+        let bypass = tape.prepare(0.5, 0.0, 2.0, 1, [0; 2]);
         assert_eq!(tape.process([0.2, 0.3], &bypass), [0.4, 0.6]);
         assert_eq!(tape.cursor, 1);
         let storage = std::ptr::from_ref(tape.channels[0].delay.as_ref());
@@ -569,5 +607,68 @@ mod tests {
             tape.process(input, &active),
             Tape::default().process(input, &active)
         );
+    }
+
+    #[test]
+    fn a_new_tape_peak_cannot_find_the_old_note_on_the_quiet_side() {
+        let mut tape = Tape::default();
+        let mut reference = Tape::default();
+        let mut silence = crate::stages::StereoSilence::default();
+        let mut block = |more, frames, left| {
+            let in_progress = [left; 1024];
+            let playing = [-0.125; 1024];
+            let quiet = silence.count_block([&in_progress[..frames], &playing[..frames]]);
+            let scale = 96_000. / 44_100.;
+            let settings = tape.prepare(1., more, scale, frames, quiet);
+            let live = reference.prepare(1., more, scale, frames, [0; 2]);
+            let mut result = 0.;
+            for _ in 0..frames {
+                let [l, r] = tape.process([left, -0.125], &settings);
+                let [_, expected] = reference.process([0.125, -0.125], &live);
+                assert_eq!(r, expected);
+                result = l;
+            }
+            result
+        };
+        block(1., 1024, 0.125);
+        for i in 0..64 {
+            block(0., 1024, 0.);
+            let sample = block(1., 1, 0.);
+            if i == 0 {
+                assert!(sample.abs() > 0.1);
+            }
+        }
+        assert_eq!(block(1., 1, 0.5), 0.);
+    }
+
+    #[test]
+    fn separate_tape_expirations_do_not_restart_the_shared_cursor() {
+        fn render(split: bool) -> [f64; 3] {
+            let mut tape = Tape::default();
+            let mut silence = crate::stages::StereoSilence::default();
+            let mut block = |more: f64, left: &[f64], right: &[f64]| {
+                let quiet = silence.count_block([left, right]);
+                let settings = tape.prepare(1., more, 2., left.len(), quiet);
+                let mut last = 0.;
+                for (&l, &r) in left.iter().zip(right) {
+                    last = tape.process([l, r], &settings)[0];
+                }
+                last
+            };
+            let on = 1. / 64.;
+            block(on, &[0.125], &[0.125]);
+            let mut right = [0.; 1024];
+            right[0] = 0.125;
+            block(0., &[0.; 1024], &right);
+            block(on, &[0.], &[0.]);
+            block(0., &[0.; 1023], &[0.; 1023]);
+            // The two holds now have 2,048 and 2,047 silent frames.
+            let n = if split { 1 } else { 2 };
+            for gap in [0.; 2].chunks(n) {
+                block(0., gap, gap);
+            }
+            [0.4, 0.2, 0.75].map(|x| block(on, &[x], &[x]))
+        }
+        assert_eq!(render(false), render(true));
     }
 }

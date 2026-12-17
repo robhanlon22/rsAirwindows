@@ -201,9 +201,7 @@ impl MovingSection {
         if let Some(radius) = self.feedback.radius() {
             for (z, frames) in self.state.history.iter_mut().zip(quiet) {
                 if frames > 0 {
-                    let gain = radius.powi(frames as i32);
-                    z.z1 = crate::noise::flush_tiny(z.z1 * gain);
-                    z.z2 = crate::noise::flush_tiny(z.z2 * gain);
+                    z.decay(radius.powi(frames as i32));
                 }
             }
         }

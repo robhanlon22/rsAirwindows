@@ -32,6 +32,18 @@ pub fn release(previous: f64) -> f64 {
     release_near_dc(previous, 0.0)
 }
 
+/// Ease a disabled compressor back to unity. Snap the final small
+/// difference to zero before rounding can hold the gain just below 1.
+#[inline]
+pub fn release_to_unity(gain: f64) -> f64 {
+    let difference = gain - 1.0;
+    if difference.abs() < 1e-12 {
+        1.0
+    } else {
+        1.0 + release(difference)
+    }
+}
+
 /// Upper coefficient for additional damping in an almost closed filter.
 pub const NEAR_DC: f64 = 1.0 / 50_000.0;
 

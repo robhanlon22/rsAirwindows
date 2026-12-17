@@ -1,0 +1,79 @@
+//! Targeted AU and VST3 renders. Initialize Core Audio in a separate
+//! process from the catalog-wide VST3 tests and register each AU once.
+#![forbid(unsafe_code)]
+
+use airwindows_catalog::CATALOG;
+use airwindows_dsp::Metadata;
+use airwindows_host::{AuStream, AudioUnit, Vst3};
+
+mod automation;
+mod dynamics;
+mod feedback;
+mod filters;
+mod history;
+
+// Compare the AU with the VST3 at float precision and run the same
+// assertions on the independent double output. Register each AU once.
+struct Offline<'a> {
+    desc: &'a Metadata,
+    rate: f64,
+    au: Option<AuStream<'a>>,
+    vst: Vst3<'a>,
+}
+
+impl Offline<'_> {
+    fn reset(&mut self) {
+        self.vst.reset();
+        if let Some(au) = &mut self.au {
+            au.reset().expect("reset AU");
+        }
+    }
+
+    fn render(&mut self, params: &[f32], l: &mut [f64], r: &mut [f64]) {
+        let name = self.desc.name;
+        if let Some(au) = &mut self.au {
+            let mut left = [0.; 1024];
+            let mut right = [0.; 1024];
+            let (a, b) = (&mut left[..l.len()], &mut right[..r.len()]);
+            a.copy_from_slice(l);
+            b.copy_from_slice(r);
+            au.process(params, a, b).expect("render AU");
+            self.vst.process_f32(self.rate, params, l, r);
+            assert_eq!(a, l, "{name} AU left at {} Hz", self.rate);
+            assert_eq!(b, r, "{name} AU right at {} Hz", self.rate);
+        } else {
+            self.vst.process(self.rate, params, l, r);
+        }
+        assert!(
+            l.iter().chain(r.iter()).all(|x| x.is_finite()),
+            "{name} at {} Hz",
+            self.rate
+        );
+    }
+}
+
+fn check_formats(name: &str, check: impl FnMut(&mut Offline<'_>)) {
+    check_rates(name, &[44_100., 192_000.], check);
+}
+
+fn check_rates(name: &str, rates: &[f64], mut check: impl FnMut(&mut Offline<'_>)) {
+    let d = CATALOG
+        .iter()
+        .find(|d| d.name == name)
+        .expect("registered effect");
+    let unit = AudioUnit::load(d).expect("load AU");
+    for &rate in rates {
+        for single in [false, true] {
+            let mut host = Offline {
+                desc: d,
+                rate,
+                au: single.then(|| unit.start(rate).expect("start AU")),
+                vst: Vst3::with_capacity(d, 1024).expect("load VST3"),
+            };
+            check(&mut host);
+            if let Some(au) = host.au {
+                au.close().expect("close AU");
+            }
+        }
+    }
+}

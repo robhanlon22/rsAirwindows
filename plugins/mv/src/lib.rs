@@ -33,9 +33,27 @@ impl Kernel<5> for State {
         let settings = Settings::new(params);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let wet = self.cascade.process(dry, &settings);
+            let wet = self
+                .cascade
+                .process([*l, *r].map(noise::flush_tiny), &settings);
             let mixed = airwindows_dsp::math::mix(dry, wet, settings.wet);
             [*l, *r] = self.noise.output(mixed, precision);
         }
     }
+}
+
+#[test]
+fn the_dry_noise_floor_cannot_reach_the_feedback_loop() {
+    let mut state = State::default();
+    let mut left = [0.; 128];
+    let mut right = left;
+    state.render(
+        airwindows_dsp::Precision::Double,
+        44_100.,
+        &[0., 0.5, 1., 1., 1.],
+        &mut left,
+        &mut right,
+    );
+    assert_eq!(left, [0.; 128]);
+    assert_eq!(right, [0.; 128]);
 }

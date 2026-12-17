@@ -1,0 +1,158 @@
+use super::{check_formats, check_rates};
+use airwindows_dsp::Metadata;
+
+#[test]
+fn both_polarities_recover_after_a_long_rest() {
+    for name in ["ButterComp", "ButterComp2", "CStrip", "CStrip2"] {
+        check_rates(name, &[44_100.], |host| {
+            let d = host.desc;
+            let mut on: Vec<_> = d.params.iter().map(|p| p.default).collect();
+            for (param, value) in d.params.iter().zip(&mut on) {
+                if matches!(param.name, "Compres" | "Compress" | "CompSpd") {
+                    *value = 1.;
+                }
+            }
+            check_compression(d, &on, |controls, level, n| {
+                let mut l = [-level; 1024];
+                let mut r = [level; 1024];
+                host.render(controls, &mut l[..n], &mut r[..n]);
+                [l[0], r[0], l[1], r[1]]
+            });
+        });
+    }
+}
+
+fn check_compression(
+    d: &Metadata,
+    on: &[f32],
+    mut render: impl FnMut(&[f32], f64, usize) -> [f64; 4],
+) {
+    let name = d.name;
+    let butter = name.starts_with("Butter");
+    let fresh = render(on, 0.00125, 2);
+    for _ in 0..if butter { 64 } else { 8 } {
+        render(on, 0.25, 1024);
+    }
+    for _ in 0..if butter { 256 } else { 16 } {
+        render(on, 0., 1024);
+    }
+    let after = render(on, 0.00125, 2);
+    for (x, y) in after.into_iter().zip(fresh) {
+        assert!((x - y).abs() < 1e-7, "{name} expected {y}, got {x}");
+    }
+    let mut slow = on.to_vec();
+    if let Some(i) = d.params.iter().position(|p| p.name == "CompSpd") {
+        slow[i] = 0.;
+    }
+    let uncharged = render(&slow, 0.125, 2);
+    if butter {
+        for _ in 0..64 {
+            render(on, 0.25, 1024);
+        }
+        // Turning Compress down during a sustained note should
+        // release the previous reduction without a gain step.
+        let mut off = on.to_vec();
+        off[0] = 0.;
+        let first = render(&off, 0.125, 1024);
+        assert!(first[0].abs() < 0.1 && first[1].abs() < 0.1);
+        for _ in 0..5 {
+            render(&off, 0.125, 1024);
+        }
+        for x in render(&off, 0.125, 2) {
+            assert!((x.abs() - 0.125).abs() < 1e-7, "{name} at zero {x}");
+        }
+    } else if name == "CStrip" {
+        let mut closed = on.to_vec();
+        closed[7] = 0.5; // Gate
+        for _ in 0..16 {
+            render(&closed, 0.25, 1024);
+        }
+        for _ in 0..48 {
+            render(&closed, 0.001, 1024);
+        }
+        for (x, y) in render(on, 0.00125, 2).into_iter().zip(fresh) {
+            assert!((x - y).abs() < 1e-7, "gate {x} vs {y}");
+        }
+    } else if name == "CStrip2" {
+        let mut ringing = on.to_vec();
+        ringing[5] = 0.01; // LowCap
+        for _ in 0..128 {
+            render(&ringing, 0.25, 1024);
+        }
+        for _ in 0..8 {
+            for x in render(&ringing, 0., 1024) {
+                assert!((1e-5..1e-4).contains(&x.abs()), "capacitor tail {x}");
+            }
+        }
+    }
+    // At minimum strip speed a hard overload still holds
+    // substantial gain reduction after 32,768 quiet frames.
+    for _ in 0..64 {
+        render(&slow, 4., 1024);
+    }
+    for _ in 0..32 {
+        render(&slow, 0., 1024);
+    }
+    let charged = render(&slow, 0.125, 2);
+    for (x, y) in charged.into_iter().zip(uncharged) {
+        assert!(x.abs() < y.abs() * 0.75, "{name} early release {x} vs {y}");
+    }
+}
+
+#[test]
+fn overheads_releases_linked_gain_between_hits() {
+    check_formats("Overheads", |host| {
+        // One side has a steady floor. The other receives one pulse
+        // every 2,048 frames, too small to be another hit.
+        let floor = 2.0_f64.powi(-24);
+        host.render(&[1., 0., 1.], &mut [0.125], &mut [-0.125]);
+        for block in 0..64 {
+            let mut right = [0.; 1024];
+            if block % 2 == 1 {
+                right[1023] = -floor;
+            }
+            host.render(&[0.05, 0., 1.], &mut [floor; 1024], &mut right);
+        }
+        let mut left = [0.00125];
+        let mut right = [-0.00125];
+        host.render(&[0.05, 0., 1.], &mut left, &mut right);
+        for sample in [left[0], right[0]] {
+            assert!(
+                (sample.abs() - 0.00125031).abs() < 1e-7,
+                "probe after quiet input {sample}"
+            );
+        }
+        for compr in [0., 0.01, 0.05, 0.25, 0.5, 1.] {
+            let level = if compr == 0. { 0.125 } else { 0.00125 };
+            let params = [compr, 0., 1.];
+            let mut probe = |played| {
+                host.reset();
+                if played {
+                    host.render(&[1., 0., 1.], &mut [0.125], &mut [-0.125]);
+                    for _ in 0..64 {
+                        host.render(&params, &mut [0.; 1024], &mut [0.; 1024]);
+                    }
+                }
+                let (mut l, mut r) = ([level], [-level]);
+                host.render(&params, &mut l, &mut r);
+                [l[0], r[0]]
+            };
+            let fresh = probe(false);
+            let after = probe(true);
+            for (before, now) in fresh.into_iter().zip(after) {
+                assert!(
+                    (before - now).abs() < 1e-7,
+                    "Compr {compr}, {before} vs {now}"
+                );
+            }
+        }
+        host.reset();
+        host.render(&[1., 0., 1.], &mut [0.125], &mut [-0.125]);
+        for _ in 0..4 {
+            host.render(&[0., 0., 1.], &mut [0.125; 1024], &mut [-0.125; 1024]);
+        }
+        let mut l = [0.125];
+        host.render(&[0., 0., 1.], &mut l, &mut [-0.125]);
+        assert!((l[0] - 0.125).abs() < 1e-7);
+    });
+}

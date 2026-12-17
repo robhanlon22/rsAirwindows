@@ -1,0 +1,233 @@
+use super::{Offline, check_rates};
+use airwindows_dsp::Metadata;
+use airwindows_host::Vst3;
+
+fn settings(desc: &Metadata, edits: &[(&str, f32)]) -> Vec<f32> {
+    let mut params: Vec<_> = desc.params.iter().map(|p| p.default).collect();
+    for &(name, value) in edits {
+        let index = desc
+            .params
+            .iter()
+            .position(|p| p.name == name)
+            .expect("strip control");
+        params[index] = value;
+    }
+    params
+}
+
+fn console_block(
+    host: &mut Offline<'_>,
+    settings: &[f32],
+    input: f64,
+    frames: usize,
+) -> (f64, f64) {
+    let mut left = [input; 1024];
+    let mut right = [-input; 1024];
+    host.render(settings, &mut left[..frames], &mut right[..frames]);
+    let peak = left[..frames]
+        .iter()
+        .chain(&right[..frames])
+        .map(|x| x.abs())
+        .fold(0., f64::max);
+    (left[0], peak)
+}
+
+// The first setting switches this stage in and out. Keep all the other
+// controls fixed through 64 short returns to the active setting.
+fn console_returns(host: &mut Offline<'_>, edits: &[(&str, f32)], prime: f64) {
+    let name = host.desc.name;
+    let on = settings(host.desc, edits);
+    let off = settings(host.desc, &edits[1..]);
+    let tone = matches!(edits[0].0, "Low" | "Bass");
+    host.reset();
+    console_block(host, &on, prime, 1024);
+    for pulse in 1..=64 {
+        console_block(host, &off, 0., 1024);
+        let (_, peak) = console_block(host, &on, 0., 1);
+        if pulse == 1 && tone {
+            assert!(peak > 0.04, "{name} lost the short EQ tail");
+        }
+        if pulse == 64 {
+            assert!(peak < 1e-5, "{name} {edits:?} returned {peak}");
+        }
+    }
+}
+
+fn console_filter(host: &mut Offline<'_>, edits: &[(&str, f32)], prime: f64) {
+    console_returns(host, edits, prime);
+    let name = host.desc.name;
+    let on = settings(host.desc, edits);
+    for _ in 0..2 {
+        let (_, peak) = console_block(host, &on, 0., 1024);
+        assert!(peak < 1e-5, "{name} {edits:?} late tail {peak}");
+    }
+}
+
+fn console_tape(host: &mut Offline<'_>) {
+    let edits = [("More", 1.), ("Trim", 1.)];
+    let on = settings(host.desc, &edits);
+    // Move the head back into the old note. Match the ramp and noise
+    // state in the reference by repeating the test with a silent lead-in.
+    let [positive, negative, fresh] = [0.125, -0.125, 0.].map(|prime| {
+        console_returns(host, &edits, prime);
+        console_block(host, &on, 0.5, 1).0
+    });
+    for probe in [positive, negative] {
+        assert!(
+            (probe - fresh).abs() < 1e-5,
+            "{} stale tape {probe} vs {fresh}",
+            host.desc.name
+        );
+    }
+}
+
+#[test]
+fn quiet_console_stages_retire_even_with_one_frame_returns() {
+    for name in [
+        "ConsoleHPre",
+        "ConsoleHChannel",
+        "ConsoleHBuss",
+        "ConsoleX2Pre",
+        "ConsoleX2Channel",
+        "ConsoleX2Buss",
+    ] {
+        let rates = if name.ends_with("Buss") {
+            &[44_100.][..]
+        } else {
+            &[44_100., 96_000.][..]
+        };
+        check_rates(name, rates, |host| {
+            if host.rate == 96_000. {
+                console_tape(host);
+                return;
+            }
+            let tone = if name.starts_with("ConsoleH") {
+                "Low"
+            } else {
+                "Bass"
+            };
+            console_filter(host, &[(tone, 1.)], 0.03125);
+            if matches!(name, "ConsoleHPre" | "ConsoleHChannel") {
+                for amount in [0.5, 1.] {
+                    console_filter(
+                        host,
+                        &[
+                            ("CrossFd", 1.),
+                            ("Bs Freq", 0.),
+                            ("Bass", 1.),
+                            ("BsCrush", amount),
+                        ],
+                        0.125,
+                    );
+                }
+            }
+        });
+    }
+}
+
+// Keep the right input identical in a separate VST3 whose left
+// channel never goes quiet. Only the resting side may change.
+fn quiet_side(
+    host: &mut Offline<'_>,
+    live: &mut Vst3<'_>,
+    params: &[f32],
+    x: f64,
+    frames: usize,
+) -> f64 {
+    let mut l = [x; 1024];
+    let mut r = [-0.125; 1024];
+    let mut other = [0.25; 1024];
+    let mut expected = r;
+    host.render(params, &mut l[..frames], &mut r[..frames]);
+    let process = if host.au.is_some() {
+        Vst3::process_f32
+    } else {
+        Vst3::process
+    };
+    process(
+        live,
+        host.rate,
+        params,
+        &mut other[..frames],
+        &mut expected[..frames],
+    );
+    assert_eq!(
+        &r[..frames],
+        &expected[..frames],
+        "{} live channel",
+        host.desc.name
+    );
+    l[..frames].iter().map(|x| x.abs()).fold(0., f64::max)
+}
+
+#[test]
+fn one_frame_of_personality_cannot_keep_a_note_alive() {
+    for name in [
+        "Apicolypse",
+        "Calibre",
+        "Cider",
+        "Crystal",
+        "Elation",
+        "Luxor",
+        "Neverland",
+        "Precious",
+    ] {
+        check_rates(name, &[44_100.], |host| {
+            let mut live = Vst3::with_capacity(host.desc, 1024).expect("reference VST3");
+            let on = [1., 1. / 3., 1. / 3., 1.];
+            let mut off = on;
+            off[1] = 0.;
+            quiet_side(host, &mut live, &on, 0.25, 1);
+            for pulse in 1..=16 {
+                quiet_side(host, &mut live, &off, 0., 1024);
+                let peak = quiet_side(host, &mut live, &on, 0., if pulse == 16 { 1024 } else { 1 });
+                if pulse == 1 {
+                    assert!(peak > 1e-6, "{name} lost the short tail {peak}");
+                }
+                if pulse == 16 {
+                    assert!(peak < 1e-5, "{name} returned {peak}");
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn short_band_visits_release_only_the_quiet_channel() {
+    for (name, bands) in [("Air2", 3), ("Energy2", 8)] {
+        check_rates(name, &[44_100., 96_000., 132_300., 192_000.], |host| {
+            let rate = host.rate;
+            let period = airwindows_dsp::math::scale(rate).floor() as usize;
+            let off: Vec<_> = host.desc.params.iter().map(|p| p.default).collect();
+            let mut reference = Vst3::with_capacity(host.desc, 1024).expect("reference VST3");
+            for slot in 0..bands {
+                let mut on = off.clone();
+                on[slot] = 1.;
+                host.reset();
+                reference.reset();
+                let mut block = |controls: &[f32], x: f64, n: usize| {
+                    quiet_side(host, &mut reference, controls, x, n)
+                };
+                block(&on, 0.25, period);
+                for pulse in 1..=8 {
+                    block(&off, 0., 1024 / period * period);
+                    // Reach one DSP tick in single-frame calls. The
+                    // interpolation can finish after bypass.
+                    let mut peak = 0f64;
+                    for _ in 0..period {
+                        peak = peak.max(block(&on, 0., 1));
+                    }
+                    peak = peak.max(block(&off, 0., period * 2));
+                    if slot == 0 && pulse == 1 {
+                        assert!(peak > 0.08, "{name} lost Hiss tail at {rate}");
+                    }
+                    if pulse == 8 {
+                        assert!(peak < 1e-5, "{name} band {slot} at {rate} returned {peak}");
+                    }
+                }
+                let end = block(&on, 0., 1024);
+                assert!(end < 1e-5, "{name} band {slot} at {rate} left {end}");
+            }
+        });
+    }
+}
