@@ -2041,8 +2041,6 @@
       "AngleFilter",
       "Apicolypse",
       "AverMatrix",
-      "CStrip",
-      "CStrip2",
       "Calibre",
       "Cider",
       "ConsoleX3",
@@ -2053,7 +2051,6 @@
       "DeRez4",
       "DeRez5",
       "Disintegrate",
-      "EQ",
       "Elation",
       "Energy2",
       "EverySlew",
@@ -2343,5 +2340,67 @@
       "SmoothEQ2"
     ],
     "note": "Turning LMidF and BassF down together lets the last bass note fade. The lowest settings used to hold a steady offset."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "EQ"
+    ],
+    "note": "If automation briefly brings a filter or tone band back during silence, the preceding note keeps fading."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "CStrip"
+    ],
+    "note": "During silence, brief returns to the filters or EQ let the old note fade. The gate also closes between short activations."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "CStrip2"
+    ],
+    "note": "During silence, brief returns to the EQ or capacitor filters let the old note fade."
+  },
+  {
+    "records": [
+      "U035"
+    ],
+    "effects": [
+      "CStrip",
+      "CStrip2"
+    ],
+    "note": "Briefly turning Compres back up during silence no longer holds down the first note after the gap."
+  },
+  {
+    "records": [
+      "U035"
+    ],
+    "effects": [
+      "ButterComp",
+      "ButterComp2"
+    ],
+    "note": "At zero, Compress releases the last gain reduction even if the source keeps playing."
+  },
+  {
+    "records": [
+      "U141"
+    ],
+    "effects": [
+      "ButterComp",
+      "ButterComp2",
+      "CStrip",
+      "CStrip2"
+    ],
+    "note": "After a long silence, both halves of the waveform recover their gain. One side used to stay quieter or take longer to recover."
   }
 ]
