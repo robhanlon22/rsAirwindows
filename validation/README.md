@@ -89,7 +89,7 @@ The comparator rejects mismatched defaults, nonfinite samples and absolute error
 
 ## Auditing behavior changes
 
-The [provenance ledger](PROVENANCE.md) groups related fixes across effects and distinguishes inherited defects, port regressions and deliberate changes through PR #79.
+The [provenance ledger](PROVENANCE.md) groups related fixes across effects and distinguishes inherited defects, port regressions and deliberate changes. It lists the revisions covered and the evidence for each attribution.
 
 The default reference applies reviewed corrections to temporary C++ sources. The [comparison tool](src/corrections.rs) checks each edit separately in the 32-bit and 64-bit methods. If a marker moves to the wrong method or disappears, generation stops before publishing the new manifest. The separate `--upstream` profile omits these changes to show their effect. A nonzero exit from these two comparison commands is expected when they detect the fixes.
 

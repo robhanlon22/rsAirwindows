@@ -153,3 +153,8 @@ checks compiler inputs and exported symbols before [signing](macos/src/bundle.rs
 For comparisons against the pinned Airwindows sources, follow the
 [validation instructions](validation/README.md). The [validation record](VALIDATION.md)
 documents the signals, sample rates and limits of those tests.
+
+When fixing a bug, update the [provenance ledger](validation/PROVENANCE.md)
+and [CSV](validation/provenance.csv). Reuse an ID for the same cause in
+another effect. For a new cause, assign the next ID in its category and
+link the source, test or pull request. Keep the coverage and totals current.

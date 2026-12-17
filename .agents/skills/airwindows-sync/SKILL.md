@@ -97,4 +97,6 @@ Use Node.js 26 and npm for the manual. The build checks catalog coverage and gen
 
 The packager and verifier accept the same format, output directory and names. Check every affected parent and variant. Use `cargo xtask verify` without names for a full sync. For shared DSP or adapter changes, include all affected consumers. For a release, build the full catalog and run the [stress and native checks](../../../README.md#verify). Report which checks ran, any differences and what remains unverified.
 
+Update the [provenance ledger](../../../validation/PROVENANCE.md) and [CSV](../../../validation/provenance.csv) for any fixes. Check the upstream source before assigning origin. Reuse stable IDs for shared causes and add affected effects, evidence, coverage and totals. Keep intentional differences separate and mark uncertain cases unresolved.
+
 Record the source-to-Rust mapping, regression cases, preserved quirks and deliberate fixes in the PR and existing validation notes. Update the changelog for session or sound changes. Advance the README and validation pins and current counts only after accounting for the whole upstream range. For partial backports record the selected commits and outstanding effects while keeping the full-sync baseline. Preserve historical results.

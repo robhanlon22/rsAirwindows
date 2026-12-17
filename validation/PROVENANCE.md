@@ -1,35 +1,50 @@
-# Fix provenance through PR #79
+# Fix provenance
 
-[Browse the 212 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 218 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
-This snapshot covers the port from [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) through [PR #79](https://github.com/robhanlon22/rsAirwindows/pull/79). It includes mistakes caught before merge. The counts describe the audit, so they cannot tell us how many defects reached users.
+Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #84](https://github.com/robhanlon22/rsAirwindows/pull/84) and the [filter automation fixes](https://github.com/robhanlon22/rsAirwindows/tree/679d3eed926d3b6df72841c0ae904ac31de89af5). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 133 | The failure mechanism appears in the inherited algorithm or implementation. |
-| Port (P) | 51 | Fork-specific issues in shared APIs, native adapters, builds and checks. |
-| Port · development (D) | 14 | Intermediate revisions introduced nine processor errors, two control conversion errors, one host error and two tooling errors. |
+| Upstream (U) | 136 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Port (P) | 52 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
+| Port · development (D) | 16 | Intermediate revisions introduced eleven processor errors, two control conversion errors, one host error and two tooling errors. |
 | Intentional (I) | 14 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes 198 defect families. The 65 port findings span 9 processor rewrites, 11 shared API issues, 27 host integration issues and 18 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **204 defect families**. The 68 port findings span 12 processor changes, 11 shared API issues, 27 host integration issues and 18 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## How to read a record
 
 Each ID groups one mechanism across effects. For example, twelve reverbs advanced the same right-channel delay twice. That counts once. Using the wrong accumulator on the right channel is a separate defect, even in a reverb affected by both. The effects column gives examples where a family is large.
 
-- **PR and Commits** identify the change or the surrounding work. Multiple entries follow the same order. A squash can hide the failing intermediate version. For the initial port, see the [original release notes](https://github.com/robhanlon22/rsAirwindows/blob/f9be3b76c67ad523f55744498fae40e87ee0fefb/CHANGELOG.md).
-- **Corrections and Audit** pair one-based row numbers with permanent links to the [C++ correction table at PR #79](https://github.com/robhanlon22/rsAirwindows/blob/617846d469e38c6c4db86421f19870d872e92956/validation/README.md#L103-L232). A row may cover multiple defects. Several rows may describe one defect.
+- **PR and Commits** identify the change or the surrounding work. Multiple entries follow the same order. Changes awaiting a merge link to the tested revision below or in Audit. A squash can hide the failing intermediate version. For the initial port, see the [original release notes](https://github.com/robhanlon22/rsAirwindows/blob/f9be3b76c67ad523f55744498fae40e87ee0fefb/CHANGELOG.md).
+- **Corrections and Audit** pair one-based row numbers with permanent links to the C++ correction table at the cited revision. Count from the first processor after the header. Rows can move between revisions. A row may cover multiple defects and several rows may describe one defect.
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 133 upstream findings, 108 map to a C++ correction. The remaining 25 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. This review did not rerun the audio tests. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 136 upstream findings, 111 map to a C++ correction. The other 25 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
-Keep these IDs stable when citing this snapshot. If a later investigation changes an attribution, record the supporting revision and explain the change.
+Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
+
+## Since the first 79 pull requests
+
+The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78c09adb5058ac5619ce8d567bc43234b82/validation/PROVENANCE.md) attributed 198 defect families. Six more are documented here. The [validation record](../VALIDATION.md) gives the test inputs and measurements.
+
+| IDs | Evidence |
+| --- | --- |
+| U017, U073, I014 | [PR #80](https://github.com/robhanlon22/rsAirwindows/pull/80) extended the stationary-control and skipped-stage fixes to ConsoleX3 and its mono version. AngleFilter shared the stale-pole problem. The grace period is a tuning decision. |
+| P052 | [Holt's Rust retuning step](https://github.com/robhanlon22/rsAirwindows/blob/617846d469e38c6c4db86421f19870d872e92956/dsp/src/filters/holt.rs#L96-L116) repeatedly scaled a dormant trend. A [regression test](https://github.com/robhanlon22/rsAirwindows/blob/4fb4e0ed2e771c50d4d471ca11157998e3accae0/dsp/src/filters/holt.rs#L185) checks both Holt versions for subnormals. |
+| U028, U056, U095 | [PR #82](https://github.com/robhanlon22/rsAirwindows/pull/82) addressed both the noise that excited Cabs and the DC correction that sustained it. Cabs and BussColors4 shared the detector window error with PowerSag2. [PR #84](https://github.com/robhanlon22/rsAirwindows/pull/84) extended that correction to PowerSag and Desk4. |
+| U134 | [Logical4's clock](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Logical4/Logical4Proc.cpp#L127-L128) kept advancing while [bypassed stages](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Logical4/Logical4Proc.cpp#L362-L368) stopped updating. Varying the [length of the rest](https://github.com/robhanlon22/rsAirwindows/blob/ab96c047ef72619e06babbdbdf7d89d4a19dafdb/validation/host/tests/native/envelopes.rs#L407-L444) changed the next note even at a fixed detector width. |
+| D015 | A trial PowerSag fix included an expired overload when widening the window. The [test](https://github.com/robhanlon22/rsAirwindows/blob/ab96c047ef72619e06babbdbdf7d89d4a19dafdb/validation/host/tests/native/envelopes.rs#L380-L404) checks the precision loss. The [landed code](https://github.com/robhanlon22/rsAirwindows/blob/ab96c047ef72619e06babbdbdf7d89d4a19dafdb/dsp/src/sag.rs#L156-L168) excludes that tap. |
+| U049, D016 | Eleven more processors needed to transfer filter history between tunings. The [first SlewSonic change](https://github.com/robhanlon22/rsAirwindows/blob/493acd252bd48970033ef4db24ba975a54a80152/dsp/src/filters/sections.rs#L68-L79) also retuned dry sections. [Reopening the filter](https://github.com/robhanlon22/rsAirwindows/blob/679d3eed926d3b6df72841c0ae904ac31de89af5/validation/host/tests/native/silent_filters.rs#L366) now gives the same samples whether Mute moved during bypass or stayed still. |
+| U135 | [MidBump](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/MidBump/MidBumpProc.cpp#L22-L38) and both ConsoleR versions can amplify a previous note through makeup gain. A [three-sample input](https://github.com/robhanlon22/rsAirwindows/blob/679d3eed926d3b6df72841c0ae904ac31de89af5/validation/host/tests/native/silent_filters.rs#L300) cancels both pole delays. Only the smoothing taps remain, isolating this cause from U049. |
+| U136 | [ConsoleR](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ConsoleR/ConsoleRProc.cpp#L109-L121) and [ConsoleRMono](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/MacAU/ConsoleRMono/ConsoleRMono.cpp#L401-L414) also interpolate endpoint gains separately from their poles. The [new-input test](https://github.com/robhanlon22/rsAirwindows/blob/679d3eed926d3b6df72841c0ae904ac31de89af5/validation/host/tests/native/silent_filters.rs#L319) starts from silence and still produces a burst before the fix. |
 
 ## Resolved attributions
 
-The [first audit](https://github.com/robhanlon22/rsAirwindows/blob/ea21ecc8df913b543c0e2018081ffe1bb6dd475d/validation/provenance.csv) reserved five X IDs. This revision replaces those rows with five distinct findings and links two overlapping reports to existing IDs. The scope still ends at PR #79.
+The [first audit](https://github.com/robhanlon22/rsAirwindows/blob/ea21ecc8df913b543c0e2018081ffe1bb6dd475d/validation/provenance.csv) reserved five X IDs. [PR #83](https://github.com/robhanlon22/rsAirwindows/pull/83) replaced those rows with five distinct findings and linked two overlapping reports to existing IDs. That investigation covered changes through PR #79.
 
 | Original ID | Ledger IDs | Evidence |
 | --- | --- | --- |
