@@ -87,6 +87,12 @@ Each fixed-control test exercises AverMatrix with all ten taps and an inverted w
 
 The comparator rejects mismatched defaults, nonfinite samples and absolute errors above `1e-7` on either channel. It reports the first differing frame and largest error for each failed case. Some long delays and timers outlast these tests. The comparison covers processor behavior for the given inputs. It does not exercise plug-in loading, DAW automation or every possible parameter combination.
 
+## Offline overload and recovery
+
+Keep these signals disconnected from audio hardware. Each processor’s [overload test](src/checks/overload.rs) feeds an impulse, sustained overload, alternating signs up to the largest finite float, silence and a quiet probe. The unconverted kernel output must remain finite as the block size, controls and sample rate change. A quiet probe can expose invalid values left in a filter or detector.
+
+`cargo xtask verify both` repeats the sequence at each fixed test rate. It checks the kernel before conversion and compares the bits from the actual AU and VST3 outputs with the expected host samples. An output above full scale is valid. A finite double too large for the float output becomes silence only on that path. The ordinary audio comparison still rejects float overflow. Separate processor tests check for sustained offsets, growth on silence and stale notes where the intended behavior is known.
+
 ## Auditing behavior changes
 
 The [provenance ledger](PROVENANCE.md) groups related fixes across effects and distinguishes inherited defects, port regressions and deliberate changes. It lists the revisions covered and the evidence for each attribution.

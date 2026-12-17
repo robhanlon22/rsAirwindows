@@ -1,5 +1,7 @@
 //! Checks compiled into each effect's own unit-test executable. These never
 //! introduce a dependency between processor crates.
+pub mod overload;
+
 use crate::{
     RATES,
     schedule::{Case, location},
@@ -134,6 +136,17 @@ fn verify_au(desc: &Descriptor) -> io::Result<()> {
             })?;
             compare(&case, &reference, &audio, stage)?;
         }
+        stream.reset().map_err(io::Error::other)?;
+        overload::check(
+            desc,
+            true,
+            &[rate],
+            Some(&mut |controls, left, right| {
+                stream
+                    .process(controls, left, right)
+                    .map_err(io::Error::other)
+            }),
+        )?;
         stream.close().map_err(io::Error::other)?;
     }
     Ok(())
@@ -158,6 +171,21 @@ fn verify_vst3(desc: &Descriptor) -> io::Result<()> {
             processor.reset();
             let (replay, _) = case.render(&mut processor)?;
             compare(&case, &reference, &replay, "VST3 reset")?;
+            processor.reset();
+            let process = if single {
+                Vst3::process_f32
+            } else {
+                Vst3::process
+            };
+            overload::check(
+                desc,
+                single,
+                &[rate],
+                Some(&mut |controls, left, right| {
+                    process(&mut processor, f64::from(rate), controls, left, right);
+                    Ok(())
+                }),
+            )?;
         }
     }
     Ok(())
@@ -190,6 +218,11 @@ pub fn check_vst3(desc: &Descriptor) {
 #[macro_export]
 macro_rules! processor_tests {
     ($descriptor:ident) => {
+        #[test]
+        fn finite_input_keeps_the_kernel_finite() {
+            $crate::checks::overload::check_kernel(&$descriptor);
+        }
+
         #[test]
         fn render_and_reset_reuse_their_storage() {
             $crate::checks::check_storage(&$descriptor, |render| {
@@ -268,5 +301,25 @@ mod tests {
                 .to_string()
                 .contains("nonfinite at 44100 Hz, block 0, frame 0")
         );
+    }
+
+    #[derive(Default)]
+    struct Nonfinite;
+    impl Kernel<0> for Nonfinite {
+        fn render(&mut self, _: Precision, _: f64, _: &[f32; 0], _: &mut [f64], right: &mut [f64]) {
+            if right[0].abs() == f64::from(f32::MAX) {
+                right[0] = f64::INFINITY;
+            }
+        }
+    }
+
+    #[test]
+    fn an_invalid_kernel_fails_before_the_host_can_replace_it_with_silence() {
+        let desc = Descriptor::stereo::<Nonfinite, _>(Metadata::stereo("Nonfinite", "rstInf", &[]));
+        for single in [true, false] {
+            let error =
+                overload::check(&desc, single, &[44_100], None).expect_err("infinite sample");
+            assert!(error.to_string().contains("nonfinite kernel output"));
+        }
     }
 }
