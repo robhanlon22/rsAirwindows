@@ -34,6 +34,15 @@ impl RecentWrites {
     }
 
     #[inline]
+    fn read<T: Copy + Default>(&self, line: &Forward<T>, slot: usize) -> T {
+        if slot < line.write.max(self.readable) {
+            line.samples[slot]
+        } else {
+            T::default()
+        }
+    }
+
+    #[inline]
     fn wrap(&mut self, written: usize, span: usize) {
         self.longest = self.longest.max(written);
         self.elapsed += written;
@@ -81,11 +90,7 @@ impl<T: Copy + Default> VariableDelay<T> {
     // every slot below the cursor. The rest belong to earlier laps.
     #[inline]
     pub(super) fn read(&self, slot: usize) -> T {
-        if slot < self.line.write.max(self.recent.readable) {
-            self.line.samples[slot]
-        } else {
-            T::default()
-        }
+        self.recent.read(&self.line, slot)
     }
 
     #[inline]
@@ -101,7 +106,7 @@ impl<T: Copy + Default> VariableDelay<T> {
 #[derive(Debug)]
 pub struct RoomHistory<const ROWS: usize, const TAPS: usize> {
     recent: [[RecentWrites; TAPS]; ROWS],
-    lengths: [[usize; TAPS]; ROWS],
+    pub(super) lengths: [[usize; TAPS]; ROWS],
     size: Option<f64>,
     ticks: usize,
     remaining: usize,
@@ -132,14 +137,24 @@ impl<const ROWS: usize, const TAPS: usize> RoomHistory<ROWS, TAPS> {
         delays: &[[StereoDelay; TAPS]; ROWS],
         lengths: impl FnOnce(f64) -> [[usize; TAPS]; ROWS],
     ) -> bool {
-        if !updates.has_tick() {
+        self.prepare_ticks(size, updates.count(), delays, lengths)
+    }
+
+    #[inline]
+    pub(super) fn prepare_ticks(
+        &mut self,
+        size: f64,
+        ticks: usize,
+        delays: &[[StereoDelay; TAPS]; ROWS],
+        lengths: impl FnOnce(f64) -> [[usize; TAPS]; ROWS],
+    ) -> bool {
+        if ticks == 0 {
             return false;
         }
         if self.size != Some(size) {
             self.retune(delays, size, lengths(size));
         }
         let moving = self.remaining != 0;
-        let ticks = updates.count();
         self.ticks = self.ticks.wrapping_add(ticks);
         self.remaining = self.remaining.saturating_sub(ticks);
         moving
@@ -157,6 +172,12 @@ impl<const ROWS: usize, const TAPS: usize> RoomHistory<ROWS, TAPS> {
                 .flatten()
                 .map(|line| line.samples.len())
                 .fold(1, usize::max);
+            // A physical ring starts at slot one. At zero delay only
+            // the first write reaches it, so the active lap (slot zero)
+            // cannot describe that initial write until it has expired.
+            if lengths.iter().flatten().any(|&length| length == 0) {
+                self.remaining = 3 * self.span;
+            }
         } else {
             if self.remaining == 0 {
                 // Recover complete laps at the old size from the clock.
@@ -180,6 +201,21 @@ impl<const ROWS: usize, const TAPS: usize> RoomHistory<ROWS, TAPS> {
         self.lengths = lengths;
     }
 
+    #[inline]
+    pub(super) fn ahead<const MOVING: bool>(
+        &self,
+        row: usize,
+        tap: usize,
+        line: &StereoDelay,
+    ) -> Frame {
+        let length = self.lengths[row][tap];
+        if MOVING {
+            self.recent[row][tap].read(line, line.next(length))
+        } else {
+            line.read_ahead(length)
+        }
+    }
+
     /// Pass the result of [Self::prepare] as the same constant for every tap in a block.
     #[inline]
     pub fn push<const MOVING: bool>(
@@ -201,6 +237,21 @@ impl<const ROWS: usize, const TAPS: usize> RoomHistory<ROWS, TAPS> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn growing_after_one_zero_length_write_keeps_the_first_sample() {
+        let mut lines = [[StereoDelay::new(4)]];
+        let mut history = RoomHistory::default();
+        for (size, input, expected) in [(0., 1., 0.), (4., 0., 1.)] {
+            let moving = history.prepare_ticks(size, 1, &lines, |s| [[s as usize]]);
+            let out = if moving {
+                history.push::<true>(0, 0, &mut lines[0][0], [input; 2])
+            } else {
+                history.push::<false>(0, 0, &mut lines[0][0], [input; 2])
+            };
+            assert_eq!(out, [expected; 2]);
+        }
+    }
 
     #[test]
     fn growing_a_delay_keeps_recent_audio_but_discards_abandoned_slots() {

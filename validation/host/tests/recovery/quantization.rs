@@ -1,0 +1,344 @@
+use super::{Offline, check_formats};
+
+#[test]
+fn monitoring3_releases_a_saturated_code() {
+    check_formats("Monitoring3", |host| {
+        for (mode, hit) in [(0., 256.125), (0., 512.), (0.09, 131072.)] {
+            host.reset();
+            for block in 0..65 {
+                let mut l = [0.; 1024];
+                if block == 0 {
+                    l[0] = hit;
+                }
+                let mut r = l.map(|x| -x);
+                host.render(&[mode], &mut l, &mut r);
+                if block == 0 {
+                    assert!(l[0] > 255. && r[0] < -255.);
+                } else if block == 64 {
+                    assert!(l.into_iter().chain(r).all(|x| x.abs() < 0.0001));
+                }
+            }
+        }
+        check_monitor_outputs(host);
+        out16_cannot_amplify_an_old_24_bit_correction(host);
+        for (mode, steps) in [(0., 8388608.), (0.09, 32768.)] {
+            sustained_tone(host, mode, steps);
+        }
+    });
+}
+
+#[test]
+fn dither_float_keeps_the_top_float() {
+    check_formats("DitherFloat", |host| {
+        let top = f64::from(f32::MAX);
+        let mut l = [top - 9. * 2_f64.powi(100); 129];
+        let mut r = [-top; 129];
+        host.render(&[0., 1.], &mut l, &mut r);
+        assert!(
+            l.into_iter()
+                .all(|x| x >= f64::from(f32::MAX.next_down()) && x <= top)
+        );
+        assert!(r.into_iter().all(|x| x < -0.99999 * top));
+    });
+}
+
+#[test]
+fn slope_dithers_release_the_last_step_without_muting_a_playing_channel() {
+    for (name, params) in [("Dark", &[0., 0.75][..]), ("Beam", &[0., 0.5, 0.75][..])] {
+        check_formats(name, |host| {
+            check_coarse_silence(host, params);
+            let mut active = Vec::new();
+            for hit in [0., 0.125] {
+                host.reset();
+                for block in 0..16 {
+                    let mut l = [0.; 257];
+                    let mut r: [f64; 257] =
+                        std::array::from_fn(|i| if (block + i) % 2 == 0 { 0.375 } else { -0.25 });
+                    if block == 0 {
+                        l[0] = hit;
+                    }
+                    host.render(params, &mut l, &mut r);
+                    if block == 0 {
+                        assert_eq!(l[0], hit);
+                    }
+                    if block >= 8 {
+                        assert_eq!(l, [0.; 257]);
+                    }
+                    if hit == 0. {
+                        active.push(r);
+                    } else {
+                        assert_eq!(r, active[block]);
+                    }
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn channel5_cannot_retain_the_previous_rounding_error_when_muted() {
+    check_formats("Channel5", |host| {
+        for level in [0., 1.] {
+            host.reset();
+            for block in 0..128 {
+                let mut l: [f64; 1024] = std::array::from_fn(|i| {
+                    if block >= 64 {
+                        0.
+                    } else if i % 4 < 2 {
+                        1.
+                    } else {
+                        -1.
+                    }
+                });
+                let mut r = l.map(|x| -x);
+                host.render(
+                    &[0., 0., if block >= 64 { level } else { 1. }],
+                    &mut l,
+                    &mut r,
+                );
+                if block >= 64 && level == 0. {
+                    assert!(l.into_iter().chain(r).all(|x| x == 0.));
+                } else if block == 127 {
+                    assert!(l.into_iter().chain(r).all(|x| x.abs() < 1e-7));
+                }
+            }
+        }
+    });
+}
+
+fn out16_cannot_amplify_an_old_24_bit_correction(host: &mut Offline<'_>) {
+    host.reset();
+    let wave = [1., 0.5, -0.5, -1., -0.5, 0.5];
+    for _ in 0..256 {
+        let mut left: [f64; 96] = std::array::from_fn(|i| wave[i % 6] / 32.);
+        host.render(&[0.], &mut left, &mut [0.; 96]);
+    }
+    let mut left = [0.; 1024];
+    let mut right = left;
+    host.render(&[0.09], &mut left, &mut right);
+    assert_eq!(left, [0.; 1024]);
+    assert_eq!(right, [0.; 1024]);
+}
+
+#[test]
+fn righteous4_discards_clipping_error_during_float_output() {
+    check_formats("Righteous4", |host| {
+        for (depth, step) in [(0., 1. / 32768.), (0.5, 1. / 8388608.)] {
+            host.reset();
+            let mut l = [-0.875, 0.875, 0.875];
+            host.render(&[1., depth], &mut l, &mut [0.; 3]);
+            assert!(l[2] > 0.6);
+            for _ in 0..64 {
+                host.render(&[1., 1.], &mut [0.; 1024], &mut [0.; 1024]);
+            }
+            let mut l = [0.; 1024];
+            let mut r = l;
+            host.render(&[1., depth], &mut l, &mut r);
+            assert!(l.into_iter().chain(r).all(|x| x.abs() <= step));
+        }
+    });
+}
+
+fn sustained_tone(host: &mut Offline<'_>, mode: f32, steps: f64) {
+    // Exactly repeatable at both host precisions. The asymmetric
+    // rounding choices always occur on the same phase of the shaper.
+    let wave = [1., 0.5, -0.5, -1., -0.5, 0.5];
+    let limit = (airwindows_dsp::quantize::depth(host.rate) + 1) as f64;
+    for amplitude in [1. / 32., 1., 2.] {
+        host.reset();
+        for block in 0..260 {
+            let input: [f64; 768] = std::array::from_fn(|i| {
+                if block < 256 {
+                    wave[i % 6] * amplitude
+                } else {
+                    0.
+                }
+            });
+            let mut l = input;
+            let mut r = input.map(|x| -x);
+            host.render(&[mode], &mut l, &mut r);
+            for i in 0..l.len() {
+                assert!((l[i] - input[i]).abs() * steps <= limit);
+                assert!((r[i] + input[i]).abs() * steps <= limit);
+            }
+            if block == 259 {
+                assert!(l.into_iter().chain(r).all(|x| x == 0.));
+            }
+        }
+    }
+}
+
+#[test]
+fn mastering_releases_its_previous_dither() {
+    for name in ["Mastering", "Mastering2", "MasteringMono"] {
+        check_formats(name, |host| {
+            let mut params = [0., 0., 0.5, 0.5, 0.5, 0.5, 0.];
+            let params = &mut params[usize::from(name != "Mastering2")..];
+            check_dark_after_drive(host, params);
+            for mode in [0., 0.25, 0.8] {
+                host.reset();
+                let wave = [1., 0.5, -0.5, -1., -0.5, 0.5];
+                for block in 0..265 {
+                    // Check that Dark can release a negative impulse,
+                    // and that NJAD cannot round an idle guard up to DC.
+                    let mut l = [0.; 768];
+                    if mode == 0.25 && block < 256 {
+                        l = std::array::from_fn(|i| wave[i % 6] / 32.);
+                    } else if block == 0 && mode == 0. {
+                        l[0] = -0.125;
+                    }
+                    *params.last_mut().unwrap() = if (256..260).contains(&block) {
+                        1.
+                    } else {
+                        mode
+                    };
+                    let mut r = l;
+                    host.render(params, &mut l, &mut r);
+                    if block == 0 && mode != 0. {
+                        if mode == 0.25 {
+                            assert!(l.iter().any(|x| x.abs() > 0.02));
+                        } else {
+                            assert_eq!(l, [0.; 768]);
+                        }
+                    }
+                    if (block == 255 && mode != 0.25)
+                        || block > 260
+                        || (block == 260 && mode == 0.25)
+                    {
+                        assert!(
+                            l.into_iter().chain(r).all(|x| x == 0.),
+                            "{name}, mode {mode}, block {block}"
+                        );
+                    }
+                }
+            }
+        });
+    }
+}
+
+fn check_dark_after_drive(host: &mut Offline<'_>, params: &[f32]) {
+    host.reset();
+    let mut controls = params.to_vec();
+    let drive = controls.len() - 2;
+    let dither = drive + 1;
+    controls[drive] = 1.;
+    controls[dither] = 1.;
+    host.render(&controls, &mut [0.; 9], &mut [0.; 9]);
+    controls[dither] = 0.;
+    for block in 0..16 {
+        let mut l = [0.; 1024];
+        if block == 0 {
+            l[0] = -0.125;
+        }
+        let mut r = l;
+        host.render(&controls, &mut l, &mut r);
+        if block == 0 {
+            assert!(l.iter().any(|x| *x < -0.1));
+        } else if block >= 8 {
+            assert!(
+                l.into_iter().chain(r).all(|x| x == 0.),
+                "{}",
+                host.desc.name
+            );
+        }
+    }
+}
+
+#[test]
+fn rounding_an_exact_code_does_not_add_a_step() {
+    for (name, modes) in [
+        ("StudioTan", [0.4, 1.]),
+        ("Monitoring", [0., 0.09]),
+        ("Monitoring2", [0., 0.09]),
+    ] {
+        check_formats(name, |host| {
+            if name != "StudioTan" {
+                check_monitor_outputs(host);
+            }
+            for mode in modes {
+                host.reset();
+                for i in 0..8 {
+                    let mut l = [0.; 512];
+                    let mut r = l;
+                    if i == 1 {
+                        l[0] = -0.125;
+                    }
+                    host.render(&[mode], &mut l, &mut r);
+                    assert_eq!(r, [0.; 512], "{name}");
+                    if i == 1 {
+                        assert!(l.iter().any(|x| *x < -0.124));
+                    }
+                    if i == 0 || i == 7 {
+                        assert_eq!(l, [0.; 512], "{name}");
+                    }
+                }
+            }
+        });
+    }
+}
+
+fn check_monitor_outputs(host: &mut Offline<'_>) {
+    // Subs boosts low-level noise, and V Trick reverses one channel.
+    for mode in [0.25, 1.] {
+        host.reset();
+        for _ in 0..16 {
+            let mut l = [0.; 1024];
+            let mut r = l;
+            host.render(&[mode], &mut l, &mut r);
+            assert!(
+                l.into_iter().chain(r).all(|x| x == 0.),
+                "{} mode {mode}",
+                host.desc.name
+            );
+        }
+    }
+    for (mode, left_muted) in [(0.56, true), (0.62, false)] {
+        host.reset();
+        for _ in 0..32 {
+            let mut l: [f64; 768] =
+                std::array::from_fn(|i| [1., 0.5, -0.5, -1., -0.5, 0.5][i % 6] / 32.);
+            let mut r = l;
+            host.render(&[0.], &mut l, &mut r);
+        }
+        let mut l = [0.25; 512];
+        let mut r = l;
+        host.render(&[mode], &mut l, &mut r);
+        let (muted, active) = if left_muted { (l, r) } else { (r, l) };
+        assert_eq!(muted, [0.; 512]);
+        assert!(active.iter().any(|x| x.abs() > 0.01));
+    }
+}
+
+fn check_coarse_silence(host: &mut Offline<'_>, params: &[f32]) {
+    let mut seed = 12345;
+    for kind in 0..3 {
+        host.reset();
+        for _ in 0..8 {
+            let mut l: [f64; 512] = std::array::from_fn(|_| match kind {
+                0 => 0.,
+                1 => -1e-20,
+                _ => {
+                    airwindows_dsp::noise::xorshift(&mut seed);
+                    airwindows_dsp::noise::denormal(0., seed)
+                }
+            });
+            let mut r = l;
+            host.render(params, &mut l, &mut r);
+            assert!(
+                l.into_iter().chain(r).all(|x| x == 0.),
+                "{} amplified silence {kind}",
+                host.desc.name
+            );
+        }
+        let mut l = [0.125, 0.125, 0.125];
+        host.render(params, &mut l, &mut [0.; 3]);
+        assert!(l[1] > 0.);
+    }
+}
+
+#[test]
+fn coarse_reduction_cannot_turn_the_input_guard_into_a_note() {
+    for name in ["RawGlitters", "RawTimbers", "NotJustAnotherDither"] {
+        check_formats(name, |host| check_coarse_silence(host, &[0., 0.75]));
+    }
+}

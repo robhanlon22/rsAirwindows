@@ -113,6 +113,14 @@ impl Kernel<2> for State {
             1 => Some(quantize::HD),
             _ => None,
         };
+        // At 32 bits the signal bypasses the fixed-point shaper. The
+        // correction includes the clipper's previous error, which may
+        // be almost full scale. Never apply it to a later passage.
+        if depth.is_none() && !left.is_empty() {
+            for channel in &mut self.channels {
+                channel.quantizer.shaping = 0.;
+            }
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let [a, b] = self.noise.input(*l, *r);
             let mut frame = [
@@ -125,4 +133,27 @@ impl Kernel<2> for State {
             [*l, *r] = frame.map(|x| x.clamp(-settings.ceiling, settings.ceiling));
         }
     }
+}
+
+#[test]
+fn the_float_path_does_not_store_a_clipping_correction() {
+    use airwindows_dsp::Precision;
+    let mut state = State::default();
+    let mut l = [-0.875, 0.875, 0.875];
+    state.render(Precision::Double, 44100., &[1., 0.], &mut l, &mut [0.; 3]);
+    let error = state.channels[0].quantizer.shaping;
+    assert!(error < -0.6);
+    state.render(Precision::Double, 44100., &[1., 1.], &mut [], &mut []);
+    assert_eq!(state.channels[0].quantizer.shaping, error);
+    state.render(
+        Precision::Double,
+        44100.,
+        &[1., 1.],
+        &mut [0.; 1024],
+        &mut [0.; 1024],
+    );
+    assert_eq!(state.channels[0].quantizer.shaping, 0.);
+    l.fill(0.);
+    state.render(Precision::Double, 44100., &[1., 0.], &mut l, &mut [0.; 3]);
+    assert!(l.iter().all(|x| x.abs() <= 1. / quantize::CD));
 }

@@ -81,6 +81,32 @@ fn block_state(name: &str) -> &'static [Edit] {
 
 fn feedback(name: &str) -> &'static [Edit] {
     match name {
+        "BrightAmbience3" => &[
+            (
+                "feedbackA = sin(tempSample) * feedbackAmount;",
+                r"static unsigned idleL=0;
+            if (feedbackAmount!=0. || fabs(inputSampleL)>=1.18e-23) idleL=0;
+            else if (idleL<2048) ++idleL;
+            else figureL[7]=figureL[8]=0.;
+            feedbackA = sin(tempSample) * feedbackAmount;
+            if (fabs(feedbackA)<1.18e-23) feedbackA = 0.;",
+            ),
+            (
+                "feedbackB = sin(tempSample) * feedbackAmount;",
+                r"static unsigned idleR=0;
+            if (feedbackAmount!=0. || fabs(inputSampleR)>=1.18e-23) idleR=0;
+            else if (idleR<2048) ++idleR;
+            else figureR[7]=figureR[8]=0.;
+            feedbackB = sin(tempSample) * feedbackAmount;
+            if (fabs(feedbackB)<1.18e-23) feedbackB = 0.;",
+            ),
+        ],
+        "Echojam" => &[(
+            "fPR = hDL*2.0f + hEL;",
+            r"fPR = hDL*2.0f + hEL;
+              for (double* f : {&fAL, &fBL, &fCL, &fDL, &fDR, &fHR, &fLR, &fPR})
+                  if (fabs(*f) < 1.18e-23) *f = 0.;",
+        )],
         "Aura" => &[
             (
                 "double drySampleL;",
@@ -528,16 +554,43 @@ fn delays(name: &str) -> &'static [Edit] {
 
 fn quiet_inputs(name: &str) -> &'static [Edit] {
     match name {
-        "BrightAmbience3" | "MV" | "MV2" | "PitchDelay" => &[(
+        "ADT" => &[
+            QUIET_LEFT,
+            QUIET_RIGHT,
+            (
+                "offsetA = ((offsetA*999.0)+targetA)/1000.0;",
+                "offsetA = ((offsetA*999.0)+targetA)/1000.0;
+             if (offsetA < 2*std::numeric_limits<double>::min()/1.18e-23) offsetA = 0.;",
+            ),
+            (
+                "offsetB = ((offsetB*999.0)+targetB)/1000.0;",
+                "offsetB = ((offsetB*999.0)+targetB)/1000.0;
+             if (offsetB < 2*std::numeric_limits<double>::min()/1.18e-23) offsetB = 0.;",
+            ),
+        ],
+        "BrightAmbience3" | "MV" | "MV2" | "PitchDelay" | "Echojam" => &[(
             "double drySampleR = inputSampleR;",
             "double drySampleR = inputSampleR;
              if (fabs(*in1) < 1.18e-23) inputSampleL = 0.0;
              if (fabs(*in2) < 1.18e-23) inputSampleR = 0.0;",
         )],
-        "LRConvolve" | "LRConvolve2" | "SquareRoot" | "SweetWide" | "TapeDelay" | "TapeFat"
-        | "ADClip9" | "Pockey" | "Deckwrecka" | "ToTape5" | "XBandpass" | "RingModulator" => {
-            &[QUIET_LEFT, QUIET_RIGHT]
-        }
+        "Dark"
+        | "Beam"
+        | "NotJustAnotherDither"
+        | "RawGlitters"
+        | "RawTimbers"
+        | "LRConvolve"
+        | "LRConvolve2"
+        | "SquareRoot"
+        | "SweetWide"
+        | "TapeDelay"
+        | "TapeFat"
+        | "ADClip9"
+        | "Pockey"
+        | "Deckwrecka"
+        | "ToTape5"
+        | "XBandpass"
+        | "RingModulator" => &[QUIET_LEFT, QUIET_RIGHT],
         "Dynamics3Mono" | "ConsoleX3Mono" => &[(
             "inputSampleL = fpd * 1.18e-17;",
             "inputSampleL = fpd * 1.18e-37;",
@@ -621,6 +674,9 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         | "MultiBandDistortion"
         | "ConsoleX2Pre"
         | "ConsoleX2Channel"
+        | "Monitoring"
+        | "Monitoring2"
+        | "Monitoring3"
         | "DubSub2" => &[
             (
                 "inputSampleL = fpdL * 1.18e-17;",
@@ -763,6 +819,112 @@ fn quantization(name: &str) -> &'static [Edit] {
         "noiseShapingL = -fabs(inputSampleL);\n\t\t\t\tinputSampleL = outputSample / 8388608.0;",
     );
     match name {
+        "Righteous4" => &[(
+            "if (bitDepth == 3) {",
+            "if (bitDepth == 3) { noiseShapingL=noiseShapingR=0.;",
+        )],
+        "Dark" | "Beam" => &[
+            (
+                "else inputSampleL = quantB;",
+                r"else inputSampleL = quantB;
+             if (fabs(*in1) > std::nextafter(float(UINT32_MAX*1.18e-17),1.f)) idleL = 0;
+             else if (idleL < 2048) ++idleL;
+             else {
+                 for (float& x : lastSampleL) x = 0.f;
+                 inputSampleL = 0.;
+             }",
+            ),
+            (
+                "else inputSampleR = quantB;",
+                r"else inputSampleR = quantB;
+             if (fabs(*in2) > std::nextafter(float(UINT32_MAX*1.18e-17),1.f)) idleR = 0;
+             else if (idleR < 2048) ++idleR;
+             else {
+                 for (float& x : lastSampleR) x = 0.f;
+                 inputSampleR = 0.;
+             }",
+            ),
+        ],
+        "Channel5" => &[
+            (
+                "//highpass section",
+                r"if (fabs(iirSampleLA)<1.18e-23) iirSampleLA=0.;
+             if (fabs(iirSampleLB)<1.18e-23) iirSampleLB=0.;
+             if (fabs(iirSampleRA)<1.18e-23) iirSampleRA=0.;
+             if (fabs(iirSampleRB)<1.18e-23) iirSampleRB=0.;",
+            ),
+            (
+                "fpTemp = inputSampleL;",
+                "fpTemp = (inputSampleL += output == 0. ? 0. : fpNShapeL);",
+            ),
+            (
+                "fpTemp = inputSampleR;",
+                "fpTemp = (inputSampleR += output == 0. ? 0. : fpNShapeR);",
+            ),
+            (
+                "fpNShapeL += (inputSampleL-fpTemp);",
+                "fpNShapeL = inputSampleL-fpTemp;",
+            ),
+            (
+                "fpNShapeR += (inputSampleR-fpTemp);",
+                "fpNShapeR = inputSampleR-fpTemp;",
+            ),
+            (
+                "inputSampleL += fpNShapeL;",
+                "if (fabs(fpNShapeL)<1.18e-23) fpNShapeL=0.;",
+            ),
+            (
+                "inputSampleR += fpNShapeR;",
+                "if (fabs(fpNShapeR)<1.18e-23) fpNShapeR=0.;",
+            ),
+            ("fpNShapeL *= 0.999999;", ""),
+            ("fpNShapeR *= 0.999999;", ""),
+        ],
+        "Monitoring3" => &[
+            (
+                "quantA = floor(shapedSampleL);",
+                "quantA = std::clamp<double>(floor(shapedSampleL), INT32_MIN, INT32_MAX);",
+            ),
+            (
+                "quantA = floor(shapedSampleR);",
+                "quantA = std::clamp<double>(floor(shapedSampleR), INT32_MIN, INT32_MAX);",
+            ),
+            (
+                "quantB = floor(shapedSampleL+1.0);",
+                "quantB = std::clamp<double>(floor(shapedSampleL+1.0), INT32_MIN, INT32_MAX);",
+            ),
+            (
+                "quantB = floor(shapedSampleR+1.0);",
+                "quantB = std::clamp<double>(floor(shapedSampleR+1.0), INT32_MIN, INT32_MAX);",
+            ),
+            (
+                "(floor(shapedSampleL) - inputSampleL)",
+                "(quantA - inputSampleL)",
+            ),
+            (
+                "(floor(shapedSampleR) - inputSampleR)",
+                "(quantA - inputSampleR)",
+            ),
+        ],
+        "DitherFloat" => &[
+            (
+                "int expon; frexpf",
+                r"auto addNoise = [gain](double& x, double amount) {
+                  const double top = std::numeric_limits<float>::max();
+                  if (!std::isfinite(float(x))) { x = gain-1.; return; }
+                  if (fabs(float(x)) < top) x = std::min(top, x+amount);
+             };
+             int expon; frexpf",
+            ),
+            (
+                "inputSampleL += (fpdL*3.4e-36l*pow(2,expon+62)* blend);",
+                "addNoise(inputSampleL, fpdL*3.4e-36l*pow(2,expon+62)*blend);",
+            ),
+            (
+                "inputSampleR += (fpdR*3.4e-36l*pow(2,expon+62)* blend);",
+                "addNoise(inputSampleR, fpdR*3.4e-36l*pow(2,expon+62)*blend);",
+            ),
+        ],
         "Mastering" | "Mastering2" => &[
             ("switch (dither)", "switch (dither + 1)"),
             NJAD_LEFT,
@@ -1380,9 +1542,8 @@ fn levels(name: &str) -> &'static [Edit] {
                 "inputSampleL *= scaleFactor;",
                 r"const double rawL = inputSampleL, rawR = inputSampleR;
                 const double previousL = lastSampleL, previousR = lastSampleR;
-                // After the denormal guard only uninitialized history can be zero.
                 auto scaled = [scaleFactor](double x) {
-                    return x == 0.0 ? 0.0 : x * scaleFactor + 0.381966011250105;
+                    return x * scaleFactor + 0.381966011250105;
                 };
                 lastSampleL = scaled(lastSampleL);
                 lastSampleR = scaled(lastSampleR);
@@ -1390,8 +1551,8 @@ fn levels(name: &str) -> &'static [Edit] {
                 lastSample2R = scaled(lastSample2R);
                 inputSampleL *= scaleFactor;",
             ),
-            ("lastSample2L = lastSampleL;", "lastSample2L = previousL;"),
-            ("lastSample2R = lastSampleR;", "lastSample2R = previousR;"),
+            ("lastSample2L = lastSampleL;", "if (previousL==0. || (scaleFactor < 32768. && fabs(previousL)<=std::nextafter(float(UINT32_MAX*1.18e-17),1.f))) outputSampleL=0.; lastSample2L = previousL;"),
+            ("lastSample2R = lastSampleR;", "if (previousR==0. || (scaleFactor < 32768. && fabs(previousR)<=std::nextafter(float(UINT32_MAX*1.18e-17),1.f))) outputSampleR=0.; lastSample2R = previousR;"),
             ("lastSampleL = inputSampleL;", "lastSampleL = rawL;"),
             ("lastSampleR = inputSampleR;", "lastSampleR = rawR;"),
         ],

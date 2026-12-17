@@ -6,6 +6,16 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Infinity and Infinity2** no longer build up sound on an empty track when you move Damping quickly. Shrinking and reopening the room drops old samples while recent reflections continue.
+
+- **BrightAmbience2** can shorten a dense cluster without a burst. **BrightAmbience3** no longer restarts a drone from a filter residue after a long pause. Full feedback can still sustain a note in BrightAmbience3 and **Echojam**. **ADT** no longer records amplified noise at very low Headrm settings.
+
+- **Console5Channel, Console5DarkCh and Console5Buss** shed the DC offset left by an overload. **Channel5** carries only the last rounding error into the next sample and clears it when you mute Output.
+
+- **Monitoring, Monitoring2 and Monitoring3** start with a fresh quantizer when entering or leaving Out16. Subs and V Trick stay quiet on silence. In **Monitoring2 and Monitoring3**, MonoRat and MonoLat keep the unused speaker silent. **Monitoring3** and the **Mastering** family keep a sustained tone from building up a large alternating error. The Mastering editions and **Righteous4** no longer replay a correction after floating-point output.
+
+- **Dark and Beam** release a stuck step after a pause. **RawGlitters, RawTimbers and NotJustAnotherDither** keep background noise from becoming loud steps at coarse DeRez settings. Several quantizers now preserve exact codes and take adjacent steps around zero. **DitherFloat** keeps the largest finite float when dither would push it past the limit.
+
 - **ConsoleH and ConsoleX2** release old EQ tails between short bursts of automation. Their preamp and channel versions also forget old tape samples, and ConsoleH clears the idle crush bands behind CrossFd.
 
 - **Apicolypse, Calibre, Cider, Crystal, Elation, Luxor, Neverland and Precious** let the old preamp tail fade even if you keep switching the coloration on during a pause. **Air2 and Energy2** release idle bands on the quiet channel while the other side keeps playing.
@@ -226,7 +236,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 - **Thunder** and **Galactic2** recover from sustained overload without poisoning their feedback histories. **BassAmp** now uses the stable channel weights from its single-precision path in double precision too.
 - **Distance2** cancels its own control-dependent offset. **OneCornerClip** no longer holds a clipped sample through silence after a polarity reversal at full Voicing or a zero threshold. **Cans**, **Texturize**, **TexturizeMS**, the [tape processors](validation/host/tests/native/tape_decay.rs) and [filters](validation/host/tests/native/closed_filters.rs) release held samples on silence. **AngleEQ** and the guitar processors discard dormant filter history after 2,048 idle frames.
 - **Creature**, **XLowpass**, **ChimeyGuitar2**, both **PointyDeluxe** and both **PunchyDeluxe** models no longer amplify the denormal guard into audible sound on silent channels. XLowpass also reduces excess feedback on sustained silence. **DeRez** and **DeRez2** no longer round injected noise up to a quantization step. VST3 filters subnormal 32-bit inputs before widening them.
-- **PrimeFIR** and **Silken** prepare their window tables at setup, reducing CPU use when automating Window. Instances of the same plug-in share the tables. Room changes in **Echojam** and **CreamCoat** clear delay slots as needed, avoiding a full buffer clear on a single audio frame.
+- **PrimeFIR** and **Silken** prepare their window tables at setup, reducing CPU use when automating Window. Instances of the same plug-in share the tables. Changing Select in **Echojam** and **CreamCoat** clears delay slots as needed, avoiding a full buffer clear on a single audio frame.
 
 ### Automation, delay and recovery fixes
 

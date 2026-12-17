@@ -23,8 +23,9 @@ impl Kernel<1> for Monitoring {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        // The first release reuses its initial denormal seeds on every sample.
-        self.0
-            .listen(rate, params, left, right, |noise, l, r| noise.input(l, r));
+        // The first edition reuses the initial seeds on every sample.
+        self.0.listen(rate, params, left, right, |noise, l, r| {
+            noise.high_gain_input(l, r)
+        });
     }
 }

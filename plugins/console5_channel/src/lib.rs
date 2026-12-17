@@ -10,7 +10,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    delta: [console::Difference; 2],
+    channels: [console::ServoChannel; 2],
     gain: console::Chase,
 }
 
@@ -28,13 +28,10 @@ impl Kernel<1> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let gain = self.gain.advance();
-            let output = std::array::from_fn(|i| {
-                clip::sine(self.delta[i].corrected(
-                    input[i] * gain,
-                    &servo,
-                    console::curve::arcsine,
-                ))
-            });
+            let driven = input.map(|x| x * gain);
+            let output = servo
+                .process(&mut self.channels, driven, console::curve::arcsine)
+                .map(clip::sine);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

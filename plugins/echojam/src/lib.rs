@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, math,
-    reverb::four::{Resonance, Resonator},
+    reverb::four::{Feedback, Resonance, Resonator},
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -93,6 +93,41 @@ impl Kernel<4> for State {
             mix: f64::from(mix),
             gain: 0.125,
         };
-        self.0.render::<true>(precision, settings, left, right);
+        self.0
+            .render(Feedback::SustainingCross, precision, settings, left, right);
+    }
+}
+
+#[test]
+fn full_resonance_holds_audio_without_building_dc_from_silence() {
+    for (hit, delayed) in [(0., false), (0.25, false), (0., true), (0.25, true)] {
+        let mut state = State::default();
+        let mut peak = 0_f64;
+        for block in 0..64 {
+            let mut l = [0.; 1024];
+            let mut r = l;
+            if block == 0 {
+                l[0] = hit;
+            }
+            let regen = if delayed && block < 32 { 0. } else { 1. };
+            state.render(
+                Precision::Double,
+                44_100.,
+                &[0., regen, 1., 1.],
+                &mut l,
+                &mut r,
+            );
+            if block >= 60 {
+                for x in l.into_iter().chain(r) {
+                    assert!(x.is_finite());
+                    peak = peak.max(x.abs());
+                }
+            }
+        }
+        if hit == 0. || delayed {
+            assert_eq!(peak, 0.);
+        } else {
+            assert!(peak > 1e-5);
+        }
     }
 }

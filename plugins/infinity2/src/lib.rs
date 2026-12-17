@@ -28,21 +28,70 @@ impl Kernel<6> for State {
         right: &mut [f64],
     ) {
         let [filter, size, damping, allpass, feedback, wet] = params.map(f64::from);
-        self.network
-            .tune(sample_rate, filter, size.powf(2.0) * 99.0 + 1.0);
         let damping = damping.powf(2.0) * 0.5;
         let feedback = 1.0 - (1.0 - feedback).powf(4.0);
+        let moving = self.network.tune(
+            sample_rate,
+            filter,
+            size.powf(2.0) * 99.0 + 1.0,
+            [damping; 8],
+            left.len(),
+        );
+        if moving {
+            self.process::<true>(precision, left, right, wet, allpass, feedback);
+        } else {
+            self.process::<false>(precision, left, right, wet, allpass, feedback);
+        }
+    }
+}
+
+impl State {
+    fn process<const MOVING: bool>(
+        &mut self,
+        precision: Precision,
+        left: &mut [f64],
+        right: &mut [f64],
+        wet: f64,
+        allpass: f64,
+        feedback: f64,
+    ) {
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let input = self.network.filter(dry);
             // The raw mix takes the original input before the low-pass filter.
             let [a, b, c, d] = self
                 .network
-                .diffuse(input)
+                .diffuse::<MOVING>(input)
                 .map(|tap| math::mix(dry, tap, allpass));
             let sends = [a, b, c, d, a, b, c, d];
-            let output = self.network.output(sends, dry, feedback, [damping; 8]);
+            let output = self.network.output::<MOVING>(sends, dry, feedback);
             [*l, *r] = self.noise.output(math::mix(dry, output, wet), precision);
         }
     }
+}
+
+#[test]
+fn alternating_damping_cannot_start_a_drone() {
+    let mut state = State::default();
+    let mut peak = 0_f64;
+    for block in 0..16384 {
+        let mut l = [0.; 3];
+        let mut r = l;
+        if block == 0 {
+            l[0] = 1e-6;
+        }
+        let damping = if block % 2 == 0 { 1. } else { 0. };
+        state.render(
+            Precision::Double,
+            44100.,
+            &[1., 0., damping, 0., 1., 1.],
+            &mut l,
+            &mut r,
+        );
+        for x in l.into_iter().chain(r) {
+            assert!(x.is_finite());
+            peak = peak.max(x.abs());
+        }
+    }
+    assert!((1e-7..1e-6).contains(&peak));
 }

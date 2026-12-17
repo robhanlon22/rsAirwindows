@@ -34,6 +34,8 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "Galactic" => Some(|source| galactic_taps(source, "Galactic")),
         "Galactic3" => Some(|source| galactic_taps(source, "Galactic3")),
         "GalacticVibe" => Some(|source| fractional_taps(source, "GalacticVibe", "M")),
+        "Infinity" => Some(|source| infinity(source, "Infinity", "AE")),
+        "Infinity2" => Some(|source| infinity(source, "Infinity2", "ABCDEFGH")),
         "MatrixVerb" => Some(|source| modulated_room(source, "MatrixVerb")),
         "Reverb" => Some(|source| modulated_room(source, "Reverb")),
         "Chamber" => Some(|source| {
@@ -162,6 +164,50 @@ fn room_delays(source: &mut String, name: &str, last: char, longest: &str) -> io
         )?;
     }
     Ok(())
+}
+
+// Keep the original damping interpolation. The preceding frame may
+// have borrowed from the next slot, even if an edit changes the wrap.
+fn infinity(source: &mut String, name: &str, lines: &str) -> io::Result<()> {
+    use std::fmt::Write as _;
+    room_delays(source, name, 'L', "7900")?;
+    replace(
+        name,
+        source,
+        "feedbackAL = (infiniteAL",
+        1,
+        r"for (double* gain : {&dialBackAL, &dialBackEL, &dialBackDryL,
+                               &dialBackAR, &dialBackER, &dialBackDryR})
+            *gain = std::max(0., *gain);
+        feedbackAL = (infiniteAL",
+    )?;
+    let mut setup = String::from(
+        r"static double previousDamping=0.;
+    auto adjust = [&](double* left, double* right, int cursor, int length, int& prior) {
+        const int borrowed = cursor < prior ? cursor+1 : 0;
+        const int next = cursor < length ? cursor+1 : 0;
+        const double after = next == borrowed ? damping : 0.;
+        if (previousDamping > after) {
+            for (auto tap : {left+borrowed, right+borrowed}) {
+                *tap *= (1.-previousDamping)/(1.-after);
+                if (fabs(*tap)<1.18e-23) *tap=0.;
+            }
+        }
+        prior=length;
+    };
+    if (sampleFrames>0) {
+    ",
+    );
+    for letter in lines.chars() {
+        writeln!(
+            setup,
+            "static int prior{letter}=0;
+          adjust(a{letter}L,a{letter}R,count{letter},delay{letter},prior{letter});"
+        )
+        .expect("write to string");
+    }
+    setup.push_str("previousDamping=damping; }\n    while (--sampleFrames >= 0)");
+    replace(name, source, "while (--sampleFrames >= 0)", 1, &setup)
 }
 
 fn modulated_room(source: &mut String, name: &str) -> io::Result<()> {
@@ -318,6 +364,54 @@ fn bright_ambience(source: &mut String) -> io::Result<()> {
 }
 
 fn bright_ambience2(source: &mut String) -> io::Result<()> {
+    let name = "BrightAmbience2";
+    replace(
+        name,
+        source,
+        "double wet = D;",
+        1,
+        r"double wet = D;
+    const double scale = sqrt(length+1);
+    if (sampleFrames > 0) previousScale = std::max(scale, previousScale);
+    auto record = [](double value) {
+        const double top = std::numeric_limits<float>::max();
+        if (fabs(value) >= top + 0x1p103) return 0.0f;
+        if (fabs(value) > top) return float(copysign(top, value));
+        const float sample = float(value);
+        return std::isnormal(sample) ? sample : 0.0f;
+    };",
+    )?;
+    // The input guard still feeds the dry mix.
+    for (channel, input, feedback) in [("L", 1, "A"), ("R", 2, "B")] {
+        let echo = format!("((sin(feedback{feedback})/sqrt(length+1))*feedbackAmount)");
+        replace(
+            name,
+            source,
+            &format!("p{channel}[count] = inputSample{channel} + {echo};"),
+            1,
+            &format!(
+                "p{channel}[count] = record(*in{input} + (sin(feedback{feedback})/previousScale)*feedbackAmount);"
+            ),
+        )?;
+    }
+    replace(
+        name,
+        source,
+        "gcount--;",
+        1,
+        r"if (fabs(feedbackA) < 1.18e-23) feedbackA = 0.;
+    if (fabs(feedbackB) < 1.18e-23) feedbackB = 0.;
+    if (previousScale > scale) {
+        double excess = previousScale - scale;
+        if (feedbackAmount < 2e-5) {
+            const double depth = 1.-feedbackAmount/2e-5;
+            excess *= 1.-depth*depth/128.;
+        }
+        const double next = scale + excess * (1.-feedbackAmount);
+        previousScale = next < previousScale ? next : scale;
+    }
+    gcount--;",
+    )?;
     discharge(
         "BrightAmbience2",
         source,

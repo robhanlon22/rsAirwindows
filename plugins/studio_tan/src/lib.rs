@@ -63,7 +63,7 @@ impl Channel {
         let output = if down {
             shaped.floor()
         } else {
-            (shaped + 1.0).floor()
+            quantize::upper_step(shaped)
         };
         // Comparing with the shaped tap would feed the previous correction
         // back into the error and accumulate a bias even on a steady input.
