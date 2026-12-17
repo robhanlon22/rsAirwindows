@@ -11,12 +11,14 @@ use airwindows_dsp::{
         sections::{Cut, Tuning},
     },
     noise,
+    stages::StereoSilence,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
+    silence: StereoSilence,
     high: Cut,
     low: Cut,
     noise: noise::Stereo,
@@ -40,8 +42,16 @@ impl Kernel<2> for State {
                 THREE,
             )
         });
-        self.high.prepare(high_pass, left.len());
-        self.low.prepare(low_pass, left.len());
+        let quiet = self.silence.count_block([left, right]);
+        self.high.prepare(high_pass, left.len(), quiet);
+        self.low.prepare(low_pass, left.len(), quiet);
+        if high == 0. && low == 0. {
+            for (l, r) in left.iter_mut().zip(right) {
+                let input = self.noise.input(*l, *r);
+                [*l, *r] = self.noise.output(input, precision);
+            }
+            return;
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let frame = self.high.process(input);

@@ -18,15 +18,23 @@ impl<const N: usize> Tuning<N> {
 pub struct Cut {
     sections: [MovingSection; 3],
     tuning: Option<Tuning<3>>,
-    idle: stages::Idle,
+    idle: stages::DampedIdle,
 }
 impl Cut {
-    pub fn prepare(&mut self, tuning: Option<Tuning<3>>, frames: usize) {
-        if self.idle.resumed(tuning.is_some(), frames) {
-            self.sections = Default::default();
-        } else if self.tuning.is_some() && tuning.is_none() {
-            // BiquadHiLo clears just the first section on a brief bypass.
-            self.sections[0] = MovingSection::default();
+    pub fn prepare(&mut self, tuning: Option<Tuning<3>>, frames: usize, quiet: [usize; 2]) {
+        match self.idle.advance(tuning.is_some(), frames, quiet) {
+            stages::Resume::Reset => self.sections = Default::default(),
+            stages::Resume::Release(missed) => {
+                for stage in &mut self.sections[1..] {
+                    stage.release(missed);
+                }
+            }
+            stages::Resume::Hold => {
+                // BiquadHiLo clears just the first section on a brief bypass.
+                if self.tuning.is_some() && tuning.is_none() {
+                    self.sections[0] = MovingSection::default();
+                }
+            }
         }
         if let Some(next) = &tuning {
             for (stage, coefficients) in self.sections.iter_mut().zip(next.0) {
@@ -48,7 +56,8 @@ impl Cut {
 
 #[derive(Debug, Default)]
 pub struct Slew {
-    depth: stages::Depth<3>,
+    depth: stages::DampedDepth<3, 2>,
+    silence: stages::StereoSilence,
     sections: [Direct; 4],
     tuning: [Coefficients; 4],
     levels: [f64; 3],
@@ -57,9 +66,10 @@ pub struct Slew {
 
 impl Slew {
     /// Bright selects the active stages for the entire block.
-    pub fn prepare(&mut self, tuning: &Tuning<4>, levels: [f64; 3], frames: usize) {
+    pub fn prepare(&mut self, tuning: &Tuning<4>, levels: [f64; 3], input: [&[f64]; 2]) {
         let count = stages::count(&levels);
-        self.depth.advance(count, frames, |i| {
+        let quiet = self.silence.count_block(input);
+        let release = self.depth.advance(count, input[0].len(), quiet, |i| {
             self.previous[i] = [0.; 2];
             self.sections[i] = Direct::default();
             // The final low-pass follows the first differentiator.
@@ -67,6 +77,20 @@ impl Slew {
                 self.sections[3] = Direct::default();
             }
         });
+        if let Some((idle, missed)) = release {
+            for i in idle {
+                let gains = self.sections[i].release(self.tuning[i], missed);
+                // Decaying just the filter would create a false slope.
+                for (sample, gain) in self.previous[i].iter_mut().zip(gains) {
+                    if gain < 1. {
+                        *sample = crate::noise::flush_tiny(*sample * gain);
+                    }
+                }
+                if i == 0 {
+                    self.sections[3].release(self.tuning[3], missed);
+                }
+            }
+        }
         // A direct-form filter stores samples at the previous cutoff.
         // Transfer their residuals before using the new poles. The first
         // difference still needs the actual preceding output.

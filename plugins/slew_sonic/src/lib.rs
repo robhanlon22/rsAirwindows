@@ -33,7 +33,16 @@ impl Kernel<2> for State {
         let frequency = ((mute * 20000.0 + 5000.0) / sample_rate).min(0.499);
         let tuning = Tuning::new::<Lowpass>(frequency, [2.2469796, 0.80193774, 0.55495813, 0.5]);
         let levels = math::stage_mix(bright);
-        self.filter.prepare(&tuning, levels, left.len());
+        self.filter.prepare(&tuning, levels, [left, right]);
+        if bright == 0. {
+            for (l, r) in left.iter_mut().zip(right) {
+                let input = self.noise.input(*l, *r);
+                [*l, *r] = self
+                    .noise
+                    .output(input.map(|x| x.clamp(-1., 1.)), precision);
+            }
+            return;
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let frame = self.filter.process(input);

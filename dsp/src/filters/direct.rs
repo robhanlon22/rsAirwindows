@@ -61,6 +61,20 @@ impl Direct {
         }
     }
 
+    /// Return the same gains for a differentiator that follows this
+    /// section and stores its previous output separately.
+    pub(crate) fn release(&mut self, coefficients: Coefficients, quiet: [usize; 2]) -> [f64; 2] {
+        let radius = coefficients.pole_radius();
+        std::array::from_fn(|ch| {
+            if quiet[ch] == 0 {
+                return 1.0;
+            }
+            let gain = radius.powi(quiet[ch] as i32);
+            self.attenuate(ch, gain);
+            gain
+        })
+    }
+
     fn attenuate(&mut self, ch: usize, gain: f64) {
         for pair in self.inputs.iter_mut().chain(&mut self.outputs) {
             pair[ch] = noise::flush_tiny(pair[ch] * gain);
