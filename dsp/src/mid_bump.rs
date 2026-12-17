@@ -26,7 +26,7 @@ pub fn band(history: &mut [f64], gain: f64) -> f64 {
     history[history.len() - 1] * gain
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Tuning {
     pub(crate) gain: f64,
     pub(crate) frequency: f64,
@@ -40,7 +40,7 @@ fn tune_band(level: f64, frequency: f64, width: f64, base: f64, slope: f64) -> T
 }
 
 /// The treble step and oversampling decision must use the same rate.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Settings {
     pub(crate) bands: [Tuning; 3],
     pub(crate) oversample: bool,

@@ -51,6 +51,7 @@ pub struct Block<const N: usize> {
     threshold: f64,
     ratio: f64,
     eq: mid_bump::Settings,
+    levels: [f64; 3],
     gain: [f64; N],
 }
 
@@ -67,6 +68,9 @@ impl<const N: usize> Block<N> {
             eq @ ..,
         ] = params.map(f64::from);
         let scale = (1.0 / 48000.0) * rate;
+        // Smooth only the numerator of sqrt(level^3 / frequency / q).
+        // Interpolating the endpoint gains overdrives intermediate tunings.
+        let levels = [eq[0], eq[3], eq[6]].map(|x| x * x.sqrt());
         let eq = mid_bump::tune(scale, eq);
         Self {
             mode,
@@ -78,6 +82,7 @@ impl<const N: usize> Block<N> {
             threshold: compressor::threshold(comp),
             ratio: compressor::ratio(comp),
             eq,
+            levels,
             gain,
         }
     }
@@ -87,32 +92,38 @@ impl<const N: usize> Block<N> {
 struct Band {
     frequency: ControlHistory,
     q: ControlHistory,
-    gain: ControlHistory,
+    level: ControlHistory,
+    moving: bool,
 }
 
 impl Band {
-    fn new(tuning: &Tuning) -> Self {
+    fn new(tuning: &Tuning, level: f64) -> Self {
         Self {
             frequency: ControlHistory::new(tuning.frequency),
             q: ControlHistory::new(tuning.q),
-            gain: ControlHistory::new(tuning.gain),
+            level: ControlHistory::new(level),
+            moving: false,
         }
     }
 
-    fn current(&self) -> Tuning {
-        Tuning {
-            frequency: self.frequency.output,
-            q: self.q.output,
-            gain: self.gain.output,
-        }
-    }
-
-    fn next(&mut self, target: &Tuning, phase: f64) -> Tuning {
-        Tuning {
-            frequency: self.frequency.follow(target.frequency, phase),
-            q: self.q.follow(target.q, phase),
-            gain: self.gain.follow(target.gain, phase),
-        }
+    fn next(&mut self, target: &Tuning, level: f64, phase: f64, oversample: bool) -> Tuning {
+        let frequency = self.frequency.follow(target.frequency, phase);
+        let q = self.q.follow(target.q, phase);
+        let amount = self.level.follow(level, phase);
+        self.moving =
+            frequency != self.frequency.target || q != self.q.target || amount != self.level.target;
+        let gain = if phase == 0. && !self.moving {
+            target.gain
+        } else {
+            // The treble integrator takes two half steps at lower rates.
+            let step = if oversample {
+                2. * frequency
+            } else {
+                frequency
+            };
+            amount / (step * q).sqrt()
+        };
+        Tuning { gain, frequency, q }
     }
 }
 
@@ -131,10 +142,29 @@ struct Smoother<const N: usize> {
     threshold: ControlHistory,
     ratio: ControlHistory,
     bands: [Band; 3],
+    eq: mid_bump::Settings,
     gain: [ControlHistory; N],
 }
 
 impl<const N: usize> Smoother<N> {
+    fn update_eq(&mut self, block: &Block<N>, channels: &mut [Channel; N], tick: bool) {
+        self.eq.oversample = block.eq.oversample;
+        for (i, band) in self.bands.iter_mut().enumerate() {
+            // Between clock ticks a settled band keeps its exact gain.
+            if !tick && !band.moving {
+                continue;
+            }
+            let next = band.next(
+                &block.eq.bands[i],
+                block.levels[i],
+                self.phase,
+                i == 0 && self.eq.oversample,
+            );
+            let old = &mut self.eq.bands[i];
+            next.retune(old, i, channels.each_mut().map(|ch| &mut ch.eq));
+            *old = next;
+        }
+    }
     fn new(initial: &Block<N>) -> Self {
         Self {
             phase: 0.0,
@@ -142,7 +172,8 @@ impl<const N: usize> Smoother<N> {
             drive: ControlHistory::new(initial.drive),
             threshold: ControlHistory::new(initial.threshold),
             ratio: ControlHistory::new(initial.ratio),
-            bands: initial.eq.bands.each_ref().map(Band::new),
+            bands: std::array::from_fn(|i| Band::new(&initial.eq.bands[i], initial.levels[i])),
+            eq: initial.eq.clone(),
             gain: initial.gain.map(ControlHistory::new),
         }
     }
@@ -168,21 +199,13 @@ impl<const N: usize> Default for Processor<N> {
 impl<const N: usize> Processor<N> {
     pub fn process(&mut self, frame: [f64; N], block: &Block<N>) -> [f64; N] {
         let controls = self.smoother.get_or_insert_with(|| Smoother::new(block));
-        block.smoothing.tick(&mut controls.phase);
+        let tick = block.smoothing.tick(&mut controls.phase);
         let phase = controls.phase;
         let highpass = controls.highpass.follow(block.highpass, phase);
         let drive = controls.drive.follow(block.drive, phase);
         let threshold = controls.threshold.follow(block.threshold, phase);
         let ratio = controls.ratio.follow(block.ratio, phase);
-        let tuning = mid_bump::Settings {
-            bands: std::array::from_fn(|i| {
-                let old = controls.bands[i].current();
-                let next = controls.bands[i].next(&block.eq.bands[i], phase);
-                next.retune(&old, i, self.channels.each_mut().map(|ch| &mut ch.eq));
-                next
-            }),
-            ..block.eq
-        };
+        controls.update_eq(block, &mut self.channels, tick);
         let bus = block.mode > 0.5;
 
         let filtered: [f64; N] = std::array::from_fn(|i| {
@@ -206,7 +229,7 @@ impl<const N: usize> Processor<N> {
         std::array::from_fn(|i| {
             let ch = &mut self.channels[i];
             let saturated = ch.transfer.drive(compressed[i] * drive);
-            let equalized = ch.eq.process(saturated, &tuning);
+            let equalized = ch.eq.process(saturated, &controls.eq);
             let output = equalized * controls.gain[i].follow(block.gain[i], phase);
             if bus {
                 output

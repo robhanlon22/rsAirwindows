@@ -12,6 +12,10 @@ At 48 kHz, MidBump produced an 8.0 peak on silence with HighF alternating every 
 
 A separate 0.00125 note followed by simultaneous changes in frequency and Q produced tail peaks of 0.167, 8 and 8 in MidBump's three bands. Accounting for makeup gain in the resonator and its smoothing taps reduced those peaks to 0.000534, 0.000578 and 0.001034. The dry signal, level control and input used for oversampling retain their original behavior.
 
+The middle resonator also has a test that cancels both pole delays with a three-sample input. Its remaining smoothing taps peak at 0.000042 after the switch. This isolates the gain change from the transfer of the pole history.
+
+ConsoleR and ConsoleRMono smooth the level separately and calculate makeup gain from the current frequency and Q. With Smooth at zero, moving MidF from 1 to 0 and MidQ from 0 to 1 drove a 0.00125 tone to 1.24, even from silence. Both versions now peak at 0.00976 or below. A low-band sweep during the tail of a 0.00125 note peaked at 0.174 before the change and 0.00107 afterward. At fixed settings 5,254,320 stereo frames matched the preceding binaries exactly.
+
 The high-pass and low-pass filters in ConsoleXPre and ConsoleXChannel bypass at zero. The [cutoff test](validation/host/tests/native/silent_filters.rs) keeps them active by alternating 0.01 and 1. At 96 kHz the high-pass schedule holds each setting for 384 and 56 frames. Silent input reached peaks of 23.6 and 17.0. At 44.1 kHz the low-pass schedule holds 1 for four frames and 0.01 for 24. Peaks reached 3.46 and 2.22. Transferring the history at each change kept all four peaks below 0.000000037 in both VST3 precisions.
 
 ## Cabinet changes during silence

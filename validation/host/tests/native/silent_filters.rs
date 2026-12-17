@@ -297,6 +297,72 @@ fn console_x_cuts_do_not_pump_silent_audio() {
 }
 
 #[test]
+fn mid_bump_retunes_the_smoothing_taps_after_the_poles_stop() {
+    let mut p = load_small(find("MidBump"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        let mut controls = [0., 0.5, 0.5, 1., 1., 0., 0., 0.5, 0.5];
+        // [1, f + q - 2, 1 - q] cancels both resonator delays.
+        let mut l = [0.000625, -0.00103489375, 0.000468125];
+        let mut r = l;
+        render(&mut p, 48_000., &controls, &mut l, &mut r);
+        controls[4..6].copy_from_slice(&[0., 1.]);
+        let mut l = [0.; 32];
+        let mut r = l;
+        render(&mut p, 48_000., &controls, &mut l, &mut r);
+        let peak = l.into_iter().map(f64::abs).fold(0., f64::max);
+        assert!((0.00003..0.00006).contains(&peak), "{peak}");
+    }
+}
+
+#[test]
+fn console_r_normalizes_gain_at_the_current_frequency_and_q() {
+    for name in ["ConsoleR", "ConsoleRMono"] {
+        let mut p = load_small(find(name));
+        let mut defaults: Vec<_> = find(name).params.iter().map(|v| v.default).collect();
+        defaults[0] = 0.5;
+        defaults[1] = 0.;
+        for render in [Vst3::process, Vst3::process_f32] {
+            // Start from silence to isolate the gain on new input. In
+            // the low band, use just the tail of the preceding note.
+            for (index, n, omega, low, high) in [
+                (7, 1024, 1.9, 0.002, 0.005),
+                (10, 1024, 0.23, 0.008, 0.012),
+                (13, 256, 0., 0.0005, 0.002),
+            ] {
+                p.reset();
+                let mut controls = defaults.clone();
+                controls[index..index + 3].copy_from_slice(&[1., 1., 0.]);
+                let mut left = [0.; 1024];
+                if omega == 0. {
+                    left[..n].fill(0.00125);
+                }
+                let mut right = left;
+                render(&mut p, 48_000., &controls, &mut left[..n], &mut right[..n]);
+                controls[index..index + 3].copy_from_slice(&[1., 0., 1.]);
+                for (i, sample) in left.iter_mut().enumerate() {
+                    *sample = if omega == 0. {
+                        0.
+                    } else {
+                        0.00125 * ((i + n) as f64 * omega).cos()
+                    };
+                }
+                right = left;
+                render(&mut p, 48_000., &controls, &mut left, &mut right);
+                for lane in [&left, &right] {
+                    assert!(lane.iter().all(|x| x.is_finite()));
+                    let peak = lane.iter().copied().map(f64::abs).fold(0., f64::max);
+                    assert!(
+                        (low..high).contains(&peak),
+                        "{name} control {index}, peak {peak}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn moving_cutoff_and_high_gain_do_not_start_z2_on_silence() {
     for name in ["ZLowpass2", "ZHighpass2", "ZBandpass2", "ZNotch2"] {
         let tone = |freq| [0.1, freq, 1., 0.5];

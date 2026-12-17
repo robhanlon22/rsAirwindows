@@ -1,6 +1,6 @@
 //! Transport the two MidBump delays using the old and new pole angles.
 //! The console processors change tuning on the smoothing clock.
-use super::{check_occurrences, unique_offset};
+use super::{check_occurrences, replace, unique_offset};
 use std::{fmt::Write as _, io};
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
@@ -26,6 +26,41 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         } else {
             (format!("{band}F"), format!("{band}Q"))
         };
+        if console {
+            // Keep the level curve and the original control clock. Normalize
+            // against the smoothed poles just before mixing either channel.
+            let level = if label == "Mid" { "Hmid" } else { label };
+            let target = format!("bezier[bezier{level}_A]");
+            replace(
+                name,
+                source,
+                &format!(
+                    "sqrt((pow({target},3.0)/bezier[bezier{label}F_A])/bezier[bezier{label}Q_A])"
+                ),
+                1,
+                &format!("sqrt(pow({target},3.0))"),
+            )?;
+            let step = if label == "High" {
+                format!("(oversample ? 2.0*{f} : {f})")
+            } else {
+                f.clone()
+            };
+            writeln!(
+                calls,
+                "const double {band}Gain=bezier[bezier{level}]/sqrt({step}*{q});"
+            )
+            .expect("write string");
+            for side in sides.chars() {
+                let tap = format!("mbp[mbp_{band}{last}{side}]");
+                replace(
+                    name,
+                    source,
+                    &format!("{tap}*bezier[bezier{level}]"),
+                    1,
+                    &format!("{tap}*{band}Gain"),
+                )?;
+            }
+        }
         // The plain MidBump host runs a single stereo instance per process.
         // Mono AU kernels read their own previous smoothed tuning instead.
         let storage = if console { "const" } else { "static" };
