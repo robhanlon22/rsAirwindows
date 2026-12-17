@@ -323,3 +323,49 @@ fn check_closed_feedback(host: &mut Offline<'_>, start: f32, next: f32, length: 
         }
     }
 }
+
+#[test]
+fn short_buss_tracks_both_polarities_and_releases_at_center() {
+    check_formats("ShortBuss", |host| {
+        let mut peak = 0.0_f64;
+        let rate = host.rate as usize;
+        for start in (0..rate).step_by(1024) {
+            let count = (rate - start).min(1024);
+            let mut left: [f64; 1024] = std::array::from_fn(|i| {
+                0.9 * ((start + i) as f64 * std::f64::consts::TAU * 220. / host.rate).sin()
+            });
+            let mut right = left.map(|x| -x);
+            host.render(&[1.; 2], &mut left[..count], &mut right[..count]);
+            for i in 0..count {
+                peak = peak.max(left[i].abs()).max(right[i].abs());
+            }
+        }
+        assert!((1.3..1.4).contains(&peak), "{} Hz peak {peak}", host.rate);
+        for control in [0.5, 0.501] {
+            for _ in 0..64 {
+                host.render(&[control, 1.], &mut [0.; 1024], &mut [0.; 1024]);
+            }
+            let mut left = [0.25];
+            let mut right = left;
+            host.render(&[control, 1.], &mut left, &mut right);
+            for value in [left[0], right[0]] {
+                assert!((value - 0.25).abs() < 1e-6, "centered response {value}");
+            }
+            host.render(&[1.; 2], &mut [0.9; 1024], &mut [-0.9; 1024]);
+        }
+        // Even widely spaced peaks can drive reverse feedback.
+        host.reset();
+        for cycle in 0..64 {
+            let x = if cycle % 2 == 0 { 34. } else { -34. };
+            let mut left = [0.; 1024];
+            left[0] = x;
+            host.render(&[0., 1.], &mut left, &mut [0.; 1024]);
+            assert!(
+                (0.0..=2.000_001).contains(&(left[0] / x)),
+                "cycle {cycle}, input {x}, output {}",
+                left[0]
+            );
+            host.render(&[0., 1.], &mut [0.; 1024], &mut [0.; 1024]);
+        }
+    });
+}

@@ -98,15 +98,26 @@ impl Cuts {
 pub struct Compressor {
     fast: Envelope,
     slow: Envelope,
+    idle: crate::stages::Idle,
     threshold: f64,
     fast_step: f64,
     slow_step: f64,
 }
 
 impl Compressor {
-    pub fn prepare(&mut self, threshold: f64, scale: f64) {
+    pub fn prepare(&mut self, threshold: f64, scale: f64, frames: usize, quiet: bool) {
         let amount = 1.0 - threshold;
         self.threshold = amount.powf(6.0) * 8.0;
+        // One control value covers the block. During a short bypass
+        // discard the partial sums but keep the completed windows.
+        let enabled = self.threshold > 0.;
+        if self.idle.expired_on_resume(enabled, frames) || (!enabled && quiet) {
+            self.fast = Envelope::default();
+            self.slow = Envelope::default();
+        } else if !enabled {
+            self.fast.clear_sum();
+            self.slow.clear_sum();
+        }
         self.fast_step = (amount.powf(12.360679774997898) / scale).clamp(1e-05, 1.0);
         self.slow_step = (amount.powf(10.0) / scale).clamp(1e-05, 1.0);
     }
@@ -114,8 +125,6 @@ impl Compressor {
     #[inline]
     pub fn process(&mut self, frame: [f64; 2]) -> [f64; 2] {
         if self.threshold == 0.0 {
-            self.fast.clear_sum();
-            self.slow.clear_sum();
             return frame;
         }
         let driven = frame.map(|x| x * (self.threshold * 0.5 + 1.0));

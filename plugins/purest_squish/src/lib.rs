@@ -16,16 +16,35 @@ struct State {
 #[derive(Debug, Default)]
 struct Channel {
     compressor: squish::Compressor,
-    bass: [f64; 5],
+    bass: [BassEstimate; 5],
+}
+
+// Each detector sees only every second or third frame. A one-frame
+// control change must touch only the two detectors that actually run.
+#[derive(Debug, Default)]
+struct BassEstimate {
+    low: f64,
+    weight: f64,
+}
+
+impl BassEstimate {
+    fn highpass(&mut self, input: f64, cutoff: f64, weight: f64) -> f64 {
+        // Stretching the window can otherwise leave a previous bass
+        // estimate driving gain reduction on silence. Each doubling of
+        // a subsonic window keeps one eighth of the prior estimate.
+        if weight < self.weight {
+            self.low = noise::flush_tiny(self.low * (weight / self.weight).powi(3));
+        }
+        self.weight = weight;
+        self.low = self.low * (1.0 - cutoff) + input * cutoff;
+        input - self.low
+    }
 }
 
 impl Channel {
-    fn gain(&mut self, input: f64, threshold: f64, cutoff: f64, scale: f64) -> f64 {
+    fn gain(&mut self, input: f64, threshold: f64, cutoff: f64, weight: f64, scale: f64) -> f64 {
         self.compressor.process(scale, |bank| {
-            // Both detectors hear the same input through independent highpasses.
-            let low = &mut self.bass[bank];
-            *low = *low * (1.0 - cutoff) + input * cutoff;
-            let level = (input - *low).abs();
+            let level = self.bass[bank].highpass(input, cutoff, weight).abs();
             let target = (level > threshold).then(|| (threshold / level).max(threshold));
             (level, target)
         })
@@ -44,18 +63,102 @@ impl Kernel<4> for State {
         let &[amount, bass, output, wet] = params;
         let scale = math::scale(sample_rate);
         let threshold = squish::threshold(amount);
-        let cutoff = f64::from(bass).powf(4.0) / scale;
+        let bass_amount = f64::from(bass).powf(4.0);
+        let cutoff = bass_amount / scale;
+        // A coefficient of 1/2,048 at 44.1 kHz puts the two detector
+        // corners at about 1.7 and 1.1 Hz. Keep higher settings intact.
+        let (cutoff, weight) = if 1.0 - cutoff == 1.0 {
+            (0., 0.)
+        } else {
+            (cutoff, (2048.0 * bass_amount).min(1.))
+        };
         let (drive, makeup) = squish::makeup(threshold);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let frame = std::array::from_fn(|i| {
                 let sample = dry[i] * drive;
-                let gain = self.channels[i].gain(sample, threshold, cutoff, scale);
+                let gain = self.channels[i].gain(sample, threshold, cutoff, weight, scale);
                 sample * gain * (makeup * 0.5) * f64::from(output)
             });
             [*l, *r] = self
                 .noise
                 .output(math::mix(dry, frame, f64::from(wet)), precision);
         }
+    }
+}
+
+#[test]
+fn one_frame_at_zero_preserves_the_other_three_bass_estimates() {
+    let mut state = State::default();
+    state.render(
+        Precision::Double,
+        44_100.,
+        &[1.; 4],
+        &mut [0.25; 6],
+        &mut [0.; 6],
+    );
+    let before = state.channels[0].bass.each_ref().map(|b| b.low);
+    assert!(before.iter().all(|x| *x > 1.0));
+    state.render(
+        Precision::Double,
+        44_100.,
+        &[1., 0., 1., 1.],
+        &mut [0.],
+        &mut [0.],
+    );
+    let after = state.channels[0].bass.each_ref().map(|b| b.low);
+    assert_eq!(after, [0., before[1], before[2], 0., before[4]]);
+}
+#[test]
+fn bass_automation_preserves_the_twenty_hertz_response() {
+    let mut state = State::default();
+    let mut energy = 0.;
+    for i in 1..=44_100 {
+        let bass = if i % 2 == 1 { 0.29 } else { 0.30 };
+        let mut left = [0.25 * (std::f64::consts::TAU * 20. * f64::from(i) / 44_100.).sin()];
+        let mut right = left;
+        state.render(
+            Precision::Double,
+            44_100.,
+            &[0.5, bass, 1., 1.],
+            &mut left,
+            &mut right,
+        );
+        if i > 22_050 {
+            energy += left[0] * left[0];
+        }
+    }
+    let rms = (energy / 22_050.).sqrt();
+    assert!((rms - 0.308_040_369_3).abs() < 1e-8, "20 Hz RMS {rms}");
+}
+
+#[test]
+fn lowering_bass_bloom_does_not_hold_the_detector_open() {
+    let mut state = State::default();
+    for bass in [0., 0.01, 0.067, 0.1] {
+        state.reset();
+        // At 44.1 kHz and maximum BassBlm the high-pass output
+        // is exactly zero as all five low-pass histories fill.
+        state.render(
+            Precision::Double,
+            44_100.,
+            &[1.; 4],
+            &mut [0.25; 6],
+            &mut [0.; 6],
+        );
+        for _ in 0..64 {
+            state.render(
+                Precision::Double,
+                44_100.,
+                &[1., bass, 1., 1.],
+                &mut [0.; 1024],
+                &mut [0.; 1024],
+            );
+        }
+        let mut left = [0.01];
+        let mut right = left;
+        state.render(Precision::Double, 44_100., &[1.; 4], &mut left, &mut right);
+        assert!(right[0] > 0.16);
+        assert_eq!(left, right, "BassBlm {bass}");
     }
 }

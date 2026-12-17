@@ -30,10 +30,11 @@ impl Kernel<11> for State {
         right: &mut [f64],
     ) {
         let [eq @ .., threshold, pan, fader] = params.map(f64::from);
-        let quiet = self.silence.count_block([left, right]);
+        let (quiet, linked_quiet) = self.silence.count_linked([left, right]);
         self.eq.prepare(eq, sample_rate, left.len(), quiet);
         let scale = math::scale(sample_rate);
-        self.compressor.prepare(threshold, scale);
+        self.compressor
+            .prepare(threshold, scale, left.len(), linked_quiet);
         self.output.prepare(pan, fader, scale);
 
         for (l, r, ramp) in ramp::frames(left, right) {
@@ -45,4 +46,11 @@ impl Kernel<11> for State {
             [*l, *r] = self.noise.output(output, precision);
         }
     }
+}
+
+#[test]
+fn skipped_windows_cannot_mute_the_opposite_channel() {
+    let mut on = std::array::from_fn(|i| DESCRIPTOR.params[i].default);
+    on[8] = 0.25;
+    airwindows_validation::checks::assert_linked_recovery::<State, _>(on, 8, 0.75);
 }

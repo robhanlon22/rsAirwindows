@@ -32,11 +32,12 @@ impl Kernel<8> for State {
     ) {
         let [high, mid, low, threshold, lowpass, highpass, pan, fader] = params.map(f64::from);
         self.cuts.tune_h(highpass, lowpass, sample_rate);
-        let quiet = self.silence.count_block([left, right]);
+        let (quiet, linked_quiet) = self.silence.count_linked([left, right]);
         self.eq
             .tune([high, mid, low], sample_rate, left.len(), quiet);
         let scale = math::scale(sample_rate);
-        self.compressor.prepare(threshold, scale);
+        self.compressor
+            .prepare(threshold, scale, left.len(), linked_quiet);
         self.output.prepare(pan, fader, scale);
 
         for (l, r, ramp) in ramp::frames(left, right) {
@@ -56,6 +57,13 @@ impl Kernel<8> for State {
 #[cfg(test)]
 mod tests {
     use super::{DESCRIPTOR, State};
+
+    #[test]
+    fn skipped_windows_cannot_mute_the_opposite_channel() {
+        let mut on = std::array::from_fn(|i| DESCRIPTOR.params[i].default);
+        on[3] = 0.25;
+        airwindows_validation::checks::assert_linked_recovery::<State, _>(on, 3, 0.75);
+    }
 
     #[test]
     fn rate_changes_let_an_impulse_die_away() {

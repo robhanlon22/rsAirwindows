@@ -2,6 +2,36 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Feedback and detector recovery
+
+Run these stress tests offline. The [native feedback checks](validation/host/tests/recovery/feedback.rs) and [detector checks](validation/host/tests/recovery/history.rs) compare single-precision AU and VST3 output and test double-precision VST3 separately.
+
+### ShortBuss
+
+At 44.1 kHz, feed one second of a 220 Hz sine at 0.9 peak, starting at zero, with opposite polarities and both normalized controls at 1. The previous left peak was 7.975646 and 9,024 left samples reversed polarity. The current peak is 1.371387 with no reversals. A peak above one is expected. At 0.75 input, the entire first second still matches the previous double output, peaking at 0.998133.
+
+The [curve](plugins/short_buss/src/lib.rs) adds 2x²s to input x using stored asymmetry s. At positive drive the slope on one side reaches zero when |2xs| reaches 0.5. Continuing the two tangents there prevents the quadratic from folding back and feeding a larger correction into itself. Reverse drive keeps the original response up to |2xs| = 1. A short transition around center joins the two curves. The next stored coefficient cannot invert the same input level.
+
+For reverse drive, alternate +34 and −34 once every 2,048 frames. Repeat 64 times. The magnitude of each output stays within twice its input. The raw tests also check a large opposite-polarity sample, the largest finite Float32 value, the two neighboring control values around center and the original transfer on a zero-mean asymmetric waveform.
+
+After the 0.75 sine, center ShortBs and send 65,536 zeros. A stereo sample at 0.25 previously returned 0.274752 on the left and 0.225248 on the right. Both now return 0.25. In 2,016 fixed-setting comparisons across six rates and both VST3 precisions, the only 24 changes were at full positive drive with alternating ±1.25 input and nonzero mix. The 1,992 unchanged renders include 480 with peaks above unity.
+
+### Linked console compressors
+
+At 44.1 kHz, set Thresh to 0.25 and feed only the left channel. For ConsoleHBuss and ConsoleX2Buss use 4,096 frames at 0.75. For ConsoleX2Channel set Attack to 0.875 and use 16,384 frames at 0.25. Set Thresh to 1 and send zeros. Restore Thresh to 0.25 and send 0.01 on the right. Compare with an otherwise identical run that starts with zeros.
+
+After 2,047 bypassed frames the previous gain reduction is still present. After 2,048 frames the first right sample matches the silent lead-in at 0.012296 on the buses and 0.040089 on the channel. Previously the right side stayed below 0.001 for 25 frames on the buses and 4,366 frames on the channel.
+
+Repeat 64 cycles of 1,023 silent frames at Thresh 1 and one silent frame at 0.25. ConsoleX2Channel previously kept the right output below 0.001 for another 4,302 frames. The [linked counter](dsp/src/stages.rs) recognizes simultaneous silence on both inputs even when a short activation interrupts the bypass. The [processor tests](validation/src/checks.rs) exercise both precisions before host output conversion.
+
+### PurestSquish
+
+Set all four controls to 1. Feed six left samples at 0.25 with zeros on the right. Lower BassBlm to zero and send 65,536 silent frames. Restore the control and feed 0.01 to both sides. At 44.1 kHz the previous left output was 0.000884 against 0.162549 on the right, a difference of 45.29 dB. Both now return 0.162549. At 192 kHz the two sides agree within 3% at BassBlm settings of 0, 0.067 and 0.1.
+
+The [five detector histories](plugins/purest_squish/src/lib.rs) update in two groups on two- and three-frame cycles. Only the two estimates used on the current frame respond to a falling cutoff below about 2 Hz. At 44.1 kHz, alternate BassBlm between 0.29 and 0.30 each frame with Squish at 0.5 and Output and Dry/Wet at 1. A one-second 20 Hz sine at 0.25 peak gives the original RMS of 0.308040 over its last half. An earlier trial reduced it to 0.201950.
+
+The three console processors and PurestSquish also matched the previous VST3 output in 5,472 fixed-setting renders in both precisions at six rates from 44.1 to 192 kHz.
+
 ## Brief changes in the number of active stages
 
 The [offline renders](validation/host/tests/recovery/history.rs) compare single-precision AU and VST3 and repeat the test in double-precision VST3 at 44.1 and 192 kHz. The [processor checks](validation/src/checks.rs) read the output before host conversion.
