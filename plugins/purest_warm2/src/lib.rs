@@ -44,3 +44,12 @@ impl Kernel<2> for State {
         }
     }
 }
+
+#[test]
+fn rate_changes_do_not_sustain_a_single_hit() {
+    airwindows_validation::checks::assert_rate_decay::<State, _>(
+        &[0.; 2],
+        [(44_100, 4), (192_000, 1)],
+        1e-06,
+    );
+}

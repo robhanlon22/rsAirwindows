@@ -1,7 +1,7 @@
 //! Changes to the original level detectors. Every replacement must
 //! match once in each C++ method, including the float path.
 use super::replace;
-use std::io;
+use std::{fmt::Write as _, io};
 
 pub(super) fn applies(name: &str) -> bool {
     matches!(
@@ -22,6 +22,7 @@ pub(super) fn applies(name: &str) -> bool {
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
+        "Logical4" => logical(source),
         "Smooth" => smooth(source),
         "Preponderant" => balance(source),
         "curve" | "Recurve" => {
@@ -49,6 +50,72 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+// Keep the original per-polarity updates and the left-to-right
+// link. The ceiling applies to the stored result, after the attack.
+fn logical(source: &mut String) -> io::Result<()> {
+    let input = "inputSampleR = *in2;";
+    let mut timing = String::from(
+        r"inputSampleR = *in2;
+        quietL = fabs(inputSampleL)<1.18e-23 ? std::min(2049u,quietL+1) : 0;
+        quietR = fabs(inputSampleR)<1.18e-23 ? std::min(2049u,quietR+1) : 0;
+        auto resume = [&](int stage,int ch,unsigned quiet,double& supply,
+                          double& avg,double& nvg,std::initializer_list<double*> gains) {
+            unsigned& lapse=idle[stage-1][ch];
+            unsigned& rest=missed[stage-1][ch];
+            if(ratioselector<stage) {
+                lapse=std::min(2048u,lapse+1);
+                if(quiet>2048) rest=std::min(2048u,rest+1);
+            } else if(lapse) {
+                if(lapse>=2048) supply=0.;
+                double retained=lapse>=2048 ? 0. : pow(127./128.,rest);
+                if(retained!=1.) {
+                    avg*=retained;
+                    nvg*=retained;
+                    for(double* value:gains) *value=1.+(*value-1.)*retained;
+                }
+                lapse=rest=0;
+            }
+        };
+    ",
+    );
+    for (stage, index, limit) in [("", 0, 4), ("B", 1, 4), ("C", 2, 11)] {
+        for (ch, side) in ["L", "R"].into_iter().enumerate() {
+            let end = format!("{stage}{side}");
+            if index > 0 {
+                writeln!(
+                    timing,
+                    "resume({index},{ch},quiet{side},control{end},avg{end},nvg{end},
+                    {{&targetpos{end},&targetneg{end},&controlApos{end},&controlAneg{end},
+                      &controlBpos{end},&controlBneg{end}}});"
+                )
+                .expect("writing to a string cannot fail");
+            }
+            for bank in ["A", "B"] {
+                for (active, idle) in [("pos", "neg"), ("neg", "pos")] {
+                    let gain = format!("control{bank}{active}{end}");
+                    let other = format!("control{bank}{idle}{end}");
+                    let update = format!("{gain} += (calc{active}*remainder{stage});");
+                    replace(
+                        "Logical4",
+                        source,
+                        &update,
+                        1,
+                        &format!(
+                            "{update}
+                         {gain}=std::min({limit}.,{gain});
+                         if(quiet{side}>2048) {{
+                            const double release=1./std::max(1.,target{idle}{end});
+                            {other}={other}*divisor{stage}+release*release*(1.-divisor{stage});
+                         }}"
+                        ),
+                    )?;
+                }
+            }
+        }
+    }
+    replace("Logical4", source, input, 1, &timing)
 }
 
 fn smooth(source: &mut String) -> io::Result<()> {

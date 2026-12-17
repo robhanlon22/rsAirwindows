@@ -1,6 +1,6 @@
 //! Srsly derives a stereo correction from three mid bands, two side
 //! bands and two more bands per channel after subtracting the center.
-use super::{Bandpass, Coefficients};
+use super::{Bandpass, Coefficients, Feedback};
 use crate::biquad::TransposedState;
 
 #[derive(Debug)]
@@ -14,7 +14,7 @@ pub struct Tuning {
 }
 
 impl Tuning {
-    pub fn new(rate: f64, center: f64, space: f64, q: f64, nonlinearity: f64) -> Self {
+    fn new(rate: f64, center: f64, space: f64, q: f64, nonlinearity: f64) -> Self {
         let rate = rate.max(22000.0);
         let q = q + 0.25;
         let center_q = 15.0 - center * 10.0;
@@ -56,9 +56,37 @@ pub struct Spatial {
     mid: [TransposedState; 3],
     side: [TransposedState; 2],
     isolated: [[TransposedState; 2]; 2],
+    previous: Option<[f64; 4]>,
 }
 
 impl Spatial {
+    pub fn prepare(
+        &mut self,
+        rate: f64,
+        center: f64,
+        space: f64,
+        q: f64,
+        nonlinearity: f64,
+    ) -> Tuning {
+        let next = Tuning::new(rate, center, space, q, nonlinearity);
+        if let Some([old_rate, center, space, q]) = self.previous.replace([rate, center, space, q])
+            && old_rate != rate
+        {
+            self.change_rate(&Tuning::new(old_rate, center, space, q, 0.), &next);
+        }
+        next
+    }
+
+    #[cold]
+    fn change_rate(&mut self, old: &Tuning, next: &Tuning) {
+        // Nonlinearity moves the numerator only.
+        transfer(&mut self.mid, &old.mid, &next.mid);
+        transfer(&mut self.side, &old.side, &next.side);
+        for channel in &mut self.isolated {
+            transfer(channel, &old.isolated, &next.isolated);
+        }
+    }
+
     pub fn correction(&mut self, input: [f64; 2], tuning: &Tuning) -> [f64; 2] {
         let mid = input[0] + input[1];
         let side = input[0] - input[1];
@@ -75,6 +103,20 @@ impl Spatial {
     }
 }
 
+fn transfer<const N: usize>(
+    states: &mut [TransposedState; N],
+    old: &[Coefficients; N],
+    next: &[Coefficients; N],
+) {
+    for i in 0..N {
+        Feedback::transfer(
+            old[i].feedback,
+            next[i].feedback,
+            std::slice::from_mut(&mut states[i]),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,7 +124,7 @@ mod tests {
     #[test]
     fn isolated_filters_cancel_for_equal_inputs_even_when_driven() {
         let mut spatial = Spatial::default();
-        let settings = Tuning::new(44100.0, 0.0, 1.0, 0.5, 1.0);
+        let settings = spatial.prepare(44100.0, 0.0, 1.0, 0.5, 1.0);
         for value in [0.1, 0.5, -0.5, 0.0] {
             assert_eq!(spatial.correction([value; 2], &settings), [0.0; 2]);
         }
@@ -91,7 +133,7 @@ mod tests {
     #[test]
     fn linear_correction_preserves_anti_phase() {
         let mut spatial = Spatial::default();
-        let settings = Tuning::new(96000.0, 0.55, 0.65, 0.5, 0.0);
+        let settings = spatial.prepare(96000.0, 0.55, 0.65, 0.5, 0.0);
         for value in [0.75, -0.2, 0.0, 0.0] {
             let [l, r] = spatial.correction([value, -value], &settings);
             assert_eq!(l, -r);

@@ -477,6 +477,10 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             Some(("const int predelay = 24010;", "const int predelay = 44100;"))
         }
         _ if profile.upstream => None,
+        "Logical4" => Some((
+            "int gcount;",
+            "int gcount; unsigned quietL=0,quietR=0; unsigned idle[2][2]={},missed[2][2]={};",
+        )),
         "curvemono" => Some(("double gain;", "double gain; GainRecovery recoverGain;")),
         "SoftClock" | "SoftClock2" | "SoftClock3" => Some((
             "double barPos;",

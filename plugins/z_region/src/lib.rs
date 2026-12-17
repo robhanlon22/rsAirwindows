@@ -34,11 +34,11 @@ impl Kernel<5> for State {
         let bands = Bands::new(sample_rate, first, last, poles);
         let mut region = self.region.prepare(&bands, left.len());
         let gain = drive::input_gain(input);
-        let output = drive::OutputTuning::new(sample_rate, (15500.0, 0.935), 1.0);
+        let tuning = self.output.prepare(sample_rate, (15500.0, 0.935), 1.0);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.high_gain_input(*l, *r);
             let filtered = region.process(dry.map(|x| x * gain));
-            let output = self.output.process(filtered, &output, drive::quintic);
+            let output = self.output.process(filtered, &tuning, drive::quintic);
             [*l, *r] = self.noise.output(math::mix(dry, output, wet), precision);
         }
     }

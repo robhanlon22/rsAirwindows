@@ -75,6 +75,7 @@ fn meltdown_interpolates_both_channels_in_both_precision_paths() {
 
 #[test]
 fn logical4_keeps_left_and_right_detectors_independent() {
+    use std::fmt::Write as _;
     let right = concat!(
         "targetposCL *= dynamicDivisor;\n",
         "\t\t\t\ttargetposCL += (inputpos * dynamicRemainder);\n",
@@ -82,7 +83,21 @@ fn logical4_keeps_left_and_right_detectors_independent() {
     );
     let left = right.replace("targetposCR", "targetposCL");
     let counter = "if (gcount < 0 || gcount > 499) {gcount = 499;}";
-    let method = format!("{counter}\nif (ratioselector > 0) {{\n{left}\n{right}");
+    let mut method =
+        format!("inputSampleR = *in2;\n{counter}\nif (ratioselector > 0) {{\n{left}\n{right}");
+    for stage in ["", "B", "C"] {
+        for bank in ["A", "B"] {
+            for sign in ["pos", "neg"] {
+                for side in ["L", "R"] {
+                    writeln!(
+                        method,
+                        "control{bank}{sign}{stage}{side} += (calc{sign}*remainder{stage});"
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
     let mut source = paths("Logical4", &method, &method);
     apply_corrections("Logical4", &mut source)
         .expect("both right detector updates must be present");
@@ -91,6 +106,12 @@ fn logical4_keeps_left_and_right_detectors_independent() {
     assert_eq!(source.matches("if (ratioselector <= 1)").count(), 2);
     assert_eq!(source.matches(&left).count(), 2);
     assert_eq!(source.matches("targetposCR +=").count(), 2);
+    assert_eq!(source.matches("=std::min(4.,control").count(), 32);
+    assert_eq!(source.matches("=std::min(11.,control").count(), 16);
+    assert_eq!(source.matches("quietL>2048").count(), 24);
+    let missing = method.replace("controlBnegCR +=", "controlBnegCL +=");
+    let mut source = paths("Logical4", &method, &missing);
+    assert!(apply_corrections("Logical4", &mut source).is_err());
 }
 
 #[test]
@@ -935,4 +956,26 @@ fn recovery_requires_both_precision_paths_and_preserves_the_mono_limit() {
     assert_eq!(mono.matches("recoverGain = {};").count(), 1);
     assert!(mono.contains("if (gain > 1.0) gain = 1.0;\n"));
     assert!(mono.contains("recover_gain=recoverGain"));
+}
+
+#[test]
+fn acceleration_retunes_both_channels_in_both_precisions() {
+    let name = "Acceleration2";
+    let block = "while (--sampleFrames >= 0) {
+        double tempSample = (inputSampleL * biquadA[2]) + biquadA[7];
+        tempSample = (inputSampleR * biquadA[2]) + biquadA[9];
+    }";
+    assert!(needs_correction(name, Profile::default()));
+    assert!(!needs_correction(
+        name,
+        Profile {
+            upstream: true,
+            single: false
+        }
+    ));
+    let mut source = paths(name, block, block);
+    apply_corrections(name, &mut source).unwrap();
+    assert_eq!(source.matches("retune(0, biquadA[5]").count(), 2);
+    let mut broken = paths(name, block, &block.replace("biquadA[9]", "biquadA[8]"));
+    assert!(apply_corrections(name, &mut broken).is_err());
 }

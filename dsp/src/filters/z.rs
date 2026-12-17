@@ -1,6 +1,6 @@
 //! Z2 cascades four resonant sections. The first runs continuously and its
 //! mix controls the entire processed path. Short depth changes keep feedback.
-use super::{Coefficients, MovingSection, Response, lowpass, tune_pair};
+use super::{Coefficients, MovingSection, Response, tune_pair};
 use crate::{Kernel, Precision, biquad::Stereo, math, noise, ramp, stages};
 
 pub trait Tuning: Default + Send {
@@ -113,8 +113,8 @@ impl Output {
     pub fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
         let input = self.remove_dc(input, self.amount);
         let [pre, post] = &mut self.ultrasonic;
-        let shaped = lowpass(pre, input).map(soft_clip);
-        lowpass(post, shaped)
+        let shaped = pre.frame(input).map(soft_clip);
+        post.frame(shaped)
     }
 }
 

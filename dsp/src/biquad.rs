@@ -177,7 +177,7 @@ impl Stereo {
     }
 
     #[inline]
-    pub(crate) fn frame(&mut self, [l, r]: [f64; 2]) -> [f64; 2] {
+    pub fn frame(&mut self, [l, r]: [f64; 2]) -> [f64; 2] {
         [self.left(l), self.right(r)]
     }
 }
@@ -199,7 +199,7 @@ impl Ultrasonic {
         let cutoff = (25_000.0 / rate).min(0.49);
         if self.cutoff != cutoff {
             self.cutoff = cutoff;
-            self.section.retune_lowpass::<8, 16>(cutoff, 0.70710678);
+            self.section.retune::<Lowpass>(cutoff, 0.70710678);
         }
     }
 

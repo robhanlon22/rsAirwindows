@@ -47,7 +47,7 @@ pub(crate) fn detector_target(previous: f64, level: f64, rate: f64) -> f64 {
 /// without a sign change. Keep any remaining reduction after a loud
 /// note, but don't start a boost on the unexcited half-cycle.
 #[inline]
-pub(crate) fn resting_gain(target: f64) -> f64 {
+pub fn resting_gain(target: f64) -> f64 {
     (1.0 / target.max(1.0)).powi(2)
 }
 

@@ -10,7 +10,8 @@ use super::Coefficients;
 use crate::biquad::TransposedState;
 
 #[derive(Debug, Default)]
-pub(crate) struct Feedback(Option<[f64; 2]>);
+/// Last denominator of a filter whose state persists between blocks.
+pub struct Feedback(Option<[f64; 2]>);
 
 impl Feedback {
     pub(super) fn radius(&self) -> Option<f64> {
@@ -19,7 +20,7 @@ impl Feedback {
 
     /// Only the denominator matters, including for nonlinear numerators.
     #[inline]
-    pub(crate) fn retune(&mut self, coefficients: Coefficients, lanes: &mut [TransposedState]) {
+    pub fn retune(&mut self, coefficients: Coefficients, lanes: &mut [TransposedState]) {
         let next = coefficients.feedback;
         let Some(previous) = self.0.replace(next) else {
             return;
@@ -27,7 +28,9 @@ impl Feedback {
         Self::transfer(previous, next, lanes);
     }
 
-    pub(crate) fn transfer(previous: [f64; 2], next: [f64; 2], lanes: &mut [TransposedState]) {
+    /// Re-express both delays in the new pole coordinates without
+    /// increasing the remaining energy of a silent response.
+    pub fn transfer(previous: [f64; 2], next: [f64; 2], lanes: &mut [TransposedState]) {
         // Mixing equal endpoints in an ordinary ramp can move the result
         // by one or two rounding units. Leave the fixed response intact.
         if (previous[0] - next[0]).abs() <= 2.0 * f64::EPSILON

@@ -49,6 +49,7 @@ fn slow_tank(prefix: &str, rate: u32) -> Option<u16> {
 fn parameter_value(prefix: &str, rate: u32, block: u16, p: u16, fixed: &[f32]) -> f32 {
     match rate {
         48_000 if prefix == "cathedral" => 1.,
+        48_000 if prefix == "logical" => [0.2, 0.4, 0.2, 0.5, 1.][usize::from(p.min(4))],
         48_000 if prefix == "smooth" => f32::from(p != 0 || block < 7),
         48_000 if prefix == "balance" => [0.75, 0.25, 0.875, 0., 1.][usize::from(p.min(4))],
         48_000 if prefix == "bass" => match p {
@@ -158,6 +159,11 @@ fn input_sample(prefix: &str, rate: u32, block: u16, i: u32, channel: u32) -> f6
     let t = f64::from(i) / f64::from(rate);
     let phase = std::f64::consts::TAU * t;
     match (i, channel) {
+        _ if prefix == "logical" && rate == 48_000 => match i {
+            0..4096 => -0.75,
+            69_632 | 69_633 => 0.01,
+            _ => 0.,
+        },
         _ if prefix == "smooth" && rate == 48_000 => {
             if block >= 7 {
                 0.125
@@ -288,6 +294,11 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
             // Bring in a new note before the tail has fallen silent.
             let mut blocks = vec![1];
             blocks.extend(std::iter::repeat_n(2048, 4 + 12));
+            blocks
+        } else if prefix == "logical" && rate == 48_000 {
+            // Charge one sign, let go, then test both alternating lanes.
+            let mut blocks = vec![2048; 34];
+            blocks.push(2);
             blocks
         } else if prefix == "bass" && rate == 48_000 {
             // Briefly engage one additional filter stage between rests.
@@ -450,6 +461,7 @@ fn write_vst(
         "Biquad2" => "type",
         "curve" | "Recurve" => "curve",
         "kCathedral" => "cathedral",
+        "Logical4" => "logical",
         "Smooth" => "smooth",
         "Preponderant" => "balance",
         "SubTight" => "bass",
@@ -623,6 +635,7 @@ fn main() -> io::Result<()> {
         "hall",
         "cathedral",
         "curve",
+        "logical",
         "smooth",
         "balance",
         "bass",

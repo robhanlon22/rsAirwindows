@@ -16,6 +16,18 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 cuts(name, source, 12)?;
             }
         }
+        "Acceleration2" => {
+            // Only the smoothing cutoff follows Limit. Each reference
+            // case renders at one rate with a fresh output filter.
+            for (channel, slot) in [("L", 7), ("R", 9)] {
+                let marker =
+                    format!("tempSample = (inputSample{channel} * biquadA[2]) + biquadA[{slot}];");
+                check_occurrences(name, source, &marker, 1)?;
+            }
+            setup.push_str(
+                "retune(0, biquadA[5], biquadA[6], biquadA[7], biquadA[8], biquadA[9], biquadA[10]);\n",
+            );
+        }
         "Exciter" => {
             for (channel, slot) in [("L", 7), ("R", 9)] {
                 let marker = format!(

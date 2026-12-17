@@ -2,6 +2,65 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Logical4 polarity and Ratio
+
+Run these checks offline without monitoring. A compressor can produce a large sample from a small input when only one half of its detector has been active.
+
+At 44.1 kHz set the five normalized controls to `[0.2, 0.4, 0.2, 0.5, 1]` (Threshold −12 dB, Ratio 3.4, Speed 4.96 ms, MakeupGn 0 dB, fully wet). Send −0.75 on both channels for 4,096 frames, 65,536 zeros, then 0.01 on both sides. The table shows the double-precision VST3 response before and after the change.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Peak in the gap | 7.631292 | 9.35e−8 |
+| Third sample in the gap, left | 7.631292 | 2.9e−8 |
+| Peak after the first 2,048 zeros | 0.247068 | 5.1e−8 |
+| First new sample, left | 0.005905817 | 0.009999847 |
+
+The [detectors](plugins/logical4/src/lib.rs) follow both polarities. Only the current sign normally updates the gain. A long signal of one sign can take the other target down to 0.000001. When even the tiny positive input noise selects it, the inverse square can reach a trillion. Bound the stored gain at four in the first two stages. In the third, Speed can multiply the incoming contribution by ten without speeding up the release. Allow eleven there to keep the overshoot measured with low-frequency pulses. The limits apply before the stereo link. They do not clamp the output.
+
+In a separate [native test](validation/host/tests/recovery/dynamics.rs), set Threshold to 0 dB and normalized Ratio to 0.7. Send 0.75 for 4,096 frames. Switch Ratio to 0.4 for 1,023 zeros and back to 0.7 for one zero. Repeat 64 times. The first 0.01 probe changed from 0.00783939 to 0.00999968, matching the same test without the initial signal. Both alternating gain banks recover even though the stage processes just one frame each time. A continuous bypass of 2,048 frames retires a whole stage. During uninterrupted compression the opposite sign follows any remaining reduction after the initial hold.
+
+For the [independent C++ check](validation/src/reference.rs), use the first sequence at 48 kHz and probe both alternating lanes. Compare ordinary audio separately. At 44.1 kHz the previous and revised kernels matched sample for sample in 2,304 renders. Each used 16,384 frames of a sine, square, saw or 25% duty pulse at amplitude 0.75. Test 20, 30, 55, 97, 1,000 and 8,000 Hz, Threshold and Speed at 0, 0.2, 0.5 and 1, Ratio at 0.4, 0.7 and 1, and both precisions. Peaks reached 6.5.
+
+Two trials explain the gain limits. Flooring the reciprocal input at 0.5 changed 66 of 288 double-precision sine renders. Stopping the third gain at ten changed the 55 Hz pulse at minimum Speed, Threshold −12 dB and maximum Ratio. Raising the limit to forty let a signal alternating one positive sample with thirty negative ones reach 33.97 at amplitude 0.75, Threshold 0 dB and the same Speed and Ratio. At eleven this last test peaks at 9.23. Logical4 still applies gain and can exceed full scale.
+
+The [supply test](plugins/logical4/src/lib.rs) changes the rate between kernel calls. At 192 kHz feed 0.75 on the left and −0.75 on the right for eight frames, then 1e−20 on both sides for two. Use normalized controls `[0.5, 0.4, 0.2, 0.5, 1]`. Switch to 44.1 kHz for 2,048 more frames at 1e−20. The supply window shrinks from ten frames to two, so the first eight inputs should no longer contribute.
+
+Read the supply curve alone with input 0.75 and zero new demand. Its output used to be 0.683929, or 0.270287 when the first eight frames were ±256. Both now equal `sin(0.75)`, about 0.681639. At the full kernel output a 0.75 probe after the overload changed from 0.313649 to 0.607465. The compressor can still retain gain reduction.
+
+## Filter histories and Limit automation
+
+Keep these tests offline. The first case changes a plug-in control at a constant host rate. The other cases exercise callers of the Rust kernel that supply a different rate for the next block. Native hosts reconfigure an inactive plug-in as described below.
+
+### Acceleration2
+
+At 44.1 kHz set Dry/Wet to 1. Repeat two frames at Limit 0 and one at Limit 1 for 32 cycles. Use two 0.125 impulses at frames 0 and 95 with 1e−20 between them. On a second channel use a 0.125 sine at 1 kHz. Hold Limit at 1 for a silent block after the test. The [native regression](validation/host/tests/recovery/filters.rs) compares AU and VST3 at float precision and checks double VST3 as well.
+
+| Double VST3 | Before | After |
+| --- | ---: | ---: |
+| Second impulse sample | −52.03077 | 0.01675 |
+| Maximum magnitude during the sine | 21.86907 | 0.13111 |
+| Peak following the sine | 58.35589 | 0.04996 |
+
+The input can go straight to the output filter while the smoothing filter is still ringing. Translating the two delays whenever the cutoff changes prevents the second impulse from exposing an amplified residual. Previously a bound of 64 on the two delays kept the calculation finite but allowed a large burst. At a shorter detector spacing the signal history outside the new window is retired.
+
+### Alternating sample rates
+
+The [decay tests](validation/src/checks.rs) send a one-frame stereo impulse of 0.125, then 1e−20. The table shows the largest absolute sample in the final 96 of 192 pairs of blocks, measured before any host conversion. Each pair runs first at 44.1 kHz and then at 192 kHz unless noted.
+
+| Effect | Frames per pair | Before | After |
+| --- | ---: | ---: | ---: |
+| Ultrasonic | 4, 1 | 8.27e179 | 1.16e−20 |
+| Infrasonic | 512, 2048 | 8.52e77 | 5.30e−21 |
+| Hypersonic | 4, 1 | 4.44e209 | 1.16e−20 |
+| Console8ChannelIn, starting at 64 kHz | 2, 1 | 1.01e15 | 5.85e−7 |
+| YLowpass, all controls at 1 | 4, 1 | 3.93e115 | 2.38e−83 |
+| ZOutputStage, controls 0.1 and 1 | 1, 1 | 7.40e57 | 4.41e−5 |
+| Srsly3, controls 0.5, 0.5, 1, 0.5, 0 and 1 | 1, 3 | 5.29e103 | 1.06e−20 |
+| Focus, controls 0, 1, 0, 0 and 1 | 3, 9 | 1.57 | 1.00e−20 |
+| PurestWarm2, both controls at zero | 4, 1 | 3.98 | 1.02e−20 |
+
+[Coils2](plugins/coils2/src/lib.rs) needs a longer run. At one frame per rate, Saturate and Cheapness at zero and full wet, the difference filter overflowed during pair 575. A separate test alternates Cheapness between 1 and 0 at 44.1 kHz, then repeats the same move at 48 kHz. A trial that transferred the low-pass history on rate changes alone failed on the 973rd repetition. The current processor restarts that near-Nyquist stage on a rate change while carrying the 600 Hz band and the hysteresis. Over the second half of 8,192 frames the two tests peaked below 4.69e−15 and 5.55e−21 respectively. The regression also measures the two internal delays because saturation can conceal a growing filter state.
+
 ## Changing the sample rate and the reverb clock
 
 Run these tests offline, with no connection to audio hardware. A plug-in sample rate change and an edit to a room’s internal processing rate exercise different paths.
@@ -1315,16 +1374,16 @@ The optimized Rust comparison against `67f84392c` found exactly 70 differences i
 
 The [reference harness](validation/README.md) uses deterministic seeds and initialized histories. It builds the original C++ in temporary test hosts with the documented corrections. Peak error is the largest absolute difference in sample value across both channels. An exact effect matched every sample in every tested case.
 
-Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 20,815,614 stereo frames. The single profile covers 3,240 cases and 20,092,608 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
+Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 20,880,785 stereo frames. The single profile covers 3,240 cases and 20,157,779 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 474 | 3.6864e-11 | 521 | 4.8169e-8 |
-| Release | 454 | 6.4449e-10 | 520 | 4.8169e-8 |
+| Debug | 473 | 3.6864e-11 | 521 | 4.8169e-8 |
+| Release | 452 | 6.4449e-10 | 520 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 288 effects in the double and AU profile and 276 in the single profile, 292 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 289 effects in the double and AU profile and 277 in the single profile, 293 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

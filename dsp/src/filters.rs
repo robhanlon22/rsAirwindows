@@ -19,7 +19,7 @@ pub mod crush;
 mod direct;
 pub mod drive;
 mod feedback;
-pub(crate) use feedback::Feedback;
+pub use feedback::Feedback;
 pub mod holt;
 pub(crate) mod integrator;
 pub use integrator::Resonator;
@@ -219,10 +219,6 @@ impl MovingSection {
 
 fn tune_pair(pair: &mut [Stereo; 2], frequency: f64, resonance: f64) {
     for filter in pair {
-        filter.tune_lowpass(frequency, resonance);
+        filter.retune::<Lowpass>(frequency, resonance);
     }
-}
-
-fn lowpass(filter: &mut Stereo, [l, r]: [f64; 2]) -> [f64; 2] {
-    [filter.left(l), filter.right(r)]
 }

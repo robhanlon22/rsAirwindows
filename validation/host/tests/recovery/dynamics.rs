@@ -217,3 +217,85 @@ fn curve_and_recurve_recover_after_a_single_overload() {
         });
     }
 }
+
+#[test]
+fn logical4_does_not_boost_silence_or_remember_the_last_sign() {
+    check_formats("Logical4", |host| {
+        for (ratio, speed) in [(0.4, 0.2), (0.7, 0.2), (1., 0.)] {
+            let controls = [0.2, ratio, speed, 0.5, 1.];
+            for _ in 0..16 {
+                host.render(&controls, &mut [-0.75; 1024], &mut [-0.75; 1024]);
+            }
+            for _ in 0..16 {
+                let mut l = [0.; 1024];
+                let mut r = l;
+                host.render(&controls, &mut l, &mut r);
+                assert!(l.into_iter().chain(r).all(|x| x.abs() < 1e-5));
+            }
+            host.reset();
+        }
+        if host.rate == 44_100. {
+            logical4_releases_between_sparse_ratio_changes(host);
+            for controls in [[0.5, 0.4, 0.2, 0.5, 1.], [0.5, 1., 0., 0.5, 1.]] {
+                let hits = [0., 0.75].map(|level| {
+                    host.reset();
+                    for i in 0..8 {
+                        let mut l: [f64; 1024] = std::array::from_fn(|j| {
+                            if (i * 1024 + j) % 31 == 0 {
+                                -level
+                            } else {
+                                level
+                            }
+                        });
+                        let mut r = l.map(|x| -x);
+                        host.render(&controls, &mut l, &mut r);
+                    }
+                    for _ in 0..64 {
+                        host.render(&controls, &mut [0.; 1024], &mut [0.; 1024]);
+                    }
+                    let mut l = [0.01];
+                    let mut r = l;
+                    host.render(&controls, &mut l, &mut r);
+                    [l[0], r[0]]
+                });
+                for (reference, hit) in hits[0].into_iter().zip(hits[1]) {
+                    assert!(
+                        reference > 0.005 && (hit - reference).abs() < 1e-5,
+                        "{controls:?}: {reference}, {hit}"
+                    );
+                }
+            }
+        }
+    });
+}
+
+fn logical4_releases_between_sparse_ratio_changes(host: &mut super::Offline<'_>) {
+    for (hi, lo) in [(0.7, 0.4), (1., 0.4), (1., 0.7)] {
+        let on = [0.5, hi, 0.2, 0.5, 1.];
+        let off = [0.5, lo, 0.2, 0.5, 1.];
+        let [rested, loaded] = [0., 0.75].map(|level| {
+            host.reset();
+            for _ in 0..4 {
+                host.render(&on, &mut [level; 1024], &mut [level; 1024]);
+            }
+            for _ in 0..64 {
+                host.render(&off, &mut [0.; 1023], &mut [0.; 1023]);
+                host.render(&on, &mut [0.], &mut [0.]);
+            }
+            let mut l = [0.01; 2];
+            let mut r = l;
+            host.render(&on, &mut l, &mut r);
+            [l, r]
+        });
+        for (reference, hit) in rested
+            .into_iter()
+            .flatten()
+            .zip(loaded.into_iter().flatten())
+        {
+            assert!(
+                reference > 0.005 && (reference - hit).abs() < 1e-5,
+                "{hi} {lo}: {reference}, {hit}"
+            );
+        }
+    }
+}

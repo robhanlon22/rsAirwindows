@@ -125,7 +125,7 @@ impl Kernel<6> for State {
         let target = Settings::new(params, math::scale(rate));
         let previous = self.previous.replace(target).unwrap_or(target);
         let fixed_trim = (previous.cutoff == target.cutoff).then(|| target.trim());
-        let tuning = drive::OutputTuning::new(rate, (15500.0, 0.935), 1.0);
+        let tuning = self.output.prepare(rate, (15500.0, 0.935), 1.0);
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.high_gain_input(*l, *r);
             let settings = previous.interpolate(target, ramp);

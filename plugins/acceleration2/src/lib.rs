@@ -3,65 +3,58 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, Precision,
-    biquad::TransposedState,
-    filters::{Coefficients, Lowpass},
-    math, noise,
-};
+use airwindows_dsp::{Kernel, Precision, biquad::Stereo, filters::Lowpass, math, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-#[derive(Debug)]
-struct Channel {
-    history: [f64; 34],
-    smoothing: TransposedState,
-    output: TransposedState,
+// The detector spans two intervals. At 192 kHz each is eight frames.
+const MAX_SPACING: usize = 8;
+
+#[derive(Debug, Default)]
+struct Detector {
+    history: [f64; 2 * MAX_SPACING + 1],
 }
 
-impl Default for Channel {
-    fn default() -> Self {
-        Self {
-            history: [0.0; 34],
-            smoothing: Default::default(),
-            output: Default::default(),
-        }
-    }
-}
-
-struct Settings {
-    spacing: usize,
-    intensity: f64,
-    smoothing: Coefficients,
-    output: Coefficients,
-}
-
-impl Channel {
+impl Detector {
     fn acceleration(&mut self, input: f64, spacing: usize) -> f64 {
-        // Shift only as far as the current detector reads, plus the extra
-        // sample retained by the original when spacing increases.
         let end = spacing * 2;
-        self.history.copy_within(..=end, 1);
+        self.history.copy_within(..end, 1);
         self.history[0] = input;
         let recent = input - self.history[spacing];
         let earlier = self.history[spacing] - self.history[end];
         (recent * recent.abs() - earlier * earlier.abs()).abs()
     }
-
-    fn process(&mut self, input: f64, settings: &Settings) -> f64 {
-        let smooth = self.smoothing.filter(input, settings.smoothing);
-        // Rapid Limit changes can reinforce the integrators on every retune.
-        self.smoothing.bound::<64>();
-        let amount = (settings.intensity * self.acceleration(input, settings.spacing)).min(1.0);
-        let mixed = input * (1.0 - amount) + smooth * amount;
-        self.output.filter(mixed, settings.output)
-    }
 }
 
 #[derive(Debug, Default)]
 struct State {
-    channels: [Channel; 2],
+    spacing: usize,
+    detectors: [Detector; 2],
+    smoothing: Stereo,
+    output: Stereo,
     noise: noise::Stereo,
+}
+
+impl State {
+    #[expect(
+        clippy::approx_constant,
+        reason = "The original low-pass response uses a rounded resonance"
+    )]
+    fn prepare(&mut self, rate: f64, limit: f64) {
+        let spacing = ((1.73 * math::scale(rate)) as usize + 1).min(MAX_SPACING);
+        if spacing < self.spacing {
+            // The shorter shift no longer overwrites the far taps.
+            for detector in &mut self.detectors {
+                detector.history[2 * spacing..].fill(0.);
+            }
+        }
+        self.spacing = spacing;
+        // Limit moves the first cutoff even when the detector selects
+        // the dry signal. Carry its ringing state before the next attack.
+        let cutoff = 20000.0 * (1.0 - limit * 0.6180339887498949);
+        self.smoothing.retune::<Lowpass>(cutoff / rate, 0.7071);
+        self.output.retune::<Lowpass>(20000.0 / rate, 0.7071);
+    }
 }
 
 impl Kernel<2> for State {
@@ -75,20 +68,17 @@ impl Kernel<2> for State {
     ) {
         let [limit, wet] = params.map(f64::from);
         let intensity = limit.powf(3.0) * 32.0;
-        #[expect(
-            clippy::approx_constant,
-            reason = "The original low-pass response uses a rounded resonance"
-        )]
-        let lowpass = |frequency| Coefficients::tune::<Lowpass>(frequency / rate, 0.7071);
-        let settings = Settings {
-            spacing: ((1.73 * math::scale(rate)) as usize + 1).min(16),
-            intensity: intensity * intensity,
-            smoothing: lowpass(20000.0 * (1.0 - limit * 0.6180339887498949)),
-            output: lowpass(20000.0),
-        };
+        let intensity = intensity * intensity;
+        self.prepare(rate, limit);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let processed = std::array::from_fn(|ch| self.channels[ch].process(dry[ch], &settings));
+            let smooth = self.smoothing.frame(dry);
+            let mixed = std::array::from_fn(|ch| {
+                let acceleration = self.detectors[ch].acceleration(dry[ch], self.spacing);
+                let amount = (intensity * acceleration).min(1.0);
+                dry[ch] * (1.0 - amount) + smooth[ch] * amount
+            });
+            let processed = self.output.frame(mixed);
             [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
         }
     }
@@ -97,6 +87,57 @@ impl Kernel<2> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rapid_limit_edits_do_not_charge_the_hidden_lowpass() {
+        for precision in [Precision::Single, Precision::Double] {
+            let mut state = State::default();
+            for cycle in 0..32 {
+                let mut l = [1e-20; 3];
+                if cycle == 0 {
+                    l[0] = 0.125;
+                }
+                if cycle == 31 {
+                    l[2] = 0.125;
+                }
+                let mut r = l.map(|x| -x);
+                state.render(precision, 44100., &[0., 1.], &mut l[..2], &mut r[..2]);
+                state.render(precision, 44100., &[1., 1.], &mut l[2..], &mut r[2..]);
+                assert!(l.into_iter().chain(r).all(|x| x.abs() < 0.2));
+                if cycle == 31 {
+                    assert!(l[2] > 0.01 && r[2] < -0.01);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_shorter_detector_cannot_replay_the_distant_sample() {
+        let mut state = State::default();
+        let mut clean = State::default();
+        for processor in [&mut state, &mut clean] {
+            processor.prepare(192000., 1.);
+        }
+        state.detectors[0].history[7] = 0.125;
+        for processor in [&mut state, &mut clean] {
+            processor.prepare(44100., 1.);
+            processor.prepare(192000., 1.);
+        }
+        assert_eq!(
+            state.detectors[0].acceleration(0.001, 8),
+            clean.detectors[0].acceleration(0.001, 8)
+        );
+    }
+
+    #[test]
+    fn moving_the_sample_rate_does_not_excite_the_output_filter() {
+        airwindows_validation::checks::assert_rate_decay::<State, _>(
+            &[0., 1.],
+            [(44_100, 4), (192_000, 1)],
+            1e-6,
+        );
+    }
+
     #[test]
     fn fast_limit_automation_keeps_the_smoothing_filter_finite() {
         let mut state = State::default();

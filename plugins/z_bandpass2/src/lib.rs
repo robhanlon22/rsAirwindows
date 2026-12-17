@@ -26,3 +26,12 @@ impl Tuning for Profile {
         1.0 - (1.0 - control) * 0.304
     }
 }
+
+#[test]
+fn rate_changes_do_not_sustain_a_single_hit() {
+    airwindows_validation::checks::assert_rate_decay::<Filter<Profile>, _>(
+        &[1.; 4],
+        [(44_100, 1), (192_000, 3)],
+        0.001,
+    );
+}
