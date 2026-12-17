@@ -294,7 +294,7 @@
   "Luxor": "Adds tube-like coloration and rounds off loud peaks on a direct guitar or keyboard.",
   "MSFlipTimer": "Alternates stereo and mono playback on a timer for ongoing compatibility checks.",
   "MV": "Builds a vintage digital room with independent reverb paths for left and right.",
-  "MV2": "Spreads a sharp transient into a dense digital reverb tail with adjustable brightness and feedback.",
+  "MV2": "Builds a separate reverb tail for each channel. At higher sample rates it runs the delays at a lower rate to keep the room from shrinking as much.",
   "MackEQ": "Adds treble and bass shaping to the driven sound of a Mackie input stage.",
   "Mackity": "Models the overdriven line input of a vintage Mackie 1202 with trim and output pad.",
   "Madoggy": "Drives a Mackity-style mixer input with the 1202 circuit and 4× oversampling selected by default.",

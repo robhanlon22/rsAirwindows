@@ -48,6 +48,14 @@ fn slow_tank(prefix: &str, rate: u32) -> Option<u16> {
 
 fn parameter_value(prefix: &str, rate: u32, block: u16, p: u16, fixed: &[f32]) -> f32 {
     match rate {
+        88_200 if prefix == "room" => {
+            let mode = match block {
+                1 => 0.,
+                0 | 2..=17 => 0.6,
+                _ => 1.,
+            };
+            [mode, 0., 0., 1.][usize::from(p.min(3))]
+        }
         48_000 if prefix == "alternating" => {
             let settings = if block == 1 {
                 [0.625, 0.5, 1., 1.]
@@ -187,6 +195,11 @@ fn input_sample(prefix: &str, rate: u32, block: u16, i: u32, channel: u32) -> f6
     let t = f64::from(i) / f64::from(rate);
     let phase = std::f64::consts::TAU * t;
     match (i, channel) {
+        _ if rate == 88_200 && prefix == "room" => match (i, channel) {
+            (0, 0) => 0.5,
+            (0, 1) => -0.25,
+            _ => 0.,
+        },
         _ if rate == 48_000 && matches!(prefix, "xregion" | "zregion" | "zregion2") => {
             let x = if i < 128 {
                 0.125 * (phase * 1000.).cos()
@@ -360,6 +373,12 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
             blocks.extend(std::iter::repeat_n(2048, 64));
             blocks.push(1);
             blocks.extend(std::iter::repeat_n(2048, 32));
+            blocks
+        } else if prefix == "room" && rate == 88_200 {
+            // Load Z in Room. Two Chamber samples shift the impulse
+            // into its oldest tap. Return to Room before Zarathu.
+            let mut blocks = vec![1, 2];
+            blocks.extend(std::iter::repeat_n(2048, 16 + 6));
             blocks
         } else if rate == 48_000 && matches!(prefix, "alternating" | "shelves" | "quadratic") {
             // Move just one phase to a different setting, then visit

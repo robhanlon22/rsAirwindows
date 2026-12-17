@@ -213,6 +213,14 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     }
     if name == "PocketVerbs" {
         preserve_unchanged_delays(source)?;
+        // Shift Z's oldest tap in all six modes. The original updates
+        // it in only three, but Zarathu can read it immediately.
+        for channel in ['L', 'R'] {
+            let oldest = format!("dZ{channel}[3] = dZ{channel}[2];");
+            let shift = format!("dZ{channel}[2] = dZ{channel}[1];");
+            replace(name, source, &oldest, 3, "")?;
+            replace(name, source, &shift, 6, &format!("{oldest} {shift}"))?;
+        }
     }
     if name == "BrassRider" {
         for &(marker, replacement) in edits::BRASS_WINDOWS {

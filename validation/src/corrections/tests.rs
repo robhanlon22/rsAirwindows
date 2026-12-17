@@ -317,8 +317,7 @@ fn third_points_are_reordered_once_per_channel_and_method() {
     assert_eq!(changed, paths("Air2", &incomplete, method));
 }
 
-#[test]
-fn room_length_checks_cover_each_channel_before_clearing_history() {
+fn room_delay_markers() -> String {
     use std::fmt::Write;
 
     let mut source = String::new();
@@ -330,11 +329,58 @@ fn room_length_checks_cover_each_channel_before_clearing_history() {
             ).unwrap();
         }
     }
+    source
+}
+
+#[test]
+fn room_length_checks_cover_each_channel_before_clearing_history() {
+    let mut source = room_delay_markers();
     // Two occurrences in the same channel cannot cover a missing clear.
     let mut bad = source.replace("alpZR;", "alpZL;");
     assert!(preserve_unchanged_delays(&mut bad).is_err());
     preserve_unchanged_delays(&mut source).unwrap();
     assert_eq!(source.matches("== previousDelay) break;").count(), 52);
+}
+
+#[test]
+fn pocket_verbs_advances_the_oldest_feedback_tap_in_all_six_modes() {
+    use std::fmt::Write;
+
+    let name = "PocketVerbs";
+    let mut method = String::new();
+    for &(marker, _) in edits::for_processor(name) {
+        writeln!(method, "{marker}").unwrap();
+    }
+    method.push_str(&room_delay_markers());
+    for mode in 0..6 {
+        for ch in ['L', 'R'] {
+            if matches!(mode, 0 | 1 | 5) {
+                writeln!(method, "dZ{ch}[3] = dZ{ch}[2];").unwrap();
+            }
+            writeln!(method, "dZ{ch}[2] = dZ{ch}[1];").unwrap();
+        }
+    }
+    let mut both = paths(name, &method, &method);
+    apply_corrections(name, &mut both).unwrap();
+    let (_, single, double) = vst_methods(name, &both).unwrap();
+    for ch in ['L', 'R'] {
+        let oldest = format!("dZ{ch}[3] = dZ{ch}[2];");
+        let shift = format!("dZ{ch}[2] = dZ{ch}[1];");
+        for path in [single, double] {
+            assert_eq!(path.matches(&format!("{oldest} {shift}")).count(), 6);
+        }
+        for marker in [oldest, shift] {
+            let incomplete = method.replacen(&marker, "", 1);
+            for mut source in [
+                paths(name, &method, &incomplete),
+                paths(name, &incomplete, &method),
+            ] {
+                let before = source.clone();
+                assert!(apply_corrections(name, &mut source).is_err());
+                assert_eq!(source, before);
+            }
+        }
+    }
 }
 
 #[test]

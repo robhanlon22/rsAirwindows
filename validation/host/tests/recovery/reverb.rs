@@ -540,3 +540,103 @@ fn check_focused_reflection(host: &mut Offline<'_>, params: &[f32], level: f64) 
         }
     }
 }
+
+#[test]
+fn pocket_verbs_updates_zarathu_feedback_in_every_two_tap_mode() {
+    check_rates("PocketVerbs", &[44_100., 192_000.], |host| {
+        for mode in [0.4, 0.6, 0.8] {
+            host.reset();
+            host.render(&[0.6, 0., 0., 1.], &mut [0.5], &mut [-0.25]);
+            host.render(&[0., 0., 0., 1.], &mut [0.; 2], &mut [0.; 2]);
+            for _ in 0..64 {
+                host.render(&[mode, 0., 0., 1.], &mut [0.; 1024], &mut [0.; 1024]);
+            }
+            for block in 0..16 {
+                let mut l = [0.; 1024];
+                let mut r = l;
+                host.render(&[1., 0., 0., 1.], &mut l, &mut r);
+                for x in l.into_iter().chain(r) {
+                    assert!(x.abs() < 1e-6, "mode {mode}, block {block}, output {x}");
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn rockstar2_distance_cannot_recall_a_decayed_tail() {
+    check_rates("kRockstar2", &[44_100., 192_000.], |host| {
+        if host.rate == 44_100. {
+            check_first_distance_change(host);
+        }
+        for downrez in [0.5, 1.] {
+            let far = [0., 0.75, downrez, 1., 1.];
+            let near = [0., 0.75, downrez, 0., 1.];
+            for sparse in [false, true] {
+                host.reset();
+                let blocks = if downrez == 1. && host.rate == 44_100. {
+                    2
+                } else {
+                    32
+                };
+                for i in 0..blocks {
+                    let level = if i < blocks / 2 { 0.25 } else { 0.125 };
+                    host.render(&far, &mut [level; 1024], &mut [-0.125; 1024]);
+                }
+                if sparse {
+                    host.render(&near, &mut [0.; 128], &mut [0.; 128]);
+                    for _ in 0..64 {
+                        host.render(&near, &mut [0.; 1024], &mut [0.; 1024]);
+                        host.render(&near, &mut [0.; 1023], &mut [0.; 1023]);
+                        host.render(&far, &mut [0.], &mut [0.]);
+                    }
+                } else {
+                    for _ in 0..132 {
+                        host.render(&near, &mut [0.; 1024], &mut [0.; 1024]);
+                    }
+                }
+                for block in 0..8 {
+                    let mut l = [0.; 1024];
+                    let mut r = l;
+                    host.render(&far, &mut l, &mut r);
+                    let peak = l.into_iter().chain(r).map(f64::abs).fold(0., f64::max);
+                    assert!(
+                        peak < 1e-4,
+                        "DownRez {downrez}, sparse {sparse}, block {block}, peak {peak}"
+                    );
+                }
+            }
+        }
+    });
+}
+
+fn check_first_distance_change(host: &mut Offline<'_>) {
+    let near = [0., 0.75, 0.5, 0., 1.];
+    let far = [0., 0.75, 0.5, 1., 1.];
+    host.reset();
+    // At this rate the inner filter updates once every three frames.
+    // First raise Distnce after 32,769 frames, exactly on an update.
+    for block in 0..=32 {
+        let mut left: [f64; 1024] =
+            std::array::from_fn(|i| 0.25 + ((block * 1024 + i) % 5) as f64 * 0.125);
+        let n = if block == 32 { 1 } else { 1024 };
+        host.render(&near, &mut left[..n], &mut [-0.125; 1024][..n]);
+    }
+    host.render(&far, &mut [0.125], &mut [-0.125]);
+    host.render(&near, &mut [0.; 1024], &mut [0.; 1024]);
+    host.render(&near, &mut [0.; 1023], &mut [0.; 1023]);
+    let mut peak = 0_f64;
+    for _ in 0..4 {
+        let mut left = [0.; 1024];
+        let mut right = left;
+        host.render(&far, &mut left, &mut right);
+        for x in left.into_iter().chain(right) {
+            peak = peak.max(x.abs());
+        }
+    }
+    // A short gap should preserve the previous build's return.
+    assert!(
+        (peak - 0.10426721).abs() < 1e-6,
+        "first distance change, peak {peak}"
+    );
+}
