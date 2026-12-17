@@ -45,8 +45,8 @@ impl Kernel<3> for State {
             self.post = console::Lowpass::default();
         }
         if filter {
-            self.pre.tune(cutoff, 1.618033988749895);
-            self.post.tune(cutoff, 0.6180339887498949);
+            self.pre.retune(cutoff, 1.618033988749895);
+            self.post.retune(cutoff, 0.6180339887498949);
         }
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);

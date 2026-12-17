@@ -67,9 +67,8 @@ impl Direct {
         }
     }
 
-    /// Both Isolator and Region store four samples per channel.
     /// Transfer the two residuals once when a block changes the poles.
-    pub(super) fn retune(&mut self, previous: Coefficients, next: Coefficients, gain: f64) {
+    pub(crate) fn retune(&mut self, previous: Coefficients, next: Coefficients, gain: f64) {
         if gain == 1.0 && previous.feedback == next.feedback {
             return;
         }

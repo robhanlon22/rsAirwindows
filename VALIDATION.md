@@ -2,6 +2,10 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Fast filter changes on silent input
+
+The [silent filter tests](validation/host/tests/native/silent_filters.rs) alternate between controls for 512 cycles in both VST3 precisions. At 48 kHz, switching Channel9 between two models every two and seven frames produced a peak above 10¹¹⁷ in double precision. Sweeping SlewSonic across its range every frame at 44.1 kHz clipped 1,005 of 1,024 silent frames. Retuning the two remaining filter contributions before each cutoff change kept both tests below 0.00001. SlewSonic keeps the previous actual output for its first difference.
+
 ## Cabinet changes during silence
 
 The [envelope tests](validation/host/tests/native/envelopes.rs) compare a fixed setting with the same patch after changing CabSize or Color during a 512-frame gap. The old Cabs response differed by 0.000861 on sample 10 of the next note. BussColors4 differed by 0.000378 on sample 2. In both host precisions the differences are now below 0.000001. The level detector adjusts by the change in the mean of its history. It still discharges and limits once per processed sample.

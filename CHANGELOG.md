@@ -6,6 +6,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Channel9 and SlewSonic** stay quiet when you switch console models or sweep Mute rapidly. Repeated changes could trigger a burst with both inputs silent.
 - **Logical4** lets the supply recover in compressor stages that Ratio has switched off. Restoring a stage could otherwise change the next note depending on the exact length of the pause.
 - **PowerSag and Desk4** release the previous note when Speed or Frequency changes during a rest. An overload at the edge of the new window no longer affects the first sample of the next note.
 - **Cabs and BussColors4** adjust their level detectors when CabSize or Color changes the averaging window. An earlier note could otherwise change the response after a long pause.

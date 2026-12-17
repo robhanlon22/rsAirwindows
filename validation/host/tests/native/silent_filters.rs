@@ -156,6 +156,24 @@ fn quiet_alternation(name: &str, rate: f64, first: (usize, &[f32]), second: (usi
 }
 
 #[test]
+fn direct_filters_stay_quiet_during_model_and_cutoff_changes() {
+    quiet_alternation("SlewSonic", 44_100., (1, &[0., 1.]), (1, &[1., 1.]));
+    quiet_alternation("SlewSonic", 192_000., (3, &[0., 1.]), (3, &[1., 1.]));
+    quiet_alternation(
+        "Channel9",
+        48_000.,
+        (2, &[0.75, 0., 1.]),
+        (7, &[0.5, 0., 1.]),
+    );
+    quiet_alternation(
+        "Channel9",
+        96_000.,
+        (1, &[0.75, 0., 1.]),
+        (1, &[0., 0., 1.]),
+    );
+}
+
+#[test]
 fn moving_cutoff_and_high_gain_do_not_start_z2_on_silence() {
     for name in ["ZLowpass2", "ZHighpass2", "ZBandpass2", "ZNotch2"] {
         let tone = |freq| [0.1, freq, 1., 0.5];

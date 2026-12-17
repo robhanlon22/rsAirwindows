@@ -22,7 +22,9 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
         "ZRegion2" => regions(name, source, &mut setup)?,
         "Infinity" | "Infinity2" | "MatrixVerb" => reverb(name, source, &mut setup)?,
-        "XRegion" | "ZRegion" | "Isolator" => direct(name, source, &mut setup)?,
+        "XRegion" | "ZRegion" | "Isolator" | "SlewSonic" | "Channel9" => {
+            direct(name, source, &mut setup)?;
+        }
         _ if name.starts_with('Y') => {
             let marker = "temp = (inputSampleL * biquad[biq_a0]) + biquad[biq_sL1];";
             insert(name, source, marker, &stereo("biquad", 0))?;
@@ -198,8 +200,16 @@ fn reverb(name: &str, source: &str, setup: &mut String) -> io::Result<()> {
 
 fn direct(name: &str, source: &str, setup: &mut String) -> io::Result<()> {
     setup.push_str(DIRECT);
-    if name == "Isolator" {
-        for (i, suffix) in "ABC".chars().enumerate() {
+    if let Some(banks) = match name {
+        "Isolator" => Some("ABC"),
+        "SlewSonic" => Some("ABCD"),
+        "Channel9" => Some("AB"),
+        _ => None,
+    } {
+        if name == "Channel9" {
+            setup.push_str("if (biquadA[0] < 0.49999) {\n");
+        }
+        for (i, suffix) in banks.chars().enumerate() {
             let bank = format!("biquad{suffix}");
             for (channel, slot) in [("L", 7), ("R", 11)] {
                 let line = format!(
@@ -209,6 +219,9 @@ fn direct(name: &str, source: &str, setup: &mut String) -> io::Result<()> {
                 check_occurrences(name, source, &line, 1)?;
             }
             writeln!(setup, "direct({i}, {bank}, 1.);").expect("writing to a string cannot fail");
+        }
+        if name == "Channel9" {
+            setup.push_str("}\n");
         }
     } else {
         setup.push_str(BAND_GAIN);
