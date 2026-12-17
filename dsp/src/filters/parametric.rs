@@ -1,7 +1,7 @@
 //! Three driven band-pass sections used by Parametric, BiquadStack and Console X.
 //! The caller owns the frequency mapping, automation and history limits.
-use super::{Bandpass, Coefficients, limits::THREE};
-use crate::{biquad::TransposedState, ramp::Ramp};
+use super::{Bandpass, Coefficients, MovingSection, limits::THREE};
+use crate::ramp::Ramp;
 
 #[derive(Debug, Default, Clone, Copy)]
 #[must_use]
@@ -50,17 +50,25 @@ pub fn mix(input: [f64; 2], bands: [f64; 2], wet: f64) -> [f64; 2] {
 
 #[derive(Debug, Default)]
 pub struct Band {
-    stages: [[TransposedState; 2]; 3],
+    stages: [MovingSection; 3],
 }
 
 impl Band {
+    /// Move each section's residuals at the rate its poles change.
+    /// Drive also affects Q, even when the frequency stays fixed.
+    pub fn retune(&mut self, tuning: &Tuning) {
+        for (stage, coefficients) in self.stages.iter_mut().zip(tuning.coefficients) {
+            stage.retune(coefficients);
+        }
+    }
+
     pub fn process(&mut self, input: [f64; 2], tuning: &Tuning) -> [f64; 2] {
         let mut frame = input.map(|x| x * tuning.level.abs());
         for (stage, coefficients) in self.stages.iter_mut().zip(tuning.coefficients) {
             frame = std::array::from_fn(|ch| {
                 let x = frame[ch];
                 let driven = coefficients.driven_bandpass(x, tuning.drive);
-                stage[ch].bandpass(x, driven)
+                stage.state.history[ch].bandpass(x, driven)
             });
         }
         frame.map(|x| {
@@ -73,16 +81,9 @@ impl Band {
         })
     }
 
-    pub(crate) fn scale_history(&mut self, gain: f64) {
-        for channel in self.stages.iter_mut().flatten() {
-            channel.z1 *= gain;
-            channel.z2 *= gain;
-        }
-    }
-
     pub fn bound<const LIMIT: u16>(&mut self) {
-        for channel in self.stages.iter_mut().flatten() {
-            channel.bound::<LIMIT>();
+        for stage in &mut self.stages {
+            stage.state.bound::<LIMIT>();
         }
     }
 }

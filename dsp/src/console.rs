@@ -112,8 +112,8 @@ impl<const MINIMUM: u16> Chase<MINIMUM> {
     }
 }
 
-/// Direct form I, retaining the exact input and output delays through
-/// coefficient changes. Transposed form II has different rounding.
+/// Direct form I retains the input and output delays. Transposed form II
+/// has different rounding.
 #[derive(Debug, Default)]
 pub struct Lowpass {
     coefficients: crate::filters::Coefficients,
@@ -124,6 +124,16 @@ impl Lowpass {
         self.coefficients =
             crate::filters::Coefficients::tune::<crate::filters::Lowpass>(cutoff, resonance);
     }
+
+    /// Channel9 can change the cutoff while a note is still ringing.
+    pub fn retune(&mut self, cutoff: f64, resonance: f64) {
+        let previous = self.coefficients;
+        self.tune(cutoff, resonance);
+        if previous.feedforward[0] != 0. {
+            self.history.retune(previous, self.coefficients, 1.);
+        }
+    }
+
     #[inline]
     pub fn filter(&mut self, frame: [f64; 2]) -> [f64; 2] {
         self.history.filter(frame, self.coefficients)

@@ -135,7 +135,7 @@ fn moving_the_y_filters_cannot_excite_the_unconnected_channel() {
 // channels, so a note on the left can legitimately reach the right.
 fn quiet_alternation(name: &str, rate: f64, first: (usize, &[f32]), second: (usize, &[f32])) {
     let mut p = load_small(find(name));
-    let mut l = [0.; 128];
+    let mut l = [0.; 384];
     let mut r = l;
     for render in [Vst3::process, Vst3::process_f32] {
         p.reset();
@@ -151,6 +151,235 @@ fn quiet_alternation(name: &str, rate: f64, first: (usize, &[f32]), second: (usi
                     "{name} cycle {i}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn direct_filters_stay_quiet_during_model_and_cutoff_changes() {
+    quiet_alternation("SlewSonic", 44_100., (1, &[0., 1.]), (1, &[1., 1.]));
+    quiet_alternation("SlewSonic", 192_000., (3, &[0., 1.]), (3, &[1., 1.]));
+    quiet_alternation(
+        "Channel9",
+        48_000.,
+        (2, &[0.75, 0., 1.]),
+        (7, &[0.5, 0., 1.]),
+    );
+    quiet_alternation(
+        "Channel9",
+        96_000.,
+        (1, &[0.75, 0., 1.]),
+        (1, &[0., 0., 1.]),
+    );
+}
+
+#[test]
+fn moving_driven_bands_cannot_feed_a_silent_channel() {
+    for (name, len) in [("BiquadStack", 3), ("Parametric", 10)] {
+        let mut low = [1.; 10];
+        low[0] = 0.25;
+        let mut high = low;
+        high[0] = 0.875;
+        // Unequal lengths catch moving to the block target before a ramp.
+        for (a, b) in [(1, 1), (3, 3), (2, 7)] {
+            quiet_alternation(name, 44_100., (a, &low[..len]), (b, &high[..len]));
+        }
+    }
+    for name in ["ConsoleXBuss", "ConsoleXChannel", "ConsoleXPre"] {
+        let mut low = [1.; 37];
+        low[31] = 0.;
+        quiet_alternation(name, 48_000., (32, &low), (32, &[1.; 37]));
+    }
+    quiet_alternation("Exciter", 44_100., (1, &[0., 1.]), (1, &[1., 1.]));
+}
+
+#[test]
+fn moving_driven_bands_follow_each_effects_ramp() {
+    // Independent angle reconstruction from the two C++ feedback terms.
+    // BiquadStack ramps its poles and level but drive changes immediately.
+    for (name, expected) in [
+        (
+            "BiquadStack",
+            [-0.062_217_924, -0.062_349_089, -0.061_586_428],
+        ),
+        (
+            "Parametric",
+            [-0.077_565_478, -0.040_020_487, -0.047_537_522],
+        ),
+    ] {
+        let d = find(name);
+        let mut p = load_small(d);
+        for render in [Vst3::process, Vst3::process_f32] {
+            p.reset();
+            let mut c = [0.5; 10];
+            c[9] = 1.;
+            let settings = &mut c[..d.params.len()];
+            settings[..3].copy_from_slice(&[0.25, 0.875, 1.]);
+            let mut l = [0.25, -0.125, 0.25, -0.125, 0.25, -0.125, 0.25];
+            render(&mut p, 44_100., settings, &mut l, &mut [0.; 7]);
+            settings[..3].copy_from_slice(&[0.875, 0.25, 0.375]);
+            let mut l = [-0.0625; 3];
+            render(&mut p, 44_100., settings, &mut l, &mut [0.; 3]);
+            for (actual, target) in l.into_iter().zip(expected) {
+                assert!(
+                    (actual - target).abs() < 1e-7,
+                    "{name} got {actual}, expected {target}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn resonator_changes_do_not_amplify_the_silence_guard() {
+    let mut high = [1.; 9];
+    high[1] = 0.;
+    quiet_alternation("MidBump", 48_000., (3, &high), (3, &[1.; 9]));
+    // Let the ConsoleR control clock turn over between the two values.
+    for name in ["ConsoleR", "ConsoleRMono"] {
+        let defaults: Vec<_> = find(name).params.iter().map(|v| v.default).collect();
+        for (index, a, b) in [(11, 192, 128), (14, 384, 64)] {
+            let mut low = defaults.clone();
+            low[0] = 0.5;
+            low[1] = 0.;
+            low[index - 1..=index + 1].copy_from_slice(&[1., 0., 1.]);
+            let mut high = low.clone();
+            high[index] = 1.;
+            quiet_alternation(name, 48_000., (a, &low), (b, &high));
+        }
+    }
+}
+
+#[test]
+fn resonator_changes_keep_a_quiet_note_audible_without_a_burst() {
+    let mut p = load_small(find("MidBump"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        for band in [0, 3, 6] {
+            p.reset();
+            let mut controls = [0., 0.5, 0.5, 0., 0.5, 0.5, 0., 0.5, 0.5];
+            controls[band..band + 3].copy_from_slice(&[1., 1., 0.]);
+            let mut l = [0.00125; 256];
+            let mut r = [0.; 256];
+            render(&mut p, 48_000., &controls, &mut l, &mut r);
+            controls[band..band + 3].copy_from_slice(&[1., 0., 1.]);
+            let mut peak = 0_f64;
+            for _ in 0..8 {
+                l.fill(0.);
+                r.fill(0.);
+                render(&mut p, 48_000., &controls, &mut l, &mut r);
+                assert!(r.iter().all(|x| x.abs() < 1e-5));
+                for sample in l {
+                    assert!(sample.is_finite());
+                    peak = peak.max(sample.abs());
+                }
+            }
+            assert!((0.0001..0.01).contains(&peak), "band {band}, peak {peak}");
+        }
+    }
+}
+
+#[test]
+fn console_x_cuts_do_not_pump_silent_audio() {
+    for name in ["ConsoleXPre", "ConsoleXChannel"] {
+        let defaults: Vec<_> = find(name).params.iter().map(|v| v.default).collect();
+        // Zero bypasses the cut, so use the bottom of the active range.
+        for (index, rate, a, n, b, m) in [
+            (0, 96_000., 0.01, 384, 1., 56),
+            (1, 44_100., 1., 4, 0.01, 24),
+        ] {
+            let mut first = defaults.clone();
+            let mut second = defaults.clone();
+            first[index] = a;
+            second[index] = b;
+            quiet_alternation(name, rate, (n, &first), (m, &second));
+        }
+    }
+}
+
+#[test]
+fn mid_bump_retunes_the_smoothing_taps_after_the_poles_stop() {
+    let mut p = load_small(find("MidBump"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        let mut controls = [0., 0.5, 0.5, 1., 1., 0., 0., 0.5, 0.5];
+        // [1, f + q - 2, 1 - q] cancels both resonator delays.
+        let mut l = [0.000625, -0.00103489375, 0.000468125];
+        let mut r = l;
+        render(&mut p, 48_000., &controls, &mut l, &mut r);
+        controls[4..6].copy_from_slice(&[0., 1.]);
+        let mut l = [0.; 32];
+        let mut r = l;
+        render(&mut p, 48_000., &controls, &mut l, &mut r);
+        let peak = l.into_iter().map(f64::abs).fold(0., f64::max);
+        assert!((0.00003..0.00006).contains(&peak), "{peak}");
+    }
+}
+
+#[test]
+fn console_r_normalizes_gain_at_the_current_frequency_and_q() {
+    for name in ["ConsoleR", "ConsoleRMono"] {
+        let mut p = load_small(find(name));
+        let mut defaults: Vec<_> = find(name).params.iter().map(|v| v.default).collect();
+        defaults[0] = 0.5;
+        defaults[1] = 0.;
+        for render in [Vst3::process, Vst3::process_f32] {
+            // Start from silence to isolate the gain on new input. In
+            // the low band, use just the tail of the preceding note.
+            for (index, n, omega, low, high) in [
+                (7, 1024, 1.9, 0.002, 0.005),
+                (10, 1024, 0.23, 0.008, 0.012),
+                (13, 256, 0., 0.0005, 0.002),
+            ] {
+                p.reset();
+                let mut controls = defaults.clone();
+                controls[index..index + 3].copy_from_slice(&[1., 1., 0.]);
+                let mut left = [0.; 1024];
+                if omega == 0. {
+                    left[..n].fill(0.00125);
+                }
+                let mut right = left;
+                render(&mut p, 48_000., &controls, &mut left[..n], &mut right[..n]);
+                controls[index..index + 3].copy_from_slice(&[1., 0., 1.]);
+                for (i, sample) in left.iter_mut().enumerate() {
+                    *sample = if omega == 0. {
+                        0.
+                    } else {
+                        0.00125 * ((i + n) as f64 * omega).cos()
+                    };
+                }
+                right = left;
+                render(&mut p, 48_000., &controls, &mut left, &mut right);
+                for lane in [&left, &right] {
+                    assert!(lane.iter().all(|x| x.is_finite()));
+                    let peak = lane.iter().copied().map(f64::abs).fold(0., f64::max);
+                    assert!(
+                        (low..high).contains(&peak),
+                        "{name} control {index}, peak {peak}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn moving_mute_while_slew_sonic_is_dry_keeps_the_paused_note() {
+    let mut p = load_small(find("SlewSonic"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        for bright in [0.25, 0.5, 1.] {
+            let mut resume = |mute| {
+                p.reset();
+                let on = [0., bright];
+                render(&mut p, 44_100., &on, &mut [0.01], &mut [-0.02]);
+                render(&mut p, 44_100., &[mute, 0.], &mut [0.], &mut [0.]);
+                let mut left = [0.; 32];
+                let mut right = left;
+                render(&mut p, 44_100., &on, &mut left, &mut right);
+                [left, right]
+            };
+            let original = resume(0.);
+            assert!(original[0].iter().any(|v| v.abs() > 1e-4));
+            assert_eq!(original, resume(1.));
         }
     }
 }

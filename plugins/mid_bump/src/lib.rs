@@ -15,6 +15,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct State {
     noise: noise::Stereo,
     channels: [Equalizer; 2],
+    previous: Option<mid_bump::Settings>,
 }
 
 impl Kernel<9> for State {
@@ -28,9 +29,13 @@ impl Kernel<9> for State {
     ) {
         let scale = (1.0 / 48000.0) * rate;
         let tuning = mid_bump::tune(scale, params.map(f64::from));
+        if let Some(previous) = &self.previous {
+            tuning.retune(previous, &mut self.channels);
+        }
+        let tuning = self.previous.insert(tuning);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let output = std::array::from_fn(|i| self.channels[i].process(input[i], &tuning));
+            let output = std::array::from_fn(|i| self.channels[i].process(input[i], tuning));
             [*l, *r] = self.noise.output_decorrelated(output, precision);
         }
     }

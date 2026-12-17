@@ -50,13 +50,16 @@ impl Cut {
 pub struct Slew {
     depth: stages::Depth<3>,
     sections: [Direct; 4],
+    tuning: [Coefficients; 4],
+    levels: [f64; 3],
     previous: [Frame; 3],
 }
 
 impl Slew {
-    pub fn process(&mut self, mut frame: Frame, tuning: &Tuning<4>, levels: [f64; 3]) -> Frame {
+    /// Bright selects the active stages for the entire block.
+    pub fn prepare(&mut self, tuning: &Tuning<4>, levels: [f64; 3], frames: usize) {
         let count = stages::count(&levels);
-        self.depth.advance(count, 1, |i| {
+        self.depth.advance(count, frames, |i| {
             self.previous[i] = [0.; 2];
             self.sections[i] = Direct::default();
             // The final low-pass follows the first differentiator.
@@ -64,8 +67,30 @@ impl Slew {
                 self.sections[3] = Direct::default();
             }
         });
-        for (i, level) in levels.into_iter().take(count).enumerate() {
-            let filtered = self.sections[i].filter(frame, tuning.0[i]);
+        // A direct-form filter stores samples at the previous cutoff.
+        // Transfer their residuals before using the new poles. The first
+        // difference still needs the actual preceding output.
+        // Moving Mute while a stage is dry must leave its history and
+        // last active cutoff together. Section 3 follows section 0.
+        for i in (0..count).chain((count > 0).then_some(3)) {
+            let previous = self.tuning[i];
+            let next = tuning.0[i];
+            if previous.feedforward[0] != 0. {
+                self.sections[i].retune(previous, next, 1.);
+            }
+            self.tuning[i] = next;
+        }
+        self.levels = levels;
+    }
+
+    pub fn process(&mut self, mut frame: Frame) -> Frame {
+        let levels = self.levels;
+        for (i, level) in levels
+            .into_iter()
+            .take(self.depth.active_count())
+            .enumerate()
+        {
+            let filtered = self.sections[i].filter(frame, self.tuning[i]);
             self.sections[i].bound::<4096>();
             let slope = std::array::from_fn(|ch| {
                 (filtered[ch] - self.previous[i][ch]) * std::f64::consts::LN_10
@@ -74,7 +99,7 @@ impl Slew {
             frame = crate::math::mix(frame, slope, level);
         }
         if levels[0] > 0.0 {
-            let final_low = self.sections[3].filter(frame, tuning.0[3]);
+            let final_low = self.sections[3].filter(frame, self.tuning[3]);
             self.sections[3].bound::<4096>();
             frame = crate::math::mix(frame, final_low, levels[0]);
         }

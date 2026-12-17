@@ -36,6 +36,7 @@ impl Kernel<3> for State {
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);
             let settings = self.previous.interpolate(&target, ramp);
+            self.band.retune(&settings);
             let band = self.band.process(input, &settings);
             self.band.bound::<16>();
             let output = parametric::mix(input, band, 1.0);

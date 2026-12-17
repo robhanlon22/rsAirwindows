@@ -4,6 +4,7 @@ mod classic;
 mod driven;
 mod feedback;
 mod holt;
+mod mid_bump;
 mod svf;
 
 use super::{check_occurrences, replace, unique_offset};
@@ -19,20 +20,23 @@ pub(super) enum Filter {
     Holt,
     Svf,
     Feedback,
+    MidBump,
 }
 
 pub(super) fn filter(name: &str) -> Option<Filter> {
     match name {
+        "MidBump" | "ConsoleR" | "ConsoleRMono" => Some(Filter::MidBump),
         "Isolator2" | "Isolator3" => Some(Filter::Isolator),
         "ConsoleHBuss" | "ConsoleXBuss" => Some(Filter::Console),
         "Baxandall" | "Baxandall2" | "Baxandall3" | "DubPlate2" => Some(Filter::Shelves),
         "Holt" | "Holt2" | "Weight" => Some(Filter::Holt),
-        "BiquadHiLo" | "BiquadPlus" | "BiquadNonLin" | "PitchDelay" | "TapeDelay2" | "ZRegion2"
-        | "BigAmp" | "FireAmp" | "LeadAmp" | "LilAmp" | "MidAmp" | "GrindAmp" | "CrickBass"
-        | "YBandpass" | "YLowpass" | "YHighpass" | "YNotch" | "YNotBandpass" | "YNotLowpass"
-        | "YNotHighpass" | "YNotNotch" | "ZBandpass2" | "ZHighpass2" | "ZLowpass2" | "ZNotch2"
-        | "Dirt" | "Edge" | "Infinity" | "Infinity2" | "MatrixVerb" | "Isolator" | "XRegion"
-        | "ZRegion" => Some(Filter::Feedback),
+        "Parametric" | "BiquadStack" | "ConsoleXChannel" | "ConsoleXPre" | "Exciter"
+        | "BiquadHiLo" | "BiquadPlus" | "BiquadNonLin" | "PitchDelay" | "TapeDelay2"
+        | "ZRegion2" | "BigAmp" | "FireAmp" | "LeadAmp" | "LilAmp" | "MidAmp" | "GrindAmp"
+        | "CrickBass" | "YBandpass" | "YLowpass" | "YHighpass" | "YNotch" | "YNotBandpass"
+        | "YNotLowpass" | "YNotHighpass" | "YNotNotch" | "ZBandpass2" | "ZHighpass2"
+        | "ZLowpass2" | "ZNotch2" | "Dirt" | "Edge" | "Infinity" | "Infinity2" | "MatrixVerb"
+        | "Isolator" | "XRegion" | "ZRegion" | "SlewSonic" | "Channel9" => Some(Filter::Feedback),
         "Dattorro" | "Donut" | "Suzan" => Some(Filter::Svf),
         "Preponderant" => Some(Filter::Preponderant),
         "Biquad" | "BiquadDouble" | "BiquadTriple" | "BiquadStereo" | "BiquadOneHalf" => {
@@ -51,6 +55,7 @@ impl Filter {
             Self::Shelves => shelves(name, source, &mut setup)?,
             Self::Holt => return holt::apply(name, source),
             Self::Svf => return svf::apply(name, source),
+            Self::MidBump => return mid_bump::apply(name, source),
             Self::Feedback => return feedback::apply(name, source),
             Self::Driven => return driven::apply(name, source),
             Self::Classic => return classic::apply(name, source),
@@ -61,6 +66,9 @@ impl Filter {
                     isolator(name, source, &mut setup)?;
                 } else {
                     console(name, source, &mut setup)?;
+                    if name == "ConsoleXBuss" {
+                        feedback::apply(name, source)?;
+                    }
                 }
                 let ramp = "double temp = (double)sampleFrames/inFramesToProcess;";
                 replace(

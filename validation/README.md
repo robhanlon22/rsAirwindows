@@ -89,7 +89,7 @@ The comparator rejects mismatched defaults, nonfinite samples and absolute error
 
 ## Auditing behavior changes
 
-The [provenance ledger](PROVENANCE.md) groups related fixes across effects and distinguishes inherited defects, port regressions and deliberate changes through PR #79.
+The [provenance ledger](PROVENANCE.md) groups related fixes across effects and distinguishes inherited defects, port regressions and deliberate changes. It lists the revisions covered and the evidence for each attribution.
 
 The default reference applies reviewed corrections to temporary C++ sources. The [comparison tool](src/corrections.rs) checks each edit separately in the 32-bit and 64-bit methods. If a marker moves to the wrong method or disappears, generation stops before publishing the new manifest. The separate `--upstream` profile omits these changes to show their effect. A nonzero exit from these two comparison commands is expected when they detect the fixes.
 
@@ -175,6 +175,11 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | StereoEnsemble | Move the read taps while the twelve original buffers keep their full lengths. Rust reads the same taps from one stereo history. |
 | TakeCare | Start each newly exposed slot at zero. Interpolate across the end of the ring using both neighboring samples. Finish a release to zero before the depth becomes subnormal. |
 | Dirt, Edge, Infinity, Infinity2, MatrixVerb and Isolator | Transfer the previous response through the pole angle in each low-pass stage. For Isolator reconstruct the two residuals from the last two inputs and outputs. |
+| ConsoleXPre and ConsoleXChannel | Transfer the high-pass and low-pass history at each cutoff change. Clear it on bypass as before. |
+| BiquadStack, Parametric, ConsoleXBuss, ConsoleXChannel, ConsoleXPre and Exciter | Carry both residuals through the new pole angle. Use each interpolated pair in BiquadStack and the block coefficients in the other effects. Keep the original input-dependent numerator and drive timing. |
+| ConsoleR and ConsoleRMono | Smooth the level numerator separately, then divide by the square root of the current frequency times Q. Account for the treble integrator's two half steps at lower rates. |
+| MidBump, ConsoleR and ConsoleRMono | Solve for each resonator's old pole angle and convert its delays to the new angle. Reduce the stored values, including the smoothing taps, when the tuning increases makeup gain. Use the actual smoothed controls in both ConsoleR versions. |
+| Channel9 and SlewSonic | Reconstruct the two residuals of each direct-form section from its four stored samples and project them at the new pole angle. Channel9 skips both sections when the selected model bypasses them. SlewSonic retains the last active cutoff of each paused section. |
 | XRegion and ZRegion | Reconstruct the direct-form histories at a block boundary. Account for the overlap of old and new bands, their level changes and the gain of later stages. Lower the noise floor before the input gain. |
 | Eight Y filters, four Z2 filters, BigAmp, CrickBass, FireAmp, GrindAmp, LeadAmp, LilAmp and MidAmp | Reconstruct the pole angles in the original biquads, including all six ultrasonic stages per amp. Retune Z2 stages only while active. Use a quieter noise floor before Z2 input gain. Limit the opening speed of the power-stage filter in FireAmp and LeadAmp to one full turn in 8 ms. |
 | PitchDelay and TapeDelay2 | After each record or playback update, scale a filter’s two residuals together if either magnitude exceeds 16. In TapeDelay2, wrap the flutter phase after a multi-turn advance. |

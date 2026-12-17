@@ -2,6 +2,24 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Fast filter changes on silent input
+
+The [silent filter tests](validation/host/tests/native/silent_filters.rs) alternate between controls for 512 cycles in both VST3 precisions. At 48 kHz, switching Channel9 between two models every two and seven frames produced a peak above 10¹¹⁷ in double precision. Sweeping SlewSonic across its range every frame at 44.1 kHz clipped 1,005 of 1,024 silent frames. Retuning the two remaining filter contributions before each cutoff change kept both tests below 0.00001. SlewSonic keeps the previous actual output for its first difference.
+
+The SlewSonic bypass test moves Mute while Bright is zero, then returns both controls to their previous positions. The first attempt to correct an active sweep also retuned the paused filters. It changed the first returning sample from 0.001995 to −0.000520. The test requires identical output with and without the dry excursion at three depths.
+
+At maximum drive and resonance, alternating between 0.25 and 0.875 on the first frequency control took BiquadStack and Parametric to 15.67 on silence. Sweeping Exciter at maximum boost reached 0.998. The ConsoleXChannel and ConsoleXPre bass sweeps reached 0.343 and 0.362. The maximum after the change was below 0.000002 over 27,216 silent VST3 cases, including ConsoleXBuss. A separate short note checks the timing of BiquadStack's ramp against Parametric's immediate change. All 14,885,280 stereo frames at fixed settings matched the previous binaries bit for bit.
+
+At 48 kHz, MidBump produced an 8.0 peak on silence with HighF alternating every three frames. ConsoleR and ConsoleRMono reached the same peak with their middle frequency alternating every 192 and 128 frames. The [regressions](validation/host/tests/native/silent_filters.rs) cover those cases and the low band at 384 and 64 frames. With each band's history transferred when its actual tuning changes, the worst silent peak stayed below 0.000002 in the six-rate test.
+
+A separate 0.00125 note followed by simultaneous changes in frequency and Q produced tail peaks of 0.167, 8 and 8 in MidBump's three bands. Accounting for makeup gain in the resonator and its smoothing taps reduced those peaks to 0.000534, 0.000578 and 0.001034. The dry signal, level control and input used for oversampling retain their original behavior.
+
+The middle resonator also has a test that cancels both pole delays with a three-sample input. Its remaining smoothing taps peak at 0.000042 after the switch. This isolates the gain change from the transfer of the pole history.
+
+ConsoleR and ConsoleRMono smooth the level separately and calculate makeup gain from the current frequency and Q. With Smooth at zero, moving MidF from 1 to 0 and MidQ from 0 to 1 drove a 0.00125 tone to 1.24, even from silence. Both versions now peak at 0.00976 or below. A low-band sweep during the tail of a 0.00125 note peaked at 0.174 before the change and 0.00107 afterward. At fixed settings 5,254,320 stereo frames matched the preceding binaries exactly.
+
+The high-pass and low-pass filters in ConsoleXPre and ConsoleXChannel bypass at zero. The [cutoff test](validation/host/tests/native/silent_filters.rs) keeps them active by alternating 0.01 and 1. At 96 kHz the high-pass schedule holds each setting for 384 and 56 frames. Silent input reached peaks of 23.6 and 17.0. At 44.1 kHz the low-pass schedule holds 1 for four frames and 0.01 for 24. Peaks reached 3.46 and 2.22. Transferring the history at each change kept all four peaks below 0.000000037 in both VST3 precisions.
+
 ## Cabinet changes during silence
 
 The [envelope tests](validation/host/tests/native/envelopes.rs) compare a fixed setting with the same patch after changing CabSize or Color during a 512-frame gap. The old Cabs response differed by 0.000861 on sample 10 of the next note. BussColors4 differed by 0.000378 on sample 2. In both host precisions the differences are now below 0.000001. The level detector adjusts by the change in the mean of its history. It still discharges and limits once per processed sample.
@@ -968,12 +986,12 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 490 | 3.6864e-11 | 526 | 4.8169e-8 |
-| Release | 470 | 6.4449e-10 | 525 | 4.8169e-8 |
+| Debug | 480 | 3.6864e-11 | 525 | 4.8169e-8 |
+| Release | 462 | 6.4449e-10 | 524 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 239 effects in the double and AU profile and 230 in the single profile, 243 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 245 effects in the double and AU profile and 236 in the single profile, 249 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

@@ -6,7 +6,26 @@ use std::{fmt::Write as _, io};
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     let mut setup = String::from(PROJECTION);
     match name {
-        "BiquadHiLo" => cuts(name, source)?,
+        "BiquadHiLo" => cuts(name, source, 0)?,
+        "Parametric" | "BiquadStack" | "ConsoleXBuss" | "ConsoleXChannel" | "ConsoleXPre" => {
+            parametric(name, source, &mut setup)?;
+            // The four EQ bands occupy the first twelve slots. The buss
+            // uses its own continuous cut ramps.
+            if matches!(name, "ConsoleXChannel" | "ConsoleXPre") {
+                cuts(name, source, 12)?;
+            }
+        }
+        "Exciter" => {
+            for (channel, slot) in [("L", 7), ("R", 9)] {
+                let marker = format!(
+                    "double outSample{channel} = (inputSample{channel} * biquad[2]) + biquad[{slot}];"
+                );
+                check_occurrences(name, source, &marker, 1)?;
+            }
+            setup.push_str(
+                "retune(0, biquad[5], biquad[6], biquad[7], biquad[8], biquad[9], biquad[10]);\n",
+            );
+        }
         "BiquadPlus" | "BiquadNonLin" => {
             let marker = if name == "BiquadNonLin" {
                 nonlinear_taps(name, source)?;
@@ -22,7 +41,9 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
         "ZRegion2" => regions(name, source, &mut setup)?,
         "Infinity" | "Infinity2" | "MatrixVerb" => reverb(name, source, &mut setup)?,
-        "XRegion" | "ZRegion" | "Isolator" => direct(name, source, &mut setup)?,
+        "XRegion" | "ZRegion" | "Isolator" | "SlewSonic" | "Channel9" => {
+            direct(name, source, &mut setup)?;
+        }
         _ if name.starts_with('Y') => {
             let marker = "temp = (inputSampleL * biquad[biq_a0]) + biquad[biq_sL1];";
             insert(name, source, marker, &stereo("biquad", 0))?;
@@ -82,6 +103,52 @@ fn band(name: &str, source: &mut String, bank: &str, slot: usize) -> io::Result<
     insert(name, source, &marker, &stereo(bank, slot))
 }
 
+fn parametric(name: &str, source: &mut String, setup: &mut String) -> io::Result<()> {
+    let banks: &[&str] = match name {
+        "BiquadStack" => &["biqs"],
+        "Parametric" => &["high", "hmid", "lmid"],
+        _ => &["high", "hmid", "lmid", "bass"],
+    };
+    let mut calls = String::new();
+    for (index, bank) in banks.iter().enumerate() {
+        for (i, (tap, pole)) in [('a', 'b'), ('c', 'd'), ('e', 'f')].into_iter().enumerate() {
+            for side in ['L', 'R'] {
+                let first = format!(
+                    "{bank}[biqs_{tap}{side}1] = {bank}[biqs_{tap}{side}2] - ({bank}[biqs_temp]*{bank}[biqs_{pole}1]);"
+                );
+                let second = format!(
+                    "{bank}[biqs_{tap}{side}2] = ({bank}[biqs_out{side}] * -{bank}[biqs_dis]) - ({bank}[biqs_temp]*{bank}[biqs_{pole}2]);"
+                );
+                check_occurrences(name, source, &first, 1)?;
+                check_occurrences(name, source, &second, 1)?;
+            }
+            writeln!(calls,"retune({}, {bank}[biqs_{pole}1], {bank}[biqs_{pole}2], {bank}[biqs_{tap}L1], {bank}[biqs_{tap}L2], {bank}[biqs_{tap}R1], {bank}[biqs_{tap}R2]);",index*3+i).expect("writing to a string cannot fail");
+        }
+    }
+    if name == "BiquadStack" {
+        let start = unique_offset(name, source, "while (--sampleFrames >= 0)")?;
+        let ramp = unique_offset(
+            name,
+            source,
+            "biqs[biqs_f2] = (biqs[biqs_fA2]*buf)+(biqs[biqs_fB2]*(1.0-buf));",
+        )?;
+        let first = unique_offset(
+            name,
+            source,
+            "biqs[biqs_outL] = inputSampleL * fabs(biqs[biqs_level]);",
+        )?;
+        if !(start < ramp && ramp < first) {
+            return Err(io::Error::other(
+                "BiquadStack ramp moved outside the expected interval",
+            ));
+        }
+        source.insert_str(first, &calls);
+    } else {
+        setup.push_str(&calls);
+    }
+    Ok(())
+}
+
 fn nonlinear_taps(name: &str, source: &mut String) -> io::Result<()> {
     let polarity = "if (type == 1) dia2 = -dia2;";
     replace(name, source, polarity, 2, "")?;
@@ -99,7 +166,7 @@ fn nonlinear_taps(name: &str, source: &mut String) -> io::Result<()> {
     Ok(())
 }
 
-fn cuts(name: &str, source: &mut String) -> io::Result<()> {
+fn cuts(name: &str, source: &mut String, first_slot: usize) -> io::Result<()> {
     for (offset, bank) in [(0, "highpass"), (3, "lowpass")] {
         for (i, (tap, pole)) in [('a', 'b'), ('c', 'd'), ('e', 'f')].into_iter().enumerate() {
             let first = format!(
@@ -107,7 +174,7 @@ fn cuts(name: &str, source: &mut String) -> io::Result<()> {
             );
             let call = format!(
                 "retune({}, {bank}[hilp_{pole}1], {bank}[hilp_{pole}2], {bank}[hilp_{tap}L1], {bank}[hilp_{tap}L2], {bank}[hilp_{tap}R1], {bank}[hilp_{tap}R2]);\n",
-                offset + i
+                first_slot + offset + i
             );
             insert(name, source, &first, &call)?;
         }
@@ -156,8 +223,8 @@ const OPEN_TONE: &str = r"
 ";
 
 const PROJECTION: &str = r"
-    static bool active[7] = {};
-    static double last1[7] = {}, last2[7] = {};
+    static bool active[18] = {};
+    static double last1[18] = {}, last2[18] = {};
     auto retune = [](int i, double b1, double b2,
                      double &l1, double &l2, double &r1, double &r2) {
         const double p = last1[i], q = last2[i];
@@ -198,8 +265,16 @@ fn reverb(name: &str, source: &str, setup: &mut String) -> io::Result<()> {
 
 fn direct(name: &str, source: &str, setup: &mut String) -> io::Result<()> {
     setup.push_str(DIRECT);
-    if name == "Isolator" {
-        for (i, suffix) in "ABC".chars().enumerate() {
+    if let Some(banks) = match name {
+        "Isolator" => Some("ABC"),
+        "SlewSonic" => Some("ABCD"),
+        "Channel9" => Some("AB"),
+        _ => None,
+    } {
+        if name == "Channel9" {
+            setup.push_str("if (biquadA[0] < 0.49999) {\n");
+        }
+        for (i, suffix) in banks.chars().enumerate() {
             let bank = format!("biquad{suffix}");
             for (channel, slot) in [("L", 7), ("R", 11)] {
                 let line = format!(
@@ -208,7 +283,14 @@ fn direct(name: &str, source: &str, setup: &mut String) -> io::Result<()> {
                 );
                 check_occurrences(name, source, &line, 1)?;
             }
+            if name == "SlewSonic" {
+                let mix = ["aWet", "bWet", "cWet", "aWet"][i];
+                write!(setup, "if ({mix} > 0.) ").expect("write string");
+            }
             writeln!(setup, "direct({i}, {bank}, 1.);").expect("writing to a string cannot fail");
+        }
+        if name == "Channel9" {
+            setup.push_str("}\n");
         }
     } else {
         setup.push_str(BAND_GAIN);

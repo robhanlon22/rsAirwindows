@@ -95,9 +95,10 @@ impl Stereo {
         self.tune::<Lowpass>(frequency, resonance);
     }
 
-    pub(crate) fn move_lowpass(&mut self, frequency: f64, resonance: f64) {
+    /// Carry a ringing section into the new response without increasing its tail energy.
+    pub fn retune<R: Response>(&mut self, frequency: f64, resonance: f64) {
         let old = self.coefficients.feedback;
-        self.tune_lowpass(frequency, resonance);
+        self.tune::<R>(frequency, resonance);
         crate::filters::Feedback::transfer(old, self.coefficients.feedback, &mut self.history);
     }
 
@@ -181,7 +182,7 @@ impl DriveBank {
             for channel in &mut filter.history {
                 channel.bound::<4>();
             }
-            filter.move_lowpass(cutoff, q);
+            filter.retune::<Lowpass>(cutoff, q);
         }
         // Only the last section feeds the output directly.
         let stage = &mut self.filters[6];
