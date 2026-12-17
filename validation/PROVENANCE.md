@@ -2,7 +2,7 @@
 
 [Browse the 229 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
-Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #91](https://github.com/robhanlon22/rsAirwindows/pull/91) and the [clock changes](https://github.com/robhanlon22/rsAirwindows/tree/3978d85c5fc809e23ab1c8685ebcb06897fdaa29). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
+Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #92](https://github.com/robhanlon22/rsAirwindows/pull/92) and the [filter bypass changes](https://github.com/robhanlon22/rsAirwindows/tree/64bc50a7717d5330c0a7879cebe6402dba2bc879). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
@@ -29,7 +29,7 @@ Keep these IDs stable. If a later investigation changes an attribution, record t
 
 ## Since the first 79 pull requests
 
-The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78c09adb5058ac5619ce8d567bc43234b82/validation/PROVENANCE.md) attributed 198 defect families. [PR #85](https://github.com/robhanlon22/rsAirwindows/pull/85) added six more. [PR #87](https://github.com/robhanlon22/rsAirwindows/pull/87) added five. [PR #88](https://github.com/robhanlon22/rsAirwindows/pull/88) extended three existing families. [PR #90](https://github.com/robhanlon22/rsAirwindows/pull/90) added one timing defect. [PR #91](https://github.com/robhanlon22/rsAirwindows/pull/91) added one Rust API issue. The clock review added three upstream findings. The [validation record](../VALIDATION.md) gives the test inputs and measurements.
+The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78c09adb5058ac5619ce8d567bc43234b82/validation/PROVENANCE.md) attributed 198 defect families. [PR #85](https://github.com/robhanlon22/rsAirwindows/pull/85) added six more. [PR #87](https://github.com/robhanlon22/rsAirwindows/pull/87) added five. [PR #88](https://github.com/robhanlon22/rsAirwindows/pull/88) extended three existing families. [PR #90](https://github.com/robhanlon22/rsAirwindows/pull/90) added one timing defect. [PR #91](https://github.com/robhanlon22/rsAirwindows/pull/91) added one Rust API issue. [PR #92](https://github.com/robhanlon22/rsAirwindows/pull/92) added three upstream findings. The filter bypass review extended U073 and I014 to more processors. The totals are unchanged. The [validation record](../VALIDATION.md) gives the test inputs and measurements.
 
 | IDs | Evidence |
 | --- | --- |
@@ -86,6 +86,12 @@ The [quiet position test](https://github.com/robhanlon22/rsAirwindows/blob/a8333
 | U140 | At 120 BPM, Tuple 4 and Tuple 7 drifted three samples apart in two seconds at 44.1 kHz. The [timing test](https://github.com/robhanlon22/rsAirwindows/blob/3978d85c5fc809e23ab1c8685ebcb06897fdaa29/validation/host/tests/native/clock.rs#L41) checks four subdivisions in both precisions at two sample rates. |
 
 The [tempo curve test](https://github.com/robhanlon22/rsAirwindows/blob/3978d85c5fc809e23ab1c8685ebcb06897fdaa29/plugins/soft_clock3/src/lib.rs#L94) checks all 201 tempo settings in SoftClock3. The faster curve evaluation and smaller pattern state preserve the corrected signal and add no defect to the count.
+
+### Filter history after PR #92
+
+U073 covers filters that retain an earlier note when bypassed. I014 records the choice of when and how to release that history. The [room filter test](https://github.com/robhanlon22/rsAirwindows/blob/64bc50a7717d5330c0a7879cebe6402dba2bc879/validation/host/tests/native/delay_history.rs#L1086) covers both continuous and intermittent bypass in kCathedral4 and kGuitarHall2. The 2,048-frame reset counts reverb updates, so Derez affects the time until reset.
+
+The [biquad test](https://github.com/robhanlon22/rsAirwindows/blob/64bc50a7717d5330c0a7879cebe6402dba2bc879/validation/host/tests/native/idle_stages.rs#L770) and [Z filter test](https://github.com/robhanlon22/rsAirwindows/blob/64bc50a7717d5330c0a7879cebe6402dba2bc879/validation/host/tests/native/idle_stages.rs#L777) keep one side live. The other side goes silent while automation returns briefly to the previous filter setting. BiquadHiLo, Channel9, SlewSonic and the five second-generation Z filters release the quiet side at each section’s last active pole radius. The [short-tail check](https://github.com/robhanlon22/rsAirwindows/blob/64bc50a7717d5330c0a7879cebe6402dba2bc879/dsp/src/stages.rs#L379) distinguishes this release from clearing all history at every change.
 
 ## Resolved attributions
 
