@@ -50,24 +50,29 @@ impl Default for Channel {
 }
 
 impl Channel {
-    fn rebalance(&mut self, chase: f64) {
+    fn rebalance(&mut self, chase: f64, silent: bool) {
         let [bass, mid, high] = self.bands.each_ref().map(|band| band.peak);
         let disparity = (bass - mid)
             .abs()
             .max((bass - high).abs())
             .max((mid - high).abs());
+        // Once all three detectors are below a release step, their
+        // order on silent input comes from the channel's noise guard.
+        let resting = silent && bass.max(mid).max(high) <= self.quickness;
         self.quickness *= 1.0 - chase;
         self.quickness += (1.0 + disparity) * 0.0001 * chase;
-        // Each band competes with both neighbors. Ties follow the original
-        // cyclic order, so swapping a pair would change the next sample.
-        for (a, b) in [(0, 1), (1, 2), (2, 0)] {
-            let transfer = if self.bands[a].peak > self.bands[b].peak {
-                self.quickness
-            } else {
-                -self.quickness
-            };
-            self.bands[a].balance -= transfer;
-            self.bands[b].balance += transfer;
+        if !resting {
+            // Each band competes with both neighbors. Ties follow the original
+            // cyclic order, so swapping a pair would change the next sample.
+            for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                let transfer = if self.bands[a].peak > self.bands[b].peak {
+                    self.quickness
+                } else {
+                    -self.quickness
+                };
+                self.bands[a].balance -= transfer;
+                self.bands[b].balance += transfer;
+            }
         }
         let pull = self.quickness * 0.001;
         for band in &mut self.bands {
@@ -79,10 +84,10 @@ impl Channel {
         }
     }
 
-    fn process(&mut self, input: [f64; 3], chase: f64) -> f64 {
+    fn process(&mut self, input: [f64; 3], chase: f64, silent: bool) -> f64 {
         let [bass, mid, high] =
             std::array::from_fn(|i| self.bands[i].track(input[i], self.quickness));
-        self.rebalance(chase);
+        self.rebalance(chase, silent);
         bass + mid + high
     }
 }
@@ -122,7 +127,8 @@ impl Kernel<5> for State {
             let filtered = self.filters.each_mut().map(|filter| filter.filter(input));
             let output = std::array::from_fn(|ch| {
                 let bands = filtered.map(|frame| frame[ch]);
-                self.channels[ch].process(bands, chase) * volume_compensation
+                self.channels[ch].process(bands, chase, dry[ch].abs() < noise::DENORMAL_THRESHOLD)
+                    * volume_compensation
             });
             [*l, *r] = self.noise.output(math::mix(dry, output, wet), precision);
         }
@@ -138,8 +144,25 @@ mod tests {
         let mut channel = Channel::default();
         channel.bands[0].peak = 1.0;
         channel.bands[1].peak = 0.5;
-        channel.rebalance(0.0);
+        channel.rebalance(0.0, false);
         let [bass, mid, high] = channel.bands.each_ref().map(|band| band.balance);
         assert!(bass < mid && mid < high);
+    }
+
+    #[test]
+    fn silent_band_order_cannot_steer_the_balances() {
+        let mut channel = Channel::default();
+        for (band, level) in channel.bands.iter_mut().zip([1e-7, 2e-7, 0.]) {
+            band.peak = level;
+        }
+        channel.rebalance(0.00005, true);
+        let [low, mid, high] = channel.bands.each_ref().map(|b| b.balance);
+        assert_eq!(low, mid);
+        assert_eq!(low, high);
+        assert!(high < 1.);
+        // Real ringing in a band still competes during silence.
+        channel.bands[2].peak = 0.5;
+        channel.rebalance(0.00005, true);
+        assert!(channel.bands[2].balance < channel.bands[0].balance);
     }
 }

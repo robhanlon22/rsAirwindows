@@ -25,15 +25,26 @@ impl Default for Stage {
 impl Stage {
     fn process(&mut self, x: f64, ratio: f64, chase: f64) -> f64 {
         let slew = (x - std::mem::replace(&mut self.previous, x)).abs();
+        // Keep measuring the slew while disengaged so reopening the
+        // detector never compares a new note with the preceding one.
+        if chase == 0.0 {
+            self.gain = math::release_to_unity(self.gain);
+            return x * self.gain;
+        }
+        if chase < math::NEAR_DC {
+            self.gain = 1.0 + math::release_near_dc(self.gain - 1.0, chase);
+        }
         let target = 1.0 - (slew * ratio).sin();
-        self.gain = (self.gain * (1.0 - chase) + target * chase).clamp(0.0, 1.0);
+        let gain = self.gain * (1.0 - chase) + target * chase;
+        // A repeated slew can hold the target at zero indefinitely.
+        self.gain = if gain < 1.0e-100 { 0.0 } else { gain.min(1.0) };
         x * self.gain
     }
 }
 
 #[derive(Debug, Default)]
 struct State {
-    channels: [[Stage; 5]; 2],
+    stages: [[Stage; 2]; 5],
     noise: noise::Stereo,
 }
 
@@ -53,14 +64,68 @@ impl Kernel<3> for State {
         let chase = amount / math::scale(rate) * 0.083;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let processed = std::array::from_fn(|ch| {
-                let mut x = dry[ch];
-                for stage in &mut self.channels[ch] {
-                    x = stage.process(x, ratio, chase);
-                }
-                x * makeup
-            });
+            let mut frame = dry;
+            for [left, right] in &mut self.stages {
+                frame[0] = left.process(frame[0], ratio, chase);
+                frame[1] = right.process(frame[1], ratio, chase);
+            }
+            let processed = frame.map(|x| x * makeup);
             [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_smooth_releases_all_five_gains_without_forgetting_the_input() {
+        for rate in [44100., 192000.] {
+            for amount in [0., 0.001] {
+                let mut state = State::default();
+                let mut live =
+                    std::array::from_fn::<_, 1024, _>(
+                        |i| if i % 2 == 0 { 0.03125 } else { -0.03125 },
+                    );
+                state.render(
+                    Precision::Double,
+                    rate,
+                    &[1., 1., 1.],
+                    &mut live,
+                    &mut [0.; 1024],
+                );
+                assert!(live[1023].abs() < 0.001);
+                let mut tail = vec![0.125; 32768];
+                state.render(
+                    Precision::Double,
+                    rate,
+                    &[amount, 1., 1.],
+                    &mut tail,
+                    &mut vec![-0.125; 32768],
+                );
+                assert!((tail[32767] - 0.125).abs() < 1e-6);
+                if amount == 0. {
+                    for stages in &state.stages {
+                        for (stage, level) in stages.iter().zip([0.125, -0.125]) {
+                            assert_eq!(stage.previous, level);
+                            assert_eq!(stage.gain, 1.);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_slews_cannot_park_the_gain_in_the_subnormal_range() {
+        let mut stage = Stage::default();
+        let low = 0.0625 - std::f64::consts::FRAC_PI_2 / 24.;
+        for sample in [0.0625, low].into_iter().cycle().take(9000) {
+            stage.process(sample, 24., 0.083);
+            assert!(!stage.gain.is_subnormal());
+        }
+        assert_eq!(stage.gain, 0.);
+        assert!(stage.process(low, 24., 0.083).abs() > 0.);
     }
 }

@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision, biquad,
     console::curve::zero_channel,
-    linked::curve::gain_delta,
+    linked::curve::Follower,
     math, noise,
     resample::Interpolator,
     reverb::{self, Banks, Diffusion, Early, diffuse_five},
@@ -156,28 +156,16 @@ impl Tail {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Output {
-    gain: Frame,
+    gain: [Follower<1>; 2],
     smoothing: [Frame; 2],
 }
 
-impl Default for Output {
-    fn default() -> Self {
-        Self {
-            gain: [1.0; 2],
-            smoothing: [[0.0; 2]; 2],
-        }
-    }
-}
-
 impl Output {
-    fn process(&mut self, reflections: Frame, tail: Frame) -> Frame {
+    fn process(&mut self, reflections: Frame, tail: Frame, dry: Frame) -> Frame {
         let frame = std::array::from_fn(|ch| {
-            let gain = self.gain[ch].clamp(0.0078125, 1.0);
-            let sample = (tail[ch] + reflections[ch] * 0.25) * gain;
-            self.gain[ch] = gain + gain_delta(sample);
-            sample
+            self.gain[ch].room_return(tail[ch] + reflections[ch] * 0.25, 1., dry)
         });
         smooth(frame, &mut self.smoothing)
     }
@@ -261,7 +249,7 @@ impl Kernel<5> for State {
                 let reflections = self.early.sum(input);
                 let tail = self.tail.process(&mut self.delays, input);
                 self.interpolation
-                    .push(self.output.process(reflections, tail));
+                    .push(self.output.process(reflections, tail, dry));
             }
             let wet = self.interpolation.frame().map(decode);
             let mixed = std::array::from_fn(|ch| wet[ch] * wet_gain + dry[ch] * dry_gain);
@@ -277,7 +265,10 @@ mod tests {
     #[test]
     fn output_starts_at_unity_before_two_averaging_stages() {
         let mut output = Output::default();
-        assert_eq!(output.process([0.0; 2], [0.5, -0.5]), [0.125, -0.125]);
+        assert_eq!(
+            output.process([0.0; 2], [0.5, -0.5], [0.; 2]),
+            [0.125, -0.125]
+        );
     }
 
     #[test]

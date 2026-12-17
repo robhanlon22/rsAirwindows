@@ -142,33 +142,6 @@ fn full_mv_regeneration_cannot_charge_a_dc_offset() {
 }
 
 #[test]
-fn raising_adt_headroom_cannot_replay_the_input_noise_guard() {
-    check_formats("ADT", |host| {
-        for headroom in [1e-4, 1e-8, 1e-30] {
-            for hit in [0., 1e-4] {
-                host.reset();
-                let mut l = [0.; 512];
-                let mut r = l;
-                l[0] = hit;
-                for (gain, range) in [(headroom, 0..64), (1., 64..512)] {
-                    host.render(
-                        &[gain, 0.5, 1., 0.5, 0.5, 0.5],
-                        &mut l[range.clone()],
-                        &mut r[range],
-                    );
-                }
-                assert!(r.iter().all(|x| x.abs() < 1e-7));
-                if hit == 0. {
-                    assert!(l.iter().all(|x| x.abs() < 1e-7));
-                } else {
-                    assert!(l[298..302].iter().any(|x| x.abs() > 0.1));
-                }
-            }
-        }
-    });
-}
-
-#[test]
 fn console5_releases_the_offset_after_an_overload() {
     for name in ["Console5Channel", "Console5DarkCh", "Console5Buss"] {
         check_formats(name, |host| {

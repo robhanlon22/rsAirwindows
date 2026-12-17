@@ -156,3 +156,64 @@ fn overheads_releases_linked_gain_between_hits() {
         assert!((l[0] - 0.125).abs() < 1e-7);
     });
 }
+
+#[test]
+fn turning_smooth_down_releases_the_whole_cascade() {
+    super::check_formats("Smooth", |host| {
+        for amount in [0., 0.001] {
+            for level in [0., 0.125] {
+                host.reset();
+                let mut l =
+                    std::array::from_fn::<_, 1024, _>(
+                        |i| if i % 2 == 0 { 0.03125 } else { -0.03125 },
+                    );
+                host.render(&[1., 1., 1.], &mut l, &mut [0.; 1024]);
+                assert!(l[1023].abs() < 0.001);
+                let params = [amount, 1., 1.];
+                for _ in 0..32 {
+                    host.render(&params, &mut [level; 1024], &mut [-level; 1024]);
+                }
+                let mut left = [0.125];
+                let mut right = [-0.125];
+                host.render(&params, &mut left, &mut right);
+                assert!((left[0] - 0.125).abs() < 1e-6);
+                assert!((right[0] + 0.125).abs() < 1e-6);
+            }
+        }
+    });
+}
+
+#[test]
+fn curve_and_recurve_recover_after_a_single_overload() {
+    for (name, hit, expected) in [
+        ("curve", 2., 0.03125),
+        ("curvemono", 4., 0.03125),
+        ("Recurve", 1.1, 0.0625),
+    ] {
+        check_formats(name, |host| {
+            for interrupt in [false, true] {
+                host.reset();
+                host.render(&[], &mut [hit], &mut [hit]);
+                if interrupt {
+                    for _ in 0..2 {
+                        host.render(&[], &mut [0.; 1024], &mut [0.; 1024]);
+                    }
+                    host.render(&[], &mut [0.; 4], &mut [0.; 4]);
+                    host.render(&[], &mut [0.6], &mut [0.]);
+                }
+                for block in 0..8 {
+                    let mut left = [0.03125; 1024];
+                    let mut right = [-0.03125; 1024];
+                    host.render(&[], &mut left, &mut right);
+                    if block == 0 && !interrupt {
+                        assert!(left[0] < 0.001);
+                    }
+                    if block == 7 {
+                        assert!((left[1023] - expected).abs() < 1e-6, "{name} left");
+                        assert!((right[1023] + expected).abs() < 1e-6, "{name} right");
+                    }
+                }
+            }
+        });
+    }
+}

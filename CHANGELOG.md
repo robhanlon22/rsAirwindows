@@ -6,6 +6,12 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Smooth** releases the reduction from a previous passage when you turn Smooth down to zero or close to it. **Preponderant** keeps a centered first hit from shifting sideways after silence.
+
+- **ADT** settles on the same delay tap whether you glide there or start there. **SubTight** drops old bass in the quiet channel when you move Steep repeatedly across a stage boundary.
+
+- **curve, curvemono and Recurve** regain level on quiet material after an overload drives their gain to the bottom of its range. **kPlateA through kPlateD** also recover at the input. On those plates, **kCathedral** and **kChamberAR**, either side of the reverb can recover after a strong reflection. Gain returns slowly under new material so the old tail stays quiet.
+
 - **Biquad2** keeps a high-Q sweep from building a tone on silence. Switching Type after a hit preserves the existing tail. Highpass and Notch no longer fade out at the top of the Freq knob.
 
 - **kCathedral3 and kGuitarHall** stay quiet when you move DeRez quickly on an empty track. **kPlate140 and kPlate240** let a DC offset fade after a polarity reversal at maximum Regen.

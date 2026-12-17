@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 257 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 262 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
-Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #98](https://github.com/robhanlon22/rsAirwindows/pull/98) and the [filter and room changes](https://github.com/robhanlon22/rsAirwindows/tree/832c78dcb96817ad1a8e54ec8fe00373549fc1a3). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
+Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #99](https://github.com/robhanlon22/rsAirwindows/pull/99) and the [gain and delay changes](https://github.com/robhanlon22/rsAirwindows/tree/8737735de52813dec68a524c8083dcf47fb2daa7). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 160 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Upstream (U) | 162 | The failure mechanism appears in the inherited algorithm or implementation. |
 | Port (P) | 58 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
-| Port · development (D) | 24 | Intermediate revisions introduced seventeen processor errors, one empty-block error, two control conversion errors, two host errors and two tooling errors. |
-| Intentional (I) | 15 | Selected changes to sound, timing, identity or compatibility. |
+| Port · development (D) | 26 | Intermediate revisions introduced nineteen processor errors, one empty-block error, two control conversion errors, two host errors and two tooling errors. |
+| Intentional (I) | 16 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **242 defect families**. The 82 port findings span 18 processor changes, 14 shared API issues, 32 host integration issues and 18 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **246 defect families**. The 84 port findings span 20 processor changes, 14 shared API issues, 32 host integration issues and 18 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## How to read a record
 
@@ -23,13 +23,13 @@ Each ID groups one mechanism across effects. For example, twelve reverbs advance
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 160 upstream findings, 139 map to a C++ correction. The other 21 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 162 upstream findings, 142 map to a C++ correction. The other 20 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 
 ## Since the first 79 pull requests
 
-The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78c09adb5058ac5619ce8d567bc43234b82/validation/PROVENANCE.md) attributed 198 defect families. [PR #85](https://github.com/robhanlon22/rsAirwindows/pull/85) added six more. [PR #87](https://github.com/robhanlon22/rsAirwindows/pull/87) added five. [PR #88](https://github.com/robhanlon22/rsAirwindows/pull/88) extended three existing families. [PR #90](https://github.com/robhanlon22/rsAirwindows/pull/90) added one timing defect. [PR #91](https://github.com/robhanlon22/rsAirwindows/pull/91) added one Rust API issue. [PR #92](https://github.com/robhanlon22/rsAirwindows/pull/92) added three upstream findings. [PR #93](https://github.com/robhanlon22/rsAirwindows/pull/93) extended U073 and I014 to more processors. [PR #94](https://github.com/robhanlon22/rsAirwindows/pull/94) extended U029 and U049. [PR #95](https://github.com/robhanlon22/rsAirwindows/pull/95) added one upstream defect and two development findings. [PR #96](https://github.com/robhanlon22/rsAirwindows/pull/96) extended U049 and added U142. [PR #97](https://github.com/robhanlon22/rsAirwindows/pull/97) added two upstream findings and two development findings. [PR #98](https://github.com/robhanlon22/rsAirwindows/pull/98) added 11 upstream findings, a shared API issue and two development findings. The filter and room review added five upstream findings and one development finding. The [validation record](../VALIDATION.md) gives the test inputs and measurements.
+The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78c09adb5058ac5619ce8d567bc43234b82/validation/PROVENANCE.md) attributed 198 defect families. [PR #85](https://github.com/robhanlon22/rsAirwindows/pull/85) added six more. [PR #87](https://github.com/robhanlon22/rsAirwindows/pull/87) added five. [PR #88](https://github.com/robhanlon22/rsAirwindows/pull/88) extended three existing families. [PR #90](https://github.com/robhanlon22/rsAirwindows/pull/90) added one timing defect. [PR #91](https://github.com/robhanlon22/rsAirwindows/pull/91) added one Rust API issue. [PR #92](https://github.com/robhanlon22/rsAirwindows/pull/92) added three upstream findings. [PR #93](https://github.com/robhanlon22/rsAirwindows/pull/93) extended U073 and I014 to more processors. [PR #94](https://github.com/robhanlon22/rsAirwindows/pull/94) extended U029 and U049. [PR #95](https://github.com/robhanlon22/rsAirwindows/pull/95) added one upstream defect and two development findings. [PR #96](https://github.com/robhanlon22/rsAirwindows/pull/96) extended U049 and added U142. [PR #97](https://github.com/robhanlon22/rsAirwindows/pull/97) added two upstream findings and two development findings. [PR #98](https://github.com/robhanlon22/rsAirwindows/pull/98) added 11 upstream findings, a shared API issue and two development findings. [PR #99](https://github.com/robhanlon22/rsAirwindows/pull/99) added five upstream findings and one development finding. The gain and delay review added two upstream findings and two development findings. The [validation record](../VALIDATION.md) gives the test inputs and measurements.
 
 | IDs | Evidence |
 | --- | --- |
@@ -164,6 +164,18 @@ P058 is confined to the Rust room helper introduced in [PR #90](https://github.c
 | U074, U159 | Alternating DeRez in [kGuitarHall and kCathedral3](https://github.com/robhanlon22/rsAirwindows/blob/832c78dcb96817ad1a8e54ec8fe00373549fc1a3/validation/host/tests/recovery/reverb.rs#L194) excited the damping predictor on silence. The kPlate140 and kPlate240 [bias test](https://github.com/robhanlon22/rsAirwindows/blob/832c78dcb96817ad1a8e54ec8fe00373549fc1a3/validation/host/tests/recovery/reverb.rs#L213) charges the feedback path in one direction, reverses the polarity and checks the tail at maximum Regen. |
 
 D024 was confined to a trial Biquad2 change. Applying the sweep correction to the startup glide changed fixed-control renders. Testing the rounded value at each block boundary then made the output depend on [whether the host split at frame 10 or 11](https://github.com/robhanlon22/rsAirwindows/blob/832c78dcb96817ad1a8e54ec8fe00373549fc1a3/plugins/biquad2/src/lib.rs#L228). The processor now remembers the initial cutoff target until the first edit.
+
+### Gain and delay changes after PR #99
+
+| IDs | Source and regression |
+| --- | --- |
+| U014, U017 | ADT could stop just below a whole sample during a glide. Smoothing an already stationary delay could also change the point at which an edit jumped to the new tap. The [processor test](https://github.com/robhanlon22/rsAirwindows/blob/8737735de52813dec68a524c8083dcf47fb2daa7/plugins/adt/src/lib.rs#L106) and [native renders](https://github.com/robhanlon22/rsAirwindows/blob/8737735de52813dec68a524c8083dcf47fb2daa7/validation/host/tests/recovery/history.rs#L267) check both delay voices. |
+| U035, U139 | Turning Smooth down to zero could [hold a deep cut](https://github.com/robhanlon22/rsAirwindows/blob/8737735de52813dec68a524c8083dcf47fb2daa7/validation/host/tests/recovery/dynamics.rs#L161) across all five stages. Repeated fast changes in the signal could leave the gain at a [subnormal value](https://github.com/robhanlon22/rsAirwindows/blob/8737735de52813dec68a524c8083dcf47fb2daa7/plugins/smooth/src/lib.rs#L121). |
+| U073, I014, U116 | Moving Steep across a boundary in SubTight could [restore an old bass note](https://github.com/robhanlon22/rsAirwindows/blob/8737735de52813dec68a524c8083dcf47fb2daa7/validation/host/tests/recovery/filters.rs#L196) in one channel while the other was playing. The corrected reference also covers the bass feedback bound. |
+| U161 | Preponderant let [small differences during silence](https://github.com/robhanlon22/rsAirwindows/blob/8737735de52813dec68a524c8083dcf47fb2daa7/plugins/preponderant/src/lib.rs#L153) steer the three bands. The [next centered hit](https://github.com/robhanlon22/rsAirwindows/blob/8737735de52813dec68a524c8083dcf47fb2daa7/validation/host/tests/recovery/filters.rs#L172) could come back louder on one side. |
+| U162, I016 | The same detector could stay near minimum gain in [curve, curvemono and Recurve](https://github.com/robhanlon22/rsAirwindows/blob/8737735de52813dec68a524c8083dcf47fb2daa7/validation/host/tests/recovery/dynamics.rs#L187), at the input of [four plates](https://github.com/robhanlon22/rsAirwindows/blob/8737735de52813dec68a524c8083dcf47fb2daa7/validation/host/tests/recovery/reverb.rs#L377) and on an [individual reverb return](https://github.com/robhanlon22/rsAirwindows/blob/8737735de52813dec68a524c8083dcf47fb2daa7/validation/host/tests/recovery/reverb.rs#L422) in those plates, kCathedral and kChamberAR. The recovery rule keeps [ordinary gain reduction](https://github.com/robhanlon22/rsAirwindows/blob/8737735de52813dec68a524c8083dcf47fb2daa7/dsp/src/linked/curve.rs#L120) intact. |
+
+D025 and D026 were confined to trial releases. A rapid increase in gain made [the old kCathedral tail swell](https://github.com/robhanlon22/rsAirwindows/blob/8737735de52813dec68a524c8083dcf47fb2daa7/validation/host/tests/recovery/reverb.rs#L336). Waiting for quiet fixed that swell, but a [late reflection](https://github.com/robhanlon22/rsAirwindows/blob/8737735de52813dec68a524c8083dcf47fb2daa7/dsp/src/linked/curve.rs#L161) or a [new note](https://github.com/robhanlon22/rsAirwindows/blob/8737735de52813dec68a524c8083dcf47fb2daa7/dsp/src/linked/curve.rs#L147) could still leave gain partway to its destination. A [continuing source](https://github.com/robhanlon22/rsAirwindows/blob/8737735de52813dec68a524c8083dcf47fb2daa7/dsp/src/linked/curve.rs#L187) now allows a slower release while the room rings. D012 also affected the ADT and plate checks. Each group now registers its AU once per process.
 
 ## Resolved attributions
 

@@ -3,13 +3,17 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, bass, math, noise, stages::Depth};
+use airwindows_dsp::{
+    Kernel, Precision, bass, math, noise,
+    stages::{Depth, StereoSilence},
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
     depth: Depth<16>,
+    silence: StereoSilence,
     sub: [[f64; 16]; 2],
     noise: noise::Stereo,
 }
@@ -49,7 +53,18 @@ impl Kernel<2> for State {
         let slope = steep.powf(2.0);
         let stages = ((slope * 16.0) as usize).max(1);
         let trim = (trim * 0.3 + slope * 0.2).powf(stages as f64) / math::scale(rate);
+        if left.is_empty() {
+            return;
+        }
         self.set_depth(stages, left.len());
+        // Briefly engaging a pole restarts its bypass timer. A long
+        // quiet stretch on that channel must still retire the old bass.
+        let quiet = self.silence.count_block([left, right]);
+        for (channel, frames) in self.sub.iter_mut().zip(quiet) {
+            if frames > 0 {
+                channel[stages..].fill(0.);
+            }
+        }
         let gain = if stages % 2 == 1 { -16. } else { 16. };
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
@@ -59,5 +74,36 @@ impl Kernel<2> for State {
             });
             [*l, *r] = self.noise.output(frame, precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_bass_expires_only_on_the_resting_channel() {
+        let mut state = State::default();
+        let mut hit = std::array::from_fn::<_, 256, _>(|i| {
+            0.125 * ((i + 1) as f64 * std::f64::consts::TAU * 80. / 44100.).sin()
+        });
+        let mut other = hit;
+        state.render(Precision::Double, 44100., &[1., 0.5], &mut hit, &mut other);
+        let previous = state.sub[1][3];
+        assert_ne!(previous, 0.);
+        for gap in [1024, 1024, 1] {
+            state.render(
+                Precision::Double,
+                44100.,
+                &[1., 0.49],
+                &mut vec![0.; gap],
+                &mut vec![0.125; gap],
+            );
+            if gap == 1024 {
+                assert_eq!(state.sub[0][3], previous);
+            }
+            assert_eq!(state.sub[1][3], previous);
+        }
+        assert_eq!(state.sub[0][3], 0.);
     }
 }

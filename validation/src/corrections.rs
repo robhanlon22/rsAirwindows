@@ -5,6 +5,7 @@ mod crush;
 mod cuts;
 mod delays;
 mod dub;
+mod dynamics;
 mod edits;
 mod host_mix;
 mod levels;
@@ -230,6 +231,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     }
     listening::apply(name, source)?;
     dub::apply(name, source)?;
+    dynamics::apply(name, source)?;
     chase::apply(name, source)?;
     crush::apply(name, source)?;
     x2::apply(name, source)?;
@@ -428,6 +430,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
     !profile.upstream
         && (matches!(name, "DubSub" | "DubCenter" | "BassKit")
             || console5_servo(name)
+            || dynamics::applies(name)
             || listening::applies(name)
             || modulation::applies(name)
             || host_mix::for_processor(name).is_some()
@@ -474,6 +477,7 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             Some(("const int predelay = 24010;", "const int predelay = 44100;"))
         }
         _ if profile.upstream => None,
+        "curvemono" => Some(("double gain;", "double gain; GainRecovery recoverGain;")),
         "SoftClock" | "SoftClock2" | "SoftClock3" => Some((
             "double barPos;",
             "double barPos; double previousUnits = 1.0;",

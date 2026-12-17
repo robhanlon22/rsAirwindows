@@ -631,12 +631,20 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
             QUIET_RIGHT,
             (
                 "offsetA = ((offsetA*999.0)+targetA)/1000.0;",
-                "offsetA = ((offsetA*999.0)+targetA)/1000.0;
+                "if (offsetA != targetA) {
+                  const double before = offsetA;
+                  offsetA = ((offsetA*999.0)+targetA)/1000.0;
+                  if (offsetA == before) offsetA = targetA;
+              }
              if (offsetA < 2*std::numeric_limits<double>::min()/1.18e-23) offsetA = 0.;",
             ),
             (
                 "offsetB = ((offsetB*999.0)+targetB)/1000.0;",
-                "offsetB = ((offsetB*999.0)+targetB)/1000.0;
+                "if (offsetB != targetB) {
+                  const double before = offsetB;
+                  offsetB = ((offsetB*999.0)+targetB)/1000.0;
+                  if (offsetB == before) offsetB = targetB;
+              }
              if (offsetB < 2*std::numeric_limits<double>::min()/1.18e-23) offsetB = 0.;",
             ),
         ],
@@ -1486,9 +1494,31 @@ fn levels(name: &str) -> &'static [Edit] {
         )],
         // The small-signal gain of each new stage is -2 at DC. The input
         // has its own trim, but the earlier note is already in the filters.
-        "SubTight" => &[(
+        "SubTight" => &[
+            (
+                "double inputSampleR = *in2;",
+                "double inputSampleR = *in2;
+                 static int quietL = 0, quietR = 0;
+                 quietL = fabs(inputSampleL) < 1.18e-23 ? quietL+1 : 0;
+                 quietR = fabs(inputSampleR) < 1.18e-23 ? quietR+1 : 0;
+                 for (int stage=subStages; stage<16; ++stage) {
+                     if (quietL>2048) subL[stage] = 0.;
+                     if (quietR>2048) subR[stage] = 0.;
+                 }",
+            ),
+            ("0.5+fabs(subSampleL*0.5);","std::min(1.,0.5+fabs(subSampleL*0.5));"),
+            ("0.5+fabs(subSampleR*0.5);","std::min(1.,0.5+fabs(subSampleR*0.5));"),
+            (
             "double subTrim =",
             r"static int previous = subStages;
+            static int skipped[16] = {};
+            for (int n=0; n<16; ++n) {
+                if (n>=subStages) skipped[n]+=sampleFrames;
+                else {
+                    if (skipped[n]>=2048) subL[n]=subR[n]=0.;
+                    skipped[n]=0;
+                }
+            }
             if (subStages > previous) {
                 const double scale = ldexp(1.0, previous - subStages);
                 for (int i = 0; i < subStages; ++i) {
