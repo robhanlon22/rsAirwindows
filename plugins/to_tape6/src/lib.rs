@@ -124,7 +124,7 @@ impl Kernel<6> for State {
         let &[input, soften, head, flutter, output, wet] = params;
         let scale = math::scale(sample_rate);
         let gain = 10.0_f64.powf((f64::from(input) - 0.5) * 24.0 / 20.0);
-        // Attenuate before flutter. Positive drive only hits the filtered signal.
+        // Attenuate before flutter. Apply positive drive only to the filtered signal.
         let trim = gain.min(1.0);
         let settings = Settings {
             gain: gain.max(1.0),

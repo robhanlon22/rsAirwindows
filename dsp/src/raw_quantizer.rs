@@ -52,7 +52,7 @@ impl<R: Rounding> Kernel<2> for Quantizer<R> {
             let quantize = |i: usize| {
                 // The delayed tap owns the output. Before it arrives, or
                 // when it was silent, there is no slope to round up.
-                if scale.is_silent(self.previous[i]) {
+                if scale.should_quantize_as_zero(self.previous[i]) {
                     return 0.;
                 }
                 let middle = previous[i] + previous[i];

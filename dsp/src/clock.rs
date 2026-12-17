@@ -144,11 +144,11 @@ pub struct Timing {
 impl Timing {
     pub fn new(rate: f64, tempo_control: f32, count: f32, tuple: f32) -> Self {
         let bpm = tempo(f64::from(tempo_control));
-        let notes = (subdivision(f64::from(tuple)) / 4.0).max(0.125);
+        let pulses_per_beat = (subdivision(f64::from(tuple)) / 4.0).max(0.125);
         let code = COUNTS.index(count);
-        // Advance by BPM times notes per beat. This is an exact multiple
+        // Advance by BPM times pulses per beat. This is an exact multiple
         // of 1/8 even when the period in samples is fractional.
-        let step = bpm * notes;
+        let step = bpm * pulses_per_beat;
         let period = rate * 60.0;
         Self {
             bpm,
@@ -325,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn silent_pulses_come_to_rest_in_both_envelope_branches() {
+    fn silent_pulses_reduce_the_phase_increment_to_zero_without_subnormals() {
         let timing = Timing::new(44_100., 1., 0., 1.);
         for boost in [0., 1.] {
             let mut clock = Clock::default();
@@ -339,8 +339,8 @@ mod tests {
                     swagger: 0.,
                 },
             );
-            let strike = Pulse::new(44_100., 0., 1., 0.75);
-            assert!(clock.tick(&timing, &strike) > 0.);
+            let initial_pulse = Pulse::new(44_100., 0., 1., 0.75);
+            assert!(clock.tick(&timing, &initial_pulse) > 0.);
             let silent = Pulse::new(44_100., 1., boost, 0.75);
             for _ in 0..2_500_000 {
                 let sample = clock.tick(&timing, &silent);

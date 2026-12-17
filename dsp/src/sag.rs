@@ -127,7 +127,7 @@ const GROUP: usize = 64;
 const GROUPS: usize = CAPACITY / GROUP;
 const _: () = assert!(CAPACITY.is_multiple_of(GROUP));
 
-/// PowerSag and Desk4 can change their supply window during a note.
+/// PowerSag and Desk4 can resize their averaging window during processing.
 /// Their longest windows at supported rates are 3,901 and 4,092 frames.
 #[derive(Debug)]
 pub struct VariableSupply {
@@ -155,7 +155,7 @@ impl VariableSupply {
 
     /// Preserve the accumulated discharge relative to the old mean.
     /// Only the most recent next-1 frames stay in the new window. Adding an
-    /// expired overload and then subtracting it could erase the new note.
+    /// expired overload and then subtracting it could round away the newest sample.
     fn resize(&mut self, next: usize) {
         let previous = std::mem::replace(&mut self.window, next);
         if previous == 0 {

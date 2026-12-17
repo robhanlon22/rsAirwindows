@@ -23,7 +23,7 @@ impl Scale {
     /// Below CD resolution one rounded-up guard sample can become
     /// a full 1/8-scale step. Keep the ordinary CD and HD noise floors.
     #[inline]
-    pub(crate) fn is_silent(self, sample: f64) -> bool {
+    pub(crate) fn should_quantize_as_zero(self, sample: f64) -> bool {
         sample == 0. || (self.input < CD && sample.abs() <= GUARD_PEAK)
     }
 
@@ -92,7 +92,7 @@ impl<R: Rounding> Kernel<2> for Quantized<R> {
 
 impl Rounding for Benford {
     fn output(&mut self, sample: f64, scale: Scale, _: usize) -> f64 {
-        if scale.is_silent(sample) {
+        if scale.should_quantize_as_zero(sample) {
             self.shaping = 0.;
             return 0.;
         }
@@ -135,7 +135,7 @@ impl Dark32 {
             if idle == 1 {
                 self.history.fill(0.);
             }
-            // From rest even the largest guard is below half a code,
+            // With the history cleared, the guard is below half a step,
             // so both the Dark and Beam scores choose zero.
             return 0.;
         }
@@ -238,7 +238,7 @@ impl TenNines {
     pub(crate) fn quantize(&mut self, history: &mut Dark, input: f64, depth: usize) -> f64 {
         // A periodic waveform can keep the same phase choosing the
         // upper candidate. Allow one step per remembered slope, so the
-        // error stays in quantizer units even on an arbitrarily long note.
+        // correction stays bounded for sustained periodic input.
         let span = depth as f64;
         let correction = self.next.clamp(-span, span);
         let (sample, error) = history.select(input + correction, depth);
@@ -411,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn a_repeating_note_cannot_integrate_an_unbounded_error() {
+    fn periodic_input_bounds_shaping_error_and_silence_clears_it() {
         for rate in [44100., 48000., 88200., 96000., 132300., 192000.] {
             let depth = depth(rate);
             for resolution in [0., 1.] {
@@ -438,8 +438,8 @@ mod tests {
             assert_eq!(q.shaping, 0.);
         }
         let scale = Scale::new(1., 0.);
-        for hit in [f64::MAX, -f64::MAX] {
-            assert_eq!(q.output(hit, scale, 17), hit.signum());
+        for extreme_input in [f64::MAX, -f64::MAX] {
+            assert_eq!(q.output(extreme_input, scale, 17), extreme_input.signum());
             assert_eq!(q.output(0.125, scale, 17), 0.125);
         }
     }
@@ -449,9 +449,9 @@ mod tests {
         let guard = noise::denormal(0., u32::MAX);
         let coarse = Scale::new(0., 0.75);
         assert_eq!(coarse.input, 8.);
-        assert!(coarse.is_silent(guard));
-        assert!(!Scale::new(1., 0.).is_silent(guard));
-        assert!(!Scale::new(0., 0.).is_silent(guard));
+        assert!(coarse.should_quantize_as_zero(guard));
+        assert!(!Scale::new(1., 0.).should_quantize_as_zero(guard));
+        assert!(!Scale::new(0., 0.).should_quantize_as_zero(guard));
         let mut benford = Benford::default();
         let mut slope = Dark32::default();
         assert_eq!(slope.output(0.125, coarse, 17), 0.125);

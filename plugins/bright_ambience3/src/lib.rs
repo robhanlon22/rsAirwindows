@@ -155,17 +155,17 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_feedback_filter_cannot_restart_an_old_note() {
+    fn reopening_feedback_does_not_restore_a_decayed_impulse() {
         use super::{Kernel, Precision, State};
         let mut state = State::default();
-        for (rate, start, next, length, hit) in [
+        for (rate, start, next, length, impulse_index) in [
             (44100, 0.006, 0.006, 0.326, 0),
             (44100, 1., 0.006, 0.326, 0),
             (192000, 0.03125, 0.03125, 0.185, 3),
         ] {
             state.reset();
             let mut l = vec![0.; rate];
-            l[hit] = 0.25;
+            l[impulse_index] = 0.25;
             let mut r = vec![0.; l.len()];
             state.render(
                 Precision::Double,

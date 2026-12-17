@@ -1,9 +1,9 @@
-//! Bass filters must stop exciting the next octave when a note ends.
+//! Bass and subharmonic resonators must decay after the input stops.
 use super::{find, load};
 use airwindows_dsp::Metadata;
 use std::f64::consts::TAU;
 
-fn check_release(d: &Metadata, playing: &[f32], released: &[f32], limit: f64) {
+fn check_release(d: &Metadata, initial_controls: &[f32], released: &[f32], limit: f64) {
     for single in [false, true] {
         for rate in [44_100., 192_000.] {
             let mut fx = load(d);
@@ -16,7 +16,7 @@ fn check_release(d: &Metadata, playing: &[f32], released: &[f32], limit: f64) {
                         let t = TAU * (block * 256 + i) as f64 / rate;
                         *x = 0.75 * (73. * t).sin() + 0.15 * (997. * t).cos();
                     }
-                    playing
+                    initial_controls
                 } else {
                     released
                 };
@@ -52,15 +52,15 @@ fn dub_gate_releases_the_filter_and_both_resonators() {
 }
 
 #[test]
-fn bass_kit_releases_even_when_the_sub_is_raised_after_the_note() {
+fn bass_kit_decays_when_sub_gain_rises_after_input_stops() {
     let controls = [1., 0., 1., 1.];
-    for playing in [controls, [0.5; 4]] {
-        check_release(find("BassKit"), &playing, &controls, 16.);
+    for initial_controls in [controls, [0.5; 4]] {
+        check_release(find("BassKit"), &initial_controls, &controls, 16.);
     }
 }
 
 #[test]
-fn fathom_five_stops_oscillating_after_the_note() {
+fn fathom_five_oscillation_decays_after_input_stops() {
     for frequency in [0., 0.5, 1.] {
         let controls = [1., 1., frequency, 1.];
         check_release(find("FathomFive"), &controls, &controls, 4.);
@@ -68,7 +68,7 @@ fn fathom_five_stops_oscillating_after_the_note() {
 }
 
 #[test]
-fn fathom_five_still_passes_quiet_notes() {
+fn fathom_five_preserves_opposite_polarities_at_low_levels() {
     let mut fx = load(find("FathomFive"));
     let mut left =
         std::array::from_fn::<_, 1024, _>(|i| 0.0001 * (TAU * 75. * i as f64 / 48_000.).sin());

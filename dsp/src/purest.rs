@@ -141,7 +141,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resting_controls_match_single_steps_and_resume_the_same_ramp() {
+    fn stationary_controls_match_single_steps_and_resume_the_same_ramp() {
         for precision in [Precision::Single, Precision::Double] {
             for (db, fade) in [(0., 1.), (0., 0.), (-6., 0.75)] {
                 let mut block = Gain::default();

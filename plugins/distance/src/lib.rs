@@ -62,7 +62,7 @@ impl Kernel<2> for State {
         let slew = ((distance * 2.0).powf(3.0) * 12.0 + 0.6) * math::scale(sample_rate);
         // The detector uses slew-scaled units. All four histories
         // feed the output makeup gain. Increasing the distance must
-        // not apply that extra gain to the preceding note.
+        // not apply that extra gain to stored samples.
         if self.previous_slew > 0.0 && self.previous_slew != slew {
             let units = slew / self.previous_slew;
             let keep = ((6.0 + self.previous_slew) / (6.0 + slew)).min(1.0);

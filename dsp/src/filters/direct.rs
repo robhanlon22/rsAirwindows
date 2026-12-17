@@ -5,8 +5,8 @@ use super::Coefficients;
 use crate::{biquad::TransposedState, noise};
 
 /// Bypassed direct-form stages normally hold their histories. With
-/// sparse depth automation one sample every 1,024 frames can keep a
-/// short note alive for minutes. After the ordinary ring-out period,
+/// sparse depth automation, processing one frame in 1,024 can keep
+/// the filter ringing for minutes. After the ordinary ring-out period,
 /// let each skipped frame consume one frame of decay on the quiet lane.
 #[derive(Debug, Default)]
 pub(super) struct Silence([crate::stages::SilentFrames; 2]);

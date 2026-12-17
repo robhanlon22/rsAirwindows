@@ -66,7 +66,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn both_cuts_forget_a_note_after_a_long_bypass() {
+    fn both_filters_discard_history_after_a_long_bypass() {
         for controls in [[0.65, 0.], [0., 0.65]] {
             let mut state = State::default();
             let mut silent = [0.; 2048];

@@ -216,10 +216,6 @@
       "U023"
     ],
     "effects": [
-      "AngleFilter",
-      "Capacitor",
-      "Capacitor2",
-      "ChimeyGuitar",
       "Console6Channel",
       "Console8BussOut",
       "Console8ChannelOut",
@@ -239,47 +235,91 @@
       "ConsoleMCChannel",
       "ConsoleMDBuss",
       "ConsoleMDChannel",
-      "ConsoleR",
-      "ConsoleRMono",
       "ConsoleX2Buss",
       "ConsoleX2Channel",
       "ConsoleX2Pre",
-      "ConsoleX3",
-      "ConsoleX3Mono",
       "ConsoleXBuss",
       "ConsoleXChannel",
       "ConsoleXPre",
+      "X2Buss"
+    ],
+    "note": "A preset with the level all the way down now starts muted. Previously, audio could leak through the first buffer."
+  },
+  {
+    "records": [
+      "U023"
+    ],
+    "effects": [
       "Dattorro",
-      "DeBez",
-      "DeRez3",
       "Donut",
       "Fracture2",
-      "Galactic2",
-      "Isolator2",
-      "Isolator3",
-      "Pear2",
-      "Pockey",
+      "Suzan",
+      "ZAcidLowpass"
+    ],
+    "note": "With Output at zero, the plug-in now starts muted, even after a reset."
+  },
+  {
+    "records": [
+      "U023"
+    ],
+    "effects": [
+      "Galactic2"
+    ],
+    "note": "At full Wetness, the dry signal no longer leaks through at startup or after a reset."
+  },
+  {
+    "records": [
+      "U023"
+    ],
+    "effects": [
+      "ConsoleR",
+      "ConsoleRMono",
+      "ConsoleX3",
+      "ConsoleX3Mono",
       "PurestConsole4",
       "PurestConsole4Buss",
       "PurestConsole4Channel",
       "PurestConsole4Mono",
-      "PurestDualPan",
+      "Spiral3",
+      "TapeHack3",
+      "Weave"
+    ],
+    "note": "The first sample now uses the selected level. Smooth controls later adjustments without fading in the start of the track."
+  },
+  {
+    "records": [
+      "U023"
+    ],
+    "effects": [
+      "PurestDualPan"
+    ],
+    "note": "After loading a preset or resetting the plug-in, the stereo image starts at the selected pan positions without drifting into place."
+  },
+  {
+    "records": [
+      "U023"
+    ],
+    "effects": [
+      "AngleFilter",
+      "Capacitor",
+      "Capacitor2",
+      "ChimeyGuitar",
+      "DeBez",
+      "DeRez3",
+      "Isolator2",
+      "Isolator3",
+      "Pear2",
+      "Pockey",
       "RingModulator",
       "RingModulatorMono",
-      "Spiral3",
       "Stonefire",
-      "Suzan",
       "TakeCare",
-      "TapeHack3",
       "Tremolo",
       "VoiceTrick",
-      "Weave",
-      "X2Buss",
       "YBandpass",
       "YHighpass",
       "YLowpass",
       "YNotch",
-      "ZAcidLowpass",
       "ZBandpass2",
       "ZHighpass2",
       "ZLowpass2",
@@ -287,7 +327,7 @@
       "ZRegion2",
       "kCosmos"
     ],
-    "note": "The first frame uses the loaded settings. Listen for the full opening attack after loading a preset or resetting the plug-in."
+    "note": "After loading a preset or resetting the plug-in, the controls start at their selected values. Previously they ramped from the defaults during the first buffer."
   },
   {
     "records": [
@@ -513,7 +553,7 @@
     "effects": [
       "Compresaturator"
     ],
-    "note": "Expand has the same response in 32-bit and 64-bit sessions."
+    "note": "Expand now sets the same window at both processing precisions. At single precision the default window doubles from 625 to 1,250 samples."
   },
   {
     "records": [
@@ -561,7 +601,7 @@
     "effects": [
       "LRConvolve3"
     ],
-    "note": "The smoothed trigger carries over to the next sample, letting the gate close after a loud hit."
+    "note": "The gate now keeps the smoothed trigger level between samples so it can close as the input falls."
   },
   {
     "records": [
@@ -599,7 +639,7 @@
     "effects": [
       "DubSub"
     ],
-    "note": "Grd/Out, BassOut and SubOut retain their polarity in 64-bit sessions."
+    "note": "At double precision, Grd/Out, BassOut and SubOut now mute their bands at center and invert polarity to the left. Check all three levels before playback."
   },
   {
     "records": [
@@ -608,7 +648,7 @@
     "effects": [
       "DustBunny"
     ],
-    "note": "Both precisions now read the same bits for the effect. Check the texture in 64-bit sessions."
+    "note": "The dropout pattern now uses the same sample bits at both processing precisions. Previously, feeding 32-bit float audio to the double-precision path could mute every sample."
   },
   {
     "records": [
@@ -626,7 +666,7 @@
     "effects": [
       "ChorusEnsemble"
     ],
-    "note": "Short Range settings no longer read ahead and repeat a hit roughly 185 ms later at 44.1 kHz."
+    "note": "With Range near zero, the chorus no longer repeats the input about 185 ms later at 44.1 kHz."
   },
   {
     "records": [
@@ -1033,7 +1073,7 @@
     "effects": [
       "Tape"
     ],
-    "note": "Negative Slam attenuates before the filter split in 32-bit sessions, matching the 64-bit path."
+    "note": "Negative Slam now reduces the level before the filter split at both processing precisions."
   },
   {
     "records": [
@@ -1060,7 +1100,7 @@
     "effects": [
       "VerbTiny"
     ],
-    "note": "The 64-bit wet return is 6.02 dB louder. Turn down the return before comparing sessions."
+    "note": "At double precision the wet signal is now 6.02 dB louder. Turn down the return before playback."
   },
   {
     "records": [
@@ -1069,7 +1109,7 @@
     "effects": [
       "X2Buss"
     ],
-    "note": "The 64-bit path decodes the sum once. Recheck the level and attack on loud mixes."
+    "note": "The double-precision path no longer applies a console decoder to an ordinary stereo mix. Check levels and compression on existing tracks."
   },
   {
     "records": [
@@ -1196,7 +1236,7 @@
       "FireAmp",
       "Thunder"
     ],
-    "note": "The bass stage limits extreme feedback that could keep growing after a loud hit."
+    "note": "The bass stage limits feedback that could keep growing after a large input peak."
   },
   {
     "records": [
@@ -1331,7 +1371,7 @@
     "effects": [
       "Galactic2"
     ],
-    "note": "The filter weight stays bounded after a loud hit so the tail can recover."
+    "note": "A loud input could push the low-pass filter’s weight above one and make the reverb grow louder. The filter now limits that weight."
   },
   {
     "records": [
@@ -1773,7 +1813,7 @@
       "kPlateC",
       "kPlateD"
     ],
-    "note": "At 132.3 and 144 kHz the two intermediate samples play in the correct order. Listen for smoother attacks."
+    "note": "At sample rates from 132.3 kHz to just below 176.4 kHz, the plug-in used to swap the two samples between processing steps. Keeping them in order reduces high-frequency artifacts."
   },
   {
     "records": [
@@ -1880,7 +1920,7 @@
       "VoiceTrick",
       "XLowpass"
     ],
-    "note": "With the cutoff near zero, the filter now decays to silence. It used to add an offset when audio resumed."
+    "note": "Near zero cutoff, the filter now lets its last output decay when the input stops. Previously it could hold a steady offset indefinitely."
   },
   {
     "records": [
@@ -2532,7 +2572,7 @@
     "effects": [
       "Overheads"
     ],
-    "note": "With Compr above zero, a long pause on both channels lets the gain recover before the next hit, even with a little background noise."
+    "note": "With Compr above zero, the gain now recovers when both inputs stay quiet, even with a little background noise."
   },
   {
     "records": [
@@ -2768,7 +2808,7 @@
       "Mastering2",
       "MasteringMono"
     ],
-    "note": "Dark lets the last step die away after 2,048 quiet samples. A single hit could previously leave a steady offset."
+    "note": "After 2,048 quiet samples, Dark releases the last quantization step. Previously the output could stay one step above zero."
   },
   {
     "records": [
@@ -2866,7 +2906,7 @@
     "effects": [
       "Biquad2"
     ],
-    "note": "Changing Type after a hit keeps the old filter’s tail without triggering a loud tone."
+    "note": "Changing Type while the filter rings preserves the tail without triggering a loud tone."
   },
   {
     "records": [
@@ -2946,7 +2986,7 @@
       "kPlateC",
       "kPlateD"
     ],
-    "note": "Short Predelay changes keep recent reflections. Raising Predelay after a long pause no longer brings back a hit from before the pause."
+    "note": "Brief changes to Predelay preserve recent reflections. Raising it after a long pause no longer replays old audio."
   },
   {
     "records": [
@@ -2957,7 +2997,7 @@
       "kPlate140",
       "kPlate240"
     ],
-    "note": "After a long pause, raising Predlay or DeRez no longer replays the previous hit or its low end. Brief changes keep the first reflections."
+    "note": "After a long pause, raising Predlay or DeRez no longer replays stored audio from the predelay or bass path. Brief changes preserve early reflections."
   },
   {
     "records": [
@@ -3014,7 +3054,7 @@
     "effects": [
       "Preponderant"
     ],
-    "note": "During a pause, tiny differences between channels no longer steer the balance of the three bands. A centered hit after silence stays centered."
+    "note": "Tiny differences between channels during silence could change the gain in each band. When a centered signal returns, it now stays centered."
   },
   {
     "records": [
@@ -3048,7 +3088,7 @@
       "kPlateC",
       "kPlateD"
     ],
-    "note": "A hard hit could leave the whole plate quiet. A strong reflection could also leave one side faint. The input and both sides of the return now recover without bringing the old tail back up."
+    "note": "An input overload could leave the whole plate too quiet. A strong reflection could also suppress one side of the return. Both gains now recover without making the old tail swell."
   },
   {
     "records": [
@@ -3081,7 +3121,7 @@
     "effects": [
       "CreamCoat"
     ],
-    "note": "A hit that was waiting in the predelay no longer returns when you turn DeRez or Predlay back up after a long pause. A short dip keeps the hit."
+    "note": "Turning DeRez or Predlay back up after a long pause no longer replays audio from before the pause. Brief changes preserve the signal in the predelay."
   },
   {
     "records": [
@@ -3123,7 +3163,7 @@
       "Console7Channel",
       "Console7Crunch"
     ],
-    "note": "The 20 kHz filters keep a hit from turning into a sustained tone when the sample rate changes repeatedly."
+    "note": "Repeated sample-rate changes no longer turn the 20 kHz filters’ response to a brief signal into a sustained tone."
   },
   {
     "records": [
@@ -3133,7 +3173,7 @@
       "MackEQ",
       "Mackity"
     ],
-    "note": "The 19.16 kHz filters let a hit decay through repeated sample-rate changes. The same hit could previously grow louder after the input stopped."
+    "note": "The 19.16 kHz filters now decay when the input stops. Repeated sample-rate changes could previously make the tail grow louder."
   },
   {
     "records": [
@@ -3166,7 +3206,7 @@
     "effects": [
       "Acceleration2"
     ],
-    "note": "Rapid changes to Limit no longer turn the next attack into a burst. Switching to a lower sample rate also clears taps outside the detector’s shorter window."
+    "note": "Rapid changes to Limit could cause a loud burst even on a steady tone. The filter now adjusts its state as Limit moves. Lowering the sample rate also clears samples outside the detector’s shorter window."
   },
   {
     "records": [
@@ -3210,7 +3250,7 @@
       "UltrasonicLite",
       "UltrasonicMed"
     ],
-    "note": "Switching sample rates repeatedly could turn a single hit into a growing high tone. The low-pass filter now lets the hit fade."
+    "note": "Repeated sample-rate changes could make the low-pass filter produce a growing high tone after the input stopped. The filter now lets the tone decay."
   },
   {
     "records": [
@@ -3219,7 +3259,7 @@
     "effects": [
       "Infrasonic"
     ],
-    "note": "The 20 Hz cut lets the low end of a hit die away through repeated sample-rate changes. It could previously build up after the input stopped."
+    "note": "The 20 Hz high-pass filter now decays after the input stops. Repeated sample-rate changes could previously make the low end grow louder."
   },
   {
     "records": [

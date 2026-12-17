@@ -44,10 +44,10 @@ pub(crate) fn detector_target(previous: f64, level: f64, rate: f64) -> f64 {
 }
 
 /// During sustained silence both gains follow the detector, even
-/// without a sign change. Keep any remaining reduction after a loud
-/// note, but don't start a boost on the unexcited half-cycle.
+/// without a sign change. Preserve gain reduction after a peak
+/// without boosting the opposite polarity.
 #[inline]
-pub fn resting_gain(target: f64) -> f64 {
+pub fn release_target_gain(target: f64) -> f64 {
     (1.0 / target.max(1.0)).powi(2)
 }
 
@@ -62,7 +62,7 @@ impl<const N: usize> Channel<N> {
     #[inline]
     fn compress(
         &mut self,
-        resting: bool,
+        past_hold: bool,
         input: f64,
         settings: &Settings,
         bank: usize,
@@ -81,9 +81,9 @@ impl<const N: usize> Channel<N> {
             for (target, level) in self.targets.iter_mut().zip(weights) {
                 *target = detector_target(*target, level, rate);
             }
-            if resting {
+            if past_hold {
                 for (gain, target) in self.gains[bank].iter_mut().zip(self.targets) {
-                    *gain = *gain * retain + resting_gain(target) * rate;
+                    *gain = *gain * retain + release_target_gain(target) * rate;
                 }
             } else {
                 // Only the active polarity updates its gain. The output blends both.
@@ -99,11 +99,17 @@ impl<const N: usize> Channel<N> {
 }
 
 impl Channel<1> {
-    /// Resting begins after a continuous quiet interval on this channel,
+    /// Release begins after a continuous quiet interval on this channel,
     /// counted before adding denormal noise.
     #[inline]
-    pub fn fixed(&mut self, resting: bool, input: f64, settings: &Settings) -> f64 {
-        self.compress(resting, input, settings, 0, settings.rate / settings.scale)
+    pub fn fixed(&mut self, past_hold: bool, input: f64, settings: &Settings) -> f64 {
+        self.compress(
+            past_hold,
+            input,
+            settings,
+            0,
+            settings.rate / settings.scale,
+        )
     }
 }
 
@@ -113,14 +119,14 @@ impl Channel<2> {
     #[inline]
     pub fn adaptive(
         &mut self,
-        resting: bool,
+        past_hold: bool,
         input: f64,
         settings: &Settings,
         bank: usize,
         previous: f64,
     ) -> f64 {
         let rate = settings.rate / (1.0 + previous.abs()) / settings.scale;
-        self.compress(resting, input, settings, bank, rate)
+        self.compress(past_hold, input, settings, bank, rate)
     }
 }
 
@@ -152,7 +158,7 @@ mod tests {
     }
 
     #[test]
-    fn resting_gains_follow_the_charged_detector_without_starting_a_boost() {
+    fn gain_follows_the_detector_without_boost_during_silence() {
         let mut fixed = Channel::<1>::default();
         let mut alternating = Channel::<2>::default();
         let on = Settings::new(1., 1.);

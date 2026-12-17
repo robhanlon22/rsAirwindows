@@ -147,7 +147,7 @@ const value = (text: string) => (text === '-inf' ? '−∞' : text.replace(/^-/,
             </div>
             {!delays.length && (
               <div>
-                <dt>Latency</dt>
+                <dt>Reported latency</dt>
                 <dd>
                   {samples} {samples === 1 ? 'sample' : 'samples'}
                 </dd>
@@ -159,7 +159,7 @@ const value = (text: string) => (text === '-inf' ? '−∞' : text.replace(/^-/,
               <thead>
                 <tr>
                   <th>{setup?.name ?? 'Sample rate'}</th>
-                  <th>Latency</th>
+                  <th>Reported latency</th>
                 </tr>
               </thead>
               <tbody>

@@ -3,7 +3,9 @@ use super::{Offline, check_formats, check_rates};
 #[test]
 fn pitch_delay_needs_an_input_to_start_regenerating() {
     check_formats("PitchDelay", |host| {
-        for (initial, regen, hit) in [(1., 1., 0.), (0.9, 0.9, 0.), (0., 1., 0.), (1., 1., 1e-6)] {
+        for (initial, regen, pulse_level) in
+            [(1., 1., 0.), (0.9, 0.9, 0.), (0., 1., 0.), (1., 1., 1e-6)]
+        {
             host.reset();
             let mut peak = 0_f64;
             let seconds = 7;
@@ -14,7 +16,7 @@ fn pitch_delay_needs_an_input_to_start_regenerating() {
                 let mut l = [0.; 1024];
                 let mut r = l;
                 if elapsed == 0 {
-                    l[..16].fill(hit);
+                    l[..16].fill(pulse_level);
                 }
                 let feedback = if elapsed < rate { initial } else { regen };
                 host.render(&[1., feedback, 0.5, 0., 0.5, 1.], &mut l[..n], &mut r[..n]);
@@ -24,7 +26,7 @@ fn pitch_delay_needs_an_input_to_start_regenerating() {
                 }
                 elapsed += n;
             }
-            if hit == 0. {
+            if pulse_level == 0. {
                 assert!(peak < 1e-7, "silence grew to {peak}");
             } else {
                 assert!(
@@ -40,7 +42,7 @@ fn pitch_delay_needs_an_input_to_start_regenerating() {
 #[test]
 fn shortening_bright_ambience2_cannot_amplify_the_previous_cluster() {
     check_formats("BrightAmbience2", |host| {
-        for hit in [0., 1e-6] {
+        for impulse_amplitude in [0., 1e-6] {
             for (step, length, blocks) in [(1, 0.185, 4096), (16, 0.3, 4096)] {
                 host.reset();
                 let mut peak = 0_f64;
@@ -48,7 +50,7 @@ fn shortening_bright_ambience2_cannot_amplify_the_previous_cluster() {
                     let mut l = [0.; 16];
                     let mut r = l;
                     if i == 0 {
-                        l[0] = hit;
+                        l[0] = impulse_amplitude;
                     }
                     let size = if i == 0 || i % 2 == 1 { length } else { 0. };
                     let feedback = if i == 0 { 0. } else { 1. };
@@ -57,7 +59,7 @@ fn shortening_bright_ambience2_cannot_amplify_the_previous_cluster() {
                         peak = peak.max(x.abs());
                     }
                 }
-                if hit == 0. {
+                if impulse_amplitude == 0. {
                     if host.au.is_some() {
                         assert!(
                             peak < 1e-7,
@@ -85,7 +87,7 @@ fn bright_ambience3_only_builds_a_drone_from_audio() {
             check_closed_feedback(host, 0.03125, 0.03125, 0.185);
             return;
         }
-        for (initial, hit) in [(1., 0.), (0., 0.), (1., 1e-6)] {
+        for (initial, impulse_amplitude) in [(1., 0.), (0., 0.), (1., 1e-6)] {
             host.reset();
             let mut peak = 0_f64;
             // Longer than ten seconds at 44.1 kHz.
@@ -93,7 +95,7 @@ fn bright_ambience3_only_builds_a_drone_from_audio() {
                 let mut l = [0.; 1024];
                 let mut r = l;
                 if block == 0 {
-                    l[0] = hit;
+                    l[0] = impulse_amplitude;
                 }
                 let feedback = if block < 43 { initial } else { 1. };
                 host.render(&[0.006, 0.326, feedback, 1.], &mut l, &mut r);
@@ -101,7 +103,7 @@ fn bright_ambience3_only_builds_a_drone_from_audio() {
                     peak = peak.max(x.abs());
                 }
             }
-            if hit == 0. {
+            if impulse_amplitude == 0. {
                 assert!(peak < 1e-7, "silence grew to {peak}");
             } else {
                 assert!(peak > 1., "the drone did not develop, peak {peak}");
@@ -117,18 +119,18 @@ fn bright_ambience3_only_builds_a_drone_from_audio() {
 fn full_mv_regeneration_cannot_charge_a_dc_offset() {
     for name in ["MV", "MV2"] {
         check_rates(name, &[44_100., 192_000.], |host| {
-            for hit in [0., 0.125] {
+            for pulse_level in [0., 0.125] {
                 host.reset();
                 for block in 0..65 {
                     let mut l = [0.; 1024];
                     let mut r = l;
                     if block == 0 {
-                        l[..4].fill(hit);
+                        l[..4].fill(pulse_level);
                     }
                     let regen = if block == 64 { 0. } else { 1. };
                     host.render(&[0., 0.5, regen, 1., 1.], &mut l, &mut r);
                     assert!(r.iter().all(|s| s.abs() < 1e-7));
-                    if hit == 0. {
+                    if pulse_level == 0. {
                         assert!(l.iter().all(|s| s.abs() < 1e-7));
                     } else if block == 63 {
                         assert!(l.iter().all(|s| s.abs() > 1e-3));
@@ -145,24 +147,25 @@ fn full_mv_regeneration_cannot_charge_a_dc_offset() {
 fn console5_releases_the_offset_after_an_overload() {
     for name in ["Console5Channel", "Console5DarkCh", "Console5Buss"] {
         check_formats(name, |host| {
-            for (hit, floor) in [(4., 0.), (-4., 1. / 1073741824.), (f64::from(f32::MAX), 0.)] {
+            for (overload, floor) in [(4., 0.), (-4., 1. / 1073741824.), (f64::from(f32::MAX), 0.)]
+            {
                 host.reset();
                 for block in 0..96 {
                     let mut l = [floor; 1024];
                     if block < 32 {
-                        if hit > 4. {
+                        if overload > 4. {
                             if block == 31 {
-                                l[1023] = hit;
+                                l[1023] = overload;
                             }
                         } else {
-                            l.fill(hit);
+                            l.fill(overload);
                         }
                     }
                     let mut r = l.map(|x| -x);
                     host.render(&[1.], &mut l, &mut r);
                     if block == 95 {
                         let peak = l.into_iter().chain(r).map(f64::abs).fold(0., f64::max);
-                        assert!(peak < 1e-6, "{name} retained {peak} after {hit}");
+                        assert!(peak < 1e-6, "{name} retained {peak} after {overload}");
                     }
                 }
             }
@@ -173,14 +176,14 @@ fn console5_releases_the_offset_after_an_overload() {
 #[test]
 fn echojam_needs_a_source_for_a_sustained_return() {
     check_formats("Echojam", |host| {
-        for (hit, delayed) in [(0., false), (0.25, false), (0., true), (0.25, true)] {
+        for (impulse_amplitude, delayed) in [(0., false), (0.25, false), (0., true), (0.25, true)] {
             host.reset();
             let mut peak = 0_f64;
             for block in 0..128 {
                 let mut l = [0.; 1024];
                 let mut r = l;
                 if block == 0 {
-                    l[0] = hit;
+                    l[0] = impulse_amplitude;
                 }
                 let regen = if delayed && block < 64 { 0. } else { 1. };
                 host.render(&[0., regen, 1., 1.], &mut l, &mut r);
@@ -190,7 +193,7 @@ fn echojam_needs_a_source_for_a_sustained_return() {
                     }
                 }
             }
-            if hit == 0. || delayed {
+            if impulse_amplitude == 0. || delayed {
                 assert!(peak < 1e-7);
             } else {
                 assert!(peak > 1e-5);
@@ -200,16 +203,20 @@ fn echojam_needs_a_source_for_a_sustained_return() {
 }
 
 fn shortening_a_cluster_preserves_the_polarity_of_the_first_echo(host: &mut Offline<'_>) {
-    for hit in [0.75, 0.875, -0.875, 1.25] {
+    for input_level in [0.75, 0.875, -0.875, 1.25] {
         host.reset();
-        host.render(&[0., 0.185, 0., 0.], &mut [hit; 300], &mut [0.; 300]);
+        host.render(
+            &[0., 0.185, 0., 0.],
+            &mut [input_level; 300],
+            &mut [0.; 300],
+        );
         host.render(&[0., 0.185, 1., 0.], &mut [0.], &mut [0.]);
         let mut right = [0.; 8];
         host.render(&[0., 0., 1., 1.], &mut [0.; 8], &mut right);
-        let expected = (hit * 17_f64.sqrt()).sin() / 18_f64.sqrt();
+        let expected = (input_level * 17_f64.sqrt()).sin() / 18_f64.sqrt();
         assert!(
             (right[7] - expected).abs() < 1e-7,
-            "{hit} produced {}",
+            "{input_level} produced {}",
             right[7]
         );
     }

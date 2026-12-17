@@ -648,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn restoring_bass_length_does_not_repeat_an_old_hit() {
+    fn lengthening_the_bass_delay_does_not_replay_an_expired_impulse() {
         let mut bass = BassDelay::new(16);
         for i in 0..16 {
             let input = if i == 10 { 0.125 } else { 0.0 };

@@ -13,7 +13,7 @@ use std::io;
 use std::path::Path;
 
 /// Start one comparison with a full audio buffer. A one-frame call
-/// reaches the end of a parameter ramp before it can attenuate a note.
+/// can hide a startup ramp by reaching its target on the first sample.
 pub const BUFFERED_START_RATE: u32 = 88_200;
 
 /// Exercise each reconstruction period, including the three-frame

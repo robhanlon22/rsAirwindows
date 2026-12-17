@@ -322,17 +322,17 @@ mod tests {
 
     #[test]
     fn a_longer_lap_keeps_the_last_echo_but_cannot_replay_an_older_one() {
-        let hit = [0.5, -0.5];
+        let impulse = [0.5, -0.5];
         for shorter_laps in [0, 1, 3] {
             let mut delay = Predelay::default();
-            delay.process(hit, 1., 64_000);
+            delay.process(impulse, 1., 64_000);
             for _ in 1..64_000 {
                 delay.process([0.; 2], 1., 64_000);
             }
             for _ in 0..shorter_laps * 44_100 {
                 delay.process([0.; 2], 1., 44_100);
             }
-            let expected = if shorter_laps == 0 { hit } else { [0.; 2] };
+            let expected = if shorter_laps == 0 { impulse } else { [0.; 2] };
             assert_eq!(delay.process([0.; 2], 1., 64_000), expected);
         }
     }
@@ -357,16 +357,16 @@ mod tests {
 
     #[test]
     fn a_longer_lap_still_reads_the_previous_shorter_lap() {
-        let hit = [0.5, -0.5];
+        let impulse = [0.5, -0.5];
         let mut delay = Predelay::default();
-        delay.process(hit, 1., 44_100);
+        delay.process(impulse, 1., 44_100);
         for _ in 1..44_100 {
             delay.process([0.; 2], 1., 44_100);
         }
         for _ in 0..19_900 {
             assert_eq!(delay.process([0.; 2], 1., 64_000), [0.; 2]);
         }
-        assert_eq!(delay.process([0.; 2], 1., 64_000), hit);
+        assert_eq!(delay.process([0.; 2], 1., 64_000), impulse);
     }
 
     #[test]

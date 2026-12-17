@@ -234,7 +234,7 @@ fn a_real_drive_change_still_ramps_across_the_block() {
 }
 
 #[test]
-fn res_eq_tunes_the_first_note_and_tracks_changes_during_a_sweep() {
+fn res_eq_startup_and_retuning_are_independent_of_block_splits() {
     let mut one = [0.; 9];
     one[0] = 0.23;
     one[8] = 1.;

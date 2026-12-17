@@ -114,7 +114,7 @@ fn check_tail(name: &str, control: usize, target: f32) {
 }
 
 #[test]
-fn closing_while_audio_is_still_playing_does_not_leave_a_dc_offset() {
+fn closing_the_filter_under_signal_does_not_leave_a_dc_offset() {
     for (d, controls) in [
         (find("AngleFilter"), &[0][..]),
         (find("Capacitor"), &[0, 1][..]),
@@ -132,7 +132,7 @@ fn closing_while_audio_is_still_playing_does_not_leave_a_dc_offset() {
                     }
                     let mut fx = load(d);
                     // A smoothing control can take thousands of samples to
-                    // close. Leave the note on while it reaches the endpoint.
+                    // close. Hold the input at 0.125 until it reaches the endpoint.
                     for (level, setting, frames) in [
                         (0.125, 1., 512),
                         (0.125, closed, 8_192),
@@ -158,7 +158,7 @@ fn closing_while_audio_is_still_playing_does_not_leave_a_dc_offset() {
 }
 
 #[test]
-fn the_next_note_is_free_of_the_previous_filter_offset() {
+fn filter_offset_does_not_return_when_input_resumes() {
     let tone =
         std::array::from_fn(|i| 0.25 * (std::f64::consts::TAU * 9.0 * i as f64 / 256.0).sin());
     let mut params = [1.0; 8];
@@ -169,7 +169,7 @@ fn the_next_note_is_free_of_the_previous_filter_offset() {
 
 #[test]
 fn changing_noise_bandwidth_does_not_leave_a_dc_step() {
-    // Maximum Decay intentionally sustains noise after a hit. Compare
+    // Maximum Decay intentionally sustains noise after the input stops. Compare
     // two instances with identical generator draws and surge instead.
     let params = [0.01, 0.5, 0.5, 1., 0., 1.];
     compare_histories(find("Noise"), 44_100., &params, 0, [0.; 256], 512);

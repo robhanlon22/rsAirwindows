@@ -53,7 +53,7 @@ impl Kernel<8> for State {
 }
 
 #[test]
-fn a_low_note_releases_when_the_bass_split_closes() {
+fn closing_the_bass_crossover_releases_the_dc_offset() {
     for low in [0., 0.015] {
         let mut eq = State::default();
         let mut channels = [[0.125; 1024], [-0.125; 1024]];

@@ -49,7 +49,7 @@ fn reopen(desc: &Metadata, changes: &[(&str, f32)]) {
 }
 
 #[test]
-fn flat_eq_does_not_save_a_note_for_the_next_boost() {
+fn boosting_a_flat_eq_does_not_restore_stale_audio() {
     for d in [
         find("ConsoleX2Pre"),
         find("ConsoleX2Channel"),

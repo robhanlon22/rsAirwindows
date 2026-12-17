@@ -130,7 +130,8 @@ impl Kernel<12> for State {
             }
             _ => {}
         }
-        self.compressor.resumed(&compression, left.len(), quiet);
+        self.compressor
+            .reset_if_expired(&compression, left.len(), quiet);
         let channels = self.filters.prepare(&cuts, &tone, left.len(), quiet);
         for (l, r) in left.iter_mut().zip(right) {
             let raw = [*l, *r];

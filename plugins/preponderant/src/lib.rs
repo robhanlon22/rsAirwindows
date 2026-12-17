@@ -58,10 +58,10 @@ impl Channel {
             .max((mid - high).abs());
         // Once all three detectors are below a release step, their
         // order on silent input comes from the channel's noise guard.
-        let resting = silent && bass.max(mid).max(high) <= self.quickness;
+        let bands_quiet = silent && bass.max(mid).max(high) <= self.quickness;
         self.quickness *= 1.0 - chase;
         self.quickness += (1.0 + disparity) * 0.0001 * chase;
-        if !resting {
+        if !bands_quiet {
             // Each band competes with both neighbors. Ties follow the original
             // cyclic order, so swapping a pair would change the next sample.
             for (a, b) in [(0, 1), (1, 2), (2, 0)] {

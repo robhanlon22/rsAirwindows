@@ -16,7 +16,7 @@ struct State {
 }
 
 impl State {
-    fn filter_voice(&mut self, mut mono: f64, tone: f64) -> f64 {
+    fn lowpass_mono_sum(&mut self, mut mono: f64, tone: f64) -> f64 {
         for i in self.rotation.advance() {
             self.lowpass[i] = math::one_pole(self.lowpass[i], mono, tone);
             mono = self.lowpass[i];
@@ -38,8 +38,8 @@ impl Kernel<1> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let [left, right] = self.noise.input(*l, *r);
             let tone = self.tone.advance();
-            let voice = self.filter_voice((left + right) * 0.5, tone);
-            [*l, *r] = self.noise.output([-voice, voice], precision);
+            let filtered = self.lowpass_mono_sum((left + right) * 0.5, tone);
+            [*l, *r] = self.noise.output([-filtered, filtered], precision);
         }
     }
 }

@@ -128,12 +128,12 @@ impl Updates {
         self
     }
 
-    /// Account for every host frame, including blocks between DSP ticks.
+    /// Return true if the history expired before this block’s first active tick.
     /// Interior gaps between visits are too short to expire a stage.
     #[inline]
-    pub fn resumed(self, idle: &mut crate::stages::Idle, enabled: bool) -> bool {
+    pub fn expired_on_resume(self, idle: &mut crate::stages::Idle, enabled: bool) -> bool {
         if !enabled || !self.has_tick() {
-            return idle.resumed(false, self.frames);
+            return idle.expired_on_resume(false, self.frames);
         }
         let remaining = self.frames - self.first - 1;
         let trailing = if remaining < self.period {
@@ -205,7 +205,7 @@ mod tests {
                 }
                 for mut gap in [0, HISTORY_FRAMES - 2, HISTORY_FRAMES - 1, HISTORY_FRAMES] {
                     let mut idle = Idle::default();
-                    idle.resumed(false, gap);
+                    idle.expired_on_resume(false, gap);
                     for frames in [1, 2, 0, 7, 32, 2048, 3] {
                         for skip_first in [false, true] {
                             let updates = clock.updates(frames).alternating(skip_first);
@@ -223,7 +223,7 @@ mod tests {
                                     skip = !skip;
                                 }
                             }
-                            assert_eq!(updates.resumed(&mut idle, true), expected);
+                            assert_eq!(updates.expired_on_resume(&mut idle, true), expected);
                         }
                     }
                 }

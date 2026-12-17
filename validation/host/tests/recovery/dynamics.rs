@@ -2,7 +2,7 @@ use super::{check_formats, check_rates};
 use airwindows_dsp::Metadata;
 
 #[test]
-fn both_polarities_recover_after_a_long_rest() {
+fn both_polarities_recover_after_sustained_silence() {
     for name in ["ButterComp", "ButterComp2", "CStrip", "CStrip2"] {
         check_rates(name, &[44_100.], |host| {
             let d = host.desc;
@@ -49,7 +49,7 @@ fn check_compression(
         for _ in 0..64 {
             render(on, 0.25, 1024);
         }
-        // Turning Compress down during a sustained note should
+        // Turning Compress down under constant input should
         // release the previous reduction without a gain step.
         let mut off = on.to_vec();
         off[0] = 0.;
@@ -100,10 +100,10 @@ fn check_compression(
 }
 
 #[test]
-fn overheads_releases_linked_gain_between_hits() {
+fn overheads_recovers_linked_gain_during_sustained_quiet_input() {
     check_formats("Overheads", |host| {
         // One side has a steady floor. The other receives one pulse
-        // every 2,048 frames, too small to be another hit.
+        // every 2,048 frames, below the detector threshold.
         let floor = 2.0_f64.powi(-24);
         host.render(&[1., 0., 1.], &mut [0.125], &mut [-0.125]);
         for block in 0..64 {
@@ -125,9 +125,9 @@ fn overheads_releases_linked_gain_between_hits() {
         for compr in [0., 0.01, 0.05, 0.25, 0.5, 1.] {
             let level = if compr == 0. { 0.125 } else { 0.00125 };
             let params = [compr, 0., 1.];
-            let mut probe = |played| {
+            let mut probe = |prime_detector| {
                 host.reset();
-                if played {
+                if prime_detector {
                     host.render(&[1., 0., 1.], &mut [0.125], &mut [-0.125]);
                     for _ in 0..64 {
                         host.render(&params, &mut [0.; 1024], &mut [0.; 1024]);
@@ -185,7 +185,7 @@ fn turning_smooth_down_releases_the_whole_cascade() {
 
 #[test]
 fn curve_and_recurve_recover_after_a_single_overload() {
-    for (name, hit, expected) in [
+    for (name, overload, expected) in [
         ("curve", 2., 0.03125),
         ("curvemono", 4., 0.03125),
         ("Recurve", 1.1, 0.0625),
@@ -193,7 +193,7 @@ fn curve_and_recurve_recover_after_a_single_overload() {
         check_formats(name, |host| {
             for interrupt in [false, true] {
                 host.reset();
-                host.render(&[], &mut [hit], &mut [hit]);
+                host.render(&[], &mut [overload], &mut [overload]);
                 if interrupt {
                     for _ in 0..2 {
                         host.render(&[], &mut [0.; 1024], &mut [0.; 1024]);
@@ -237,7 +237,7 @@ fn logical4_does_not_boost_silence_or_remember_the_last_sign() {
         if host.rate == 44_100. {
             logical4_releases_between_sparse_ratio_changes(host);
             for controls in [[0.5, 0.4, 0.2, 0.5, 1.], [0.5, 1., 0., 0.5, 1.]] {
-                let hits = [0., 0.75].map(|level| {
+                let probe_outputs = [0., 0.75].map(|level| {
                     host.reset();
                     for i in 0..8 {
                         let mut l: [f64; 1024] = std::array::from_fn(|j| {
@@ -258,10 +258,10 @@ fn logical4_does_not_boost_silence_or_remember_the_last_sign() {
                     host.render(&controls, &mut l, &mut r);
                     [l[0], r[0]]
                 });
-                for (reference, hit) in hits[0].into_iter().zip(hits[1]) {
+                for (reference, overload) in probe_outputs[0].into_iter().zip(probe_outputs[1]) {
                     assert!(
-                        reference > 0.005 && (hit - reference).abs() < 1e-5,
-                        "{controls:?}: {reference}, {hit}"
+                        reference > 0.005 && (overload - reference).abs() < 1e-5,
+                        "{controls:?}: {reference}, {overload}"
                     );
                 }
             }
@@ -287,14 +287,14 @@ fn logical4_releases_between_sparse_ratio_changes(host: &mut super::Offline<'_>)
             host.render(&on, &mut l, &mut r);
             [l, r]
         });
-        for (reference, hit) in rested
+        for (reference, overload) in rested
             .into_iter()
             .flatten()
             .zip(loaded.into_iter().flatten())
         {
             assert!(
-                reference > 0.005 && (reference - hit).abs() < 1e-5,
-                "{hi} {lo}: {reference}, {hit}"
+                reference > 0.005 && (reference - overload).abs() < 1e-5,
+                "{hi} {lo}: {reference}, {overload}"
             );
         }
     }

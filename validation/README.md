@@ -42,7 +42,7 @@ cargo run --locked --release -p airwindows-validation --bin compare-rust -- chec
 cargo run --locked --release -p airwindows-validation --bin compare-rust -- check target/before --timings
 ```
 
-For a second check, run `cargo xtask verify both` on the same selection after building both formats. Each processor crate supplies its own independent Rust kernel. The verifier compares it with the AU and VST3 at the same frame boundaries, taking the adapters’ signed-zero and subnormal handling into account. For float audio the verifier rounds the inputs, calls the kernel and checks the rounded output before a host can replace invalid values with silence. A finite double that overflows a float fails the check. After the last comparison, each test reports its package, format and plug-in name. The verifier rejects missing, unexpected or duplicate results. A full run confirms 1,140 bundles. The VST3 check switches bypass within the first block. Delayed processors also run through enough blocks to fill the dry delay. A second switch at frame zero then has to recover earlier input at the original host precision.
+For a second check, run `cargo xtask verify both` on the same selection after building both formats. The verifier calls each crate’s Rust kernel directly and compares its output with the same kernel running through the AU and VST3 adapters. It uses identical block boundaries and accounts for how the adapters handle signed zero and subnormal samples. For float audio the verifier rounds the inputs, calls the kernel and checks the rounded output before a host can replace invalid values with silence. A finite double that overflows a float fails the check. After the last comparison, each test reports its package, format and plug-in name. The verifier rejects missing, unexpected or duplicate results. A full run confirms 1,140 bundles. The VST3 check switches bypass within the first block. Delayed processors also run through enough blocks to fill the dry delay. A second switch at frame zero then has to recover earlier input at the original host precision.
 
 A full check compares catalog order, identity, channel layout, control count, reported latency and the exact output bits for both channels. Both host precision paths run at 44.1, 48, 88.2, 96, 132.3 and 192 kHz. The 88.2 kHz case starts with a 512-frame buffer and a fixed preset. The other cases start with one frame at the catalog defaults. An asymmetric impulse and silence precede automated controls, noise and silent blocks. Record a new baseline with both revisions using the same version of the tool when the schedule changes. Each run compares the whole sequence after reset with the fresh instance. Block sizes range from 1 to 2,048 frames. Both revisions receive identical boundaries because changing the block size can itself change the sound.
 
@@ -85,7 +85,7 @@ The [shared rate list](src/lib.rs) also drives the Rust comparison and the two n
 
 Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. PitchDelay and TapeDelay2 use maximum Time and Regen at 0.9 to catch the second repeat. Pitch and Flutter stay centered. The fixed GlitchShifter and TripleSpread settings force the pitch readers to switch within 3,200 frames, while the tone is still playing. Most cases last 4,463 frames.
 
-Three 48 kHz cases exercise changes immediately after a hit. All indices start at zero and the controls use normalized values.
+Three 48 kHz cases change controls after an impulse. All indices start at zero and the controls use normalized values.
 
 - Biquad2 gets a 0.125 impulse on the right at frame 2,414, then changes Type from Notch to Bandpass. Freq stays at zero and Q, Output and Inv/Wet stay at 1.
 - NonlinearSpace gets a unit impulse on the left at frame 2. SmpRate drops from 96K to 16K for blocks 2 through 11 and returns to 96K. The remaining controls stay at 0, 0.5, 1, 0.5 and 1.
@@ -96,10 +96,10 @@ Eight rooms get a 200,730-frame clock test. At 48 kHz use CreamCoat, kBeyond, kC
 Five more 48 kHz signals exercise recovery.
 
 - Smooth gets 1,391 samples alternating between ±0.03125 at maximum Smooth and then 3,072 samples at 0.125 with Smooth off.
-- Preponderant receives 4,462 silent frames and one stereo hit at 0.125. Narrow, Medium, Wide, Resonan and Dry/Wet are 0.75, 0.25, 0.875, 0 and 1.
+- Preponderant receives 4,462 silent frames and one stereo impulse at 0.125. Narrow, Medium, Wide, Resonan and Dry/Wet are 0.75, 0.25, 0.875, 0 and 1.
 - SubTight starts at full Trim and Steep 0.5 with 256 samples of an 80 Hz sine at 0.125. The left input then goes quiet and the right holds at 0.125. Steep alternates between 0.49 for 1,024 frames and 0.5 for one frame before the final 1,132 frames at 0.49.
 - curve, curvemono and Recurve get a single sample at 4 followed by 0.03125. At index 2,053 the left input rises to 0.6 for one frame. The [native tests](host/tests/recovery/dynamics.rs) also check opposite polarities.
-- kCathedral gets a stereo hit at 128 and 8,192 frames of silence. A 997 Hz sine at 0.0625 starts under the tail and continues to the end of the 32,769-frame case. Use full wet gain.
+- kCathedral gets a stereo impulse at 128 and 8,192 frames of silence. A 997 Hz sine at 0.0625 starts under the tail and continues to the end of the 32,769-frame case. Use full wet gain.
 
 At 96 kHz, ADT starts at 1, 0.95, 1, 0, 0.5 and 0.5. A Delay moves to its maximum after the first frame. A 0.25 impulse follows 32,768 frames later on the left. The case lasts 38,913 frames.
 
@@ -220,7 +220,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | LRConvolve3 | Feed the smoothed trigger level back to the next sample. Reduce the denormal guard before the square root. |
 | DeBess and DeEss | Release both phases at near-zero cutoff. DeEss takes the cutoff before the signed input modulation. |
 | DeRez and DeRez2 | Feed the original input to the sample clock. Even a tiny positive offset could round up to a full step while resolution was smoothing. |
-| Dirt, Edge, Highpass2 and Lowpass2 | Allow exactly zero cutoff and decay stored values. The two cascades also release when the input-dependent coefficient hits its floor. In Lowpass2 remove the extra absolute tightness from the double cutoff. |
+| Dirt, Edge, Highpass2 and Lowpass2 | Allow exactly zero cutoff and decay stored values. The two cascades also release when the input-dependent coefficient reaches its minimum. In Lowpass2 remove the extra absolute tightness from the double cutoff. |
 | BassKit | Apply the same bound and release as DubSub to the six phases and 30 filter memories. Keep the detector's two low-pass filters active. |
 | FathomFive | Reduce the DC correction to half the remaining amplitude as each channel approaches zero. |
 | DubSub and DubCenter | Apply signed outputs to both paths in DubSub. Limit each bass and sub phase above magnitude 2, decay toward zero without crossing it and fade all 26 filter memories and six phases together as the gate closes. |

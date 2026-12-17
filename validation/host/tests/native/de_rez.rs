@@ -2,7 +2,7 @@
 use super::{Vst3, find, load_small};
 
 #[test]
-fn resuming_one_section_does_not_replay_a_previous_note() {
+fn reactivating_one_section_does_not_restore_stale_audio() {
     for (name, base, rate, off) in [
         ("DeRez4", &[1., 1., 0., 1.][..], 1., 0.),
         ("DeRez5", &[1., 1., 0., 1., 0., 1.][..], 0.875, 1.),
@@ -53,7 +53,7 @@ fn slow_downrez_still_holds_the_current_capture() {
         let active = [1., 1., 0., 1.];
         render(&mut p, 44_100., &active, &mut [0.5], &mut [-0.5]);
         // Fewer than one capture over this entire interval. DownRez
-        // remains active, so the previous note is still part of the output.
+        // remains active, so the last captured sample still contributes.
         for _ in 0..4 {
             render(
                 &mut p,
@@ -74,7 +74,7 @@ fn slow_downrez_still_holds_the_current_capture() {
 fn derez5_resumes_with_a_fresh_capture_interval() {
     for render in [Vst3::process, Vst3::process_f32] {
         let mut p = load_small(find("DeRez5"));
-        // Start a long adaptive interval and bypass its clock mid-note.
+        // Start a long adaptive interval and bypass its clock during processing.
         render(
             &mut p,
             44_100.,

@@ -42,14 +42,14 @@ impl Kernel<3> for State {
         let &[compress, output, wet] = params;
         let settings = butter::Settings::new(compress, math::scale(sample_rate));
         let level = f64::from(output) * 2.0;
-        self.silence.visit(left, right, |l, r, resting| {
+        self.silence.visit(left, right, |l, r, past_hold| {
             let dry = [
                 noise::residue(*l, &mut self.residue[0]),
                 noise::residue(*r, &mut self.residue[1]),
             ];
             let frame = std::array::from_fn(|i| {
                 self.channels[i].adaptive(
-                    resting[i],
+                    past_hold[i],
                     dry[i],
                     &settings,
                     self.bank,
