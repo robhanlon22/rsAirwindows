@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn both_directions_of_the_stereo_link_are_required_in_each_path() {
+    let name = "Pop3";
+    let left = "if (popCompL > popCompR) popCompL -= (popCompL * compAttack);";
+    let right = "if (popCompR > popCompL) popCompR -= (popCompR * compAttack);";
+    let detector = "inputSampleL = fpdL * 1.18e-17;
+                   inputSampleR = fpdR * 1.18e-17;
+                   if (fabs(inputSampleL) > compThresh)
+                   if (fabs(inputSampleR) > compThresh)
+                   if (fabs(inputSampleL) > gateThresh)
+                   if (fabs(inputSampleR) > gateThresh)
+                   if (popGate < 0.0)
+                   popCompL = fmax(fmin(popCompL,1.0),0.0);
+                   popCompR = fmax(fmin(popCompR,1.0),0.0);";
+    let both = format!("{detector} {left} {right}");
+    let left = format!("{detector} {left}");
+    let right = format!("{detector} {right}");
+    let mut source = paths(name, &both, &both);
+    assert!(needs_correction(name, Profile::default()));
+    apply_corrections(name, &mut source).unwrap();
+    assert_eq!(source.matches("gateThresh==0. ||").count(), 4);
+    assert!(!source.contains("1.18e-17"));
+    assert_eq!(source.matches("fmax(popCompL, popCompR -").count(), 2);
+    assert_eq!(source.matches("fmax(popCompR, popCompL -").count(), 2);
+    for (single, double) in [(&*left, &*both), (&*both, &*right)] {
+        let mut partial = paths(name, single, double);
+        assert!(apply_corrections(name, &mut partial).is_err());
+    }
+}
+
+#[test]
 fn only_corrected_profiles_patch_both_precision_paths() {
     let name = "EveryConsole";
     let selector = "int console = (int) A*11.999;";
@@ -152,10 +182,14 @@ fn compressor_edits_require_ordered_markers() {
 
     let double = format!(
         "{start}
+        if (bridgerectifier < 0.01) padFactorL *= 0.9999;
         dL[dCount + 5000] = dL[dCount] = overspill * satComp;
         padFactorL -= dL[dCount+lastWidthL];
+        padFactorL -= dL[dCount+lastWidthL];
         if (padFactorL < 0) padFactorL = 0;
+        if (bridgerectifier < 0.01) padFactorR *= 0.9999;
         dR[dCount + 5000] = dR[dCount] = overspill * satComp;
+        padFactorR -= dR[dCount+lastWidthR];
         padFactorR -= dR[dCount+lastWidthR];
         if (padFactorR < 0) padFactorR = 0;
         dCount--; {end}"
@@ -171,6 +205,17 @@ fn compressor_edits_require_ordered_markers() {
             let subtract = format!("padFactor{lane} -= d{lane}[dCount+lastWidth{lane}];");
             let mirror = format!("d{lane}[dCount + 5000] = d{lane}[dCount];");
             assert!(method.find(&subtract).unwrap() < method.find(&mirror).unwrap());
+            assert_eq!(
+                method
+                    .matches(&format!("if (filled{lane}>=lastWidth{lane})"))
+                    .count(),
+                2
+            );
+            assert!(method.contains(&format!("quiet{lane} && d{lane}[dCount]==0.")));
+            assert!(method.contains(&format!("if (idle{lane}==lastWidth{lane} ||")));
+            assert!(method.contains(&format!(
+                "soft{lane}==lastWidth{lane} && padFactor{lane}>lastWidth{lane}*1.e-6"
+            )));
         }
     }
     let missing = double.replace("if (padFactorR < 0)", "if (changed)");

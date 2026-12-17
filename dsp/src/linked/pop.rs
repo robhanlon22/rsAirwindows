@@ -1,57 +1,100 @@
+//! Pop3 and ConsoleX share the compressor and gate. StoneFireComp
+//! uses the same compressor on each side of its crossover.
+
 use super::{Dynamics, peak};
+use crate::noise;
 use std::f64::consts::FRAC_PI_2;
+
+// Values below the input guard threshold are not reliable detector
+// signals. Keep the requested threshold for the actual gain calculation.
+const GUARD_LIMIT: f64 = noise::DENORMAL_THRESHOLD.next_down();
+
+#[inline]
+fn clear_subnormal(value: f64) -> f64 {
+    if value < f64::MIN_POSITIVE {
+        0.0
+    } else {
+        value
+    }
+}
 
 #[derive(Debug)]
 pub struct Compression {
     threshold: f64,
+    trigger: f64,
+    ratio: f64,
     attack: f64,
     release: f64,
 }
+
 impl Compression {
-    pub fn new(threshold: f32, attack: f32, release: f32, scale: f64) -> Self {
+    pub fn new([threshold, ratio, attack, release]: [f64; 4], scale: f64) -> Self {
+        let threshold = threshold.powf(4.0);
         Self {
-            threshold: f64::from(threshold).powf(4.0),
-            attack: 1.0 / ((f64::from(attack).powf(3.0) * 5000.0 + 500.0) * scale),
-            release: 1.0 / ((f64::from(release).powf(5.0) * 50000.0 + 500.0) * scale),
+            threshold,
+            trigger: threshold.max(GUARD_LIMIT),
+            ratio: 1.0 - (1.0 - ratio).powf(2.0),
+            attack: 1.0 / ((attack.powf(3.0) * 5000.0 + 500.0) * scale),
+            release: 1.0 / ((release.powf(5.0) * 50000.0 + 500.0) * scale),
         }
     }
 }
+
 #[derive(Debug)]
 pub struct Compressor([f64; 2]);
+
 impl Default for Compressor {
     fn default() -> Self {
         Self([1.0; 2])
     }
 }
+
 impl Compressor {
-    pub fn gains<const N: usize>(&mut self, dry: [f64; N], s: &Compression) -> [f64; 2] {
-        for (gain, x) in self.0.iter_mut().zip(dry) {
-            if x.abs() > s.threshold {
-                *gain -= *gain * s.attack;
-                *gain += s.threshold / x.abs() * s.attack;
+    // Pull the higher gain toward its partner by at most one attack
+    // step. Crossing the lower gain makes the channels keep reducing
+    // each other even when both inputs are below threshold.
+    #[inline]
+    fn link(&mut self, attack: f64) {
+        let lower = self.0[0].min(self.0[1]);
+        self.0 = self.0.map(|gain| (gain - gain * attack).max(lower));
+    }
+
+    /// Apply the band trim to the compressed signal. The parallel dry
+    /// path follows cuts but receives no gain boost.
+    #[inline]
+    pub fn process<const N: usize>(
+        &mut self,
+        mut band: [f64; N],
+        settings: &Compression,
+        trim: f64,
+    ) -> [f64; N] {
+        const { assert!(N == 1 || N == 2) }
+        for (gain, level) in self.0.iter_mut().zip(band.map(f64::abs)) {
+            if level > settings.trigger {
+                *gain -= *gain * settings.attack;
+                *gain += settings.threshold / level * settings.attack;
             } else {
-                *gain = *gain * (1.0 - s.release) + s.release;
+                *gain = *gain * (1.0 - settings.release) + settings.release;
             }
         }
         if N == 2 {
-            // Both tests intentionally run, even if the first gain crosses the second.
-            let [l, r] = &mut self.0;
-            if *l > *r {
-                *l -= *l * s.attack;
-            }
-            if *r > *l {
-                *r -= *r * s.attack;
-            }
+            self.link(settings.attack);
         }
-        self.0 = self.0.map(|x| x.clamp(0.0, 1.0));
-        self.0
+        let dry = (1.0 - settings.ratio) * trim.min(1.0);
+        for (sample, gain) in band.iter_mut().zip(&mut self.0) {
+            *gain = clear_subnormal(gain.min(1.0));
+            *sample *= dry + *gain * settings.ratio * trim;
+        }
+        band
     }
 }
+
 #[derive(Debug)]
 pub struct Pop {
     compressor: Compressor,
     gate: f64,
 }
+
 impl Default for Pop {
     fn default() -> Self {
         Self {
@@ -60,35 +103,67 @@ impl Default for Pop {
         }
     }
 }
+
 #[derive(Debug)]
 pub struct Settings {
     compressor: Compression,
-    comp_ratio: f64,
-    gate_thresh: f64,
+    gate_threshold: f64,
     gate_ratio: f64,
-    gate_sustain: f64,
+    sustain: f64,
     gate_release: f64,
 }
-impl Pop {
-    fn gate_gain(&mut self, level: f64, s: &Settings) -> f64 {
-        if level > s.gate_thresh {
-            self.gate = s.gate_sustain;
-        } else {
-            self.gate *= 1.0 - s.gate_release;
+
+impl Settings {
+    pub(crate) fn new(compressor: [f64; 4], gate: [f64; 4], scale: f64) -> Self {
+        let [threshold, ratio, sustain, release] = gate;
+        Self {
+            compressor: Compression::new(compressor, scale),
+            // At zero, retain the original response to any nonzero input.
+            gate_threshold: if threshold == 0.0 {
+                0.0
+            } else {
+                threshold.powf(4.0).max(GUARD_LIMIT)
+            },
+            gate_ratio: 1.0 - (1.0 - ratio).powf(2.0),
+            sustain: FRAC_PI_2 * (sustain + 1.0).powf(4.0),
+            gate_release: 1.0 / ((release.powf(5.0) * 500000.0 + 500.0) * scale),
         }
-        self.gate = self.gate.max(0.0);
+    }
+}
+
+impl Pop {
+    // The gate listens before compression. ConsoleX also uses this
+    // gain on the uncompressed EQ sends and Air band.
+    #[inline]
+    pub(crate) fn process_band<const N: usize>(
+        &mut self,
+        band: &mut [f64; N],
+        trim: f64,
+        settings: &Settings,
+    ) -> f64 {
+        let gate_input = peak(*band);
+        *band = self.compressor.process(*band, &settings.compressor, trim);
+        if gate_input > settings.gate_threshold {
+            self.gate = settings.sustain;
+        } else {
+            self.gate = clear_subnormal(self.gate * (1.0 - settings.gate_release));
+        }
         if self.gate < FRAC_PI_2 {
-            1.0 - s.gate_ratio + self.gate.sin() * s.gate_ratio
+            1.0 - settings.gate_ratio + self.gate.sin() * settings.gate_ratio
         } else {
             1.0
         }
     }
 }
+
 impl Dynamics<8> for Pop {
     type Settings = Settings;
 
+    // Keep the input guard below the detector floor, even at low thresholds.
+    const HIGH_GAIN: bool = true;
+
     fn prepare<const N: usize>(&mut self, sample_rate: f64, params: &[f32; 8]) -> Settings {
-        let &[
+        let [
             threshold,
             ratio,
             attack,
@@ -97,20 +172,97 @@ impl Dynamics<8> for Pop {
             gate_ratio,
             sustain,
             gate_release,
-        ] = params;
-        let scale = crate::math::scale(sample_rate);
-        Settings {
-            compressor: Compression::new(threshold, attack, release, scale),
-            comp_ratio: 1.0 - (1.0 - f64::from(ratio)).powf(2.0),
-            gate_thresh: f64::from(gate).powf(4.0),
-            gate_ratio: 1.0 - (1.0 - f64::from(gate_ratio)).powf(2.0),
-            gate_sustain: FRAC_PI_2 * (f64::from(sustain) + 1.0).powf(4.0),
-            gate_release: 1.0 / ((f64::from(gate_release).powf(5.0) * 500000.0 + 500.0) * scale),
+        ] = params.map(f64::from);
+        Settings::new(
+            [threshold, ratio, attack, release],
+            [gate, gate_ratio, sustain, gate_release],
+            crate::math::scale(sample_rate),
+        )
+    }
+
+    fn process<const N: usize>(&mut self, mut dry: [f64; N], settings: &Settings) -> [f64; N] {
+        let gate = self.process_band(&mut dry, 1., settings);
+        dry.map(|sample| sample * gate)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_input_guard_cannot_open_a_gate_or_start_compression() {
+        let mut pop = Pop::default();
+        let settings = Settings::new([0., 1., 0., 1.], [1e-8, 1., 0., 0.], 1.);
+        let guard = noise::high_gain_denormal(0., u32::MAX);
+        for _ in 0..8192 {
+            pop.process([guard; 2], &settings);
+        }
+        assert_eq!(pop.compressor.0, [1.; 2]);
+        assert!(pop.gate < 1e-6);
+        pop.process([noise::DENORMAL_THRESHOLD; 2], &settings);
+        assert!(pop.compressor.0[0] < 1.);
+        assert_eq!(pop.gate, settings.sustain);
+        let disabled = Settings::new([1.; 4], [0., 1., 0., 0.], 1.);
+        assert_eq!(pop.process_band(&mut [guard; 2], 1., &disabled), 1.);
+    }
+
+    #[test]
+    fn both_envelopes_finish_decaying_before_they_stall() {
+        let mut pop = Pop::default();
+        let settings = Settings::new([0., 1., 0., 1.], [1., 1., 0., 0.], 1.);
+        for _ in 0..400_000 {
+            pop.process([0.125, -0.25], &settings);
+        }
+        assert_eq!(pop.compressor.0, [0.; 2]);
+        assert_eq!(pop.gate, 0.);
+        let gain = pop.process_band(&mut [2., 1.], 1., &settings);
+        assert_eq!(gain, 1.);
+        pop.process([0., 0.], &settings);
+        assert_eq!(pop.compressor.0, [settings.compressor.release; 2]);
+    }
+
+    #[test]
+    fn the_stereo_link_stops_at_the_other_gain() {
+        for (low, expected) in [(0.9, 0.9), (0.5, 0.75), (1., 1.)] {
+            let mut left = Compressor([1., low]);
+            let mut right = Compressor([low, 1.]);
+            left.link(0.25);
+            right.link(0.25);
+            assert_eq!(left.0, [expected, low]);
+            assert_eq!(right.0, [low, expected]);
         }
     }
-    fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {
-        let gains = self.compressor.gains(dry, &s.compressor);
-        let gate = self.gate_gain(peak(dry), s);
-        std::array::from_fn(|i| dry[i] * (1.0 - s.comp_ratio + gains[i] * s.comp_ratio) * gate)
+
+    #[test]
+    fn a_threshold_crossing_cannot_start_an_attack_during_release() {
+        for scale in [1., crate::math::scale(192_000.)] {
+            let settings = Compression::new([0.5, 1., 0., 1.], scale);
+            let above = f64::from(0.0625_f32.next_up());
+            let mut a = Compressor::default();
+            let mut b = Compressor::default();
+            a.process([above, 0.03125], &settings, 1.);
+            b.process([0.03125, above], &settings, 1.);
+            assert!(a.0[0] < 1. && a.0[0] > 0.999999);
+            assert_eq!(a.0[0], a.0[1]);
+            let mut previous = a.0[0];
+            for _ in 0..4096 {
+                a.process([0.03125, -0.03125], &settings, 1.);
+                b.process([-0.03125, 0.03125], &settings, 1.);
+                assert_eq!(a.0, b.0);
+                assert!(a.0[0] >= previous && a.0[0] <= 1.);
+                previous = a.0[0];
+            }
+        }
+    }
+
+    #[test]
+    fn the_mono_detector_never_pulls_toward_a_second_channel() {
+        let settings = Compression::new([0.5, 1., 0., 1.], 1.);
+        let mut processor = Compressor([1., 0.]);
+        assert_eq!(processor.process([0.03125], &settings, 1.), [0.03125]);
+        let [sample] = processor.process([-0.5], &settings, 1.);
+        let expected = 1.0 - settings.attack + (settings.threshold / 0.5) * settings.attack;
+        assert_eq!(sample, -0.5 * expected);
     }
 }

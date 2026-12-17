@@ -9,6 +9,12 @@ pub(super) fn applies(name: &str) -> bool {
         "Dynamics"
             | "DynamicsMono"
             | "CStrip"
+            | "Pop3"
+            | "Pop3Mono"
+            | "StoneFireComp"
+            | "ConsoleXPre"
+            | "ConsoleXChannel"
+            | "ConsoleXBuss"
             | "Logical4"
             | "PointyGuitar"
             | "PunchyGuitar"
@@ -45,6 +51,15 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             }
             Ok(())
         }
+        "Pop3" | "Pop3Mono" => pop_band(name, source, "pop", ""),
+        "StoneFireComp" | "ConsoleXPre" | "ConsoleXChannel" | "ConsoleXBuss" => {
+            pop_band(name, source, "fire", "F")?;
+            pop_band(name, source, "stone", "S")
+        }
+        "Compresaturator" => {
+            empty_window(source, "L", "in1")?;
+            empty_window(source, "R", "in2")
+        }
         "Logical4" => logical(source),
         "Smooth" => smooth(source),
         "Preponderant" => balance(source),
@@ -73,6 +88,115 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+// Check the level separately from the threshold used to calculate
+// gain. A zero gate threshold still responds to any nonzero level.
+fn pop_band(name: &str, source: &mut String, band: &str, id: &str) -> io::Result<()> {
+    let mono = name == "Pop3Mono";
+    let input = if band == "pop" { "inputSample" } else { band };
+    let gain = format!("{band}Comp");
+    if !mono {
+        stereo_link(name, source, &gain, &format!("comp{id}Attack"))?;
+    }
+    let channels: &[&str] = if mono { &[""] } else { &["L", "R"] };
+    for side in channels {
+        let level = format!("fabs({input}{side})");
+        let attack = format!("{level} > comp{id}Thresh");
+        replace(
+            name,
+            source,
+            &attack,
+            1,
+            &format!("{attack} && {level}>=1.18e-23"),
+        )?;
+        let g = format!("{gain}{side}");
+        let clamp = format!("{g} = fmax(fmin({g},1.0),0.0);");
+        replace(
+            name,
+            source,
+            &clamp,
+            1,
+            &format!("{clamp} if ({g}<std::numeric_limits<double>::min()) {g}=0.;"),
+        )?;
+        if name != "StoneFireComp" {
+            let open = format!("{level} > gate{id}Thresh");
+            replace(
+                name,
+                source,
+                &open,
+                1,
+                &format!("{open} && (gate{id}Thresh==0. || {level}>=1.18e-23)"),
+            )?;
+        }
+    }
+    if name != "StoneFireComp" {
+        let gate = format!("{band}Gate");
+        replace(
+            name,
+            source,
+            &format!("if ({gate} < 0.0)"),
+            1,
+            &format!("if ({gate} < std::numeric_limits<double>::min())"),
+        )?;
+    }
+    Ok(())
+}
+
+// Keep both original comparisons. A step stops at the other gain,
+// so the second comparison cannot reverse the first one.
+fn stereo_link(name: &str, source: &mut String, gain: &str, attack: &str) -> io::Result<()> {
+    for (side, other) in [('L', 'R'), ('R', 'L')] {
+        let high = format!("{gain}{side}");
+        let low = format!("{gain}{other}");
+        let test = format!("if ({high} > {low})");
+        replace(
+            name,
+            source,
+            &format!("{test} {high} -= ({high} * {attack});"),
+            1,
+            &format!("{test} {high} = fmax({low}, {high} - ({high} * {attack}));"),
+        )?;
+    }
+    Ok(())
+}
+
+// The corrected reference still uses the original signed taps and
+// mirror buffer. Its two removal sites handle fixed and shrinking widths.
+fn empty_window(source: &mut String, channel: &str, input: &str) -> io::Result<()> {
+    let name = "Compresaturator";
+    let width = format!("lastWidth{channel}");
+    let pad = format!("padFactor{channel}");
+    let filled = format!("filled{channel}");
+    let idle = format!("idle{channel}");
+    let release = format!("if (bridgerectifier < 0.01) {pad} *= 0.9999;");
+    replace(
+        name,
+        source,
+        &release,
+        1,
+        &format!("const bool quiet{channel}=bridgerectifier < 0.01; {release}"),
+    )?;
+    let subtract = format!("{pad} -= d{channel}[dCount+{width}];");
+    replace(
+        name,
+        source,
+        &subtract,
+        2,
+        &format!("if ({filled}>={width}) {subtract}"),
+    )?;
+    let floor = format!("if ({pad} < 0) {pad} = 0;");
+    let retire = format!(
+        "{floor}
+         {filled}=std::min({width},{filled}+1);
+         {idle}=(fabs(*{input})<1.18e-23 || satComp==0. || (quiet{channel} && d{channel}[dCount]==0.)) ?
+             std::min({width},{idle}+1) : 0;
+         soft{channel}=(quiet{channel} || satComp==0.) ? std::min({width},soft{channel}+1) : 0;
+         if ({idle}=={width} || (soft{channel}=={width} && {pad}>{width}*1.e-6)) {{
+            {pad}=0.; {filled}=0;
+         }}"
+    );
+    replace(name, source, &floor, 1, &retire)
 }
 
 // Trigger on the monitored signal, which can differ from the

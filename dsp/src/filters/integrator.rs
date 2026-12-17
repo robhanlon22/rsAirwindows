@@ -108,6 +108,12 @@ impl Stereo {
         })
     }
 
+    pub(crate) fn settle(&mut self) {
+        for i in 0..2 {
+            crate::biquad::settle_pair(&mut self.band[i], &mut self.low[i]);
+        }
+    }
+
     #[inline]
     pub(crate) fn bound<const LIMIT: u16>(&mut self) {
         for i in 0..2 {
@@ -202,6 +208,26 @@ mod tests {
         filters::{Bandpass, Coefficients, Highpass, Lowpass, Section},
         ramp,
     };
+
+    #[test]
+    fn a_muted_buss_filter_settles_with_the_other_channel_active() {
+        let mut state = super::Stereo::default();
+        let t = super::Tuning::from_warped(
+            (std::f64::consts::PI * 350. / 44_100.).tan(),
+            0.51764,
+            super::Pass::High,
+        );
+        state.filter([0.125; 2], t);
+        for _ in 0..32 {
+            for _ in 0..1024 {
+                state.filter([0., 0.125], t);
+                state.bound::<16>();
+            }
+            state.settle();
+        }
+        assert_eq!([state.band[0], state.low[0]], [0., 0.]);
+        assert!(state.low[1].abs() > 0.01);
+    }
 
     #[test]
     fn constant_tunings_reproduce_the_direct_sections() {

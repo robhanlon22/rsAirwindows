@@ -6,6 +6,12 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Output dither** could add a small pulse of noise when a signal faded to zero. On a 32-bit render, that noise could keep a sensitive compressor working after a gate closed. Dither now leaves samples alone when they round to zero. This also applies to processors that dither on a 64-bit render. Check the level after a gate reopens if the next compressor has a very low threshold. The signal can come back much louder. Noise generators and the stepped levels at high Offset in DitherFloat still work.
+
+- **Pop3, StoneFireComp, ConsoleXPre, ConsoleXChannel and ConsoleXBuss** could keep turning both channels down after just one side crossed the compressor threshold. Quiet audio now recovers at the selected release speed. Check levels on existing mixes, especially with fast attacks and slow releases.
+
+- **Pop3, Pop3Mono, StoneFireComp, ConsoleXPre, ConsoleXChannel and ConsoleXBuss** could turn down new audio after silence if you raised a very low compressor threshold. The internal noise that triggered compression could also hold the gates open in Pop3, Pop3Mono and ConsoleX. At a threshold of zero, the gate still opens for any nonzero input to its detector.
+
 - **ToTape7, ToTape8, ToTape9 and their mono versions** could bring back a buzz or a low thump when repeatedly moving Bias away from center or HeadBmp up from zero during silence. The stages now release the old signal on each quiet channel. Turning TapeDrv or Input all the way down also works. Brief changes still preserve the tail.
 
 - **ShortBuss** could turn a loud, steady input into a much louder, one-sided signal at high positive ShortBs. The feedback now preserves polarity, including during overload on the reverse setting. Returning ShortBs to zero also lets the old distortion fade. Positive settings can still raise peaks above full scale.
@@ -150,7 +156,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 - **Holt and Holt2** let the filter decay on a silent channel when Poles briefly reopens the filter. Only the last active pole needs a dry/wet mix.
 - **FastDistance, Ultralight and Ultralight2** start long-idle distance stages at the incoming signal level. Raising Distance after a long break no longer brings back the previous sound.
 - **PhaseNudge** starts at the loaded setting and moves smoothly between the ends of the dial. A return from zero to maximum delay no longer replays old audio.
-- **Compresaturator** keeps compressing at maximum Expand. A full 5,000-sample window now retires the oldest peak before overwriting it.
+- **Compresaturator** could stay much quieter after a high Drive setting, even after silence, quiet background audio or a stretch with Clamp off. Once the loud signal leaves the detector window, it no longer holds the level down. At maximum Expand the 5,000-sample window also retires the oldest peak before overwriting it.
 - **LRConvolve3** lets the gate close after a loud trigger. A silent channel no longer produces a hiss when the other channel carries audio. **ADClip7** fades leftover bass when Enhance closes, including in Clips mode.
 - **DeBess and DeEss** clear residual audio when Filter or Freq closes. **DeBess** now follows the recent signal as Sharp narrows and widens. It also avoids rebuilding the whole detector history for each sample.
 - **DeRez4 and DeRez5** could replay a sound when you brought Bright, Bassis or sample-rate reduction back in. The fix covers a long bypass and repeated brief changes during silence. A slow clock keeps the sample it is holding. DeRez5 takes the first new sample on time when reduction resumes.
@@ -347,7 +353,7 @@ The [three variants](README.md#fork-variants) bring the catalog to 570 standalon
 
 | Effects | What changed |
 | --- | --- |
-| Highpass, Lowpass | Apply 32-bit dither to the filtered output. Previously the dither went into a discarded input sample. The 64-bit path is unchanged. |
+| Highpass, Lowpass | Apply 32-bit dither to the filtered output, preserving zero samples. Previously the dither went into a discarded input sample. The 64-bit path is unchanged. |
 | Shape | Preserve low-pass filter history between buffers so a host block boundary no longer restarts the filter. |
 | Logical4 | The third compressor stage now tracks positive right-channel peaks in the right detector. It previously updated the left detector twice. |
 | Meltdown | Ramp gain smoothly toward each channel's peak. Integer division previously held the initial gain until the peak. Keep denormal noise out of the gain calculation and the wet signal so silence around a quiet peak stays quiet. |

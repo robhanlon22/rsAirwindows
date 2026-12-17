@@ -5,11 +5,11 @@ use crate::{
     Parameter, Precision, air,
     biquad::TransposedState,
     filters::{Coefficients, Feedback, Highpass, Lowpass, kalman, limits::THREE, parametric},
+    linked::pop,
     math, noise,
     propagation::Discontinuity,
     ramp::Ramp,
 };
-use std::f64::consts::FRAC_PI_2;
 
 pub const PARAMETERS: [Parameter; 37] = [
     Parameter::new("Highpas", 0.0),
@@ -60,6 +60,11 @@ struct Cut {
 impl Cut {
     fn retune(&mut self, coefficients: Option<Coefficients>) {
         if let (Some(old), Some(next)) = (self.coefficients, coefficients) {
+            // A closed gate or fader can feed exact silence for many blocks.
+            // Clear stalled integrators once per block before retuning.
+            for state in &mut self.channels {
+                state.settle();
+            }
             Feedback::transfer(old.feedback, next.feedback, &mut self.channels);
         }
         self.coefficients = coefficients;
@@ -132,89 +137,6 @@ impl EqBand {
     }
 }
 
-#[derive(Debug)]
-struct DynamicsSettings {
-    threshold: f64,
-    ratio: f64,
-    attack: f64,
-    release: f64,
-    gate_threshold: f64,
-    gate_ratio: f64,
-    sustain: f64,
-    gate_release: f64,
-}
-
-impl DynamicsSettings {
-    fn new(compressor: [f64; 4], gate: [f64; 4], scale: f64) -> Self {
-        let [threshold, ratio, attack, release] = compressor;
-        let [gate_threshold, gate_ratio, sustain, gate_release] = gate;
-        Self {
-            threshold: threshold.powf(4.0),
-            ratio: 1.0 - (1.0 - ratio).powf(2.0),
-            attack: 1.0 / ((attack.powf(3.0) * 5000.0 + 500.0) * scale),
-            release: 1.0 / ((release.powf(5.0) * 50000.0 + 500.0) * scale),
-            gate_threshold: gate_threshold.powf(4.0),
-            gate_ratio: 1.0 - (1.0 - gate_ratio).powf(2.0),
-            sustain: FRAC_PI_2 * (sustain + 1.0).powf(4.0),
-            gate_release: 1.0 / ((gate_release.powf(5.0) * 500000.0 + 500.0) * scale),
-        }
-    }
-}
-
-#[derive(Debug)]
-struct Dynamics {
-    compression: [f64; 2],
-    gate: f64,
-}
-
-impl Default for Dynamics {
-    fn default() -> Self {
-        Self {
-            compression: [1.0; 2],
-            gate: 1.0,
-        }
-    }
-}
-
-impl Dynamics {
-    // Compress the band and return the gate gain shared with its EQ sends.
-    #[inline(always)]
-    fn process(&mut self, band: &mut [f64; 2], gain: f64, settings: &DynamicsSettings) -> f64 {
-        let peaks = band.map(f64::abs);
-        for (comp, peak) in self.compression.iter_mut().zip(peaks) {
-            if peak > settings.threshold {
-                *comp -= *comp * settings.attack;
-                *comp += settings.threshold / peak * settings.attack;
-            } else {
-                *comp = *comp * (1.0 - settings.release) + settings.release;
-            }
-        }
-        // The second comparison deliberately sees the updated left gain.
-        let [left, right] = &mut self.compression;
-        if *left > *right {
-            *left -= *left * settings.attack;
-        }
-        if *right > *left {
-            *right -= *right * settings.attack;
-        }
-        if peaks[0] > settings.gate_threshold || peaks[1] > settings.gate_threshold {
-            self.gate = settings.sustain;
-        } else {
-            self.gate = (self.gate * (1.0 - settings.gate_release)).max(0.0);
-        }
-        let pad = gain.min(1.0);
-        for (sample, comp) in band.iter_mut().zip(&mut self.compression) {
-            *comp = comp.clamp(0.0, 1.0);
-            *sample *= (1.0 - settings.ratio) * pad + *comp * settings.ratio * gain;
-        }
-        if self.gate < FRAC_PI_2 {
-            1.0 - settings.gate_ratio + self.gate.sin() * settings.gate_ratio
-        } else {
-            1.0
-        }
-    }
-}
-
 #[derive(Debug, Default)]
 struct Splitter {
     air: air::Predictor,
@@ -249,8 +171,8 @@ impl Faders {
 pub struct Block {
     air: air::Tuning,
     range: f64,
-    fire: DynamicsSettings,
-    stone: DynamicsSettings,
+    fire: pop::Settings,
+    stone: pop::Settings,
     top_db: f64,
 }
 
@@ -271,8 +193,8 @@ pub struct Mixer {
     low_mid: EqBand,
     bass: EqBand,
     bands: [Splitter; 2],
-    fire: Dynamics,
-    stone: Dynamics,
+    fire: pop::Pop,
+    stone: pop::Pop,
     faders: Faders,
     top_db: [Discontinuity; 2],
 }
@@ -345,12 +267,12 @@ impl Mixer {
         Block {
             air: air::Tuning::new(scale),
             range: 1.0 - range.powf(2.0) / scale,
-            fire: DynamicsSettings::new(
+            fire: pop::Settings::new(
                 [fc_threshold, fc_ratio, fc_attack, fc_release],
                 [fg_threshold, fg_ratio, fg_sustain, fg_release],
                 scale,
             ),
-            stone: DynamicsSettings::new(
+            stone: pop::Settings::new(
                 [sc_threshold, sc_ratio, sc_attack, sc_release],
                 [sg_threshold, sg_ratio, sg_sustain, sg_release],
                 scale,
@@ -378,12 +300,12 @@ impl Mixer {
         let air = [air_l, air_r].map(|x| x * air_gain);
         let mut fire = [fire_l, fire_r];
         let mut stone = [stone_l, stone_r];
-        let upper_gate = self
-            .fire
-            .process(&mut fire, self.faders.fire.gain(ramp), &block.fire);
-        let lower_gate = self
-            .stone
-            .process(&mut stone, self.faders.stone.gain(ramp), &block.stone);
+        let upper_gate =
+            self.fire
+                .process_band(&mut fire, self.faders.fire.gain(ramp), &block.fire);
+        let lower_gate =
+            self.stone
+                .process_band(&mut stone, self.faders.stone.gain(ramp), &block.stone);
 
         let bands = std::array::from_fn(|i| {
             stone[i] * lower_gate + fire[i] * upper_gate + air[i] * upper_gate
@@ -430,7 +352,7 @@ impl Strip {
 
     #[inline(always)]
     pub fn process(&mut self, [left, right]: [f64; 2], ramp: Ramp, block: &Block) -> [f64; 2] {
-        let input = self.input.process(self.noise.input(left, right));
+        let input = self.input.process(self.noise.high_gain_input(left, right));
         let mix = self
             .mixer
             .mix(input, ramp, block, |bands| self.middle.process(bands));
@@ -446,7 +368,7 @@ impl Strip {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cuts, Dynamics, DynamicsSettings, THREE};
+    use super::{Cuts, THREE};
 
     #[test]
     fn asymmetric_cutoff_automation_keeps_the_parallel_returns_finite() {
@@ -487,19 +409,5 @@ mod tests {
         assert_eq!(cuts.process([0.3, -0.2]), [0.3, -0.2]);
         cuts.tune(0.4, 0.6, THREE[0], 48000.0);
         assert_eq!(cuts.process([0.0, 0.0]), [0.0, 0.0]);
-    }
-
-    #[test]
-    fn compressor_links_the_right_side_after_updating_the_left() {
-        let mut dynamics = Dynamics {
-            compression: [1.0, 0.9],
-            gate: 1.0,
-        };
-        let mut settings = DynamicsSettings::new([1.0; 4], [0.0; 4], 1.0);
-        settings.release = 0.0;
-        settings.attack = 0.25;
-        let mut frame = [0.25, -0.25];
-        dynamics.process(&mut frame, 1.0, &settings);
-        assert_eq!(dynamics.compression, [0.75, 0.675]);
     }
 }

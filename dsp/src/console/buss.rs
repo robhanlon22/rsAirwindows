@@ -73,6 +73,15 @@ impl Cuts {
     }
 
     pub fn tune_x(&mut self, highpass: f32, lowpass: f32, rate: f64) {
+        // The gates and fader can mute the later sections. A check at
+        // the block boundary keeps them from retaining subnormal state.
+        for cut in [&mut self.highpass, &mut self.lowpass] {
+            if cut.engaged {
+                for state in &mut cut.bank.stages {
+                    state.settle();
+                }
+            }
+        }
         self.tune(
             f64::from(highpass),
             1.0 - f64::from(lowpass),

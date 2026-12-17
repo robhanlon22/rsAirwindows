@@ -30,9 +30,9 @@ impl Kernel<37> for State {
         self.cuts.tune_x(params[0], params[1], sample_rate);
         let block = self.mixer.prepare(sample_rate, params);
         for (l, r, ramp) in ramp::frames(left, right) {
-            let input = self
-                .cuts
-                .process_x(buss::Stage::Input, self.noise.input(*l, *r), ramp);
+            let input =
+                self.cuts
+                    .process_x(buss::Stage::Input, self.noise.high_gain_input(*l, *r), ramp);
             let decoded = input.map(|x| curve::power_decode(x) * 1.618033988749895);
             let mixed = self.mixer.process_buss(decoded, ramp, &block, |bands| {
                 self.cuts.process_x(buss::Stage::Middle, bands, ramp)
@@ -41,4 +41,9 @@ impl Kernel<37> for State {
             [*l, *r] = self.noise.dither_both(filtered, precision);
         }
     }
+}
+
+#[test]
+fn the_filter_settles_after_the_fader_closes() {
+    airwindows_validation::checks::assert_console_x_fade::<State>();
 }

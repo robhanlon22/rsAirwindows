@@ -675,6 +675,10 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
             "inputSampleL = fpd * 1.18e-17;",
             "inputSampleL = fpd * 1.18e-37;",
         )],
+        "Pop3Mono" => &[(
+            "inputSample = fpd * 1.18e-17;",
+            "inputSample = fpd * 1.18e-37;",
+        )],
         "RingModulatorMono" => &[("inputSample = fpd * 1.18e-17;", "inputSample = 0.0;")],
         "Highpass2" | "Lowpass2" => &[(
             "if (iirAmount < 0.0000001)",
@@ -745,6 +749,11 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         | "ZOutputStage"
         | "ZAcidLowpass"
         | "Cabs"
+        | "Pop3"
+        | "StoneFireComp"
+        | "ConsoleXPre"
+        | "ConsoleXChannel"
+        | "ConsoleXBuss"
         | "Dynamics3"
         | "ConsoleX3"
         | "Density"

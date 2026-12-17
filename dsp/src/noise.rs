@@ -159,7 +159,9 @@ pub fn decorrelate(left: u32, right: &mut u32) {
 #[inline]
 fn dither_scale(sample: f64) -> f64 {
     let shift = exponent(sample) + 62;
-    if shift > 1023 {
+    // frexp returns exponent zero for a silent sample. Treating that
+    // as a unit-scale signal makes a closed gate louder as it decays.
+    if sample == 0.0 || shift > 1023 {
         return 0.0;
     }
     f64::from_bits(((shift + 1023) as u64) << 52)
@@ -169,9 +171,12 @@ fn dither_scale(sample: f64) -> f64 {
 /// a small positive draw can otherwise turn the largest float into infinity.
 #[inline]
 pub fn float_dither_scale(sample: f64) -> f64 {
-    let rounded = sample as f32;
-    if rounded.abs() < f32::MAX {
-        dither_scale(f64::from(rounded))
+    let rounded = (sample as f32).abs();
+    if rounded > 0. && rounded < f32::MAX {
+        // Every nonzero f32, even a subnormal, converts to a normal f64.
+        // Retain its exponent and add 63 (one for frexp, 62 for dither).
+        let exponent = f64::from(rounded).to_bits() & f64::INFINITY.to_bits();
+        f64::from_bits(exponent + (63_u64 << 52))
     } else {
         0.0
     }
@@ -349,7 +354,7 @@ mod tests {
         for biased in 0..=254u32 {
             for fraction in [0, 1, 0x123456, 0x7ffffe, 0x7fffff] {
                 let x = f64::from(f32::from_bits((biased << 23) | fraction));
-                let scale = if x == f64::from(f32::MAX) {
+                let scale = if x == 0. || x == f64::from(f32::MAX) {
                     0.0
                 } else {
                     2.0_f64.powi(exponent(x) + 62)
@@ -358,11 +363,35 @@ mod tests {
                 assert_eq!(float_dither_scale(-x), scale);
             }
         }
-        for x in [f64::from_bits(1), f64::MIN_POSITIVE, 0., 0.125, 1., 1e200] {
+        for x in [f64::from_bits(1), f64::MIN_POSITIVE, 0.125, 1., 1e200] {
             assert_eq!(dither_scale(x), 2.0_f64.powf(f64::from(exponent(x) + 62)));
         }
         assert_eq!(dither_scale(f64::MAX), 0.);
         assert_eq!(float_dither_scale(f64::MAX), 0.);
+    }
+
+    #[test]
+    fn output_dither_preserves_zero_and_the_next_random_draw() {
+        let tiny = f64::from(f32::from_bits(1)) * 0.25;
+        for x in [0., -0., tiny, -tiny] {
+            assert_eq!(float_dither_scale(x), 0.);
+            let mut y = x;
+            dither(&mut y, 123_456_789, 5.5e-36);
+            assert_eq!(x, y);
+        }
+        for precision in [crate::Precision::Single, crate::Precision::Double] {
+            let mut actual = Stereo::default();
+            let mut reference = Stereo::default();
+            for _ in 0..4096 {
+                assert_eq!(actual.dither_both([0.; 2], precision), [0.; 2]);
+                reference.advance();
+            }
+            let probe = [0.125, -0.25];
+            assert_eq!(
+                actual.dither_both(probe, precision),
+                reference.dither_both(probe, precision)
+            );
+        }
     }
 
     #[test]

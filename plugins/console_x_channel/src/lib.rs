@@ -30,3 +30,8 @@ impl Kernel<37> for State {
         }
     }
 }
+
+#[test]
+fn the_filter_settles_after_the_fader_closes() {
+    airwindows_validation::checks::assert_console_x_fade::<State>();
+}

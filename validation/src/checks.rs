@@ -43,6 +43,35 @@ pub fn check_storage(desc: &Descriptor, measure: impl FnOnce(&mut dyn FnMut())) 
     });
 }
 
+/// Excite the ConsoleX output high-pass, close the fader, and check
+/// the last block before host conversion can hide a stalled filter.
+///
+/// # Panics
+/// Panics if any output sample survives the 65,536-frame decay.
+pub fn assert_console_x_fade<T: airwindows_dsp::Kernel<37>>() {
+    use airwindows_dsp::{Precision, console::x};
+    let mut strip = T::default();
+    let mut settings = x::PARAMETERS.map(|p| p.default);
+    settings[0] = 1.;
+    strip.render(
+        Precision::Double,
+        44_100.,
+        &settings,
+        &mut [0.125],
+        &mut [-0.125],
+    );
+    settings[36] = 0.;
+    strip.render(Precision::Double, 44_100., &settings, &mut [0.], &mut [0.]);
+    let mut left = [0.; 1024];
+    let mut right = left;
+    for _ in 0..64 {
+        left.fill(0.);
+        right.fill(0.);
+        strip.render(Precision::Double, 44_100., &settings, &mut left, &mut right);
+    }
+    assert!(left.into_iter().chain(right).all(|x| x == 0.));
+}
+
 /// Alternate two short blocks after one stereo impulse. Measure the
 /// second half of the response inside the kernel, before host conversion.
 ///

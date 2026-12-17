@@ -124,15 +124,7 @@ impl Gain {
             return;
         }
         let frame = self.noise.input(*l, *r).map(|x| x * gain);
-        let output = self.noise.output(frame, precision);
-        // Dither at the exponent of zero can make a fade louder again.
-        [*l, *r] = std::array::from_fn(|ch| {
-            if precision.is_single() && frame[ch] as f32 == 0. {
-                0.
-            } else {
-                output[ch]
-            }
-        });
+        [*l, *r] = self.noise.output(frame, precision);
     }
 }
 
