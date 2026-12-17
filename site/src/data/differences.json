@@ -2094,12 +2094,6 @@
       "Holt",
       "Holt2",
       "Lowpass2",
-      "ToTape7",
-      "ToTape7Mono",
-      "ToTape8",
-      "ToTape8Mono",
-      "ToTape9",
-      "ToTape9Mono",
       "Ultralight",
       "Ultralight2",
       "XBandpass",
@@ -3529,5 +3523,46 @@
       "ShortBuss"
     ],
     "note": "Returning ShortBs to zero could leave audible distortion for several seconds. The earlier coloration now fades quickly around center."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "ToTape7",
+      "ToTape7Mono"
+    ],
+    "note": "Moving Bias in and out of center or toggling HeadBmp during silence could bring back a buzz or a low thump. Old audio now fades on each quiet channel, including when TapeDrv is at zero."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "ToTape8",
+      "ToTape8Mono",
+      "ToTape9",
+      "ToTape9Mono"
+    ],
+    "note": "Moving Bias in and out of center or toggling HeadBmp during silence could bring back a buzz or a low thump. Old audio now fades on each quiet channel, including when Input is at zero."
+  },
+  {
+    "records": [
+      "U073"
+    ],
+    "effects": [
+      "TapeHack2",
+      "ToTape9",
+      "ToTape9Mono",
+      "ConsoleHPre",
+      "ConsoleHChannel",
+      "ConsoleHBuss",
+      "ConsoleX2Pre",
+      "ConsoleX2Channel",
+      "ConsoleX2Buss"
+    ],
+    "note": "Returning to a higher sample rate in the Rust processor without a reset could replay a few old samples. The longer averages now start from recent audio. AU and VST3 already reset on a rate change."
   }
 ]
