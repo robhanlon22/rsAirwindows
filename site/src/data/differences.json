@@ -1111,12 +1111,15 @@
   },
   {
     "records": [
-      "U110"
+      "U110",
+      "U138"
     ],
     "effects": [
-      "SoftClock"
+      "SoftClock",
+      "SoftClock2",
+      "SoftClock3"
     ],
-    "note": "The clock handles a beat count of zero."
+    "note": "Count zero now starts without a downbeat accent, including when you turn it down from another pattern."
   },
   {
     "records": [
@@ -2254,5 +2257,27 @@
       "kWoodRoom"
     ],
     "note": "Returning Positin to an earlier setting after a long rest no longer repeats the last reflection."
+  },
+  {
+    "records": [
+      "U139"
+    ],
+    "effects": [
+      "SoftClock",
+      "SoftClock2",
+      "SoftClock3"
+    ],
+    "note": "After a pulse fades to silence, the oscillator stops before very small numbers can slow down processing."
+  },
+  {
+    "records": [
+      "U140"
+    ],
+    "effects": [
+      "SoftClock",
+      "SoftClock2",
+      "SoftClock3"
+    ],
+    "note": "Subdivisions keep time with one another. At 120 BPM, seven pulses with Tuple 7 take the same time as four with Tuple 4."
   }
 ]
