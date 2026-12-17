@@ -25,6 +25,13 @@ pub struct TransposedState {
 }
 
 impl TransposedState {
+    /// Attenuate both delays together to preserve the filter phase.
+    #[inline]
+    pub(crate) fn decay(&mut self, gain: f64) {
+        self.z1 = crate::noise::flush_tiny(self.z1 * gain);
+        self.z2 = crate::noise::flush_tiny(self.z2 * gain);
+    }
+
     #[inline]
     pub fn filter(&mut self, input: f64, coefficients: Coefficients) -> f64 {
         self.filter_with(input, coefficients, std::convert::identity)

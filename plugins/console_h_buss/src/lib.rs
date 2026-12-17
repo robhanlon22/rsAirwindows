@@ -14,6 +14,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
+    silence: airwindows_dsp::stages::StereoSilence,
     cuts: buss::Cuts,
     eq: h::SmoothEq,
     compressor: buss::Compressor,
@@ -31,7 +32,9 @@ impl Kernel<8> for State {
     ) {
         let [high, mid, low, threshold, lowpass, highpass, pan, fader] = params.map(f64::from);
         self.cuts.tune_h(highpass, lowpass, sample_rate);
-        self.eq.tune([high, mid, low], sample_rate, left.len());
+        let quiet = self.silence.count_block([left, right]);
+        self.eq
+            .tune([high, mid, low], sample_rate, left.len(), quiet);
         let scale = math::scale(sample_rate);
         self.compressor.prepare(threshold, scale);
         self.output.prepare(pan, fader, scale);

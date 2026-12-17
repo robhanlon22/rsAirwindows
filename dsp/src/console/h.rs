@@ -4,7 +4,7 @@ use super::x2::Dynamics;
 use crate::{
     biquad::TransposedState,
     filters::{Coefficients, Lowpass, crush},
-    stages::Idle,
+    stages::{DampedIdle, Resume, release_gain},
 };
 
 #[derive(Debug, Default)]
@@ -36,21 +36,35 @@ impl Crossover {
 /// Two passes of the three-band mix, with biquads first and one-poles second.
 #[derive(Debug, Default)]
 pub struct SmoothEq {
-    idle: Idle,
+    idle: DampedIdle,
     high: Crossover,
     low: Crossover,
     gains: [f64; 3],
 }
 
 impl SmoothEq {
-    pub fn tune(&mut self, gains: [f64; 3], rate: f64, frames: usize) {
+    pub fn tune(&mut self, gains: [f64; 3], rate: f64, frames: usize, quiet: [usize; 2]) {
         self.gains = gains.map(|control| {
             let x = (control - 0.5) * 2.0;
             1.0 + x * x.abs() * x.abs()
         });
-        if self.idle.resumed(self.gains != [1.0; 3], frames) {
-            self.high = Crossover::default();
-            self.low = Crossover::default();
+        match self.idle.advance(self.gains != [1.0; 3], frames, quiet) {
+            Resume::Reset => {
+                self.high = Crossover::default();
+                self.low = Crossover::default();
+            }
+            Resume::Release(missed) => {
+                for (ch, frames) in missed.into_iter().enumerate() {
+                    if frames > 0 {
+                        let gain = release_gain(frames);
+                        for band in [&mut self.high, &mut self.low] {
+                            band.poles[ch].decay(gain);
+                            band.tail[ch] = crate::noise::flush_tiny(band.tail[ch] * gain);
+                        }
+                    }
+                }
+            }
+            Resume::Hold => {}
         }
         if self.gains != [1.0; 3] {
             self.high.tune(4000.0 / rate);
@@ -83,14 +97,14 @@ impl SmoothEq {
 pub struct Equalizer {
     smooth: SmoothEq,
     bands: crush::Bank<4>,
-    crush_idle: Idle,
+    crush_idle: DampedIdle,
     blend: f64,
 }
 
 impl Equalizer {
     /// The H strips share three smooth gains, a crossfade, then four
     /// frequency, drive and crush triples in descending frequency order.
-    pub fn prepare(&mut self, controls: [f64; 16], rate: f64, frames: usize) {
+    pub fn prepare(&mut self, controls: [f64; 16], rate: f64, frames: usize, quiet: [usize; 2]) {
         let [
             high,
             mid,
@@ -120,6 +134,7 @@ impl Equalizer {
             ],
             rate,
             frames,
+            quiet,
         );
     }
 
@@ -130,10 +145,13 @@ impl Equalizer {
         bands: [[f64; 3]; 4],
         rate: f64,
         frames: usize,
+        quiet: [usize; 2],
     ) {
-        self.smooth.tune(gains, rate, frames);
-        if self.crush_idle.resumed(blend > 0.0, frames) {
-            self.bands = crush::Bank::default();
+        self.smooth.tune(gains, rate, frames, quiet);
+        match self.crush_idle.advance(blend > 0.0, frames, quiet) {
+            Resume::Reset => self.bands = crush::Bank::default(),
+            Resume::Release(missed) => self.bands.release(missed),
+            Resume::Hold => {}
         }
         self.blend = blend;
         if blend == 0.0 {
@@ -179,7 +197,7 @@ mod tests {
         let dynamics = Dynamics::new(1.0, 0.5, 0.5, 0.5, 1.0);
         for i in 0..1536 {
             let cutoff = f64::from(i % 2);
-            eq.tune([1.0; 3], 1.0, [[cutoff, 1.0, 0.5]; 4], 44100.0, 1);
+            eq.tune([1.0; 3], 1.0, [[cutoff, 1.0, 0.5]; 4], 44100.0, 1, [0; 2]);
             let input = if i == 0 { [1e-8, -1e-8] } else { [0.0; 2] };
             let output = eq.process(input, input, &dynamics);
             assert!(output.iter().all(|x| x.abs() < 0.0001), "sample {i}");
@@ -191,7 +209,7 @@ mod tests {
         let mut eq = Equalizer::default();
         let dynamics = Dynamics::new(1.0, 0.5, 0.5, 0.5, 1.0);
         let mut process = |blend, input| {
-            eq.tune([0.5; 3], blend, [[0.5; 3]; 4], 44100.0, 1);
+            eq.tune([0.5; 3], blend, [[0.5; 3]; 4], 44100.0, 1, [0; 2]);
             eq.process(input, input, &dynamics)
         };
         let first = process(1.0, [1.0, 0.0]);
@@ -200,5 +218,33 @@ mod tests {
         let resumed = process(1.0, [0.0; 2]);
         assert_ne!(resumed[0], 0.0);
         assert_eq!(resumed[1], 0.0);
+    }
+
+    #[test]
+    fn short_crossfades_also_age_the_quantizer_hold() {
+        let mut eq = Equalizer::default();
+        let dynamics = Dynamics::new(1., 0.5, 0.5, 0.5, 1.);
+        let mut silence = crate::stages::StereoSilence::default();
+        let mut run = |frames, blend, input| {
+            let quiet = silence.count_block([&[input; 1024][..frames], &[-input; 1024][..frames]]);
+            let mut bands = [[0.5, 0., 0.5]; 4];
+            bands[3] = [0., 1., 1.];
+            eq.tune([0.5; 3], blend, bands, 44_100., frames, quiet);
+            let mut peak = 0f64;
+            for _ in 0..frames {
+                let dry = [input, -input];
+                for y in eq.process(dry, dry, &dynamics) {
+                    assert!(y.is_finite());
+                    peak = peak.max(y.abs());
+                }
+            }
+            peak
+        };
+        run(1024, 1., 0.125);
+        for _ in 0..64 {
+            run(1024, 0., 0.);
+            run(1, 1., 0.);
+        }
+        assert!(run(1024, 1., 0.) < 1e-5);
     }
 }

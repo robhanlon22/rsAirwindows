@@ -128,6 +128,33 @@ impl Idle {
     }
 }
 
+/// A short delay line or FIR has no useful tap older than the
+/// silence hold. Clear it once when a bypass would retain those taps.
+/// An active channel continues to advance its own history.
+#[derive(Debug, Default)]
+pub struct TapIdle {
+    idle: Idle,
+    armed: [bool; 2],
+}
+
+impl TapIdle {
+    /// Return the channels to clear before this block. The first
+    /// active block after a long bypass always clears both channels.
+    #[must_use]
+    #[inline]
+    pub fn retire(&mut self, active: bool, frames: usize, quiet: [usize; 2]) -> [bool; 2] {
+        let reset = self.idle.resumed(active, frames);
+        if active {
+            for (armed, elapsed) in self.armed.iter_mut().zip(quiet) {
+                *armed = elapsed < frames || (!reset && *armed);
+            }
+            [reset; 2]
+        } else {
+            std::array::from_fn(|ch| quiet[ch] > 0 && std::mem::take(&mut self.armed[ch]))
+        }
+    }
+}
+
 /// A short gap keeps live signal history. Only the portion beyond the
 /// ordinary tail counts toward the quiet channel's release.
 #[derive(Debug, Default)]
@@ -559,5 +586,30 @@ mod tests {
                 at += 1;
             });
         }
+    }
+
+    #[test]
+    fn short_taps_retire_once_per_quiet_channel() {
+        let mut taps = super::TapIdle::default();
+        let mut silence = super::StereoSilence::default();
+        let mut run = |active, n, left, right| {
+            let quiet = silence.count_block([&[left; 1024][..n], &[right; 1024][..n]]);
+            taps.retire(active, n, quiet)
+        };
+        let keep = [false; 2];
+        assert_eq!(run(true, 1, 0.25, -0.25), keep);
+        assert_eq!(run(false, 1024, 0., -0.25), keep);
+        assert_eq!(run(true, 1, 0., -0.25), keep);
+        assert_eq!(run(false, 1023, 0., -0.25), keep);
+        assert_eq!(run(false, 1, 0., -0.25), [true, false]);
+        assert_eq!(run(true, 1, 0., -0.25), keep);
+        assert_eq!(run(false, 1024, 0., -0.25), keep);
+        // Live input arms the cleared channel again. A full bypass
+        // must also retire the taps when neither channel is quiet.
+        assert_eq!(run(true, 1, 0.25, -0.25), keep);
+        for _ in 0..2 {
+            assert_eq!(run(false, 1024, 0.25, -0.25), keep);
+        }
+        assert_eq!(run(true, 1, 0.25, -0.25), [true; 2]);
     }
 }
