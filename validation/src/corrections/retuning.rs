@@ -21,10 +21,13 @@ pub(super) enum Filter {
     Svf,
     Feedback,
     MidBump,
+    HeadBump,
 }
 
 pub(super) fn filter(name: &str) -> Option<Filter> {
     match name {
+        "DubSub2" | "ToTape7" | "ToTape8" | "ToTape9" | "ToTape7Mono" | "ToTape8Mono"
+        | "ToTape9Mono" => Some(Filter::HeadBump),
         "MidBump" | "ConsoleR" | "ConsoleRMono" => Some(Filter::MidBump),
         "Isolator2" | "Isolator3" => Some(Filter::Isolator),
         "ConsoleHBuss" | "ConsoleXBuss" => Some(Filter::Console),
@@ -55,6 +58,7 @@ impl Filter {
             Self::Shelves => shelves(name, source, &mut setup)?,
             Self::Holt => return holt::apply(name, source),
             Self::Svf => return svf::apply(name, source),
+            Self::HeadBump => return head_bump(name, source),
             Self::MidBump => return mid_bump::apply(name, source),
             Self::Feedback => return feedback::apply(name, source),
             Self::Driven => return driven::apply(name, source),
@@ -330,5 +334,49 @@ fn preponderant(name: &str, source: &mut String, setup: &mut String) -> io::Resu
             replace(name, source, &old, 1, &new)?;
         }
     }
+    Ok(())
+}
+
+// Keep the original coefficient math. Decode the two integrators from
+// each prior band-pass and re-encode them using the new center frequency.
+fn head_bump(name: &str, source: &mut String) -> io::Result<()> {
+    let start = unique_offset(name, source, "hdbA[hdb_freq] =")?;
+    let last = "hdbB[hdb_b2] = (1.0 - K / hdbB[hdb_reso] + K * K) * norm;";
+    let end = unique_offset(name, source, last)? + last.len();
+    check_occurrences(name, source, "oldHeadA", 0)?;
+    let mut save = String::new();
+    let mut restore = String::new();
+    for bank in ["A", "B"] {
+        writeln!(
+            save,
+            "const double oldHead{bank} = hdb{bank}[hdb_freq], gain{bank} = hdb{bank}[hdb_a0];"
+        )
+        .expect("write string");
+        writeln!(
+            restore,
+            r"
+        if (gain{bank} > 0.0 && oldHead{bank} != hdb{bank}[hdb_freq]) {{
+            const double before = tan(M_PI * oldHead{bank});
+            const double after = tan(M_PI * hdb{bank}[hdb_freq]);
+            auto moveHead = [&](double &x, double &y) {{
+                const double band = (x-y)*before/(2.0*gain{bank});
+                const double low = -(x+y)/(2.0*gain{bank});
+                x = hdb{bank}[hdb_a0]*(band/after-low);
+                y = -hdb{bank}[hdb_a0]*(band/after+low);
+            }};"
+        )
+        .expect("write string");
+        let sides = if name.ends_with("Mono") { "L" } else { "LR" };
+        for side in sides.chars() {
+            writeln!(
+                restore,
+                "            moveHead(hdb{bank}[hdb_s{side}1], hdb{bank}[hdb_s{side}2]);"
+            )
+            .expect("write string");
+        }
+        restore.push_str("        }\n");
+    }
+    source.insert_str(end, &restore);
+    source.insert_str(start, &save);
     Ok(())
 }

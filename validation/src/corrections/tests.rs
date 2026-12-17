@@ -410,11 +410,16 @@ fn hold_preserves_the_original_ramp_and_requires_both_precisions() {
 #[test]
 fn mono_tape_keeps_the_drive_before_emphasis() {
     let drive = "inputSampleL *= inputGain;";
-    let original = format!("{drive}\n//begin Left\n\t\t{drive}");
+    let head = "hdbA[hdb_freq] = hz;\nhdbB[hdb_b2] = (1.0 - K / hdbB[hdb_reso] + K * K) * norm;";
+    let original = format!("{head}\n{drive}\n//begin Left\n\t\t{drive}");
     let mut corrected = original.clone();
     correct_au("ToTape9Mono", &mut corrected).expect("duplicate gain");
-    assert_eq!(corrected, format!("{drive}\n//begin Left"));
+    assert!(corrected.ends_with(&format!("{drive}\n//begin Left")));
+    assert_eq!(corrected.matches("moveHead(hdb").count(), 2);
+    assert!(!corrected.contains("hdb_sR"));
     assert!(correct_au("ToTape9Mono", &mut corrected).is_err());
+    let mut duplicate_drive = format!("{original}\n//begin Left\n\t\t{drive}");
+    assert!(correct_au("ToTape9Mono", &mut duplicate_drive).is_err());
     assert!(correct_au("ToTape9Mono", &mut original.repeat(2)).is_err());
 }
 
