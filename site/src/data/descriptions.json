@@ -61,7 +61,7 @@
   "C5RawBuss": "Expands the combined peaks of encoded tracks and lets you remove a slowly drifting offset.",
   "C5RawChannel": "Rounds track peaks and shapes fast transitions, with a control for low-frequency drift.",
   "CStrip": "Gates the input before the high-pass filter, compressor and three-band EQ. TimeLag delays the signal before the low-pass filter.",
-  "CStrip2": "Filters the signal before compression, then shapes it with three tone bands and a saturating output stage.",
+  "CStrip2": "LowCap and HiCap filter the signal before compression. The three tone bands follow the compressor and Output can add saturation.",
   "Cabs": "Simulates guitar cabinets with adjustable size, room level and off-axis response.",
   "Cabs2": "Uses phase shifts between high-pass and low-pass filters to voice a guitar cabinet.",
   "Calibre": "Gives tracks a steely preamp tone that can cancel bass at high personality settings.",

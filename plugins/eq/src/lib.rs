@@ -30,7 +30,9 @@ impl Kernel<8> for State {
         let tone = Tone::new(rate, [treble, mid, bass], high, low);
         let cuts = Cuts::new(rate, lowpass, highpass, output);
         let quiet = self.silence.count_block([left, right]);
-        let channels = self.filters.prepare(&cuts, &tone, left.len(), quiet);
+        let channels = self
+            .filters
+            .prepare(&cuts, &tone, self.bank, left.len(), quiet);
         for (l, r) in left.iter_mut().zip(right) {
             self.bank ^= 1;
             let input = self.noise.input(*l, *r);
@@ -44,6 +46,31 @@ impl Kernel<8> for State {
                 channel.lowpass(sample, self.bank, &cuts)
             });
             [*l, *r] = self.noise.output(frame, precision);
+        }
+    }
+}
+
+#[test]
+fn lowpass_can_miss_the_same_bank_across_many_short_gaps() {
+    for precision in [Precision::Single, Precision::Double] {
+        let mut eq = State::default();
+        let mut render = |lowpass, l: &mut [f64], r: &mut [f64]| {
+            let params = [0.5, 0.5, 0.5, lowpass, 0.4, 0.4, 0., 0.5];
+            eq.render(precision, 44100., &params, l, r);
+        };
+        render(0., &mut [0.125; 1024], &mut [-0.125; 1024]);
+        for _ in 0..4096 {
+            render(1., &mut [1e-5], &mut [-0.125]);
+            render(0., &mut [1e-5], &mut [-0.125]);
+        }
+        let mut l = [1e-5; 8];
+        let mut r = [-0.125; 8];
+        render(0., &mut l, &mut r);
+        for (x, y) in l.into_iter().zip(r) {
+            assert!(
+                (x - 1e-5).abs() < 1e-9 && (y + 0.125).abs() < 1e-7,
+                "{x}, {y}"
+            );
         }
     }
 }

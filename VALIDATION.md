@@ -2,6 +2,27 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Alternating filters in EQ, CStrip and CStrip2
+
+Run these tests offline at 44.1 kHz. The table gives absolute peaks over the 64 frames after the final control change in double-precision VST3. Use normalized controls with the other settings at their defaults.
+
+In EQ and CStrip, enable one control from the table for 1,024 frames at 0.125 left and −0.125 right. Lower the inputs to 1e−5 and −1e−5. For 65,538 frames keep the control at its default except on every second or third frame as indicated. Then leave it enabled.
+
+| Active setting | Period in frames | Before | After |
+| --- | ---: | ---: | ---: |
+| Lowpass 0 | 2 | 0.09302941 | 0.00001000 |
+| Hipass 1 | 2 | 0.10013344 | <0.00000001 |
+| Bass 1 | 2 | 0.06632969 | 0.00003129 |
+| Bass 1 | 3 | 0.06932859 | 0.00003129 |
+
+The [strip filters](dsp/src/strip.rs) alternate between two banks and cycle through three crossover phases. A short bypass could always skip the same phase. After 2,048 missed frames that phase takes its state from the most recently active one. The [native checks](validation/host/tests/recovery/filters.rs) repeat 8,192 cycles, compare against a quiet start, check a constant signal and compare a 64-frame return with 64 single frames.
+
+- In CStrip set Compres and CompSpd to 1 and send 8,192 frames at ±0.25. Reduce the input to ±0.00125. Repeat one frame with Compres at 0 and one at 1 for 8,192 pairs. At Compres 1 the first two left outputs used to alternate between 0.00071786 and 0.00136588. [Both now give 0.00136588](validation/host/tests/recovery/dynamics.rs).
+- In CStrip2 start at Bass 1 and Compres 0.1 with 1,024 frames at ±0.125. At ±1e−5 alternate 1,024 frames at Compres 0 with two frames at Bass 0.5 and Compres 0.1. Repeat 64 times. Restoring both initial settings gave a peak of 0.06519150. It now gives 0.00003088. Compression advances the half-rate EQ bank even when the tone controls are flat.
+- In either strip, send ±0.125 for 8,192 frames with Bass 1 and BassFrq 0. Keep sending the same samples. In [CStrip](plugins/c_strip/src/lib.rs) set Gate to 1. In [CStrip2](plugins/c_strip2/src/lib.rs) set HiCap to 1 and leave LowCap at 1. Repeat 1,024 frames at Bass 0.5 and one frame at Bass 1 for 64 cycles. At Bass 1 the peaks fell from 0.25567495 and 0.25267776 respectively to zero before dither. The silent channel of a closed gate now releases while the other side can stay open.
+
+At fixed controls the three VST3s matched the previous build in 4,032 renders of 8,192 frames each, including peaks above 0 dBFS. Use both precisions at 44.1, 48, 88.2, 96, 176.4 and 192 kHz. Test the defaults, each individual endpoint and seven combinations of equal or alternating settings. Inputs include impulses, sines, a periodic overload followed by zeros and constant ±1e−12.
+
 ## Filter changes between visits
 
 ### Alternating samples

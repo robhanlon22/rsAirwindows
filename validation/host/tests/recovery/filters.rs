@@ -347,3 +347,117 @@ fn region_tuning_while_bypassed_cannot_erase_the_tail() {
         });
     }
 }
+
+#[test]
+fn eq_only_refreshes_the_dormant_phases() {
+    super::check_rates("EQ", &[44100.], strip_crossovers);
+}
+
+pub(super) fn strip_crossovers(host: &mut Offline<'_>) {
+    let flat: Vec<_> = host.desc.params.iter().map(|p| p.default).collect();
+    for (axis, level, every) in [(3, 0., 2), (6, 1., 2), (2, 1., 2), (2, 1., 3)] {
+        let mut active = flat.clone();
+        active[axis] = level;
+        let render = |host: &mut Offline<'_>, prime: f64, input: f64, split: bool| {
+            host.reset();
+            host.render(&active, &mut [prime; 1024], &mut [-prime; 1024]);
+            for _ in 0..8192 {
+                for _ in 1..every {
+                    host.render(&flat, &mut [input], &mut [-input]);
+                }
+                host.render(&active, &mut [input], &mut [-input]);
+            }
+            let mut l = [input; 64];
+            let mut r = [-input; 64];
+            let size = if split { 1 } else { l.len() };
+            for (left, right) in l.chunks_mut(size).zip(r.chunks_mut(size)) {
+                host.render(&active, left, right);
+            }
+            [l, r]
+        };
+        let quiet = render(host, 0.125, 1e-5, false);
+        let reference = render(host, 1e-5, 1e-5, false);
+        let control = host.desc.params[axis].name;
+        for (x, y) in quiet
+            .into_iter()
+            .flatten()
+            .zip(reference.into_iter().flatten())
+        {
+            assert!(
+                (x - y).abs() < 1e-7,
+                "{control} every {every} frames, {x} vs {y}"
+            );
+        }
+        // A constant signal must not get a discontinuity from a cold restart.
+        let steady = render(host, 0.125, 0.125, false);
+        assert!(
+            steady[0].iter().all(|x| (x - steady[0][0]).abs() < 1e-6),
+            "{control}"
+        );
+        assert_eq!(
+            quiet,
+            render(host, 0.125, 1e-5, true),
+            "{control} block split"
+        );
+    }
+}
+
+pub(super) fn compressor_controls_the_eq_clock(host: &mut Offline<'_>) {
+    let mut on: Vec<_> = host.desc.params.iter().map(|p| p.default).collect();
+    on[2] = 1.;
+    on[7] = 0.1;
+    let mut held = on.clone();
+    held[7] = 0.;
+    let mut flat = on.clone();
+    flat[2] = 0.5;
+    host.reset();
+    host.render(&on, &mut [0.125; 1024], &mut [-0.125; 1024]);
+    for _ in 0..64 {
+        host.render(&held, &mut [1e-5; 1024], &mut [-1e-5; 1024]);
+        // Two frames of compression restore the bank index without updating the EQ.
+        host.render(&flat, &mut [1e-5; 2], &mut [-1e-5; 2]);
+    }
+    let mut l = [1e-5; 64];
+    let mut r = [-1e-5; 64];
+    host.render(&on, &mut l, &mut r);
+    for sample in l.into_iter().chain(r) {
+        assert!(
+            (2e-5..5e-5).contains(&sample.abs()),
+            "CStrip2 Bass output {sample}"
+        );
+    }
+}
+
+pub(super) fn strip_output_after_cut(host: &mut Offline<'_>) {
+    let mut on: Vec<_> = host.desc.params.iter().map(|p| p.default).collect();
+    let (freq, cut) = if host.desc.name == "CStrip" {
+        (5, 7)
+    } else {
+        (4, 6)
+    };
+    on[2] = 1.;
+    on[freq] = 0.;
+    host.reset();
+    for _ in 0..8 {
+        host.render(&on, &mut [0.125; 1024], &mut [-0.125; 1024]);
+    }
+    // A closed Gate or maximum HiCap supplies zero to the EQ
+    // even while the host continues sending the same samples.
+    on[cut] = 1.;
+    let mut flat = on.clone();
+    flat[2] = 0.5;
+    for _ in 0..64 {
+        host.render(&flat, &mut [0.125; 1024], &mut [-0.125; 1024]);
+        host.render(&on, &mut [0.125], &mut [-0.125]);
+    }
+    let mut l = [0.125; 64];
+    let mut r = [-0.125; 64];
+    host.render(&on, &mut l, &mut r);
+    for sample in l.into_iter().chain(r) {
+        assert!(
+            sample.abs() < 1e-6,
+            "{} closed input {sample}",
+            host.desc.name
+        );
+    }
+}
