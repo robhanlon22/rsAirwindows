@@ -25,6 +25,22 @@ function editorial(file) {
 const posts = editorial('posts');
 const descriptions = editorial('descriptions');
 const guides = editorial('guides');
+// A ledger row can cover a whole family, or several unrelated fixes can
+// affect one processor. Keep the listening notes explicit for each member.
+const differences = new Map(effects.map(({ name }) => [name, []]));
+const ledger = new Set(
+  [...read('../validation/provenance.csv').matchAll(/^([UI]\d+),/gm)].map((match) => match[1])
+);
+for (const { records, effects: targets, note } of JSON.parse(read('src/data/differences.json'))) {
+  assert(targets.length && note.trim(), 'Empty upstream comparison');
+  for (const id of records) assert(ledger.has(id), 'Unknown provenance record: ' + id);
+  for (const name of targets) {
+    const notes = differences.get(name);
+    assert(notes, 'Unknown effect in upstream comparisons: ' + name);
+    assert(!notes.includes(note), 'Duplicate upstream comparison for ' + name);
+    notes.push(note);
+  }
+}
 const fold = (text) => text.toLowerCase().replaceAll(/[^a-z0-9]/g, '');
 const canonical = new Map(effects.map((e) => [fold(e.name), e.name]));
 const index = read('../Airwindopedia.txt').split(/^#{8,}[ \t]+/m, 1)[0];
@@ -91,6 +107,8 @@ const catalog = effects.map((effect) => {
   const post = posts[name] ?? posts[base];
   const guide = guides[name] ?? (mono ? guides[base] : null);
   const summary = descriptions[name];
+  const changes = differences.get(name);
+  if (parent) assert(changes.length, 'Missing fork comparison: ' + name);
   assert(category && names.has(base), 'Missing category or parent: ' + name);
   assert(summary?.trim(), 'Missing description: ' + name);
   assert(guide?.trim(), 'Missing listening notes: ' + name);
@@ -108,6 +126,7 @@ const catalog = effects.map((effect) => {
     category,
     post,
     guide,
+    changes,
     summary,
     base,
     slug: name.toLowerCase(),

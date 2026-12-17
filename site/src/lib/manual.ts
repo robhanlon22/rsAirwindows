@@ -25,6 +25,7 @@ export type Entry = {
   setupLatency: { option: string; samples: number }[];
   post?: { url: string; title: string };
   guide: string;
+  changes: string[];
 };
 
 export const repo = 'https://github.com/robhanlon22/rsAirwindows';

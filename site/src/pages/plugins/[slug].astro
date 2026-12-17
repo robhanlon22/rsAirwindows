@@ -78,6 +78,38 @@ const value = (text: string) => (text === '-inf' ? '−∞' : text.replace(/^-/,
             <a href={url('start/#console')}>Routing Console8</a>.
           </p>
         )}
+        <section class="changes">
+          <h2>Differences from {e.parent ?? 'Airwindows'}</h2>
+          {e.changes.length > 0 && (
+            <ul>
+              {e.changes.slice(0, 2).map((note) => (
+                <li>{note}</li>
+              ))}
+            </ul>
+          )}
+          {e.changes.length > 2 && (
+            <details>
+              <summary>More changes ({e.changes.length - 2})</summary>
+              <ul>
+                {e.changes.slice(2).map((note) => (
+                  <li>{note}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {e.mono && (
+            <p>
+              The AU processes one channel. The VST3 runs a separate copy on each side of a stereo
+              track.
+            </p>
+          )}
+          {!e.changes.length && !e.mono && (
+            <p data-pagefind-ignore>
+              {e.plugin} has separate AU and VST3 identifiers, so it can coexist with Airwindows{' '}
+              {e.name}. No change to the sound is documented for this port.
+            </p>
+          )}
+        </section>
         <section>
           <h2>Controls</h2>
           {e.params.length ? (
@@ -180,6 +212,11 @@ const value = (text: string) => (text === '-inf' ? '−∞' : text.replace(/^-/,
           <a class="resource" href={source}>
             <CodeXml size={17} />
             <span>Rust source</span>
+            <ArrowUpRight size={15} />
+          </a>
+          <a class="resource" href={repo + '/blob/main/validation/PROVENANCE.md'}>
+            <BookOpen size={17} />
+            <span>Fix provenance</span>
             <ArrowUpRight size={15} />
           </a>
         </section>
