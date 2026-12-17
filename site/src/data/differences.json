@@ -460,6 +460,8 @@
     "effects": [
       "CStrip",
       "DigitalBlack",
+      "Dynamics",
+      "DynamicsMono",
       "PointyGuitar",
       "PunchyGuitar"
     ],
@@ -3312,5 +3314,39 @@
       "Logical4"
     ],
     "note": "After a signal stays on one side of zero, the compressor can no longer turn silence into a loud burst. Both halves of the detector now recover during silence."
+  },
+  {
+    "records": [
+      "U033",
+      "U141",
+      "I014"
+    ],
+    "effects": [
+      "Dynamics",
+      "DynamicsMono"
+    ],
+    "note": "A mostly one-sided waveform with occasional changes of sign could make quiet audio much louder after silence. Both halves of the compressor now recover during silence."
+  },
+  {
+    "records": [
+      "U163"
+    ],
+    "effects": [
+      "CStrip",
+      "Dynamics",
+      "DynamicsMono",
+      "PointyGuitar",
+      "PunchyGuitar"
+    ],
+    "note": "A steady signal just above the Gate threshold no longer fades out and comes back repeatedly."
+  },
+  {
+    "records": [
+      "U164"
+    ],
+    "effects": [
+      "CStrip"
+    ],
+    "note": "Boosting Treble could let a short, bright click through a closed gate. The EQ now uses only audio that passed the gate."
   }
 ]

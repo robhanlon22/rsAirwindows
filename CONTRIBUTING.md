@@ -89,7 +89,9 @@ Run these from the repository root before opening a pull request. They match
 the [macOS workflow](.github/workflows/rust.yml). `cargo xtask test` runs
 the Python sync tests and the C++ reference host tests. It builds both sets of
 native test libraries in `target/native-tests/` and runs the workspace tests
-and catalog exporter tests against the checkout. Use `cargo xtask test` on a
+and catalog exporter tests against the checkout. The separate doctest pass
+skips the `rs-*` plug-ins because their only library target is a `cdylib`.
+Their unit and native tests still run. Use `cargo xtask test` on a
 fresh clone. Running native tests directly with `cargo test` expects bundles
 in `dist/` unless `RSAIRWINDOWS_TEST_LIBS` points at the absolute path to
 the test libraries. CI also packages and verifies eight effects. Building the manual

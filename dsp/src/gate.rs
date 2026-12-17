@@ -1,5 +1,77 @@
-//! Gatelope and its always-dithered Gatelinked edition.
+//! Zero-crossing gates and the frequency-selective Gatelope and Gatelinked.
 use crate::{Kernel, Precision, noise};
+
+/// Track a dry signal and apply the resulting hold to a processed sample.
+/// Dynamics listens before compression. The guitar processors listen before
+/// their equalizers. Both use the same retrigger threshold and release.
+#[derive(Debug, Default)]
+pub struct ZeroCrossing {
+    negative: bool,
+    crossing: u16,
+    hold: f64,
+}
+
+impl ZeroCrossing {
+    const RELEASE: f64 = 0.028331119964586;
+    const CROSSING: u16 = 66;
+
+    /// CStrip starts with a 66-frame hold on a positive first sample.
+    /// The other gates start with one frame until they detect a crossing.
+    pub fn process_strip(&mut self, input: f64, threshold: f64) -> f64 {
+        if input > 0. && self.crossing == 0 {
+            self.crossing = Self::CROSSING;
+        }
+        self.track(input, threshold);
+        self.apply(input)
+    }
+
+    /// Age CStrip's hold over a quiet interval with its gate disabled.
+    pub fn skip(&mut self, frames: usize) {
+        if frames > 0 {
+            self.hold = (self.hold - Self::RELEASE * frames as f64).max(0.);
+            self.negative = false;
+            self.crossing = Self::CROSSING;
+        }
+    }
+
+    /// Update the hold from the input before processing this frame.
+    pub fn track(&mut self, x: f64, threshold: f64) {
+        if x > 0.0 {
+            if self.negative {
+                self.crossing = Self::CROSSING;
+            }
+            self.negative = false;
+        } else {
+            self.crossing = (self.crossing + 1).min(220);
+            self.negative = true;
+        }
+        let level = x.abs();
+        if level > threshold {
+            let duration = f64::from(self.crossing.max(1));
+            // During release, a fresh attack starts a full hold.
+            // While open, only a stronger signal renews the hold.
+            if self.hold < 1. || (level > threshold * 1.1 && self.hold < duration) {
+                self.hold = duration;
+            } else {
+                self.hold = (self.hold - Self::RELEASE).max(1.);
+            }
+        } else {
+            self.hold = (self.hold - Self::RELEASE).max(0.);
+        }
+    }
+
+    /// Apply the current hold to a sample from the signal path.
+    pub fn apply(&self, x: f64) -> f64 {
+        let level = self.hold.min(1.0);
+        if level == 0.0 {
+            0.0
+        } else if level == 1.0 {
+            x
+        } else {
+            x * level + (1.0 - x.abs().cos()).copysign(x) * (1.0 - level)
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Band {
@@ -107,5 +179,86 @@ impl<const ALWAYS_DITHER: bool> Kernel<5> for Gate<ALWAYS_DITHER> {
             });
             [*l, *r] = self.noise.output(wet, precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ZeroCrossing;
+    #[test]
+    fn a_quiet_tone_does_not_retrigger_the_gate_on_every_peak() {
+        let mut gate = ZeroCrossing::default();
+        let threshold = 0.125 / 3. + 0.00018;
+        let mut jumps = 0;
+        for i in 1..=8192 {
+            let x = 0.044 * (std::f64::consts::TAU * 1000. * f64::from(i) / 44100.).sin();
+            let before = gate.hold.min(1.);
+            gate.track(x, threshold);
+            if x.abs() > threshold {
+                assert_eq!(gate.apply(x), x);
+            }
+            if gate.hold.min(1.) - before > 0.1 {
+                jumps += 1;
+            }
+        }
+        assert!(jumps < 12, "{jumps} gain jumps");
+    }
+
+    #[test]
+    fn a_dip_during_release_cannot_mute_the_next_quiet_half_cycle() {
+        let mut gate = ZeroCrossing::default();
+        gate.track(-0.044, 0.042);
+        gate.track(-0.042, 0.042);
+        assert!(gate.hold < 1.);
+        for _ in 0..78 {
+            gate.track(-0.044, 0.042);
+            assert_eq!(gate.apply(0.5), 0.5);
+        }
+        for _ in 0..80 {
+            gate.track(-0.044, 0.042);
+        }
+        // Material below the opening level fades for the usual 36 frames.
+        for _ in 0..35 {
+            gate.track(-0.04, 0.042);
+        }
+        assert!(gate.apply(-0.04) < 0.);
+        gate.track(-0.04, 0.042);
+        assert_eq!(gate.apply(-0.04), 0.);
+    }
+
+    #[test]
+    fn a_quiet_negative_attack_can_finish_without_rearming_the_hold() {
+        let mut gate = ZeroCrossing::default();
+        for _ in 0..220 {
+            gate.track(-0.044, 0.042);
+            assert_eq!(gate.apply(-0.044), -0.044);
+        }
+        // A stronger signal renews the full hold. Staying between the
+        // two thresholds must let it decay again.
+        assert_eq!(gate.hold, 1.);
+        gate.track(-0.05, 0.042);
+        assert_eq!(gate.hold, 220.);
+        for _ in 0..8000 {
+            gate.track(-0.044, 0.042);
+        }
+        assert_eq!(gate.hold, 1.);
+        for _ in 0..40 {
+            gate.track(0., 0.042);
+        }
+        assert_eq!(gate.apply(0.1), 0.);
+    }
+
+    #[test]
+    fn quiet_positive_attack_stays_open_through_the_first_crossing() {
+        let mut gate = ZeroCrossing::default();
+        let threshold = 0.5_f64.powi(3) / 3.0 + 0.00018;
+        for x in std::iter::repeat_n(0.044, 80).chain([-0.044]) {
+            gate.track(x, threshold);
+            assert_eq!(gate.apply(x), x);
+        }
+        for _ in 0..40 {
+            gate.track(0.0, threshold);
+        }
+        assert_eq!(gate.apply(0.1), 0.0);
     }
 }

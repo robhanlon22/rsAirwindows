@@ -6,6 +6,10 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Dynamics and DynamicsMono** now pass an attack that starts above zero. A mostly one-sided signal with occasional changes of sign could make quiet audio much louder after silence. Both halves of the compressor now recover.
+
+- **CStrip, Dynamics, DynamicsMono, PointyGuitar and PunchyGuitar** keep a steady signal just above the gate threshold from repeatedly fading out and coming back. On CStrip, treble boost can no longer let audio through a closed gate.
+
 - **Logical4** could turn silence into a loud burst after a sustained negative signal. Each compressor stage now bounds the boost it stores when the waveform changes sign. Both halves recover during silence, even if Ratio briefly brings a stage back in. A lower processing rate also clears the influence of samples outside the shorter power-supply window.
 
 - **Acceleration2** could produce a loud burst on the next hit when Limit moved rapidly. The smoothing filter now follows the new cutoff without amplifying the old signal. The detector also forgets samples outside its shorter window when the processing rate drops.
