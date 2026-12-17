@@ -7,11 +7,11 @@ use airwindows_dsp::{Kernel, Precision, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-use airwindows_dsp::filters::crossover::{Crossover, OnePole, Tuning, cubic_gain, pole};
+use airwindows_dsp::filters::crossover::{MovingCrossovers, OnePole, Tuning, cubic_gain, pole};
 
 #[derive(Default)]
 struct State {
-    stages: [Crossover<3>; 3],
+    stages: MovingCrossovers<3>,
     finish: OnePole<3>,
     noise: noise::Stereo,
 }
@@ -40,13 +40,35 @@ impl Kernel<8> for State {
                 widths.map(|w| q * w),
             )
         });
+        let stages = self.stages.retune(&tuning);
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.input(*l, *r);
-            for (stage, coefficients) in self.stages.iter_mut().zip(&tuning) {
+            for (stage, coefficients) in stages.iter_mut().zip(&tuning) {
                 frame = stage.split_bounded(frame, coefficients).mix(levels, bass);
             }
-            frame = self.finish.split(frame, poles).mix(levels, bass);
+            frame = self.finish.split_moving(frame, poles).mix(levels, bass);
             [*l, *r] = self.noise.output(frame, precision);
         }
+    }
+}
+
+#[test]
+fn a_low_note_releases_when_the_bass_split_closes() {
+    for low in [0., 0.015] {
+        let mut eq = State::default();
+        let mut channels = [[0.125; 1024], [-0.125; 1024]];
+        let [left, right] = &mut channels;
+        let mut controls = [0.5, 0.5, 0.5, 1., 0.5, 0.5, 0.5, 0.5];
+        eq.render(Precision::Single, 192_000., &controls, left, right);
+        controls[6..].fill(low);
+        for _ in 0..32 {
+            left.fill(0.);
+            right.fill(0.);
+            eq.render(Precision::Single, 192_000., &controls, left, right);
+        }
+        assert!(
+            left.iter().chain(right.iter()).all(|x| x.abs() < 1e-5),
+            "low {low}"
+        );
     }
 }

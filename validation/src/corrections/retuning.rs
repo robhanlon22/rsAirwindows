@@ -39,7 +39,8 @@ pub(super) fn filter(name: &str) -> Option<Filter> {
         | "CrickBass" | "YBandpass" | "YLowpass" | "YHighpass" | "YNotch" | "YNotBandpass"
         | "YNotLowpass" | "YNotHighpass" | "YNotNotch" | "ZBandpass2" | "ZHighpass2"
         | "ZLowpass2" | "ZNotch2" | "Dirt" | "Edge" | "Infinity" | "Infinity2" | "MatrixVerb"
-        | "Isolator" | "XRegion" | "ZRegion" | "SlewSonic" | "Channel9" => Some(Filter::Feedback),
+        | "Isolator" | "XRegion" | "ZRegion" | "SlewSonic" | "Channel9" | "SmoothEQ"
+        | "SmoothEQ2" => Some(Filter::Feedback),
         "Dattorro" | "Donut" | "Suzan" => Some(Filter::Svf),
         "Preponderant" => Some(Filter::Preponderant),
         "Biquad" | "BiquadDouble" | "BiquadTriple" | "BiquadStereo" | "BiquadOneHalf" => {

@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Moving crossovers
+
+The [offline crossover test](validation/host/tests/recovery.rs) feeds a bipolar signal at ±0.125, switches all controls between opposite extremes and keeps switching after the source stops. The first 32 blocks vary from one to 1,024 frames. At 192 kHz the old SmoothEQ peaked at 314.59 during the note and still reached 105.38 after another 100 silent blocks. The corresponding peaks fell to 1.09 and below 0.000001. SmoothEQ2’s first 16 silent blocks peaked at 111.19 before the fix and 0.86 after it.
+
+A separate case boosts Bass, then turns LMidF and BassF down together at note-off. SmoothEQ2 previously held a DC offset of 1.0 with both controls at zero. At 0.015 the late peak still reached 0.97. Both now fall below 0.000001. The tests compare AU and VST3 float output and check VST3 double output separately. The two processor crates also check the tail directly, before host conversion. Across six rates and both precisions, 18,405,696 frames with fixed controls outside the near-DC region matched the previous build bit for bit.
+
 ## Brief filter returns
 
 The [native test](validation/host/tests/native/idle_stages.rs) holds the right channel at −0.125, silences the left after 256 frames and reopens the filters one frame at a time. Each of the 64 gaps lasts 1,024 frames. The last return stays open for 1,024 frames. The table gives absolute left-channel peaks. The right channel matched a separate continuously driven instance sample for sample.

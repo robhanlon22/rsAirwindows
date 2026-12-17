@@ -7,12 +7,11 @@ use airwindows_dsp::{Kernel, Precision, math, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-use airwindows_dsp::filters::crossover::{Crossover, Tuning};
+use airwindows_dsp::filters::crossover::{MovingCrossovers, Tuning};
 
 #[derive(Default)]
 struct State {
-    stages: [Crossover<2>; 3],
-
+    stages: MovingCrossovers<2>,
     noise: noise::Stereo,
 }
 impl Kernel<5> for State {
@@ -40,13 +39,37 @@ impl Kernel<5> for State {
                 [q; 2],
             )
         });
+        let stages = self.stages.retune(&tuning);
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.input(*l, *r);
-            for (stage, coefficients) in self.stages.iter_mut().zip(&tuning) {
+            for (stage, coefficients) in stages.iter_mut().zip(&tuning) {
                 frame = stage.split_bounded(frame, coefficients).mix(levels, bass);
             }
 
             [*l, *r] = self.noise.output(frame, precision);
+        }
+    }
+}
+
+#[test]
+fn alternating_cutoffs_do_not_reinforce_the_tail() {
+    let mut eq = State::default();
+    for block in 0..80 {
+        let controls = std::array::from_fn(|i| ((block + i) % 2) as f32);
+        let mut left = [if block < 16 { 0.125 } else { 0. }; 1024];
+        let mut right = left.map(|x| -x);
+        eq.render(
+            Precision::Double,
+            192_000.,
+            &controls,
+            &mut left,
+            &mut right,
+        );
+        if block >= 64 {
+            assert!(
+                left.iter().chain(&right).all(|x| x.abs() < 1e-5),
+                "block {block}"
+            );
         }
     }
 }
