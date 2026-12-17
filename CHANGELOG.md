@@ -286,6 +286,8 @@ Twelve reverbs now advance the right ZA and ZB delays once each. The fifth stage
 
 ### DSP maintenance
 
+- The clocks now calculate the active beat on demand. **SoftClock3** calculates swing depth once per tempo and keeps Flavor responsive at a fixed tempo.
+
 - **SoftClock, SoftClock2 and SoftClock3** let a silent oscillator come to rest before it can produce subnormal values.
 
 - **kCyberCity, kRockstar and kRockstar2** change quiet reflection taps without clearing whole delay buffers in the audio callback. Their output and the timing of position changes stay the same.

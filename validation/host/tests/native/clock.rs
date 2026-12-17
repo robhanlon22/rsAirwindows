@@ -16,7 +16,9 @@ fn zero_count_does_not_recall_the_previous_downbeat() {
                 let mut start = controls.to_vec();
                 start[1] = previous;
                 render(&mut effect, 44_100., &start, &mut [0.], &mut [0.]);
-                let mut left = [0.; 2884];
+                // At 240 BPM with Tuple 16, the first beat ends after
+                // 2,756.25 frames. Include the start of the next pulse.
+                let mut left = vec![0.; 2884];
                 for chunk in left.chunks_mut(1024) {
                     render(
                         &mut effect,

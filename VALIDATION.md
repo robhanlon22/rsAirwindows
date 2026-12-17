@@ -2,6 +2,24 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Timing and silence in the three SoftClocks
+
+The [clock tests](validation/host/tests/native/clock.rs) start the three clocks at 120 BPM with the tone off until one frame before the two-second mark. The numbers below give the onset relative to that last quiet frame. The correct index is 1 in both precisions. Before the fix, rounding each period up and restarting it at zero lost the remainder on every pulse.
+
+| Rate | Tuple 4 | Tuple 7 | Tuple 11 | Tuple 13 |
+| --- | ---: | ---: | ---: | ---: |
+| 44.1 kHz, before | 5 | 8 | 10 | 6 |
+| 48 kHz, before | 5 | 6 | 9 | 6 |
+| Both rates, after | 1 | 1 | 1 | 1 |
+
+With accent depth at maximum, a one-frame visit to Count 4 before Count 0 left a pulse where a fresh instance was quiet. The old peaks were 0.176, 0.154 and 0.033 in version order. The renders now match the fresh instances exactly. A [separate test](dsp/src/clock.rs) follows the silent oscillator through both sides of its envelope until it stops, checking for subnormal samples and increments.
+
+The [C++ clock cases](validation/src/reference.rs) run for 69,999 frames each. The old 4,463-frame inputs ended before the first downbeat at the default settings. At 240 BPM, Tuple 13 plays 13 notes in the space of four quarter notes. All four fixed sample rates give fractional periods at that setting. At 44.1 kHz, the first difference from the unmodified reference appeared on frame 44,100 in all three clocks in both precisions.
+
+Calculating only the current beat matched the corrected table over 50,521,896 frames at six rates. The [SoftClock3 tempo test](plugins/soft_clock3/src/lib.rs) checks the new calculation against the original for every integer BPM from 40 through 240.
+
+In ten paired trials at 96 kHz, changing Tempo and Count on every block took SoftClock3 42% less time at one frame and 26% less at 32 frames. With fixed controls and 512 frames, SoftClock and SoftClock2 took about 6% and 5% more time than the drifting versions. SoftClock3 stayed within 1%. These are local medians averaged over the two precisions.
+
 ## Ultralight predelay
 
 At 48 kHz the [predelay regression](validation/host/tests/native/delay_history.rs) plays one left impulse, closes Predlay for 65,536 frames, then opens it fully. Against an unstruck instance the old peaks were about 0.125, 0.422 and 0.110 in version order. The new renders matched the unstruck control in both precisions. All 11,594,880 frames at fixed settings matched the previous build.
@@ -1052,7 +1070,7 @@ The optimized Rust comparison against `67f84392c` found exactly 70 differences i
 
 The [reference harness](validation/README.md) uses deterministic seeds and initialized histories. It builds the original C++ in temporary test hosts with the documented corrections. Peak error is the largest absolute difference in sample value across both channels. An exact effect matched every sample in every tested case.
 
-Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 16,952,598 stereo frames. The single profile covers 3,240 cases and 16,229,592 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
+Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 18,132,246 stereo frames. The single profile covers 3,240 cases and 17,409,240 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
@@ -1061,7 +1079,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 254 effects in the double and AU profile and 243 in the single profile, 258 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 257 effects in the double and AU profile and 246 in the single profile, 261 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

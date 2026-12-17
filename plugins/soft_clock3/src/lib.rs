@@ -13,33 +13,41 @@ struct State {
     clock: clock::Clock,
     bpm: f64,
     step: f64,
+    swing_depth: f64,
 }
+
 impl State {
     fn swagger(&mut self, bpm: f64, accent: f64) -> f64 {
         if self.bpm != bpm {
             self.bpm = bpm;
             self.step = tempo_step(bpm);
+            self.swing_depth =
+                ((0.5 - (self.step - 0.5).abs()) * 2.0).powf(1.618033988749894) * 0.5;
         }
         // Flavor can be automated independently of tempo.
-        ((0.5 - (self.step - 0.5).abs()) * 2.0).powf(1.618033988749894) * 0.5 * accent
+        self.swing_depth * accent
     }
 }
+
 fn tempo_step(bpm: f64) -> f64 {
     use std::f64::consts::PI;
-    let tempo = |step: f64| 0.016666666666 * step.powf(PI) + step * PI + 20.0;
-    let mut step = 20.0;
-    let mut trial = 250.0;
-    while trial > bpm {
-        step -= 1.0;
-        trial = tempo(step);
+    // Invert the tempo curve by Newton's method. Starting above the
+    // root, six iterations resolve the original grid for 40..=240 BPM.
+    let mut estimate: f64 = 20.0;
+    for _ in 0..6 {
+        let power = 0.016666666666 * estimate.powf(PI);
+        let error = power + estimate * PI + 20.0 - bpm;
+        estimate -= error / (PI * (1.0 + power / estimate));
     }
-    while trial < bpm {
+
+    // Reproduce the original rounding on its hundredth and thousandth steps.
+    let thousandths = (estimate * 1000.0) as i32;
+    let mut step = f64::from(thousandths / 1000);
+    for _ in 0..=(thousandths % 1000) / 10 {
         step += 0.01;
-        trial = tempo(step);
     }
-    while trial > bpm {
+    for _ in (thousandths % 10)..10 {
         step -= 0.001;
-        trial = tempo(step);
     }
     (0.5 - (step.fract() - 0.5).abs()) * 2.0 * 0.75
 }
@@ -80,7 +88,36 @@ impl Kernel<5> for State {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kernel, State};
+    use super::{Kernel, State, tempo_step};
+
+    #[test]
+    fn every_tempo_preserves_the_original_rounding() {
+        fn original_step(bpm: f64) -> f64 {
+            use std::f64::consts::PI;
+            let tempo = |step: f64| 0.016666666666 * step.powf(PI) + step * PI + 20.0;
+            let mut step = 20.0;
+            let mut trial = 250.0;
+            while trial > bpm {
+                step -= 1.0;
+                trial = tempo(step);
+            }
+            while trial < bpm {
+                step += 0.01;
+                trial = tempo(step);
+            }
+            while trial > bpm {
+                step -= 0.001;
+                trial = tempo(step);
+            }
+            (0.5 - (step.fract() - 0.5).abs()) * 2.0 * 0.75
+        }
+
+        for bpm in 40..=240 {
+            let bpm = f64::from(bpm);
+            assert_eq!(tempo_step(bpm), original_step(bpm), "{bpm} BPM");
+        }
+    }
+
     #[test]
     fn flavor_updates_swing_at_constant_tempo() {
         // One silent sample before the first swung beat gives both instances
