@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Aura** stays quiet when you automate Voicing or Dry/Wet over silence. At maximum Voicing, turning the wet signal back up after a pause no longer brings back a high ringing tone.
+
 - **ButterComp, ButterComp2, CStrip and CStrip2** recover on both halves of the waveform during a long silence. Turning Compress down to zero on either ButterComp now releases the previous gain reduction while you play.
 
 - **EQ, CStrip and CStrip2** let an old note fade when automation briefly brings a filter back during silence. The strips also release a bypassed compressor. CStrip’s gate can close between brief returns.

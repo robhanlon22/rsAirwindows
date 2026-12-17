@@ -24,6 +24,14 @@ impl<const N: usize> MovingAverage<N>
 where
     [f64; N]: Default,
 {
+    /// Scale the history once when a feedback loop changes coefficients.
+    pub fn attenuate(&mut self, gain: f64) {
+        debug_assert!((0.0..=1.0).contains(&gain));
+        for tap in &mut self.0 {
+            *tap = noise::flush_tiny(*tap * gain);
+        }
+    }
+
     #[inline]
     pub fn push(&mut self, sample: f64, weights: &[f64; N]) -> f64 {
         const { assert!(N > 0) };

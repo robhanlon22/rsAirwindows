@@ -199,3 +199,55 @@ fn check_compression(
         assert!(x.abs() < y.abs() * 0.75, "{name} early release {x} vs {y}");
     }
 }
+
+#[test]
+fn aura_retunes_without_exciting_its_feedback() {
+    let d = CATALOG
+        .iter()
+        .find(|d| d.name == "Aura")
+        .expect("registered Aura");
+    let unit = AudioUnit::load(d).expect("load AU");
+    let mut vst = Vst3::with_capacity(d, 1024).expect("load VST3");
+    for rate in [44_100., 192_000.] {
+        let mut au = unit.start(rate).expect("start AU");
+        for single in [false, true] {
+            for (a, b, n, m) in [
+                ([1., 1.], [0.5, 1.], 4, 3),
+                ([1., 1.], [1., 0.], 5, 57),
+                ([1., 0.], [0.8, 0.], 50, 5),
+            ] {
+                vst.reset();
+                au.reset().expect("reset AU");
+                let mut render = |params: [f32; 2], frames: usize, impulse: f64| {
+                    let mut l = [0.; 1024];
+                    let mut r = l;
+                    l[0] = impulse;
+                    r[0] = -impulse;
+                    if single {
+                        let (mut x, mut y) = (l, r);
+                        au.process(&params, &mut x[..frames], &mut y[..frames])
+                            .expect("render AU");
+                        vst.process_f32(rate, &params, &mut l[..frames], &mut r[..frames]);
+                        assert_eq!(&x[..frames], &l[..frames], "AU left");
+                        assert_eq!(&y[..frames], &r[..frames], "AU right");
+                    } else {
+                        vst.process(rate, &params, &mut l[..frames], &mut r[..frames]);
+                    }
+                    let out = l[..frames].iter().chain(&r[..frames]);
+                    assert!(out.clone().all(|x| x.is_finite()));
+                    out.map(|x| x.abs()).fold(0., f64::max)
+                };
+                for _ in 0..256 {
+                    assert!(render(a, n, 0.) < 1e-5, "{a:?} for {n} frames");
+                    assert!(render(b, m, 0.) < 1e-5, "{b:?} for {m} frames");
+                }
+                assert!((0.01..0.1).contains(&render([1., 1.], 1, 0.25)));
+                for _ in 0..64 {
+                    render([1., 0.], 1024, 0.);
+                }
+                assert!(render([1., 1.], 1024, 0.) < 1e-5);
+            }
+        }
+        au.close().expect("close AU");
+    }
+}

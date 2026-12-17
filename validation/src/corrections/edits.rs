@@ -81,6 +81,39 @@ fn block_state(name: &str) -> &'static [Edit] {
 
 fn feedback(name: &str) -> &'static [Edit] {
     match name {
+        "Aura" => &[
+            (
+                "double drySampleL;",
+                "double drySampleL;
+              const double feedback = pow(trim,2);
+              const double retained = 1.0 - fabs(feedback - priorFeedback);
+              if (feedback != priorFeedback) {
+                  previousVelocityL *= retained;
+                  previousVelocityR *= retained;
+                  for (int tap = 0; tap < 20; ++tap) {
+                      bL[tap] *= retained;
+                      bR[tap] *= retained;
+                      if (fabs(bL[tap]) < 1.18e-23) bL[tap] = 0.0;
+                      if (fabs(bR[tap]) < 1.18e-23) bR[tap] = 0.0;
+                  }
+                  priorFeedback = feedback;
+              }",
+            ),
+            (
+                "inputSampleR = *in2;",
+                "inputSampleR = *in2;
+              quietL = fabs(inputSampleL) < 1.18e-23 ? std::min(quietL + 1, 2049u) : 0;
+              quietR = fabs(inputSampleR) < 1.18e-23 ? std::min(quietR + 1, 2049u) : 0;",
+            ),
+            (
+                "-velocityL * pow(trim,2)",
+                "-velocityL * (quietL > 2048 ? fmin(0.99, feedback) : feedback)",
+            ),
+            (
+                "-velocityR * pow(trim,2)",
+                "-velocityR * (quietR > 2048 ? fmin(0.99, feedback) : feedback)",
+            ),
+        ],
         "Dirt" | "Edge" => &[(
             "if (iirAmount < 0.00000001)",
             "if (iirAmount > 0.0 && iirAmount < 0.00000001)",

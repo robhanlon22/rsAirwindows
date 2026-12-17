@@ -415,6 +415,10 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             "double barPos;",
             "double barPos; double previousUnits = 1.0;",
         )),
+        "Aura" => Some((
+            "double previousVelocityL;",
+            "double previousVelocityL; double priorFeedback = 0; unsigned quietL = 0, quietR = 0;",
+        )),
         "Cabs" | "BussColors4" | "PowerSag" | "Desk4" => {
             Some(("int gcount;", "int gcount; int previousWindow = 0;"))
         }
