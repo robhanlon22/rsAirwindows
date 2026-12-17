@@ -1,12 +1,14 @@
 //! Shared tape transport, emphasis, bias and magnetic response stages.
 
-use crate::{biquad, clip, math, noise, stages::Idle};
+use crate::{biquad, clip, math, noise, stages::DampedIdle};
 
+mod averages;
 mod deck;
 mod eq;
 pub mod fatness;
 pub mod tone;
 mod transport;
+pub(crate) use averages::{AverageWindow, Averages};
 pub use deck::{MonoDeck, Recording, StereoDeck};
 pub use eq::{Emphasis, LogCurve, Tilt, log_highs};
 pub use transport::{Flutter, LinkedFlutter, LinkedSettings, Transport};
@@ -25,7 +27,15 @@ pub struct Bias {
 pub struct BiasHistory {
     previous: [f64; 9],
     peak: f64,
-    idle: Idle,
+}
+
+impl BiasHistory {
+    fn decay(&mut self, gain: f64) {
+        for sample in &mut self.previous {
+            *sample = noise::flush_tiny(*sample * gain);
+        }
+        self.peak = noise::flush_tiny(self.peak * gain);
+    }
 }
 
 impl Bias {
@@ -55,10 +65,7 @@ impl Bias {
     }
 
     #[inline]
-    pub fn process(&self, input: f64, history: &mut BiasHistory) -> f64 {
-        if history.idle.expired_on_resume(self.enabled, 1) {
-            *history = BiasHistory::default();
-        }
+    fn process(&self, input: f64, history: &mut BiasHistory) -> f64 {
         if !self.enabled {
             return input;
         }
@@ -131,7 +138,7 @@ impl HeadFilters {
 /// The head resonance is a nonlinear integrator feeding two detuned bandpasses.
 #[derive(Debug, Default)]
 pub struct HeadBump {
-    idle: Idle,
+    idle: DampedIdle,
     left: f64,
     right: f64,
     filters: HeadFilters,
@@ -141,9 +148,14 @@ pub struct HeadBump {
 }
 
 impl HeadBump {
-    fn tune(&mut self, amount: f32, frequency: f64, scale: f64, frames: usize) {
-        if self.idle.expired_on_resume(amount > 0.0, frames) {
-            *self = Self::default();
+    fn tune(&mut self, amount: f32, frequency: f64, scale: f64, frames: usize, quiet: [usize; 2]) {
+        let resume = self.idle.advance(amount > 0.0, frames, quiet);
+        for (ch, level) in [&mut self.left, &mut self.right].into_iter().enumerate() {
+            if let Some(gain) = resume.gain(ch) {
+                *level = noise::flush_tiny(*level * gain);
+                self.filters.first.decay(ch, gain);
+                self.filters.second.decay(ch, gain);
+            }
         }
         self.drive = f64::from(amount) * 0.1 / scale;
         self.mix = f64::from(amount) * 0.5;
@@ -229,7 +241,8 @@ impl SplitBand {
 pub struct Saturation {
     hysteresis: f64,
     previous: f64,
-    position: usize,
+    window: AverageWindow,
+    scale: f64,
     before: Averages,
     after: Averages,
 }
@@ -243,52 +256,24 @@ impl Saturation {
         input + self.hysteresis * weight
     }
 
-    pub fn saturate(&mut self, input: f64, scale: f64) -> f64 {
-        let window = ((scale * 2.0) as usize).clamp(2, 32);
-        let dark = self.before.smooth(input, window, self.position);
-        let slew = ((self.previous - input).abs() * 0.12 * scale).min(1.0);
+    /// Choose the averaging windows before processing this block.
+    pub fn prepare(&mut self, scale: f64) {
+        self.window
+            .prepare(scale, [&mut self.before, &mut self.after]);
+        self.scale = scale;
+    }
+
+    pub fn saturate(&mut self, input: f64) -> f64 {
+        let window = self.window.advance();
+        let dark = self.before.process(input, window);
+        let slew = ((self.previous - input).abs() * 0.12 * self.scale).min(1.0);
         // Preserve the original subtraction order and the extrapolation above unity.
         let mix = 1.0 - (1.0 - slew - slew);
         self.previous = dark;
         let saturated = crate::clip::soft_saturate(input * (1.0 - mix) + dark * mix);
-        let post = self.after.smooth(saturated, window, self.position);
-        self.position = (self.position + 1) % 32;
+        let post = self.after.process(saturated, window);
         saturated * (1.0 - mix) + post * mix
     }
-}
-
-#[derive(Debug, Default)]
-struct Averages {
-    samples_32: [f64; 32],
-    samples_16: [f64; 16],
-    samples_8: [f64; 8],
-    samples_4: [f64; 4],
-    samples_2: [f64; 2],
-}
-
-impl Averages {
-    fn smooth(&mut self, mut input: f64, window: usize, position: usize) -> f64 {
-        if window >= 32 {
-            input = average(&mut self.samples_32, position, input);
-        }
-        if window >= 16 {
-            input = average(&mut self.samples_16, position, input);
-        }
-        if window >= 8 {
-            input = average(&mut self.samples_8, position, input);
-        }
-        if window >= 4 {
-            input = average(&mut self.samples_4, position, input);
-        }
-        average(&mut self.samples_2, position, input)
-    }
-}
-
-#[inline]
-fn average<const N: usize>(history: &mut [f64; N], position: usize, sample: f64) -> f64 {
-    history[position % N] = sample;
-    // Always sum from slot zero. A running sum would drift over time.
-    history.iter().copied().fold(0.0, |sum, x| sum + x) / N as f64
 }
 
 /// The original IronOxide5 and Classic write only delay slots 0 and 131.
@@ -401,9 +386,12 @@ mod tests {
     #[test]
     fn enabled_averages_cascade_from_largest_to_smallest() {
         let mut averages = Averages::default();
-        assert_eq!(averages.smooth(1.0, 4, 0), 0.125);
-        assert_eq!(averages.smooth(0.0, 4, 1), 0.25);
-        assert_eq!(averages.smooth(0.0, 2, 2), 0.125);
+        let mut window = AverageWindow::default();
+        window.prepare(2., [&mut averages]);
+        assert_eq!(averages.process(1.0, window.advance()), 0.125);
+        assert_eq!(averages.process(0.0, window.advance()), 0.25);
+        window.prepare(1., [&mut averages]);
+        assert_eq!(averages.process(0.0, window.advance()), 0.125);
     }
 
     #[test]

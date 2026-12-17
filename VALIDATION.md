@@ -2,6 +2,41 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Tape and console histories
+
+### Bias and head resonance
+
+Test ToTape7, ToTape8, ToTape9 and their three mono variants. Use these normalized controls in order.
+
+| Processors | Controls with Bias centered and HeadBmp off |
+| --- | --- |
+| ToTape7 and Mono | 0, 1, 0.5, 0, 0.5, 0.5, 0, 0, 0, 0.5 |
+| ToTape8, ToTape9 and Mono | 0.5, 0.5, 0.5, 0, 0.5, 0.5, 0, 0, 0.5 |
+
+In separate runs, set Bias to 0 or HeadBmp to 1. At 44.1 kHz feed 1,024 samples of a 110 Hz sine at 0.125 peak, starting at zero. Send zeros for 64 cycles of 1,024 frames at the table setting and one frame with the stage active. Keep the stage active for another 4,096 silent frames and measure the peak across that interval.
+
+In ToTape7 at double precision the previous peaks were 0.051515 for Bias and 0.057899 for HeadBmp. The latter arrived 186 frames into the measurement. Both are now below 0.00000034. The [kernel tests](validation/src/checks/tape.rs) repeat this with the right input at −0.125 and check that a single short change preserves the original response.
+
+The [AU and VST3 checks](validation/host/tests/recovery/history.rs) start with a constant 0.125 on the left and −0.125 on the right at 44.1 and 192 kHz. Keep the right input unchanged. Send zeros on the left or keep both inputs active and set TapeDrv or Input to zero. Compare the right side against a separate render with a different left input.
+
+[Deck tests](dsp/src/tape/deck.rs) check both sides of the 2,048-frame bypass boundary. The hold applies to the idle stage. The separate magnetic decay in ToTape9 continues. Splitting 1,024-frame gaps into four blocks gave identical output. Repeated short changes with continuous input of 1e−12, 0.25 or 1.75 also matched the previous build.
+
+### Rate-dependent averages
+
+Use the [direct Rust checks](validation/src/checks/tape.rs) to change the rate without resetting. Feed opposite constants of ±0.125 for 1,024 frames at 192 kHz, then 65,536 zeros at 44.1 kHz. Return to 192 kHz and measure the next 1,024 samples. The table gives the left peak in double precision. Use defaults except for normalized Trim and More at 0.5 in the preamps and channels, and Tilt at 1 with Flutter and HeadBmp off in ToTape9 and Mono.
+
+| Processor | Previous peak | Current peak |
+| --- | ---: | ---: |
+| TapeHack2 | 0.022848 | < 1e−7 |
+| ToTape9 and ToTape9Mono | 0.024770 | < 1e−7 |
+| ConsoleHPre and ConsoleX2Pre | 0.279504 | < 3e−7 |
+| ConsoleHChannel and ConsoleX2Channel | 0.299728 | < 3e−7 |
+| ConsoleHBuss and ConsoleX2Buss | 0.033552 | < 1e−7 |
+
+The [averages](dsp/src/tape/averages.rs) add a four-sample stage at 88.2 kHz and an eight-sample stage at 176.4 kHz. Each newly active stage extends the latest input to the widest running window. Test constant inputs and silence at every cursor position. Repeat the kernel test at 192 → 96 → 192 and 96 → 44.1 → 96 kHz in both precisions. AU and VST3 require reinitialization for a rate change.
+
+All 20,736 fixed-setting VST3 renders of the thirteen processors matched the previous version. Each render used 8,192 stereo frames at one of six rates from 44.1 to 192 kHz with single or double precision. Inputs included offset impulses, two tones, overload followed by silence and a continuous ±1e−12 signal.
+
 ## Feedback and detector recovery
 
 Run these stress tests offline. The [native feedback checks](validation/host/tests/recovery/feedback.rs) and [detector checks](validation/host/tests/recovery/history.rs) compare single-precision AU and VST3 output and test double-precision VST3 separately.

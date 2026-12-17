@@ -41,19 +41,16 @@ impl Kernel<10> for State {
             enc_amount,
             enc_freq,
             drive,
-            flutter,
-            speed,
-            bias,
-            bump,
-            head_freq,
+            transport @ ..,
             dec_amount,
             dec_freq,
         ] = params;
         let scale = math::scale(sample_rate);
+        let recording = self
+            .deck
+            .prepare(transport, drive, sample_rate, [left, right]);
         let eq = tape::LogCurve::new(enc_amount, enc_freq, drive, dec_amount, dec_freq, scale);
-        let split = tape::Split::new(enc_freq, bump, scale);
-        let recording = tape::Recording::new(flutter, speed, bias, scale);
-        self.deck.tune(bump, head_freq, sample_rate, left.len());
+        let split = tape::Split::new(enc_freq, recording.bump, scale);
 
         for (left, right) in left.iter_mut().zip(right) {
             let [l, r] = self.deck.noise.input(*left, *right);
@@ -75,4 +72,11 @@ impl Kernel<10> for State {
             [*left, *right] = self.deck.noise.output([l, r], precision);
         }
     }
+}
+
+#[test]
+fn bias_and_head_bump_release_after_repeated_short_gaps() {
+    airwindows_validation::checks::tape::assert_tape_release::<State, _>([
+        0., 1., 0.5, 0., 0.5, 0.5, 0., 0., 0., 0.5,
+    ]);
 }

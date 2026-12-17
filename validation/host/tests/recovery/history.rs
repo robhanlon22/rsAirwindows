@@ -437,3 +437,55 @@ fn purest_squish_releases_bass_estimates_when_bass_bloom_falls() {
         }
     });
 }
+
+#[test]
+fn tape_controls_release_on_silence_and_at_zero_drive() {
+    for name in [
+        "ToTape7",
+        "ToTape7Mono",
+        "ToTape8",
+        "ToTape8Mono",
+        "ToTape9",
+        "ToTape9Mono",
+    ] {
+        let (base, drive) = if name.starts_with("ToTape7") {
+            (&[0., 1., 0.5, 0., 0.5, 0.5, 0., 0., 0., 0.5][..], 2)
+        } else {
+            (&[0.5, 0.5, 0.5, 0., 0.5, 0.5, 0., 0., 0.5][..], 0)
+        };
+        super::check_formats(name, |host| {
+            let mut reference = Vst3::with_capacity(host.desc, 1024).expect("reference VST3");
+            for (index, amount) in [(5, 0.), (6, 1.)] {
+                for muted in [false, true] {
+                    host.reset();
+                    reference.reset();
+                    let mut block = |settings: &[f32], input: f64, frames: usize| {
+                        quiet_side(host, &mut reference, settings, input, frames)
+                    };
+                    let mut on = base.to_vec();
+                    on[index] = amount;
+                    block(&on, 0.125, 1024);
+                    let mut off = base.to_vec();
+                    let input = if muted {
+                        on[drive] = 0.;
+                        off[drive] = 0.;
+                        0.125
+                    } else {
+                        0.
+                    };
+                    for _ in 0..64 {
+                        block(&off, input, 1024);
+                        block(&on, input, 1);
+                    }
+                    for _ in 0..4 {
+                        let peak = block(&on, input, 1024);
+                        assert!(
+                            peak < 1e-5,
+                            "{name} control {index}, muted={muted}, peak={peak}"
+                        );
+                    }
+                }
+            }
+        });
+    }
+}

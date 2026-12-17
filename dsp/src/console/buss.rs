@@ -3,7 +3,7 @@
 use super::{
     purest,
     strip::{LinearControl, Pan},
-    x2::{Averages, Envelope},
+    x2::Envelope,
 };
 use crate::{
     filters::{
@@ -11,6 +11,7 @@ use crate::{
         limits::THREE,
     },
     ramp,
+    tape::{AverageWindow, Averages},
 };
 
 #[derive(Debug, Default)]
@@ -236,8 +237,8 @@ struct Slew {
 }
 
 impl Slew {
-    fn darken(&mut self, input: f64, position: usize, spacing: usize, weight: f64) -> f64 {
-        let dark = self.averages.process(input, position, spacing);
+    fn darken(&mut self, input: f64, window: AverageWindow, weight: f64) -> f64 {
+        let dark = self.averages.process(input, window);
         self.slew += (self.previous - input).abs();
         self.previous = input;
         let blend = (self.slew * self.slew * weight).min(1.0);
@@ -251,8 +252,7 @@ pub struct Output {
     pan: Pan,
     fader: LinearControl,
     channels: [Slew; 2],
-    position: usize,
-    spacing: usize,
+    window: AverageWindow,
     weight: f64,
 }
 
@@ -262,8 +262,7 @@ impl Default for Output {
             pan: Pan::default(),
             fader: LinearControl::default(),
             channels: Default::default(),
-            position: 0,
-            spacing: 2,
+            window: AverageWindow::default(),
             weight: 0.0,
         }
     }
@@ -273,17 +272,17 @@ impl Output {
     pub fn prepare(&mut self, pan: f64, fader: f64, scale: f64) {
         self.pan.set(pan);
         self.fader.set(fader * 2.0);
-        self.spacing = ((scale * 2.0).floor() as usize).clamp(2, 32);
+        self.window
+            .prepare(scale, self.channels.iter_mut().map(|ch| &mut ch.averages));
         self.weight = 0.0635 - scale * 0.0018436;
     }
 
     #[inline]
     pub fn process(&mut self, frame: [f64; 2], ramp: ramp::Ramp) -> [f64; 2] {
         let frame = self.pan.apply(frame, self.fader.gain(ramp) * 2.0, ramp);
-        let position = self.position;
-        self.position = (position + 1) % 32;
+        let window = self.window.advance();
         std::array::from_fn(|ch| {
-            let darkened = self.channels[ch].darken(frame[ch], position, self.spacing, self.weight);
+            let darkened = self.channels[ch].darken(frame[ch], window, self.weight);
             purest::saturate(darkened)
         })
     }

@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **ToTape7, ToTape8, ToTape9 and their mono versions** could bring back a buzz or a low thump when repeatedly moving Bias away from center or HeadBmp up from zero during silence. The stages now release the old signal on each quiet channel. Turning TapeDrv or Input all the way down also works. Brief changes still preserve the tail.
+
 - **ShortBuss** could turn a loud, steady input into a much louder, one-sided signal at high positive ShortBs. The feedback now preserves polarity, including during overload on the reverse setting. Returning ShortBs to zero also lets the old distortion fade. Positive settings can still raise peaks above full scale.
 
 - **ConsoleHBuss, ConsoleX2Buss and ConsoleX2Channel** could suppress both channels when you lowered Thresh after leaving it at 1. A long bypass or repeated brief changes during silence now clear the old gain reduction. Short bypasses retain it.
@@ -377,6 +379,8 @@ The [three variants](README.md#fork-variants) bring the catalog to 570 standalon
 Twelve reverbs now advance the right ZA and ZB delays once each. The fifth stage previously advanced ZB twice and left ZA stationary. This affects **kAlienSpaceship, kBeyond, kCathedral4, kCathedral5, kCyberCity, kGuitarHall2, kRockstar, kRockstar2, kStation, kWoodRoom, VerbSixes and VerbSevens**.
 
 ### DSP maintenance
+
+- **TapeHack2, ToTape9, ToTape9Mono and the ConsoleH and ConsoleX2 series** now share smaller moving averages. Direct Rust callers that lower the sample rate and then raise it without resetting could hear a brief return of old audio. The AU and VST3 adapters already start with fresh histories when the rate changes.
 
 - The clocks now calculate the active beat on demand. **SoftClock3** calculates swing depth once per tempo and keeps Flavor responsive at a fixed tempo.
 
