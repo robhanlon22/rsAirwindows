@@ -7,6 +7,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     let mut setup = String::from(PROJECTION);
     match name {
         "BiquadHiLo" => cuts(name, source, 0)?,
+        "SmoothEQ" | "SmoothEQ2" => crossovers(name, source, &mut setup)?,
         "Parametric" | "BiquadStack" | "ConsoleXBuss" | "ConsoleXChannel" | "ConsoleXPre" => {
             parametric(name, source, &mut setup)?;
             // The four EQ bands occupy the first twelve slots. The buss
@@ -101,6 +102,56 @@ fn stereo(bank: &str, slot: usize) -> String {
 fn band(name: &str, source: &mut String, bank: &str, slot: usize) -> io::Result<()> {
     let marker = format!("outSample = (inputSampleL * {bank}[biq_a0]) + {bank}[biq_sL1];");
     insert(name, source, &marker, &stereo(bank, slot))
+}
+
+// Each group of three C++ arrays is one crossover frequency. The first
+// SmoothEQ uses A–C for the high split and D–F for the low split.
+fn crossovers(name: &str, source: &mut String, setup: &mut String) -> io::Result<()> {
+    let banks: &[&str] = if name == "SmoothEQ" {
+        &[
+            "besselA", "besselB", "besselC", "besselD", "besselE", "besselF",
+        ]
+    } else {
+        for ch in ['L', 'R'] {
+            let state = format!("low{ch}IIR");
+            super::super::cuts::discharge(
+                name,
+                source,
+                &format!("{state} = ({state}*lowCoef)"),
+                "(1.0-lowCoef)",
+                std::iter::once(state),
+            )?;
+        }
+        &[
+            "highA", "highB", "highC", "midA", "midB", "midC", "lowA", "lowB", "lowC",
+        ]
+    };
+    for (slot, bank) in banks.iter().enumerate() {
+        setup.push_str(&stereo(bank, slot));
+        let band = if name == "SmoothEQ" {
+            ["treble", "mid"][slot / 3]
+        } else {
+            ["treble", "highmid", "lowmid"][slot / 3]
+        };
+        // Match the pre-existing per-channel history bound in the Rust
+        // crossover. The current sample is already available in outSample.
+        for ch in ['L', 'R'] {
+            let marker = format!(
+                "{bank}[biq_s{ch}2] = ({band}{ch} * {bank}[biq_a2]) - (outSample * {bank}[biq_b2]);"
+            );
+            let bound = format!(
+                r"{marker}
+            {{
+                auto& a = {bank}[biq_s{ch}1];
+                auto& b = {bank}[biq_s{ch}2];
+                const double peak = fmax(fabs(a), fabs(b));
+                if (peak > 16.) {{ a *= 16./peak; b *= 16./peak; }}
+            }}"
+            );
+            replace(name, source, &marker, 1, &bound)?;
+        }
+    }
+    Ok(())
 }
 
 fn parametric(name: &str, source: &mut String, setup: &mut String) -> io::Result<()> {

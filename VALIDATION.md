@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Moving crossovers
+
+The [offline crossover test](validation/host/tests/recovery.rs) feeds a bipolar signal at ±0.125, switches all controls between opposite extremes and keeps switching after the source stops. The first 32 blocks vary from one to 1,024 frames. At 192 kHz the old SmoothEQ peaked at 314.59 during the note and still reached 105.38 after another 100 silent blocks. The corresponding peaks fell to 1.09 and below 0.000001. SmoothEQ2’s first 16 silent blocks peaked at 111.19 before the fix and 0.86 after it.
+
+A separate case boosts Bass, then turns LMidF and BassF down together at note-off. SmoothEQ2 previously held a DC offset of 1.0 with both controls at zero. At 0.015 the late peak still reached 0.97. Both now fall below 0.000001. The tests compare AU and VST3 float output and check VST3 double output separately. The two processor crates also check the tail directly, before host conversion. Across six rates and both precisions, 18,405,696 frames with fixed controls outside the near-DC region matched the previous build bit for bit.
+
 ## Brief filter returns
 
 The [native test](validation/host/tests/native/idle_stages.rs) holds the right channel at −0.125, silences the left after 256 frames and reopens the filters one frame at a time. Each of the 64 gaps lasts 1,024 frames. The last return stays open for 1,024 frames. The table gives absolute left-channel peaks. The right channel matched a separate continuously driven instance sample for sample.
@@ -1094,12 +1100,12 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 476 | 3.6864e-11 | 524 | 4.8169e-8 |
-| Release | 458 | 6.4449e-10 | 523 | 4.8169e-8 |
+| Debug | 474 | 3.6864e-11 | 524 | 4.8169e-8 |
+| Release | 456 | 6.4449e-10 | 523 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 257 effects in the double and AU profile and 246 in the single profile, 261 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 259 effects in the double and AU profile and 248 in the single profile, 263 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

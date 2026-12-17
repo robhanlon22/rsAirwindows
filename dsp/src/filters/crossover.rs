@@ -53,6 +53,35 @@ impl<const N: usize> Crossover<N> {
     }
 }
 
+/// SmoothEQ and SmoothEQ2 each remix three successive banks. Keep the
+/// last denominators outside the banks so the sample loop reads
+/// contiguous signal histories. SmoothEQ3 needs no saved tuning.
+#[derive(Debug)]
+pub struct MovingCrossovers<const N: usize> {
+    stages: [Crossover<N>; 3],
+    poles: [[super::Feedback; N]; 3],
+}
+
+impl<const N: usize> Default for MovingCrossovers<N> {
+    fn default() -> Self {
+        Self {
+            stages: Default::default(),
+            poles: std::array::from_fn(|_| std::array::from_fn(|_| super::Feedback::default())),
+        }
+    }
+}
+
+impl<const N: usize> MovingCrossovers<N> {
+    pub fn retune(&mut self, tuning: &[Tuning<N>; 3]) -> &mut [Crossover<N>; 3] {
+        for ((stage, poles), tuning) in self.stages.iter_mut().zip(&mut self.poles).zip(tuning) {
+            for ((pole, filter), &next) in poles.iter_mut().zip(&mut stage.filters).zip(&tuning.0) {
+                pole.retune(next, &mut filter.history);
+            }
+        }
+        &mut self.stages
+    }
+}
+
 #[derive(Debug)]
 pub struct OnePole<const N: usize> {
     memory: [[f64; 2]; N],
@@ -65,6 +94,20 @@ impl<const N: usize> Default for OnePole<N> {
         }
     }
 }
+impl OnePole<3> {
+    /// The last SmoothEQ2 split can reach DC when both lower frequency
+    /// controls close. The high and middle splits always stay open.
+    pub fn split_moving(&mut self, frame: [f64; 2], poles: [f64; 3]) -> Bands<3> {
+        let amount = 1.0 - poles[2];
+        if amount < crate::math::NEAR_DC {
+            for z in &mut self.memory[2] {
+                *z = crate::math::release_near_dc(*z, amount);
+            }
+        }
+        self.split(frame, poles)
+    }
+}
+
 impl<const N: usize> OnePole<N> {
     pub fn split(&mut self, frame: [f64; 2], poles: [f64; N]) -> Bands<N> {
         separate(frame, |i, signal| {

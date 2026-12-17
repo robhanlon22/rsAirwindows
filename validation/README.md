@@ -87,6 +87,12 @@ Each fixed-control test exercises AverMatrix with all ten taps and an inverted w
 
 The comparator rejects mismatched defaults, nonfinite samples and absolute errors above `1e-7` on either channel. It reports the first differing frame and largest error for each failed case. Some long delays and timers outlast these tests. The comparison covers processor behavior for the given inputs. It does not exercise plug-in loading, DAW automation or every possible parameter combination.
 
+## Offline overload and recovery
+
+Keep these signals disconnected from audio hardware. Each processor’s [overload test](src/checks/overload.rs) feeds an impulse, sustained overload, alternating signs up to the largest finite float, silence and a quiet probe. The unconverted kernel output must remain finite as the block size, controls and sample rate change. A quiet probe can expose invalid values left in a filter or detector.
+
+`cargo xtask verify both` repeats the sequence at each fixed test rate. It checks the kernel before conversion and compares the bits from the actual AU and VST3 outputs with the expected host samples. An output above full scale is valid. A finite double too large for the float output becomes silence only on that path. The ordinary audio comparison still rejects float overflow. Separate processor tests check for sustained offsets, growth on silence and stale notes where the intended behavior is known.
+
 ## Auditing behavior changes
 
 The [provenance ledger](PROVENANCE.md) groups related fixes across effects and distinguishes inherited defects, port regressions and deliberate changes. It lists the revisions covered and the evidence for each attribution.
@@ -188,6 +194,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | BiquadStack, Parametric, ConsoleXBuss, ConsoleXChannel, ConsoleXPre and Exciter | Carry both residuals through the new pole angle. Use each interpolated pair in BiquadStack and the block coefficients in the other effects. Keep the original input-dependent numerator and drive timing. |
 | ConsoleR and ConsoleRMono | Smooth the level numerator separately, then divide by the square root of the current frequency times Q. Account for the treble integrator's two half steps at lower rates. |
 | MidBump, ConsoleR and ConsoleRMono | Solve for each resonator's old pole angle and convert its delays to the new angle. Reduce the stored values, including the smoothing taps, when the tuning increases makeup gain. Use the actual smoothed controls in both ConsoleR versions. |
+| SmoothEQ and SmoothEQ2 | Project both residuals of each crossover into the new pole coordinates before the first sample at the new cutoff. Apply the existing paired history bound after each channel update. |
+| SmoothEQ2 | Let the final low-pass release a captured sample as its input weight approaches zero. |
 | Channel9 and SlewSonic | Reconstruct the two residuals of each direct-form section from its four stored samples and project them at the new pole angle. Channel9 skips both sections when the selected model bypasses them. SlewSonic retains the last active cutoff of each paused section. |
 | XRegion and ZRegion | Reconstruct the direct-form histories at a block boundary. Account for the overlap of old and new bands, their level changes and the gain of later stages. Lower the noise floor before the input gain. |
 | Eight Y filters, four Z2 filters, BigAmp, CrickBass, FireAmp, GrindAmp, LeadAmp, LilAmp and MidAmp | Reconstruct the pole angles in the original biquads, including all six ultrasonic stages per amp. Retune Z2 stages only while active. Use a quieter noise floor before Z2 input gain. Limit the opening speed of the power-stage filter in FireAmp and LeadAmp to one full turn in 8 ms. |
