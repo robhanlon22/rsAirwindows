@@ -6,6 +6,8 @@ Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revis
 
 The [silent filter tests](validation/host/tests/native/silent_filters.rs) alternate between controls for 512 cycles in both VST3 precisions. At 48 kHz, switching Channel9 between two models every two and seven frames produced a peak above 10¹¹⁷ in double precision. Sweeping SlewSonic across its range every frame at 44.1 kHz clipped 1,005 of 1,024 silent frames. Retuning the two remaining filter contributions before each cutoff change kept both tests below 0.00001. SlewSonic keeps the previous actual output for its first difference.
 
+The SlewSonic bypass test moves Mute while Bright is zero, then returns both controls to their previous positions. The first attempt to correct an active sweep also retuned the paused filters. It changed the first returning sample from 0.001995 to −0.000520. The test requires identical output with and without the dry excursion at three depths.
+
 At maximum drive and resonance, alternating between 0.25 and 0.875 on the first frequency control took BiquadStack and Parametric to 15.67 on silence. Sweeping Exciter at maximum boost reached 0.998. The ConsoleXChannel and ConsoleXPre bass sweeps reached 0.343 and 0.362. The maximum after the change was below 0.000002 over 27,216 silent VST3 cases, including ConsoleXBuss. A separate short note checks the timing of BiquadStack's ramp against Parametric's immediate change. All 14,885,280 stereo frames at fixed settings matched the previous binaries bit for bit.
 
 At 48 kHz, MidBump produced an 8.0 peak on silence with HighF alternating every three frames. ConsoleR and ConsoleRMono reached the same peak with their middle frequency alternating every 192 and 128 frames. The [regressions](validation/host/tests/native/silent_filters.rs) cover those cases and the low band at 384 and 64 frames. With each band's history transferred when its actual tuning changes, the worst silent peak stayed below 0.000002 in the six-rate test.
@@ -984,8 +986,8 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 480 | 3.6864e-11 | 526 | 4.8169e-8 |
-| Release | 462 | 6.4449e-10 | 525 | 4.8169e-8 |
+| Debug | 480 | 3.6864e-11 | 525 | 4.8169e-8 |
+| Release | 462 | 6.4449e-10 | 524 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 

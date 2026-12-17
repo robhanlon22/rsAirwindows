@@ -283,6 +283,10 @@ fn direct(name: &str, source: &str, setup: &mut String) -> io::Result<()> {
                 );
                 check_occurrences(name, source, &line, 1)?;
             }
+            if name == "SlewSonic" {
+                let mix = ["aWet", "bWet", "cWet", "aWet"][i];
+                write!(setup, "if ({mix} > 0.) ").expect("write string");
+            }
             writeln!(setup, "direct({i}, {bank}, 1.);").expect("writing to a string cannot fail");
         }
         if name == "Channel9" {

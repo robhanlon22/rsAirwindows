@@ -363,6 +363,28 @@ fn console_r_normalizes_gain_at_the_current_frequency_and_q() {
 }
 
 #[test]
+fn moving_mute_while_slew_sonic_is_dry_keeps_the_paused_note() {
+    let mut p = load_small(find("SlewSonic"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        for bright in [0.25, 0.5, 1.] {
+            let mut resume = |mute| {
+                p.reset();
+                let on = [0., bright];
+                render(&mut p, 44_100., &on, &mut [0.01], &mut [-0.02]);
+                render(&mut p, 44_100., &[mute, 0.], &mut [0.], &mut [0.]);
+                let mut left = [0.; 32];
+                let mut right = left;
+                render(&mut p, 44_100., &on, &mut left, &mut right);
+                [left, right]
+            };
+            let original = resume(0.);
+            assert!(original[0].iter().any(|v| v.abs() > 1e-4));
+            assert_eq!(original, resume(1.));
+        }
+    }
+}
+
+#[test]
 fn moving_cutoff_and_high_gain_do_not_start_z2_on_silence() {
     for name in ["ZLowpass2", "ZHighpass2", "ZBandpass2", "ZNotch2"] {
         let tone = |freq| [0.1, freq, 1., 0.5];

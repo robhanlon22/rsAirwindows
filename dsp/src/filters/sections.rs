@@ -70,12 +70,16 @@ impl Slew {
         // A direct-form filter stores samples at the previous cutoff.
         // Transfer their residuals before using the new poles. The first
         // difference still needs the actual preceding output.
-        if self.tuning[0].feedforward[0] != 0. {
-            for (i, section) in self.sections.iter_mut().enumerate() {
-                section.retune(self.tuning[i], tuning.0[i], 1.);
+        // Moving Mute while a stage is dry must leave its history and
+        // last active cutoff together. Section 3 follows section 0.
+        for i in (0..count).chain((count > 0).then_some(3)) {
+            let previous = self.tuning[i];
+            let next = tuning.0[i];
+            if previous.feedforward[0] != 0. {
+                self.sections[i].retune(previous, next, 1.);
             }
+            self.tuning[i] = next;
         }
-        self.tuning = tuning.0;
         self.levels = levels;
     }
 
