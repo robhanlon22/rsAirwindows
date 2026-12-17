@@ -9,9 +9,31 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 type Frame = [f64; 2];
 
+const MIDDLE_C: f64 = 261.6;
+// At -36 semitones the grain lasts eight middle C cycles. Both
+// heads wrap *after* the last whole sample, even at integer widths.
+const CAPACITY: usize = (192_000.0 / MIDDLE_C * 8.0) as usize + 1;
+
+#[derive(Clone, Copy, Default)]
+struct Slot {
+    frame: Frame,
+    written: u64,
+}
+
+impl Slot {
+    fn read(&self, now: u64, lifetime: u64) -> Frame {
+        if now.wrapping_sub(self.written) < lifetime {
+            self.frame
+        } else {
+            [0.0; 2]
+        }
+    }
+}
+
 struct Grain {
     width: f64,
     speed: f64,
+    lifetime: u64,
 }
 
 impl Grain {
@@ -21,8 +43,14 @@ impl Grain {
         let bend = f64::from(bend) * 24.0 - 12.0;
         let speed = 2.0f64.powf(note / 12.0) * 2.0f64.powf(bend / 12.0);
         let semitones = f64::from((grind * 72.0) as i32 - 36);
-        let width = (1.0 / 261.6 * rate / 2.0f64.powf(semitones / 12.0)).min(9990.0);
-        Self { width, speed }
+        let period = 1.0 / MIDDLE_C * rate;
+        let width = period / 2.0f64.powf(semitones / 12.0);
+        let lifetime = (period * 8.0) as u64 + 1;
+        Self {
+            width,
+            speed,
+            lifetime,
+        }
     }
 }
 
@@ -30,6 +58,8 @@ struct Heads {
     write: usize,
     read: f64,
     wrapped: bool,
+    clock: u64,
+    valid: u64,
     fade: Frame,
 }
 
@@ -39,6 +69,8 @@ impl Default for Heads {
             write: 1,
             read: 1.0,
             wrapped: false,
+            clock: 0,
+            valid: 0,
             fade: [0.0; 2],
         }
     }
@@ -46,6 +78,9 @@ impl Default for Heads {
 
 impl Heads {
     fn advance(&mut self, grain: &Grain) {
+        // At a higher rate the grain can hold more frames. Grow its
+        // valid history only as new frames arrive.
+        self.valid = (self.valid + 1).min(grain.lifetime);
         self.write += 1;
         self.read += grain.speed;
         if self.wrapped && self.read > self.write as f64 {
@@ -63,14 +98,18 @@ impl Heads {
         }
     }
 
-    fn splice(&mut self, line: &[Frame], width: f64) -> Frame {
-        let end = width as usize;
+    fn splice(&mut self, line: &[Slot], grain: &Grain) -> Frame {
+        let end = grain.width as usize;
         let slot = |i: usize| if i > end { i - (end + 1) } else { i };
         let count = self.read as usize;
-        let fraction = self.read.fract();
-        let a = line[slot(count)];
-        let b = line[slot(count + 1)];
-        let direct = line[self.write];
+        let fraction = self.read - count as f64;
+        // A short grain can leave scattered slots untouched. Keep
+        // recent splices, but never replay anything older than the
+        // longest grain could have held at this rate.
+        let read = |index: usize| line[index].read(self.clock, self.valid);
+        let a = read(slot(count));
+        let b = read(slot(count + 1));
+        let direct = read(self.write);
         std::array::from_fn(|ch| {
             let pitched = a[ch] * (1.0 - fraction) + b[ch] * fraction;
             let difference = (pitched - direct[ch]).abs();
@@ -84,7 +123,7 @@ impl Heads {
 }
 
 struct State {
-    line: Box<[Frame]>,
+    line: Box<[Slot]>,
     heads: Heads,
     feedback: Frame,
     noise: noise::Stereo,
@@ -92,7 +131,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            line: vec![[0.0; 2]; 10002].into_boxed_slice(),
+            line: vec![Slot::default(); CAPACITY].into_boxed_slice(),
             heads: Heads::default(),
             feedback: [0.0; 2],
             noise: noise::Stereo::default(),
@@ -102,7 +141,7 @@ impl Default for State {
 
 impl Kernel<6> for State {
     fn reset(&mut self) {
-        self.line.fill([0.0; 2]);
+        self.line.fill(Slot::default());
         self.heads = Default::default();
         self.feedback = [0.0; 2];
         self.noise = Default::default();
@@ -120,16 +159,119 @@ impl Kernel<6> for State {
         let grain = Grain::new(rate, note, bend, grind);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            self.line[self.heads.write] = std::array::from_fn(|ch| {
+            self.heads.clock = self.heads.clock.wrapping_add(1);
+            let frame = std::array::from_fn(|ch| {
                 let last = self.feedback[ch];
                 (dry[ch] + last * f64::from(feedback)) / last.abs().max(1.0)
             });
+            self.line[self.heads.write] = Slot {
+                frame,
+                written: self.heads.clock,
+            };
             self.heads.advance(&grain);
-            self.feedback = self.heads.splice(&self.line, grain.width);
+            self.feedback = self.heads.splice(&self.line, &grain);
             let pitched = self.feedback.map(|x| x * f64::from(trim));
             [*l, *r] = self
                 .noise
                 .output(math::mix(dry, pitched, f64::from(wet)), precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_longest_grain_fits_at_every_supported_rate() {
+        let longest = Grain::new(192_000., 1., 1., 0.);
+        assert_eq!(longest.lifetime, CAPACITY as u64);
+        // Both heads traverse pending samples after a large reduction.
+        let shortest = Grain::new(44_100., 1., 1., 1.);
+        let line = vec![Slot::default(); CAPACITY];
+        let mut heads = Heads::default();
+        for grain in [&longest, &shortest, &longest] {
+            for _ in 0..CAPACITY * 2 {
+                assert!(heads.write < CAPACITY);
+                heads.advance(grain);
+                assert!(heads.read <= longest.width);
+                heads.splice(&line, grain);
+            }
+        }
+    }
+
+    #[test]
+    fn the_two_interpolation_taps_and_direct_path_expire_independently() {
+        let grain = Grain::new(44_100., 0.5, 0.5, 0.);
+        let mut heads = Heads {
+            clock: 4,
+            valid: grain.lifetime,
+            write: 8,
+            read: 3.25,
+            ..Heads::default()
+        };
+        let mut line = vec![Slot::default(); CAPACITY];
+        let recent = heads.clock.wrapping_sub(grain.lifetime - 1);
+        let expired = recent.wrapping_sub(1);
+        for (index, weight) in [(3, 0.75), (4, 0.25), (8, 1.0)] {
+            for i in [3, 4, 8] {
+                line[i] = Slot {
+                    frame: [0.5, -0.5],
+                    written: if i == index { recent } else { expired },
+                };
+            }
+            heads.fade = if index == 8 { [1.; 2] } else { [0.; 2] };
+            assert_eq!(heads.splice(&line, &grain), [0.5 * weight, -0.5 * weight]);
+        }
+    }
+
+    #[test]
+    fn opening_the_grain_cannot_replay_the_previous_note() {
+        let mut pitch = State::default();
+        let mut render = |grind, input: f64, frames| {
+            let mut l = [input; 1024];
+            let mut r = [-input; 1024];
+            pitch.render(
+                Precision::Double,
+                44_100.,
+                &[1., 1., grind, 0., 1., 1.],
+                &mut l[..frames],
+                &mut r[..frames],
+            );
+            l.into_iter().chain(r).map(f64::abs).fold(0., f64::max)
+        };
+        render(0., 0.25, 512);
+        for _ in 0..64 {
+            render(1., 0., 1024);
+        }
+        render(1., 0., 2);
+        assert!(render(0., 0., 1024) < 1e-6);
+    }
+
+    #[test]
+    fn a_faster_rate_cannot_make_an_expired_grain_valid_again() {
+        let mut effect = State::default();
+        let mut render = |rate, grind, input: f64, n| {
+            let mut left = [input; 2048];
+            let mut right = [-input; 2048];
+            effect.render(
+                Precision::Double,
+                rate,
+                &[1., 1., grind, 0., 1., 1.],
+                &mut left[..n],
+                &mut right[..n],
+            );
+            left[..n]
+                .iter()
+                .chain(&right[..n])
+                .map(|x| x.abs())
+                .fold(0., f64::max)
+        };
+        render(44_100., 0., 0.25, 512);
+        render(44_100., 1., 0., 2048);
+        for _ in 0..3 {
+            let peak = render(192_000., 0., 0., 1024);
+            assert!(peak < 1e-6, "reopened at {peak}");
         }
     }
 }

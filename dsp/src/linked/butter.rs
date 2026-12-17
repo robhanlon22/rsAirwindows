@@ -74,12 +74,7 @@ impl<const N: usize> Channel<N> {
             // At zero the normal detector stops entirely. Let a previous
             // reduction ease back to unity, even while the source plays.
             for x in self.targets.iter_mut().chain(&mut self.gains[bank]) {
-                let difference = *x - 1.0;
-                *x = if difference.abs() < 1e-12 {
-                    1.
-                } else {
-                    1.0 + crate::math::release(difference)
-                };
+                *x = crate::math::release_to_unity(*x);
             }
         } else {
             let retain = 1.0 - rate;
