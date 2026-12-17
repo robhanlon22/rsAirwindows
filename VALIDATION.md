@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Audio Unit render lifecycle
+
+The [render tests](au/src/render/tests.rs) count source pulls when two clients ask for the same timestamp. A zero-frame call or a rejected automation offset between requests used to force a third pull instead of two. The tests also check a setup conflict and a processor panic. The latter must deliver a post-render notification with a readable error. A short property read must leave the error available.
+
+The [kernel tests](au/src/kernel.rs) interrupt a reset and check that neither a pull nor direct processing can reuse the partially cleared processor. They also run three bypass blocks with a rate-dependent two-sample delay. The latency function runs once at initialization.
+
 ## Fast filter changes on silent input
 
 The [silent filter tests](validation/host/tests/native/silent_filters.rs) alternate between controls for 512 cycles in both VST3 precisions. At 48 kHz, switching Channel9 between two models every two and seven frames produced a peak above 10¹¹⁷ in double precision. Sweeping SlewSonic across its range every frame at 44.1 kHz clipped 1,005 of 1,024 silent frames. Retuning the two remaining filter contributions before each cutoff change kept both tests below 0.00001. SlewSonic keeps the previous actual output for its first difference.

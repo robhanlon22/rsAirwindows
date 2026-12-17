@@ -148,12 +148,12 @@ extern "C" fn lookup(selector: i16) -> *const c_void {
     }
 }
 
+fn catch_failure(task: impl FnOnce() -> Status) -> Status {
+    catch_unwind(AssertUnwindSafe(task)).unwrap_or(Err(au::kAudioUnitErr_FailedInitialization))
+}
+
 fn guard(task: impl FnOnce() -> Status) -> i32 {
-    match catch_unwind(AssertUnwindSafe(task)) {
-        Ok(Ok(())) => 0,
-        Ok(Err(status)) => status,
-        Err(_) => au::kAudioUnitErr_FailedInitialization,
-    }
+    catch_failure(task).err().unwrap_or(0)
 }
 
 impl Plugin {
@@ -412,23 +412,32 @@ mod tests {
     fn short_property_read_preserves_the_destination_and_last_error() {
         let unit = stereo();
         unit.last_error.store(BUSY, Relaxed);
-        let mut bytes = [0xa5u8; 3];
-        let mut size = bytes.len() as u32;
-        // SAFETY: The supplied buffer contains three writable bytes. This
-        // property is output only and must reject a short buffer.
-        let status = unsafe {
-            properties::get(
-                &unit,
-                au::kAudioUnitProperty_LastRenderError,
-                0,
-                0,
-                bytes.as_mut_ptr().cast(),
-                &mut size,
-            )
+        let read = |bytes: &mut [u8]| {
+            let mut size = bytes.len() as u32;
+            // SAFETY: This output-only property receives exactly the
+            // writable capacity of the destination slice.
+            unsafe {
+                properties::get(
+                    &unit,
+                    au::kAudioUnitProperty_LastRenderError,
+                    0,
+                    0,
+                    bytes.as_mut_ptr().cast(),
+                    &mut size,
+                )
+            }
         };
-        assert_eq!(status, au::kAudioUnitErr_InvalidPropertyValue);
+        let mut bytes = [0xa5; 3];
+        assert_eq!(read(&mut bytes), au::kAudioUnitErr_InvalidPropertyValue);
         assert_eq!(bytes, [0xa5; 3]);
         assert_eq!(unit.last_error.load(Relaxed), BUSY);
+        // The listener can read the error even during the conflicting edit.
+        let _edit = unit.setup.borrow_mut();
+        let mut bytes = [0; 4];
+        for expected in [BUSY, 0] {
+            assert_eq!(read(&mut bytes), 0);
+            assert_eq!(i32::from_ne_bytes(bytes), expected);
+        }
     }
 
     #[test]

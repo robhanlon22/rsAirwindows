@@ -219,6 +219,8 @@ impl Kernel {
     /// AU reset preserves host parameters and all preallocated storage.
     pub(super) fn reset(&mut self) {
         self.last_render = None;
+        // A reset can unwind after changing only part of the effect.
+        self.failed = true;
         self.effect.reset();
         self.delay.reset();
         self.failed = false;
@@ -244,6 +246,9 @@ impl Kernel {
             return Ok(());
         }
         let mut pending = controls.for_block(frames)?;
+        // A rejected pull leaves the last output intact. Invalidate its
+        // timestamp only when processing may overwrite that output.
+        self.last_render = None;
         order_changes(&mut pending);
         let [a, b] = &mut self.audio;
         let (left, right) = (&mut a[..frames], &mut b[..frames]);
@@ -253,10 +258,12 @@ impl Kernel {
             *param = f32::from_bits(value.load(Relaxed));
         }
         let bypass = controls.bypass.load(Relaxed);
-        // Setup parameters cannot be queued mid-block. The wet processor
-        // and dry history must use the same configuration for this render.
-        self.delay
-            .set_latency(self.desc.configured_latency(rate, |i| self.params[i]));
+        // Fixed and rate-dependent delays are final at initialization.
+        // Only a setup control can change the delay of a live unit.
+        if self.desc.setup_parameter().is_some() {
+            self.delay
+                .set_latency(self.desc.configured_latency(rate, |i| self.params[i]));
+        }
         if bypass {
             let [dry_l, dry_r] = &mut self.output;
             self.delay.capture(left, right, |i, [l, r]| {
@@ -505,6 +512,77 @@ mod tests {
             assert_eq!([pair[0].offset, pair[1].offset], [i as u32 + 1; 2]);
             assert_eq!([pair[0].value, pair[1].value], [0.25, 0.75]);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_reset_suspends_processing_until_reset_succeeds() -> Status {
+        use airwindows_dsp::{Metadata, Precision};
+        #[derive(Default)]
+        struct Interrupted(bool);
+        impl airwindows_dsp::Kernel<0> for Interrupted {
+            fn reset(&mut self) {
+                assert!(std::mem::replace(&mut self.0, true), "interrupted reset");
+            }
+            fn render(&mut self, _: Precision, _: f64, _: &[f32; 0], _: &mut [f64], _: &mut [f64]) {
+            }
+        }
+        const UNIT: Descriptor =
+            Descriptor::stereo::<Interrupted, _>(Metadata::stereo("Test", "rstRST", &[]));
+        let unit = crate::Plugin::new(&UNIT, u32::from_be_bytes(*b"tRST"));
+        unit.initialize()?;
+        assert_eq!(
+            crate::reset(&unit, 0, 0),
+            kAudioUnitErr_FailedInitialization
+        );
+        {
+            let mut state = unit.kernel.borrow_mut();
+            let kernel = state.as_mut().unwrap();
+            assert_eq!(
+                kernel.check_pull(&unit.controls, 8),
+                Err(kAudioUnitErr_FailedInitialization)
+            );
+            assert_eq!(
+                kernel.process(&unit.controls, 44_100., 8),
+                Err(kAudioUnitErr_FailedInitialization)
+            );
+        }
+        assert_eq!(crate::reset(&unit, 0, 0), 0);
+        unit.kernel
+            .borrow_mut()
+            .as_mut()
+            .unwrap()
+            .process(&unit.controls, 44_100., 8)
+    }
+
+    #[test]
+    fn rate_latency_is_computed_only_at_initialization() -> Status {
+        use airwindows_validation::fixtures::DELAY;
+        use std::cell::Cell;
+        thread_local! {
+            static CALLS: Cell<u32> = const { Cell::new(0) };
+        }
+        const UNIT: Descriptor = Descriptor {
+            metadata: DELAY.metadata.with_rate_dependent_latency(
+                |rate| {
+                    CALLS.set(CALLS.get() + 1);
+                    if rate > 48000. { 2 } else { 1 }
+                },
+                1,
+            ),
+            ..DELAY
+        };
+        CALLS.set(0);
+        let controls = Controls::new(&UNIT);
+        let mut kernel = Kernel::new(&UNIT, 8, 96000.);
+        controls.bypass.store(true, Relaxed);
+        for _ in 0..3 {
+            kernel.reset();
+            kernel.audio[0][..3].copy_from_slice(&[0.75, 0., 0.]);
+            kernel.process(&controls, 96000., 3)?;
+            assert_eq!(kernel.output[0][..3], [0., 0., 0.75]);
+        }
+        assert_eq!(CALLS.get(), 1);
         Ok(())
     }
 }

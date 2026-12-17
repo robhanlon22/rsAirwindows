@@ -293,6 +293,19 @@ fn rejected_pulls_retire_only_their_own_schedule() -> Status {
     );
     assert_eq!(render_at(&unit, 4.0, 4), 0);
     assert_eq!(f32::from_bits(unit.controls.params[0].load(Relaxed)), 0.25);
+    unit.controls.queue(0, 1, 0.375)?;
+    unit.controls.schedule(std::iter::once((0, 7, 0.75)))?;
+    let busy = unit.setup.borrow_mut();
+    assert_eq!(render_at(&unit, 8., 8), BUSY);
+    drop(busy);
+    assert_eq!(render_at(&unit, 16., 4), 0);
+    assert_eq!(f32::from_bits(unit.controls.params[0].load(Relaxed)), 0.375);
+    unit.controls.schedule(std::iter::once((0, 7, 0.75)))?;
+    assert_eq!(
+        render_at(&unit, 20., u32::MAX),
+        au::kAudioUnitErr_TooManyFramesToProcess
+    );
+    assert_eq!(render_at(&unit, 20., 4), 0);
     Ok(())
 }
 
@@ -370,6 +383,24 @@ fn cache_depends_on_time_length_source_and_lifecycle() -> Status {
         run(&mut kernel, &setup, &START, frames, render)?;
     }
     assert_eq!(PULLS.get(), 2);
+    run(&mut kernel, &setup, &START, 0, Operation::Process)?;
+    run(&mut kernel, &setup, &START, 8, render)?;
+    assert_eq!(
+        PULLS.get(),
+        2,
+        "an empty Process discarded the cached render"
+    );
+    unit.controls.queue(0, 7, 0.25)?;
+    assert_eq!(
+        run(&mut kernel, &setup, &START, 4, Operation::Process),
+        Err(au::kAudioUnitErr_InvalidParameterValue)
+    );
+    run(&mut kernel, &setup, &START, 8, render)?;
+    assert_eq!(
+        PULLS.get(),
+        2,
+        "a rejected Process discarded the cached render"
+    );
     kernel.reset();
     run(&mut kernel, &setup, &START, 8, render)?;
     assert_eq!(PULLS.get(), 3);
@@ -393,6 +424,15 @@ fn cache_depends_on_time_length_source_and_lifecycle() -> Status {
         run(&mut kernel, &setup, &stamp, 8, render)?;
     }
     assert_eq!(PULLS.get(), 9);
+    run(&mut kernel, &setup, &START, 8, render)?;
+    run(&mut kernel, &setup, &START, 0, render)?;
+    let pulls = PULLS.get();
+    run(&mut kernel, &setup, &START, 8, render)?;
+    assert_eq!(
+        PULLS.get(),
+        pulls,
+        "an empty Render discarded the cached render"
+    );
     Ok(())
 }
 
@@ -456,6 +496,52 @@ fn scheduled_batch_belongs_only_to_the_notified_render() -> Status {
             assert_eq!(RESULT.get(), au::kAudioUnitErr_InvalidParameterValue);
             assert_eq!(gain(), 0.375);
         }
+        Ok(())
+    })
+}
+
+#[test]
+fn a_processor_panic_still_pairs_the_pre_and_post_notifications() -> Status {
+    use airwindows_dsp::{Descriptor, Metadata, Precision};
+    #[derive(Default)]
+    struct Broken;
+    impl airwindows_dsp::Kernel<0> for Broken {
+        fn render(&mut self, _: Precision, _: f64, _: &[f32; 0], _: &mut [f64], _: &mut [f64]) {
+            panic!("interrupted render")
+        }
+    }
+    const DESC: Descriptor =
+        Descriptor::stereo::<Broken, _>(Metadata::stereo("Test", "rstERR", &[]));
+    thread_local! {
+        static UNIT: Plugin=Plugin::new(&DESC,u32::from_be_bytes(*b"tERR"));
+        static PAIR: Cell<[i32;2]>=const{Cell::new([-1,-1])};
+    }
+    extern "C" fn observe(
+        _: *mut c_void,
+        _: *mut Flags,
+        _: *const AudioTimeStamp,
+        _: u32,
+        _: u32,
+        _: *mut AudioBufferList,
+    ) -> i32 {
+        let error = UNIT.with(|unit| unit.last_error.swap(0, Relaxed));
+        PAIR.set([PAIR.get()[1], error]);
+        0
+    }
+    UNIT.with(|unit| {
+        let (_, _, mut config) = setup();
+        config.notify.push(Handler {
+            function: observe,
+            context: null_mut(),
+        });
+        *unit.setup.borrow_mut() = config;
+        unit.initialize()?;
+        let error = au::kAudioUnitErr_FailedInitialization;
+        assert_eq!(render_at(unit, 0., 8), error);
+        assert_eq!(PAIR.get(), [0, error]);
+        assert_eq!(unit.last_error.load(Relaxed), 0);
+        assert_eq!(render_at(unit, 8., 8), error);
+        assert_eq!(PULLS.get(), 1);
         Ok(())
     })
 }
