@@ -64,6 +64,32 @@ fn check_crossover_tail(host: &mut Offline<'_>, close_to: Option<f32>) {
 #[test]
 fn aura_retunes_without_exciting_its_feedback() {
     check_formats("Aura", |host| {
+        for wet in [0., 0.01] {
+            host.reset();
+            host.render(&[1., 1.], &mut [0.25], &mut [-0.25]);
+            let floor = 2.0_f64.powi(-30);
+            for block in 0..64 {
+                let mut left = [floor; 1024];
+                let mut right = [0.; 1024];
+                if block % 2 == 1 {
+                    right[1023] = -floor;
+                }
+                host.render(&[1., wet], &mut left, &mut right);
+                if block == 63 {
+                    assert!(
+                        left.iter().chain(&right).all(|x| x.abs() < 1e-5),
+                        "ring at wet {wet}"
+                    );
+                }
+            }
+            let mut left = [floor; 1024];
+            let mut right = [-floor; 1024];
+            host.render(&[1., 1.], &mut left, &mut right);
+            assert!(
+                left.iter().chain(&right).all(|x| x.abs() < 1e-5),
+                "ring on return from wet {wet}"
+            );
+        }
         for (a, b, n, m) in [
             ([1., 1.], [0.5, 1.], 4, 3),
             ([1., 1.], [1., 0.], 5, 57),

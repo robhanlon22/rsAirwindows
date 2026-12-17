@@ -6,6 +6,7 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     delay::transport::{Track, Transport, Tuning},
+    noise,
 };
 use std::f64::consts::{PI, TAU};
 
@@ -96,7 +97,10 @@ impl Kernel<6> for State {
             precision,
             [left, right],
             &tuning,
-            |tracks, input| {
+            |tracks, raw, _dry| {
+                // Regen can exceed unity. Even with Regen down, recording
+                // the dry guard would seed a tone when it comes back up.
+                let input = raw.map(noise::flush_tiny);
                 let [a, b] = stationary.unwrap_or_else(|| {
                     self.heads.advance(sweep);
                     self.heads.taps(depth)
@@ -110,5 +114,24 @@ impl Kernel<6> for State {
                 })
             },
         );
+    }
+}
+
+#[test]
+fn the_recording_stays_silent_before_and_after_regen_opens() {
+    let mut state = State::default();
+    for block in 0..64 {
+        let regen = if block < 8 { 0. } else { 1. };
+        let mut l = [0.; 1024];
+        let mut r = l;
+        state.render(
+            Precision::Double,
+            44_100.,
+            &[1., regen, 0.5, 0., 0.5, 1.],
+            &mut l,
+            &mut r,
+        );
+        assert_eq!(state.heads.last, [0.; 2]);
+        assert!(l.iter().chain(&r).all(|&s| s == 0.));
     }
 }

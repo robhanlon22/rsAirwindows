@@ -35,6 +35,94 @@ fn block_sizes(rate: u32, tail_blocks: usize) -> Vec<u32> {
     blocks
 }
 
+fn parameter_value(prefix: &str, rate: u32, block: u16, p: u16, fixed: &[f32]) -> f32 {
+    match rate {
+        48_000 if prefix == "cluster" => match p {
+            0 => 0.006,
+            1 => 0.326,
+            _ => 1.,
+        },
+        48_000 if prefix == "sustain" => match p {
+            0 => 0.,
+            1 => 0.5,
+            _ => 1.,
+        },
+        44_100 => -1.0, // Tell the reference host to keep constructor defaults.
+        // Move into the near-dry resonance while the signal
+        // is playing. Keep it there across the quiet hold.
+        96_000 if prefix == "aura" && block >= 8 => {
+            if p == 0 {
+                1.
+            } else {
+                0.075
+            }
+        }
+        // At unity feedback, test whether silence alone can
+        // charge the shortest grain.
+        192_000 if prefix == "grain" => f32::from(p > 1),
+        // Write part of a long grain, leave its outer slots
+        // untouched for 3,738 frames, then reopen in silence.
+        96_000 if prefix == "grain" => match p {
+            2 => f32::from((5..9).contains(&block)),
+            3 => 0.,
+            _ => 1.,
+        },
+        // Disable compression during the tone and re-enable
+        // the detector at a low setting before the quiet hit.
+        96_000 if prefix == "overheads" && p == 0 => match block {
+            0..5 => 1.,
+            5 | 6 => 0.,
+            _ => 0.02,
+        },
+        // Short delay times let the echo reach playback while
+        // the filter is still moving. Time is a tape speed.
+        96_000 if prefix == "repeats" && p == 0 => 1.0,
+        96_000 => 0.18 + f32::from((p * 29 + block * 7) % 32) * 0.02,
+        _ => fixed
+            .get(usize::from(p))
+            .copied()
+            .unwrap_or_else(|| 0.13 + f32::from((p * 17 + 5) % 31) * 0.024),
+    }
+}
+
+fn input_sample(prefix: &str, rate: u32, block: u16, i: u32, channel: u32) -> f64 {
+    let t = f64::from(i) / f64::from(rate);
+    let phase = std::f64::consts::TAU * t;
+    match (i, channel) {
+        _ if prefix == "grain" && rate == 192_000 => 0.0,
+        // An alternating signal excites the slowest mode.
+        (0..3200, _) if prefix == "aura" && rate == 96_000 && block >= 8 => {
+            if (i + channel).is_multiple_of(2) {
+                0.25
+            } else {
+                -0.25
+            }
+        }
+        _ if rate == 48_000 && matches!(prefix, "cluster" | "sustain") => 0.,
+        (0, 0) => 1.13,
+        (3, 1) => -0.87,
+        // One release frame follows the 2,048 quiet
+        // frames, then a hit while the block continues.
+        (3200..=5248, _) if prefix == "overheads" && rate == 96_000 => {
+            if channel == 0 {
+                2.0f64.powi(-24)
+            } else {
+                0.0
+            }
+        }
+        (5249, _) if prefix == "overheads" && rate == 96_000 => {
+            if channel == 0 {
+                0.0125
+            } else {
+                -0.0125
+            }
+        }
+        (0..=7 | 3200.., _) => 0.0,
+        (_, 0) => 0.69 * (phase * 997.).sin() + 0.1 * (phase * 11023.).cos(),
+        _ => 0.49 * (phase * 137.).cos() - 0.2 * (phase * 7843.).sin(),
+    }
+}
+
 fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -> io::Result<()> {
     let rates = u32::try_from(RATES.len()).map_err(io::Error::other)?;
     for (case, rate) in RATES.into_iter().enumerate() {
@@ -51,48 +139,12 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
         for (block, &frames) in (0_u16..32).cycle().zip(&blocks) {
             writer.write_all(&frames.to_le_bytes())?;
             for p in 0_u16..64 {
-                let value = match rate {
-                    44_100 => -1.0, // Tell the reference host to keep constructor defaults.
-                    // Write part of a long grain, leave its outer slots
-                    // untouched for 3,738 frames, then reopen in silence.
-                    96_000 if prefix == "grain" => match p {
-                        2 => f32::from((5..9).contains(&block)),
-                        3 => 0.,
-                        _ => 1.,
-                    },
-                    // Disable compression during the tone and re-enable
-                    // the detector at a low setting before the quiet hit.
-                    96_000 if prefix == "overheads" && p == 0 => match block {
-                        0..5 => 1.,
-                        5 | 6 => 0.,
-                        _ => 0.02,
-                    },
-                    // Short delay times let the echo reach playback while
-                    // the filter is still moving. Time is a tape speed.
-                    96_000 if prefix == "repeats" && p == 0 => 1.0,
-                    96_000 => 0.18 + f32::from((p * 29 + block * 7) % 32) * 0.02,
-                    _ => fixed
-                        .get(usize::from(p))
-                        .copied()
-                        .unwrap_or_else(|| 0.13 + f32::from((p * 17 + 5) % 31) * 0.024),
-                };
+                let value = parameter_value(prefix, rate, block, p, fixed);
                 writer.write_all(&value.to_le_bytes())?;
             }
             for channel in [0, 1] {
                 for i in sample..sample + frames {
-                    let t = f64::from(i) / f64::from(rate);
-                    let phase = std::f64::consts::TAU * t;
-                    let x: f64 =
-                        match (i, channel) {
-                            (0, 0) => 1.13,
-                            (3, 1) => -0.87,
-                            (6511, _) if prefix == "overheads" && rate == 96_000 => {
-                                if channel == 0 { 0.00125 } else { -0.00125 }
-                            }
-                            (0..=7 | 3200.., _) => 0.0,
-                            (_, 0) => 0.69 * (phase * 997.).sin() + 0.1 * (phase * 11023.).cos(),
-                            _ => 0.49 * (phase * 137.).cos() - 0.2 * (phase * 7843.).sin(),
-                        };
+                    let x = input_sample(prefix, rate, block, i, channel);
                     writer.write_all(&x.to_le_bytes())?;
                 }
             }
@@ -195,7 +247,10 @@ fn write_vst(
         "kAlienSpaceship" | "kStation" | "kCathedral4" | "kCathedral5" | "kCosmos"
         | "VerbSixes" | "NonlinearSpace" => "tail",
         "SoftClock" | "SoftClock2" | "SoftClock3" => "clock",
+        "BrightAmbience3" => "cluster",
+        "MV" | "MV2" => "sustain",
         "PitchDelay" | "TapeDelay2" => "repeats",
+        "Aura" => "aura",
         "PitchNasty" => "grain",
         "Overheads" => "overheads",
         "GlitchShifter" | "TripleSpread" => "shift",
@@ -335,8 +390,12 @@ fn main() -> io::Result<()> {
     // Run past the default first beat at 44.1 kHz. A 13-way division
     // puts several nonintegral periods in the fixed cases, even at 192 kHz.
     write_signals(&target, "clock", 32, &[1.0, 0.125, 0.8125])?;
+    // At 48 kHz, isolate feedback from any external input.
+    write_signals(&target, "cluster", 0, &[])?;
+    write_signals(&target, "sustain", 0, &[])?;
     // The old test stopped before the first repeat could feed the record head.
     write_signals(&target, "repeats", 16, &[1.0, 0.9, 0.5, 0.1, 0.5, 1.0])?;
+    write_signals(&target, "aura", 1, &[])?;
     write_signals(&target, "grain", 2, &[])?;
     write_signals(&target, "overheads", 2, &[])?;
     // Both readers must splice during the first 3,200 active frames.

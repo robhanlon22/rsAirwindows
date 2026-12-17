@@ -13,6 +13,8 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 // Voicing spans ten samples. Dry/Wet adds at most one fractional tap.
 const TAPS: usize = 11;
+// Above this feedback, the alternating component can survive a long rest.
+const TAIL_LIMIT: f64 = 0.99;
 
 #[derive(Debug, Default)]
 struct Channel {
@@ -47,7 +49,13 @@ impl State {
         // Reusing all the momentum of the old filter under the new
         // coefficients can pump the resonance on each switch. Preserve
         // position and shed momentum in proportion to the change.
-        let retained = 1.0 - (damping - self.damping).abs();
+        let mut retained = 1.0 - (damping - self.damping).abs();
+        // As feedback approaches unity, reduce old motion in proportion
+        // to the loss left in each cycle. At unity the alternating mode
+        // never decays, so it must start empty even above the noise floor.
+        if damping > TAIL_LIMIT && damping > self.damping {
+            retained *= (1.0 - damping) / (1.0 - self.damping.max(TAIL_LIMIT));
+        }
         for channel in &mut self.channels {
             channel.velocity *= retained;
             channel.corrections.attenuate(retained);
@@ -77,7 +85,7 @@ impl Kernel<2> for State {
                 // At maximum Voicing and full dry the pole at Nyquist
                 // never decays. Let it settle after the normal tail.
                 let feedback = if quiet[ch] {
-                    damping.min(0.99)
+                    damping.min(TAIL_LIMIT)
                 } else {
                     damping
                 };
@@ -166,5 +174,36 @@ fn the_dry_endpoint_cannot_sustain_a_nyquist_tone() {
             &mut [0.; 1024],
         );
         assert!(tail.iter().all(|x| x.abs() < 1e-5));
+    }
+}
+
+#[test]
+fn a_low_noise_floor_cannot_keep_the_old_velocity_alive() {
+    let floor = 2.0_f64.powi(-30);
+    for wet in [0., 0.01] {
+        let mut state = State::default();
+        state.render(
+            Precision::Double,
+            44_100.,
+            &[1., 1.],
+            &mut [0.25],
+            &mut [-0.25],
+        );
+        for _ in 0..64 {
+            state.render(
+                Precision::Double,
+                44_100.,
+                &[1., wet],
+                &mut [floor; 1024],
+                &mut [-floor; 1024],
+            );
+        }
+        for channel in &state.channels {
+            assert!(channel.velocity.abs() < 1e-5, "{wet} {channel:?}");
+        }
+        let mut l = [floor; 1024];
+        let mut r = [-floor; 1024];
+        state.render(Precision::Double, 44_100., &[1., 1.], &mut l, &mut r);
+        assert!(l.iter().chain(&r).all(|x| x.abs() < 1e-6));
     }
 }

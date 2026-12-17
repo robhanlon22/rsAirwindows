@@ -17,11 +17,16 @@ pub(crate) fn release_gain(frames: usize) -> f64 {
 pub struct SilentFrames(usize);
 
 impl SilentFrames {
-    /// Observe a sample before adding noise. Return the number of
-    /// consecutive silent frames beyond the unmodified tail.
     #[inline]
-    pub fn advance(&mut self, sample: f64) -> usize {
-        if sample.abs() >= crate::noise::DENORMAL_THRESHOLD {
+    pub(crate) fn advance(&mut self, sample: f64) -> usize {
+        self.advance_while(sample.abs() < crate::noise::DENORMAL_THRESHOLD)
+    }
+
+    /// Return the consecutive quiet frames beyond the ordinary tail.
+    /// A processor can define quiet at the input to its own detector.
+    #[inline]
+    pub fn advance_while(&mut self, quiet: bool) -> usize {
+        if !quiet {
             self.0 = 0;
             return 0;
         }

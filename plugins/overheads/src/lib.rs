@@ -59,7 +59,10 @@ impl Kernel<3> for State {
         let trim = drive * drive;
         let offset = (sharp.powf(7.0) * 16.0 * math::scale(rate) + 1.0) as usize;
         for (l, r) in left.iter_mut().zip(right) {
-            let resting = self.silence.advance(l.abs().max(r.abs())) > 0;
+            // A quiet upstream guard can outlast a hit. Count a rest
+            // below one 24-bit step, without changing either audio sample.
+            let quiet = l.abs().max(r.abs()) < f64::from(f32::EPSILON);
+            let resting = self.silence.advance_while(quiet) > 0;
             let dry = self.noise.input(*l, *r);
             let input = dry.map(|x| x * trim);
             self.history.push(input);
@@ -150,6 +153,50 @@ mod tests {
                 &mut [0.; 1024],
                 &mut [0.; 1024],
             );
+        }
+        assert_eq!(state.gain, 1.);
+    }
+
+    #[test]
+    fn a_quiet_detector_releases_after_the_last_active_sample_on_either_side() {
+        let mut state = State::default();
+        state.render(
+            Precision::Double,
+            44_100.,
+            &[1., 0., 1.],
+            &mut [0.125],
+            &mut [-0.125],
+        );
+        let step = f64::from(f32::EPSILON);
+        let controls = [0.05, 0., 1.];
+        for _ in 0..4 {
+            state.render(
+                Precision::Double,
+                44_100.,
+                &controls,
+                &mut [0.; 1024],
+                &mut [-step; 1024],
+            );
+        }
+        let mut rest = |n| {
+            let mut l = [step * 0.5; 1024];
+            let mut r = [-step * 0.5; 1024];
+            state.render(
+                Precision::Double,
+                44_100.,
+                &controls,
+                &mut l[..n],
+                &mut r[..n],
+            );
+            assert!(l[..n].iter().all(|&x| x > 0.) && r[..n].iter().all(|&x| x < 0.));
+            state.gain
+        };
+        rest(1024);
+        let held = rest(1024);
+        assert!(held < 0.1);
+        assert!(rest(1) > held + 0.001);
+        for _ in 0..4 {
+            rest(1024);
         }
         assert_eq!(state.gain, 1.);
     }

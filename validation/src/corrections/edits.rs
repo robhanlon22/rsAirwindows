@@ -86,7 +86,9 @@ fn feedback(name: &str) -> &'static [Edit] {
                 "double drySampleL;",
                 "double drySampleL;
               const double feedback = pow(trim,2);
-              const double retained = 1.0 - fabs(feedback - priorFeedback);
+              double retained = 1.0 - fabs(feedback - priorFeedback);
+              if (feedback > 0.99 && feedback > priorFeedback)
+                  retained *= (1.0 - feedback) / (1.0 - fmax(0.99, priorFeedback));
               if (feedback != priorFeedback) {
                   previousVelocityL *= retained;
                   previousVelocityR *= retained;
@@ -247,7 +249,7 @@ fn envelopes(name: &str) -> &'static [Edit] {
             (
                 "double inputSampleR = *in2;",
                 "double inputSampleR = *in2;
-             quiet = fmax(fabs(inputSampleL), fabs(inputSampleR)) < 1.18e-23 ?
+             quiet = fmax(fabs(inputSampleL), fabs(inputSampleR)) < std::numeric_limits<float>::epsilon() ?
                      std::min(quiet + 1, 2049u) : 0;",
             ),
             (
@@ -424,6 +426,26 @@ fn delays(name: &str) -> &'static [Edit] {
     match name {
         "PitchNasty" => &[
             (
+                "inputSampleL += (feedbackSampleL * feedback);",
+                "if (feedback != 0.0) {
+                 if (fabs(*in1) < 1.18e-23) inputSampleL = 0.0;
+                 if (fabs(*in2) < 1.18e-23) inputSampleR = 0.0;
+             }
+             inputSampleL += (feedbackSampleL * feedback);",
+            ),
+            (
+                "inputSampleL = (dL[inCount] * switchAmountL)",
+                "if (fabs(switchAmountL) < 1.18e-23) switchAmountL = 0.0;
+             if (fabs(switchAmountR) < 1.18e-23) switchAmountR = 0.0;
+             inputSampleL = (dL[inCount] * switchAmountL)",
+            ),
+            (
+                "feedbackSampleL = inputSampleL;",
+                "if (fabs(inputSampleL) < 1.18e-23) inputSampleL = 0.0;
+             if (fabs(inputSampleR) < 1.18e-23) inputSampleR = 0.0;
+             feedbackSampleL = inputSampleL;",
+            ),
+            (
                 "dL[inCount] = inputSampleL;",
                 "written[inCount] = ++clock;
              valid = std::min(valid + 1, uint64_t(grindRef * 8.0) + 1);
@@ -506,6 +528,12 @@ fn delays(name: &str) -> &'static [Edit] {
 
 fn quiet_inputs(name: &str) -> &'static [Edit] {
     match name {
+        "BrightAmbience3" | "MV" | "MV2" | "PitchDelay" => &[(
+            "double drySampleR = inputSampleR;",
+            "double drySampleR = inputSampleR;
+             if (fabs(*in1) < 1.18e-23) inputSampleL = 0.0;
+             if (fabs(*in2) < 1.18e-23) inputSampleR = 0.0;",
+        )],
         "LRConvolve" | "LRConvolve2" | "SquareRoot" | "SweetWide" | "TapeDelay" | "TapeFat"
         | "ADClip9" | "Pockey" | "Deckwrecka" | "ToTape5" | "XBandpass" | "RingModulator" => {
             &[QUIET_LEFT, QUIET_RIGHT]

@@ -181,6 +181,18 @@ impl ReverseAllpass {
 
     #[inline]
     pub fn process(&mut self, input: Frame, coefficient: f64) -> Frame {
+        self.process_stored(input, coefficient, std::convert::identity)
+    }
+
+    // The current output uses the unmodified sample. Only the feedback
+    // copy needs to settle in cascades that receive exact silence.
+    #[inline]
+    pub(super) fn process_stored(
+        &mut self,
+        input: Frame,
+        coefficient: f64,
+        store: impl Fn(f64) -> f64,
+    ) -> Frame {
         let read = reverse_index(self.write, self.delay);
         if self.write == 0 {
             self.valid_prefix = std::mem::replace(&mut self.next_prefix, self.samples.len());
@@ -191,7 +203,7 @@ impl ReverseAllpass {
             [0.0; 2]
         };
         let stored = std::array::from_fn(|ch| input[ch] - delayed[ch] * coefficient);
-        self.samples[self.write] = stored;
+        self.samples[self.write] = stored.map(store);
         self.write = read;
         std::array::from_fn(|ch| stored[ch] * coefficient + delayed[ch])
     }

@@ -102,6 +102,26 @@ fn check_compression(
 #[test]
 fn overheads_releases_linked_gain_between_hits() {
     check_formats("Overheads", |host| {
+        // One side has a steady floor. The other receives one pulse
+        // every 2,048 frames, too small to be another hit.
+        let floor = 2.0_f64.powi(-24);
+        host.render(&[1., 0., 1.], &mut [0.125], &mut [-0.125]);
+        for block in 0..64 {
+            let mut right = [0.; 1024];
+            if block % 2 == 1 {
+                right[1023] = -floor;
+            }
+            host.render(&[0.05, 0., 1.], &mut [floor; 1024], &mut right);
+        }
+        let mut left = [0.00125];
+        let mut right = [-0.00125];
+        host.render(&[0.05, 0., 1.], &mut left, &mut right);
+        for sample in [left[0], right[0]] {
+            assert!(
+                (sample.abs() - 0.00125031).abs() < 1e-7,
+                "probe after quiet input {sample}"
+            );
+        }
         for compr in [0., 0.01, 0.05, 0.25, 0.5, 1.] {
             let level = if compr == 0. { 0.125 } else { 0.00125 };
             let params = [compr, 0., 1.];

@@ -55,7 +55,7 @@ impl Kernel<6> for State {
             precision,
             [left, right],
             &tuning,
-            |tracks, input| {
+            |tracks, _raw, input| {
                 std::array::from_fn(|i| {
                     let track = &mut tracks[i];
                     let input = input[i];

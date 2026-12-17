@@ -2,6 +2,20 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Feedback without a source
+
+The [offline tests](validation/host/tests/recovery/feedback.rs) compare the AU and VST3 float outputs sample by sample. They also render the VST3 at double precision. The table shows measured peaks in the last second of separate 44.1 kHz double-precision renders. All three tests start with digital silence and only return the wet signal.
+
+| Plug-in | Controls | Elapsed | Before | Now |
+| --- | --- | ---: | ---: | ---: |
+| PitchDelay | Time and Regen 1, Freq and Pitch 0.5, Reso 0 | 5 s | 0.61169 | 0 |
+| BrightAmbience3 | Start 0.006, Length 0.326, Feedback 1 | 10 s | 1.63237 | 0 |
+| MV and MV2 | Depth 0, Bright 0.5, Regen and Output 1 | 10 s | 0.005296 | 0 |
+
+The record path now ignores the input noise guard even while feedback is down. The dry branch and final dither still use the same seeds. With a single left input sample of 0.000001, BrightAmbience3 still reached a peak of 1.6258 in the tenth second. PitchDelay regenerated on the left while the right stayed at zero. In continuous-input comparisons, these four effects and TapeDelay2 matched the previous build bit for bit over 46,014,240 stereo frames. The comparison used six rates, both VST3 precisions, changing settings and peaks up to 5.69.
+
+The [filter test](dsp/src/biquad.rs) and [MV stage test](dsp/src/reverb/mv.rs) check the end of a decay after removing the guard. Both filter residuals must be small before they reset together. The stage test follows a single impulse for 1,100 echoes.
+
 ## Quiet channels and short returns
 
 The [native history tests](validation/host/tests/recovery/history.rs) let automation bring a stage back briefly between 1,024-frame gaps. At 44.1 kHz the first return of ConsoleHPre’s Low band still peaks at 0.09338. After 64 returns, it fell from 0.03392 to below 0.0000001. ConsoleX2Pre’s Bass band went from 0.22343 to below 0.0000001 at the same point. At 96 kHz a 0.5 probe with More enabled used to play a sample near ±0.808 from the previous note. Reversing that note now leaves the probe within 0.00001 of a silent lead-in.
@@ -13,6 +27,12 @@ The same tests keep one channel playing through a pause on the other. Eight prea
 At 44.1 kHz [PitchNasty](validation/host/tests/recovery/automation.rs) gets 512 frames at ±0.25 with Grind at zero, then 65,538 silent frames at maximum Grind. Opening the longest grain previously returned 0.234375 on the first sample. The peak now stays below 0.000000051. A [processor test](plugins/pitch_nasty/src/lib.rs) also raises the rate from 44.1 to 192 kHz after 2,048 silent frames. Only new samples can extend the available history.
 
 The [Overheads test](validation/host/tests/recovery/dynamics.rs) starts at maximum Compr. After turning it to zero and waiting 65,536 frames, a ±0.125 probe now comes back at full level instead of 0.002085. At Compr 0.05, a ±0.00125 probe after the pause rose from 0.00004038 to 0.00125031, matching a fresh instance. The [processor test](plugins/overheads/src/lib.rs) keeps the gain down while one side is still active.
+
+## Quiet input between notes
+
+The [PitchNasty test](plugins/pitch_nasty/src/lib.rs) starts the shortest grain with silence at 44.1 kHz. With Feedbck at maximum the last block of a 65,536-frame pause used to peak at 0.00019044. The double-precision wet signal now stays at zero. A played note still sustains. The [Overheads test](plugins/overheads/src/lib.rs) holds one channel at a single 24-bit step and checks that the linked gain stays down. With both channels below that level the detector starts to release on frame 2,049. The audio still passes.
+
+At full Voicing in [Aura](plugins/aura/src/lib.rs), a steady input of `2^-30` during a 65,536-frame pause kept an earlier 0.25 impulse ringing. Returning from dry to wet gave a peak of 0.00519444. The peak is now below 0.000000001. Returning from 1% wet gave 0.00474238 and now stays below 0.00000019. In separate VST3 renders at six rates and both precisions, the three plug-ins matched their previous builds bit for bit across 27,608,544 stereo frames. These used fixed Aura settings and continuous signals under automation for PitchNasty and Overheads, including peaks above full scale.
 
 ## First sweep and long-running clocks
 
@@ -1135,16 +1155,16 @@ The optimized Rust comparison against `67f84392c` found exactly 70 differences i
 
 The [reference harness](validation/README.md) uses deterministic seeds and initialized histories. It builds the original C++ in temporary test hosts with the documented corrections. Peak error is the largest absolute difference in sample value across both channels. An exact effect matched every sample in every tested case.
 
-Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 18,181,398 stereo frames. The single profile covers 3,240 cases and 17,458,392 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
+Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 18,193,686 stereo frames. The single profile covers 3,240 cases and 17,470,680 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 474 | 3.6864e-11 | 524 | 4.8169e-8 |
-| Release | 456 | 6.4449e-10 | 523 | 4.8169e-8 |
+| Debug | 474 | 3.6864e-11 | 523 | 4.8169e-8 |
+| Release | 456 | 6.4449e-10 | 522 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 263 effects in the double and AU profile and 252 in the single profile, 267 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 265 effects in the double and AU profile and 254 in the single profile, 269 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

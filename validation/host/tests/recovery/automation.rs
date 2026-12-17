@@ -33,8 +33,25 @@ fn slew4_keeps_cancelling_across_window_wraps() {
 }
 
 #[test]
-fn changing_grind_cannot_recall_a_previous_grain() {
+fn pitch_nasty_only_feeds_back_recent_audio() {
     check_formats("PitchNasty", |host| {
+        for feedback in [0.999, 1.] {
+            host.reset();
+            let controls = [0., 0., 1., feedback, 1., 1.];
+            for _ in 0..64 {
+                let mut left = [0.; 1024];
+                let mut right = left;
+                host.render(&controls, &mut left, &mut right);
+                assert!(
+                    left.iter().chain(&right).all(|x| x.abs() < 1e-7),
+                    "self-excitation at feedback {feedback}"
+                );
+            }
+            let mut left = [0.125; 1024];
+            let mut right = [-0.125; 1024];
+            host.render(&controls, &mut left, &mut right);
+            assert!(left.iter().any(|&x| x > 0.1) && right.iter().any(|&x| x < -0.1));
+        }
         for pitch in [1., 0.5] {
             host.reset();
             let params = |grind| [pitch, pitch, grind, 0., 1., 1.];

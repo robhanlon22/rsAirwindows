@@ -115,7 +115,7 @@ impl Heads {
             let difference = (pitched - direct[ch]).abs();
             let fade = &mut self.fade[ch];
             if *fade > difference * 2.0 {
-                *fade = *fade * 0.5 + difference;
+                *fade = noise::flush_tiny(*fade * 0.5 + difference);
             }
             direct[ch] * *fade + pitched * (1.0 - *fade)
         })
@@ -159,17 +159,24 @@ impl Kernel<6> for State {
         let grain = Grain::new(rate, note, bend, grind);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
+            // The dry guard is positive. Adding it to every return at
+            // unity feedback can build a signal out of digital silence.
+            let source = if feedback == 0.0 {
+                dry
+            } else {
+                [*l, *r].map(noise::flush_tiny)
+            };
             self.heads.clock = self.heads.clock.wrapping_add(1);
             let frame = std::array::from_fn(|ch| {
                 let last = self.feedback[ch];
-                (dry[ch] + last * f64::from(feedback)) / last.abs().max(1.0)
+                (source[ch] + last * f64::from(feedback)) / last.abs().max(1.0)
             });
             self.line[self.heads.write] = Slot {
                 frame,
                 written: self.heads.clock,
             };
             self.heads.advance(&grain);
-            self.feedback = self.heads.splice(&self.line, &grain);
+            self.feedback = self.heads.splice(&self.line, &grain).map(noise::flush_tiny);
             let pitched = self.feedback.map(|x| x * f64::from(trim));
             [*l, *r] = self
                 .noise
@@ -272,6 +279,32 @@ mod tests {
         for _ in 0..3 {
             let peak = render(192_000., 0., 0., 1024);
             assert!(peak < 1e-6, "reopened at {peak}");
+        }
+    }
+
+    #[test]
+    fn feedback_sustains_a_note_but_cannot_start_one_from_silence() {
+        for feedback in [0.999, 1.] {
+            let mut effect = State::default();
+            let mut run = |input: f64| {
+                let mut l = [input; 1024];
+                let mut r = [-input; 1024];
+                effect.render(
+                    Precision::Double,
+                    44_100.,
+                    &[0., 0., 1., feedback, 1., 1.],
+                    &mut l,
+                    &mut r,
+                );
+                assert!(l.iter().zip(r).all(|(&x, y)| x == -y));
+                l.into_iter().map(f64::abs).fold(0., f64::max)
+            };
+            for _ in 0..64 {
+                assert_eq!(run(0.), 0.);
+            }
+            assert!(run(0.125) > 0.1);
+            assert!(run(0.) > 0.1);
+            assert!(run(0.) > 0.01);
         }
     }
 }

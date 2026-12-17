@@ -85,8 +85,19 @@ impl Cascade {
             }
         }
         // Feedback comes from the encoded signal before output gain.
-        self.feedback = frame.map(|x| x * settings.feedback);
+        self.feedback = frame.map(|x| settle(x * settings.feedback));
         frame.map(|x| (x * settings.gain).clamp(-1.0, 1.0).asin())
+    }
+}
+
+// Without a noise floor in the loop a tail can reach the subnormal
+// range. Leave room for the two half-gain paths on the next pass.
+#[inline]
+fn settle(value: f64) -> f64 {
+    if value.abs() < f64::MIN_POSITIVE * 16. {
+        0.
+    } else {
+        value
     }
 }
 
@@ -110,7 +121,7 @@ impl Stage {
     }
 
     fn allpass(&mut self, input: Frame) -> Frame {
-        self.line.process(input, 0.5)
+        self.line.process_stored(input, 0.5, settle)
     }
 
     fn damp(&mut self, frame: Frame) -> Frame {
@@ -170,5 +181,16 @@ mod tests {
                 assert_eq!(stage.previous != [0.0; 2], depth > stage_number);
             }
         }
+    }
+
+    #[test]
+    fn a_long_tail_dies_before_its_half_gain_goes_subnormal() {
+        let mut stage = Stage::new(1);
+        stage.allpass([0.25, -0.25]);
+        for _ in 0..1100 {
+            let out = stage.allpass([0.; 2]);
+            assert!(out.iter().all(|x| !x.is_subnormal()));
+        }
+        assert_eq!(stage.allpass([0.; 2]), [0.; 2]);
     }
 }
