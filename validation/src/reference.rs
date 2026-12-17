@@ -48,6 +48,23 @@ fn slow_tank(prefix: &str, rate: u32) -> Option<u16> {
 
 fn parameter_value(prefix: &str, rate: u32, block: u16, p: u16, fixed: &[f32]) -> f32 {
     match rate {
+        48_000 if prefix == "alternating" => {
+            let settings = if block == 1 {
+                [0.625, 0.5, 1., 1.]
+            } else {
+                [0., 0.75, 0.75, 1.]
+            };
+            settings[usize::from(p.min(3))]
+        }
+        48_000 if matches!(prefix, "shelves" | "quadratic") => {
+            let treble = u16::from(prefix == "quadratic");
+            if p == treble && block == 1 { 0. } else { 0.5 }
+        }
+        48_000 if matches!(prefix, "xregion" | "zregion" | "zregion2") => {
+            let input = if prefix == "xregion" { 0.5 } else { 0.1 };
+            let [last, depth] = if block == 1 { [0.75, 0.] } else { [0.25, 1.] };
+            [input, 0.5, last, depth, 1.][usize::from(p.min(4))]
+        }
         48_000 if prefix == "cathedral" => 1.,
         48_000 if prefix == "strip" => {
             [1., 0.5, 0.5, 1., 0.4, 0.4, 0., 1., 0., 0., 0., 0.5][usize::from(p.min(11))]
@@ -170,6 +187,22 @@ fn input_sample(prefix: &str, rate: u32, block: u16, i: u32, channel: u32) -> f6
     let t = f64::from(i) / f64::from(rate);
     let phase = std::f64::consts::TAU * t;
     match (i, channel) {
+        _ if rate == 48_000 && matches!(prefix, "xregion" | "zregion" | "zregion2") => {
+            let x = if i < 128 {
+                0.125 * (phase * 1000.).cos()
+            } else {
+                1e-20
+            };
+            if channel == 0 { x } else { -x }
+        }
+        _ if rate == 48_000 && matches!(prefix, "alternating" | "shelves" | "quadratic") => {
+            let x = match i {
+                0 => 0.125,
+                1 => 0.25,
+                _ => 1e-20,
+            };
+            if channel == 0 { x } else { -x }
+        }
         _ if prefix == "strip" && rate == 48_000 => {
             if channel == 0 {
                 0.125
@@ -327,6 +360,23 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
             blocks.extend(std::iter::repeat_n(2048, 64));
             blocks.push(1);
             blocks.extend(std::iter::repeat_n(2048, 32));
+            blocks
+        } else if rate == 48_000 && matches!(prefix, "alternating" | "shelves" | "quadratic") {
+            // Move just one phase to a different setting, then visit
+            // both in the same block. Keep the ordinary render length.
+            let mut blocks = block_sizes(rate, 0);
+            blocks.splice(0..2, [1, 1, 6]);
+            blocks
+        } else if rate == 48_000 && matches!(prefix, "xregion" | "zregion" | "zregion2") {
+            // Move Last for one frame with only the first band active.
+            let mut blocks = block_sizes(rate, 0);
+            // ZRegion2 ramps per block. Return in a one-frame
+            // block so its ramp has reached the original setting.
+            if prefix == "zregion2" {
+                blocks.splice(0..4, [128, 1, 1, 83]);
+            } else {
+                blocks.splice(0..4, [128, 1, 84]);
+            }
             blocks
         } else if prefix == "cathedral" && rate == 48_000 {
             // Start a 997 Hz sine while the impulse response is still decaying.
@@ -502,7 +552,13 @@ fn write_vst(
     let signal = match name {
         "kAlienSpaceship" | "kStation" | "kCathedral5" | "VerbSixes" => "tail",
         "NonlinearSpace" => "space",
+        "XRegion" => "xregion",
+        "ZRegion" => "zregion",
+        "ZRegion2" => "zregion2",
         "Biquad2" => "type",
+        "BiquadOneHalf" => "alternating",
+        "Baxandall" | "Baxandall2" => "shelves",
+        "Baxandall3" | "DubPlate2" => "quadratic",
         "curve" | "Recurve" => "curve",
         "kCathedral" => "cathedral",
         "Logical4" => "logical",
@@ -681,6 +737,12 @@ fn main() -> io::Result<()> {
         "beyond",
         "hall",
         "cathedral",
+        "xregion",
+        "zregion",
+        "zregion2",
+        "alternating",
+        "shelves",
+        "quadratic",
         "curve",
         "logical",
         "dynamics",

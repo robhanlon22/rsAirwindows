@@ -2,6 +2,36 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Filter changes between visits
+
+### Alternating samples
+
+At 44.1 kHz send a 0.125 impulse on the left and −0.125 on the right, then 1e−20 and −1e−20 respectively. Compare two double-precision VST3 renders. Keep the controls steady in one. In the other, change them for the second frame only. Return to the initial settings for frame three. That frame goes to the filter that processed the impulse.
+
+| Left output on frame three | Steady | One-frame edit before the fix |
+| --- | ---: | ---: |
+| BiquadOneHalf | 0.101623620 | 0.003347023 |
+| Baxandall | 0.007711776 | 0.024262079 |
+| Baxandall2 | 0.007731819 | 0.026638250 |
+| Baxandall3 | 0 | 0.008394033 |
+| DubPlate2 | −0.002633642 | 0.005579248 |
+
+Use normalized BiquadOneHalf controls `[0, 0.75, 0.5, 1]` and switch to `[0.625, 0.5, 1, 1]`. For the three Baxandalls and DubPlate2 set Treble to minimum for the second frame and leave the other controls at their defaults. [Each phase](dsp/src/filters/classic.rs) now stores its own tuning. The [shelves](dsp/src/filters/baxandall.rs) remember each phase’s gain. Frame three now matches the steady column. The [native tests](validation/host/tests/recovery/filters.rs) vary the starting phase and use normalized Q of 0.75 for the first BiquadOneHalf setting.
+
+### XRegion, ZRegion and ZRegion2
+
+At 44.1 kHz send 128 frames of a 1 kHz cosine at amplitude 0.125 with the right channel inverted. Use normalized controls `[0.5, 0.5, 0.25, 1, 1]` in XRegion and `[0.1, 0.5, 0.25, 1, 1]` in ZRegion and ZRegion2. Continue with 1e−20 on the left and −1e−20 on the right. For one frame turn Nuke or Poles to zero. Compare Last at 0.25 and 0.75 during that frame only. Both give the same distance from First, so the one active band has identical gain and tuning. Restore all five controls for one frame, then process 127 more without moving them. ZRegion2 ramps to its targets over a block, so the one-frame return removes any difference in the intended control ramp.
+
+| First left sample after reopening | Last unchanged | Last moved and restored before the fix |
+| --- | ---: | ---: |
+| XRegion | 0.700347035 | 0.000141146 |
+| ZRegion | 0.312032446 | 0.071323942 |
+| ZRegion2 | 0.312032446 | 0.071420017 |
+
+A first attempt changed the XRegion result even with Last unchanged, to 0.685159546. The [revised calculation](dsp/src/filters/regions.rs) keeps the last active tuning and decay rate of each bypassed band while tracking the drive from the depth control. A new or expired band has no previous gain to carry forward. Test that case from reset with a single 0.125 impulse, First at 0.25 and depth at zero. Compare Last at 0.1875 and 0.3125, then set Last to 0.1875 and depth to one in both runs. The two tails now match in both tests at 44.1, 48, 96 and 192 kHz in AU and both VST3 precisions.
+
+The [ZRegion2 processor regression](plugins/z_region2/src/lib.rs) checks the one-frame change on both sides of the expiry boundary too. Send constant 0.125 on the left and −0.125 on the right for 1, 2,047 or 2,048 frames with Poles at zero. Compare the output after restoring Poles from reset and after an initial 128 frames of the cosine. At fixed controls, 540 renders spanning 6,279,120 stereo frames matched the previous build exactly.
+
 ## Dynamics gain recovery and gate thresholds
 
 Run the following tests offline. Measurements in the table use the double-precision Dynamics VST3 at 44.1 kHz. With normalized Comp, Speed, Gate and Dry/Wet set to `[1, 1, 0, 1]`, repeat 1,023 samples of 0.75 followed by one sample of −0.0002. Then send 65,536 zeros and measure the peak over 1,024 samples of 0.005.
@@ -1400,8 +1430,8 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 473 | 3.6864e-11 | 521 | 4.8169e-8 |
-| Release | 452 | 6.4449e-10 | 520 | 4.8169e-8 |
+| Debug | 473 | 3.6864e-11 | 520 | 4.8169e-8 |
+| Release | 452 | 6.4449e-10 | 519 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 

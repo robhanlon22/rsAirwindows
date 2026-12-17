@@ -255,3 +255,95 @@ fn acceleration2_bounds_peaks_and_decay_during_rapid_limit_changes() {
         assert!(l[1023].abs() < 1e-6 && r[1023].abs() < 1e-6);
     });
 }
+
+#[test]
+fn a_one_frame_edit_leaves_the_other_phase_alone() {
+    for name in [
+        "BiquadOneHalf",
+        "Baxandall",
+        "Baxandall2",
+        "Baxandall3",
+        "DubPlate2",
+    ] {
+        super::check_formats(name, |host| {
+            let mut a: Vec<_> = host.desc.params.iter().map(|p| p.default).collect();
+            let mut b = a.clone();
+            if name == "BiquadOneHalf" {
+                a = vec![0., 0.75, 0.75, 1.];
+                b = vec![0.625, 0.5, 1., 1.];
+            } else {
+                let treble = usize::from(matches!(name, "Baxandall3" | "DubPlate2"));
+                b[treble] = 0.;
+            }
+            for lead in 0..2 {
+                let [plain, edited] = [&a, &b].map(|middle| {
+                    host.reset();
+                    if lead == 1 {
+                        host.render(&a, &mut [1e-20], &mut [-1e-20]);
+                    }
+                    host.render(&a, &mut [0.125], &mut [-0.125]);
+                    host.render(middle, &mut [1e-20], &mut [-1e-20]);
+                    let mut l = [1e-20; 32];
+                    let mut r = [-1e-20; 32];
+                    host.render(&a, &mut l, &mut r);
+                    [l, r]
+                });
+                for (reference, after) in plain.into_iter().zip(edited) {
+                    for i in (0..32).step_by(2) {
+                        assert!(
+                            (reference[i] - after[i]).abs() < 1e-7,
+                            "{name} {lead} {i}: {} vs {}",
+                            reference[i],
+                            after[i]
+                        );
+                    }
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn region_tuning_while_bypassed_cannot_erase_the_tail() {
+    for (name, level) in [("XRegion", 0.5), ("ZRegion", 0.1), ("ZRegion2", 0.1)] {
+        super::check_rates(name, &[44_100., 48_000., 96_000., 192_000.], |host| {
+            let enabled = [level, 0.5, 0.25, 1., 1.];
+            let [reference, edited] = [0.25, 0.75].map(|last| {
+                host.reset();
+                let mut l = std::array::from_fn::<_, 128, _>(|i| {
+                    0.125 * (std::f64::consts::TAU * 1000. * i as f64 / host.rate).cos()
+                });
+                let mut r = l.map(|x| -x);
+                host.render(&enabled, &mut l, &mut r);
+                let mut l = [1e-20; 129];
+                let mut r = [-1e-20; 129];
+                host.render(&[level, 0.5, last, 0., 1.], &mut l[..1], &mut r[..1]);
+                // Complete the ZRegion2 control ramp in one frame.
+                host.render(&enabled, &mut l[1..2], &mut r[1..2]);
+                host.render(&enabled, &mut l[2..], &mut r[2..]);
+                [l, r]
+            });
+            assert!(reference[0][1..].iter().any(|x| x.abs() > 0.05));
+            assert_eq!(reference, edited, "{name} at {} Hz", host.rate);
+            if host.rate == 44100. {
+                let target = if name == "XRegion" {
+                    0.700347035
+                } else {
+                    0.312032446
+                };
+                assert!((reference[0][1] - target).abs() < 2e-6);
+            }
+            let [a, b] = [0.1875, 0.3125].map(|last| {
+                host.reset();
+                host.render(&[level, 0.25, last, 0., 1.], &mut [0.125], &mut [-0.125]);
+                let mut l = [1e-20; 128];
+                let mut r = [-1e-20; 128];
+                let opened = [level, 0.25, 0.1875, 1., 1.];
+                host.render(&opened, &mut l[..1], &mut r[..1]);
+                host.render(&opened, &mut l[1..], &mut r[1..]);
+                [l, r]
+            });
+            assert_eq!(a, b, "{name} first activation at {} Hz", host.rate);
+        });
+    }
+}

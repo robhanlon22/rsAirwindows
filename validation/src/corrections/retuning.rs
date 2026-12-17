@@ -270,11 +270,23 @@ const SHELF: &str = r"
     };
 ";
 
+// The C++ filters use bank A when flip is set and B otherwise.
+// A single-sample block only reaches the first bank.
+fn phase_guard(first: bool) -> &'static str {
+    if first {
+        "if (sampleFrames>1 || (sampleFrames==1 && flip)) {"
+    } else {
+        "if (sampleFrames>1 || (sampleFrames==1 && !flip)) {"
+    }
+}
+
 fn shelves(name: &str, source: &str, setup: &mut String) -> io::Result<()> {
+    check_occurrences(name, source, "flip = !flip;", 1)?;
     setup.push_str(SHELF);
     for (band, kind) in [("treble", "H"), ("bass", "L")] {
         check_occurrences(name, source, &format!("double {band}Gain ="), 1)?;
         for bank in ['A', 'B'] {
+            setup.push_str(phase_guard(bank == 'A'));
             for ch in ['L', 'R'] {
                 let id = format!("{band}{bank}{ch}");
                 let [frequency, q, z1, z2] = if matches!(name, "Baxandall" | "Baxandall2") {
@@ -297,6 +309,7 @@ fn shelves(name: &str, source: &str, setup: &mut String) -> io::Result<()> {
                 )
                     .expect("writing to a string cannot fail");
             }
+            setup.push('}');
         }
     }
     Ok(())

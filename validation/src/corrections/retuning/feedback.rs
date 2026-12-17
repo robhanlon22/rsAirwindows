@@ -373,7 +373,16 @@ fn direct(name: &str, source: &str, setup: &mut String) -> io::Result<()> {
             for slot in [9, 13] {
                 check_occurrences(name, source, &format!("{bank}[{slot}] = outSample;"), 1)?;
             }
-            writeln!(setup,"direct({i}, {bank}, bandGain(lastBand[{i}], {{clipFactor{suffix}, compensation{suffix}, tan(M_PI*{bank}[0])}}, {amount}, carryGain));").expect("writing to a string cannot fail");
+            writeln!(setup, "
+                if ({amount} > 0.) {{
+                    // A newly opened band has no previously applied gain.
+                    if (!active[{i}]) lastBand[{i}] = {{0., compensation{suffix}, tan(M_PI*{bank}[0])}};
+                    direct({i}, {bank}, bandGain(lastBand[{i}], {{clipFactor{suffix}, compensation{suffix}, tan(M_PI*{bank}[0])}}, {amount}, carryGain));
+                }} else {{
+                    // Keep the last response, but track the depth-dependent
+                    // drive applied to the preceding bands.
+                    lastBand[{i}].drive=clipFactor{suffix};
+                }}").expect("writing to a string cannot fail");
         }
     }
     Ok(())
@@ -473,6 +482,12 @@ const LEVELS: &str = r"
         auto at = [&](double a,double b){return a==b ? b : a*temp + b*(1.-temp);};
         const Band now = {at(start.drive,end.drive), at(start.scale,end.scale), at(start.center,end.center)};
         currentBand[i] = now;
+        if (stageMix[i] == 0.) {
+            lastBand[i].drive = now.drive;
+            continue;
+        }
+        // No previous signal passes through an unused band.
+        if (!active[i]) lastBand[i] = {0., now.scale, now.center};
         const double level = bandGain(lastBand[i], now, stageMix[i], carryGain);
         for (auto tap : {biq_sL1,biq_sL2,biq_sR1,biq_sR2}) bandState[i][tap] *= level;
     }

@@ -737,7 +737,7 @@ fn shelf_correction_checks_every_state_in_each_method() {
             }
         }
     }
-    method.push('}');
+    method.push_str("flip = !flip;}");
     assert!(needs_correction(name, Profile::default()));
     assert!(!needs_correction(
         name,

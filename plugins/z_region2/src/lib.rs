@@ -48,3 +48,51 @@ impl Kernel<5> for State {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inactive_tunings_cannot_change_the_returning_bands() {
+        for precision in [Precision::Single, Precision::Double] {
+            for gap in [1, 2047, 2048] {
+                for prime in [false, true] {
+                    let render = |last| {
+                        let mut fx = State::default();
+                        let active = [0.1, 0.25, 0.1875, 1., 1.];
+                        let mut process = |params: &[f32; 5], sample: f64| {
+                            let mut l = [sample];
+                            let mut r = [-sample];
+                            fx.render(precision, 44100., params, &mut l, &mut r);
+                            [l[0], r[0]]
+                        };
+                        if prime {
+                            for i in 0..128 {
+                                process(
+                                    &active,
+                                    0.125
+                                        * (std::f64::consts::TAU * 1000. * f64::from(i) / 44100.)
+                                            .cos(),
+                                );
+                            }
+                        }
+                        // Complete each ramp in one frame. Last varies symmetrically
+                        // around First, so the active stage sees identical gain.
+                        for _ in 0..gap {
+                            process(&[0.1, 0.25, last, 0., 1.], 0.125);
+                        }
+                        std::array::from_fn::<_, 128, _>(|_| process(&active, 1e-20))
+                    };
+                    let reference = render(0.1875);
+                    assert!(reference.iter().flatten().any(|x| x.abs() > 1e-5));
+                    assert_eq!(
+                        reference,
+                        render(0.3125),
+                        "{precision:?} prime={prime} frames={gap}"
+                    );
+                }
+            }
+        }
+    }
+}

@@ -122,14 +122,8 @@ pub(super) fn upstream_gain(previous: f64, next: f64, wet: f64) -> f64 {
 #[derive(Debug, Default)]
 pub(super) struct History(Option<Tuning>);
 
-#[derive(Debug, Clone, Copy)]
-pub(super) enum Routing {
-    Cascade,
-    Interleaved,
-}
-
 impl History {
-    pub(super) fn retune(&mut self, next: Tuning, stages: &mut [Section], routing: Routing) {
+    pub(super) fn retune(&mut self, next: Tuning, stages: &mut [Section]) {
         let Some(old) = self.0.replace(next) else {
             return;
         };
@@ -139,16 +133,17 @@ impl History {
 
         let change = Transition::new(old, next);
         let mut gain = change.gain();
-        let carry = match routing {
-            Routing::Cascade if stages.len() > 1 => old.downstream_gain(next),
-            _ => 1.0,
+        let carry = if stages.len() > 1 {
+            old.downstream_gain(next)
+        } else {
+            1.
         };
         for stage in stages.iter_mut().rev() {
             for z in &mut stage.history {
                 change.apply(z, gain);
             }
             // Earlier stages must also pass through the retuned stages
-            // downstream. Interleaved phases never feed one another.
+            // downstream. Independent phases each get their own history.
             gain *= carry;
         }
     }
@@ -182,7 +177,7 @@ mod tests {
                     z.z2 = from.gain * (from.along * x + from.across * y);
                 }
                 let initial = stage.history;
-                history.retune(next, std::slice::from_mut(&mut stage), Routing::Interleaved);
+                history.retune(next, std::slice::from_mut(&mut stage));
                 if old == next {
                     assert_eq!(stage.history, initial);
                 }

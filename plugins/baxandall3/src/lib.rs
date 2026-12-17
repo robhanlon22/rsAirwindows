@@ -30,7 +30,7 @@ impl Kernel<3> for State {
         let [input, treble, bass] = params.map(f64::from);
         let gain = (input * 2.0).powf(2.0);
         self.tone
-            .tune(Shelves::quadratic(sample_rate, treble, bass));
+            .tune(Shelves::quadratic(sample_rate, treble, bass), left.len());
         for (l, r) in left.iter_mut().zip(right) {
             let input = self
                 .noise

@@ -6,6 +6,10 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **BiquadOneHalf, Baxandall, Baxandall2, Baxandall3 and DubPlate2** use two filters on alternate samples. An edit lasting one sample could cut off the other filter’s tail or bring back a bright tick. Each filter now follows only the settings it actually uses.
+
+- **XRegion, ZRegion and ZRegion2** preserve the ringing of briefly bypassed bands. Moving Last while Nuke or Poles was down could change the tail even after you put Last back. The first time you raise Nuke or Poles, unused settings no longer reduce the level of the active band.
+
 - **Dynamics and DynamicsMono** now pass an attack that starts above zero. A mostly one-sided signal with occasional changes of sign could make quiet audio much louder after silence. Both halves of the compressor now recover.
 
 - **CStrip, Dynamics, DynamicsMono, PointyGuitar and PunchyGuitar** keep a steady signal just above the gate threshold from repeatedly fading out and coming back. On CStrip, treble boost can no longer let audio through a closed gate.

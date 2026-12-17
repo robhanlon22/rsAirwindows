@@ -27,8 +27,10 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let [treble, bass] = params.map(f64::from);
-        self.tone
-            .tune(Shelves::decibels(sample_rate, treble, bass, 48.0));
+        self.tone.tune(
+            Shelves::decibels(sample_rate, treble, bass, 48.0),
+            left.len(),
+        );
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let frame = self.tone.process(input);
