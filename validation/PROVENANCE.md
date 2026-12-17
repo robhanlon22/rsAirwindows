@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 218 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 223 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
-Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #84](https://github.com/robhanlon22/rsAirwindows/pull/84) and the [filter automation fixes](https://github.com/robhanlon22/rsAirwindows/tree/679d3eed926d3b6df72841c0ae904ac31de89af5). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
+Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #85](https://github.com/robhanlon22/rsAirwindows/pull/85) and the [native adapter fixes](https://github.com/robhanlon22/rsAirwindows/tree/96fb188e70af4e089d042b4dfdc88f603fbf7ef5). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
 | Upstream (U) | 136 | The failure mechanism appears in the inherited algorithm or implementation. |
-| Port (P) | 52 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
-| Port · development (D) | 16 | Intermediate revisions introduced eleven processor errors, two control conversion errors, one host error and two tooling errors. |
+| Port (P) | 56 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
+| Port · development (D) | 17 | Intermediate revisions introduced eleven processor errors, two control conversion errors, two host errors and two tooling errors. |
 | Intentional (I) | 14 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **204 defect families**. The 68 port findings span 12 processor changes, 11 shared API issues, 27 host integration issues and 18 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **209 defect families**. The 73 port findings span 12 processor changes, 11 shared API issues, 32 host integration issues and 18 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## How to read a record
 
@@ -29,7 +29,7 @@ Keep these IDs stable. If a later investigation changes an attribution, record t
 
 ## Since the first 79 pull requests
 
-The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78c09adb5058ac5619ce8d567bc43234b82/validation/PROVENANCE.md) attributed 198 defect families. Six more are documented here. The [validation record](../VALIDATION.md) gives the test inputs and measurements.
+The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78c09adb5058ac5619ce8d567bc43234b82/validation/PROVENANCE.md) attributed 198 defect families. [PR #85](https://github.com/robhanlon22/rsAirwindows/pull/85) added six more. The following adapter pass added five. The [validation record](../VALIDATION.md) gives the test inputs and measurements.
 
 | IDs | Evidence |
 | --- | --- |
@@ -41,6 +41,17 @@ The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78
 | U049, D016 | Eleven more processors needed to transfer filter history between tunings. The [first SlewSonic change](https://github.com/robhanlon22/rsAirwindows/blob/493acd252bd48970033ef4db24ba975a54a80152/dsp/src/filters/sections.rs#L68-L79) also retuned dry sections. [Reopening the filter](https://github.com/robhanlon22/rsAirwindows/blob/679d3eed926d3b6df72841c0ae904ac31de89af5/validation/host/tests/native/silent_filters.rs#L366) now gives the same samples whether Mute moved during bypass or stayed still. |
 | U135 | [MidBump](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/MidBump/MidBumpProc.cpp#L22-L38) and both ConsoleR versions can amplify a previous note through makeup gain. A [three-sample input](https://github.com/robhanlon22/rsAirwindows/blob/679d3eed926d3b6df72841c0ae904ac31de89af5/validation/host/tests/native/silent_filters.rs#L300) cancels both pole delays. Only the smoothing taps remain, isolating this cause from U049. |
 | U136 | [ConsoleR](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ConsoleR/ConsoleRProc.cpp#L109-L121) and [ConsoleRMono](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/MacAU/ConsoleRMono/ConsoleRMono.cpp#L401-L414) also interpolate endpoint gains separately from their poles. The [new-input test](https://github.com/robhanlon22/rsAirwindows/blob/679d3eed926d3b6df72841c0ae904ac31de89af5/validation/host/tests/native/silent_filters.rs#L319) starts from silence and still produces a burst before the fix. |
+
+### Native adapters after PR #85
+
+| IDs | Evidence |
+| --- | --- |
+| P010, P019 | An empty or rejected call could [discard a valid render](https://github.com/robhanlon22/rsAirwindows/blob/96fb188e70af4e089d042b4dfdc88f603fbf7ef5/au/src/render/tests.rs#L366). A setup conflict could leave a [schedule for the wrong block](https://github.com/robhanlon22/rsAirwindows/blob/96fb188e70af4e089d042b4dfdc88f603fbf7ef5/au/src/render/tests.rs#L275). |
+| P016, P056 | A listener could miss [an error during a setup change](https://github.com/robhanlon22/rsAirwindows/blob/96fb188e70af4e089d042b4dfdc88f603fbf7ef5/au/src/lib.rs#L412). Separately, a processor panic skipped the [post-render callback itself](https://github.com/robhanlon22/rsAirwindows/blob/96fb188e70af4e089d042b4dfdc88f603fbf7ef5/au/src/render/tests.rs#L504). |
+| P053 | The [interrupted reset](https://github.com/robhanlon22/rsAirwindows/blob/96fb188e70af4e089d042b4dfdc88f603fbf7ef5/au/src/kernel.rs#L575) changes state before failing. Processing must stay suspended until a successful reset. |
+| P054, D017 | A [batch submitted after the final automation boundary](https://github.com/robhanlon22/rsAirwindows/blob/96fb188e70af4e089d042b4dfdc88f603fbf7ef5/au/src/kernel.rs#L499) must reach the next block. An intermediate version confused [an invalid frame count](https://github.com/robhanlon22/rsAirwindows/blob/96fb188e70af4e089d042b4dfdc88f603fbf7ef5/au/src/render/tests.rs#L305) with the marker for an idle processor. |
+| P055 | A [rejected VST3 audio call](https://github.com/robhanlon22/rsAirwindows/blob/96fb188e70af4e089d042b4dfdc88f603fbf7ef5/validation/host/src/vst.rs#L195) could change Madoggy's reported delay from zero to 84 samples. A [failed reset](https://github.com/robhanlon22/rsAirwindows/blob/96fb188e70af4e089d042b4dfdc88f603fbf7ef5/vst3/src/engine.rs#L219) also prevents restarting the processor until it recovers. |
+| P029 | The [queue test](https://github.com/robhanlon22/rsAirwindows/blob/96fb188e70af4e089d042b4dfdc88f603fbf7ef5/vst3/src/processor.rs#L756) simulates a missing queue on a later read. A point the host already provided must still take effect at its offset. |
 
 ## Resolved attributions
 

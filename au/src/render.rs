@@ -348,9 +348,11 @@ impl Request {
                     *dst = if src.is_normal() { f64::from(src) } else { 0.0 };
                 }
             }
-            kernel.last_render = None;
             kernel.process(&unit.controls, setup.rates[1], frames)?;
-            kernel.last_render = key;
+            // Preserve the existing output and its key on empty calls.
+            if frames != 0 {
+                kernel.last_render = key;
+            }
         }
         // Reverberation or dither can turn silent input into non-silent output.
         flags.remove(Flags::UnitRenderAction_OutputIsSilence);
@@ -393,12 +395,12 @@ unsafe fn execute(
 ) -> i32 {
     let mut published = false;
     let result = guard(|| {
-        let setup = unit.setup.try_borrow().map_err(|_| BUSY)?;
         let mut state = unit.kernel.try_borrow_mut().map_err(|_| BUSY)?;
         let kernel = state.as_mut().ok_or(au::kAudioUnitErr_Uninitialized)?;
         // A rejected slice must not leave scheduled changes for a later
         // render. Enter only after acquiring exclusive access to this unit.
-        let scope = unit.controls.render_scope(frames);
+        let scope = unit.controls.render_scope(frames)?;
+        let setup = unit.setup.try_borrow().map_err(|_| BUSY)?;
         if matches!(operation, Operation::Render(bus) if bus != 0) {
             return Err(au::kAudioUnitErr_InvalidElement);
         }
@@ -418,7 +420,8 @@ unsafe fn execute(
         let mut empty = Flags::empty();
         let flags = action.unwrap_or(&mut empty);
         request.notify(&setup, *flags | Flags::UnitRenderAction_PreRender);
-        let result = request.run(unit, &setup, kernel, flags, operation);
+        // A failed processor still owes the host a matching PostRenderError.
+        let result = crate::catch_failure(|| request.run(unit, &setup, kernel, flags, operation));
         drop(scope);
         let mut post = *flags | Flags::UnitRenderAction_PostRender;
         if let Err(error) = result {

@@ -9,7 +9,7 @@ use atomic_refcell::AtomicRefCell;
 use vst3::Steinberg::Vst::{
     BusDirection, BusDirections, BusDirections_, BusInfo, BusInfo_, BusType, BusTypes_,
     IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait, IConnectionPoint,
-    IConnectionPointTrait, IMessage, IParamValueQueueTrait, IParameterChanges,
+    IConnectionPointTrait, IMessage, IParamValueQueue, IParamValueQueueTrait, IParameterChanges,
     IParameterChangesTrait, IProcessContextRequirements, IProcessContextRequirementsTrait, IoMode,
     MediaType, MediaTypes_, ProcessData, ProcessSetup, RoutingInfo, SpeakerArr, SpeakerArrangement,
     kInfiniteTail,
@@ -267,15 +267,15 @@ impl IAudioProcessorTrait for Processor {
     }
 
     unsafe fn setProcessing(&self, active: TBool) -> tresult {
-        if active == 0 {
-            let Ok(mut engine) = self.engine.try_borrow_mut() else {
-                return kResultFalse;
-            };
-            if !engine.stop() {
-                return kResultFalse;
-            }
-        }
-        kResultOk
+        let Ok(mut engine) = self.engine.try_borrow_mut() else {
+            return kResultFalse;
+        };
+        let ok = if active == 0 {
+            engine.stop()
+        } else {
+            engine.ready()
+        };
+        if ok { kResultOk } else { kResultFalse }
     }
 
     unsafe fn process(&self, data: *mut ProcessData) -> tresult {
@@ -301,6 +301,11 @@ impl IAudioProcessorTrait for Processor {
         let Ok(audio) = (unsafe { Audio::read(data, &mut engine, n) }) else {
             return kInvalidArgument;
         };
+        // Reject an inactive or failed processor before committing any
+        // automation. Parameter-only flushes remain valid while stopped.
+        if audio.is_some() && !engine.ready() {
+            return kResultFalse;
+        }
         // A preset arriving while we consume host queues belongs to the
         // next call, even if there are more automation boundaries in this one.
         let state = self.presets.begin_block(&mut engine.preset);
@@ -310,9 +315,13 @@ impl IAudioProcessorTrait for Processor {
         let count = changes.map_or(0, |c| unsafe { c.getParameterCount() }.max(0) as usize);
         let count = count.min(engine.cursors.len());
         engine.cursors[..count].fill(Cursor::Start);
+        let mut queues = Queues {
+            changes,
+            last: None,
+        };
         let mut at = 0;
         loop {
-            let end = advance(state, changes, &mut engine.cursors[..count], at, n);
+            let end = queues.advance(state, &mut engine.cursors[..count], at, n);
             if audio.is_some() && !engine.render(state, at..end, n) {
                 return kResultFalse;
             }
@@ -342,74 +351,98 @@ impl IProcessContextRequirementsTrait for Processor {
     }
 }
 
-/// Apply all points at this sample and find the next boundary. Each queue
-/// cursor advances monotonically, including duplicate sample offsets.
-fn advance(
-    state: &State,
-    changes: Option<ComRef<'_, IParameterChanges>>,
-    cursors: &mut [Cursor],
-    at: usize,
-    n: usize,
-) -> usize {
-    let Some(changes) = changes else { return n };
-    let mut next = n;
-    for (index, cursor) in cursors.iter_mut().enumerate() {
-        // Do not revisit a host queue when only a different control changed.
-        match *cursor {
-            Cursor::Done => continue,
-            Cursor::Pending { offset, .. } if offset > at => {
-                next = next.min(offset);
-                continue;
-            }
-            _ => {}
+// Keep at most one borrowed queue on the stack. It cannot escape the
+// process call or survive a swap of the host's IParameterChanges.
+struct Queues<'call> {
+    changes: Option<ComRef<'call, IParameterChanges>>,
+    last: Option<(usize, ComRef<'call, IParamValueQueue>)>,
+}
+
+impl<'call> Queues<'call> {
+    fn get(&mut self, index: usize) -> Option<ComRef<'call, IParamValueQueue>> {
+        if let Some((last_index, queue)) = self.last
+            && last_index == index
+        {
+            return Some(queue);
         }
-        // SAFETY: Each index is within the reported count. The host lends
-        // the resulting queue for the duration of this process call.
-        let Some(queue) = (unsafe { ComRef::from_raw(changes.getParameterData(index as i32)) })
-        else {
-            *cursor = Cursor::Done;
-            continue;
-        };
-        // SAFETY: These accessors take only the live borrowed queue.
-        let (id, points) = unsafe { (queue.getParameterId(), queue.getPointCount()) };
-        *cursor = advance_queue(state, id, *cursor, points, at, n, |index| {
-            let mut offset = 0;
-            let mut value = 0.0;
-            // SAFETY: The cursor is nonnegative and below the point count.
-            // Both output slots are local and valid for this call.
-            let status = unsafe { queue.getPoint(index, &raw mut offset, &raw mut value) };
-            (status == kResultOk).then_some((offset, value))
-        });
-        if let Cursor::Pending { offset, .. } = *cursor {
-            next = next.min(offset);
-        }
+        // SAFETY: The caller iterates up to the host's reported count.
+        // Each returned queue remains borrowed for this process call.
+        let queue = unsafe { ComRef::from_raw(self.changes?.getParameterData(index as i32)) }?;
+        self.last = Some((index, queue));
+        Some(queue)
     }
-    next
+
+    /// Apply all points at this sample and find the next boundary. Each queue
+    /// cursor advances monotonically, including duplicate sample offsets.
+    fn advance(&mut self, state: &State, cursors: &mut [Cursor], at: usize, n: usize) -> usize {
+        let mut next = n;
+        for (index, cursor) in cursors.iter_mut().enumerate() {
+            *cursor = advance_queue(
+                state,
+                *cursor,
+                at,
+                n,
+                || self.get(index),
+                |queue| {
+                    // SAFETY: These accessors take only the live borrowed queue.
+                    unsafe { (queue.getParameterId(), queue.getPointCount()) }
+                },
+                |queue, i| {
+                    let mut offset = 0;
+                    let mut value = 0.0;
+                    // SAFETY: i is within the reported point count, and the
+                    // two local output slots are valid throughout the call.
+                    let status = unsafe { queue.getPoint(i, &raw mut offset, &raw mut value) };
+                    (status == kResultOk).then_some((offset, value))
+                },
+            );
+            if let Cursor::Pending { offset, .. } = *cursor {
+                next = next.min(offset);
+            }
+        }
+        next
+    }
 }
 
 // Some effects smooth controls over the block or retune one delay per block.
 // Invalid automation must not split their render into additional blocks.
-fn advance_queue(
+fn advance_queue<Q>(
     state: &State,
-    id: u32,
     cursor: Cursor,
-    points: i32,
     at: usize,
     n: usize,
-    mut point: impl FnMut(i32) -> Option<(i32, f64)>,
+    borrow: impl FnOnce() -> Option<Q>,
+    metadata: impl FnOnce(&Q) -> (u32, i32),
+    mut point: impl FnMut(&Q, i32) -> Option<(i32, f64)>,
 ) -> Cursor {
-    if id as usize >= state.len() {
-        return Cursor::Done;
-    }
-    let first = match cursor {
-        Cursor::Start => 0,
+    // A queue's identity and length are stable within one process call.
+    // Keep the value in host precision until it is time to apply it.
+    let (queue, id, points, first) = match cursor {
+        Cursor::Start => {
+            let Some(queue) = borrow() else {
+                return Cursor::Done;
+            };
+            let (id, points) = metadata(&queue);
+            if id as usize >= state.len() {
+                return Cursor::Done;
+            }
+            (queue, id, points, 0)
+        }
         Cursor::Pending {
+            id,
+            points,
             index,
             offset,
             value,
         } if offset <= at => {
             state.set(id, value);
-            index + 1
+            if index + 1 == points {
+                return Cursor::Done;
+            }
+            let Some(queue) = borrow() else {
+                return Cursor::Done;
+            };
+            (queue, id, points, index + 1)
         }
         _ => return cursor,
     };
@@ -418,7 +451,7 @@ fn advance_queue(
     let setup = state.desc.setup_parameter() == Some(id as usize);
     let mut choice = None;
     for index in first..points {
-        let Some((offset, value)) = point(index) else {
+        let Some((offset, value)) = point(&queue, index) else {
             continue;
         };
         if value.is_finite() && (n == 0 || (0..n).contains(&(offset as usize))) {
@@ -426,6 +459,8 @@ fn advance_queue(
                 choice = Some(value);
             } else if n > 0 && offset as usize > at {
                 return Cursor::Pending {
+                    id,
+                    points,
                     index,
                     offset: offset as usize,
                     value,
@@ -527,7 +562,10 @@ mod tests {
                 ..data
             };
             assert_eq!(processor.process(&raw mut flush), kResultOk);
+            assert_eq!(processor.process(&raw mut data), kResultFalse);
+            assert_eq!(processor.setProcessing(1), kResultFalse);
             assert_eq!(processor.setActive(1), kResultOk);
+            assert_eq!(processor.setProcessing(1), kResultOk);
             assert_eq!(
                 processor.process((&raw mut data).wrapping_byte_add(1)),
                 kInvalidArgument
@@ -583,7 +621,47 @@ mod tests {
             assert_eq!(processor.process(&raw mut data), kResultOk);
             assert_eq!(left, [0.75, 1.0, 0.0, 0.0]);
             assert_eq!(right, [-0.75, -1.0, 0.0, 0.0]);
+
+            // Restore both buses. Doubles outside float range can pass
+            // through the dry delay. Invalid and subnormal values cannot.
+            assert_eq!(processor.activateBus(audio, outs, 0, 1), kResultOk);
+            assert_eq!(processor.activateBus(audio, ins, 0, 1), kResultOk);
+            data.numInputs = 1;
+            data.inputs = &raw mut input;
+            left.copy_from_slice(&[f64::NAN, -0., f64::MAX, f64::MIN_POSITIVE]);
+            right.copy_from_slice(&[
+                f64::INFINITY,
+                f64::from_bits(1),
+                -f64::MAX,
+                -f64::MIN_POSITIVE,
+            ]);
+            assert_eq!(processor.process(&raw mut data), kResultOk);
+            assert_eq!(left.map(f64::to_bits), [0; 4]);
+            assert_eq!(right.map(f64::to_bits), [0; 4]);
+            assert_eq!(processor.process(&raw mut data), kResultOk);
+            assert_eq!(left, [f64::MAX, f64::MIN_POSITIVE, 0., 0.]);
+            assert_eq!(right, [-f64::MAX, -f64::MIN_POSITIVE, 0., 0.]);
         }
+    }
+
+    fn scan(
+        state: &State,
+        id: u32,
+        cursor: Cursor,
+        count: i32,
+        at: usize,
+        n: usize,
+        mut read: impl FnMut(i32) -> Option<(i32, f64)>,
+    ) -> Cursor {
+        advance_queue(
+            state,
+            cursor,
+            at,
+            n,
+            || Some(()),
+            |()| (id, count),
+            |(), i| read(i),
+        )
     }
 
     #[test]
@@ -592,7 +670,7 @@ mod tests {
         let state = State::new(desc);
         let id = desc.setup_parameter().unwrap() as u32;
         let flush = |value| {
-            advance_queue(&state, id, Cursor::Start, 1, 0, 0, |_| Some((0, value)));
+            scan(&state, id, Cursor::Start, 1, 0, 0, |_| Some((0, value)));
         };
         assert_eq!(state.receive_setup(1.0), kResultOk);
         assert_eq!(state.receive_setup(0.0), kResultOk);
@@ -615,7 +693,7 @@ mod tests {
         assert_eq!(state.latency(48_000.0), 80);
         for n in [0, 256] {
             let points = [(0, 0.0), (3, 1.0)];
-            let end = advance_queue(&state, id, Cursor::Start, points.len() as i32, 0, n, |i| {
+            let end = scan(&state, id, Cursor::Start, points.len() as i32, 0, n, |i| {
                 Some(points[i as usize])
             });
             assert!(matches!(end, Cursor::Done));
@@ -630,17 +708,66 @@ mod tests {
         let state = State::new(&CATALOG[0]);
         let bypass = state.bypass_id();
         let mut cursor = Cursor::Start;
-        let points = [(2, 1.0), (7, 0.0)];
+        let points = [(2, 1.0), (7, 0.499_999_999)];
         let mut reads = [0; 2];
+        let mut borrows = 0;
+        let mut headers = 0;
         for (at, expected) in [(0, 0.0), (2, 1.0), (3, 1.0), (7, 0.0)] {
-            cursor = advance_queue(&state, bypass, cursor, 2, at, 8, |i| {
-                reads[i as usize] += 1;
-                Some(points[i as usize])
-            });
+            cursor = advance_queue(
+                &state,
+                cursor,
+                at,
+                8,
+                || {
+                    borrows += 1;
+                    Some(())
+                },
+                |()| {
+                    headers += 1;
+                    (bypass, 2)
+                },
+                |(), i| {
+                    reads[i as usize] += 1;
+                    Some(points[i as usize])
+                },
+            );
             assert_eq!(state.get(bypass), expected, "frame {at}");
         }
         assert!(matches!(cursor, Cursor::Done));
         assert_eq!(reads, [1, 1]);
+        assert_eq!((borrows, headers), (2, 1));
+    }
+
+    #[test]
+    fn a_duplicate_at_the_last_frame_still_wins() {
+        let state = State::new(&CATALOG[0]);
+        let id = state.bypass_id();
+        let point = |i| Some((7, if i == 0 { 0.0 } else { 1.0 }));
+        let cursor = scan(&state, id, Cursor::Start, 2, 0, 8, point);
+        assert_eq!(state.get(id), 0.);
+        assert!(matches!(
+            scan(&state, id, cursor, 2, 7, 8, point),
+            Cursor::Done
+        ));
+        assert_eq!(state.get(id), 1.);
+    }
+
+    #[test]
+    fn a_lost_queue_does_not_cancel_a_value_already_read() {
+        let state = State::new(&CATALOG[0]);
+        let id = state.bypass_id();
+        let cursor = scan(&state, id, Cursor::Start, 2, 0, 8, |_| Some((2, 1.)));
+        let end = advance_queue(
+            &state,
+            cursor,
+            2,
+            8,
+            || None::<()>,
+            |()| unreachable!(),
+            |(), _| unreachable!(),
+        );
+        assert!(matches!(end, Cursor::Done));
+        assert_eq!(state.get(id), 1.);
     }
 
     #[test]
@@ -657,15 +784,15 @@ mod tests {
         ];
         let count = points.len() as i32;
         let point = |i: i32| points[i as usize];
-        let skip = advance_queue(&state, u32::MAX, Cursor::Start, count, 0, 8, point);
+        let skip = scan(&state, u32::MAX, Cursor::Start, count, 0, 8, point);
         assert!(matches!(skip, Cursor::Done));
-        let pending = advance_queue(&state, bypass, Cursor::Start, count, 0, 8, point);
+        let pending = scan(&state, bypass, Cursor::Start, count, 0, 8, point);
         assert!(matches!(pending, Cursor::Pending { offset: 6, .. }));
         assert_eq!(state.get(bypass), 0.0);
-        let end = advance_queue(&state, bypass, pending, count, 6, 8, point);
+        let end = scan(&state, bypass, pending, count, 6, 8, point);
         assert!(matches!(end, Cursor::Done));
         assert_eq!(state.get(bypass), 1.0);
-        let flush = advance_queue(&state, bypass, Cursor::Start, count, 0, 0, point);
+        let flush = scan(&state, bypass, Cursor::Start, count, 0, 0, point);
         assert!(matches!(flush, Cursor::Done));
         assert_eq!(state.get(bypass), 0.0);
     }

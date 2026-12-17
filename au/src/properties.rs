@@ -320,12 +320,17 @@ pub(super) unsafe extern "C" fn get(
         if len == 0 {
             return Ok(());
         }
-        let setup = unit.setup.try_borrow().map_err(|_| BUSY)?;
         let bus = scope.saturating_sub(1) as usize;
         // SAFETY: The host supplies the checked number of writable bytes.
         // MaybeUninit permits an uninitialized result and C struct padding.
         let output =
             unsafe { std::slice::from_raw_parts_mut(data.cast::<MaybeUninit<u8>>(), len as usize) };
+        // A setup edit can itself prevent rendering. The error listener
+        // must still be able to read and consume that failure.
+        if id == au::kAudioUnitProperty_LastRenderError {
+            return write(output, unit.last_error.swap(0, Relaxed));
+        }
+        let setup = unit.setup.try_borrow().map_err(|_| BUSY)?;
         match id {
             au::kAudioUnitProperty_ClassInfo => write(output, state::save(unit)?),
             au::kAudioUnitProperty_PresentPreset => {
@@ -373,9 +378,6 @@ pub(super) unsafe extern "C" fn get(
             au::kAudioUnitProperty_MaximumFramesPerSlice => write(output, setup.max_frames),
             au::kAudioUnitProperty_BypassEffect => {
                 write(output, u32::from(unit.controls.bypass.load(Relaxed)))
-            }
-            au::kAudioUnitProperty_LastRenderError => {
-                write(output, unit.last_error.swap(0, Relaxed))
             }
             au::kAudioUnitProperty_InPlaceProcessing => write(output, 0u32),
             au::kAudioUnitProperty_ShouldAllocateBuffer => {

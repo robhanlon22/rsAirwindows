@@ -7,7 +7,10 @@ use atomic_refcell::{AtomicRefCell, AtomicRefMut};
 use objc2_audio_toolbox::{
     kAudioUnitErr_FailedInitialization, kAudioUnitErr_InvalidParameterValue,
 };
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool, AtomicU32,
+    Ordering::{Acquire, Relaxed, Release},
+};
 
 pub(super) const MAX_CHANGES: usize = 2_048;
 const _: () = assert!(MAX_CHANGES <= u16::MAX as usize);
@@ -39,27 +42,38 @@ fn order_changes(changes: &mut [Change]) {
 pub(super) struct Controls {
     pending: AtomicRefCell<Vec<Change>>,
     render_frames: AtomicU32,
-    expire_scheduled: AtomicBool,
     scheduled_at_zero: Box<[AtomicBool]>,
     pub(super) params: Box<[AtomicU32]>,
     pub(super) bypass: AtomicBool,
 }
 
+// Real slices are at most 1,048,576 frames. Use a single atomic to
+// publish both the end of a pull and whether its schedule was consumed.
 const OUTSIDE_RENDER: u32 = u32::MAX;
+const EXPIRED: u32 = u32::MAX - 1;
 
 impl Controls {
     /// The kernel's exclusive borrow allows only one render at a time.
-    pub(super) fn render_scope(&self, frames: u32) -> impl Drop + '_ {
+    pub(super) fn render_scope(&self, frames: u32) -> Result<impl Drop + '_, i32> {
         struct Render<'a>(&'a Controls);
         impl Drop for Render<'_> {
             fn drop(&mut self) {
-                self.0.render_frames.store(OUTSIDE_RENDER, Relaxed);
-                self.0.expire_scheduled.store(true, Relaxed);
+                // A successful render closed its schedule before releasing
+                // the queue. A skipped render still has events to retire.
+                if self.0.render_frames.load(Relaxed) != OUTSIDE_RENDER {
+                    self.0.render_frames.store(EXPIRED, Release);
+                }
             }
         }
 
-        self.render_frames.store(frames, Relaxed);
-        Render(self)
+        // Resolve a skipped pull before publishing a new frame count.
+        if self.render_frames.load(Acquire) == EXPIRED {
+            drop(self.pending()?);
+        }
+        // Scope starts before frame-count validation. Even an oversized
+        // request must retire its own schedule on the way out.
+        self.render_frames.store(frames.min(EXPIRED - 1), Relaxed);
+        Ok(Render(self))
     }
 
     pub(super) fn schedule_limit(&self, max_frames: u32) -> u32 {
@@ -70,8 +84,9 @@ impl Controls {
         let mut pending = self.pending.try_borrow_mut().map_err(|_| BUSY)?;
         // A cached or failed pull can skip process(). Retire its schedule
         // on the next successful borrow, preserving direct SetParameter writes.
-        if self.expire_scheduled.swap(false, Relaxed) {
+        if self.render_frames.load(Acquire) == EXPIRED {
             pending.retain(|change| !change.scheduled);
+            self.render_frames.store(OUTSIDE_RENDER, Release);
         }
         Ok(pending)
     }
@@ -172,7 +187,6 @@ impl Controls {
                 MAX_CHANGES
             })),
             render_frames: AtomicU32::new(OUTSIDE_RENDER),
-            expire_scheduled: AtomicBool::new(false),
             scheduled_at_zero: desc.params.iter().map(|_| AtomicBool::new(false)).collect(),
             params: desc
                 .params
@@ -219,6 +233,8 @@ impl Kernel {
     /// AU reset preserves host parameters and all preallocated storage.
     pub(super) fn reset(&mut self) {
         self.last_render = None;
+        // A reset can unwind after changing only part of the effect.
+        self.failed = true;
         self.effect.reset();
         self.delay.reset();
         self.failed = false;
@@ -244,6 +260,9 @@ impl Kernel {
             return Ok(());
         }
         let mut pending = controls.for_block(frames)?;
+        // A rejected pull leaves the last output intact. Invalidate its
+        // timestamp only when processing may overwrite that output.
+        self.last_render = None;
         order_changes(&mut pending);
         let [a, b] = &mut self.audio;
         let (left, right) = (&mut a[..frames], &mut b[..frames]);
@@ -253,10 +272,12 @@ impl Kernel {
             *param = f32::from_bits(value.load(Relaxed));
         }
         let bypass = controls.bypass.load(Relaxed);
-        // Setup parameters cannot be queued mid-block. The wet processor
-        // and dry history must use the same configuration for this render.
-        self.delay
-            .set_latency(self.desc.configured_latency(rate, |i| self.params[i]));
+        // Fixed and rate-dependent delays are final at initialization.
+        // Only a setup control can change the delay of a live unit.
+        if self.desc.setup_parameter().is_some() {
+            self.delay
+                .set_latency(self.desc.configured_latency(rate, |i| self.params[i]));
+        }
         if bypass {
             let [dry_l, dry_r] = &mut self.output;
             self.delay.capture(left, right, |i, [l, r]| {
@@ -311,8 +332,9 @@ impl Kernel {
             }
         }
         pending.clear();
-        // Release the automation queue before processing the rest of the
-        // block. A host restoring state can then clear it during rendering.
+        // All boundaries have been consumed. A host may now submit changes
+        // for the next pull while the last DSP segment runs.
+        controls.render_frames.store(OUTSIDE_RENDER, Release);
         drop(pending);
         self.effect.process_widened_f32(
             rate,
@@ -474,6 +496,47 @@ mod tests {
     }
 
     #[test]
+    fn a_schedule_after_the_last_boundary_belongs_to_the_next_pull() -> Status {
+        let (controls, mut kernel) = delayed();
+        let scope = controls.render_scope(8)?;
+        kernel.process(&controls, 48_000., 8)?;
+        controls.schedule([(0, 0, 0.75), (0, 3, 0.25)].into_iter())?;
+        drop(scope);
+        assert_eq!(f32::from_bits(controls.params[0].load(Relaxed)), 0.75);
+        let _next = controls.render_scope(8)?;
+        kernel.process(&controls, 48_000., 8)?;
+        assert_eq!(*kernel.params, [0.25]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_skipped_render_retires_only_its_own_scheduled_events() -> Status {
+        let (controls, mut kernel) = delayed();
+        controls.queue(0, 1, 0.25)?;
+        {
+            let _scope = controls.render_scope(8)?;
+            controls.schedule([(0, 0, 0.125), (0, 7, 1.)].into_iter())?;
+        }
+        // A conflicting submission cannot make the expired batch current.
+        let locked = controls.pending.borrow_mut();
+        assert!(matches!(controls.render_scope(4), Err(BUSY)));
+        drop(locked);
+        {
+            let _scope = controls.render_scope(4)?;
+            kernel.process(&controls, 48_000., 4)?;
+        }
+        assert_eq!(*kernel.params, [0.25]);
+        // An out-of-render submission can retire the old batch instead.
+        drop(controls.render_scope(8)?);
+        controls.schedule([(0, 0, 0.375), (0, 2, 0.75)].into_iter())?;
+        assert_eq!(f32::from_bits(controls.params[0].load(Relaxed)), 0.375);
+        let _scope = controls.render_scope(4)?;
+        kernel.process(&controls, 48_000., 4)?;
+        assert_eq!(*kernel.params, [0.75]);
+        Ok(())
+    }
+
+    #[test]
     fn only_deferred_changes_consume_capacity() -> Status {
         let (controls, _) = delayed();
         let value = || f32::from_bits(controls.params[0].load(Relaxed));
@@ -484,7 +547,7 @@ mod tests {
         controls.queue(0, 0, 0.5)?;
         assert_eq!(controls.schedule(batch.into_iter()), Err(BUSY));
         assert_eq!(value(), 0.5);
-        let _render = controls.render_scope(8);
+        let _render = controls.render_scope(8)?;
         assert_eq!(controls.schedule(std::iter::once(batch[0])), Err(BUSY));
         assert_eq!(controls.pending()?.len(), MAX_CHANGES);
         Ok(())
@@ -505,6 +568,66 @@ mod tests {
             assert_eq!([pair[0].offset, pair[1].offset], [i as u32 + 1; 2]);
             assert_eq!([pair[0].value, pair[1].value], [0.25, 0.75]);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_reset_suspends_processing_until_reset_succeeds() -> Status {
+        use airwindows_validation::fixtures::INTERRUPTED_RESET;
+        let unit = crate::Plugin::new(&INTERRUPTED_RESET, u32::from_be_bytes(*b"tRST"));
+        unit.initialize()?;
+        assert_eq!(
+            crate::reset(&unit, 0, 0),
+            kAudioUnitErr_FailedInitialization
+        );
+        {
+            let mut state = unit.kernel.borrow_mut();
+            let kernel = state.as_mut().unwrap();
+            assert_eq!(
+                kernel.check_pull(&unit.controls, 8),
+                Err(kAudioUnitErr_FailedInitialization)
+            );
+            assert_eq!(
+                kernel.process(&unit.controls, 44_100., 8),
+                Err(kAudioUnitErr_FailedInitialization)
+            );
+        }
+        assert_eq!(crate::reset(&unit, 0, 0), 0);
+        unit.kernel
+            .borrow_mut()
+            .as_mut()
+            .unwrap()
+            .process(&unit.controls, 44_100., 8)
+    }
+
+    #[test]
+    fn rate_latency_is_computed_only_at_initialization() -> Status {
+        use airwindows_validation::fixtures::DELAY;
+        use std::cell::Cell;
+        thread_local! {
+            static CALLS: Cell<u32> = const { Cell::new(0) };
+        }
+        const UNIT: Descriptor = Descriptor {
+            metadata: DELAY.metadata.with_rate_dependent_latency(
+                |rate| {
+                    CALLS.set(CALLS.get() + 1);
+                    if rate > 48000. { 2 } else { 1 }
+                },
+                1,
+            ),
+            ..DELAY
+        };
+        CALLS.set(0);
+        let controls = Controls::new(&UNIT);
+        let mut kernel = Kernel::new(&UNIT, 8, 96000.);
+        controls.bypass.store(true, Relaxed);
+        for _ in 0..3 {
+            kernel.reset();
+            kernel.audio[0][..3].copy_from_slice(&[0.75, 0., 0.]);
+            kernel.process(&controls, 96000., 3)?;
+            assert_eq!(kernel.output[0][..3], [0., 0., 0.75]);
+        }
+        assert_eq!(CALLS.get(), 1);
         Ok(())
     }
 }

@@ -2,6 +2,22 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## VST3 activation
+
+The [native VST3 host](validation/host/src/vst.rs) sends Madoggy a parameter-only change while inactive, followed by audio with the opposite setting. Rejecting the audio used to change the reported latency from zero to 84 samples. Both precisions must keep the latency from the parameter-only call.
+
+The [queue tests](vst3/src/processor.rs) cover duplicate offsets, an unreadable queue after the first point, and a bypass value just below 0.5 that would round up in single precision. The native check schedules an invalid point and two writes at the same offset. The final write must win.
+
+The [bypass tests](vst3/src/engine.rs) compare two dry intervals with a direct render. A control change on frame 12 must still reach the wet processor during bypass. The next block is fully wet. Rendering and stopping together allocate nothing in either precision. The bus test passes the largest and smallest normal doubles through a delayed bypass, with both signs. Zero, subnormal, infinite and NaN inputs must return positive zero.
+
+## Audio Unit render lifecycle
+
+The [render tests](au/src/render/tests.rs) count source pulls when two clients ask for the same timestamp. A zero-frame call or a rejected automation offset between requests used to force a third pull instead of two. The tests also check a setup conflict and a processor panic. The latter must deliver a post-render notification with a readable error. A short property read must leave the error available.
+
+The [kernel tests](au/src/kernel.rs) interrupt a reset and check that neither a pull nor direct processing can reuse the partially cleared processor. They also run three bypass blocks with a rate-dependent two-sample delay. The latency function runs once at initialization.
+
+After the last automation boundary, a batch with offsets 0 and 3 must update the immediate value and reach the next block. After a skipped pull, the old event at offset 7 must disappear before a four-frame pull, even if a conflicting write temporarily prevents cleanup. The direct change at offset 1 must survive.
+
 ## Fast filter changes on silent input
 
 The [silent filter tests](validation/host/tests/native/silent_filters.rs) alternate between controls for 512 cycles in both VST3 precisions. At 48 kHz, switching Channel9 between two models every two and seven frames produced a peak above 10¹¹⁷ in double precision. Sweeping SlewSonic across its range every frame at 44.1 kHz clipped 1,005 of 1,024 silent frames. Retuning the two remaining filter contributions before each cutoff change kept both tests below 0.00001. SlewSonic keeps the previous actual output for its first difference.

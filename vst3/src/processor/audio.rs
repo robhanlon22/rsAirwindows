@@ -1,7 +1,7 @@
 //! Borrow VST3 buses for one process call. Load all inputs into private
 //! storage before any outputs are written, including for in-place processing.
 
-use std::{ptr, slice};
+use std::slice;
 
 use vst3::Steinberg::Vst::{ProcessData, SymbolicSampleSizes, SymbolicSampleSizes_};
 
@@ -88,7 +88,17 @@ impl<'call> Audio<'call> {
                     frames,
                     input.map(|bus| (bus.silenceFlags, bus.__field0.channelBuffers32)),
                     (*data.outputs).__field0.channelBuffers32,
-                    f32::is_normal,
+                    |dst, src| {
+                        // Classify before widening. A subnormal float becomes
+                        // a normal double and can trigger a full quantizer step.
+                        for (slot, &sample) in dst.iter_mut().zip(src) {
+                            *slot = if sample.is_normal() {
+                                f64::from(sample)
+                            } else {
+                                0.
+                            };
+                        }
+                    },
                 )
                 .map(Outputs::F32),
                 Precision::Double => load(
@@ -96,7 +106,9 @@ impl<'call> Audio<'call> {
                     frames,
                     input.map(|bus| (bus.silenceFlags, bus.__field0.channelBuffers64)),
                     (*data.outputs).__field0.channelBuffers64,
-                    f64::is_normal,
+                    // Wet processing prepares doubles at DSP entry. The
+                    // dry delay only copies them until the output check.
+                    <[f64]>::copy_from_slice,
                 )
                 .map(Outputs::F64),
             }
@@ -125,9 +137,12 @@ impl<'call> Audio<'call> {
                     }
                 }
                 Outputs::F64(out) => {
-                    // SAFETY: The checked output spans the block and cannot
-                    // alias the private scratch slice.
-                    unsafe { ptr::copy_nonoverlapping(samples.as_ptr(), out[i], samples.len()) };
+                    for (j, &sample) in samples.iter().enumerate() {
+                        let value = if sample.is_normal() { sample } else { 0. };
+                        // SAFETY: As above, raw stores allow uninitialized or
+                        // overlapping host channels after all inputs are read.
+                        unsafe { out[i].add(j).write(value) };
+                    }
                 }
             }
         }
@@ -138,12 +153,12 @@ impl<'call> Audio<'call> {
 /// Non-null input and output pointers must each address two initialized channel
 /// pointers. Non-silent, non-null inputs must supply `frames` initialized samples
 /// of type `T` disjoint from the engine storage.
-unsafe fn load<T: Copy + Into<f64>>(
+unsafe fn load<T>(
     engine: &mut Engine,
     frames: usize,
     input: Option<(u64, *mut *mut T)>,
     outputs: *mut *mut T,
-    is_normal: impl Fn(T) -> bool,
+    copy: impl Fn(&mut [f64], &[T]),
 ) -> Option<[*mut T; 2]> {
     if !aligned_non_null(outputs) {
         return None;
@@ -179,15 +194,7 @@ unsafe fn load<T: Copy + Into<f64>>(
         // SAFETY: This input is non-silent with a full block of samples.
         // Any aliasing output writes wait until both input borrows have ended.
         let src = unsafe { slice::from_raw_parts(inputs[i], frames) };
-        // Classify at the host precision. Widening first would make an f32
-        // subnormal normal in f64 and can trigger a full quantizer step.
-        for (dst, &sample) in channel.iter_mut().zip(src) {
-            *dst = if is_normal(sample) {
-                sample.into()
-            } else {
-                0.0
-            };
-        }
+        copy(channel, src);
     }
     Some(outputs)
 }

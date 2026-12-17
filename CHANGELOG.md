@@ -304,6 +304,14 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 ### Host behavior
 
+- **VST3** keeps a future automation point even if the host later fails to return its queue. Each queue's ID and length are read once per call. Entirely wet buffers skip the final bypass scan.
+
+- **VST3** rejects audio for inactive processors before applying automation. A failed call could change Madoggy's oversampling and reported latency. Hosts can still send parameter changes without audio while stopped.
+
+- **Audio Units** keep events submitted for the next buffer while the final segment of this buffer is playing. A cached or rejected render retires its own scheduled events and preserves direct parameter changes.
+
+- **Audio Units** keep the last rendered audio available to a second consumer if an empty call or rejected buffer intervenes. An interrupted reset suspends processing until a successful reset. A failed render still reports its error to listeners, even during a setup edit.
+
 - **Mono Audio Units** run a single processor. VST3 keeps a separate processor for each channel. Both formats avoid redundant sample conversions, and the AU automation queue uses 16 KiB less storage.
 
 - **AUv2** checks output buffers and pending automation before asking the source for audio. A rejected block could advance the source and skip audio on a retry.
