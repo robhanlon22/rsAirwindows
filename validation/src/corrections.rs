@@ -10,6 +10,7 @@ mod host_mix;
 mod levels;
 mod listening;
 mod modulation;
+mod nonlinear_space;
 mod precision;
 mod quantization;
 mod retuning;
@@ -233,6 +234,9 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     crush::apply(name, source)?;
     x2::apply(name, source)?;
     cuts::apply(name, source)?;
+    if name == "NonlinearSpace" {
+        nonlinear_space::apply(source)?;
+    }
     if let Some(filter) = retuning::filter(name) {
         filter.apply(name, source)?;
     }
@@ -464,6 +468,11 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         // The original uses 13 columns by default and up to 16 at maximum drive.
         // Prevent out-of-bounds writes even in the unmodified profile.
         "PunchyGuitar" => Some(("bip[bip_total][12]", "bip[bip_total][16]")),
+        // Half a second can span 44,100 internal frames just below
+        // the first rate subdivision. Size both hosts for that case.
+        "kPlateA" | "kPlateB" | "kPlateC" | "kPlateD" => {
+            Some(("const int predelay = 24010;", "const int predelay = 44100;"))
+        }
         _ if profile.upstream => None,
         "SoftClock" | "SoftClock2" | "SoftClock3" => Some((
             "double barPos;",

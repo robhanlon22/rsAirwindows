@@ -37,6 +37,20 @@ fn block_sizes(rate: u32, tail_blocks: usize) -> Vec<u32> {
 
 fn parameter_value(prefix: &str, rate: u32, block: u16, p: u16, fixed: &[f32]) -> f32 {
     match rate {
+        // Change Notch to Bandpass immediately after a hit.
+        48_000 if prefix == "type" => match p {
+            0 if block == 8 => 0.625,
+            1 => 0.,
+            _ => 1.,
+        },
+        // Put one hit near the far end of the predelay. Open the
+        // room after more than two spans at the shortest setting.
+        48_000 if prefix == "space" => match p {
+            0 => f32::from(!(2..12).contains(&block)),
+            1 => 0.,
+            2 | 4 => 0.5,
+            _ => 1.,
+        },
         48_000 if prefix == "infinity" => [1., 0., 0., 1.][usize::from(p.min(3))],
         48_000 if prefix == "infinity2" => [1., 0., 0., 0., 1., 1.][usize::from(p.min(5))],
         48_000 if prefix == "shorten" => match p {
@@ -119,6 +133,9 @@ fn input_sample(prefix: &str, rate: u32, block: u16, i: u32, channel: u32) -> f6
     let t = f64::from(i) / f64::from(rate);
     let phase = std::f64::consts::TAU * t;
     match (i, channel) {
+        _ if prefix == "type" && rate == 48_000 => f64::from(i == 2414 && channel == 1) * 0.125,
+        _ if prefix == "space" && rate == 48_000 => f64::from(i == 2 && channel == 0),
+        _ if prefix == "plate" && rate == 48_000 => f64::from(i == 0 && channel == 0),
         // Two overloads reach the delay bank and the dry feedback control.
         _ if rate == 48_000 && matches!(prefix, "infinity" | "infinity2") => match (i, channel) {
             (0, 0) | (129, 1) => 8.,
@@ -189,7 +206,16 @@ fn input_sample(prefix: &str, rate: u32, block: u16, i: u32, channel: u32) -> f6
 fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -> io::Result<()> {
     let rates = u32::try_from(RATES.len()).map_err(io::Error::other)?;
     for (case, rate) in RATES.into_iter().enumerate() {
-        let blocks = block_sizes(rate, tail_blocks);
+        // Feed one hit at minimum predelay, wait beyond two complete
+        // storage spans and open the line for another 36,864 frames.
+        let plate = prefix == "plate" && rate == 48_000;
+        let blocks = if plate {
+            let mut blocks = vec![1];
+            blocks.extend(std::iter::repeat_n(2048, 64 + 18));
+            blocks
+        } else {
+            block_sizes(rate, tail_blocks)
+        };
         let block_count = u32::try_from(blocks.len()).map_err(io::Error::other)?;
         let signal = path.join(format!("{prefix}_{case}.dat"));
         let file = File::create(&signal).map_err(path_error(&signal))?;
@@ -202,7 +228,15 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
         for (block, &frames) in (0_u16..32).cycle().zip(&blocks) {
             writer.write_all(&frames.to_le_bytes())?;
             for p in 0_u16..64 {
-                let value = parameter_value(prefix, rate, block, p, fixed);
+                let value = if plate {
+                    match p {
+                        1 => 0.,
+                        3 => f32::from(sample > 128 * 1024),
+                        _ => 1.,
+                    }
+                } else {
+                    parameter_value(prefix, rate, block, p, fixed)
+                };
                 writer.write_all(&value.to_le_bytes())?;
             }
             for channel in [0, 1] {
@@ -308,9 +342,12 @@ fn write_vst(
     )?;
     let signal = match name {
         "kAlienSpaceship" | "kStation" | "kCathedral4" | "kCathedral5" | "kCosmos"
-        | "VerbSixes" | "NonlinearSpace" => "tail",
+        | "VerbSixes" => "tail",
+        "NonlinearSpace" => "space",
+        "Biquad2" => "type",
         "SoftClock" | "SoftClock2" | "SoftClock3" => "clock",
         "BrightAmbience3" => "cluster",
+        "kPlateA" | "kPlateB" | "kPlateC" | "kPlateD" | "kPlate140" | "kPlate240" => "plate",
         "Infinity" => "infinity",
         "Infinity2" => "infinity2",
         "Echojam" => "echojam",
@@ -459,12 +496,15 @@ fn main() -> io::Result<()> {
     write_signals(&target, "signals", 0, &[])?;
     // kAlienSpaceship's second stage starts later than the ordinary test ends.
     write_signals(&target, "tail", 16, &[])?;
+    write_signals(&target, "space", 16, &[])?;
+    write_signals(&target, "type", 0, &[])?;
     // Run past the default first beat at 44.1 kHz. A 13-way division
     // puts several nonintegral periods in the fixed cases, even at 192 kHz.
     write_signals(&target, "clock", 32, &[1.0, 0.125, 0.8125])?;
     // At 48 kHz, isolate feedback from any external input.
     write_signals(&target, "cluster", 0, &[])?;
     for prefix in [
+        "plate",
         "channel",
         "beam",
         "dark",

@@ -6,6 +6,16 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Biquad2** keeps a high-Q sweep from building a tone on silence. Switching Type after a hit preserves the existing tail. Highpass and Notch no longer fade out at the top of the Freq knob.
+
+- **kCathedral3 and kGuitarHall** stay quiet when you move DeRez quickly on an empty track. **kPlate140 and kPlate240** let a DC offset fade after a polarity reversal at maximum Regen.
+
+- **kPlateA, kPlateB, kPlateC, kPlateD, kPlate140 and kPlate240** keep recent reflections when you change the predelay. Reopening it after a long rest no longer brings back the last note.
+
+- **NonlinearSpace** keeps the taps of each comb filter together when you shorten the room with SmpRate. Returning to a larger room after a long rest drops old echoes. Turning Treble all the way down releases the previous sound.
+
+- **CreamCoat, CrunchCoat and NonlinearSpace** can still sustain a hit at maximum feedback. They no longer build up a steady offset from silence. **CrunchCoat** follows DeRez changes even after a loud passage has pushed the reverb clock ahead.
+
 - **Infinity and Infinity2** no longer build up sound on an empty track when you move Damping quickly. Shrinking and reopening the room drops old samples while recent reflections continue.
 
 - **BrightAmbience2** can shorten a dense cluster without a burst. **BrightAmbience3** no longer restarts a drone from a filter residue after a long pause. Full feedback can still sustain a note in BrightAmbience3 and **Echojam**. **ADT** no longer records amplified noise at very low Headrm settings.

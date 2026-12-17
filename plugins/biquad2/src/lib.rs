@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     filters::{classic::Mode, limits::Direct},
-    math, noise,
+    math, noise, vinyl,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -41,8 +41,17 @@ impl Controls {
         let fast = 1000.0 * scale;
         let chase = |current: f64, next: f64| (current * fast + next) / (fast + 1.0);
         self.resonance = chase(self.resonance, target.resonance);
-        self.output = chase(self.output, target.output);
-        self.wet = chase(self.wet, target.wet);
+        // Both gains can decay to zero. Stop before multiplication
+        // by a quiet sample can leave a persistent subnormal result.
+        let gain = |current: f64, next: f64| {
+            if next == 0.0 && current.abs() < 1e-100 {
+                0.0
+            } else {
+                chase(current, next)
+            }
+        };
+        self.output = gain(self.output, target.output);
+        self.wet = gain(self.wet, target.wet);
     }
 }
 
@@ -50,18 +59,28 @@ impl Controls {
 struct State {
     controls: Controls,
     filter: Direct,
-    history: [[f64; 10]; 2],
+    mode: Option<Mode>,
+    initial_cutoff: Option<f64>,
+    history: [[f64; 2]; 10],
     noise: noise::Stereo,
 }
 
-fn smooth(history: &mut [f64; 10], sample: f64, weights: &[f64; 10]) -> f64 {
-    history.copy_within(..9, 1);
-    history[0] = sample.clamp(-1.0, 1.0);
-    let mut result = history[0] * weights[0];
-    for i in 1..10 {
-        result += history[i] * weights[i];
+impl State {
+    fn smooth(&mut self, filtered: [f64; 2], weights: &[f64; 10]) -> [f64; 2] {
+        // A later mode change still needs the preceding nine frames.
+        self.history.copy_within(..9, 1);
+        let input = filtered.map(|sample| sample.clamp(-1.0, 1.0));
+        self.history[0] = input;
+        if weights[0] == 1.0 {
+            return input;
+        }
+        let mut output = input.map(|x| x * weights[0]);
+        for ([l, r], weight) in self.history[1..].iter().zip(&weights[1..]) {
+            output[0] += l * weight;
+            output[1] += r * weight;
+        }
+        output.map(|sample| sample.clamp(-1.0, 1.0))
     }
-    result.clamp(-1.0, 1.0).asin().clamp(-1.0, 1.0)
 }
 
 impl Kernel<5> for State {
@@ -73,6 +92,9 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        if left.is_empty() {
+            return;
+        }
         let &[mode, frequency, q, output, mix] = params;
         let scale = math::scale(sample_rate);
         let mode = Mode::from_control(mode);
@@ -91,28 +113,48 @@ impl Kernel<5> for State {
         let length = if matches!(mode, Mode::Lowpass | Mode::Bandpass) {
             1.0
         } else {
-            (1.0 - amount) * 10.0
+            ((1.0 - amount) * 10.0).max(1.0)
         };
-        let weights =
-            std::array::from_fn(|i| (length - i as f64).clamp(0.0, 1.0) / length.max(1.0));
-        let controls = &mut self.controls;
-        let mut tuning = mode.tune(controls.frequency, controls.resonance);
+        let weights = vinyl::weights(length);
+        let warp = |f: f64| (std::f64::consts::PI * f).tan();
+        let mut g = warp(self.controls.frequency);
+        let mut tuning = mode.coefficients(g, self.controls.resonance);
+        if let Some(previous) = self.mode.replace(mode) {
+            if previous != mode {
+                let old = previous.coefficients(g, self.controls.resonance);
+                self.filter.change_response(old, tuning);
+            }
+            if self.initial_cutoff != Some(target.frequency) {
+                self.initial_cutoff = None;
+            }
+        } else {
+            // Even a fixed cutoff can glide down from the initial tuning
+            // at high sample rates. Preserve that glide until the first
+            // edit. Only compare targets, never the rounded glide itself.
+            self.initial_cutoff = Some(target.frequency);
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let old_frequency = controls.frequency;
-            let old_resonance = controls.resonance;
-            controls.approach(&target, scale);
+            let old_frequency = self.controls.frequency;
+            let old_resonance = self.controls.resonance;
+            self.controls.approach(&target, scale);
             // Normalization depends on both K and Q. Reusing the old
             // denominator after Q settles can put the poles outside the unit circle.
-            if controls.frequency != old_frequency || controls.resonance != old_resonance {
-                tuning = mode.tune(controls.frequency, controls.resonance);
+            if self.controls.frequency != old_frequency || self.controls.resonance != old_resonance
+            {
+                let next = warp(self.controls.frequency);
+                if self.initial_cutoff.is_none() {
+                    self.filter.follow_cutoff(g, next);
+                }
+                g = next;
+                tuning = mode.coefficients(g, self.controls.resonance);
             }
             let filtered = self.filter.filter(dry.map(f64::sin), tuning);
+            let averaged = self.smooth(filtered, &weights);
             let frame = std::array::from_fn(|ch| {
-                let sample = smooth(&mut self.history[ch], filtered[ch], &weights);
-                let level = sample * controls.output;
-                if controls.wet < 1.0 {
-                    level * controls.wet + dry[ch] * (1.0 - controls.wet.abs())
+                let level = averaged[ch].asin().clamp(-1.0, 1.0) * self.controls.output;
+                if self.controls.wet < 1.0 {
+                    level * self.controls.wet + dry[ch] * (1.0 - self.controls.wet.abs())
                 } else {
                     level
                 }
@@ -124,7 +166,125 @@ impl Kernel<5> for State {
 
 #[cfg(test)]
 mod tests {
-    use super::DESCRIPTOR;
+    use super::{Controls, DESCRIPTOR, Kernel, Precision, State};
+
+    #[test]
+    fn swept_resonance_cannot_ring_up_from_silence() {
+        let mut state = State::default();
+        for i in 0..2048 {
+            for (frequency, n) in [(1., 7), (0., 137)] {
+                let mut left = [0.; 137];
+                let mut right = left;
+                if i == 0 && n == 7 {
+                    left[0] = 0.125;
+                }
+                state.render(
+                    Precision::Double,
+                    44_100.,
+                    &[0.6, frequency, 1., 1., 1.],
+                    &mut left[..n],
+                    &mut right[..n],
+                );
+                assert!(right[..n].iter().all(|x| x.abs() < 1e-6));
+                if i >= 512 {
+                    assert!(left[..n].iter().all(|x| x.abs() < 1e-6));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_type_change_preserves_the_tail_without_exciting_the_new_response() {
+        for mode in [0., 0.3, 0.625, 1.] {
+            let mut state = State::default();
+            for block in 0..160 {
+                let mut input = [0.; 1000];
+                if block == 159 {
+                    input[999] = 0.125;
+                }
+                state.render(
+                    Precision::Double,
+                    192_000.,
+                    &[mode, 0., 1., 1., 1.],
+                    &mut input,
+                    &mut [0.; 1000],
+                );
+            }
+            let mut tail = vec![0.; 8192];
+            let next = if mode == 1. { 0.625 } else { 1. };
+            state.render(
+                Precision::Double,
+                192_000.,
+                &[next, 0., 1., 1., 1.],
+                &mut tail,
+                &mut vec![0.; 8192],
+            );
+            assert!(tail.iter().all(|s| s.abs() < 0.025), "{mode}");
+            assert!(tail[32..].iter().any(|s| s.abs() > 1e-7), "{mode}");
+        }
+    }
+
+    #[test]
+    fn rounding_in_a_steady_cutoff_cannot_arm_or_disarm_a_glide() {
+        // The chase can round just below its target at frame 10
+        // and back up on frame 11. A block boundary there is no edit.
+        let render = |split| {
+            let mut state = State::default();
+            let mut l = vec![0.125; 4096];
+            let mut r = vec![0.; 4096];
+            let params = [1., 0., 1., 1., 1.];
+            for indices in [0..split, split..11] {
+                state.render(
+                    Precision::Double,
+                    44_100.,
+                    &params,
+                    &mut l[indices.clone()],
+                    &mut r[indices],
+                );
+            }
+            state.render(
+                Precision::Double,
+                192_000.,
+                &params,
+                &mut l[11..],
+                &mut r[11..],
+            );
+            l
+        };
+        assert_eq!(render(10), render(11));
+    }
+
+    #[test]
+    fn muted_gains_stop_decaying_before_they_go_subnormal() {
+        let mut controls = Controls::default();
+        let muted = Controls {
+            output: 0.,
+            wet: 0.,
+            ..Controls::default()
+        };
+        for _ in 0..800_000 {
+            controls.approach(&muted, 1.);
+        }
+        assert_eq!((controls.output, controls.wet), (0., 0.));
+        controls.approach(&Controls::default(), 1.);
+        assert_eq!((controls.output, controls.wet), (1. / 1001., 1. / 1001.));
+    }
+
+    #[test]
+    fn full_cutoff_retains_one_tap_for_highpass_and_notch() {
+        for mode in [0.3, 1.] {
+            let mut state = State::default();
+            let mut left = [0.125];
+            state.render(
+                Precision::Double,
+                44_100.,
+                &[mode, 1., 1., 1., 1.],
+                &mut left,
+                &mut [0.],
+            );
+            assert!(left[0] > 0.01);
+        }
+    }
 
     #[test]
     fn rising_cutoff_with_settled_resonance_cannot_poison_feedback() {

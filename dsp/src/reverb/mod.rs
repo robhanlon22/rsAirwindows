@@ -55,6 +55,8 @@ pub fn diffuse_three([a, b, c]: [f64; 3]) -> [f64; 3] {
     [(b + c) * -2.0 + a, (a + c) * -2.0 + b, (a + b) * -2.0 + c]
 }
 
+/// Keep the order of the four additions in each row. Sharing a
+/// total sum changes rounding on every trip around a feedback loop.
 #[inline]
 pub fn diffuse_five([a, b, c, d, e]: [f64; 5]) -> [f64; 5] {
     [

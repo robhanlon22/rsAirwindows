@@ -5,7 +5,7 @@
 use crate::{
     Kernel, Precision, biquad, math, noise,
     resample::Interpolator,
-    reverb::{self, Clock, Delay, Resampler},
+    reverb::{self, Clock, Resampler, VariableDelay, diffuse_five},
 };
 use std::{array, marker::PhantomData};
 
@@ -97,18 +97,6 @@ impl Matrix<3> {
     }
 }
 
-// Preserve the order of the four additions feeding each subtraction. Reusing
-// a total sum would change rounding at every trip around the feedback loop.
-fn diffuse([a, b, c, d, e]: [f64; 5]) -> [f64; 5] {
-    [
-        a * 3.0 - (b + c + d + e) * 2.0,
-        b * 3.0 - (a + c + d + e) * 2.0,
-        c * 3.0 - (a + b + d + e) * 2.0,
-        d * 3.0 - (a + b + c + e) * 2.0,
-        e * 3.0 - (a + b + c + d) * 2.0,
-    ]
-}
-
 #[derive(Debug)]
 struct Tank {
     delays: Matrix<5>,
@@ -135,7 +123,7 @@ impl Tank {
     /// kPlateA–C cross only a prefix of the feedback lanes. The other
     /// plates exchange all five.
     fn return_signal(&mut self, taps: Taps, crossed: usize) -> Frame {
-        self.feedback = taps.map(diffuse);
+        self.feedback = taps.map(diffuse_five);
         let [left, right] = &mut self.feedback;
         left[..crossed].swap_with_slice(&mut right[..crossed]);
         taps.map(|[a, b, c, d, e]| (a + b + c + d + e) * 0.0016)
@@ -343,7 +331,7 @@ const MAX_PREDELAY: usize = 44100;
 pub struct Classic<T> {
     input: Input,
     early: Matrix<3>,
-    predelay: [Delay; 2],
+    predelay: VariableDelay<Frame>,
     tank: Tank,
     damping: Damping,
     output: Output,
@@ -357,7 +345,7 @@ impl<T: ClassicTuning> Default for Classic<T> {
         Self {
             input: Input::default(),
             early: Matrix::new(T::EARLY),
-            predelay: array::from_fn(|_| Delay::new(MAX_PREDELAY)),
+            predelay: VariableDelay::new(MAX_PREDELAY),
             tank: Tank::new(T::TAIL),
             damping: Damping::default(),
             output: Output::default(),
@@ -373,7 +361,7 @@ impl<T: ClassicTuning> Classic<T> {
         let mut taps = self.tank.excite(input, regen);
         for stage in 0..5 {
             if stage != 0 {
-                taps = taps.map(diffuse);
+                taps = taps.map(diffuse_five);
             }
             self.tank.delays.stage(stage, &mut taps, [[0.0; 5]; 2]);
             self.damping.apply::<T>(stage, &mut taps);
@@ -386,9 +374,7 @@ impl<T: ClassicTuning> Kernel<5> for Classic<T> {
     fn reset(&mut self) {
         self.input = Input::default();
         self.early.reset();
-        for delay in &mut self.predelay {
-            delay.reset();
-        }
+        self.predelay.reset();
         self.tank.reset();
         self.damping = Damping::default();
         self.output = Output::default();
@@ -417,7 +403,7 @@ impl<T: ClassicTuning> Kernel<5> for Classic<T> {
             if self.interpolator.advance() {
                 let source = self.input.process::<T>(dry, f64::from(pad), cut);
                 let early = self.early.reflections(source);
-                let delayed = array::from_fn(|ch| self.predelay[ch].push(early[ch], length));
+                let delayed = self.predelay.push(early, length);
                 let tail = self.process_tank(delayed, regen);
                 let output = self.output.process(tail, T::OUTPUT_SMOOTHING);
                 self.interpolator.push(output);
@@ -439,37 +425,41 @@ const MODULATED_PREDELAY: usize = 16000;
 
 #[derive(Debug)]
 struct BassDelay {
-    predelay: Delay,
-    previous: f64,
-    sub: [f64; 3],
-    delay: Delay,
+    predelay: VariableDelay<Frame>,
+    previous: Frame,
+    sub: [[f64; 3]; 2],
+    delay: VariableDelay<Frame>,
 }
 
 impl BassDelay {
     fn new(length: usize) -> Self {
         Self {
-            predelay: Delay::new(MODULATED_PREDELAY),
-            previous: 0.0,
-            sub: [0.0; 3],
-            delay: Delay::new(length),
+            predelay: VariableDelay::new(MODULATED_PREDELAY),
+            previous: [0.0; 2],
+            sub: [[0.0; 3]; 2],
+            delay: VariableDelay::new(length),
         }
     }
 
     fn reset(&mut self) {
         self.predelay.reset();
-        self.previous = 0.0;
-        self.sub = [0.0; 3];
+        self.previous = [0.0; 2];
+        self.sub = [[0.0; 3]; 2];
         self.delay.reset();
     }
 
     /// Remove the bass from the full-range signal and add it back later at
     /// double level. Limit the filter gain so an overload cannot leave the
     /// bass history growing even after the input goes silent.
-    fn process(&mut self, input: f64, predelay: usize, bass_delay: usize) -> f64 {
+    fn process(&mut self, input: Frame, predelay: usize, bass_delay: usize) -> Frame {
         let delayed = self.predelay.push(input, predelay);
-        let average = (delayed + std::mem::replace(&mut self.previous, delayed)) * 0.125;
-        let bass = -crate::bass::extract(average * 0.00187, &mut self.sub) * 16.;
-        average - bass + self.delay.push(bass, bass_delay) * 2.0
+        let previous = std::mem::replace(&mut self.previous, delayed);
+        let average: Frame = array::from_fn(|ch| (delayed[ch] + previous[ch]) * 0.125);
+        let bass = array::from_fn(|ch| {
+            -crate::bass::extract(average[ch] * 0.00187, &mut self.sub[ch]) * 16.0
+        });
+        let late = self.delay.push(bass, bass_delay);
+        array::from_fn(|ch| average[ch] - bass[ch] + late[ch] * 2.0)
     }
 }
 
@@ -521,7 +511,10 @@ impl Decay {
             regen: T::regen(1.0 - (1.0 - control).powf(2.0)),
             blur: T::blur(control),
             scale: (1.0 - control).powf(3.0) * -1e-7,
-            rebound: control.powf(2.0) * 24.448 + 39.552,
+            // At maximum Regen the bias stops learning. Let it forget
+            // at least 1/2048 per tank tick so an earlier DC offset
+            // cannot keep driving the quadratic feedback indefinitely.
+            rebound: (control.powf(2.0) * 24.448 + 39.552).min(63.96875),
         }
     }
 }
@@ -538,7 +531,7 @@ impl Feedback {
             value += 2.0 * value * value * self.bias;
             self.bias += (value - value.sin()) * decay.scale;
         }
-        self.bias = (self.bias * 0.015625).sin() * decay.rebound;
+        self.bias = noise::flush_tiny((self.bias * 0.015625).sin() * decay.rebound);
         value * (1.0 - decay.blur) + std::mem::replace(&mut self.previous, value) * decay.blur
     }
 }
@@ -546,7 +539,7 @@ impl Feedback {
 #[derive(Debug)]
 pub struct Modulated<T> {
     sampler: Resampler,
-    input: [BassDelay; 2],
+    input: BassDelay,
     tank: Tank,
     vibrato: Vibrato,
     feedback: [[Feedback; 5]; 2],
@@ -558,7 +551,7 @@ impl<T: ModulatedTuning> Default for Modulated<T> {
     fn default() -> Self {
         Self {
             sampler: Resampler::default(),
-            input: array::from_fn(|_| BassDelay::new(T::BASS_DELAY)),
+            input: BassDelay::new(T::BASS_DELAY),
             tank: Tank::new(T::TAIL),
             vibrato: Vibrato::default(),
             feedback: Default::default(),
@@ -573,7 +566,7 @@ impl<T: ModulatedTuning> Modulated<T> {
         let mut taps = self.tank.excite(input, decay.regen);
         for stage in 0..4 {
             self.tank.delays.stage(stage, &mut taps, [[0.0; 5]; 2]);
-            taps = taps.map(diffuse);
+            taps = taps.map(diffuse_five);
         }
 
         // Delay U is an all-pass followed by vibrato. The transposed right
@@ -600,9 +593,7 @@ impl<T: ModulatedTuning> Modulated<T> {
 impl<T: ModulatedTuning> Kernel<5> for Modulated<T> {
     fn reset(&mut self) {
         self.sampler = Resampler::default();
-        for channel in &mut self.input {
-            channel.reset();
-        }
+        self.input.reset();
         self.tank.reset();
         self.vibrato = Vibrato::default();
         self.feedback = Default::default();
@@ -628,8 +619,7 @@ impl<T: ModulatedTuning> Kernel<5> for Modulated<T> {
             let dry = self.noise.input(*l, *r);
             let padded = dry.map(|x| x * f64::from(pad));
             if let Some(input) = self.sampler.accumulate(padded, &clock) {
-                let delayed =
-                    array::from_fn(|ch| self.input[ch].process(input[ch], predelay, bass_delay));
+                let delayed = self.input.process(input, predelay, bass_delay);
                 let output = self.process_tank(delayed, &decay);
                 self.sampler.push(output);
             }
@@ -647,15 +637,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn feedback_bias_falls_to_zero_even_at_maximum_rebound() {
+        let mut memory = Feedback {
+            bias: 0.5,
+            previous: 0.,
+        };
+        let decay = Decay {
+            scale: 0.,
+            regen: 1.,
+            blur: 0.,
+            rebound: 63.96875,
+        };
+        for _ in 0..131_072 {
+            memory.shape(0., &decay);
+        }
+        assert_eq!(memory.bias, 0.);
+    }
+
+    #[test]
+    fn restoring_bass_length_does_not_repeat_an_old_hit() {
+        let mut bass = BassDelay::new(16);
+        for i in 0..16 {
+            let input = if i == 10 { 0.125 } else { 0.0 };
+            bass.process([input, -input], 1, 16);
+        }
+        for _ in 0..512 {
+            bass.process([0.0; 2], 1, 8);
+        }
+        for _ in 0..32 {
+            let output = bass.process([0.0; 2], 1, 16);
+            assert!(
+                output.into_iter().all(|sample| sample.abs() < 1e-8),
+                "{output:?}"
+            );
+        }
+    }
+
+    #[test]
     fn bass_history_remains_finite_after_overload() {
         let mut bass = BassDelay::new(8);
         // At full resolution the accumulator delivers four times a steady
         // input, which made the old filter diverge within a few dozen ticks.
         for i in 0..1024 {
             let input = if i < 512 { 4.0 * 2048.0 } else { 0.0 };
-            let output = bass.process(input, 0, 8);
-            assert!(output.is_finite());
-            assert!(bass.sub.iter().all(|x| x.is_finite()));
+            let output = bass.process([input, -input], 0, 8);
+            assert!(output.into_iter().all(f64::is_finite));
+            assert!(bass.sub.iter().flatten().all(|x| x.is_finite()));
         }
     }
 

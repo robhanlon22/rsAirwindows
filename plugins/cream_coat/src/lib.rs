@@ -45,7 +45,9 @@ impl Kernel<5> for State {
         let wet_gain = balance.min(1.0) * balance.min(1.0);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if let Some(input) = self.sampler.accumulate(dry, &clock) {
+            // Unity regeneration would integrate the dry path's noise.
+            let input = [*l, *r].map(noise::flush_tiny);
+            if let Some(input) = self.sampler.accumulate(input, &clock) {
                 let delayed = self.predelay.process(input, length);
                 let source = std::array::from_fn(|i| delayed[i] + self.previous[i]);
                 self.previous = delayed;
@@ -57,5 +59,25 @@ impl Kernel<5> for State {
                 std::array::from_fn(|i| wet[i].clamp(-1.0, 1.0) * wet_gain + dry[i] * dry_gain);
             [*l, *r] = self.noise.output(mixed, precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_noise_stays_out_of_the_predelay() {
+        let mut state = State::default();
+        let mut l = vec![0.; 8192];
+        let mut r = vec![0.; 8192];
+        state.render(
+            Precision::Double,
+            44_100.,
+            &[0., 1., 1., 0.1, 1.],
+            &mut l,
+            &mut r,
+        );
+        assert!(l.into_iter().chain(r).all(|x| x == 0.));
     }
 }

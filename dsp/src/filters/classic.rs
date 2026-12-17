@@ -33,7 +33,9 @@ impl Mode {
         self.coefficients((std::f64::consts::PI * frequency).tan(), resonance)
     }
 
-    pub(super) fn coefficients(self, g: f64, resonance: f64) -> Coefficients {
+    /// Build a response from the prewarped cutoff `g = tan(π f)`.
+    /// Swept filters also use this value to move the feedback history.
+    pub fn coefficients(self, g: f64, resonance: f64) -> Coefficients {
         match self {
             Self::Lowpass => Coefficients::from_warped::<Lowpass>(g, resonance),
             Self::Highpass => Coefficients::from_warped::<Highpass>(g, resonance),

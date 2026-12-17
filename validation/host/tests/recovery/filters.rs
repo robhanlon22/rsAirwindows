@@ -120,3 +120,50 @@ fn aura_retunes_without_exciting_its_feedback() {
         }
     });
 }
+
+#[test]
+fn biquad2_sweeps_cannot_excite_resonance_from_silence() {
+    super::check_formats("Biquad2", |host| {
+        for (from, to) in [(1., 0.625), (0.625, 1.)] {
+            host.reset();
+            for block in 0..160 {
+                let mut r = [0.; 1000];
+                if block == 159 {
+                    r[999] = 0.125;
+                }
+                host.render(&[from, 0., 1., 1., 1.], &mut [0.; 1000], &mut r);
+            }
+            for _ in 0..8 {
+                let mut r = [0.; 1024];
+                let mut l = r;
+                host.render(&[to, 0., 1., 1., 1.], &mut l, &mut r);
+                assert!(l.iter().all(|x| x.abs() < 1e-6));
+                assert!(r.iter().all(|x| x.abs() < 0.025));
+            }
+        }
+        if host.rate != 44_100. {
+            return;
+        }
+        for mode in [0., 0.3, 0.6, 1.] {
+            host.reset();
+            for cycle in 0..2048 {
+                for (length, cutoff) in [(7, 1.), (137, 0.)] {
+                    let mut l = [0.; 137];
+                    let mut r = l;
+                    if cycle == 0 && length == 7 {
+                        l[0] = 0.125;
+                    }
+                    host.render(
+                        &[mode, cutoff, 1., 1., 1.],
+                        &mut l[..length],
+                        &mut r[..length],
+                    );
+                    assert!(r[..length].iter().all(|x| x.abs() < 1e-6));
+                    if cycle > 1024 {
+                        assert!(l[..length].iter().all(|x| x.abs() < 1e-6));
+                    }
+                }
+            }
+        }
+    });
+}

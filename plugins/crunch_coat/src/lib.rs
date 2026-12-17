@@ -33,7 +33,10 @@ impl Default for State {
 
 impl State {
     fn reflections(&mut self, input: [f64; 2], step: f64) -> [f64; 2] {
-        self.phase += step + self.modulation;
+        // Only one tick fits in a host frame. Excess phase would
+        // persist after slowing down. A previous negative modulation
+        // can also pull the playhead backwards past the start.
+        self.phase = (self.phase + (step + self.modulation)).clamp(0.0, 2.0);
         let output = if self.phase > 1.0 {
             self.phase -= 1.0;
             self.previous = self.current;
@@ -76,9 +79,55 @@ impl Kernel<4> for State {
         let wet_gain = balance.min(1.0);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let wet = self.reflections(dry, step);
+            // Unity regeneration would integrate the dry path's noise.
+            let input = [*l, *r].map(noise::flush_tiny);
+            let wet = self.reflections(input, step);
             let mixed = std::array::from_fn(|i| wet[i] * wet_gain + dry[i] * dry_gain);
             [*l, *r] = self.noise.output(mixed, precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_playhead_stays_between_the_two_interpolation_points() {
+        let mut state = State::default();
+        for (input, count, resolution) in [
+            (-0.5, 44_100, 1.),
+            (0., 8192, 0.25),
+            (0.5, 10_110, 1.),
+            (0., 1, 0.05),
+        ] {
+            for _ in 0..count {
+                let mut l = [input];
+                let mut r = l;
+                state.render(
+                    Precision::Double,
+                    44_100.,
+                    &[0., 0., resolution, 1.],
+                    &mut l,
+                    &mut r,
+                );
+                assert!((0.0..=1.0).contains(&state.phase), "{}", state.phase);
+            }
+        }
+    }
+
+    #[test]
+    fn full_regen_needs_a_signal() {
+        let mut state = State::default();
+        let mut l = vec![0.; 8192];
+        let mut r = vec![0.; 8192];
+        state.render(
+            Precision::Double,
+            44_100.,
+            &[0., 1., 1., 1.],
+            &mut l,
+            &mut r,
+        );
+        assert!(l.into_iter().chain(r).all(|x| x == 0.));
     }
 }

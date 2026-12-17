@@ -2,6 +2,33 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Resonance, room size and silence
+
+The [filter](validation/host/tests/recovery/filters.rs) and [reverb](validation/host/tests/recovery/reverb.rs) regressions run offline against both native formats. The figures below come from separate double-precision VST3 renders before and after the changes. Values are peak magnitudes unless specified. Settings are normalized and the rate is 44.1 kHz except where marked.
+
+| Plug-in | Probe | Before | Now |
+| --- | --- | ---: | ---: |
+| Biquad2 | Silence with Type 0.6, Q, Output and Inv/Wet at 1. Repeat seven frames at maximum Freq and 137 at minimum for 4,096 cycles. | 1 | below 0.00000014 |
+| Biquad2 | 192 kHz, 0.125 impulse on the right after 159,999 silent frames. At minimum Freq and maximum Q, change Notch to Bandpass for 220,000 silent frames. | 1 | below 0.0000054 |
+| kGuitarHall | Silence at maximum Regen and Wetness, minimum Top dB and Predlay. Start with DeRez 0.19 for one frame. Repeat four frames at 1 and six at 0.19 for 32,768 cycles. | 0.884 | below 0.000000074 |
+| kCathedral3 | Same DeRez sequence | 0.975 | below 0.000000106 |
+| kPlate140 | Return after reversing polarity and raising Regen to maximum, as described below | 0.976 | 0.03691 |
+| kPlate240 | Same test | 0.954 | 0.00223 |
+| NonlinearSpace | Last right sample after 4,096 frames alternating ±0.125 in opposite channels followed by 36,864 silent frames with Treble down | −0.09756 | 0 |
+| NonlinearSpace | Left impulse at frame 2 with SmpRate at 96K, 73,200 silent frames at 16K and 8,192 frames back at 96K | 0.02102 | 0 |
+
+The original Biquad2 sweep first exceeded 0.99 on cycle 1,927. A separate test checked all 16 Type transitions at 44.1 and 192 kHz in both VST3 precisions. At fixed settings, 22,062,384 stereo frames matched the earlier VST3 bit for bit across four types, five Freq and Q pairs and six rates. The fixed cases stop at Freq 0.94. At the very top of the range Highpass and Notch now retain one averaging tap.
+
+For the two plates, feed −0.1 on the left and +0.1 on the right for 63,999 frames at zero Regen. Raise Regen to maximum, reverse the signs and use 0.25 for 16,000 frames. Feed silence for 180,224 frames and measure the next 65,536. Set Input, DeRez and Wetness to 1 and Predlay to zero throughout. The bias can now decay at maximum Regen. Real reflections remain.
+
+For all six plates, subtract a render of silence from a unit impulse at minimum predelay. Set the second control to zero and all remaining controls to 1. Wait 131,072 silent frames and measure the next 36,864 at maximum predelay. Peaks ranged from 0.000653 to 0.008924 before the change. All six now stay below 0.00000021. A short pause of 300 frames retained the hit in every plate, with peaks above 0.0098.
+
+In the NonlinearSpace size test the remaining controls were 0, 0.5, 1, 0.5 and 1. A short visit of 300 frames to the smaller room retained a peak of 0.01667. The [processor test](plugins/nonlinear_space/src/lib.rs) compares the packed history masks with independent timestamps.
+
+With fully wet silence and Regen at maximum, CreamCoat and CrunchCoat previously averaged −0.0000341 and −0.0000668 on the right over the last 16,384 of 1,048,576 frames. After the same silence, turning Livenes down in NonlinearSpace gave a peak of 0.0000507 in the next 8,192 frames. All three tests now give zero. A 0.125 impulse still starts a sustained return.
+
+Two fixed-setting comparisons matched the previous build bit for bit in both VST3 precisions. The halls, six plates and NonlinearSpace matched for 34,562,916 stereo frames, with peaks up to 2.26. A second run across CreamCoat, CrunchCoat and NonlinearSpace matched for 17,946,144 frames, with peaks up to 2.48.
+
 ## Overload recovery and quiet channels
 
 The offline [feedback](validation/host/tests/recovery/feedback.rs), [room](validation/host/tests/recovery/reverb.rs) and [quantizer](validation/host/tests/recovery/quantization.rs) tests check the native formats separately from the raw processors. All stress signals stay in memory. Here are measurements from separate 44.1 kHz VST3 renders. Control values are normalized. Channel5 uses float, the others use double.
@@ -1200,7 +1227,7 @@ The optimized Rust comparison against `67f84392c` found exactly 70 differences i
 
 The [reference harness](validation/README.md) uses deterministic seeds and initialized histories. It builds the original C++ in temporary test hosts with the documented corrections. Peak error is the largest absolute difference in sample value across both channels. An exact effect matched every sample in every tested case.
 
-Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 18,267,414 stereo frames. The single profile covers 3,240 cases and 17,544,408 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
+Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 19,248,258 stereo frames. The single profile covers 3,240 cases and 18,525,252 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
@@ -1209,7 +1236,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 274 effects in the double and AU profile and 263 in the single profile, 278 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 281 effects in the double and AU profile and 270 in the single profile, 285 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

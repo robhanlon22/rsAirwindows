@@ -166,6 +166,7 @@ pub struct Hall<P> {
     banks: Banks<5>,
     channels: [Channel; 2],
     sampler: Resampler,
+    damping: Option<f64>,
     noise: noise::Stereo,
     profile: std::marker::PhantomData<P>,
 }
@@ -176,6 +177,7 @@ impl<P: Profile> Default for Hall<P> {
             banks: delay_banks(P::LENGTHS),
             channels: [Channel::new(0.0), Channel::new(std::f64::consts::FRAC_PI_4)],
             sampler: Default::default(),
+            damping: None,
             noise: Default::default(),
             profile: std::marker::PhantomData,
         }
@@ -225,6 +227,7 @@ impl<P: Profile> Kernel<5> for Hall<P> {
         self.channels[0].reset(0.0);
         self.channels[1].reset(std::f64::consts::FRAC_PI_4);
         self.sampler = Default::default();
+        self.damping = None;
         self.noise = Default::default();
     }
 
@@ -241,11 +244,12 @@ impl<P: Profile> Kernel<5> for Hall<P> {
         let desired = (f64::from(derez) / scale).clamp(0.0005, 1.0);
         let step = 1.0 / (1.0 / desired).floor();
         let clock = Clock::legacy(step);
-        let tuning = Tuning {
+        let target = (P::FEEDBACK_FILTER / step).min(1.0);
+        let mut tuning = Tuning {
             predelay: (f64::from(PREDELAY as f32 * predelay) * step) as usize,
             bass_delay: (BASS_DELAY as f64 * step) as usize,
             gain: Discontinuity::gain(top, sample_rate) * 2.5e-05,
-            damping: (P::FEEDBACK_FILTER / step).min(1.0),
+            damping: self.damping.unwrap_or(target),
             regen: (1.0 - (1.0 - f64::from(regen)).powf(3.0)) * 0.00029,
         };
         let frequency = P::OUTPUT_FILTER / scale;
@@ -255,6 +259,13 @@ impl<P: Profile> Kernel<5> for Hall<P> {
         for (l, r) in left.iter_mut().zip(right) {
             let original = self.noise.input(*l, *r);
             if let Some(input) = self.sampler.accumulate(original, &clock) {
+                // Switching the predictor between tracking and smoothing
+                // can pump its stored slope around the feedback loop.
+                // Advance once per tank tick, even across short host blocks.
+                if tuning.damping != target {
+                    tuning.damping = target.clamp(tuning.damping - 0.005, tuning.damping + 0.005);
+                }
+                self.damping = Some(tuning.damping);
                 let response = self.reflect(input, &tuning);
                 self.sampler.push(response);
             }

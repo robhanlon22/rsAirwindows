@@ -218,7 +218,9 @@ impl Coat {
 
     pub fn process(&mut self, input: Frame) -> Frame {
         let lines = self.tank.speakers(input, self.feedback, self.gain, diffuse);
-        self.feedback = lines.map(diffuse);
+        // Unity Regen retains a real hit. Retire the last tiny returns
+        // at lower gains before a fading echo reaches subnormal range.
+        self.feedback = lines.map(|row| diffuse(row).map(crate::noise::flush_tiny));
         lines.map(|[a, b, c, d]| a + b + c + d)
     }
 }
