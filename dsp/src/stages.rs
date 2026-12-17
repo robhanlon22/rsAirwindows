@@ -27,16 +27,19 @@ impl SilentFrames {
         self.0.saturating_sub(HISTORY_FRAMES)
     }
 
+    fn ends_live_before_timeout(&self, input: &[f64]) -> bool {
+        self.0.saturating_add(input.len()) <= HISTORY_FRAMES
+            && input
+                .last()
+                .is_some_and(|x| x.abs() >= crate::noise::DENORMAL_THRESHOLD)
+    }
+
     /// Count just the samples beyond the unmodified tail. This can span
     /// several separate quiet passages in a long buffer.
     pub fn count_block(&mut self, input: &[f64]) -> usize {
         // A live final sample resets the timer. If even an all-zero
         // block couldn't have crossed the tail, no scan is needed.
-        if self.0.saturating_add(input.len()) <= HISTORY_FRAMES
-            && input
-                .last()
-                .is_some_and(|x| x.abs() >= crate::noise::DENORMAL_THRESHOLD)
-        {
+        if self.ends_live_before_timeout(input) {
             self.0 = 0;
             return 0;
         }
@@ -56,6 +59,23 @@ impl SilentFrames {
 pub struct StereoSilence([SilentFrames; 2]);
 
 impl StereoSilence {
+    /// Skip per-frame observation when neither side can reach the end
+    /// of the hold and the last live frame will reset both counters.
+    pub(crate) fn needs_scan(&mut self, [left, right]: [&[f64]; 2]) -> bool {
+        if self.0[0].ends_live_before_timeout(left) && self.0[1].ends_live_before_timeout(right) {
+            *self = Self::default();
+            false
+        } else {
+            true
+        }
+    }
+
+    /// Count this frame only, for controls that ramp through the block.
+    #[inline]
+    pub fn count_frame(&mut self, input: [f64; 2]) -> [usize; 2] {
+        std::array::from_fn(|ch| usize::from(self.0[ch].advance(input[ch]) > 0))
+    }
+
     #[inline]
     pub fn count_block(&mut self, [left, right]: [&[f64]; 2]) -> [usize; 2] {
         debug_assert_eq!(left.len(), right.len());
@@ -330,6 +350,30 @@ impl<const N: usize> StereoDepth<N> {
 #[cfg(test)]
 mod tests {
     use super::{Depth, HISTORY_FRAMES, Idle, SilentFrames};
+
+    #[test]
+    fn skipping_a_scan_preserves_both_timers_across_block_boundaries() {
+        let mut silence = super::StereoSilence::default();
+        let mut left = [0.; HISTORY_FRAMES];
+        let mut right = left;
+        left[15] = 1.;
+        right[15] = -1.;
+        assert!(!silence.needs_scan([&left[..16], &right[..16]]));
+        left.fill(0.);
+        right.fill(0.);
+        assert!(silence.needs_scan([&left, &right]));
+        for _ in 0..HISTORY_FRAMES {
+            assert_eq!(silence.count_frame([0.; 2]), [0; 2]);
+        }
+
+        // Both sides end live, but the first quiet frame counts.
+        left[1] = 1.;
+        right[..2].fill(-1.);
+        assert!(silence.needs_scan([&left[..2], &right[..2]]));
+        assert_eq!(silence.count_frame([0., -1.]), [1, 0]);
+        assert_eq!(silence.count_frame([1., -1.]), [0, 0]);
+        assert!(!silence.needs_scan([&left[..2], &right[..2]]));
+    }
 
     #[test]
     fn bypass_counts_only_skipped_samples_after_the_quiet_hold() {

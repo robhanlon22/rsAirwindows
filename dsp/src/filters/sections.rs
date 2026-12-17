@@ -152,6 +152,10 @@ impl RampedSection {
         }
     }
 
+    pub(super) fn release(&mut self, quiet: [usize; 2]) {
+        self.section.release(quiet);
+    }
+
     /// Clear signal history without discarding the coefficient ramp.
     pub fn clear(&mut self) {
         self.section = MovingSection::default();

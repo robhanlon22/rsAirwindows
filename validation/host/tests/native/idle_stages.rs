@@ -772,3 +772,18 @@ fn intermittent_bypass_preserves_the_short_tail_and_releases_the_quiet_side() {
     pulsed_filter("SlewSonic", 44_100., &[1., 1.], 1, 0.003..0.005);
     pulsed_filter("Channel9", 48_000., &[0.5, 0., 1.], 0, 1e-6..0.0001);
 }
+
+#[test]
+fn brief_pole_changes_release_the_idle_z_sections() {
+    for (name, third) in [
+        ("ZBandpass2", 0.0015..0.003),
+        ("ZLowpass2", 0.0002..0.0005),
+        ("ZHighpass2", 0.00002..0.00005),
+        ("ZNotch2", 0.0002..0.0006),
+    ] {
+        pulsed_filter(name, 44_100., &[0.1, 0., 0.1, 1.], 3, third);
+    }
+    let region = [0.1, 0., 0., 1., 1.];
+    pulsed_filter("ZRegion2", 44_100., &region, 3, 0.02..0.03);
+    pulsed_filter("ZRegion2", 192_000., &region, 3, 0.06..0.09);
+}

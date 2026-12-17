@@ -196,6 +196,7 @@ impl MovingSection {
 
     /// Use the poles that produced the history, even if the cutoff
     /// continued moving while this section was suspended.
+    #[cold]
     fn release(&mut self, quiet: [usize; 2]) {
         if let Some(radius) = self.feedback.radius() {
             for (z, frames) in self.state.history.iter_mut().zip(quiet) {

@@ -14,6 +14,8 @@ The [native test](validation/host/tests/native/idle_stages.rs) holds the right c
 
 A fixed decay rate would shorten the third return of BiquadHiLo by more than three orders of magnitude. Each section uses the slower pole at its last active cutoff. All 27,608,544 comparison frames with shorter gaps matched the previous build across six rates and both precisions.
 
+The same test takes Poles to zero in one frame and holds it there for the remaining 1,023 frames of each gap. A full-block ramp spends most of the gap filtering and hides the problem. At 44.1 kHz the old final peaks were 0.0133 for ZBandpass2, 0.0017 for ZHighpass2, 0.0039 for ZLowpass2, 0.0044 for ZNotch2 and 0.823 for ZRegion2. All five now stay below 0.000000001. ZRegion2 also stays below 0.000002 at 192 kHz. Another 46,014,240 frames of fixed controls and automation with short gaps matched the previous build.
+
 ## Reverb filter bypass
 
 The [room filter test](validation/host/tests/native/delay_history.rs) feeds kCathedral4 and kGuitarHall2 a steady signal at 0.25, raises Filter to maximum for 131,072 silent frames and then lowers it. With Regen at zero, the old peaks after reopening were 0.061 and 0.123. Even a one-frame return every 1,024 frames left peaks of 0.016 and 0.053. Both versions of the test now stay below 0.000001 in both precisions at 44.1 kHz.
