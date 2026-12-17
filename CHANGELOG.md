@@ -6,6 +6,12 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Logical4** could turn silence into a loud burst after a sustained negative signal. Each compressor stage now bounds the boost it stores when the waveform changes sign. Both halves recover during silence, even if Ratio briefly brings a stage back in. A lower processing rate also clears the influence of samples outside the shorter power-supply window.
+
+- **Acceleration2** could produce a loud burst on the next hit when Limit moved rapidly. The smoothing filter now follows the new cutoff without amplifying the old signal. The detector also forgets samples outside its shorter window when the processing rate drops.
+
+- **Rust processors** now keep filter tails stable through repeated sample-rate changes in the ultrasonic and infrasonic cuts, Console8, Pressure5, Coils2, Focus, Srsly, the Y and Z filters, PurestWarm2 and Shape. See the [offline measurements](VALIDATION.md#alternating-sample-rates).
+
 - **CreamCoat, kBeyond, kCathedral3, kCathedral4, kCosmos, kGuitarHall, kPlate140 and kPlate240** keep recent reflections when you change processing resolution. Raising it after a long pause no longer brings an old hit back through the predelay or bass path.
 
 - **Reverb, Console7, ConsoleH, MackEQ, Mackity, PurestConsole2 and SmoothEQ3** carry filter state safely between sample rates in the Rust processors. Repeated rate changes could turn one hit or even silence into a growing signal. **kChamberAR, kCathedral, ClearCoat and CloudCoat** also drop stale samples when the rate changes.

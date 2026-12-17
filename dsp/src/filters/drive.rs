@@ -147,26 +147,33 @@ pub fn input_gain(input: f64) -> f64 {
 #[derive(Debug)]
 pub struct OutputTuning {
     dc_amount: f64,
-    lowpass: Coefficients,
     gain: f64,
-}
-impl OutputTuning {
-    pub fn new(rate: f64, (frequency, q): (f64, f64), gain: f64) -> Self {
-        Self {
-            dc_amount: 0.00069 / math::scale(rate),
-            lowpass: Coefficients::tune::<Lowpass>(frequency / rate, q),
-            gain,
-        }
-    }
+    lowpass: Coefficients,
 }
 
 #[derive(Debug, Default)]
 pub struct OutputStage {
     dc: [f64; 2],
+    lowpass: Coefficients,
     before: Direct,
     after: Direct,
 }
+
 impl OutputStage {
+    pub fn prepare(&mut self, rate: f64, (frequency, q): (f64, f64), gain: f64) -> OutputTuning {
+        let next = Coefficients::tune::<Lowpass>(frequency / rate, q);
+        if self.lowpass.feedforward[0] != 0. && self.lowpass.feedback != next.feedback {
+            self.before.retune(self.lowpass, next, 1.);
+            self.after.retune(self.lowpass, next, 1.);
+        }
+        self.lowpass = next;
+        OutputTuning {
+            dc_amount: 0.00069 / math::scale(rate),
+            gain,
+            lowpass: next,
+        }
+    }
+
     fn remove_dc(&mut self, frame: [f64; 2], amount: f64) -> [f64; 2] {
         std::array::from_fn(|ch| {
             let dc = &mut self.dc[ch];
@@ -181,17 +188,17 @@ impl OutputStage {
     pub fn process(
         &mut self,
         frame: [f64; 2],
-        settings: &OutputTuning,
+        tuning: &OutputTuning,
         curve: impl Fn(f64) -> f64,
     ) -> [f64; 2] {
-        let ac = self.remove_dc(frame, settings.dc_amount);
-        let limited = self.before.filter(ac, settings.lowpass).map(|sample| {
+        let ac = self.remove_dc(frame, tuning.dc_amount);
+        let limited = self.before.filter(ac, tuning.lowpass).map(|sample| {
             let x = sample.clamp(-1.0, 1.0);
             curve(x)
         });
         self.after
-            .filter(limited, settings.lowpass)
-            .map(|x| x * settings.gain)
+            .filter(limited, tuning.lowpass)
+            .map(|x| x * tuning.gain)
     }
 }
 
@@ -245,7 +252,7 @@ impl<R: ZTuning> Kernel<4> for ZFilter<R> {
         let count = 1 + stages::count(&additional);
         let (stages, idle) = self.depth.split(&mut self.stages, count, left.len());
         let radius = coeff.pole_radius();
-        let tuning = OutputTuning::new(rate, R::OUTPUT_FILTER, output * 10.0);
+        let tuning = self.output.prepare(rate, R::OUTPUT_FILTER, output * 10.0);
         for (l, r) in left.iter_mut().zip(right) {
             self.silence.advance([*l, *r], idle, |_| radius);
             let dry = self.noise.high_gain_input(*l, *r);

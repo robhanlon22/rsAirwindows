@@ -180,9 +180,12 @@ pub struct Ultrasonic {
 
 impl Ultrasonic {
     pub fn prepare(&mut self, sample_rate: f64, resonance: f64) {
-        self.enabled = sample_rate > 49_000.0;
-        if self.enabled {
-            self.lowpass.tune_lowpass(24_000.0 / sample_rate, resonance);
+        if sample_rate > 49_000.0 {
+            self.lowpass
+                .retune::<crate::filters::Lowpass>(24_000.0 / sample_rate, resonance);
+            self.enabled = true;
+        } else if self.enabled {
+            *self = Self::default();
         }
     }
 
@@ -205,6 +208,17 @@ impl Ultrasonic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bypass_cannot_suspend_an_ultrasonic_tail() {
+        let mut stage = Ultrasonic::default();
+        stage.prepare(96_000., 0.75);
+        assert!(stage.process([0.5, -0.5])[0] > 0.);
+        stage.prepare(48_000., 0.75);
+        assert_eq!(stage.process([0.2; 2]), [0.2; 2]);
+        stage.prepare(96_000., 0.75);
+        assert_eq!(stage.process([0.; 2]), [0.; 2]);
+    }
 
     #[test]
     fn rate_changes_preserve_inactive_taps() {

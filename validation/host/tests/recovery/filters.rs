@@ -227,3 +227,31 @@ fn subtight_forgets_the_resting_channel_during_brief_slope_changes() {
         }
     });
 }
+
+#[test]
+fn acceleration2_limit_edits_cannot_amplify_the_next_hit() {
+    super::check_rates("Acceleration2", &[44_100., 48_000., 192_000.], |host| {
+        let mut peak = 0_f64;
+        for cycle in 0..32 {
+            let mut l = [1e-20; 3];
+            if cycle == 0 {
+                l[0] = 0.125;
+            }
+            if cycle == 31 {
+                l[2] = 0.125;
+            }
+            let mut r = std::array::from_fn::<_, 3, _>(|i| {
+                0.125 * (std::f64::consts::TAU * 1000. * (cycle * 3 + i) as f64 / host.rate).sin()
+            });
+            host.render(&[0., 1.], &mut l[..2], &mut r[..2]);
+            host.render(&[1., 1.], &mut l[2..], &mut r[2..]);
+            peak = l.into_iter().chain(r).map(f64::abs).fold(peak, f64::max);
+        }
+        let mut l = [1e-20; 1024];
+        let mut r = l;
+        host.render(&[1., 1.], &mut l, &mut r);
+        peak = l.into_iter().chain(r).map(f64::abs).fold(peak, f64::max);
+        assert!((0.05..0.2).contains(&peak), "{} Hz: peak {peak}", host.rate);
+        assert!(l[1023].abs() < 1e-6 && r[1023].abs() < 1e-6);
+    });
+}

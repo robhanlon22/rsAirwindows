@@ -3,11 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, Precision, clip,
-    filters::srsly::{Spatial, Tuning},
-    math, noise,
-};
+use airwindows_dsp::{Kernel, Precision, clip, filters::srsly::Spatial, math, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -27,7 +23,7 @@ impl Kernel<5> for State {
         right: &mut [f64],
     ) {
         let [center, space, level, q, wet] = params.map(f64::from);
-        let tuning = Tuning::new(rate, center, space, q, 0.0);
+        let tuning = self.spatial.prepare(rate, center, space, q, 0.0);
 
         let side_gain = space * 2.0;
         let mid_gain = (center * 2.0 / side_gain.max(1.0)).min(1.0);

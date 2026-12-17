@@ -11,6 +11,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct State {
     detectors: [pressure::Envelope; 2],
     active: usize,
+    frequency: f64,
     before: biquad::Stereo,
     after: biquad::Stereo,
     clips: [clip::ClipOnly2; 2],
@@ -71,19 +72,29 @@ impl Kernel<6> for State {
         };
         let output = (output * 2.0).powf(2.0);
         let frequency = 24000.0 / sample_rate;
-        self.before.tune_lowpass(frequency, Q);
-        self.after.tune_lowpass(frequency, Q);
+        // The two lowpasses have distinct bypass thresholds near 48 kHz.
+        let before = frequency < 0.4999;
+        let after = frequency < 0.49999;
+        if self.frequency != frequency {
+            for (filter, enabled) in [(&mut self.before, before), (&mut self.after, after)] {
+                if enabled {
+                    filter.retune::<airwindows_dsp::filters::Lowpass>(frequency, Q);
+                } else {
+                    *filter = biquad::Stereo::default();
+                }
+            }
+            self.frequency = frequency;
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let mut input = dry.map(|x| x * makeup);
-            // The two lowpasses have distinct bypass thresholds near 48 kHz.
-            if frequency < 0.4999 {
-                input = [self.before.left(input[0]), self.before.right(input[1])];
+            if before {
+                input = self.before.frame(input);
             }
             let gain = self.gain(input, &settings);
             let mut frame = input.map(|x| x * gain * output);
-            if frequency < 0.49999 {
-                frame = [self.after.left(frame[0]), self.after.right(frame[1])];
+            if after {
+                frame = self.after.frame(frame);
             }
             let limited = self.limit(math::mix(dry, frame, wet));
             [*l, *r] = self.noise.output(limited, precision);
@@ -96,6 +107,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_two_lowpasses_can_bypass_independently_near_nyquist() {
+        let mut state = State::default();
+        let mut l = [0.25];
+        let mut r = l;
+        let params = [0., 0., 0.5, 0.5, 0.5, 1.];
+        state.render(Precision::Double, 96000., &params, &mut l, &mut r);
+        state.render(Precision::Double, 48005., &params, &mut l, &mut r);
+        assert_eq!(state.before.frame([0.; 2]), [0.; 2]);
+        assert_ne!(state.after.frame([0.; 2]), [0.; 2]);
+        state.render(Precision::Double, 48000., &params, &mut l, &mut r);
+        assert_eq!(state.after.frame([0.; 2]), [0.; 2]);
+    }
+
+    #[test]
     fn dry_mix_still_updates_slew_and_passes_through_lookahead() {
         let mut state = State::default();
         let mut left = [0.25, 0.375];
@@ -105,4 +130,13 @@ mod tests {
         assert_eq!(right, [0.0, 0.5]);
         assert_eq!(state.slew, 1.0);
     }
+}
+
+#[test]
+fn rate_changes_do_not_sustain_a_single_hit() {
+    airwindows_validation::checks::assert_rate_decay::<State, _>(
+        &[0., 0., 0.5, 0.5, 0.5, 1.],
+        [(49_000, 2), (192_000, 1)],
+        1e-06,
+    );
 }

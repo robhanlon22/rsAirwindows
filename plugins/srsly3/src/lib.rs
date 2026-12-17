@@ -3,11 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, Precision,
-    filters::srsly::{Spatial, Tuning},
-    math, noise,
-};
+use airwindows_dsp::{Kernel, Precision, filters::srsly::Spatial, math, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -27,7 +23,9 @@ impl Kernel<6> for State {
         right: &mut [f64],
     ) {
         let [center, space, level, q, nonlinear, wet] = params.map(f64::from);
-        let tuning = Tuning::new(rate, center, space, q, nonlinear.powf(2.0));
+        let tuning = self
+            .spatial
+            .prepare(rate, center, space, q, nonlinear.powf(2.0));
 
         let mut side_gain = space * 2.0;
         let mid_gain = (center * 2.0 / side_gain.max(1.0)).min(1.0);
@@ -44,4 +42,13 @@ impl Kernel<6> for State {
             [*l, *r] = self.noise.output(math::mix(dry, output, wet), precision);
         }
     }
+}
+
+#[test]
+fn rate_changes_do_not_sustain_a_single_hit() {
+    airwindows_validation::checks::assert_rate_decay::<State, _>(
+        &[0.5, 0.5, 1., 0.5, 0., 1.],
+        [(44_100, 1), (192_000, 3)],
+        1e-06,
+    );
 }

@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     biquad::TransposedState,
-    filters::{Bandpass, Coefficients, Lowpass},
+    filters::{Bandpass, Coefficients, Feedback, Lowpass},
     math, noise,
 };
 
@@ -58,27 +58,44 @@ impl Channel {
 #[derive(Debug, Default)]
 struct State {
     channels: [Channel; 2],
-    previous: Option<(f64, f64)>,
+    previous: Option<(f64, Coefficients, f64)>,
     noise: noise::Stereo,
 }
 
 impl State {
-    fn retune(&mut self, settings: &Settings) {
+    fn retune(&mut self, rate: f64, settings: &Settings) {
         let gain = settings.core.feedforward[0];
-        let scale = settings.scale;
-        let Some((old_gain, old_scale)) = self.previous.replace((gain, scale)) else {
+        let Some((old_rate, core, scale)) =
+            self.previous.replace((rate, settings.core, settings.scale))
+        else {
             return;
         };
-        if old_gain == gain && old_scale == scale {
+        let old_gain = core.feedforward[0];
+        if rate == old_rate && gain == old_gain && settings.scale == scale {
             return;
         }
-
+        // The difference path stores samples divided by the scale.
+        let drive = scale / settings.scale;
+        if old_rate != rate {
+            // Cheapness moves the difference filter at a fixed sample
+            // rate too. Transferring it on rate edits alone mixes two
+            // incompatible histories. Restart only this near-Nyquist
+            // stage and keep the 600 Hz band and magnetic memory.
+            for channel in &mut self.channels {
+                Feedback::transfer(
+                    core.feedback,
+                    settings.core.feedback,
+                    std::slice::from_mut(&mut channel.core),
+                );
+                channel.lowpass = TransposedState::default();
+                channel.rescale(1., drive);
+            }
+            return;
+        }
         // With a fixed center frequency both band-pass delays have
         // the same dependence on Q as the first tap. Carry the cut
         // into the tail without boosting it when the band widens.
         let band = (gain / old_gain).min(1.0);
-        // The difference path stores samples divided by the scale.
-        let drive = old_scale / scale;
         for channel in &mut self.channels {
             channel.rescale(band, drive);
         }
@@ -105,11 +122,45 @@ impl Kernel<3> for State {
             amount: resonance / math::scale(rate),
             scale: (1.0 - saturation).powf(2.0).max(0.0001),
         };
-        self.retune(&settings);
+        self.retune(rate, &settings);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let processed = std::array::from_fn(|ch| self.channels[ch].process(dry[ch], &settings));
             [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
+        }
+    }
+}
+
+#[test]
+fn the_difference_filter_decays_behind_the_saturator() {
+    // The saturator hid the growing residual for hundreds of frames.
+    // Changing Cheapness between rate edits is a distinct failure.
+    for precision in [Precision::Single, Precision::Double] {
+        for steps in [
+            [(44_100., 0.), (192_000., 0.), (44_100., 0.), (192_000., 0.)],
+            [(44_100., 1.), (44_100., 0.), (48_000., 1.), (48_000., 0.)],
+        ] {
+            let mut state = State::default();
+            for i in 0..8192 {
+                let (rate, cheapness) = steps[i % 4];
+                let mut l = [if i == 0 { 0.125 } else { 1e-20 }];
+                let mut r = [-l[0]];
+                state.render(precision, rate, &[0., cheapness, 1.], &mut l, &mut r);
+                for ch in &state.channels {
+                    assert!(ch.lowpass.z1.abs() < 0.1 && ch.lowpass.z2.abs() < 0.1);
+                }
+                if i == 0 {
+                    let expected = if cheapness == 0. {
+                        0.12421006
+                    } else {
+                        0.007463727
+                    };
+                    assert!((l[0] - expected).abs() < 1e-6 && (r[0] + expected).abs() < 1e-6);
+                }
+                if i >= 4096 {
+                    assert!(l[0].abs() < 1e-6 && r[0].abs() < 1e-6);
+                }
+            }
         }
     }
 }

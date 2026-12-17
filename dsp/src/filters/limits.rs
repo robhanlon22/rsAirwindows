@@ -1,7 +1,7 @@
 //! Fixed-frequency high and low cuts and their resonance tables.
 pub use super::direct::Direct;
-use super::{Coefficients, Highpass, Lowpass, Section};
-use crate::{Precision, noise};
+use super::{Coefficients, Highpass, Lowpass};
+use crate::{Precision, biquad::Stereo, noise};
 
 #[expect(
     clippy::approx_constant,
@@ -24,6 +24,7 @@ pub const SEVEN: [f64; 7] = [
 #[derive(Debug)]
 pub struct Cut<const N: usize, const HIGH_PASS: bool = false> {
     stages: [Direct; N],
+    coefficients: [Coefficients; N],
     noise: noise::Stereo,
 }
 
@@ -37,18 +38,27 @@ impl<const N: usize, const HIGH_PASS: bool> Cut<N, HIGH_PASS> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let coefficients: [_; N] = std::array::from_fn(|i| {
+        for (i, (stage, current)) in self
+            .stages
+            .iter_mut()
+            .zip(&mut self.coefficients)
+            .enumerate()
+        {
             let freq = frequencies[i] / rate;
             let q = resonances[i];
-            if HIGH_PASS {
+            let next = if HIGH_PASS {
                 Coefficients::tune::<Highpass>(freq, q)
             } else {
                 Coefficients::tune::<Lowpass>(freq, q)
+            };
+            if current.feedforward[0] != 0. {
+                stage.retune(*current, next, 1.);
             }
-        });
+            *current = next;
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.input(*l, *r);
-            for (stage, &coeff) in self.stages.iter_mut().zip(&coefficients) {
+            for (stage, &coeff) in self.stages.iter_mut().zip(&self.coefficients) {
                 frame = stage.filter(frame, coeff);
             }
             [*l, *r] = self.noise.output(frame, precision);
@@ -58,7 +68,8 @@ impl<const N: usize, const HIGH_PASS: bool> Cut<N, HIGH_PASS> {
 
 #[derive(Debug)]
 pub struct LowpassBank<const N: usize> {
-    stages: [Section; N],
+    stages: [Stereo; N],
+    frequency: f64,
     noise: noise::Stereo,
 }
 
@@ -71,11 +82,20 @@ impl<const N: usize> LowpassBank<N> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let coefficients = q.map(|resonance| Coefficients::tune::<Lowpass>(frequency, resonance));
+        for (stage, resonance) in self.stages.iter_mut().zip(q) {
+            // HypersonX also changes Q at a fixed cutoff. Preserve that
+            // response and move the residuals only when the cutoff moves.
+            if self.frequency == frequency {
+                stage.tune_lowpass(frequency, resonance);
+            } else {
+                stage.retune::<Lowpass>(frequency, resonance);
+            }
+        }
+        self.frequency = frequency;
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.input(*l, *r);
-            for (stage, &coeff) in self.stages.iter_mut().zip(&coefficients) {
-                frame = stage.filter(frame, coeff);
+            for stage in &mut self.stages {
+                frame = stage.frame(frame);
             }
             // The 25 kHz designs keep their seeds fixed on the double path.
             [*l, *r] = if precision.is_single() {
@@ -91,6 +111,7 @@ impl<const N: usize, const HIGH_PASS: bool> Default for Cut<N, HIGH_PASS> {
     fn default() -> Self {
         Self {
             stages: std::array::from_fn(|_| Direct::default()),
+            coefficients: [Coefficients::default(); N],
             noise: noise::Stereo::default(),
         }
     }
@@ -98,7 +119,8 @@ impl<const N: usize, const HIGH_PASS: bool> Default for Cut<N, HIGH_PASS> {
 impl<const N: usize> Default for LowpassBank<N> {
     fn default() -> Self {
         Self {
-            stages: std::array::from_fn(|_| Section::default()),
+            stages: std::array::from_fn(|_| Stereo::default()),
+            frequency: 0.,
             noise: noise::Stereo::default(),
         }
     }
