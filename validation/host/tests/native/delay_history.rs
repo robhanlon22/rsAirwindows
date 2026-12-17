@@ -385,6 +385,75 @@ fn longer_delays_do_not_reveal_a_previous_note_after_silence() {
         );
     }
 }
+// Compare against an unstruck instance with the same random seed and
+// control changes. This keeps the noise floor and dither out of the result.
+fn recalled_note(
+    name: &str,
+    rate: f64,
+    params: &[f32],
+    control: usize,
+    prime: usize,
+    silent_blocks: usize,
+) -> f64 {
+    let mut effect = load_small(find(name));
+    let mut peak = 0.0_f64;
+    for process in [Vst3::process, Vst3::process_f32] {
+        let mut render = |strike: f64| {
+            effect.reset();
+            let mut controls = params.to_vec();
+            let mut left = [0.0; 1024];
+            let mut right = left;
+            left[prime - 1] = strike;
+            process(
+                &mut effect,
+                rate,
+                params,
+                &mut left[..prime],
+                &mut right[..prime],
+            );
+
+            controls[control] = 0.0;
+            for _ in 0..silent_blocks {
+                left.fill(0.);
+                right.fill(0.);
+                process(&mut effect, rate, &controls, &mut left, &mut right);
+            }
+            controls[control] = 1.0;
+            let mut output = Vec::with_capacity(36 * 2048);
+            for _ in 0..36 {
+                left.fill(0.);
+                right.fill(0.);
+                process(&mut effect, rate, &controls, &mut left, &mut right);
+                output.extend(left);
+                output.extend(right);
+            }
+            output
+        };
+        let struck = render(1.0);
+        for (x, y) in struck.into_iter().zip(render(0.0)) {
+            let delta = (x - y).abs();
+            assert!(delta.is_finite(), "{name}");
+            peak = peak.max(delta);
+        }
+    }
+    peak
+}
+
+#[test]
+fn opening_a_room_predelay_cannot_replay_the_first_frame() {
+    for (name, controls, predelay) in [
+        ("CreamCoat", &[0., 0., 1., 0., 1.][..], 3),
+        ("kBeyond", &[0., 1., 1., 1., 0., 1.], 4),
+        ("kCathedral4", &[0., 1., 1., 1., 0., 1.], 4),
+        ("kCosmos", &[0., 1., 1., 1., 0., 1.], 4),
+        ("kCathedral3", &[0.5, 0., 1., 0., 1.], 3),
+        ("kGuitarHall", &[0.5, 0., 1., 0., 1.], 3),
+    ] {
+        let peak = recalled_note(name, 44_100., controls, predelay, 1, 128);
+        assert!(peak < 1e-6, "{name} returned {peak} from a closed predelay");
+    }
+}
+
 #[test]
 fn disintegrate_releases_dc_when_the_output_filter_closes() {
     for filter in [1., 0.999999] {

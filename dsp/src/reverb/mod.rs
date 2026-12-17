@@ -21,7 +21,7 @@ pub mod wide;
 
 use std::array;
 
-pub use delay::{Delay, ReverseAllpass, StereoDelay, reverse_index};
+pub use delay::{Delay, ReverseAllpass, StereoDelay, VariableDelay, reverse_index};
 
 /// Delay lengths for stages A through Z in MV, PocketVerbs and NonlinearSpace.
 pub const STAGE_DELAYS: [usize; 26] = [

@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Predelay after silence
+
+The [predelay test](validation/host/tests/native/delay_history.rs) strikes the first frame with zero predelay and regeneration, then processes 131,072 silent frames at 44.1 kHz. With the predelay open, the old plug-ins returned peaks from 0.008 to 0.018 compared with an unstruck instance. All six corrected outputs matched the controls in both VST3 precisions.
+
+A line can still play recent history during a short size change. Every completed lap has written a prefix of the ring. The processor tracks the longest such prefix in each buffer span, measured in internal delay ticks. It keeps this span and the previous one. No audio callback scans for old slots or allocates a timestamp array. The offline C++ comparison instead tags individual slots and clears expired data. Fixed delay lines keep their original cost.
+
 ## Fractional reverb taps
 
 The [GalacticVibe regression](validation/host/tests/native/modulation.rs) uses a three-frame impulse at full wet. After Drift changes from 0.5 to 0.036, the right tap is just below 254. Adding the cursor first rounds the position to 257. The interpolation weight still favors the next sample, so the impulse appears on frames two and three. In both VST3 precisions the corrected version plays it once on frame three. The [tap test](dsp/src/reverb/delay.rs) covers the representable values immediately below and at 254.

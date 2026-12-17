@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **CreamCoat, kBeyond, kCathedral3, kCathedral4, kCosmos and kGuitarHall** let you lengthen the predelay after a long silence without bringing back the previous note. Short changes keep the recent audio.
+
 - **GalacticVibe, Galactic, Galactic3, MatrixVerb and Reverb** keep both interpolation samples aligned when a modulated delay lands just below a whole sample. A rounding error could play a transient twice.
 
 - **Density, Density2, Edge, MultiBandDistortion, XNotch, DubSub2, ConsoleX2Channel and ConsoleX2Pre** lower the noise used to prevent denormals. At high gain the previous level could produce a tone or hiss when both inputs were silent.

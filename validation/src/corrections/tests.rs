@@ -559,6 +559,9 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
             .map(|&(marker, _)| marker)
             .collect::<Vec<_>>()
             .join("\n");
+        if name == "kCosmos" {
+            method.push_str("\ncountZ++;");
+        }
         if matches!(name, "PitchDelay" | "TapeDelay2") {
             method.push_str(
                 "while (--sampleFrames >= 0) {

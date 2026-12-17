@@ -7,6 +7,12 @@ pub(super) type Correction = fn(&mut String) -> io::Result<()>;
 
 pub(super) fn for_processor(name: &str) -> Option<Correction> {
     match name {
+        "CreamCoat" => Some(|source| predelay(source, "CreamCoat")),
+        "kBeyond" => Some(|source| predelay(source, "kBeyond")),
+        "kCathedral4" => Some(|source| predelay(source, "kCathedral4")),
+        "kCosmos" => Some(|source| predelay(source, "kCosmos")),
+        "kCathedral3" => Some(|source| hall_delays(source, "kCathedral3")),
+        "kGuitarHall" => Some(|source| hall_delays(source, "kGuitarHall")),
         "BrightAmbience" => Some(bright_ambience),
         "BrightAmbience2" => Some(bright_ambience2),
         "Verbity" => Some(|source| tone_filters(source, "Verbity")),
@@ -45,6 +51,31 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "Wider" => Some(wider),
         _ => None,
     }
+}
+
+fn predelay(source: &mut String, name: &str) -> io::Result<()> {
+    record_delay(source, name, "Z", "adjPredelay", "predelay")
+}
+
+fn hall_delays(source: &mut String, name: &str) -> io::Result<()> {
+    predelay(source, name)?;
+    record_delay(source, name, "VLF", "adjSubDelay", "vlfpredelay")
+}
+
+fn record_delay(
+    source: &mut String,
+    name: &str,
+    line: &str,
+    length: &str,
+    maximum: &str,
+) -> io::Result<()> {
+    let marker = format!("count{line}++;");
+    let record = format!(
+        "static DelayHistory history{line}({maximum} + 1);
+            history{line}.record(count{line}, {length}, a{line}L, a{line}R);
+            {marker}"
+    );
+    replace(name, source, &marker, 1, &record)
 }
 
 fn galactic_taps(source: &mut String, name: &str) -> io::Result<()> {
