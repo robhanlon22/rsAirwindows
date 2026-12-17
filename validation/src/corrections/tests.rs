@@ -542,6 +542,41 @@ fn all_four_chorus_heads_are_checked_in_both_paths() {
     }
 }
 
+fn add_nonlinear_space_markers(method: &mut String) {
+    use std::fmt::Write as _;
+
+    method.push_str(
+        "drySampleR = inputSampleR;
+                 dpreR[onepre] = inputSampleR;
+                 inputSampleL = (dpreL[onepre]);
+                 mid -= dMid[allpasstemp]*constallpass;
+                 dMid[oneMid] = mid;
+                 side -= dSide[allpasstemp]*constallpass;
+                 dSide[oneSide] = side;",
+    );
+    for c in 'A'..='Z' {
+        writeln!(
+            method,
+            "tre{c}--; if (tre{c} < 0 || tre{c} > delay{c}) {{tre{c} = delay{c};}}"
+        )
+        .unwrap();
+    }
+    for (prefix, ch) in [("lowpassSample", 'L'), ("rowpassSample", 'R')] {
+        writeln!(method, "verbout{ch} = verbout{ch} - iirSample{ch};").unwrap();
+        for tap in [
+            "AA", "BA", "CA", "DA", "E", "AB", "BB", "CB", "DB", "F", "G",
+        ] {
+            let state = format!("{prefix}{tap}");
+            writeln!(method, "{state} = ({state} *").unwrap();
+            if tap == "G" {
+                writeln!(method, "inputSample{ch} = ({state} *").unwrap();
+            } else {
+                writeln!(method, "inputSample{ch} = {state};").unwrap();
+            }
+        }
+    }
+}
+
 #[test]
 fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile() {
     for name in [
@@ -573,6 +608,16 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
             .map(|&(marker, _)| marker)
             .collect::<Vec<_>>()
             .join("\n");
+        if name == "NonlinearSpace" {
+            add_nonlinear_space_markers(&mut method);
+            for marker in ["treZ--", "allpasstemp", "dpreL[onepre]", "rowpassSampleG ="] {
+                let partial = method.replacen(marker, "missing", 1);
+                let mut broken = paths(name, &partial, &method);
+                let original = broken.clone();
+                assert!(apply_corrections(name, &mut broken).is_err());
+                assert_eq!(broken, original);
+            }
+        }
         if name == "kCosmos" {
             method.push_str("\ncountZ++;");
         }

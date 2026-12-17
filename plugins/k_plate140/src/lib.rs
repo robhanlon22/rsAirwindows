@@ -27,3 +27,29 @@ impl ModulatedTuning for Tuning {
         (1.0 - regen) * 0.5
     }
 }
+
+#[test]
+fn a_polarity_reversal_at_full_regen_cannot_hold_the_plate_off_center() {
+    use airwindows_dsp::{Kernel, Precision};
+    let mut plate = Modulated::<Tuning>::default();
+    for block in 0..208 {
+        let input = match block {
+            0..8 => -0.125,
+            8..16 => 0.5,
+            _ => 0.0,
+        };
+        let mut l = [input; 1024];
+        let mut r = [-input; 1024];
+        let regen = if block < 8 { 0. } else { 1. };
+        plate.render(
+            Precision::Double,
+            44_100.,
+            &[1., regen, 1., 0., 1.],
+            &mut l,
+            &mut r,
+        );
+        if block >= 192 {
+            assert!(l.into_iter().chain(r).all(|x| x.abs() < 0.1));
+        }
+    }
+}

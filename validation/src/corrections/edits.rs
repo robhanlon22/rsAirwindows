@@ -81,6 +81,78 @@ fn block_state(name: &str) -> &'static [Edit] {
 
 fn feedback(name: &str) -> &'static [Edit] {
     match name {
+        "CreamCoat" | "CrunchCoat" => &[
+            (
+                "double drySampleR = inputSampleR;",
+                "double drySampleR = inputSampleR;
+                 if (fabs(*in1)<1.18e-23) inputSampleL = 0.;
+                 if (fabs(*in2)<1.18e-23) inputSampleR = 0.;",
+            ),
+            (
+                "feedbackPR = outMR - (outAR + outER + outIR);",
+                "feedbackPR = outMR - (outAR + outER + outIR);
+                 for (auto sample : {&feedbackAL, &feedbackBL, &feedbackCL, &feedbackDL,
+                                     &feedbackDR, &feedbackHR, &feedbackLR, &feedbackPR}) {
+                     if (fabs(*sample)<1.18e-23) *sample = 0.;
+                 }",
+            ),
+        ],
+        "kGuitarHall" | "kCathedral3" => &[(
+            "if (bez[bez_cycle] > 1.0) {",
+            "if (bez[bez_cycle] > 1.0) {
+                const double targetDamping = pear;
+                static double damping = targetDamping;
+                damping = std::max(damping - 0.005, std::min(damping + 0.005, targetDamping));
+                const double pear = damping;",
+        )],
+        "kPlate140" | "kPlate240" => &[(
+            "double sbRebound = (pow(B,2)*24.448)+39.552;",
+            "double sbRebound = std::min(63.96875, (pow(B,2)*24.448)+39.552);",
+        )],
+        "Biquad2" => &[
+            (
+                "double gain = average;",
+                "static const double initial = frequencytarget;
+                 static bool swept = false;
+                 swept |= frequencytarget != initial;
+                 static int previous = type;
+                 if (previous != type) {
+                     // Resolve the outgoing filter into its next two residuals
+                     // at the old cutoff, then set up the new input/output pairs.
+                     const double b1 = biquad[5], b2 = biquad[6];
+                     const double a1 = type == 1 ? 2*K*K*norm : type == 2 ? -2*norm : type == 3 ? 0. : b1;
+                     const double a2 = type == 1 ? K*K*norm : type == 2 ? norm :
+                         type == 3 ? -K/biquad[1]*norm : (1.+K*K)*norm;
+                     for (int ch : {7,11}) {
+                         double *p = biquad + ch;
+                         const double z1 = biquad[3]*p[0]+biquad[4]*p[1]-b1*p[2]-b2*p[3];
+                         const double z2 = biquad[4]*p[0]-b2*p[2];
+                         const double norm2 = 1./(a2*a2 + b2*b2);
+                         p[0] = a2*(z2*norm2);
+                         p[2] = -b2*(z2*norm2);
+                         const double pending = (z1 - a1*p[0] + b1*p[2])*norm2;
+                         p[1] = a2*pending;
+                         p[3] = -b2*pending;
+                     }
+                     previous = type;
+                 }
+                 average = std::max(1.0, average);
+                 double gain = average;",
+            ),
+            ("double fasterchase = 1000 * overallscale;", "if (outputtarget == 0. && fabs(outputchase) < 1e-100) outputchase = 0.;
+             if (wettarget == 0. && fabs(wetchase) < 1e-100) wetchase = 0.;
+             double fasterchase = 1000 * overallscale;"),
+            ("if (biquad[0] != frequencychase)", "const double lastK = K; if (biquad[0] != frequencychase)"),
+            ("if (biquad[1] != resonancechase)", "if (swept && K < lastK) {
+                for (int tap : {9, 13}) {
+                    const double mean = (biquad[tap] + biquad[tap+1]) * 0.5;
+                    const double slope = (biquad[tap] - biquad[tap+1]) * 0.5 * (K / lastK);
+                    biquad[tap] = mean + slope;
+                    biquad[tap+1] = mean - slope;
+                }
+             }
+             if (K != lastK || biquad[1] != resonancechase)"),
+        ],
         "BrightAmbience3" => &[
             (
                 "feedbackA = sin(tempSample) * feedbackAmount;",
@@ -1001,6 +1073,10 @@ fn channels(name: &str) -> &'static [Edit] {
 
 fn clock(name: &str) -> &'static [Edit] {
     match name {
+        "CrunchCoat" => &[(
+            "cycle += (derez+lastVerb);",
+            "cycle = std::max(0.,std::min(2.,cycle + (derez+lastVerb)));",
+        )],
         // The constructor is outside the two render methods. Only the
         // startup value can ever fall outside the cycle speed range.
         "AutoPan" => &[(

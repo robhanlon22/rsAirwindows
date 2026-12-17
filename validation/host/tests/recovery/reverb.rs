@@ -98,3 +98,240 @@ fn check_room_history(host: &mut Offline<'_>) {
         }
     }
 }
+
+// A single hit can remain in a slot just beyond a shortened delay.
+// Subtract the matching silent run so the seeded noise cancels.
+fn plate_return(host: &mut Offline<'_>, bass: bool, pause: usize) -> f64 {
+    let normal = [1., 0., 1., 0., 1.];
+    let (prime, closed, open) = if bass {
+        // Reach the outer half of the bass line, then halve DeRez.
+        (17 * 1024 + 1, [1., 0., 0.5, 0., 1.], normal)
+    } else {
+        (1, normal, [1., 0., 1., 1., 1.])
+    };
+    let mut render = |strike| {
+        host.reset();
+        let mut output = Vec::with_capacity(36 * 2048);
+        for (stage, controls, frames) in
+            [(0, normal, prime), (1, closed, pause), (2, open, 36 * 1024)]
+        {
+            for start in (0..frames).step_by(1024) {
+                let n = (frames - start).min(1024);
+                let mut left = [0.; 1024];
+                let mut right = left;
+                if stage == 0 && start + n == prime {
+                    left[n - 1] = strike;
+                }
+                host.render(&controls, &mut left[..n], &mut right[..n]);
+                if stage == 2 {
+                    output.extend_from_slice(&left[..n]);
+                    output.extend_from_slice(&right[..n]);
+                }
+            }
+        }
+        output
+    };
+    render(1.)
+        .into_iter()
+        .zip(render(0.))
+        .map(|(x, y)| (x - y).abs())
+        .fold(0., f64::max)
+}
+
+#[test]
+fn plates_keep_recent_hits_and_retire_abandoned_delay_slots() {
+    for name in [
+        "kPlateA",
+        "kPlateB",
+        "kPlateC",
+        "kPlateD",
+        "kPlate140",
+        "kPlate240",
+    ] {
+        check_rates(name, &[44_100.], |host| {
+            assert!(plate_return(host, false, 300) > 0.005, "{name}");
+            let old = plate_return(host, false, 128 * 1024);
+            assert!(old < 1e-6, "{name} predelay returned {old}");
+            if matches!(name, "kPlate140" | "kPlate240") {
+                assert!(plate_return(host, true, 8192) > 0.005, "{name}");
+                check_plate_bias(host);
+                let old = plate_return(host, true, 192 * 1024);
+                assert!(old < 1e-6, "{name} bass returned {old}");
+            }
+        });
+    }
+}
+
+#[test]
+fn nonlinear_space_releases_dc_and_abandoned_delays() {
+    check_rates("NonlinearSpace", &[44_100.], |host| {
+        check_sustain(host, &mut [0., 1., 1., 1., 0.5, 1.]);
+        check_nonlinear_room(host);
+        for cut in [0., 1e-8] {
+            host.reset();
+            for i in 0..12 {
+                let mut l = [0.; 1024];
+                if i < 4 {
+                    for pair in l.chunks_exact_mut(2) {
+                        pair.copy_from_slice(&[-0.125, 0.125]);
+                    }
+                }
+                let mut r = l.map(|x| -x);
+                let treble = if i < 4 { 1. } else { cut };
+                host.render(&[0.3, 0.5, treble, 0.5, 0.5, 1.], &mut l, &mut r);
+                if i == 3 {
+                    assert!(r[1023].abs() > 0.05);
+                }
+                if i == 11 {
+                    assert!(l.into_iter().chain(r).all(|x| x.abs() < 1e-6));
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn hall_predictors_do_not_build_a_tone_from_silence() {
+    for name in ["kGuitarHall", "kCathedral3"] {
+        check_rates(name, &[44_100.], |host| {
+            let slow = [0., 1., 0.19, 0., 1.];
+            host.render(&slow, &mut [0.], &mut [0.]);
+            for _ in 0..32768 {
+                for (params, n) in [([0., 1., 1., 0., 1.], 4), (slow, 6)] {
+                    let mut l = [0.; 6];
+                    let mut r = l;
+                    host.render(&params, &mut l[..n], &mut r[..n]);
+                    assert!(l.into_iter().chain(r).all(|x| x.abs() < 1e-5), "{name}");
+                }
+            }
+        });
+    }
+}
+
+// Charge the bias in one direction before reversing the input at high
+// regeneration. A stuck bias sustained a DC offset near full scale.
+fn check_plate_bias(host: &mut Offline<'_>) {
+    for regen in [1., 1_f32.next_down()] {
+        host.reset();
+        for block in 0..208 {
+            let (input, amount) = match block {
+                0..8 => (-0.125, 0.),
+                8..16 => (0.5, regen),
+                _ => (0., regen),
+            };
+            let mut left = [input; 1024];
+            let mut right = [-input; 1024];
+            host.render(&[1., amount, 1., 0., 1.], &mut left, &mut right);
+            if block == 16 {
+                assert!(left.iter().any(|x| x.abs() > 0.01));
+            }
+            if block >= 192 {
+                assert!(
+                    left.into_iter().chain(right).all(|x| x.abs() < 0.1),
+                    "{}",
+                    host.desc.name
+                );
+            }
+        }
+    }
+}
+
+// A sustaining room should keep a hit alive, not charge up from its own
+// noise floor. Dropping regeneration exposes the stored DC in some rooms.
+fn check_sustain(host: &mut Offline<'_>, controls: &mut [f32]) {
+    for (strike, delayed) in [(0., false), (0., true), (0.125, false)] {
+        host.reset();
+        let mut tail = 0_f64;
+        for block in 0..1032 {
+            let mut l = [0.; 1024];
+            let mut r = l;
+            if block == 0 {
+                l[0] = strike;
+                r[0] = -strike;
+            }
+            controls[1] = if (delayed && block < 4) || block >= 1024 {
+                0.
+            } else {
+                1.
+            };
+            host.render(controls, &mut l, &mut r);
+            if strike == 0. {
+                assert!(
+                    l.iter().chain(&r).all(|x| x.abs() < 1e-7),
+                    "{} block {block}",
+                    host.desc.name
+                );
+            } else if (1008..1024).contains(&block) {
+                for x in l.into_iter().chain(r) {
+                    tail = tail.max(x.abs());
+                }
+            }
+        }
+        if strike != 0. {
+            assert!(tail > 0.0001, "{} {tail}", host.desc.name);
+        }
+    }
+}
+
+#[test]
+fn sustaining_coats_keep_the_hit_and_reject_input_bias() {
+    check_rates("CreamCoat", &[44_100.], |host| {
+        check_sustain(host, &mut [0., 1., 1., 0., 1.]);
+    });
+    check_rates("CrunchCoat", &[44_100.], |host| {
+        check_sustain(host, &mut [0., 1., 1., 1.]);
+        // One second of negative input speeds up the clock. At DeRez
+        // 0.25 it should now take over 3,000 frames for the end of the
+        // sound to travel through even the shortest path in this room.
+        host.reset();
+        for _ in 0..44 {
+            host.render(&[0., 0., 1., 1.], &mut [-0.5; 1024], &mut [-0.5; 1024]);
+        }
+        for _ in 0..3 {
+            let mut l = [0.; 1024];
+            let mut r = l;
+            host.render(&[0., 0., 0.25, 1.], &mut l, &mut r);
+            assert!(l.into_iter().chain(r).all(|x| x > 0.99));
+        }
+    });
+}
+
+// The three comb reads must stay adjacent when the ring shrinks.
+// With empty histories, starting in either room gives the same return.
+fn check_nonlinear_room(host: &mut Offline<'_>) {
+    let long = [1., 0., 0.5, 1., 0.5, 1.];
+    let short = [0., 0., 0.5, 1., 0.5, 1.];
+    let mut render = |start: &[f32]| {
+        host.reset();
+        host.render(start, &mut [0.; 128], &mut [0.; 128]);
+        let mut l = [0.; 1024];
+        l[1] = 0.5;
+        let mut r = l;
+        host.render(&short, &mut l, &mut r);
+        assert!(r[761] > 0.005);
+        (l, r)
+    };
+    assert!(render(&short) == render(&long));
+    for pause in [300, 73_200] {
+        host.reset();
+        host.render(&long, &mut [0., 0., 1.], &mut [0.; 3]);
+        for i in (0..pause).step_by(1024) {
+            let n = (pause - i).min(1024);
+            host.render(&short, &mut [0.; 1024][..n], &mut [0.; 1024][..n]);
+        }
+        let mut peak = 0_f64;
+        for _ in 0..8 {
+            let mut l = [0.; 1024];
+            let mut r = l;
+            host.render(&long, &mut l, &mut r);
+            for x in l.into_iter().chain(r) {
+                peak = peak.max(x.abs());
+            }
+        }
+        if pause == 300 {
+            assert!(peak > 0.01);
+        } else {
+            assert!(peak < 1e-6);
+        }
+    }
+}

@@ -24,6 +24,12 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "kCosmos" => Some(|source| predelay(source, "kCosmos")),
         "kCathedral3" => Some(|source| hall_delays(source, "kCathedral3")),
         "kGuitarHall" => Some(|source| hall_delays(source, "kGuitarHall")),
+        "kPlateA" => Some(|source| predelay(source, "kPlateA")),
+        "kPlateB" => Some(|source| predelay(source, "kPlateB")),
+        "kPlateC" => Some(|source| predelay(source, "kPlateC")),
+        "kPlateD" => Some(|source| predelay(source, "kPlateD")),
+        "kPlate140" => Some(|source| plate_delays(source, "kPlate140")),
+        "kPlate240" => Some(|source| plate_delays(source, "kPlate240")),
         "BrightAmbience" => Some(bright_ambience),
         "BrightAmbience2" => Some(bright_ambience2),
         "Verbity" => Some(|source| {
@@ -129,6 +135,22 @@ fn pear_bypass(source: &mut String, name: &str) -> io::Result<()> {
         skipped = freq < 1.0 ? 0 : std::min(2048, skipped+1);
         if (freq < 1.0) {",
     )
+}
+
+fn plate_delays(source: &mut String, name: &str) -> io::Result<()> {
+    hall_delays(source, name)?;
+    for lane in ["AL", "BL", "CL", "DL", "EL", "ER", "JR", "OR", "TR", "YR"] {
+        let bias = format!("sb{lane}");
+        let tick = format!("{bias} = sin({bias}*0.015625)*sbRebound;");
+        replace(
+            name,
+            source,
+            &tick,
+            1,
+            &format!("{tick} if(fabs({bias})<1.18e-23) {bias}=0.;"),
+        )?;
+    }
+    Ok(())
 }
 
 fn hall_delays(source: &mut String, name: &str) -> io::Result<()> {

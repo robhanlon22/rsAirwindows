@@ -82,7 +82,10 @@ impl<T: Copy + Default> VariableDelay<T> {
     }
 
     pub fn reset(&mut self) {
-        self.line.reset();
+        // Only slot zero can be read before the first lap writes it.
+        // The remaining slots stay hidden until each is overwritten.
+        self.line.rewind();
+        self.line.samples[0] = T::default();
         self.recent = RecentWrites::default();
     }
 
@@ -301,6 +304,16 @@ mod tests {
         let mut seed = 1_u32;
         for (capacity, span) in [(1, 1), (7, 7), (11, 43)] {
             let mut ring = VariableDelay::with_span(capacity - 1, span);
+            for _ in 0..capacity {
+                ring.push(99, capacity - 1);
+            }
+            ring.reset();
+            for i in 0..capacity {
+                assert_eq!(ring.read(i), 0);
+            }
+            if capacity > 1 {
+                assert_eq!(ring.line.samples[1], 99);
+            }
             let mut written = vec![0; capacity];
             let mut samples = vec![0; capacity];
             let mut cursor = usize::from(capacity > 1);

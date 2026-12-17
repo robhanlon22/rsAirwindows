@@ -130,6 +130,33 @@ impl Direct {
         }
     }
 
+    /// With g = tan(π f), the unforced biquad cannot increase
+    /// (y1 + y2)² + ((y1 - y2) / g)². A falling cutoff would increase
+    /// the second term before that step. Scale only the difference to
+    /// preserve this energy, leaving the input history and sum alone.
+    #[inline]
+    pub fn follow_cutoff(&mut self, previous_g: f64, g: f64) {
+        if g < previous_g {
+            let scale = 0.5 * (1.0 - g / previous_g);
+            let [recent, older] = &mut self.outputs;
+            for (a, b) in recent.iter_mut().zip(older) {
+                let delta = (*a - *b) * scale;
+                *a -= delta;
+                *b += delta;
+            }
+        }
+    }
+
+    /// Carry the pending response across a change of filter shape.
+    /// Even when the poles match, applying the new numerator to old
+    /// input history can give a high-Q filter a large impulse.
+    /// Both responses must have the same poles. The new section must
+    /// have a nonzero second-order input or feedback coefficient.
+    pub fn change_response(&mut self, previous: Coefficients, next: Coefficients) {
+        debug_assert_eq!(previous.feedback, next.feedback);
+        self.remap(previous, next, |_| {});
+    }
+
     /// A jump in cutoff can feed the two previous outputs back in phase.
     /// Reduce that pair together, leaving the actual input history intact.
     #[inline]

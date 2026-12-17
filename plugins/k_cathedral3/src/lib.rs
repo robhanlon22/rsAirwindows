@@ -23,3 +23,26 @@ impl reverb::hall::Profile for Cathedral {
     const EXTRA_FILTER: bool = true;
     const BOOST_BASS: bool = true;
 }
+
+#[test]
+fn alternating_derez_on_silence_cannot_start_a_drone() {
+    use airwindows_dsp::{Kernel, Precision};
+    let mut hall = State::default();
+    let mut run = |resolution, frames| {
+        let mut l = [0.; 6];
+        let mut r = l;
+        hall.render(
+            Precision::Double,
+            44_100.,
+            &[0., 1., resolution, 0., 1.],
+            &mut l[..frames],
+            &mut r[..frames],
+        );
+        assert!(l.into_iter().chain(r).all(|x| x.abs() < 1e-5));
+    };
+    run(0.19, 1);
+    for _ in 0..32_768 {
+        run(1., 4);
+        run(0.19, 6);
+    }
+}
