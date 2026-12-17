@@ -25,6 +25,7 @@ function editorial(file) {
 const posts = editorial('posts');
 const descriptions = editorial('descriptions');
 const guides = editorial('guides');
+const technical = editorial('technical');
 // A ledger row can cover a whole family, or several unrelated fixes can
 // affect one processor. Keep the listening notes explicit for each member.
 const differences = new Map(effects.map(({ name }) => [name, []]));
@@ -107,11 +108,13 @@ const catalog = effects.map((effect) => {
   const post = posts[name] ?? posts[base];
   const guide = guides[name] ?? (mono ? guides[base] : null);
   const summary = descriptions[name];
+  const signalPath = technical[name];
   const changes = differences.get(name);
   if (parent) assert(changes.length, 'Missing fork comparison: ' + name);
   assert(category && names.has(base), 'Missing category or parent: ' + name);
   assert(summary?.trim(), 'Missing description: ' + name);
   assert(guide?.trim(), 'Missing listening notes: ' + name);
+  assert(signalPath?.trim(), 'Missing signal path: ' + name);
   for (const mention of guide.match(/\brs[A-Za-z0-9]+\b/g) ?? []) {
     assert(plugins.has(mention), 'Unknown plug-in in ' + name + ' guide: ' + mention);
   }
@@ -126,6 +129,7 @@ const catalog = effects.map((effect) => {
     category,
     post,
     guide,
+    signalPath,
     changes,
     summary,
     base,

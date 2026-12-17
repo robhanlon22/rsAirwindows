@@ -64,7 +64,9 @@ const value = (text: string) => (text === '-inf' ? '−∞' : text.replace(/^-/,
     <div class="detail">
       <div class="reading">
         <section>
-          <h2>How to use it</h2>
+          <h2>
+            {['DCVoltage', 'DitherFloat'].includes(e.name) ? 'Offline test' : 'What to listen for'}
+          </h2>
           <p>
             {e.guide.split(/(\brs[A-Za-z0-9]+\b)/g).map((word) => {
               const target = mention(word);
@@ -78,6 +80,10 @@ const value = (text: string) => (text === '-inf' ? '−∞' : text.replace(/^-/,
             <a href={url('start/#console')}>Routing Console8</a>.
           </p>
         )}
+        <section>
+          <h2>How it works</h2>
+          <p>{e.signalPath}</p>
+        </section>
         {e.changes.length > 0 && (
           <section class="changes">
             <h2>Differences from {e.parent ?? 'Airwindows'}</h2>
