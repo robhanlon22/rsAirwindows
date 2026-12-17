@@ -67,7 +67,7 @@
     "effects": [
       "DeCrackle"
     ],
-    "note": "Moving Window keeps playback in place, so beats no longer skip or repeat."
+    "note": "Moving Window no longer skips or repeats samples."
   },
   {
     "records": [
@@ -315,7 +315,7 @@
       "AverMatrix",
       "DeBess"
     ],
-    "note": "Widening the window brings in recent audio instead of an earlier note."
+    "note": "Widening the window now uses the most recent samples."
   },
   {
     "records": [
@@ -581,7 +581,7 @@
       "DubCenter",
       "DubSub"
     ],
-    "note": "The bass resonators decay when the gate closes instead of ringing through a rest."
+    "note": "The bass resonators decay when the gate closes."
   },
   {
     "records": [
@@ -590,7 +590,7 @@
     "effects": [
       "FathomFive"
     ],
-    "note": "The DC correction eases off near silence so a fading note can settle at zero."
+    "note": "The DC correction eases off near silence so the output can settle at zero."
   },
   {
     "records": [
@@ -617,7 +617,7 @@
     "effects": [
       "SubTight"
     ],
-    "note": "Adding stages with Steep reduces the stored bass level, preventing a jump on the next note."
+    "note": "Adding stages with Steep reduces the stored bass level, preventing a jump when input resumes."
   },
   {
     "records": [
@@ -642,7 +642,7 @@
       "MidAmp",
       "StereoDoubler"
     ],
-    "note": "At higher sample rates the dry path keeps the original attacks and high notes while only the wet path is interpolated."
+    "note": "At higher sample rates the dry path keeps transients and high frequencies while only the wet path is interpolated."
   },
   {
     "records": [
@@ -671,7 +671,7 @@
       "GlitchShifter",
       "TripleSpread"
     ],
-    "note": "Pitch changes use recent crossings for splices, reducing doubled attacks and the return of old notes."
+    "note": "Pitch changes use recent crossings for splices, reducing doubled attacks and repeats of old audio."
   },
   {
     "records": [
@@ -716,7 +716,7 @@
     "effects": [
       "StereoEnsemble"
     ],
-    "note": "Shortening the delay no longer replays old notes."
+    "note": "Shortening the delay no longer replays old audio."
   },
   {
     "records": [
@@ -766,7 +766,7 @@
       "Holt2",
       "Weight"
     ],
-    "note": "Changing the filter speed rescales the existing slope so repeated moves cannot build a quiet note into a loud tone."
+    "note": "Changing the filter speed rescales the existing slope so repeated moves cannot build a quiet signal into a loud tone."
   },
   {
     "records": [
@@ -987,7 +987,7 @@
     "effects": [
       "PhaseNudge"
     ],
-    "note": "Moving between delay extremes no longer retriggers startup or replays the previous note."
+    "note": "Moving between delay extremes no longer retriggers startup or replays stored audio."
   },
   {
     "records": [
@@ -1322,7 +1322,7 @@
       "GlitchShifter",
       "TripleSpread"
     ],
-    "note": "Loud high notes no longer trigger runaway pitch prediction with feedback off."
+    "note": "Loud high-frequency signals no longer trigger runaway pitch prediction with feedback off."
   },
   {
     "records": [
@@ -1493,7 +1493,7 @@
     "effects": [
       "ADClip8"
     ],
-    "note": "Every mode takes six samples. Switching clipping depth keeps the beat in place."
+    "note": "Every mode takes six samples. Changing clipping depth preserves sample timing."
   },
   {
     "records": [
@@ -1534,7 +1534,7 @@
       "BussColors4",
       "Cabs"
     ],
-    "note": "The detector adjusts to changes in the averaging window so earlier peaks no longer affect a new note after a rest."
+    "note": "The detector adjusts to changes in the averaging window so earlier peaks no longer affect gain after silence."
   },
   {
     "records": [
@@ -1553,7 +1553,7 @@
       "Desk4",
       "PowerSag"
     ],
-    "note": "Changing the detector window during a rest lets the supply recover before the next note."
+    "note": "Changing the detector window during silence lets the supply recover before input resumes."
   },
   {
     "records": [
@@ -1564,7 +1564,7 @@
       "ConsoleRMono",
       "MidBump"
     ],
-    "note": "Changing frequency and resonance together no longer boosts the tail of the last note with the new makeup gain."
+    "note": "Changing frequency and resonance together no longer boosts the filter tail with the new makeup gain."
   },
   {
     "records": [
@@ -1574,7 +1574,7 @@
       "ConsoleR",
       "ConsoleRMono"
     ],
-    "note": "EQ gain follows the current frequency and Q throughout a sweep, keeping new notes closer to the intended level."
+    "note": "EQ gain follows the current frequency and Q throughout a sweep, keeping the output closer to the intended level."
   },
   {
     "records": [],
@@ -1728,7 +1728,7 @@
     "effects": [
       "Cans"
     ],
-    "note": "The filters release held audio during silence, reducing the offset on the next note."
+    "note": "The filters release held audio during silence, reducing the offset when input resumes."
   },
   {
     "records": [
@@ -1878,7 +1878,7 @@
       "VoiceTrick",
       "XLowpass"
     ],
-    "note": "A nearly closed filter lets the last note decay instead of holding an offset that returns on the next note."
+    "note": "With the cutoff near zero, the filter now decays to silence. It used to add an offset when audio resumed."
   },
   {
     "records": [
@@ -2077,7 +2077,7 @@
       "ZNotch",
       "ZRegion"
     ],
-    "note": "After a long pause, bringing a stage back in no longer replays the previous note."
+    "note": "After a long pause, bringing a stage back in no longer replays stored audio."
   },
   {
     "records": [
@@ -2096,7 +2096,7 @@
     "effects": [
       "Dubly2"
     ],
-    "note": "At minimum EncFreq or DecFreq the filter lets the previous note fade away during silence."
+    "note": "At minimum EncFreq or DecFreq the filter now decays to silence."
   },
   {
     "records": [
@@ -2105,7 +2105,7 @@
     "effects": [
       "Dubly3"
     ],
-    "note": "At either end of Shape the filters release the previous note during silence."
+    "note": "At either end of Shape the filters now decay to silence."
   },
   {
     "records": [
@@ -2134,7 +2134,7 @@
     "effects": [
       "AngleEQ"
     ],
-    "note": "After 2,048 idle frames, the filter discards the old note before processing a new one."
+    "note": "After 2,048 idle frames, the filter clears its history."
   },
   {
     "records": [
@@ -2158,7 +2158,7 @@
       "ToTape9",
       "ToTape9Mono"
     ],
-    "note": "Moving HeadFrq on a sustained note no longer produces a sudden bass thump."
+    "note": "Moving HeadFrq while audio passes through no longer produces a sudden bass thump."
   },
   {
     "records": [
@@ -2182,7 +2182,7 @@
       "kCathedral3",
       "kGuitarHall"
     ],
-    "note": "Moving Predlay or DeRez keeps recent reflections. Raising either after a long pause no longer brings back the old attack or its bass note."
+    "note": "Moving Predlay or DeRez keeps recent reflections. Raising either after a long pause no longer brings back the earlier attack or its low end."
   },
   {
     "records": [
@@ -2194,7 +2194,7 @@
       "Verbity",
       "Verbity2"
     ],
-    "note": "Enlarging the room after a long silence no longer brings back an earlier note."
+    "note": "Enlarging the room after a long silence no longer brings back old audio."
   },
   {
     "records": [
@@ -2206,7 +2206,7 @@
       "Ultralight2",
       "Ultralight3"
     ],
-    "note": "Turning Predlay back up after a long pause no longer repeats a note from before the pause."
+    "note": "Turning Predlay back up after a long pause no longer replays audio from before the pause."
   },
   {
     "records": [
@@ -2217,7 +2217,7 @@
       "MatrixVerb",
       "Reverb"
     ],
-    "note": "Returning to a larger room after silence no longer brings back a note from the previous setting."
+    "note": "Returning to a larger room after silence no longer replays audio from the previous setting."
   },
   {
     "records": [
@@ -2231,7 +2231,7 @@
       "kStation",
       "kWoodRoom"
     ],
-    "note": "Returning Positin to an earlier setting after a long rest no longer repeats the last reflection."
+    "note": "Returning Positin to an earlier setting after a long silence no longer repeats the last reflection."
   },
   {
     "records": [
@@ -2264,7 +2264,7 @@
       "kCathedral4",
       "kGuitarHall2"
     ],
-    "note": "With Filter fully open, the filter feeding the tail lets go of old audio. Lowering Filter after silence no longer brings back the previous note."
+    "note": "With Filter fully open, the filter feeding the tail lets go of old audio. Lowering Filter after silence no longer brings back old audio."
   },
   {
     "records": [
@@ -2284,7 +2284,7 @@
     "effects": [
       "Channel9"
     ],
-    "note": "Switching between desks that use the ultrasonic filters and desks that skip them no longer brings back an earlier note after silence."
+    "note": "Switching between desks that use the ultrasonic filters and desks that skip them no longer brings back old audio after silence."
   },
   {
     "records": [
@@ -2294,7 +2294,7 @@
     "effects": [
       "SlewSonic"
     ],
-    "note": "When Bright drops, unused stages can fade on a quiet channel even if Bright keeps rising briefly between notes."
+    "note": "When Bright drops, unused stages can fade on a quiet channel even if automation briefly raises Bright again."
   },
   {
     "records": [
@@ -2308,7 +2308,7 @@
       "ZNotch2",
       "ZRegion2"
     ],
-    "note": "Lowering Poles lets the unused stages fade on a quiet channel. Briefly raising Poles during the gap no longer keeps the previous note ringing."
+    "note": "Lowering Poles lets the unused stages fade on a quiet channel. Briefly raising Poles during the gap no longer prolongs the ringing."
   },
   {
     "records": [
@@ -2318,7 +2318,7 @@
       "SmoothEQ",
       "SmoothEQ2"
     ],
-    "note": "Rapid crossover moves no longer turn the end of a note into a loud burst during the gap that follows."
+    "note": "Rapid crossover moves no longer produce a loud burst after the input stops."
   },
   {
     "records": [
@@ -2327,7 +2327,7 @@
     "effects": [
       "SmoothEQ2"
     ],
-    "note": "Turning LMidF and BassF down together lets the last bass note fade. The lowest settings used to hold a steady offset."
+    "note": "Turning LMidF and BassF down together lets residual bass decay. The lowest settings used to hold a steady offset."
   },
   {
     "records": [
@@ -2337,7 +2337,7 @@
     "effects": [
       "EQ"
     ],
-    "note": "If automation briefly brings a filter or tone band back during silence, the preceding note keeps fading."
+    "note": "If automation briefly brings a filter or tone band back during silence, the filter tail keeps fading."
   },
   {
     "records": [
@@ -2347,7 +2347,7 @@
     "effects": [
       "CStrip"
     ],
-    "note": "During silence, brief returns to the filters or EQ let the old note fade. The gate also closes between short activations."
+    "note": "During silence, brief returns to the filters or EQ let residual audio fade. The gate also closes between short activations."
   },
   {
     "records": [
@@ -2357,7 +2357,7 @@
     "effects": [
       "CStrip2"
     ],
-    "note": "During silence, brief returns to the EQ or capacitor filters let the old note fade."
+    "note": "During silence, brief returns to the EQ or capacitor filters let residual audio fade."
   },
   {
     "records": [
@@ -2367,7 +2367,7 @@
       "CStrip",
       "CStrip2"
     ],
-    "note": "Briefly turning Compres back up during silence no longer holds down the first note after the gap."
+    "note": "Briefly turning Compres back up during silence no longer reduces gain when audio resumes."
   },
   {
     "records": [
@@ -2377,7 +2377,7 @@
       "ButterComp",
       "ButterComp2"
     ],
-    "note": "At zero, Compress releases the last gain reduction even if the source keeps playing."
+    "note": "At zero, Compress releases the last gain reduction even with continuous input."
   },
   {
     "records": [
@@ -2407,7 +2407,7 @@
     "effects": [
       "Aura"
     ],
-    "note": "At full Voicing, turning Dry/Wet down for a pause and back up again used to bring back a high ring. The old note now fades even with a little background noise."
+    "note": "At full Voicing, turning Dry/Wet down for a pause and back up again used to bring back a high ring. The filter tail now fades even with a little background noise."
   },
   {
     "records": [
@@ -2422,7 +2422,7 @@
       "ConsoleX2Channel",
       "ConsoleX2Pre"
     ],
-    "note": "Briefly switching the EQ in and out during a pause now lets the old bass note fade between moves."
+    "note": "Briefly switching the EQ in and out during a pause now lets residual bass decay between moves."
   },
   {
     "records": [
@@ -2435,7 +2435,7 @@
       "ConsoleX2Channel",
       "ConsoleX2Pre"
     ],
-    "note": "After a pause, automating More no longer brings a sample of the last note into the next attack."
+    "note": "After a pause, automating More no longer mixes an old sample into the next attack."
   },
   {
     "records": [
@@ -2483,7 +2483,7 @@
       "Air2",
       "Energy2"
     ],
-    "note": "If you keep raising and lowering a band during a pause, its old ringing dies away on the quiet side while the other channel keeps playing."
+    "note": "If you keep raising and lowering a band during a pause, the ringing dies away on the quiet side even if the other channel carries audio."
   },
   {
     "records": [
@@ -2492,7 +2492,7 @@
     "effects": [
       "PitchNasty"
     ],
-    "note": "Making the slices longer again with Grind no longer brings back an old note after a pause."
+    "note": "Making the slices longer again with Grind no longer replays old audio after a pause."
   },
   {
     "records": [
@@ -2501,7 +2501,7 @@
     "effects": [
       "PitchNasty"
     ],
-    "note": "With Feedbck turned up, a played note can still sustain. Starting from silence no longer builds up a tone on its own."
+    "note": "Turning up Feedbck can still sustain an input signal. Starting from silence no longer builds up a tone on its own."
   },
   {
     "records": [
@@ -2540,7 +2540,7 @@
     "effects": [
       "Overheads"
     ],
-    "note": "Turning Compr down to zero now lets the level return to unity even while the drums keep playing."
+    "note": "Turning Compr down to zero now lets the level return to unity even with continuous input."
   },
   {
     "records": [
@@ -2558,7 +2558,7 @@
     "effects": [
       "AutoPan"
     ],
-    "note": "The first sweep follows Rate from the start. A slow setting used to produce a brief, fast pulse on the first note after loading or resetting the effect."
+    "note": "The first sweep follows Rate from the start. A slow setting used to produce a brief, fast pulse when audio first passed through the effect after a load or reset."
   },
   {
     "records": [
@@ -2586,7 +2586,7 @@
     "effects": [
       "BrightAmbience2"
     ],
-    "note": "An overload too large for the delay to store no longer leaves the room silent or distorted on later notes."
+    "note": "An overload too large for the delay to store no longer leaves the room silent or distorted when normal input resumes."
   },
   {
     "records": [
@@ -2595,7 +2595,7 @@
     "effects": [
       "Echojam"
     ],
-    "note": "At full Regen, a silent track no longer builds up a DC offset. A note can still repeat indefinitely."
+    "note": "At full Regen, a silent track no longer builds up a DC offset. The delay can still repeat audio indefinitely."
   },
   {
     "records": [
@@ -2643,7 +2643,7 @@
     "effects": [
       "Channel5"
     ],
-    "note": "The two bass filters now settle at zero after the note dies away, avoiding extra CPU work during a long pause."
+    "note": "The two bass filters now settle at zero as the input fades, avoiding extra CPU work during a long pause."
   },
   {
     "records": [
@@ -2654,7 +2654,7 @@
       "Infinity",
       "Infinity2"
     ],
-    "note": "Shrinking Size and opening it again after a long wait no longer brings back an old note from the larger room. Short changes keep the recent reflections."
+    "note": "Shrinking Size and opening it again after a long wait no longer replays audio from the larger room. Short changes keep the recent reflections."
   },
   {
     "records": [
@@ -2763,7 +2763,7 @@
       "Beam",
       "Dark"
     ],
-    "note": "A note could leave a single step repeating indefinitely, especially at high DeRez. After 2,048 quiet samples the silent channel now returns to zero."
+    "note": "The quantizer could keep repeating a single step after the input stopped, especially at high DeRez. After 2,048 quiet samples the silent channel now returns to zero."
   },
   {
     "records": [
@@ -2883,7 +2883,7 @@
     "effects": [
       "Biquad2"
     ],
-    "note": "Changing Type after a hit keeps the old filter’s tail without starting a loud new note."
+    "note": "Changing Type after a hit keeps the old filter’s tail without triggering a loud tone."
   },
   {
     "records": [
@@ -2902,7 +2902,7 @@
       "CreamCoat",
       "CrunchCoat"
     ],
-    "note": "Full Regen can sustain a note without building up a steady offset on an empty track."
+    "note": "Full Regen can sustain the input signal without building up a steady offset on an empty track."
   },
   {
     "records": [
@@ -2929,7 +2929,7 @@
     "effects": [
       "NonlinearSpace"
     ],
-    "note": "Turning Treble all the way down lets the previous note fade. The filters could hold a steady offset until you moved Treble again."
+    "note": "Turning Treble all the way down lets the filter tail decay. The filters could hold a steady offset until you moved Treble again."
   },
   {
     "records": [
@@ -2940,7 +2940,7 @@
     "effects": [
       "NonlinearSpace"
     ],
-    "note": "Lowering SmpRate keeps adjacent echoes distinct. Switching back to a larger room after a long rest no longer brings back a note from before the change."
+    "note": "Lowering SmpRate keeps adjacent echoes distinct. Switching back to a larger room after a long silence no longer replays audio from before the change."
   },
   {
     "records": [
@@ -2994,7 +2994,7 @@
     "effects": [
       "SubTight"
     ],
-    "note": "After a pause on one side, moving Steep back and forth no longer brings back a bass note on that side. The other channel can keep playing."
+    "note": "After a pause on one side, moving Steep back and forth no longer brings back old bass content on that side, even if the other channel stays active."
   },
   {
     "records": [
@@ -3042,7 +3042,7 @@
       "Recurve",
       "curve"
     ],
-    "note": "After a peak drives the gain almost to zero, quiet notes come back up on both channels. Ordinary gain reduction still holds through silence."
+    "note": "After a peak drives the gain almost to zero, quiet signals regain their level on both channels. Ordinary gain reduction still holds through silence."
   },
   {
     "records": [
@@ -3052,7 +3052,7 @@
     "effects": [
       "curvemono"
     ],
-    "note": "A peak that drives the gain almost to zero no longer leaves later notes faint. Each channel recovers on its own. Ordinary gain reduction still holds through silence."
+    "note": "A peak that drives the gain almost to zero no longer keeps subsequent audio quiet. Each channel recovers on its own. Ordinary gain reduction still holds through silence."
   },
   {
     "records": [
@@ -3076,7 +3076,7 @@
       "kCathedral",
       "kChamberAR"
     ],
-    "note": "A strong reflection could leave one side of the reverb almost silent. Each side now recovers gradually as you play and faster once the tail fades."
+    "note": "A strong reflection could leave one side of the reverb almost silent. Each side now recovers gradually while the input is active and faster once the tail fades."
   },
   {
     "records": [
@@ -3088,7 +3088,7 @@
       "kCathedral4",
       "kCosmos"
     ],
-    "note": "A brief change to Derez or Predlay keeps the reflection in progress. Turning either back up after a long pause no longer repeats an earlier note."
+    "note": "A brief change to Derez or Predlay keeps the reflection in progress. Turning either back up after a long pause no longer repeats old audio."
   },
   {
     "records": [
@@ -3108,7 +3108,7 @@
     "effects": [
       "kChamberAR"
     ],
-    "note": "If the processing rate drops and rises again, the tape delay can still return the latest repeat. It no longer reads a note left behind by an earlier, longer pass."
+    "note": "If the processing rate drops and rises again, the tape delay can still return the latest repeat. It no longer reads stale samples from an earlier, longer pass."
   },
   {
     "records": [
@@ -3162,7 +3162,7 @@
       "ConsoleHPre",
       "SmoothEQ3"
     ],
-    "note": "After a sample-rate change the 200 Hz and 4 kHz crossovers let the last note fade without building up a new tone."
+    "note": "After a sample-rate change the 200 Hz and 4 kHz crossovers let the filter tail decay without building up a new tone."
   },
   {
     "records": [
@@ -3173,6 +3173,6 @@
       "PurestConsole2Buss",
       "PurestConsole2Channel"
     ],
-    "note": "The 30 kHz filter stays stable through sample-rate changes. Switching to a rate that bypasses it also clears the old note so it cannot return with the filter."
+    "note": "The 30 kHz filter stays stable through sample-rate changes. Switching to a rate that bypasses it also clears its history so old audio cannot return when the filter switches back on."
   }
 ]
