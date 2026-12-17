@@ -70,6 +70,29 @@ impl SilentFrames {
 pub struct StereoSilence([SilentFrames; 2]);
 
 impl StereoSilence {
+    /// Two series detectors see the same input while the intervening
+    /// stage is bypassed. After their holds agree, scan silence just once.
+    #[inline]
+    pub fn count_shared(
+        &mut self,
+        other: &mut Self,
+        input: [&[f64]; 2],
+    ) -> ([usize; 2], [usize; 2]) {
+        let together = self
+            .0
+            .iter()
+            .zip(&other.0)
+            .all(|(a, b)| a.0.min(HISTORY_FRAMES) == b.0.min(HISTORY_FRAMES));
+        let quiet = self.count_block(input);
+        if together {
+            for (a, b) in self.0.iter().zip(&mut other.0) {
+                b.0 = a.0;
+            }
+            (quiet, quiet)
+        } else {
+            (quiet, other.count_block(input))
+        }
+    }
     /// Skip per-frame observation when neither side can reach the end
     /// of the hold and the last live frame will reset both counters.
     pub(crate) fn needs_scan(&mut self, [left, right]: [&[f64]; 2]) -> bool {
@@ -197,6 +220,15 @@ impl Resume {
 }
 
 impl DampedIdle {
+    /// Record the quiet portion of a bypass when its input only
+    /// becomes available during rendering, after the block was prepared.
+    #[inline]
+    pub fn record_quiet(&mut self, quiet: [usize; 2]) {
+        for (pending, elapsed) in self.quiet.iter_mut().zip(quiet) {
+            *pending = pending.saturating_add(elapsed);
+        }
+    }
+
     #[inline]
     pub fn advance(&mut self, enabled: bool, frames: usize, quiet: [usize; 2]) -> Resume {
         let reset = self.idle.expired_on_resume(enabled, frames);
@@ -233,9 +265,7 @@ impl DampedIdle {
             return Resume::Reset;
         }
         if !enabled {
-            for (pending, elapsed) in self.quiet.iter_mut().zip(quiet) {
-                *pending = pending.saturating_add(elapsed);
-            }
+            self.record_quiet(quiet);
         } else if self.quiet != [0; 2] {
             return Resume::Release(std::mem::take(&mut self.quiet));
         }
@@ -452,6 +482,26 @@ impl<const N: usize> StereoDepth<N> {
 #[cfg(test)]
 mod tests {
     use super::{Depth, HISTORY_FRAMES, Idle, SilentFrames};
+
+    #[test]
+    fn silence_counts_agree_after_the_gate_and_input_timers_diverge() {
+        let mut before = super::StereoSilence::default();
+        let mut after = super::StereoSilence::default();
+        let silence = [0.; HISTORY_FRAMES];
+        let signal = [0.125; HISTORY_FRAMES];
+        before.count_block([&signal, &silence]);
+        after.count_block([&silence, &signal]);
+        assert_eq!(
+            before.count_shared(&mut after, [&silence, &silence]),
+            ([0, HISTORY_FRAMES], [HISTORY_FRAMES, 0])
+        );
+        assert_eq!(
+            before.count_shared(&mut after, [&[0., 0.], &[0., -0.125]]),
+            ([2, 1], [2, 1])
+        );
+        assert_eq!(before.count_frame([0.; 2]), [1, 0]);
+        assert_eq!(after.count_frame([0.; 2]), [1, 0]);
+    }
 
     #[test]
     fn skipping_a_scan_preserves_both_timers_across_block_boundaries() {

@@ -2,7 +2,7 @@ use super::{check_formats, check_rates};
 use airwindows_dsp::Metadata;
 
 #[test]
-fn both_polarities_recover_during_silence() {
+fn compressors_release_both_polarities_and_retire_skipped_banks() {
     for name in ["ButterComp", "ButterComp2", "CStrip", "CStrip2"] {
         let rates: &[f64] = if name == "CStrip" {
             &[44_100., 192_000.]
@@ -17,6 +17,20 @@ fn both_polarities_recover_during_silence() {
                     return;
                 }
                 host.reset();
+            }
+            match name {
+                "CStrip" => {
+                    super::filters::strip_crossovers(host);
+                    super::filters::strip_output_after_cut(host);
+                    sparse_compressor_switches(host);
+                    host.reset();
+                }
+                "CStrip2" => {
+                    super::filters::strip_output_after_cut(host);
+                    super::filters::compressor_controls_the_eq_clock(host);
+                    host.reset();
+                }
+                _ => {}
             }
             let d = host.desc;
             let mut on: Vec<_> = d.params.iter().map(|p| p.default).collect();
@@ -385,5 +399,38 @@ fn strip_treble_cannot_bypass_a_closed_gate(host: &mut super::Offline<'_>) {
         let mut r = [-0.125; 128];
         host.render(&params, &mut l, &mut r);
         assert!(l.into_iter().chain(r).all(|v| v.abs() < 1e-7));
+    }
+}
+
+fn sparse_compressor_switches(host: &mut super::Offline<'_>) {
+    let mut on: Vec<_> = host.desc.params.iter().map(|p| p.default).collect();
+    on[8] = 1.;
+    on[9] = 1.;
+    let mut off = on.clone();
+    off[8] = 0.;
+    let [reference, after_load] = [0.00125, 0.25].map(|level| {
+        host.reset();
+        for _ in 0..8 {
+            host.render(&on, &mut [level; 1024], &mut [-level; 1024]);
+        }
+        // The clock advances every frame. Only one bank sees the lower level.
+        for _ in 0..8192 {
+            host.render(&off, &mut [0.00125], &mut [-0.00125]);
+            host.render(&on, &mut [0.00125], &mut [-0.00125]);
+        }
+        let mut l = [0.00125; 4];
+        let mut r = [-0.00125; 4];
+        host.render(&on, &mut l, &mut r);
+        [l, r]
+    });
+    for (actual, expected) in after_load
+        .into_iter()
+        .flatten()
+        .zip(reference.into_iter().flatten())
+    {
+        assert!(
+            expected.abs() > 0.001 && (actual - expected).abs() < 1e-7,
+            "Compres return {actual}, reference {expected}"
+        );
     }
 }

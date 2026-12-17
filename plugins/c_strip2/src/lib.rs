@@ -10,17 +10,19 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 use airwindows_dsp::{
     capacitor::Bank,
     stages::{DampedIdle, Resume, StereoSilence},
-    strip::{Compression, Compressor, Equalizer, Tone},
+    strip::{Alternation, Compression, Compressor, Equalizer, Tone},
 };
 
 #[derive(Default)]
 struct State {
     filters: Bank,
     silence: StereoSilence,
+    after_filters: StereoSilence,
     filters_idle: DampedIdle,
     eq_idle: DampedIdle,
     compressor: Compressor,
     eq: [Equalizer; 2],
+    eq_banks: Alternation,
     bank: usize,
     noise: noise::Stereo,
 }
@@ -71,12 +73,22 @@ impl Kernel<10> for State {
         let hp = f64::from(high_cap).powf(2.0);
         let gain = f64::from(output) * 3.0;
         let filtering = lp < 1. || hp > 0.;
-        let quiet = self.silence.count_block([left, right]);
-        match self.filters_idle.advance(filtering, left.len(), quiet) {
+        let (input_quiet, quiet) = if filtering {
+            (self.silence.count_block([left, right]), [0; 2])
+        } else {
+            self.silence
+                .count_shared(&mut self.after_filters, [left, right])
+        };
+        match self
+            .filters_idle
+            .advance(filtering, left.len(), input_quiet)
+        {
             Resume::Release(missed) => self.filters.release(missed),
             Resume::Reset => self.filters = Bank::default(),
             _ => {}
         }
+
+        let mut elapsed = [0; 2];
         match self.eq_idle.advance(tone.active(), left.len(), quiet) {
             Resume::Release(missed) => {
                 for (eq, frames) in self.eq.iter_mut().zip(missed) {
@@ -86,26 +98,34 @@ impl Kernel<10> for State {
             Resume::Reset => self.eq = Default::default(),
             _ => {}
         }
-        if self
-            .compressor
-            .reset_if_expired(&compression, left.len(), quiet)
-        {
-            for channel in &mut self.eq {
-                channel.resume_alternation(self.bank);
-            }
-        }
+        self.compressor.prepare(&compression, left.len(), quiet);
+        self.eq_banks
+            .prepare_eq(&mut self.eq, &tone, &compression, self.bank, left.len());
         for (l, r) in left.iter_mut().zip(right) {
-            let raw = [*l, *r];
+            let mut source = [*l, *r];
             let mut frame = self.noise.input(*l, *r);
             if filtering {
                 frame = self.filters.process(frame, [lp; 2], [hp; 2]);
+                // An exact filter null silences a live source. A ringing
+                // filter can also outlast it. Within the guard noise range
+                // use the original input to preserve genuinely quiet audio.
+                let guard = 2. * noise::denormal(0., u32::MAX);
+                for ch in 0..2 {
+                    if frame[ch] == 0. || frame[ch].abs() > guard {
+                        source[ch] = frame[ch];
+                    }
+                }
+                let quiet = self.after_filters.count_frame(source);
+                for ch in 0..2 {
+                    elapsed[ch] += quiet[ch];
+                }
             }
             // In CStrip2 the compressor alone clocks the two-way bank.
             if compression.active() {
                 self.bank ^= 1;
                 frame = std::array::from_fn(|i| {
                     self.compressor
-                        .compress(i, raw[i], frame[i], self.bank, &compression)
+                        .compress(i, source[i], frame[i], self.bank, &compression)
                 });
             }
             if tone.active() {
@@ -117,6 +137,12 @@ impl Kernel<10> for State {
             [*l, *r] = self
                 .noise
                 .output(frame.map(|x| drive_output(x, gain)), precision);
+        }
+        if elapsed != [0; 2] {
+            if !tone.active() {
+                self.eq_idle.record_quiet(elapsed);
+            }
+            self.compressor.record_quiet(&compression, elapsed);
         }
     }
 }
@@ -142,6 +168,36 @@ fn releasing_the_detector_does_not_raise_a_slow_capacitor_tail() {
         for _ in 0..8 {
             let peak = block(0.);
             assert!((1e-5..1e-4).contains(&peak), "tail peak {peak}");
+        }
+    }
+}
+
+#[test]
+fn closed_highpass_cannot_reintroduce_old_bass_during_eq_automation() {
+    for precision in [Precision::Single, Precision::Double] {
+        let mut state = State::default();
+        let mut render = |bass, high_cap, frames| {
+            let params = [0.5, 0.5, bass, 0.5, 0., 1., high_cap, 0., 0., 0.33];
+            let mut l = [0.125; 1024];
+            let mut r = [-0.125; 1024];
+            state.render(
+                precision,
+                44_100.,
+                &params,
+                &mut l[..frames],
+                &mut r[..frames],
+            );
+            [l[0], r[0]]
+        };
+        for _ in 0..8 {
+            render(1., 0., 1024);
+        }
+        for _ in 0..64 {
+            render(0.5, 1., 1024);
+            render(1., 1., 1);
+        }
+        for sample in render(1., 1., 1024) {
+            assert!(sample.abs() < 1e-6, "{sample}");
         }
     }
 }

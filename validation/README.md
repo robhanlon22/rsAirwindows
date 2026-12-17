@@ -127,6 +127,8 @@ Keep these signals disconnected from audio hardware. Each processor’s [overloa
 
 The [rate-change tests](../VALIDATION.md#changing-the-sample-rate-and-the-reverb-clock) separate direct DSP transitions from native host negotiation. Alternate short blocks on the raw kernels, keeping their histories. The signed VST3 verifier instead tries to change setup on an active component and checks that it rejects the request without disturbing the stream. Each C++ comparison still starts a fresh instance at its target rate.
 
+The [strip regressions](host/tests/recovery/filters.rs) use 1e−5 input on the left and −1e−5 on the right after 1,024 louder frames. Enable one filter every second or third frame, then leave it on. Compare one-frame calls with a 64-frame block. The [compressor test](host/tests/recovery/dynamics.rs) switches Compres on alternate frames. These checks exercise longer control sequences than the six C++ cases.
+
 ## Auditing behavior changes
 
 The [provenance ledger](PROVENANCE.md) groups related fixes across effects and distinguishes inherited defects, port regressions and deliberate changes. It lists the revisions covered and the evidence for each attribution.
