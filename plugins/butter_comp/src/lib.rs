@@ -9,6 +9,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
+    silence: airwindows_dsp::stages::StereoSilence,
     channels: [butter::Channel<1>; 2],
     noise: noise::Stereo,
 }
@@ -24,12 +25,23 @@ impl Kernel<2> for State {
     ) {
         let &[compress, wet] = params;
         let settings = butter::Settings::new(compress, math::scale(sample_rate));
-        for (l, r) in left.iter_mut().zip(right) {
+        if compress == 0. && self.channels.iter().all(butter::Channel::neutral) {
+            self.silence.count_block([left, right]);
+            for (l, r) in left.iter_mut().zip(right) {
+                let dry = self.noise.input(*l, *r);
+                [*l, *r] = self
+                    .noise
+                    .output(math::mix(dry, dry, f64::from(wet)), precision);
+            }
+            return;
+        }
+        self.silence.visit(left, right, |l, r, resting| {
             let dry = self.noise.input(*l, *r);
-            let frame = std::array::from_fn(|i| self.channels[i].fixed(dry[i], &settings));
+            let frame =
+                std::array::from_fn(|i| self.channels[i].fixed(resting[i], dry[i], &settings));
             [*l, *r] = self
                 .noise
                 .output(math::mix(dry, frame, f64::from(wet)), precision);
-        }
+        });
     }
 }

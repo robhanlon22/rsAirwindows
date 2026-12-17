@@ -24,6 +24,20 @@ impl Pair {
 }
 
 impl Bank {
+    /// CStrip2 suspends all six pairs together. Keep the rotation while
+    /// letting each quiet side decay between brief activations.
+    pub fn release(&mut self, missed: [usize; 2]) {
+        for (channel, frames) in self.channels.iter_mut().zip(missed) {
+            if frames > 0 {
+                let gain = crate::stages::release_gain(frames);
+                for pair in channel {
+                    pair.highpass = crate::noise::flush_tiny(pair.highpass * gain);
+                    pair.lowpass = crate::noise::flush_tiny(pair.lowpass * gain);
+                }
+            }
+        }
+    }
+
     pub fn process(&mut self, input: [f64; 2], low: [f64; 2], high: [f64; 2]) -> [f64; 2] {
         let stages = self.rotation.advance();
         std::array::from_fn(|ch| {

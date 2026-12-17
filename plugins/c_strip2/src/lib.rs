@@ -9,17 +9,17 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 use airwindows_dsp::{
     capacitor::Bank,
-    stages::Idle,
+    stages::{DampedIdle, Resume, StereoSilence},
     strip::{Compression, Compressor, Equalizer, Tone},
 };
 
 #[derive(Default)]
 struct State {
     filters: Bank,
-    filters_idle: Idle,
-    compressor_idle: Idle,
-    eq_idle: Idle,
-    compressor: [Compressor; 2],
+    silence: StereoSilence,
+    filters_idle: DampedIdle,
+    eq_idle: DampedIdle,
+    compressor: Compressor,
     eq: [Equalizer; 2],
     bank: usize,
     noise: noise::Stereo,
@@ -71,22 +71,28 @@ impl Kernel<10> for State {
         let hp = f64::from(high_cap).powf(2.0);
         let gain = f64::from(output) * 3.0;
         let filtering = lp < 1. || hp > 0.;
-        if self.filters_idle.resumed(filtering, left.len()) {
-            self.filters = Bank::default();
+        let quiet = self.silence.count_block([left, right]);
+        match self.filters_idle.advance(filtering, left.len(), quiet) {
+            Resume::Release(missed) => self.filters.release(missed),
+            Resume::Reset => self.filters = Bank::default(),
+            _ => {}
         }
-        if self.eq_idle.resumed(tone.active(), left.len()) {
-            self.eq = Default::default();
+        match self.eq_idle.advance(tone.active(), left.len(), quiet) {
+            Resume::Release(missed) => {
+                for (eq, frames) in self.eq.iter_mut().zip(missed) {
+                    eq.release(frames);
+                }
+            }
+            Resume::Reset => self.eq = Default::default(),
+            _ => {}
         }
-        if self
-            .compressor_idle
-            .resumed(compression.active(), left.len())
-        {
-            self.compressor = Default::default();
+        if self.compressor.resumed(&compression, left.len(), quiet) {
             for channel in &mut self.eq {
                 channel.resume_alternation(self.bank);
             }
         }
         for (l, r) in left.iter_mut().zip(right) {
+            let raw = [*l, *r];
             let mut frame = self.noise.input(*l, *r);
             if filtering {
                 frame = self.filters.process(frame, [lp; 2], [hp; 2]);
@@ -95,7 +101,8 @@ impl Kernel<10> for State {
             if compression.active() {
                 self.bank ^= 1;
                 frame = std::array::from_fn(|i| {
-                    self.compressor[i].compress(frame[i], self.bank, &compression)
+                    self.compressor
+                        .compress(i, raw[i], frame[i], self.bank, &compression)
                 });
             }
             if tone.active() {
@@ -107,6 +114,31 @@ impl Kernel<10> for State {
             [*l, *r] = self
                 .noise
                 .output(frame.map(|x| drive_output(x, gain)), precision);
+        }
+    }
+}
+
+#[test]
+fn releasing_the_detector_does_not_raise_a_slow_capacitor_tail() {
+    for precision in [Precision::Single, Precision::Double] {
+        let mut state = State::default();
+        let mut block = |level: f64| {
+            let mut left = [level; 1024];
+            let mut right = [-level; 1024];
+            let settings = [0.5, 0.5, 0.5, 0.5, 0.5, 0.01, 0., 1., 1., 0.33];
+            state.render(precision, 44_100., &settings, &mut left, &mut right);
+            left.into_iter().chain(right).fold(0f64, |peak, x| {
+                assert!(x.is_finite());
+                peak.max(x.abs())
+            })
+        };
+        for _ in 0..128 {
+            block(0.25);
+        }
+        // LowCap is still feeding the detector after the input stops.
+        for _ in 0..8 {
+            let peak = block(0.);
+            assert!((1e-5..1e-4).contains(&peak), "tail peak {peak}");
         }
     }
 }

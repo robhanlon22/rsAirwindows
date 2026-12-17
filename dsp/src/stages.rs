@@ -70,6 +70,29 @@ impl StereoSilence {
         }
     }
 
+    /// Read silence before input noise is added. A short block ending
+    /// in live audio cannot cross the hold, so the common path needs
+    /// neither frame counters nor a release branch in its inner loop.
+    #[inline]
+    pub fn visit(
+        &mut self,
+        left: &mut [f64],
+        right: &mut [f64],
+        mut process: impl FnMut(&mut f64, &mut f64, [bool; 2]),
+    ) {
+        debug_assert_eq!(left.len(), right.len());
+        if self.needs_scan([left, right]) {
+            for (l, r) in left.iter_mut().zip(right) {
+                let resting = self.count_frame([*l, *r]).map(|n| n != 0);
+                process(l, r, resting);
+            }
+        } else {
+            for (l, r) in left.iter_mut().zip(right) {
+                process(l, r, [false; 2]);
+            }
+        }
+    }
+
     /// Count this frame only, for controls that ramp through the block.
     #[inline]
     pub fn count_frame(&mut self, input: [f64; 2]) -> [usize; 2] {
@@ -121,6 +144,18 @@ pub enum Resume {
     Hold,
     Release([usize; 2]),
     Reset,
+}
+
+impl Resume {
+    /// For signal histories that use the ordinary release. A full
+    /// reset can clear them without disturbing a running phase.
+    pub(crate) fn gain(&self, ch: usize) -> Option<f64> {
+        match self {
+            Self::Reset => Some(0.),
+            Self::Release(missed) if missed[ch] > 0 => Some(release_gain(missed[ch])),
+            _ => None,
+        }
+    }
 }
 
 impl DampedIdle {
@@ -496,6 +531,33 @@ mod tests {
             depth.active(&mut stages, 1, frames);
             let restored = depth.active(&mut stages, 3, 1);
             assert_eq!(restored, if frames < 2048 { [1, 2, 3] } else { [1, 0, 0] });
+        }
+    }
+
+    #[test]
+    fn block_visits_observe_the_same_quiet_frames_as_the_sample_clock() {
+        let mut by_block = super::StereoSilence::default();
+        let mut clock = super::StereoSilence::default();
+        let mut at = 0;
+        for n in [1, 17, 511, 1518, 2, 1024, 4097, 64, 127, 2048] {
+            let mut l = vec![0.; n];
+            let mut r = vec![0.; n];
+            for i in 0..n {
+                if (at + i) % 2051 == 0 {
+                    l[i] = 0.25;
+                }
+                if (at + i) % 3211 == 0 {
+                    r[i] = -0.25;
+                }
+            }
+            by_block.visit(&mut l, &mut r, |left, right, resting| {
+                assert_eq!(
+                    resting,
+                    clock.count_frame([*left, *right]).map(|n| n > 0),
+                    "frame {at}"
+                );
+                at += 1;
+            });
         }
     }
 }

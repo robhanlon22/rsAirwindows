@@ -1,6 +1,11 @@
 //! Common channel strip circuitry. The host effect chooses where to take
 //! the EQ reference sample and which clocks keep running during bypass.
-use crate::{clip::SINE_LIMIT, math, stages::Idle};
+use crate::{
+    clip::SINE_LIMIT,
+    math,
+    noise::flush_tiny,
+    stages::{DampedIdle, Resume, release_gain},
+};
 
 fn integrate(state: &mut f64, input: f64, amount: f64) -> f64 {
     *state = *state * (1.0 - amount) + input * amount;
@@ -55,6 +60,26 @@ impl Equalizer {
     pub fn resume_alternation(&mut self, live: usize) {
         self.high[3 + (live ^ 1)] = self.high[3 + live];
         self.low[3 + (live ^ 1)] = self.low[3 + live];
+    }
+
+    fn release_bands(&mut self, gain: f64) {
+        for sample in self
+            .high
+            .iter_mut()
+            .chain(&mut self.low)
+            .chain(&mut self.triplet)
+        {
+            *sample = flush_tiny(*sample * gain);
+        }
+    }
+
+    /// CStrip2 freezes the reference sample along with the bands.
+    pub fn release(&mut self, missed: usize) {
+        if missed > 0 {
+            let gain = release_gain(missed);
+            self.last = flush_tiny(self.last * gain);
+            self.release_bands(gain);
+        }
     }
 
     fn excite_treble(&mut self, difference: f64, intensity: f64) -> f64 {
@@ -121,35 +146,61 @@ impl Cuts {
 
 #[derive(Debug, Default)]
 pub struct Filters {
+    channels: [Channel; 2],
+    eq_idle: DampedIdle,
+    high_idle: DampedIdle,
+    low_idle: DampedIdle,
+}
+
+impl Filters {
+    /// Both channels share the bypass switches. Only a quiet channel
+    /// releases during a series of short gaps.
+    pub fn prepare(
+        &mut self,
+        cuts: &Cuts,
+        tone: &Tone,
+        frames: usize,
+        quiet: [usize; 2],
+    ) -> &mut [Channel; 2] {
+        let high = self.high_idle.advance(cuts.high.is_some(), frames, quiet);
+        let low = self.low_idle.advance(cuts.low.is_some(), frames, quiet);
+        let eq = self.eq_idle.advance(tone.active(), frames, quiet);
+        for (ch, state) in self.channels.iter_mut().enumerate() {
+            if let Some(gain) = high.gain(ch) {
+                for sample in state
+                    .highpass
+                    .iter_mut()
+                    .flatten()
+                    .chain(&mut state.high_tail)
+                {
+                    *sample = flush_tiny(*sample * gain);
+                }
+            }
+            if let Some(gain) = low.gain(ch) {
+                for sample in state.lowpass.iter_mut().flatten() {
+                    *sample = flush_tiny(*sample * gain);
+                }
+                state.low_tail = flush_tiny(state.low_tail * gain);
+            }
+            if let Some(gain) = eq.gain(ch) {
+                // EQ and CStrip keep advancing the reference and phase.
+                state.eq.release_bands(gain);
+            }
+        }
+        &mut self.channels
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Channel {
     pub eq: Equalizer,
-    eq_idle: Idle,
-    high_idle: Idle,
-    low_idle: Idle,
     highpass: [[f64; 4]; 2],
     high_tail: [f64; 2],
     lowpass: [[f64; 5]; 2],
     low_tail: f64,
 }
 
-impl Filters {
-    pub fn prepare(&mut self, cuts: &Cuts, tone: &Tone, frames: usize) {
-        if self.high_idle.resumed(cuts.high.is_some(), frames) {
-            self.highpass = Default::default();
-            self.high_tail = Default::default();
-        }
-        if self.low_idle.resumed(cuts.low.is_some(), frames) {
-            self.lowpass = Default::default();
-            self.low_tail = 0.;
-        }
-        if self.eq_idle.resumed(tone.active(), frames) {
-            // CStrip and EQ keep clocking the input reference and phase
-            // while the bands are flat. Discard only the inactive histories.
-            self.eq.triplet = Default::default();
-            self.eq.high = Default::default();
-            self.eq.low = Default::default();
-        }
-    }
-
+impl Channel {
     pub fn highpass(&mut self, mut sample: f64, bank: usize, cuts: &Cuts) -> f64 {
         if let Some(amount) = cuts.high {
             for stage in self.highpass[bank].iter_mut().chain(&mut self.high_tail) {
@@ -211,28 +262,102 @@ impl Default for Detector {
 }
 
 impl Detector {
-    fn track(&mut self, sample: f64, bank: usize, update: bool, speed: f64) -> f64 {
+    fn release(&mut self, retained: f64) {
+        self.last = flush_tiny(self.last * retained);
+        self.target = 1.0 + (self.target - 1.0) * retained;
+        for gain in &mut self.gain {
+            *gain = 1.0 + (*gain - 1.0) * retained;
+        }
+    }
+
+    fn weight(&mut self, sample: f64, speed: f64) -> f64 {
         const WEIGHT: f64 = 0.6180339887498949;
         let level = (sample * WEIGHT + self.last * (1.0 - WEIGHT) + 1.0).max(0.0);
         self.last = sample;
         self.target = crate::linked::butter::detector_target(self.target, level, speed);
+        (level / 2.0).min(1.0)
+    }
+
+    fn track(&mut self, sample: f64, bank: usize, update: bool, speed: f64) -> f64 {
+        let weight = self.weight(sample, speed);
         if update {
             integrate(&mut self.gain[bank], (1.0 / self.target).powf(2.0), speed);
         }
-        self.gain[bank] * (level / 2.0).min(1.0)
+        self.gain[bank] * weight
+    }
+
+    fn rest(&mut self, sample: f64, bank: usize, speed: f64) -> f64 {
+        let weight = self.weight(sample, speed);
+        let gain = crate::linked::butter::resting_gain(self.target);
+        integrate(&mut self.gain[bank], gain, speed) * weight
     }
 }
 
 #[derive(Debug, Default)]
-pub struct Compressor {
+struct PolarityPair {
+    silence: crate::stages::SilentFrames,
     positive: Detector,
     negative: Detector,
 }
+
+#[derive(Debug, Default)]
+pub struct Compressor {
+    channels: [PolarityPair; 2],
+    idle: DampedIdle,
+}
+
 impl Compressor {
-    pub fn compress(&mut self, input: f64, bank: usize, settings: &Compression) -> f64 {
+    /// True when both banks have been idle long enough for CStrip2
+    /// to restart its alternating EQ from the live bank.
+    pub fn resumed(&mut self, settings: &Compression, frames: usize, quiet: [usize; 2]) -> bool {
+        match self.idle.advance(settings.active(), frames, quiet) {
+            Resume::Reset => {
+                self.channels = Default::default();
+                return true;
+            }
+            Resume::Release(missed) => {
+                for (pair, elapsed) in self.channels.iter_mut().zip(missed) {
+                    if elapsed > 0 {
+                        let retained = release_gain(elapsed);
+                        pair.positive.release(retained);
+                        pair.negative.release(retained);
+                    }
+                }
+            }
+            Resume::Hold => {}
+        }
+        false
+    }
+
+    /// Observe the source before noise injection and the filtered
+    /// input at the compressor. A closed gate supplies zero as the source.
+    pub fn compress(
+        &mut self,
+        channel: usize,
+        source: f64,
+        input: f64,
+        bank: usize,
+        settings: &Compression,
+    ) -> f64 {
+        let pair = &mut self.channels[channel];
         let x = input * settings.gain;
-        let positive = self.positive.track(x, bank, x > 0.0, settings.speed);
-        let negative = self.negative.track(-x, bank, x <= 0.0, settings.speed);
+        // A closed gate can silence a live source. Conversely, either
+        // strip's filters can still be ringing after the source stops.
+        // Start the hold only when both the source and detector are quiet.
+        // Allow both the guard sample and its high-pass reference.
+        let guard = crate::noise::denormal(0., u32::MAX);
+        let observed = if input.abs() > 2.0 * guard {
+            input
+        } else {
+            source
+        };
+        if pair.silence.advance(observed) > 0 {
+            let positive = pair.positive.rest(x, bank, settings.speed);
+            let negative = pair.negative.rest(-x, bank, settings.speed);
+            return x * (positive + negative) / settings.makeup;
+        }
+        let positive = pair.positive.track(x, bank, x > 0.0, settings.speed);
+        let negative = pair.negative.track(-x, bank, x <= 0.0, settings.speed);
         x * (positive + negative) / settings.makeup
     }
 }
