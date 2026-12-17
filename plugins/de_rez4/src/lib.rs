@@ -7,6 +7,7 @@ use airwindows_dsp::{
     Kernel, Precision,
     de_rez::{Clock, Stereo, Tone},
     math, noise,
+    stages::StereoSilence,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -14,6 +15,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Default)]
 struct State {
     filters: Stereo,
+    silence: StereoSilence,
     noise: noise::Stereo,
 }
 
@@ -32,20 +34,35 @@ impl Kernel<4> for State {
         let output = f64::from(output);
         let clock = Clock::new(f64::from(down_rez).powf(2.0 + scale));
         self.filters.prepare(&tone, clock.step > 0., left.len());
-        for (l, r) in left.iter_mut().zip(right) {
+        self.silence.visit(left, right, |l, r, quiet| {
+            let raw = [*l, *r];
             let dry = self.noise.input(*l, *r);
             let processed = self
                 .filters
-                .process(dry, &tone, |_, points, x| {
+                .process(raw, quiet, dry, &tone, |_, points, x| {
                     if clock.step > 0. {
                         points.advance(x, clock.step);
-                        points.interpolate(clock.trim) / clock.trim
+                        let mut reduced = points.interpolate(clock.trim);
+                        reduced.sample /= clock.trim;
+                        reduced
                     } else {
-                        0.
+                        Default::default()
                     }
                 })
                 .map(|x| x * output);
             [*l, *r] = self.noise.output_decorrelated(processed, precision);
-        }
+        });
+    }
+}
+
+#[test]
+fn repeated_short_gaps_release_bright_bassis_and_the_sample_clock() {
+    let flat = [1., 1., 0., 1.];
+    for (on, off) in [
+        ([1., 0., 0., 1.], flat),
+        ([1., 1., 0.5, 1.], flat),
+        ([0.25, 1., 0., 1.], [0., 1., 0., 1.]),
+    ] {
+        airwindows_validation::checks::assert_sparse_release::<State, _>(on, off);
     }
 }

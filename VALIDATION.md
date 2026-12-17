@@ -2,6 +2,23 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## DeRez filter and capture histories
+
+At 44.1 kHz, start with normalized controls of 1, 1, 0, 1 for DeRez4 and 1, 1, 0, 1, 0, 1 for DeRez5. Activate one stage as shown below. Send 1,024 frames at 0.125 on the left and −0.0625 on the right. Keep the right input constant and send zeros on the left. Switch the stage out for 1,023 frames and back in for one frame. Repeat for eight cycles, then leave it active for 512 frames. Measure the left peak in those last 512 frames.
+
+| Active controls | Bypass | Previous DeRez4 peak | Previous DeRez5 peak |
+| --- | --- | ---: | ---: |
+| Bright at 0 | Bright at 1 | 0.050520 | 0.089155 |
+| Bassis at 0.5 | Bassis at 0 | 0.193074 | 0.096537 |
+| DownRez at 0.25 or Derez at 0.25 with Trim at 0 | DownRez at 0 or Derez and Trim at 1 | 0.126953 | 0.125000 |
+
+The six double-precision peaks are now below 1.1e−7. The [raw kernel checks](validation/src/checks.rs) also require the earlier signal to remain after one and two cycles. The [native tests](validation/host/tests/recovery/de_rez.rs) use −0.125 on the right and compare that channel with a separate render at 44.1 and 192 kHz.
+
+- To check the **held input**, send two samples at 0.5 with DownRez at 1. Lower it to 0.01 and send zeros for 4,096 frames. After 128 frames at Bright 0 the output reaches 0.599376. Briefly enabling Bright once every 1,024 frames must preserve that level while the clock continues to supply the held sample.
+- To check the **capture interval**, start DeRez5 with a single 0.5 at Derez 0.25 and Trim 0. Bypass reduction between one-frame returns at Derez 0.875 and Trim 1. After eight cycles and a final 1,023-frame gap, send 0.25, 0.125 and 0. The previous first output was 0.264706. The first three outputs are now 0, 0.25 and 0.125 within 1e−6.
+
+In separate VST3 renders, 1,728 fixed-setting comparisons matched the previous build at both precisions. Automation with 1 to 2,048 frames between changes gave identical samples across 336 comparisons when split into blocks of at most 37 frames. With both inputs active, levels down to 1e−20 and up to 12.5 also matched the previous build.
+
 ## Tape and console histories
 
 ### Bias and head resonance

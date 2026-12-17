@@ -171,7 +171,7 @@ fn quiet_console_stages_retire_even_with_one_frame_returns() {
 
 // Keep the right input identical in a separate VST3 whose left
 // channel never goes quiet. Only the quiet side may change.
-fn quiet_side(
+pub(super) fn quiet_side(
     host: &mut Offline<'_>,
     live: &mut Vst3<'_>,
     params: &[f32],

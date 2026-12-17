@@ -87,6 +87,46 @@ pub fn assert_rate_decay<T: airwindows_dsp::Kernel<N>, const N: usize>(
     }
 }
 
+/// Reopen one filter or sample clock for a single frame during each
+/// 1,024-frame interval. Inspect the raw kernel before host conversion.
+///
+/// # Panics
+/// Panics if the active path is missing, audio is nonfinite, or an
+/// earlier input survives repeated bypass on the quiet side.
+pub fn assert_sparse_release<T: airwindows_dsp::Kernel<N>, const N: usize>(
+    on: [f32; N],
+    off: [f32; N],
+) {
+    use airwindows_dsp::Precision;
+    for precision in [Precision::Single, Precision::Double] {
+        for cycles in [1, 2, 8] {
+            let mut kernel = T::default();
+            let mut render = |controls: &[f32; N], input, frames| {
+                let mut left = [input; 1024];
+                let mut right = [-0.0625; 1024];
+                let (left, right) = (&mut left[..frames], &mut right[..frames]);
+                kernel.render(precision, 44_100., controls, left, right);
+                assert!(left.iter().chain(right.iter()).all(|x| x.is_finite()));
+                left.iter().map(|x| x.abs()).fold(0., f64::max)
+            };
+            render(&on, 0.125, 1024);
+            for _ in 0..cycles {
+                render(&off, 0., 1023);
+                render(&on, 0., 1);
+            }
+            let peak = render(&on, 0., 512);
+            if cycles <= 2 {
+                assert!(
+                    peak > 0.01,
+                    "{precision:?} {on:?} lost short tail at cycle {cycles}: {peak}"
+                );
+            } else {
+                assert!(peak < 1e-6, "{precision:?} {on:?} returned {peak}");
+            }
+        }
+    }
+}
+
 /// Bypass part of a cascade with brief returns to full depth. Check
 /// raw samples before a host can replace invalid output with silence.
 ///

@@ -153,7 +153,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 - **Compresaturator** keeps compressing at maximum Expand. A full 5,000-sample window now retires the oldest peak before overwriting it.
 - **LRConvolve3** lets the gate close after a loud trigger. A silent channel no longer produces a hiss when the other channel carries audio. **ADClip7** fades leftover bass when Enhance closes, including in Clips mode.
 - **DeBess and DeEss** clear residual audio when Filter or Freq closes. **DeBess** now follows the recent signal as Sharp narrows and widens. It also avoids rebuilding the whole detector history for each sample.
-- **DeRez4 and DeRez5** no longer replay old audio after a long pause in Bright, Bassis or sample-rate reduction. Slow sample holds remain active. DeRez5 takes the first new sample on time when reduction resumes.
+- **DeRez4 and DeRez5** could replay a sound when you brought Bright, Bassis or sample-rate reduction back in. The fix covers a long bypass and repeated brief changes during silence. A slow clock keeps the sample it is holding. DeRez5 takes the first new sample on time when reduction resumes.
 - **Air2 and Energy2** discard a band's old audio after 2,048 idle frames. A short pause still holds the band's response. This also covers changes between processing steps at high sample rates.
 - **AngleEQ**, **ChimeyGuitar**, **ChimeyGuitar2**, **PointyGuitar** and **PunchyGuitar** let residual audio decay on a silent channel even if brief cutoff changes keep reopening the filter. The other channel keeps its full response.
 - **DigitalBlack, PointyGuitar and PunchyGuitar** let a positive first attack open the gate. The two guitar effects also keep the noise floor low while a gate closes after a loud peak.
