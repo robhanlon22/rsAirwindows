@@ -2,6 +2,16 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Cabinet changes during silence
+
+The [envelope tests](validation/host/tests/native/envelopes.rs) compare a fixed setting with the same patch after changing CabSize or Color during a 512-frame gap. The old Cabs response differed by 0.000861 on sample 10 of the next note. BussColors4 differed by 0.000378 on sample 2. In both host precisions the differences are now below 0.000001. The level detector adjusts by the change in the mean of its history. It still discharges and limits once per processed sample.
+
+At 192 kHz Cabs updates once every four frames. A second test moves CabSize between updates and requires exactly the same output as a stationary control. The [Cabs unit tests](plugins/cabs/src/lib.rs) also compare the reconstruction against the original two integrators and read the last tap of the longest speaker after recording at zero Intense.
+
+## Cabs bass resonance
+
+With CabSize at zero and Intense, Rm Loud, OffAxis and Output at maximum, the signed VST3 produced a 0.01446 peak from silence at 44.1 kHz. A fixed DC correction could push a small negative value above zero. Both bass paths now use the same tapered correction as FathomFive. A separate test checks that the original correction is unchanged on larger signals. The [host regression](validation/host/tests/native/envelopes.rs) checks silence and opposite polarities below the slew limits at 44.1, 96 and 192 kHz in both precisions.
+
 ## Intermittent filter depth
 
 The [filter test](validation/host/tests/native/console_filters.rs) holds the right channel at 0.125 while the left goes quiet. It restores full depth for one frame every 1,025 frames. This restarts the 2,048-frame idle timer before it can clear the previous note. After 64 cycles ConsoleX3 could still return 0.134 through the low-pass or 0.073 through the high-pass. AngleFilter could reach 0.167 with its Poles control. AngleFilter and both versions of ConsoleX3 now stay below 0.000001 and pass the next note.

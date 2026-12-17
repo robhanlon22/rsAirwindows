@@ -248,3 +248,99 @@ fn a_desk_retires_the_first_sample_like_any_other() {
         }
     }
 }
+
+#[test]
+fn off_axis_cabs_stays_quiet_and_tracks_both_polarities() {
+    let mut p = load_small(find("Cabs"));
+    for rate in [44_100., 96_000., 192_000.] {
+        for process in [Vst3::process, Vst3::process_f32] {
+            p.reset();
+            let mut l = [0.; 1024];
+            let mut r = l;
+            process(&mut p, rate, &[0., 1., 1., 0., 1., 1.], &mut l, &mut r);
+            for sample in l.into_iter().chain(r) {
+                assert!(
+                    sample.abs() < 1e-7,
+                    "Cabs at {rate} Hz returned {sample} on silence"
+                );
+            }
+            // Below the slew limits the opposite input should produce
+            // the opposite output. Use both sides of the old DC step.
+            for x in [1e-8, 0.005, 0.025] {
+                p.reset();
+                l.fill(x);
+                r.fill(-x);
+                process(&mut p, rate, &[0., 0., 0., 0., 1., 1.], &mut l, &mut r);
+                for (a, b) in l.into_iter().zip(r) {
+                    assert!((a + b).abs() < 2e-7, "Cabs at {rate}, {x} gave {a} and {b}");
+                }
+                assert!(l.iter().any(|s| s.abs() > x * 0.1), "Cabs lost {x}");
+            }
+        }
+    }
+}
+
+#[test]
+fn changing_cabinet_during_silence_does_not_hold_an_old_level() {
+    // Keep the input above the noise guard. Only the cabinet used
+    // during the gap differs between the two renders.
+    const LOW: f64 = 1. / 1073741824.;
+    for (name, controls, index, other, frames, probe) in [
+        ("Cabs", &[0., 1., 0.33, 0., 0., 1.][..], 3, 1., 4, 0.1),
+        ("BussColors4", &[0.2, 0.75, 0.5, 1.], 0, 0.43, 3, 0.75),
+    ] {
+        let mut p = load_small(find(name));
+        for process in [Vst3::process, Vst3::process_f32] {
+            let mut run = |setting| {
+                p.reset();
+                process(
+                    &mut p,
+                    44_100.,
+                    controls,
+                    &mut [0.75; 4][..frames],
+                    &mut [0.75; 4][..frames],
+                );
+                let mut gap = controls.to_vec();
+                gap[index] = setting;
+                process(&mut p, 44_100., &gap, &mut [LOW; 512], &mut [LOW; 512]);
+                let mut l = [LOW; 64];
+                l[0] = probe;
+                let mut r = l;
+                process(&mut p, 44_100., controls, &mut l, &mut r);
+                [l, r]
+            };
+            let steady = run(controls[index]);
+            let switched = run(other);
+            for (a, b) in steady
+                .into_iter()
+                .flatten()
+                .zip(switched.into_iter().flatten())
+            {
+                assert!((a - b).abs() < 1e-6, "{name} expected {a}, got {b}");
+            }
+        }
+    }
+}
+
+#[test]
+fn cabs_size_automation_between_updates_does_not_touch_the_envelope() {
+    let mut p = load_small(find("Cabs"));
+    for process in [Vst3::process, Vst3::process_f32] {
+        let mut render = |change: bool| {
+            p.reset();
+            let mut input = [0., 1., 0.33, 0., 0., 1.];
+            let mut out = Vec::new();
+            for i in 0..512 {
+                // Four host frames per cabinet update. A size change on
+                // any of the first three should not rebalance the history.
+                input[3] = if change && i % 4 != 3 { 1. } else { 0. };
+                let mut l = [if i % 7 == 0 { 0.125 } else { -0.375 }];
+                let mut r = [0.125];
+                process(&mut p, 192_000., &input, &mut l, &mut r);
+                out.push([l[0], r[0]]);
+            }
+            out
+        };
+        assert_eq!(render(true), render(false));
+    }
+}

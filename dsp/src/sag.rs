@@ -39,6 +39,26 @@ impl<const N: usize> Envelope<N> {
         self.value + magnitude / divisor - retired / divisor - leak
     }
 
+    /// Rebalance a cabinet's history before the first sample at a new
+    /// window length. The old level already includes any discharge, so
+    /// adjust only by the difference in means. Apply the bounds and
+    /// the next discharge once, together with the incoming sample.
+    pub fn resize(&mut self, previous: usize, next: usize) {
+        if previous == 0 {
+            return;
+        }
+        let mean = |len: usize| {
+            let len = len.clamp(1, N);
+            let mut sum = 0.;
+            // The next write position immediately precedes the latest sample.
+            for age in 1..=len {
+                sum += self.levels[(self.cursor + age) % N];
+            }
+            sum / len as f64
+        };
+        self.value += mean(next) - mean(previous);
+    }
+
     /// Return the bounded envelope for one cabinet response.
     #[inline]
     pub fn response(&mut self, sample: f64, window: usize, leak: f64, limit: f64) -> f64 {
@@ -153,6 +173,37 @@ mod tests {
             check_envelope::<44>(width, 1e-6, 100.);
         }
         check_envelope::<4>(4, 0., 1.);
+    }
+
+    #[test]
+    fn cabinet_changes_preserve_discharge_and_retire_each_sample() {
+        const N: usize = 44;
+        let mut detector = Envelope::<N>::default();
+        let mut previous = 0;
+        let mut reference = [0.; N];
+        let mut prior_mean = 0.;
+        let mut expected = 0f64;
+        for i in 0..32 * N {
+            let width = [3, 34, 5, 44, 1, 9, 9, 4][i % 8];
+            let input = if i % 123 < 73 {
+                ((i * 13) % 31) as f64 / 32.
+            } else {
+                0.
+            };
+            if width != previous {
+                detector.resize(previous, width);
+                previous = width;
+            }
+            let level = detector.response(input, width, 1e-4, 0.4);
+            // Independently compute successive means of the complete
+            // input history, including passages longer than the buffer.
+            reference.rotate_right(1);
+            reference[0] = input;
+            let mean = reference[..width].iter().sum::<f64>() / width as f64;
+            expected = (expected + (mean - prior_mean) - 1e-4).clamp(0., 0.4);
+            prior_mean = mean;
+            assert!((level - expected).abs() < 1e-12, "frame {i}");
+        }
     }
 
     #[test]

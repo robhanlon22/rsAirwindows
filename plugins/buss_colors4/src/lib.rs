@@ -123,6 +123,7 @@ impl Channel {
 
 #[derive(Default)]
 struct State {
+    window: usize,
     channels: [Channel; 2],
     noise: noise::Stereo,
 }
@@ -138,6 +139,12 @@ impl Kernel<4> for State {
     ) {
         let &[color, input, output, wet] = params;
         let settings = Settings::new(rate, color, input, output);
+        if self.window != settings.window {
+            for channel in &mut self.channels {
+                channel.envelope.resize(self.window, settings.window);
+            }
+            self.window = settings.window;
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let processed = std::array::from_fn(|i| self.channels[i].process(dry[i], &settings));

@@ -471,7 +471,7 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         | "ZNotch" | "ZHighpass" | "ZBandpass" | "XRegion" | "ZRegion" | "ZRegion2"
         | "ZBandpass2" | "ZHighpass2" | "ZLowpass2" | "ZNotch2" | "LRConvolve3" | "BigAmp"
         | "FireAmp" | "GrindAmp" | "LeadAmp" | "LilAmp" | "MidAmp" | "CrickBass"
-        | "ZOutputStage" | "ZAcidLowpass" | "Dynamics3" | "ConsoleX3" => &[
+        | "ZOutputStage" | "ZAcidLowpass" | "Cabs" | "Dynamics3" | "ConsoleX3" => &[
             (
                 "inputSampleL = fpdL * 1.18e-17;",
                 "inputSampleL = fpdL * 1.18e-37;",

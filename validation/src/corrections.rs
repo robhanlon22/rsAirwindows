@@ -73,6 +73,51 @@ fn unique_offset(name: &str, source: &str, marker: &str) -> io::Result<usize> {
     }
 }
 
+fn correct_cabinet_bass(name: &str, source: &mut String) -> io::Result<()> {
+    for path in ["HeadBump", "HalfHeadBump"] {
+        for lane in ["AL", "AR", "BL", "BR"] {
+            let x = format!("iir{path}{lane}");
+            let positive = format!("if ({x} > 0) {x} -= dcblock;");
+            let negative = format!("if ({x} < 0) {x} += dcblock;");
+            let update = format!("{x} -= fmax(-dcblock, fmin(dcblock, {x}*0.5));");
+            replace(name, source, &positive, 1, &update)?;
+            replace(
+                name,
+                source,
+                &negative,
+                1,
+                &format!("if (fabs({x}) < 1.18e-23) {x}=0.0;"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+// The reference reads the mirrored C++ history directly, before either
+// side records the current sample. The existing loop handles the discharge.
+fn resize_envelope(name: &str, source: &mut String) -> io::Result<()> {
+    let span = match name {
+        "Cabs" => 10,
+        "BussColors4" => 44,
+        _ => return Ok(()),
+    };
+    let marker = format!("dL[gcount+{span}] = dL[gcount] =");
+    let update = format!(
+        r"if (offsetA != previousWindow && previousWindow != 0) {{
+        auto mean = [&](const double* history, int size) {{
+            double sum = 0.0;
+            for (int i=1; i<=size; ++i) sum += history[gcount+i];
+            return sum / size;
+        }};
+        controlL += mean(dL,offsetA) - mean(dL,previousWindow);
+        controlR += mean(dR,offsetA) - mean(dR,previousWindow);
+    }}
+    previousWindow = offsetA;
+    {marker}"
+    );
+    replace(name, source, &marker, 1, &update)
+}
+
 fn correct_filters(name: &str, source: &mut String) -> io::Result<()> {
     // Retain the small positive cutoff floor, but discharge stored energy
     // when the control is exactly zero. The cascades use alternating banks.
@@ -196,6 +241,10 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     ) {
         release_compressor(name, source)?;
     }
+    if name == "Cabs" {
+        correct_cabinet_bass(name, source)?;
+    }
+    resize_envelope(name, source)?;
     correct_filters(name, source)?;
     for &(old, new) in edits::for_processor(name) {
         replace(name, source, old, 1, new)?;
@@ -351,6 +400,7 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         // Prevent out-of-bounds writes even in the unmodified profile.
         "PunchyGuitar" => Some(("bip[bip_total][12]", "bip[bip_total][16]")),
         _ if profile.upstream => None,
+        "Cabs" | "BussColors4" => Some(("int gcount;", "int gcount; int previousWindow = 0;")),
         "Dynamics3" | "Dynamics3Mono" | "Dynamics4" | "Dynamics4Mono" => Some((
             "double bezComp[bez_total];",
             "double bezComp[bez_total]; bool detectorReady = false;",

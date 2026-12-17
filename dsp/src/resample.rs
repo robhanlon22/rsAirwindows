@@ -37,6 +37,15 @@ impl Interpolator {
         self.period as i32
     }
 
+    /// Call after configuring the clock and before advancing the block.
+    pub fn updates(&self, frames: usize) -> Updates {
+        Updates {
+            frames,
+            first: self.period - 1 - self.position,
+            period: self.period,
+        }
+    }
+
     /// Advance once per host frame. Supply one fresh frame on each wrap.
     #[inline]
     pub fn advance(&mut self) -> bool {
@@ -100,7 +109,8 @@ pub struct Updates {
 }
 
 impl Updates {
-    pub(crate) fn has_tick(self) -> bool {
+    /// True if the current block will reach at least one DSP update.
+    pub fn has_tick(self) -> bool {
         self.first < self.frames
     }
 
@@ -134,11 +144,7 @@ impl Updates {
 impl Smoothed {
     /// Call after configuring the clock and before advancing the block.
     pub fn updates(&self, frames: usize) -> Updates {
-        Updates {
-            frames,
-            first: self.clock.period - 1 - self.clock.position,
-            period: self.clock.period,
-        }
+        self.clock.updates(frames)
     }
 
     pub fn configure(&mut self, scale: f64) {
