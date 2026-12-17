@@ -2058,7 +2058,6 @@
       "Lowpass2",
       "Pear",
       "Pear2",
-      "SubTight",
       "ToTape7",
       "ToTape7Mono",
       "ToTape8",
@@ -2990,5 +2989,97 @@
       "kPlate240"
     ],
     "note": "At full Regen a sharp reversal of the input could leave a large DC offset. The offset now fades while the plate keeps ringing."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "SubTight"
+    ],
+    "note": "After a pause on one side, moving Steep back and forth no longer brings back a bass note on that side. The other channel can keep playing."
+  },
+  {
+    "records": [
+      "U014",
+      "U017"
+    ],
+    "effects": [
+      "ADT"
+    ],
+    "note": "Both delays settle on the same tap whether you move the control there or start there. A glide could leave the echo one sample early or change the timing of the next move."
+  },
+  {
+    "records": [
+      "U035"
+    ],
+    "effects": [
+      "Smooth"
+    ],
+    "note": "Turning Smooth all the way down or close to zero releases the gain reduction from the last passage."
+  },
+  {
+    "records": [
+      "U139"
+    ],
+    "effects": [
+      "Smooth"
+    ],
+    "note": "On a repeating sharp edge, a gain that falls below 1e−100 now goes to zero. This keeps the detector out of the range where tiny numbers can slow processing."
+  },
+  {
+    "records": [
+      "U161"
+    ],
+    "effects": [
+      "Preponderant"
+    ],
+    "note": "During a pause, tiny differences between channels no longer steer the balance of the three bands. A centered hit after silence stays centered."
+  },
+  {
+    "records": [
+      "U162",
+      "I016"
+    ],
+    "effects": [
+      "Recurve",
+      "curve"
+    ],
+    "note": "After a peak drives the gain almost to zero, quiet notes come back up on both channels. Ordinary gain reduction still holds through silence."
+  },
+  {
+    "records": [
+      "U162",
+      "I016"
+    ],
+    "effects": [
+      "curvemono"
+    ],
+    "note": "A peak that drives the gain almost to zero no longer leaves later notes faint. Each channel recovers on its own. Ordinary gain reduction still holds through silence."
+  },
+  {
+    "records": [
+      "U162",
+      "I016"
+    ],
+    "effects": [
+      "kPlateA",
+      "kPlateB",
+      "kPlateC",
+      "kPlateD"
+    ],
+    "note": "A hard hit could leave the whole plate quiet. A strong reflection could also leave one side faint. The input and both sides of the return now recover without bringing the old tail back up."
+  },
+  {
+    "records": [
+      "U162",
+      "I016"
+    ],
+    "effects": [
+      "kCathedral",
+      "kChamberAR"
+    ],
+    "note": "A strong reflection could leave one side of the reverb almost silent. Each side now recovers gradually as you play and faster once the tail fades."
   }
 ]
