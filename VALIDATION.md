@@ -2,6 +2,14 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Room size after silence
+
+The [room tests](validation/host/tests/native/delay_history.rs) send an impulse through a large room, set the room size to zero for 65,536 frames and restore it. At 44.1 kHz the old Chamber, Verbity and Verbity2 returned peaks near 0.375, 0.125 and 0.162 respectively. The updated plug-ins matched the unstruck instances in both VST3 precisions.
+
+Using the longest line for the whole room keeps short reflections available through quick changes. The first version, which aged each line independently, changed 36 standard renders. The shared span changed six, all in Verbity2. The [timing test](dsp/src/reverb/history.rs) compares with timestamps stored per slot. A separate signed build that tracked every tick matched the version that skips tracking at fixed settings over 68,004,000 frames at six rates.
+
+Chamber2 deliberately recalls stored audio when Thick returns to zero. Its existing signal path and Galactic’s Bigness behavior stay intact.
+
 ## Predelay after silence
 
 The [predelay test](validation/host/tests/native/delay_history.rs) strikes the first frame with zero predelay and regeneration, then processes 131,072 silent frames at 44.1 kHz. With the predelay open, the old plug-ins returned peaks from 0.008 to 0.018 compared with an unstruck instance. All six corrected outputs matched the controls in both VST3 precisions.

@@ -15,7 +15,11 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "kGuitarHall" => Some(|source| hall_delays(source, "kGuitarHall")),
         "BrightAmbience" => Some(bright_ambience),
         "BrightAmbience2" => Some(bright_ambience2),
-        "Verbity" => Some(|source| tone_filters(source, "Verbity")),
+        "Verbity" => Some(|source| {
+            tone_filters(source, "Verbity")?;
+            room_delays(source, "Verbity", 'L', "int(7607.0 * 1.87)")
+        }),
+        "Verbity2" => Some(|source| room_delays(source, "Verbity2", 'Y', "5003")),
         "Galactic" => Some(|source| galactic_taps(source, "Galactic")),
         "Galactic3" => Some(|source| galactic_taps(source, "Galactic3")),
         "GalacticVibe" => Some(|source| fractional_taps(source, "GalacticVibe", "M")),
@@ -29,7 +33,8 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
                 "highpass",
                 ["iirCL", "iirCR"].into_iter().map(String::from),
             )?;
-            tone_filters(source, "Chamber")
+            tone_filters(source, "Chamber")?;
+            room_delays(source, "Chamber", 'L', "19900")
         }),
         "FastDistance" => Some(|source| distance_steps(source, "FastDistance")),
         "FastDistance2" => Some(|source| distance(source, "FastDistance2", ['l', 'r'])),
@@ -76,6 +81,20 @@ fn record_delay(
             {marker}"
     );
     replace(name, source, &marker, 1, &record)
+}
+
+// All lines age at the pace of the longest possible line in the room.
+fn room_delays(source: &mut String, name: &str, last: char, longest: &str) -> io::Result<()> {
+    for line in 'A'..=last {
+        record_delay(
+            source,
+            name,
+            &line.to_string(),
+            &format!("delay{line}"),
+            longest,
+        )?;
+    }
+    Ok(())
 }
 
 fn galactic_taps(source: &mut String, name: &str) -> io::Result<()> {

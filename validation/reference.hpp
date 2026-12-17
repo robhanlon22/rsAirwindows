@@ -18,15 +18,15 @@
 struct DelayHistory {
     explicit DelayHistory(size_t span) : written(span) {}
 
-    template <typename T>
-    void record(int cursor, int delay, T* left, T* right) {
+    template <typename T, size_t N>
+    void record(int cursor, int delay, T (&left)[N], T (&right)[N]) {
         const size_t group = start / written.size();
         written.at(cursor) = group;
         if (cursor < delay) return;
         start += cursor + 1;
         const size_t next = start / written.size();
         if (next == group) return;
-        for (size_t i = 0; i < written.size(); ++i) {
+        for (size_t i = 0; i < std::min(N, written.size()); ++i) {
             if (written[i] + 1 < next) left[i] = right[i] = T();
         }
     }

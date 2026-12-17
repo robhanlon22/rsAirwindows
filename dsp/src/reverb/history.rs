@@ -1,0 +1,294 @@
+//! Retire abandoned ring slots without scanning or clearing the delay on an edit.
+
+use super::delay::{Forward, StereoDelay};
+
+type Frame = [f64; 2];
+
+/// Each trip around a forward line overwrites a prefix. Only the longest
+/// prefix in the current and previous buffer spans can still be audible.
+/// Count time at wrap, using the actual number of writes in the lap.
+#[derive(Debug, Default)]
+struct RecentWrites {
+    elapsed: usize,
+    longest: usize,
+    readable: usize,
+}
+
+impl RecentWrites {
+    #[inline]
+    fn push<T: Copy + Default>(
+        &mut self,
+        line: &mut Forward<T>,
+        input: T,
+        delay: usize,
+        span: usize,
+    ) -> T {
+        let cursor = line.write;
+        let output = line.push(input, delay);
+        if line.write == 0 {
+            self.wrap(cursor + 1, span);
+        } else if line.write >= self.readable {
+            return T::default();
+        }
+        output
+    }
+
+    #[inline]
+    fn wrap(&mut self, written: usize, span: usize) {
+        self.longest = self.longest.max(written);
+        self.elapsed += written;
+        if self.elapsed >= span {
+            self.elapsed -= span;
+            self.readable = std::mem::take(&mut self.longest);
+        } else {
+            self.readable = self.readable.max(written);
+        }
+    }
+}
+
+/// A forward delay that keeps recent samples through size changes but
+/// discards the abandoned end of a shortened ring. Fixed delays and rooms
+/// that intentionally recall those samples use [super::Delay] directly.
+#[derive(Debug)]
+pub struct VariableDelay<T> {
+    line: Forward<T>,
+    recent: RecentWrites,
+}
+
+impl<T: Copy + Default> VariableDelay<T> {
+    pub fn new(max_delay: usize) -> Self {
+        Self {
+            line: Forward::new(max_delay),
+            recent: RecentWrites::default(),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.line.reset();
+        self.recent = RecentWrites::default();
+    }
+
+    #[inline]
+    pub fn push(&mut self, input: T, delay: usize) -> T {
+        let span = self.line.samples.len();
+        self.recent.push(&mut self.line, input, delay, span)
+    }
+}
+
+/// History for rooms where a single control resizes a bank of delays.
+/// Use the longest line for the entire bank so moving a short reflection
+/// preserves the longer echoes it feeds. After a lap and two spans at one
+/// size, ordinary delay reads suffice until the next edit.
+#[derive(Debug)]
+pub struct RoomHistory<const ROWS: usize, const TAPS: usize> {
+    recent: [[RecentWrites; TAPS]; ROWS],
+    lengths: [[usize; TAPS]; ROWS],
+    size: Option<f64>,
+    ticks: usize,
+    remaining: usize,
+    span: usize,
+}
+
+impl<const ROWS: usize, const TAPS: usize> Default for RoomHistory<ROWS, TAPS> {
+    fn default() -> Self {
+        Self {
+            recent: std::array::from_fn(|_| std::array::from_fn(|_| RecentWrites::default())),
+            lengths: [[0; TAPS]; ROWS],
+            size: None,
+            ticks: 0,
+            remaining: 0,
+            span: 0,
+        }
+    }
+}
+
+impl<const ROWS: usize, const TAPS: usize> RoomHistory<ROWS, TAPS> {
+    /// Select the tracked path for the entire block on a size change.
+    /// Ignore edits between internal ticks, including at high host rates.
+    #[inline]
+    pub fn prepare(
+        &mut self,
+        size: f64,
+        updates: crate::resample::Updates,
+        delays: &[[StereoDelay; TAPS]; ROWS],
+        lengths: impl FnOnce(f64) -> [[usize; TAPS]; ROWS],
+    ) -> bool {
+        if !updates.has_tick() {
+            return false;
+        }
+        if self.size != Some(size) {
+            self.retune(delays, size, lengths(size));
+        }
+        let moving = self.remaining != 0;
+        let ticks = updates.count();
+        self.ticks = self.ticks.wrapping_add(ticks);
+        self.remaining = self.remaining.saturating_sub(ticks);
+        moving
+    }
+
+    fn retune(
+        &mut self,
+        delays: &[[StereoDelay; TAPS]; ROWS],
+        size: f64,
+        lengths: [[usize; TAPS]; ROWS],
+    ) {
+        if self.size.is_none() {
+            self.span = delays
+                .iter()
+                .flatten()
+                .map(|line| line.samples.len())
+                .fold(1, usize::max);
+        } else {
+            if self.remaining == 0 {
+                // Recover complete laps at the old size from the clock.
+                // Each line starts at slot one, with slot zero already silent.
+                for (r, row) in delays.iter().enumerate() {
+                    for (i, line) in row.iter().enumerate() {
+                        let lap = self.lengths[r][i] + 1;
+                        let elapsed =
+                            self.ticks.wrapping_add(1).wrapping_sub(line.write) % self.span;
+                        self.recent[r][i] = RecentWrites {
+                            elapsed,
+                            longest: if elapsed >= lap { lap } else { 0 },
+                            readable: lap,
+                        };
+                    }
+                }
+            }
+            self.remaining = 3 * self.span;
+        }
+        self.size = Some(size);
+        self.lengths = lengths;
+    }
+
+    /// Pass the result of [Self::prepare] as the same constant for every tap in a block.
+    #[inline]
+    pub fn push<const MOVING: bool>(
+        &mut self,
+        row: usize,
+        tap: usize,
+        line: &mut StereoDelay,
+        input: Frame,
+    ) -> Frame {
+        let length = self.lengths[row][tap];
+        if MOVING {
+            self.recent[row][tap].push(line, input, length, self.span)
+        } else {
+            line.push(input, length)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn growing_a_delay_keeps_recent_audio_but_discards_abandoned_slots() {
+        for pause in [1, 12] {
+            let mut line = VariableDelay::new(4);
+            line.push(0.0, 4);
+            line.push(1.0, 0);
+            for _ in 0..pause {
+                line.push(0.0, 0);
+            }
+            assert_eq!(line.push(0.0, 4), 0.0);
+            assert_eq!(line.push(0.0, 4), if pause == 1 { 1.0 } else { 0.0 });
+        }
+    }
+
+    #[test]
+    fn a_moving_delay_matches_the_write_time_of_each_slot() {
+        for capacity in 1..=29 {
+            let mut ring = VariableDelay::new(capacity - 1);
+            let mut written = vec![0; capacity];
+            let mut cursor = usize::from(capacity != 1);
+            let mut seed = 1_u32;
+            for time in 1..=8192 {
+                seed = seed.wrapping_mul(16_807);
+                let delay = seed as usize % capacity;
+                written[cursor] = time;
+                cursor = if cursor >= delay { 0 } else { cursor + 1 };
+                let actual = ring.push(time, delay);
+                let stamp = written[cursor];
+                if time - stamp < capacity {
+                    assert_eq!(actual, stamp);
+                } else if time - stamp >= 2 * capacity {
+                    assert_eq!(actual, 0);
+                } else {
+                    assert!(actual == 0 || actual == stamp);
+                }
+            }
+            ring.reset();
+            for _ in 0..capacity {
+                assert_eq!(ring.push(0, capacity - 1), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn room_changes_keep_recent_audio_and_match_per_slot_timestamps() {
+        // Include holds long enough to take the untracked path and edits
+        // between two ticks that must do nothing at all.
+        for rate in [1., 2., 4.] {
+            let mut clock = crate::resample::Interpolator::default();
+            clock.configure(rate);
+            let mut history = RoomHistory::default();
+            let mut delays = [[StereoDelay::new(17), StereoDelay::new(5)]];
+            let mut buffer = [[[0.0; 2]; 18]; 2];
+            let mut stamps = [[0; 18]; 2];
+            let mut cursor = [1; 2];
+            let mut ticks = 0;
+            let mut settled = false;
+            let mut moving_before = false;
+            for block in 0..500 {
+                let count = [1, 3, 7, 1, 32, 5, 2][block % 7];
+                let control = match block % 100 {
+                    0..=32 => 1.,
+                    33..=67 => 0.,
+                    _ => (block * 7 % 19) as f64 / 18.,
+                };
+                let lengths = |s| [[(17.0 * s) as usize, (5.0 * s) as usize]];
+                let updates = clock.updates(count);
+                let moving = history.prepare(control, updates, &delays, lengths);
+                if updates.has_tick() {
+                    settled |= moving_before && !moving;
+                    moving_before = moving;
+                }
+                for _ in 0..count {
+                    if !clock.advance() {
+                        continue;
+                    }
+                    let input = [ticks as f64 + 1., -(ticks as f64)];
+                    for (i, line) in delays[0].iter_mut().enumerate() {
+                        let w = cursor[i];
+                        buffer[i][w] = input;
+                        stamps[i][w] = (ticks + 1 - w) / 18;
+                        let next = if w >= lengths(control)[0][i] {
+                            0
+                        } else {
+                            w + 1
+                        };
+                        cursor[i] = next;
+                        let expected = if stamps[i][next] + 1 < (ticks + 2 - next) / 18 {
+                            [0.; 2]
+                        } else {
+                            buffer[i][next]
+                        };
+                        let actual = if moving {
+                            history.push::<true>(0, i, line, input)
+                        } else {
+                            history.push::<false>(0, i, line, input)
+                        };
+                        assert_eq!(
+                            actual, expected,
+                            "rate {rate}, block {block}, tick {ticks}, tap {i}"
+                        );
+                    }
+                    ticks += 1;
+                }
+            }
+            assert!(settled);
+        }
+    }
+}

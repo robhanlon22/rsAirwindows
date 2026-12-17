@@ -1,6 +1,6 @@
 //! Galactic and Chamber use the same three rows of four stereo delays.
 //! Their clocks, feedback routing and delay length mappings are distinct.
-use super::{StereoDelay, delay::fractional_tap, four::diffuse};
+use super::{RoomHistory, StereoDelay, delay::fractional_tap, four::diffuse};
 use std::{
     array,
     f64::consts::{FRAC_PI_2, TAU},
@@ -66,13 +66,43 @@ impl Tank {
     }
 
     pub fn process(&mut self, input: Frame, lengths: &Lengths, regen: f64) -> Frame {
+        self.process_lines(input, regen, |r, i, line, x| line.push(x, lengths[r][i]))
+    }
+
+    pub fn prepare_chamber(
+        &self,
+        history: &mut RoomHistory<3, 4>,
+        size: f64,
+        updates: crate::resample::Updates,
+        lengths: impl FnOnce(f64) -> Lengths,
+    ) -> bool {
+        history.prepare(size, updates, &self.stages, lengths)
+    }
+
+    pub fn process_chamber<const MOVING: bool>(
+        &mut self,
+        input: Frame,
+        regen: f64,
+        history: &mut RoomHistory<3, 4>,
+    ) -> Frame {
+        self.process_lines(input, regen, |r, i, line, x| {
+            history.push::<MOVING>(r, i, line, x)
+        })
+    }
+
+    fn process_lines(
+        &mut self,
+        input: Frame,
+        regen: f64,
+        mut push: impl FnMut(usize, usize, &mut StereoDelay, Frame) -> Frame,
+    ) -> Frame {
         let mut taps = self
             .feedback
             .map(|pair| array::from_fn(|ch| input[ch] + pair[ch] * regen));
         let mut output = [0.0; 2];
-        for (stage, row) in self.stages.iter_mut().zip(lengths) {
+        for (r, stage) in self.stages.iter_mut().enumerate() {
             for (i, delay) in stage.iter_mut().enumerate() {
-                taps[i] = delay.push(taps[i], row[i]);
+                taps[i] = push(r, i, delay, taps[i]);
             }
             for (ch, sample) in output.iter_mut().enumerate() {
                 let values = taps.map(|pair| pair[ch]);

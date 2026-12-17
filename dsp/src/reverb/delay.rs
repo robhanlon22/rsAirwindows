@@ -99,65 +99,6 @@ impl<T: Copy + Default> Forward<T> {
     }
 }
 
-/// Each trip around a forward line overwrites a prefix. Only the longest
-/// prefix in the current and previous buffer spans can still be audible.
-/// Count time at wrap, using the actual number of writes in the lap.
-#[derive(Debug, Default)]
-struct RecentWrites {
-    elapsed: usize,
-    longest: usize,
-    readable: usize,
-}
-
-impl RecentWrites {
-    #[inline]
-    fn wrap(&mut self, written: usize, span: usize) {
-        self.longest = self.longest.max(written);
-        self.elapsed += written;
-        if self.elapsed >= span {
-            self.elapsed -= span;
-            self.readable = std::mem::take(&mut self.longest);
-        } else {
-            self.readable = self.readable.max(written);
-        }
-    }
-}
-
-/// A forward delay that keeps recent samples through size changes but
-/// discards the abandoned end of a shortened ring. Fixed delays and rooms
-/// that intentionally recall those samples use [Forward] directly.
-#[derive(Debug)]
-pub struct VariableDelay<T> {
-    line: Forward<T>,
-    recent: RecentWrites,
-}
-
-impl<T: Copy + Default> VariableDelay<T> {
-    pub fn new(max_delay: usize) -> Self {
-        Self {
-            line: Forward::new(max_delay),
-            recent: RecentWrites::default(),
-        }
-    }
-
-    pub fn reset(&mut self) {
-        self.line.reset();
-        self.recent = RecentWrites::default();
-    }
-
-    #[inline]
-    pub fn push(&mut self, input: T, delay: usize) -> T {
-        let cursor = self.line.write;
-        let output = self.line.push(input, delay);
-        if self.line.write == 0 {
-            self.recent.wrap(cursor + 1, self.line.samples.len());
-        } else if self.line.write >= self.recent.readable {
-            return T::default();
-        }
-        output
-    }
-}
-
 impl Delay {
     #[inline]
     pub fn allpass(&mut self, input: f64, delay: usize, coefficient: f64) -> f64 {
@@ -265,49 +206,6 @@ mod tests {
         let offset = 254.0_f64.next_down();
         assert_eq!(fractional_tap(3, offset), (256, offset - 253.0));
         assert_eq!(fractional_tap(3, 254.0), (257, 0.0));
-    }
-
-    #[test]
-    fn growing_a_delay_keeps_recent_audio_but_discards_abandoned_slots() {
-        for pause in [1, 12] {
-            let mut line = VariableDelay::new(4);
-            line.push(0.0, 4);
-            line.push(1.0, 0);
-            for _ in 0..pause {
-                line.push(0.0, 0);
-            }
-            assert_eq!(line.push(0.0, 4), 0.0);
-            assert_eq!(line.push(0.0, 4), if pause == 1 { 1.0 } else { 0.0 });
-        }
-    }
-
-    #[test]
-    fn a_moving_delay_matches_the_write_time_of_each_slot() {
-        for capacity in 1..=29 {
-            let mut ring = VariableDelay::new(capacity - 1);
-            let mut written = vec![0; capacity];
-            let mut cursor = usize::from(capacity != 1);
-            let mut seed = 1_u32;
-            for time in 1..=8192 {
-                seed = seed.wrapping_mul(16_807);
-                let delay = seed as usize % capacity;
-                written[cursor] = time;
-                cursor = if cursor >= delay { 0 } else { cursor + 1 };
-                let actual = ring.push(time, delay);
-                let stamp = written[cursor];
-                if time - stamp < capacity {
-                    assert_eq!(actual, stamp);
-                } else if time - stamp >= 2 * capacity {
-                    assert_eq!(actual, 0);
-                } else {
-                    assert!(actual == 0 || actual == stamp);
-                }
-            }
-            ring.reset();
-            for _ in 0..capacity {
-                assert_eq!(ring.push(0, capacity - 1), 0);
-            }
-        }
     }
 
     #[test]

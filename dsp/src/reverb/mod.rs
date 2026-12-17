@@ -8,6 +8,7 @@ mod delay;
 pub mod four;
 pub mod galactic;
 pub mod hall;
+mod history;
 pub mod infinity;
 pub mod matrix;
 pub mod modulated;
@@ -21,7 +22,8 @@ pub mod wide;
 
 use std::array;
 
-pub use delay::{Delay, ReverseAllpass, StereoDelay, VariableDelay, reverse_index};
+pub use delay::{Delay, ReverseAllpass, StereoDelay, reverse_index};
+pub use history::{RoomHistory, VariableDelay};
 
 /// Delay lengths for stages A through Z in MV, PocketVerbs and NonlinearSpace.
 pub const STAGE_DELAYS: [usize; 26] = [

@@ -455,6 +455,46 @@ fn opening_a_room_predelay_cannot_replay_the_first_frame() {
 }
 
 #[test]
+fn resizing_a_room_after_silence_cannot_restore_the_last_note() {
+    for (name, controls, prime) in [
+        ("Chamber", &[1., 0., 0., 0., 1.][..], 61),
+        ("Verbity", &[1., 0., 0., 1.], 401),
+        ("Verbity2", &[1., 0., 0., 1.], 551),
+    ] {
+        let peak = recalled_note(name, 44_100., controls, 0, prime, 64);
+        assert!(peak < 1e-6, "{name} returned {peak} after a size change");
+    }
+}
+
+#[test]
+fn chamber2_thick_retains_the_glitch_echo() {
+    // The echo returns on frame 20,884 after the control change.
+    const RETURN: usize = 20_884;
+    const PAUSE: usize = 64;
+    // Chamber2 deliberately reopens old slots when Thick returns to zero.
+    let mut room = load_small(find("Chamber2"));
+    let mut left = [0.; 1024];
+    let mut right = left;
+    let echo = [1., 0., 0., 1.];
+    left[1000] = 1.;
+    room.process(44_100., &echo, &mut left, &mut right);
+    left.fill(0.);
+    right.fill(0.);
+    room.process(44_100., &echo, &mut left[..78], &mut right[..78]);
+    for block in 0..=PAUSE + RETURN / 1024 {
+        left.fill(0.);
+        right.fill(0.);
+        let params = if block < PAUSE {
+            [1., 0., 1., 1.]
+        } else {
+            echo
+        };
+        room.process(44_100., &params, &mut left, &mut right);
+    }
+    assert!((left[RETURN % 1024] - 1.5).abs() < 1e-6);
+}
+
+#[test]
 fn disintegrate_releases_dc_when_the_output_filter_closes() {
     for filter in [1., 0.999999] {
         let mut fx = load(find("Disintegrate"));
