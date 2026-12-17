@@ -736,6 +736,10 @@ fn clock(name: &str) -> &'static [Edit] {
     match name {
         "SoftClock" | "SoftClock2" | "SoftClock3" => &[
             (
+                "sinePos += inc;",
+                "if (inc < sqrt(std::numeric_limits<double>::min())) inc = 0.0; sinePos += inc;",
+            ),
+            (
                 "(beatMax*1.618033988749894)",
                 "(std::max(beatMax, 1)*1.618033988749894)",
             ),

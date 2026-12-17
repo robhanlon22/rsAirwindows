@@ -184,6 +184,11 @@ impl Clock {
         } else {
             self.increment *= p.decay;
         }
+        // A silent pulse can keep decaying inside either branch. Stop
+        // before the oscillator product can enter the subnormal range.
+        if self.increment < f64::MIN_POSITIVE.sqrt() {
+            self.increment = 0.0;
+        }
         self.phase += self.increment;
         if self.phase > std::f64::consts::TAU {
             self.phase -= std::f64::consts::TAU;
@@ -214,6 +219,41 @@ impl Clock {
         for (l, r) in left.iter_mut().zip(right) {
             let sample = (self.tick(t, &pulse) * 5.0).sin();
             [*l, *r] = self.noise.output_decorrelated([sample; 2], precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Clock, Pattern, Pulse, Timing};
+
+    #[test]
+    fn silent_pulses_come_to_rest_in_both_envelope_branches() {
+        let timing = Timing::new(44_100., 1., 0., 1.);
+        for boost in [0., 1.] {
+            let mut clock = Clock::default();
+            clock.pattern(
+                &timing,
+                Pattern {
+                    first: 1.,
+                    first_offset: 0.,
+                    accent_offset: 0.,
+                    swing: 0.,
+                    swagger: 0.,
+                },
+            );
+            let strike = Pulse::new(44_100., 0., 1., 0.75);
+            assert!(clock.tick(&timing, &strike) > 0.);
+            let silent = Pulse::new(44_100., 1., boost, 0.75);
+            for _ in 0..2_500_000 {
+                let sample = clock.tick(&timing, &silent);
+                assert!(!sample.is_subnormal() && !clock.increment.is_subnormal());
+                if clock.increment == 0. {
+                    break;
+                }
+            }
+            assert_eq!(clock.increment, 0.);
+            assert!(clock.phase > 0.);
         }
     }
 }

@@ -238,6 +238,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Slew4 | Each channel interpolates using its own filter depth. |
 | SoftClock3 | Recompute swing from Flavor each block, including blocks where the tempo is unchanged. |
 | SoftClock, SoftClock2 and SoftClock3 | Give Count zero a finite initial beat and remove the downbeat accent left by the previous Count. |
+| SoftClock, SoftClock2 and SoftClock3 | Stop the internal pitch increment before a silent pulse produces subnormal values. Leave the phase and dither sequence alone. |
 | StarChild and StarChild2 | Retune the taps only when the spacing or count changes. Preserve the original clock and the reset at the bottom of the pitch sweep. Use a 32,768-frame history for its full travel. |
 | Surge and SurgeMono | Use the persistent detector maximum through block boundaries. |
 | Texturize and TexturizeMS | Release both retained filter values after two consecutive silent samples on a channel, mid or side. Test for silence before injecting noise. |

@@ -284,6 +284,8 @@ Twelve reverbs now advance the right ZA and ZB delays once each. The fifth stage
 
 ### DSP maintenance
 
+- **SoftClock, SoftClock2 and SoftClock3** let a silent oscillator come to rest before it can produce subnormal values.
+
 - **kCyberCity, kRockstar and kRockstar2** change quiet reflection taps without clearing whole delay buffers in the audio callback. Their output and the timing of position changes stay the same.
 
 - Large processors clear their histories in place on reset. NonlinearSpace, Pop and ResEQ2 reserve only the delays their controls can reach. Flutter and ToTape6 share one clock across their two channels.
