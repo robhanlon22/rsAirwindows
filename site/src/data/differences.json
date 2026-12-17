@@ -2402,5 +2402,23 @@
       "CStrip2"
     ],
     "note": "After a long silence, both halves of the waveform recover their gain. One side used to stay quieter or take longer to recover."
+  },
+  {
+    "records": [
+      "U049"
+    ],
+    "effects": [
+      "Aura"
+    ],
+    "note": "Quick moves of Voicing or Dry/Wet could build up a loud tone even with silent input. The filter now reduces the stored vibration as the tuning changes."
+  },
+  {
+    "records": [
+      "U142"
+    ],
+    "effects": [
+      "Aura"
+    ],
+    "note": "With Voicing all the way up, you can turn Dry/Wet down for a pause and bring it back without hearing a high ring from the previous note."
   }
 ]

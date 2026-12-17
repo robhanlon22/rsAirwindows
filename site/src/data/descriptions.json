@@ -15,7 +15,7 @@
   "Apicolypse": "Adds API-style preamp color with separate controls for drive and clipping hardness.",
   "AtmosphereBuss": "Decodes a sum of Atmosphere channels with Console5 processing and distance cues.",
   "AtmosphereChannel": "Encodes individual tracks with a sense of acoustic distance before AtmosphereBuss.",
-  "Aura": "Softens highs through a resonant low-pass filter with adjustable voicing.",
+  "Aura": "Softens the high end with a resonant low-pass filter. Voicing sets how much of the upper register fades and Dry/Wet blends in the original attack.",
   "AutoPan": "Moves a sound across the stereo field with adjustable speed, phase and width.",
   "AverMatrix": "Layers moving averages to shape a wide band, with an inverted blend for cuts.",
   "Average": "Rolls off treble by averaging up to ten consecutive samples.",

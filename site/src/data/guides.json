@@ -15,7 +15,7 @@
   "Apicolypse": "Try it on a close snare mic. Set Persnlty to zero to hear the drive stage alone, then bring the response back in. Adjust Hardns and compare the first few milliseconds at matched level.",
   "AtmosphereBuss": "Put this first on a group fed by rsAtmosphereChannel tracks. Trim Input down on a busy percussion passage and listen for the point where the combined hits regain their sharp edges as the rate limiter eases off.",
   "AtmosphereChannel": "Put this last on a close microphone track feeding rsAtmosphereBuss. Compare a quiet stroke with a hard one as you adjust Input, listening for the way the processor rounds steep changes without adding a room tail.",
-  "Aura": "Play an electric piano chord with Dry/Wet at 1 and sweep Voicing around its midpoint. Listen for a ringing edge as the high notes soften, then bring the dry sound back until the attack is clear.",
+  "Aura": "Play a short electric piano chord with Dry/Wet at 1. Start with Voicing halfway up and turn it higher. Listen for a ringing edge as the top notes soften. Lower Dry/Wet until you hear the attack clearly, then listen to the space between chords.",
   "AutoPan": "Start a centered pad with Wide at zero and raise Rate until the pulse is clear. Phase at 0.5 moves both channels together like a tremolo, while either end of Phase makes them alternate.",
   "AverMatrix": "Start with Average at 3 taps. Raise Depth to repeat the smoothing, then widen Average on a drum fill to soften the transients. Move Inv/Wet below zero to subtract the smoothed signal and hear the attacks.",
   "Average": "Average at 1 uses just the current sample. Try 2 on a brittle hi-hat, then move toward 4 to soften more of the attack, using Dry/Wet to keep the original tick audible.",
