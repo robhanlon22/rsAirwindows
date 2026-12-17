@@ -52,7 +52,11 @@ The [native test](validation/host/tests/native/delay_history.rs) checks a smooth
 
 Desk4, TransDesk and TubeDesk wrote the first two frames to the same history slot at each wrap. Only one of the two levels would leave the detector. With two equal pulses one detector window apart, shifting one channel by a frame changed the second pulse by up to 0.0672 in Desk4, 0.00228 in TransDesk and 0.00023 in TubeDesk. The [native test](validation/host/tests/native/envelopes.rs) checks agreement within 0.000001 at startup and on two later wraps.
 
-These three effects and PowerSag now use one stereo history with independent levels. The [unit test](dsp/src/sag.rs) compares it with two mono detectors at every window length in a small ring, with a changing window and after resets. The supply still loses a fixed amount each frame. Changing the window does not recompute the accumulated level.
+These three effects and PowerSag now use one stereo history with independent levels. The [unit test](dsp/src/sag.rs) compares it with two mono detectors at every window length in a small ring, with a changing window and after resets. The supply still loses a fixed amount each frame. PowerSag and Desk4 account for changes in the averaging window before applying the next discharge. They keep the original weight of each recorded sample and exclude the one due to leave. TransDesk and TubeDesk keep their fixed windows.
+
+The [supply tests](validation/host/tests/native/envelopes.rs) compare the next note after a rest at two different window lengths. Previously a 0.125 probe fell from 0.12488 to 0.02345 in PowerSag and from 0.12476 to 0.05946 in Desk4. Each pair now agrees within 0.000001. A separate test puts the largest finite float at the first tap outside the new window. Including it even briefly used to change the next PowerSag output by 0.00108.
+
+Direct sums check all 4,096 history lengths around wrap. The two plug-ins store a stereo sum for each group of 64 frames. Each window measurement reads at most 64 sums and 63 individual frames. The C++ comparison reads each frame independently.
 
 ## Square roots and silent inputs
 
@@ -719,7 +723,7 @@ Of 5,700 optimized renders at five rates, 46 changed across kCosmos, OneCornerCl
 
 [PowerSag2](plugins/power_sag2/src/lib.rs) keeps a tree of stereo sums. Writing one frame updates 14 ancestors. A direct sum test checks every width from 1 to 16,384 before and after wrap. Storage rose from 256 to 512 KiB. In a local optimized benchmark at 192 kHz, alternating all controls between their endpoints took 0.88% of the available time for one-frame calls, up from 0.43%. For 32-frame calls the median was 0.39%, up from 0.15%.
 
-[BrassRider](plugins/brass_rider/src/lib.rs) now removes exactly what each reading added and limits gain at the output. A quiet probe of 0.001 after a dry passage previously returned −0.00262 with the detector disabled and the mix fully wet. It now stays below 0.0000001. PowerSag, Logical4, Cabs and BussColors4 use [leaky detectors](dsp/src/sag.rs) with their own window sizes and discharge rates. Inactive Logical4 stages continue to advance their clocks.
+[BrassRider](plugins/brass_rider/src/lib.rs) now removes exactly what each reading added and limits gain at the output. A quiet probe of 0.001 after a dry passage previously returned −0.00262 with the detector disabled and the mix fully wet. It now stays below 0.0000001. PowerSag, Logical4, Cabs and BussColors4 use [leaky detectors](dsp/src/sag.rs) with their own window sizes and discharge rates. When Ratio bypasses a Logical4 stage, the compressor gains and detectors hold. The supply records zero demand, retires the old sample and discharges on every frame. In the [host test](validation/host/tests/native/envelopes.rs), restoring full Ratio after 31,937 or 31,939 quiet frames previously gave 0.10971 or 0.14458 on the same gain lane. Both results now agree within 0.000001. At 192 kHz the longest delay is ten samples. Each stage stores only those ten readings per channel. The C++ reference retains its 499-sample rings.
 
 All four signal regressions failed before the changes and passed afterward. Only these six processors changed across 5,700 optimized renders. Every latency value matched. The 570-processor allocation test also passed during processing, automation and reset.
 
@@ -964,8 +968,8 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 492 | 3.6864e-11 | 526 | 4.8169e-8 |
-| Release | 472 | 6.4449e-10 | 525 | 4.8169e-8 |
+| Debug | 490 | 3.6864e-11 | 526 | 4.8169e-8 |
+| Release | 470 | 6.4449e-10 | 525 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 

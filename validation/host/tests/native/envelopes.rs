@@ -344,3 +344,101 @@ fn cabs_size_automation_between_updates_does_not_touch_the_envelope() {
         assert_eq!(render(true), render(false));
     }
 }
+
+#[test]
+fn changing_supply_depth_during_silence_releases_the_last_note() {
+    const LOW: f64 = 1. / 1073741824.;
+    for (name, start, index, warm, frames) in [
+        ("PowerSag", &[0.5, 0.][..], 1, 0.25, 4096),
+        ("Desk4", &[0., 0., 0.625, 0., 1., 1.], 3, 0.75, 2048),
+    ] {
+        let mut p = load_small(find(name));
+        for process in [Vst3::process, Vst3::process_f32] {
+            let mut run = |setting| {
+                p.reset();
+                process(&mut p, 44_100., start, &mut [warm], &mut [-warm]);
+                let mut gap = start.to_vec();
+                gap[index] = setting;
+                for _ in 0..frames / 1024 {
+                    process(&mut p, 44_100., &gap, &mut [LOW; 1024], &mut [-LOW; 1024]);
+                }
+                let mut l = [0.125];
+                let mut r = [-0.125];
+                process(&mut p, 44_100., start, &mut l, &mut r);
+                [l[0], r[0]]
+            };
+            for (a, b) in run(0.).into_iter().zip(run(1.)) {
+                assert!(
+                    a.abs() > 0.1 && (a - b).abs() < 1e-6,
+                    "{name} expected {a}, got {b}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn widening_power_sag_excludes_an_overload_at_the_retiring_tap() {
+    let mut p = load_small(find("PowerSag"));
+    for process in [Vst3::process, Vst3::process_f32] {
+        let mut run = |first| {
+            p.reset();
+            let low = 1. / 1073741824.;
+            process(
+                &mut p,
+                44_100.,
+                &[0.5, 0.],
+                &mut [first, low, low],
+                &mut [-first, -low, -low],
+            );
+            // At Speed 0.025 the window contains this frame and the two quiet ones.
+            let mut l = [0.25];
+            let mut r = [-0.25];
+            process(&mut p, 44_100., &[0.5, 0.025], &mut l, &mut r);
+            [l[0], r[0]]
+        };
+        for (a, b) in run(0.5).into_iter().zip(run(f64::from(f32::MAX))) {
+            assert!(a.abs() > 0.2 && (a - b).abs() < 1e-6, "{a} vs {b}");
+        }
+    }
+}
+
+#[test]
+fn inactive_logical4_stages_release_their_supply_history() {
+    const LOW: f64 = 1. / 1073741824.;
+    let mut p = load_small(find("Logical4"));
+    let mut gap = [LOW; 1024];
+    for process in [Vst3::process, Vst3::process_f32] {
+        for ratio in [0., 0.6] {
+            let mut run = |mut remaining: usize| {
+                p.reset();
+                let active = &[0., 1., 0., 0.5, 1.];
+                process(&mut p, 44100., active, &mut [0.75], &mut [0.75]);
+                while remaining > 0 {
+                    let n = remaining.min(gap.len());
+                    gap[..n].fill(LOW);
+                    process(
+                        &mut p,
+                        44100.,
+                        &[0., ratio, 0., 0.5, 1.],
+                        &mut gap[..n],
+                        &mut [LOW; 1024][..n],
+                    );
+                    remaining -= n;
+                }
+                let mut l = [0.75];
+                let mut r = l;
+                process(&mut p, 44100., active, &mut l, &mut r);
+                [l[0], r[0]]
+            };
+            // Same gain lane. Only the first probe could retire the
+            // original note a second time after 64 turns of the old ring.
+            for (a, b) in run(499 * 64 + 1).into_iter().zip(run(499 * 64 + 3)) {
+                assert!(
+                    a.abs() > 0.01 && (a - b).abs() < 1e-6,
+                    "ratio {ratio}: {a} vs {b}"
+                );
+            }
+        }
+    }
+}

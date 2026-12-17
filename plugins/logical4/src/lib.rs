@@ -7,7 +7,8 @@ use airwindows_dsp::{Kernel, Precision, math, noise, sag};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-const SPAN: usize = 499;
+// The longest supply window is floor(2.42 * 192000 / 44100).
+const SPAN: usize = 10;
 
 struct Response {
     retention: f64,
@@ -63,7 +64,7 @@ impl Detector {
 }
 
 struct Channel {
-    supply: sag::Supply<SPAN>,
+    supply: sag::Envelope<SPAN>,
     positive: Detector,
     negative: Detector,
     gains: [[f64; 2]; 2],
@@ -71,7 +72,7 @@ struct Channel {
 impl Default for Channel {
     fn default() -> Self {
         Self {
-            supply: sag::Supply::default(),
+            supply: sag::Envelope::default(),
             positive: Detector::default(),
             negative: Detector::default(),
             gains: [[1.0; 2]; 2],
@@ -79,16 +80,10 @@ impl Default for Channel {
     }
 }
 impl Channel {
-    fn reset(&mut self) {
-        self.supply.reset();
-        self.positive = Detector::default();
-        self.negative = Detector::default();
-        self.gains = [[1.0; 2]; 2];
-    }
     fn sag(&mut self, x: f64, delay: usize) -> f64 {
         let [[ap, an], [bp, bn]] = self.gains;
         let intensity = 0.0445556 - (ap + bp + an + bn) * 0.0033002236853241027;
-        self.supply.apply(x, delay, intensity)
+        self.supply.saturate(x, delay, intensity)
     }
     fn compress(&mut self, x: f64, other: &mut Channel, lane: usize, response: &Response) -> f64 {
         let (positive, pos_mix) = self.positive.follow(x, response.rate);
@@ -114,7 +109,7 @@ struct State {
 impl Kernel<5> for State {
     fn reset(&mut self) {
         for channel in self.stages.iter_mut().flatten() {
-            channel.reset();
+            *channel = Channel::default();
         }
         self.lane = 0;
         self.noise = noise::Stereo::default();
@@ -132,7 +127,7 @@ impl Kernel<5> for State {
         let drive = 10.0_f64.powf(-(f64::from(threshold) * 40.0 - 20.0) / 20.0);
         let output = 10.0_f64.powf((f64::from(makeup) * 40.0 - 20.0) / 20.0);
         let responses = Response::stages(speed, scale);
-        let delay = ((2.42 * scale) as usize).clamp(1, 498);
+        let delay = ((2.42 * scale) as usize).clamp(1, SPAN);
         let depth = ((f64::from(ratio * ratio) * 15.0 + 1.0).sqrt() - 1.0).clamp(0.0, 2.99999);
         let last = depth as usize;
         let blend = depth.fract();
@@ -154,7 +149,7 @@ impl Kernel<5> for State {
                 current = frame.map(|v| v / drive);
             }
             for channel in self.stages[last + 1..].iter_mut().flatten() {
-                channel.supply.skip();
+                channel.supply.skip(delay);
             }
             self.lane ^= 1;
             let processed = std::array::from_fn(|i| {
