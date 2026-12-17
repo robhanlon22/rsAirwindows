@@ -167,6 +167,23 @@ impl ReverseAllpass {
         self.next_prefix = 2;
     }
 
+    /// Discard all but the latest writes in a fixed delay. Reads descend
+    /// from the next write slot, so the retained samples are immediately
+    /// above it and may wrap through zero.
+    pub(super) fn retain_recent(&mut self, writes: usize) {
+        debug_assert_eq!(self.samples.len(), self.delay + 1);
+        if writes >= self.delay {
+            return;
+        }
+        let end = self.write + 1 + writes;
+        if end <= self.samples.len() {
+            self.valid_prefix = 0;
+            self.next_prefix = self.next_prefix.min(end);
+        } else {
+            self.valid_prefix = self.valid_prefix.min(end - self.samples.len());
+        }
+    }
+
     /// A length change preserves the prefix the head has yet to play.
     /// Setting the same length leaves the entire echo intact. A shorter ring
     /// can leave the write slot outside it until the next sample is stored.
@@ -270,6 +287,59 @@ mod tests {
         assert_eq!(line.allpass([0.0; 2], 1, 0.5), [0.75, -0.75]);
         assert_eq!(line.process([0.0; 2]), [2.0, -2.0]);
         assert_eq!(line.process([0.0; 2]), [3.0, -3.0]);
+    }
+
+    #[test]
+    fn retaining_recent_allpass_writes_matches_clearing_old_slots() {
+        for delay in 1..=31 {
+            for start in 0..=2 * delay + 1 {
+                for keep in 0..=delay + 1 {
+                    let mut line = ReverseAllpass::new(delay, delay);
+                    for i in 0..start {
+                        line.process([i as f64 + 1., 0.], 0.);
+                    }
+                    line.retain_recent(keep);
+                    for i in 0..=delay {
+                        let age = delay - i;
+                        let expected = if age > 0 && age <= start && age <= keep {
+                            (start + 1 - age) as f64
+                        } else {
+                            0.
+                        };
+                        assert_eq!(
+                            line.process([0.; 2], 0.),
+                            [expected, 0.],
+                            "delay {delay}, writes {start}, keep {keep}, age {age}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_trims_match_an_explicit_stereo_delay_with_feedback() {
+        for delay in 1..=31 {
+            let mut line = ReverseAllpass::new(delay, delay);
+            let mut history = vec![[0.; 2]; delay];
+            for i in 0..1024 {
+                if i % 7 < 2 {
+                    let keep = (13 * i + 3) % (delay + 1);
+                    line.retain_recent(keep);
+                    history[keep..].fill([0.; 2]);
+                }
+                let input = [(i % 11) as f64, -((i % 17) as f64)];
+                let delayed = history[delay - 1];
+                history.rotate_right(1);
+                history[0] = std::array::from_fn(|ch| input[ch] - delayed[ch] * 0.5);
+                let expected = std::array::from_fn(|ch| history[0][ch] * 0.5 + delayed[ch]);
+                assert_eq!(
+                    line.process(input, 0.5),
+                    expected,
+                    "delay {delay}, tick {i}"
+                );
+            }
+        }
     }
 
     #[test]

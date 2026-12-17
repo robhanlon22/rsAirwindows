@@ -3,10 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, noise,
-    reverb::mv::{Cascade, Settings},
-};
+use airwindows_dsp::{Kernel, noise, reverb::mv::Cascade};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -30,7 +27,7 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let settings = Settings::new(params);
+        let settings = self.cascade.prepare(params, left.len());
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let wet = self

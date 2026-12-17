@@ -114,7 +114,8 @@ impl Updates {
         self.first < self.frames
     }
 
-    pub(crate) fn count(self) -> usize {
+    /// Number of internal samples the configured clock will process in this block.
+    pub fn count(self) -> usize {
         self.frames.saturating_sub(self.first).div_ceil(self.period)
     }
 

@@ -129,6 +129,8 @@ The [rate-change tests](../VALIDATION.md#changing-the-sample-rate-and-the-reverb
 
 The [strip regressions](host/tests/recovery/filters.rs) use 1e−5 input on the left and −1e−5 on the right after 1,024 louder frames. Enable one filter every second or third frame, then leave it on. Compare one-frame calls with a 64-frame block. The [compressor test](host/tests/recovery/dynamics.rs) switches Compres on alternate frames. These checks exercise longer control sequences than the six C++ cases.
 
+The [MV and MV2 checks](host/tests/recovery/feedback.rs) count delay updates, including at 192 kHz. Compare 2,047 and 2,048 missed updates, repeated brief activations and an impulse after a silent lead-in. The [other reverb tests](host/tests/recovery/reverb.rs) check the first increase of Distnce in kRockstar2, then restore it after the tail has faded. They also switch PocketVerbs to Zarathu after Tiled, Room or Stretch. The 88.2 kHz PocketVerbs reference now changes Type after a stereo impulse. The [offline measurements](../VALIDATION.md#reverb-controls-and-retained-audio) give the full settings.
+
 ## Auditing behavior changes
 
 The [provenance ledger](PROVENANCE.md) groups related fixes across effects and distinguishes inherited defects, port regressions and deliberate changes. It lists the revisions covered and the evidence for each attribution.
@@ -300,7 +302,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | OneCornerClip | Keep each corner target until its threshold changes or the signal leaves that corner. Recognize unity gain and default Voicing at the control’s single precision. |
 | BrightAmbience3, MV, MV2 and PitchDelay | Save the original dry mix, then record exact zeros on a silent input. Keep real input, internal regeneration and output dither intact. |
 | PitchDelay | Calculate each channel's feedback gain at its record head using the last crossfade. |
-| PocketVerbs | Set all delays before the first sample. Subsequent Size changes retune one stage per frame without restarting the sweep. Clear the part of each delay already read only if its length changes. Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. |
+| PocketVerbs | Set all delays before the first sample. Subsequent Size changes retune one stage per frame without restarting the sweep. Clear the part of each delay already read only if its length changes. Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. Advance the oldest feedback tap of stage Z in all six modes so Zarathu receives the last three samples in order. |
 | Point | At center match both detector pairs, return the trimmed sample and pass exact dry audio at 0 dB. For expansion ratios above 2 use 4 minus 4 divided by the ratio. |
 | Desk4, TransDesk and TubeDesk | Advance the supply detector by one slot per sample, including the wrap. |
 | PowerSag and Desk4 | When the averaging window changes, subtract the old mean and add the retained samples at the new weight. Skip the usual retirement on this frame because the retained sum already excludes it. |

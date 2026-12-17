@@ -2,6 +2,46 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Reverb controls and retained audio
+
+These tests run offline. The measurements use double-precision VST3 at 44.1 kHz unless stated otherwise. Controls are normalized. The [native tests](validation/host/tests/recovery/reverb.rs) compare AU and VST3 at single precision and repeat the checks at double precision in VST3.
+
+### MV and MV2
+
+Start with Depth 0.04, Bright 1, Regen 0, Output 1 and Dry/Wet 1. Send a single 0.5 impulse on the left. Use zeros on the right and for all subsequent input. Lower Depth to zero, then restore it and measure the next 4,096 frames.
+
+| Time at zero Depth | Previous peak | Current peak |
+| --- | ---: | ---: |
+| 31 or 2,047 frames | 0.367806 | 0.367806 |
+| 2,048 or 131,072 frames | 0.367806 | 0 |
+| 64 intervals of 127 frames with one active frame after each | 0.367806 | 0 |
+
+A continuously bypassed delay expires after 2,048 missed updates. With shorter gaps, [the cascade](dsp/src/reverb/mv.rs) counts missed updates in groups of 2,048 and retains writes from the current group. A recent right impulse survives while an older left impulse disappears. In MV2 at 192 kHz the delay advances once every four host frames. [Check the boundary](validation/host/tests/recovery/feedback.rs) with 8,191 and 8,192 host frames. With Regen 1 during the entire test, the original input can still circulate. At 44.1 kHz after 131,072 frames at zero Depth its return peaked at 0.003587.
+
+For a separate damping test, change the starting Depth to 0.08 and Bright to zero. Keep Depth fixed. Raise Bright to 1 for 131,072 frames and return it to zero. The first sample previously measured 0.059964. The peak now stays below 1e−7. A shorter test reopens the damper while the delay still holds the impulse and verifies the echo arrives on time.
+
+### PocketVerbs
+
+Use Size 0, Gating 0 and Dry/Wet 1. Send a left impulse of 0.5 in Room, then two zeros in Chamber and 65,536 zeros in Room. Switch to Zarathu and measure the next 16,384 frames. The left peak fell from 0.00103012 at index 10,760 to 0.000000144. The [processor test](plugins/pocket_verbs/src/lib.rs) checks all six modes. The C++ comparison sends 0.5 on the left and −0.25 on the right at 88.2 kHz with 32,768 zeros in Room after Chamber and 12,288 in Zarathu.
+
+### kRockstar2
+
+Set Regen to zero, Positin to 0.75 and both Distnce and Dry/Wet to 1. For the input length below, send 0.25 on the left for the first half and 0.125 for the second, with −0.125 on the right throughout. Send zeros with Distnce at zero for 135,168 frames. Restore Distnce and measure the left peak over 8,192 frames.
+
+| Rate | DownRez | Input frames | Previous peak | Current peak |
+| --- | ---: | ---: | ---: | ---: |
+| 44.1 kHz | 1 | 2,048 | 0.04665563 | 0.00000184 |
+| 44.1 kHz | 0.5 | 32,768 | 0.05843975 | 0.00000085 |
+| 192 kHz | 0.5 | 32,768 | 0.03251242 | 0.00000241 |
+
+The [two filter banks](plugins/k_rockstar2/src/lib.rs) run at different rates. After 2,048 bypassed frames they resume from the running average. During repeated short changes, active time offsets bypass time. To test this at 192 kHz and DownRez 0.5, replace the long gap above with 128 zeros at Distnce 0, then repeat 2,047 frames at zero and one at 1 for 64 cycles. The left peak in the next 16,384 frames fell from 0.01713338 to 0.00000241.
+
+### First use and fixed settings
+
+An intermediate build counted frames before the first use of a stage and included the time between DownRez updates at either end of a gap. With DownRez 0.5 at 44.1 kHz, the [first distance change](validation/host/tests/recovery/reverb.rs) gave a peak of 0.077937 after a short gap. It now matches the earlier 0.104267. In MV and MV2, putting 1,024 zero frames before the first impulse changed the result after 25 intervals of 127 bypassed updates and one active update. Both starts now give 0.367806.
+
+All four plug-ins matched the preceding build in 4,512 fixed-setting VST3 renders of 8,192 stereo frames each. Use both precisions at 44.1, 48, 88.2, 96, 176.4 and 192 kHz. Include the defaults, each control endpoint, all six PocketVerbs modes, six depths with full regeneration and six paired DownRez and Distnce settings. Compare offset impulses, two tones, an overload followed by silence and constant ±1e−12.
+
 ## Alternating filters in EQ, CStrip and CStrip2
 
 Run these tests offline at 44.1 kHz. The table gives absolute peaks over the 64 frames after the final control change in double-precision VST3. Use normalized controls with the other settings at their defaults.
@@ -1447,7 +1487,7 @@ The optimized Rust comparison against `67f84392c` found exactly 70 differences i
 
 The [reference harness](validation/README.md) uses deterministic seeds and initialized histories. It builds the original C++ in temporary test hosts with the documented corrections. Peak error is the largest absolute difference in sample value across both channels. An exact effect matched every sample in every tested case.
 
-Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 21,134,011 stereo frames. The single profile covers 3,240 cases and 20,284,392 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
+Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 21,174,607 stereo frames. The single profile covers 3,240 cases and 20,324,988 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|

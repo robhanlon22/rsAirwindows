@@ -2,7 +2,10 @@
 //! lower rate and interpolates before mixing with the full-rate dry signal.
 
 use super::{ReverseAllpass, STAGE_DELAYS};
+use crate::stages::{Depth, HISTORY_FRAMES};
 use std::array;
+
+const STAGES: usize = STAGE_DELAYS.len();
 
 type Frame = [f64; 2];
 
@@ -16,7 +19,7 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn new(&[depth, bright, regen, output, wet]: &[f32; 5]) -> Self {
+    fn new(&[depth, bright, regen, output, wet]: &[f32; 5]) -> Self {
         // Depth adds stages from the short end. Both 26 and 27 run the
         // entire cascade, but only 27 can damp the longest delay.
         let depth = (f64::from(depth) * 27.0) as usize;
@@ -49,7 +52,8 @@ fn feedback_level(regen: f64) -> f64 {
 
 #[derive(Debug)]
 pub struct Cascade {
-    stages: [Stage; STAGE_DELAYS.len()],
+    stages: [Stage; STAGES],
+    clock: Suspensions,
     feedback: Frame,
 }
 
@@ -57,6 +61,7 @@ impl Default for Cascade {
     fn default() -> Self {
         Self {
             stages: STAGE_DELAYS.map(Stage::new),
+            clock: Suspensions::default(),
             feedback: [0.0; 2],
         }
     }
@@ -68,11 +73,22 @@ impl Cascade {
             stage.reset();
         }
         self.feedback = [0.0; 2];
+        self.clock = Suspensions::default();
+    }
+
+    /// Count actual delay updates. MV2 can receive a control change
+    /// that ends before the next update, including at a new sample rate.
+    pub fn prepare(&mut self, params: &[f32; 5], ticks: usize) -> Settings {
+        let settings = Settings::new(params);
+        if ticks > 0 {
+            self.clock.advance(&mut self.stages, &settings, ticks);
+        }
+        settings
     }
 
     pub fn process(&mut self, input: Frame, settings: &Settings) -> Frame {
         let mut frame = array::from_fn(|ch| (input[ch] + self.feedback[ch]).sin());
-        // Skipped all-passes and bypassed dampers retain their history.
+        // Increasing Depth adds longer delays before the short ones.
         for (index, stage) in self
             .stages
             .iter_mut()
@@ -87,6 +103,80 @@ impl Cascade {
         // Feedback comes from the encoded signal before output gain.
         self.feedback = frame.map(|x| settle(x * settings.feedback));
         frame.map(|x| (x * settings.gain).clamp(-1.0, 1.0).asin())
+    }
+}
+
+/// Count missed updates on changes to Depth. A single brief gap
+/// freezes the line. Repeated short gaps can otherwise postpone one
+/// echo indefinitely, even if the stage runs for a frame between gaps.
+#[derive(Debug, Default)]
+struct Suspensions {
+    tick: usize,
+    active: usize,
+    lines: [Pause; STAGES],
+    dampers: Depth<STAGES>,
+}
+
+impl Suspensions {
+    fn advance(&mut self, stages: &mut [Stage; STAGES], settings: &Settings, ticks: usize) {
+        let previous = STAGES - self.active;
+        let first = settings.first_active;
+        if first > previous {
+            for pause in &mut self.lines[previous..first] {
+                pause.stop(self.tick);
+            }
+        } else if first < previous {
+            for (pause, stage) in self.lines[first..previous]
+                .iter_mut()
+                .zip(&mut stages[first..previous])
+            {
+                pause.resume(self.tick, stage);
+            }
+        }
+        self.active = STAGES - first;
+        self.tick = self.tick.wrapping_add(ticks);
+        let count = STAGES.saturating_sub(settings.first_damped);
+        self.dampers
+            .advance(count, ticks, |i| stages[STAGES - 1 - i].previous = [0.; 2]);
+    }
+}
+
+#[derive(Debug, Default)]
+struct Pause {
+    edge: usize,
+    skipped: usize,
+    written: usize,
+}
+
+impl Pause {
+    fn stop(&mut self, now: usize) {
+        let elapsed = now.wrapping_sub(self.edge);
+        self.written = self.written.saturating_add(elapsed);
+        self.edge = now;
+    }
+
+    fn resume(&mut self, now: usize, stage: &mut Stage) {
+        let gap = now.wrapping_sub(self.edge);
+        self.edge = now;
+        // Only stop() can add writes. On the first activation there
+        // is no saved audio and the time since reset is not a bypass.
+        if self.written == 0 {
+            return;
+        }
+        if gap >= HISTORY_FRAMES {
+            stage.reset();
+            self.skipped = 0;
+            self.written = 0;
+        } else {
+            self.skipped += gap;
+            if self.skipped >= HISTORY_FRAMES {
+                // Everything written before this window has missed at
+                // least 2,048 updates. Keep the more recent writes.
+                stage.line.retain_recent(self.written);
+                self.written = 0;
+                self.skipped -= HISTORY_FRAMES;
+            }
+        }
     }
 }
 
@@ -148,32 +238,132 @@ mod tests {
     }
 
     #[test]
-    fn bypass_freezes_both_the_delay_and_the_damper() {
-        let active = Settings::new(&[0.08, 0.0, 0.0, 1.0, 1.0]);
-        let bypass = Settings::new(&[0.0, 0.0, 0.0, 1.0, 1.0]);
+    fn a_brief_bypass_freezes_both_the_delay_and_the_damper() {
+        let params = [0.08, 0., 0., 1., 1.];
         let mut uninterrupted = Cascade::default();
+        let active = uninterrupted.prepare(&params, 2200);
         let mut paused = Cascade::default();
+        let start = paused.prepare(&params, 1);
+        let input = [0.5, -0.25];
+        assert_eq!(
+            paused.process(input, &start),
+            uninterrupted.process(input, &active)
+        );
+        let bypass = paused.prepare(&[0., 0., 0., 1., 1.], 31);
+        for _ in 0..31 {
+            paused.process([-0.75, 0.6], &bypass);
+        }
+        let resumed = paused.prepare(&params, 2199);
         let mut heard_echo = false;
-        for tick in 0..2200 {
-            if tick == 1 {
-                for _ in 0..31 {
-                    paused.process([-0.75, 0.6], &bypass);
-                }
-            }
-            let input = if tick == 0 { [0.5, -0.25] } else { [0.0; 2] };
-            let expected = uninterrupted.process(input, &active);
-            assert_eq!(paused.process(input, &active), expected);
-            heard_echo |= tick > 2 && expected[0] != 0.0;
+        for tick in 1..2200 {
+            let expected = uninterrupted.process([0.; 2], &active);
+            assert_eq!(paused.process([0.; 2], &resumed), expected);
+            heard_echo |= tick > 2 && expected[0] != 0.;
         }
         assert!(heard_echo);
+    }
+
+    const ONE_STAGE: [f32; 5] = [0.04, 1., 0., 1., 1.];
+
+    fn bypass(cascade: &mut Cascade, ticks: usize) {
+        let bypass = cascade.prepare(&[0., 1., 0., 1., 1.], ticks);
+        for _ in 0..ticks {
+            cascade.process([0.; 2], &bypass);
+        }
+    }
+
+    #[test]
+    fn a_delay_expires_only_after_missing_the_full_hold() {
+        for (gap, expected) in [(2047, (0.5_f64.sin() * 0.75).asin()), (2048, 0.)] {
+            let mut cascade = Cascade::default();
+            let start = cascade.prepare(&ONE_STAGE, 1);
+            cascade.process([0.5, 0.], &start);
+            bypass(&mut cascade, gap);
+            let resumed = cascade.prepare(&ONE_STAGE, 2088);
+            for _ in 0..2087 {
+                assert_eq!(cascade.process([0.; 2], &resumed), [0.; 2]);
+            }
+            assert_eq!(
+                cascade.process([0.; 2], &resumed),
+                [expected, 0.],
+                "gap {gap}"
+            );
+        }
+    }
+
+    #[test]
+    fn silence_before_the_first_delay_update_cannot_shift_its_expiry() {
+        let render = |lead| {
+            let mut cascade = Cascade::default();
+            bypass(&mut cascade, lead);
+            let start = cascade.prepare(&ONE_STAGE, 1);
+            cascade.process([0.5, 0.], &start);
+            for _ in 0..25 {
+                bypass(&mut cascade, 127);
+                let active = cascade.prepare(&ONE_STAGE, 1);
+                cascade.process([0.; 2], &active);
+            }
+            let resumed = cascade.prepare(&ONE_STAGE, 2088);
+            (0..2088)
+                .map(|_| cascade.process([0.; 2], &resumed))
+                .collect::<Vec<_>>()
+        };
+        let expected = render(0);
+        for lead in [512, 1024, 2047, 2048] {
+            for (i, (a, b)) in expected.iter().zip(render(lead)).enumerate() {
+                assert_eq!(*a, b, "lead {lead}, tick {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn sparse_updates_keep_a_recent_impulse_but_discard_an_older_one() {
+        let mut cascade = Cascade::default();
+        let start = cascade.prepare(&ONE_STAGE, 1);
+        cascade.process([0.5, 0.], &start);
+        for i in 0..64 {
+            bypass(&mut cascade, 127);
+            let active = cascade.prepare(&ONE_STAGE, 1);
+            cascade.process([0., if i == 47 { -0.25 } else { 0. }], &active);
+        }
+        // The right impulse has advanced 17 slots, including its write.
+        let resumed = cascade.prepare(&ONE_STAGE, 4096);
+        for i in 0..4096 {
+            let expected = if i == 2088 - 17 {
+                (-0.25_f64.sin() * 0.75).asin()
+            } else {
+                0.
+            };
+            assert_eq!(
+                cascade.process([0.; 2], &resumed),
+                [0., expected],
+                "tick {i}"
+            );
+        }
+    }
+
+    #[test]
+    fn enabling_damping_after_a_long_gap_keeps_the_active_delay() {
+        let mut cascade = Cascade::default();
+        let settings = cascade.prepare(&[0.08, 0., 0., 1., 1.], 1);
+        cascade.process([0.5, -0.25], &settings);
+        let bright = cascade.prepare(&[0.08, 1., 0., 1., 1.], 2048);
+        for _ in 0..2048 {
+            cascade.process([0.; 2], &bright);
+        }
+        let resumed = cascade.prepare(&[0.08, 0., 0., 1., 1.], 40);
+        for _ in 0..39 {
+            assert_eq!(cascade.process([0.; 2], &resumed), [0.; 2]);
+        }
+        assert_ne!(cascade.process([0.; 2], &resumed), [0.; 2]);
     }
 
     #[test]
     fn depth_selects_a_suffix_and_only_full_depth_can_damp_every_stage() {
         for depth in 0..=27 {
             let control = ((depth as f32 + 0.5) / 27.0).min(1.0);
-            let settings = Settings::new(&[control, 0.0, 0.0, 1.0, 1.0]);
             let mut cascade = Cascade::default();
+            let settings = cascade.prepare(&[control, 0.0, 0.0, 1.0, 1.0], 1);
             cascade.process([0.5, -0.25], &settings);
             for (index, stage) in cascade.stages.iter().enumerate() {
                 let stage_number = STAGE_DELAYS.len() - index;

@@ -3,10 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, noise,
-    reverb::mv::{Cascade, Settings},
-};
+use airwindows_dsp::{Kernel, noise, reverb::mv::Cascade};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -32,9 +29,10 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let settings = Settings::new(params);
         self.interpolation
             .configure(airwindows_dsp::math::scale(sample_rate));
+        let ticks = self.interpolation.updates(left.len()).count();
+        let settings = self.cascade.prepare(params, ticks);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             if self.interpolation.advance() {
