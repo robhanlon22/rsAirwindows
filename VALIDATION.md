@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Reverb filter bypass
+
+The [room filter test](validation/host/tests/native/delay_history.rs) feeds kCathedral4 and kGuitarHall2 a steady signal at 0.25, raises Filter to maximum for 131,072 silent frames and then lowers it. With Regen at zero, the old peaks after reopening were 0.061 and 0.123. Even a one-frame return every 1,024 frames left peaks of 0.016 and 0.053. Both versions of the test now stay below 0.000001 in both precisions at 44.1 kHz.
+
+[Filter tests](dsp/src/reverb/render.rs) cover the restart boundary at 2,048 reverb ticks and verify that a silent channel can release without changing the active channel. All 10,157,496 frames in the fixed-setting comparison matched the previous build.
+
 ## Timing and silence in the three SoftClocks
 
 The [clock tests](validation/host/tests/native/clock.rs) start the three clocks at 120 BPM with the tone off until one frame before the two-second mark. The numbers below give the onset relative to that last quiet frame. The correct index is 1 in both precisions. Before the fix, rounding each period up and restarting it at zero lost the remainder on every pulse.
