@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 225 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 226 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
-Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #89](https://github.com/robhanlon22/rsAirwindows/pull/89) and the [modulation and reverb fixes](https://github.com/robhanlon22/rsAirwindows/tree/be6f9c710f075206a71387cc62ee32c7916a8e44). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
+Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #90](https://github.com/robhanlon22/rsAirwindows/pull/90) and the [reflection and predelay changes](https://github.com/robhanlon22/rsAirwindows/tree/a833337f052f81d816cacbd75c85c23c77b55a93). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
 | Upstream (U) | 137 | The failure mechanism appears in the inherited algorithm or implementation. |
-| Port (P) | 56 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
+| Port (P) | 57 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 17 | Intermediate revisions introduced eleven processor errors, two control conversion errors, two host errors and two tooling errors. |
 | Intentional (I) | 15 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **210 defect families**. The 73 port findings span 12 processor changes, 11 shared API issues, 32 host integration issues and 18 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **211 defect families**. The 74 port findings span 12 processor changes, 12 shared API issues, 32 host integration issues and 18 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## How to read a record
 
@@ -29,7 +29,7 @@ Keep these IDs stable. If a later investigation changes an attribution, record t
 
 ## Since the first 79 pull requests
 
-The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78c09adb5058ac5619ce8d567bc43234b82/validation/PROVENANCE.md) attributed 198 defect families. [PR #85](https://github.com/robhanlon22/rsAirwindows/pull/85) added six more. [PR #87](https://github.com/robhanlon22/rsAirwindows/pull/87) added five. [PR #88](https://github.com/robhanlon22/rsAirwindows/pull/88) extended three existing families. The reverb work added one timing defect. The [validation record](../VALIDATION.md) gives the test inputs and measurements.
+The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78c09adb5058ac5619ce8d567bc43234b82/validation/PROVENANCE.md) attributed 198 defect families. [PR #85](https://github.com/robhanlon22/rsAirwindows/pull/85) added six more. [PR #87](https://github.com/robhanlon22/rsAirwindows/pull/87) added five. [PR #88](https://github.com/robhanlon22/rsAirwindows/pull/88) extended three existing families. [PR #90](https://github.com/robhanlon22/rsAirwindows/pull/90) added one timing defect. The next delay review added one Rust API issue. The [validation record](../VALIDATION.md) gives the test inputs and measurements.
 
 | IDs | Evidence |
 | --- | --- |
@@ -67,6 +67,15 @@ The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78
 | U137 | [GalacticVibe’s C++ tap](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/GalacticVibe/GalacticVibeProc.cpp#L44-L51) rounds the sum of the cursor and offset when they are very close to an integer. The [three-frame test](https://github.com/robhanlon22/rsAirwindows/blob/be6f9c710f075206a71387cc62ee32c7916a8e44/validation/host/tests/native/modulation.rs#L5) plays one impulse twice in the old version. |
 | U044 | Opening a [predelay](https://github.com/robhanlon22/rsAirwindows/blob/be6f9c710f075206a71387cc62ee32c7916a8e44/validation/host/tests/native/delay_history.rs#L443) or [enlarging a room](https://github.com/robhanlon22/rsAirwindows/blob/be6f9c710f075206a71387cc62ee32c7916a8e44/validation/host/tests/native/delay_history.rs#L458) could read an abandoned slot after a long silence. This is the same mechanism as in TapeDelay. |
 | I015 | The [per-slot comparison](https://github.com/robhanlon22/rsAirwindows/blob/be6f9c710f075206a71387cc62ee32c7916a8e44/dsp/src/reverb/history.rs#L230) checks the chosen retention period. Chamber2 [keeps its deliberate recall](https://github.com/robhanlon22/rsAirwindows/blob/be6f9c710f075206a71387cc62ee32c7916a8e44/validation/host/tests/native/delay_history.rs#L470) when Thick returns to zero. |
+
+### Early reflections and predelay after PR #90
+
+| IDs | Evidence |
+| --- | --- |
+| U044, I015 | The same abandoned slots could return in the [three Ultralight predelays](https://github.com/robhanlon22/rsAirwindows/blob/a833337f052f81d816cacbd75c85c23c77b55a93/validation/host/tests/native/delay_history.rs#L498), [MatrixVerb and Reverb](https://github.com/robhanlon22/rsAirwindows/blob/a833337f052f81d816cacbd75c85c23c77b55a93/validation/host/tests/native/delay_history.rs#L510) and [five rooms with moving early reflections](https://github.com/robhanlon22/rsAirwindows/blob/a833337f052f81d816cacbd75c85c23c77b55a93/validation/host/tests/native/delay_history.rs#L521). A [per-slot model](https://github.com/robhanlon22/rsAirwindows/blob/a833337f052f81d816cacbd75c85c23c77b55a93/dsp/src/reverb/history.rs#L249) checks the shared retention interval for arbitrary reads. |
+| P057 | The [previous Rust delay](https://github.com/robhanlon22/rsAirwindows/blob/0a265ce90dce88e39a292c8e2c358a9f1354edee/dsp/src/reverb/ultralight.rs#L14-L30) indexed past its single slot with zero maximum delay. The [regression](https://github.com/robhanlon22/rsAirwindows/blob/a833337f052f81d816cacbd75c85c23c77b55a93/dsp/src/reverb/ultralight.rs#L269) covers construction and reset. No shipping processor requested that maximum. |
+
+The [quiet position test](https://github.com/robhanlon22/rsAirwindows/blob/a833337f052f81d816cacbd75c85c23c77b55a93/dsp/src/reverb/matrix.rs#L247) covers the cost of clearing a buffer in kCyberCity and both kRockstar versions. The new code preserves the audio and quiet threshold. This performance change adds no defect to the count.
 
 ## Resolved attributions
 

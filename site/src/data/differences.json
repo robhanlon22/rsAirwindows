@@ -2217,5 +2217,42 @@
       "Verbity2"
     ],
     "note": "Enlarging the room after a long silence no longer brings back an earlier note."
+  },
+  {
+    "records": [
+      "U044",
+      "I015"
+    ],
+    "effects": [
+      "Ultralight",
+      "Ultralight2",
+      "Ultralight3"
+    ],
+    "note": "Turning Predlay back up after a long pause no longer repeats a note from before the pause."
+  },
+  {
+    "records": [
+      "U044",
+      "I015"
+    ],
+    "effects": [
+      "MatrixVerb",
+      "Reverb"
+    ],
+    "note": "Returning to a larger room after silence no longer brings back a note from the previous setting."
+  },
+  {
+    "records": [
+      "U044",
+      "I015"
+    ],
+    "effects": [
+      "kAlienSpaceship",
+      "kCathedral5",
+      "kGuitarHall2",
+      "kStation",
+      "kWoodRoom"
+    ],
+    "note": "Returning Positin to an earlier setting after a long rest no longer repeats the last reflection."
   }
 ]
