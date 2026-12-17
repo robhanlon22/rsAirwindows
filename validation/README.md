@@ -105,7 +105,7 @@ At 96 kHz, ADT starts at 1, 0.95, 1, 0, 0.5 and 0.5. A Delay moves to its maximu
 
 At 48 kHz, the three Console5 servos get 3,200 frames at opposite levels of +4 and −4 followed by silence. Each case lasts 8,559 frames. Infinity and Infinity2 get opposite peaks of ±8 at frames 0 and 129 with the smallest room, Damping off and full wet gain. BrightAmbience2 gets a small impulse before Length starts switching. ADT changes Headrm on silence. Echojam starts at full Regen on silence. Channel5 mutes a repeating pattern of positive and negative pairs. Dark and Beam get one coarse step on the left and silence on the right.
 
-At 48 kHz, BrightAmbience3 receives digital silence with Start at 0.006, Length at 0.326 and Feedback at maximum. MV and MV2 get silence at zero Depth and full Regen. The [feedback tests](host/tests/recovery/feedback.rs) also check a real note, a quiet channel and a change of feedback during a rest.
+At 48 kHz, BrightAmbience3 receives digital silence with Start at 0.006, Length at 0.326 and Feedback at maximum. MV and MV2 get silence at zero Depth and full Regen. The [feedback tests](host/tests/recovery/feedback.rs) also check nonzero input, a quiet channel and a feedback change during silence.
 
 Two longer checks use the native plug-ins directly. The [room tests](host/tests/recovery/reverb.rs) alternate Damping in three-frame blocks, then check short and long Size changes with regeneration off in Infinity2. The [quantizer tests](host/tests/recovery/quantization.rs) repeat a six-sample waveform for 196,608 frames, switch bit depth, return from bypass and check that the other channel can still pass an impulse. The [raw tests](../dsp/src/quantize.rs) also check the error before any host conversion.
 
@@ -123,7 +123,7 @@ The comparator rejects mismatched defaults, nonfinite samples and absolute error
 
 Keep these signals disconnected from audio hardware. Each processor’s [overload test](src/checks/overload.rs) feeds an impulse, sustained overload, alternating signs up to the largest finite float, silence and a quiet probe. The unconverted kernel output must remain finite as the block size, controls and sample rate change. A quiet probe can expose invalid values left in a filter or detector.
 
-`cargo xtask verify both` repeats the sequence at each fixed test rate. It checks the kernel before conversion and compares the bits from the actual AU and VST3 outputs with the expected host samples. An output above full scale is valid. A finite double too large for the float output becomes silence only on that path. The ordinary audio comparison still rejects float overflow. Separate processor tests check for sustained offsets, growth on silence and stale notes where the intended behavior is known.
+`cargo xtask verify both` repeats the sequence at each fixed test rate. It checks the kernel before conversion and compares the bits from the actual AU and VST3 outputs with the expected host samples. An output above full scale is valid. A finite double too large for the float output becomes silence only on that path. The ordinary audio comparison still rejects float overflow. Separate processor tests check for sustained offsets, growth on silence and stale audio where the intended behavior is known.
 
 The [rate-change tests](../VALIDATION.md#changing-the-sample-rate-and-the-reverb-clock) separate direct DSP transitions from native host negotiation. Alternate short blocks on the raw kernels, keeping their histories. The signed VST3 verifier instead tries to change setup on an active component and checks that it rejects the request without disturbing the stream. Each C++ comparison still starts a fresh instance at its target rate.
 
@@ -225,7 +225,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | FathomFive | Reduce the DC correction to half the remaining amplitude as each channel approaches zero. |
 | DubSub and DubCenter | Apply signed outputs to both paths in DubSub. Limit each bass and sub phase above magnitude 2, decay toward zero without crossing it and fade all 26 filter memories and six phases together as the gate closes. |
 | DustBunny | The double path reads both masks from float words and uses the original float correction divisor. |
-| SubTight | Halve the retained bass history for each stage added when Steep increases. The new input has a separate trim. Limit the bass feedback weight to 1 and retire inactive stages after a long bypass or a sustained rest on that channel. |
+| SubTight | Halve the retained bass history for each stage added when Steep increases. The new input has a separate trim. Limit the bass feedback weight to 1 and retire inactive stages after a long bypass or sustained silence on that channel. |
 | Golem and Wider | Write both microphones in Golem and the side in Wider on every frame, including zero offset. |
 | Ultralight, Ultralight2 and Ultralight3 | Retain recent predelay writes, including those in the three all-passes, for the current and previous spans of the longest line. Fixed room delays use their original signal path. |
 | MatrixVerb and Reverb | Apply the shared write span to the predelay, all-pass reads and both taps of each moving delay. Left and right keep their separate modulation phases. |
@@ -295,7 +295,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | OneCornerClip | Keep each corner target until its threshold changes or the signal leaves that corner. Recognize unity gain and default Voicing at the control’s single precision. |
 | BrightAmbience3, MV, MV2 and PitchDelay | Save the original dry mix, then record exact zeros on a silent input. Keep real input, internal regeneration and output dither intact. |
 | PitchDelay | Calculate each channel's feedback gain at its record head using the last crossfade. |
-| PocketVerbs | Set all delays before the first sample. Subsequent Size changes retune one stage per frame without restarting the sweep. Clear the played suffix of each delay only if its length changes. Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. |
+| PocketVerbs | Set all delays before the first sample. Subsequent Size changes retune one stage per frame without restarting the sweep. Clear the part of each delay already read only if its length changes. Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. |
 | Point | At center match both detector pairs, return the trimmed sample and pass exact dry audio at 0 dB. For expansion ratios above 2 use 4 minus 4 divided by the ratio. |
 | Desk4, TransDesk and TubeDesk | Advance the supply detector by one slot per sample, including the wrap. |
 | PowerSag and Desk4 | When the averaging window changes, subtract the old mean and add the retained samples at the new weight. Skip the usual retirement on this frame because the retained sum already excludes it. |
