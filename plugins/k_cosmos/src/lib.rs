@@ -164,8 +164,8 @@ impl Room {
         self.feedback = Feedback::default();
     }
 
-    fn reflect(&mut self, input: Frame, block: &Block) -> Frame {
-        let delayed = self.predelay.process(input, block.predelay);
+    fn reflect(&mut self, input: Frame, block: &Block, frame: usize) -> Frame {
+        let delayed = self.predelay.process_at(input, block.predelay, frame);
         let early = self.early.process(delayed.map(|x| [x; 5])).map(sum);
         let [l, r] = self.filter.process(early, &block.filter);
         let attenuation = (self.feedback.level * 1e-5 + l.abs() + r.abs()) * 3e-5;
@@ -228,13 +228,15 @@ impl Kernel<6> for State {
             regen_max: (1.0 - (1.0 - f64::from(regen)).powf(3.0)) * 0.000321,
         };
         let wet = f64::from(wet);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        let start = self.room.predelay.begin_block(left.len());
+        for (i, (l, r, ramp)) in ramp::frames(left, right).enumerate() {
             let dry = self.noise.input(*l, *r);
             let step = ramp.between_or_hold(previous, target);
             let pair = [dry[0] + self.previous[0], dry[1] + self.previous[1]];
             self.previous = dry;
             if let Some(input) = self.clock.accumulate(pair, step, 1.0, reset) {
-                self.clock.push(self.room.reflect(input, &block));
+                self.clock
+                    .push(self.room.reflect(input, &block, start.wrapping_add(i)));
             }
             let frame = self.clock.interpolate(1.0, 0.125);
             let output = std::array::from_fn(|ch| frame[ch] * wet + dry[ch] * (1.0 - wet));
@@ -246,6 +248,41 @@ impl Kernel<6> for State {
 #[cfg(test)]
 mod tests {
     use super::{EarlyFilter, Feedback, Filter, diffuse_five};
+
+    #[test]
+    fn a_slow_glide_keeps_an_active_predelay_tap() {
+        use super::{Kernel, Precision, State};
+        for precision in [Precision::Single, Precision::Double] {
+            for start in [29_998, 29_999] {
+                let mut state = State::default();
+                let mut block = |derez, frames, hit| {
+                    let mut left = vec![0.; frames];
+                    let mut right = left.clone();
+                    if hit {
+                        left[29_798] = 0.125;
+                    }
+                    state.render(
+                        precision,
+                        44_100.,
+                        &[0., derez, 1., 1., 1., 1.],
+                        &mut left,
+                        &mut right,
+                    );
+                    left.into_iter()
+                        .chain(right)
+                        .map(f64::abs)
+                        .fold(0., f64::max)
+                };
+                block(1., start, true);
+                // The low frame lands either on the ordinary wrap or one
+                // frame later. Neither move skips a single delay slot.
+                block(0., 1, false);
+                block(1., 32_768, false);
+                let peak = block(1., 32_768, false);
+                assert!((0.0038..0.0039).contains(&peak), "{peak}");
+            }
+        }
+    }
 
     #[test]
     fn early_filter_starts_two_network_ticks_after_an_impulse() {

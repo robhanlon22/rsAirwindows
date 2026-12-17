@@ -71,10 +71,8 @@ impl Kernel<3> for State {
                 let output = self.reflect(dry.map(|sample| sample / trim), sustain);
                 self.interpolation.push(output);
             }
-            let mut wet = self.interpolation.frame();
-            if period > 1 {
-                wet = self.tail.process(wet);
-            }
+            let wet = self.interpolation.frame();
+            let wet = self.tail.smooth_interpolated(wet, period);
             [*l, *r] = self
                 .noise
                 .output(mix.mix(wet.map(|sample| sample * gain), dry), precision);

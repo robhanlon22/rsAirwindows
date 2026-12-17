@@ -38,3 +38,12 @@ impl Kernel<1> for State {
         }
     }
 }
+
+#[test]
+fn rate_changes_let_an_impulse_die_away() {
+    use airwindows_validation::checks::assert_rate_decay;
+    let controls = [1.];
+    for low in [1, 2] {
+        assert_rate_decay::<State, _>(&controls, [(44_100, low), (192_000, 1)], 1e-6);
+    }
+}

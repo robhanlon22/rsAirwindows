@@ -42,6 +42,50 @@ pub fn check_storage(desc: &Descriptor, measure: impl FnOnce(&mut dyn FnMut())) 
     });
 }
 
+/// Alternate two short blocks after one stereo impulse. Measure the
+/// second half of the response inside the kernel, before host conversion.
+///
+/// # Panics
+/// Panics on a nonfinite sample, an inaudible impulse or a tail above
+/// the calling filter's bound.
+pub fn assert_rate_decay<T: airwindows_dsp::Kernel<N>, const N: usize>(
+    controls: &[f32; N],
+    schedule: [(u32, usize); 2],
+    tail_limit: f64,
+) {
+    use airwindows_dsp::Precision;
+    for precision in [Precision::Single, Precision::Double] {
+        let mut kernel = T::default();
+        let mut blocks = schedule.map(|(rate, n)| (f64::from(rate), vec![0.; n], vec![0.; n]));
+        let mut peak = 0.0_f64;
+        let mut tail = 0.0_f64;
+        for cycle in 0..192 {
+            for (index, (rate, left, right)) in blocks.iter_mut().enumerate() {
+                // Stay above the denormal guard on both sides of the hit.
+                left.fill(1e-20);
+                right.fill(1e-20);
+                if cycle == 0 && index == 0 {
+                    left[0] = 0.125;
+                    right[0] = 0.125;
+                }
+                kernel.render(precision, *rate, controls, left, right);
+                for &sample in left.iter().chain(right.iter()) {
+                    assert!(sample.is_finite(), "{precision:?} cycle {cycle}: {sample}");
+                    peak = peak.max(sample.abs());
+                    if cycle >= 96 {
+                        tail = tail.max(sample.abs());
+                    }
+                }
+            }
+        }
+        assert!(peak > 1e-4, "{precision:?}: no impulse response");
+        assert!(
+            tail < tail_limit,
+            "{precision:?} {schedule:?} tail {tail}, peak {peak}"
+        );
+    }
+}
+
 fn bundle_directory(format: &str) -> PathBuf {
     std::env::var_os("RSAIRWINDOWS_BUNDLES")
         .map_or_else(

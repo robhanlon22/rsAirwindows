@@ -6,6 +6,10 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **CreamCoat, kBeyond, kCathedral3, kCathedral4, kCosmos, kGuitarHall, kPlate140 and kPlate240** keep recent reflections when you change processing resolution. Raising it after a long pause no longer brings an old hit back through the predelay or bass path.
+
+- **Reverb, Console7, ConsoleH, MackEQ, Mackity, PurestConsole2 and SmoothEQ3** carry filter state safely between sample rates in the Rust processors. Repeated rate changes could turn one hit or even silence into a growing signal. **kChamberAR, kCathedral, ClearCoat and CloudCoat** also drop stale samples when the rate changes.
+
 - **Smooth** releases the reduction from a previous passage when you turn Smooth down to zero or close to it. **Preponderant** keeps a centered first hit from shifting sideways after silence.
 
 - **ADT** settles on the same delay tap whether you glide there or start there. **SubTight** drops old bass in the quiet channel when you move Steep repeatedly across a stage boundary.
@@ -381,6 +385,8 @@ These processors now report the one sample they hold for clipping or quantizatio
 - **Edge, the ConsoleX and ConsoleX2 filters, SmoothEQ, SmoothEQ2, BiquadNonLin, BiquadStack, Parametric, Baxandall2, PitchDelay, TapeDelay2, Isolator2 and Preponderant** constrain stored filter energy during rapid retuning. Paired filter values scale together to preserve their ratio.
 
 ### Host behavior
+
+- **VST3** rejects a new processing setup while the component is active. A host must deactivate before changing sample rate, precision or maximum block size. A rejected request leaves playback and latency unchanged.
 
 - **VST3** keeps a future automation point even if the host later fails to return its queue. Each queue's ID and length are read once per call. Entirely wet buffers skip the final bypass scan.
 

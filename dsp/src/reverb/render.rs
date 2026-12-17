@@ -1,7 +1,7 @@
 //! Fixed-step and fractional-rate reverbs. The delay network runs only when
 //! the input accumulator fills. Interpolate its three latest stereo outputs
 //! at the host rate, retaining the fractional phase across block boundaries.
-use super::{Clock, Early, FirstTap, PhaseReset, Resampler, Tail, VariableDelay};
+use super::{Clock, CompensatedDelay, Early, FirstTap, PhaseReset, Resampler, Tail};
 
 #[derive(Debug, Default)]
 pub struct Interpolator {
@@ -20,11 +20,25 @@ impl Interpolator {
         buffers: [&mut [f64]; 2],
         mut network: impl FnMut([f64; 2]) -> [f64; 2],
     ) {
+        self.render_at(rate, gain, wet, precision, buffers, |_, input| {
+            network(input)
+        });
+    }
+
+    fn render_at(
+        &mut self,
+        rate: &Clock,
+        gain: f64,
+        wet: f64,
+        precision: crate::Precision,
+        buffers: [&mut [f64]; 2],
+        mut network: impl FnMut(usize, [f64; 2]) -> [f64; 2],
+    ) {
         let [left, right] = buffers;
-        for (l, r) in left.iter_mut().zip(right) {
+        for (offset, (l, r)) in left.iter_mut().zip(right).enumerate() {
             let dry = self.noise.input(*l, *r);
             if let Some(input) = self.sampler.accumulate(dry, rate) {
-                self.sampler.push(network(input));
+                self.sampler.push(network(offset, input));
             }
             let output = self.sampler.interpolate(rate, gain);
             let mixed = std::array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet));
@@ -199,9 +213,17 @@ impl PredelayedRoom {
         let rate = Clock::fixed(derez, sample_rate);
         let regen = regeneration(regen);
         let length = Predelay::length(predelay, &rate);
-        self.sampler
-            .render(&rate, gain, f64::from(mix), precision, buffers, |input| {
-                let input = self.predelay.process(input, length);
+        let start = self.predelay.begin_block(buffers[0].len());
+        self.sampler.render_at(
+            &rate,
+            gain,
+            f64::from(mix),
+            precision,
+            buffers,
+            |offset, input| {
+                let input = self
+                    .predelay
+                    .process_at(input, length, start.wrapping_add(offset));
                 self.room.process(
                     input,
                     regen,
@@ -209,31 +231,55 @@ impl PredelayedRoom {
                     FirstTap::Signed,
                     &mut filter,
                 )
-            });
+            },
+        );
     }
 }
 
 const PREDELAY: usize = 15000;
 #[derive(Debug)]
-pub struct Predelay(VariableDelay<[f64; 2]>);
+pub struct Predelay {
+    delay: CompensatedDelay<[f64; 2]>,
+    frames: usize,
+}
 
 impl Default for Predelay {
     fn default() -> Self {
-        Self(VariableDelay::new(PREDELAY))
+        Self {
+            delay: CompensatedDelay::new(PREDELAY),
+            frames: 0,
+        }
     }
 }
 
 impl Predelay {
     pub fn reset(&mut self) {
-        self.0.reset();
+        self.delay.reset();
+        self.frames = 0;
     }
 
     pub fn length(control: f32, rate: &Clock) -> usize {
         (f64::from(PREDELAY as f32 * control) * rate.step) as usize
     }
 
+    /// Render one tick at full resolution. For a variable clock, report
+    /// elapsed host frames with [Self::begin_block] and [Self::process_at].
     pub fn process(&mut self, input: [f64; 2], length: usize) -> [f64; 2] {
-        self.0.push(input, length)
+        // A single tank update at full resolution takes two host frames.
+        let at = self.begin_block(2).wrapping_add(1);
+        self.process_at(input, length, at)
+    }
+
+    /// Starting host frame for this block, even if the tank never ticks.
+    pub fn begin_block(&mut self, count: usize) -> usize {
+        let first = self.frames.wrapping_add(1);
+        self.frames = self.frames.wrapping_add(count);
+        first
+    }
+
+    /// Process a tank tick at its host frame, measured from [Self::begin_block].
+    pub fn process_at(&mut self, input: [f64; 2], length: usize, frame: usize) -> [f64; 2] {
+        self.delay.push(input, length, frame)
     }
 }
 
@@ -305,6 +351,19 @@ impl Accumulator {
 pub struct Average([f64; 2]);
 
 impl Average {
+    /// Keep the latest wet sample even at the direct rate. When
+    /// interpolation resumes the other half must come from this block
+    /// or the one immediately before it.
+    #[inline]
+    pub fn smooth_interpolated(&mut self, input: [f64; 2], period: i32) -> [f64; 2] {
+        if period > 1 {
+            self.process(input)
+        } else {
+            self.0 = input;
+            input
+        }
+    }
+
     #[inline]
     pub fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
         let previous = std::mem::replace(&mut self.0, input);
@@ -314,8 +373,16 @@ impl Average {
 
 #[cfg(test)]
 mod tests {
-    use super::PearChain;
+    use super::{Average, PearChain};
     use crate::stages::HISTORY_FRAMES;
+
+    #[test]
+    fn resuming_interpolation_uses_the_last_direct_sample() {
+        let mut average = Average::default();
+        assert_eq!(average.smooth_interpolated([0.5, -0.5], 2), [0.25, -0.25]);
+        assert_eq!(average.smooth_interpolated([0.25, -0.25], 1), [0.25, -0.25]);
+        assert_eq!(average.smooth_interpolated([0.; 2], 2), [0.125, -0.125]);
+    }
 
     #[test]
     fn a_brief_bypass_preserves_a_live_filter_until_the_timeout() {

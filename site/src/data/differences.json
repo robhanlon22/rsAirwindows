@@ -2179,14 +2179,10 @@
       "I015"
     ],
     "effects": [
-      "CreamCoat",
-      "kBeyond",
       "kCathedral3",
-      "kCathedral4",
-      "kCosmos",
       "kGuitarHall"
     ],
-    "note": "Lengthening the predelay after a long silence no longer brings back an earlier note."
+    "note": "Moving Predlay or DeRez keeps recent reflections. Raising either after a long pause no longer brings back the old attack or its bass note."
   },
   {
     "records": [
@@ -2978,7 +2974,7 @@
       "kPlate140",
       "kPlate240"
     ],
-    "note": "At full DeRez, raising Predlay after a long pause no longer brings back a hit from before the pause. Short changes keep recent reflections."
+    "note": "After a long pause, raising Predlay or DeRez no longer replays the previous hit or its low end. Brief changes keep the first reflections."
   },
   {
     "records": [
@@ -3081,5 +3077,102 @@
       "kChamberAR"
     ],
     "note": "A strong reflection could leave one side of the reverb almost silent. Each side now recovers gradually as you play and faster once the tail fades."
+  },
+  {
+    "records": [
+      "U044",
+      "I015"
+    ],
+    "effects": [
+      "kBeyond",
+      "kCathedral4",
+      "kCosmos"
+    ],
+    "note": "A brief change to Derez or Predlay keeps the reflection in progress. Turning either back up after a long pause no longer repeats an earlier note."
+  },
+  {
+    "records": [
+      "U044",
+      "I015"
+    ],
+    "effects": [
+      "CreamCoat"
+    ],
+    "note": "A hit that was waiting in the predelay no longer returns when you turn DeRez or Predlay back up after a long pause. A short dip keeps the hit."
+  },
+  {
+    "records": [
+      "U044",
+      "I015"
+    ],
+    "effects": [
+      "kChamberAR"
+    ],
+    "note": "If the processing rate drops and rises again, the tape delay can still return the latest repeat. It no longer reads a note left behind by an earlier, longer pass."
+  },
+  {
+    "records": [
+      "U073"
+    ],
+    "effects": [
+      "ClearCoat",
+      "CloudCoat",
+      "kCathedral"
+    ],
+    "note": "When the processing rate rises, the first interpolated sample uses the latest reverb return. It could previously pick up a fragment of an older tail."
+  },
+  {
+    "records": [
+      "U049"
+    ],
+    "effects": [
+      "Reverb"
+    ],
+    "note": "Repeated sample-rate changes could make the filters start a tone in an empty room. The ringing now decays when the input stops."
+  },
+  {
+    "records": [
+      "U049"
+    ],
+    "effects": [
+      "Console7Buss",
+      "Console7Cascade",
+      "Console7Channel",
+      "Console7Crunch"
+    ],
+    "note": "The 20 kHz filters keep a hit from turning into a sustained tone when the sample rate changes repeatedly."
+  },
+  {
+    "records": [
+      "U049"
+    ],
+    "effects": [
+      "MackEQ",
+      "Mackity"
+    ],
+    "note": "The 19.16 kHz filters let a hit decay through repeated sample-rate changes. The same hit could previously grow louder after the input stopped."
+  },
+  {
+    "records": [
+      "U049"
+    ],
+    "effects": [
+      "ConsoleHBuss",
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "SmoothEQ3"
+    ],
+    "note": "After a sample-rate change the 200 Hz and 4 kHz crossovers let the last note fade without building up a new tone."
+  },
+  {
+    "records": [
+      "U049",
+      "U073"
+    ],
+    "effects": [
+      "PurestConsole2Buss",
+      "PurestConsole2Channel"
+    ],
+    "note": "The 30 kHz filter stays stable through sample-rate changes. Switching to a rate that bypasses it also clears the old note so it cannot return with the filter."
   }
 ]

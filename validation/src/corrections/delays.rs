@@ -96,7 +96,32 @@ fn early_positions(source: &mut String, name: &str) -> io::Result<()> {
 }
 
 fn predelay(source: &mut String, name: &str) -> io::Result<()> {
-    record_delay(source, name, "Z", "adjPredelay", "predelay")
+    if matches!(name, "kPlateA" | "kPlateB" | "kPlateC" | "kPlateD") {
+        return record_delay(
+            source,
+            name,
+            "Z",
+            "adjPredelay",
+            "predelay",
+            DelayClock::Writes,
+        );
+    }
+    replace(
+        name,
+        source,
+        "double inputSampleL = *in1;",
+        1,
+        "static size_t hostFrame = 0; ++hostFrame;
+         double inputSampleL = *in1;",
+    )?;
+    record_delay(
+        source,
+        name,
+        "Z",
+        "adjPredelay",
+        "predelay",
+        DelayClock::HostFrames,
+    )
 }
 
 // The original Pear bank stores sample and slope for left and right,
@@ -155,7 +180,20 @@ fn plate_delays(source: &mut String, name: &str) -> io::Result<()> {
 
 fn hall_delays(source: &mut String, name: &str) -> io::Result<()> {
     predelay(source, name)?;
-    record_delay(source, name, "VLF", "adjSubDelay", "vlfpredelay")
+    record_delay(
+        source,
+        name,
+        "VLF",
+        "adjSubDelay",
+        "vlfpredelay",
+        DelayClock::HostFrames,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum DelayClock {
+    Writes,
+    HostFrames,
 }
 
 fn record_delay(
@@ -164,11 +202,16 @@ fn record_delay(
     line: &str,
     length: &str,
     maximum: &str,
+    clock: DelayClock,
 ) -> io::Result<()> {
+    let (history, frame) = match clock {
+        DelayClock::Writes => ("DelayHistory", ""),
+        DelayClock::HostFrames => ("CompensatedHistory", "hostFrame, "),
+    };
     let marker = format!("count{line}++;");
     let record = format!(
-        "static DelayHistory history{line}({maximum} + 1);
-            history{line}.record(count{line}, {length}, a{line}L, a{line}R);
+        "static {history} history{line}({maximum} + 1);
+            history{line}.record({frame}count{line}, {length}, a{line}L, a{line}R);
             {marker}"
     );
     replace(name, source, &marker, 1, &record)
@@ -183,6 +226,7 @@ fn room_delays(source: &mut String, name: &str, last: char, longest: &str) -> io
             &line.to_string(),
             &format!("delay{line}"),
             longest,
+            DelayClock::Writes,
         )?;
     }
     Ok(())

@@ -91,6 +91,8 @@ Three 48 kHz cases exercise changes immediately after a hit. All indices start a
 - NonlinearSpace gets a unit impulse on the left at frame 2. SmpRate drops from 96K to 16K for blocks 2 through 11 and returns to 96K. The remaining controls stay at 0, 0.5, 1, 0.5 and 1.
 - The six kPlate effects get a unit impulse on the left at minimum predelay followed by 131,072 silent frames. The last 36,864 frames use maximum predelay. The other controls stay at 1, 0, 1 and 1, in order. Each render lasts 167,937 frames.
 
+Eight rooms get a 200,730-frame clock test. At 48 kHz use CreamCoat, kBeyond, kCathedral3, kCathedral4, kCosmos and kGuitarHall. At 96 kHz use kPlate140 and kPlate240. Feed a 0.125 impulse on the left at frame 4,096, with maximum predelay and full resolution. Set the resolution to zero for frames 4,120 through 135,192 inclusive and then restore it. All other input samples are zero.
+
 Five more 48 kHz signals exercise recovery.
 
 - Smooth gets 1,391 samples alternating between ±0.03125 at maximum Smooth and then 3,072 samples at 0.125 with Smooth off.
@@ -122,6 +124,8 @@ The comparator rejects mismatched defaults, nonfinite samples and absolute error
 Keep these signals disconnected from audio hardware. Each processor’s [overload test](src/checks/overload.rs) feeds an impulse, sustained overload, alternating signs up to the largest finite float, silence and a quiet probe. The unconverted kernel output must remain finite as the block size, controls and sample rate change. A quiet probe can expose invalid values left in a filter or detector.
 
 `cargo xtask verify both` repeats the sequence at each fixed test rate. It checks the kernel before conversion and compares the bits from the actual AU and VST3 outputs with the expected host samples. An output above full scale is valid. A finite double too large for the float output becomes silence only on that path. The ordinary audio comparison still rejects float overflow. Separate processor tests check for sustained offsets, growth on silence and stale notes where the intended behavior is known.
+
+The [rate-change tests](../VALIDATION.md#changing-the-sample-rate-and-the-reverb-clock) separate direct DSP transitions from native host negotiation. Alternate short blocks on the raw kernels, keeping their histories. The signed VST3 verifier instead tries to change setup on an active component and checks that it rejects the request without disturbing the stream. Each C++ comparison still starts a fresh instance at its target rate.
 
 ## Auditing behavior changes
 
@@ -228,11 +232,11 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | kCathedral4 and kGuitarHall2 | Release each quiet channel’s Pear filter history during bypass. After 2,048 consecutive skipped reverb ticks, start all stages at the current input with zero slope. |
 | kAlienSpaceship, kCathedral5, kGuitarHall2, kStation and kWoodRoom | Track the early reflections in the current and previous spans of the longest tap in each position table. Keep each channel’s original tap order and the final diffusion in kWoodRoom. |
 | Chamber, Verbity and Verbity2 | Age abandoned taps together using the longest delay in the room. Keep the most recent two spans of written slots and leave feedback inside the active delays alone. |
-| CreamCoat, kBeyond, kCathedral3, kCathedral4, kCosmos and kGuitarHall | Tag writes by the buffer span in which the lap starts. At wrap, retain writes from the current and previous spans. Apply this to the predelay and the two halls’ variable bass delays. |
+| CreamCoat, kBeyond, kCathedral3, kCathedral4, kCosmos and kGuitarHall | At wrap, tag the written slots with their 32,768-frame host window. Keep the active part of the lap, including a full lap ending exactly on a clock change. For a shortened lap, read abandoned slots only in the current or preceding window. Apply this to predelay and the halls’ bass delays. |
 | CreamCoat and CrunchCoat | Record silence in the wet path and clear tiny feedback returns. In CrunchCoat keep the interpolation phase between 0 and 1 after advancing the tank. |
 | kCathedral3 and kGuitarHall | Take the first damping value directly. Limit subsequent changes to 0.005 per internal reverb step so the previous slope cannot excite the room. |
 | kPlateA, kPlateB, kPlateC and kPlateD | Keep the current and preceding spans of predelay writes and provide space for 44,100 frames at intermediate rates. |
-| kPlate140 and kPlate240 | Track the predelay and bass delays over the last two spans. Bound the bias rebound at 63.96875 and clear tiny bias values. This allows at least 1/2,048 of the retained bias to decay per step. |
+| kPlate140 and kPlate240 | Use the same two host windows and active lap for predelay and bass as in the halls. Bound the bias rebound at 63.96875 and clear tiny bias values. This allows at least 1/2,048 of the retained bias to decay per step. |
 | GalacticVibe, Galactic, Galactic3, MatrixVerb and Reverb | Round the modulation offset down before adding the write cursor. The interpolation weights still use the original fraction. |
 | ChorusEnsemble | Limit the four read heads to the most recent write when Range is short. |
 | BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp, MidAmp, Doublelay and StereoDoubler | Interpolate only the effect return. Keep the original input blend before the cabinet and apply Output to both branches. Add the dry contribution before final dither. |

@@ -3,7 +3,7 @@
 use super::x2::Dynamics;
 use crate::{
     biquad::TransposedState,
-    filters::{Coefficients, Lowpass, crush},
+    filters::{Coefficients, Feedback, Lowpass, crush},
     stages::{DampedIdle, Resume, release_gain},
 };
 
@@ -17,7 +17,9 @@ struct Crossover {
 
 impl Crossover {
     fn tune(&mut self, frequency: f64) {
-        self.biquad = Coefficients::tune::<Lowpass>(frequency, 1.0);
+        let next = Coefficients::tune::<Lowpass>(frequency, 1.0);
+        Feedback::transfer(self.biquad.feedback, next.feedback, &mut self.poles);
+        self.biquad = next;
         let k = 2.0 - (std::f64::consts::TAU * frequency).cos();
         self.decay = -(k * k - 1.0).sqrt() + k;
     }

@@ -53,26 +53,26 @@ impl<const N: usize> Crossover<N> {
     }
 }
 
-/// SmoothEQ and SmoothEQ2 each remix three successive banks. Keep the
-/// last denominators outside the banks so the sample loop reads
-/// contiguous signal histories. SmoothEQ3 needs no saved tuning.
+/// SmoothEQ and SmoothEQ2 mix three banks. SmoothEQ3 uses one,
+/// whose poles move only on rate changes. Store the last denominators
+/// separately to keep the sample loop's signal histories contiguous.
 #[derive(Debug)]
-pub struct MovingCrossovers<const N: usize> {
-    stages: [Crossover<N>; 3],
-    poles: [[super::Feedback; N]; 3],
+pub struct MovingCrossovers<const N: usize, const PASSES: usize = 3> {
+    stages: [Crossover<N>; PASSES],
+    poles: [[super::Feedback; N]; PASSES],
 }
 
-impl<const N: usize> Default for MovingCrossovers<N> {
+impl<const N: usize, const PASSES: usize> Default for MovingCrossovers<N, PASSES> {
     fn default() -> Self {
         Self {
-            stages: Default::default(),
+            stages: std::array::from_fn(|_| Crossover::default()),
             poles: std::array::from_fn(|_| std::array::from_fn(|_| super::Feedback::default())),
         }
     }
 }
 
-impl<const N: usize> MovingCrossovers<N> {
-    pub fn retune(&mut self, tuning: &[Tuning<N>; 3]) -> &mut [Crossover<N>; 3] {
+impl<const N: usize, const PASSES: usize> MovingCrossovers<N, PASSES> {
+    pub fn retune(&mut self, tuning: &[Tuning<N>; PASSES]) -> &mut [Crossover<N>; PASSES] {
         for ((stage, poles), tuning) in self.stages.iter_mut().zip(&mut self.poles).zip(tuning) {
             for ((pole, filter), &next) in poles.iter_mut().zip(&mut stage.filters).zip(&tuning.0) {
                 pole.retune(next, &mut filter.history);

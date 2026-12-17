@@ -120,9 +120,15 @@ pub struct Lowpass {
     history: crate::filters::limits::Direct,
 }
 impl Lowpass {
+    /// A fixed cutoff in Hz still moves relative to the sample rate.
+    /// Carry the current tail into the new filter before the next block.
     pub fn tune(&mut self, cutoff: f64, resonance: f64) {
+        let previous = self.coefficients;
         self.coefficients =
             crate::filters::Coefficients::tune::<crate::filters::Lowpass>(cutoff, resonance);
+        if previous.feedforward[0] != 0. {
+            self.history.retune(previous, self.coefficients, 1.);
+        }
     }
 
     /// Suspend both delay pairs with the cutoff that generated them.
@@ -130,12 +136,11 @@ impl Lowpass {
         self.history.release(self.coefficients, quiet);
     }
 
-    /// Channel9 can change the cutoff while a note is still ringing.
-    pub fn retune(&mut self, cutoff: f64, resonance: f64) {
-        let previous = self.coefficients;
-        self.tune(cutoff, resonance);
-        if previous.feedforward[0] != 0. {
-            self.history.retune(previous, self.coefficients, 1.);
+    /// Below the operating rate the ultrasonic stage is absent. Retire
+    /// its tail once, so it cannot play when the stage returns.
+    pub fn bypass(&mut self) {
+        if self.coefficients.feedforward[0] != 0.0 {
+            *self = Self::default();
         }
     }
 

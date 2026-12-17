@@ -102,6 +102,84 @@ impl<T: Copy + Default> VariableDelay<T> {
     }
 }
 
+/// Predelay and bass lines shorten as the tank clock slows. One write
+/// can take 2,001 host frames, so counting writes alone can preserve an
+/// abandoned hit for minutes.
+#[derive(Debug)]
+pub(crate) struct CompensatedDelay<T> {
+    line: Forward<T>,
+    active: usize,
+    previous_delay: usize,
+    span: usize,
+    window: usize,
+    longest: usize,
+    readable: usize,
+}
+
+impl<T: Copy + Default> CompensatedDelay<T> {
+    pub(crate) fn new(max_delay: usize) -> Self {
+        // At full speed the legacy clock ticks once every two frames.
+        // Round up to keep the window calculation a mask.
+        let span = (2 * (max_delay + 1)).next_power_of_two();
+        Self {
+            line: Forward::new(max_delay),
+            active: 0,
+            previous_delay: 0,
+            span,
+            window: 0,
+            longest: 0,
+            readable: 0,
+        }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.line.rewind();
+        self.line.samples[0] = T::default();
+        self.active = 0;
+        self.previous_delay = 0;
+        self.window = 0;
+        self.longest = 0;
+        self.readable = 0;
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, input: T, delay: usize, frame: usize) -> T {
+        let previous = std::mem::replace(&mut self.previous_delay, delay);
+        let written = self.line.write + 1;
+        let output = self.line.push(input, delay);
+        let slot = self.line.write;
+        // The last complete lap remains audible even if the host
+        // stretches the next lap. Only a wrap or growth needs the clock.
+        if slot != 0 && slot < self.active {
+            return output;
+        }
+        let window = frame & !(self.span - 1);
+        if self.window != window {
+            let previous = std::mem::take(&mut self.longest);
+            self.readable = if window.wrapping_sub(self.window) == self.span {
+                previous
+            } else {
+                0
+            };
+            self.window = window;
+        }
+        if slot == 0 {
+            // A DeRez edit exactly on the old wrap still completes the
+            // full lap. An earlier wrap abandons the shortened part.
+            self.active = if written == previous + 1 {
+                written
+            } else {
+                delay + 1
+            };
+            self.longest = self.longest.max(written);
+            self.readable = self.readable.max(written);
+        } else if slot >= self.readable {
+            return T::default();
+        }
+        output
+    }
+}
+
 /// History for rooms where a single control resizes a bank of delays.
 /// Use the longest line for the entire bank so moving a short reflection
 /// preserves the longer echoes it feeds. After a lap and two spans at one
@@ -240,6 +318,88 @@ impl<const ROWS: usize, const TAPS: usize> RoomHistory<ROWS, TAPS> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stretched_lap_keeps_the_active_delay_but_loses_a_skipped_hit() {
+        // Slot 100 holds a hit. Lower DeRez for a complete short
+        // lap, then raise it for only the tick on every 2,000th frame.
+        // The head advances in the long line without wrapping again.
+        for shorten in [true, false] {
+            let mut ring = CompensatedDelay::new(15_000);
+            for slot in 1..=200 {
+                ring.push(usize::from(slot == 100), 15_000, slot * 2);
+            }
+            let mut frame = 400;
+            if shorten {
+                for _ in 0..9 {
+                    frame += 2001;
+                    ring.push(0, 7, frame);
+                }
+            } else {
+                for _ in 201..=15_000 {
+                    frame += 2;
+                    ring.push(0, 15_000, frame);
+                }
+            }
+            for slot in 1..=100 {
+                frame += 2000;
+                let actual = ring.push(0, 15_000, frame);
+                assert_eq!(actual, usize::from(!shorten && slot == 100));
+            }
+        }
+    }
+
+    #[test]
+    fn compensated_reads_match_per_slot_times_through_wrap_and_reset() {
+        let mut seed = 1_u32;
+        let mut ring = CompensatedDelay::new(23);
+        let mut samples = [0; 24];
+        let mut times = [0; 24];
+        let mut cursor = 1;
+        let mut active = 0;
+        let mut previous_delay = 0;
+        let mut frame = usize::MAX - 2048;
+        for i in 1..=32_768 {
+            if i % 5003 == 0 {
+                ring.reset();
+                cursor = 1;
+                samples.fill(0);
+                active = 0;
+                previous_delay = 0;
+                frame = 0;
+            }
+            seed = seed.wrapping_mul(16807);
+            frame = frame.wrapping_add(1 + (seed as usize % 11));
+            let delay = ((seed >> 16) as usize) % 24;
+            let group = frame / 64;
+            samples[cursor] = i;
+            if cursor >= delay {
+                times[..=cursor].fill(group);
+                active = if previous_delay == cursor {
+                    cursor
+                } else {
+                    delay
+                };
+                cursor = 0;
+            } else {
+                cursor += 1;
+            }
+            previous_delay = delay;
+            let expected = if cursor <= active
+                || times[cursor] == group
+                || times[cursor] == (frame.wrapping_sub(64) / 64)
+            {
+                samples[cursor]
+            } else {
+                0
+            };
+            assert_eq!(
+                ring.push(i, delay, frame),
+                expected,
+                "tick {i}, slot {cursor}"
+            );
+        }
+    }
 
     #[test]
     fn growing_after_one_zero_length_write_keeps_the_first_sample() {
