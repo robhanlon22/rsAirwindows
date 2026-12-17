@@ -57,7 +57,7 @@ impl Kernel<4> for State {
         let amount = cutoff.powf(3.0) / math::scale(rate);
         let curve = console::curve::Density::new(drive);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let processed: [f64; 2] =
                 std::array::from_fn(|i| self.channels[i].process(input[i], amount, &curve) * trim);
             let output = std::array::from_fn(|i| input[i] * (1.0 - wet) + processed[i] * wet);

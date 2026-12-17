@@ -80,6 +80,10 @@ fn block_state(name: &str) -> &'static [Edit] {
 
 fn feedback(name: &str) -> &'static [Edit] {
     match name {
+        "Dirt" | "Edge" => &[(
+            "if (iirAmount < 0.00000001)",
+            "if (iirAmount > 0.0 && iirAmount < 0.00000001)",
+        )],
         "TakeCare" => &[(
             "vibDepth = (vibDepth*0.99)+(targetDepth*0.01);",
             "vibDepth = (vibDepth*0.99)+(targetDepth*0.01);
@@ -442,10 +446,6 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
             "inputSampleL = fpd * 1.18e-37;",
         )],
         "RingModulatorMono" => &[("inputSample = fpd * 1.18e-17;", "inputSample = 0.0;")],
-        "Dirt" | "Edge" => &[(
-            "if (iirAmount < 0.00000001)",
-            "if (iirAmount > 0.0 && iirAmount < 0.00000001)",
-        )],
         "Highpass2" | "Lowpass2" => &[(
             "if (iirAmount < 0.0000001)",
             "if (iirAmount > 0.0 && iirAmount < 0.0000001)",
@@ -484,12 +484,47 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
                 "slewR[x] = fabs(inputSampleR*0.5) < 1.18e-23 ? 0.0 : inputSampleR*0.5;",
             ),
         ],
-        "PointyGuitar" | "PunchyGuitar" | "ChimeyGuitar" | "ChimeyDeluxe" | "ChimeyGuitar2"
-        | "PointyDeluxe" | "PointyDeluxe2" | "PunchyDeluxe" | "PunchyDeluxe2" | "ZLowpass"
-        | "ZNotch" | "ZHighpass" | "ZBandpass" | "XRegion" | "ZRegion" | "ZRegion2"
-        | "ZBandpass2" | "ZHighpass2" | "ZLowpass2" | "ZNotch2" | "LRConvolve3" | "BigAmp"
-        | "FireAmp" | "GrindAmp" | "LeadAmp" | "LilAmp" | "MidAmp" | "CrickBass"
-        | "ZOutputStage" | "ZAcidLowpass" | "Cabs" | "Dynamics3" | "ConsoleX3" => &[
+        "PointyGuitar"
+        | "PunchyGuitar"
+        | "ChimeyGuitar"
+        | "ChimeyDeluxe"
+        | "ChimeyGuitar2"
+        | "PointyDeluxe"
+        | "PointyDeluxe2"
+        | "PunchyDeluxe"
+        | "PunchyDeluxe2"
+        | "ZLowpass"
+        | "ZNotch"
+        | "ZHighpass"
+        | "ZBandpass"
+        | "XRegion"
+        | "ZRegion"
+        | "ZRegion2"
+        | "ZBandpass2"
+        | "ZHighpass2"
+        | "ZLowpass2"
+        | "ZNotch2"
+        | "LRConvolve3"
+        | "BigAmp"
+        | "FireAmp"
+        | "GrindAmp"
+        | "LeadAmp"
+        | "LilAmp"
+        | "MidAmp"
+        | "CrickBass"
+        | "ZOutputStage"
+        | "ZAcidLowpass"
+        | "Cabs"
+        | "Dynamics3"
+        | "ConsoleX3"
+        | "Density"
+        | "Density2"
+        | "Edge"
+        | "XNotch"
+        | "MultiBandDistortion"
+        | "ConsoleX2Pre"
+        | "ConsoleX2Channel"
+        | "DubSub2" => &[
             (
                 "inputSampleL = fpdL * 1.18e-17;",
                 "inputSampleL = fpdL * 1.18e-37;",

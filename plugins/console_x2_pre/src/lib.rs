@@ -52,7 +52,7 @@ impl Kernel<17> for State {
         self.output.prepare(lowpass, highpass, fader, scale);
 
         for (l, r, ramp) in ramp::frames(left, right) {
-            let input = self.tape.process(self.noise.input(*l, *r), &tape);
+            let input = self.tape.process(self.noise.high_gain_input(*l, *r), &tape);
             let mut frame = self.eq.process(input);
 
             // Pre keeps both independent detectors running on bypass.

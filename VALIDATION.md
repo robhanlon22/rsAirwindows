@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Input noise at high gain
+
+The [high-gain test](validation/host/tests/native/silent_filters.rs) sends 4,096 silent frames through each effect, then plays a short note. At the tested settings Edge reached 0.000591, MultiBandDistortion reached 0.000122 and both ConsoleX2 input stages exceeded 0.00007 on silence. With a lower denormal guard the peak stayed below 6e−24 for all eight additional effects. The test covers both VST3 precisions at 44.1, 96 and 192 kHz.
+
+To isolate the guard, a separate run used only inputs above its threshold and kept the tape head correction in both DubSub2 versions. All 12,367,872 stereo frames matched at six rates with fixed and automated settings.
+
 ## Tape head frequency
 
 The [head frequency test](validation/host/tests/native/tape_decay.rs) runs two passes with positive and negative constant input. Both start at 200 Hz with HeadBmp at maximum. After 8,192 frames, one stays at 200 Hz and the other moves to 25 Hz. The tape decks run without flutter.
@@ -1008,12 +1014,12 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 480 | 3.6864e-11 | 525 | 4.8169e-8 |
-| Release | 462 | 6.4449e-10 | 524 | 4.8169e-8 |
+| Debug | 476 | 3.6864e-11 | 524 | 4.8169e-8 |
+| Release | 458 | 6.4449e-10 | 523 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 245 effects in the double and AU profile and 236 in the single profile, 249 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 254 effects in the double and AU profile and 243 in the single profile, 258 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

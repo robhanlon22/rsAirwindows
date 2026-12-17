@@ -44,7 +44,7 @@ impl Kernel<3> for State {
         self.filters.tune(center);
         let wet = f64::from(wet);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let bump = self.head_bump(input, drive, decay);
             let frame = std::array::from_fn(|i| bump[i] * wet + input[i] * (1.0 - wet));
             [*l, *r] = self.noise.output(frame, precision);

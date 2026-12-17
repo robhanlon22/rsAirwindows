@@ -27,7 +27,7 @@ impl Kernel<4> for State {
         let amount = cutoff.powf(3.0) / math::scale(rate);
         let curve = console::curve::Density::new(drive);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let bass = &mut self.bass[self.bank];
             self.bank ^= 1;
             let processed = std::array::from_fn(|i| {
