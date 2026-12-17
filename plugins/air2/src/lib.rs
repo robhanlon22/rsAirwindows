@@ -7,19 +7,20 @@ use airwindows_dsp::{
     Kernel, Precision,
     air::{Pair, Triplet},
     clip, math, noise, resample,
-    stages::Idle,
+    stages::{DampedIdle, StereoSilence},
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
+    silence: StereoSilence,
     noise: noise::Stereo,
     interpolation: resample::Smoothed,
     channels: [Channel; 2],
-    hiss_idle: Idle,
-    glitter_idle: Idle,
-    air_idle: [Idle; 2],
+    hiss_idle: DampedIdle,
+    glitter_idle: DampedIdle,
+    air_idle: [DampedIdle; 2],
 }
 
 #[derive(Debug, Default)]
@@ -111,35 +112,30 @@ impl Channel {
 }
 
 impl State {
-    fn prepare_bands(&mut self, settings: &Settings, frames: usize) {
+    fn prepare_bands(&mut self, settings: &Settings, frames: usize, quiet: [usize; 2]) {
         let updates = self.interpolation.updates(frames);
         let hiss = settings.hiss.enabled();
-        if updates.resumed(&mut self.hiss_idle, hiss) {
-            for channel in &mut self.channels {
-                channel.hiss.clear_history();
-            }
-        }
-        if updates.resumed(&mut self.glitter_idle, settings.glitter.enabled()) {
-            for channel in &mut self.channels {
-                channel.glitter = Triplet::default();
-            }
-        }
+        self.hiss_idle.on_updates(updates, hiss, quiet, |ch, gain| {
+            self.channels[ch].hiss.decay(gain);
+        });
+        self.glitter_idle
+            .on_updates(updates, settings.glitter.enabled(), quiet, |ch, gain| {
+                self.channels[ch].glitter.decay(gain);
+            });
 
         // Hiss changes phase before Air runs. Both channels use that
         // same phase. With Hiss bypassed only one Air bank advances.
         let first = self.channels[0].hiss.bank() ^ usize::from(hiss);
         let air = settings.air.enabled();
         for (bank, idle) in self.air_idle.iter_mut().enumerate() {
-            let resumed = if hiss {
-                updates.alternating(bank != first).resumed(idle, air)
+            let (ticks, enabled) = if hiss {
+                (updates.alternating(bank != first), air)
             } else {
-                updates.resumed(idle, air && bank == first)
+                (updates, air && bank == first)
             };
-            if resumed {
-                for channel in &mut self.channels {
-                    channel.air[bank].clear_history();
-                }
-            }
+            idle.on_updates(ticks, enabled, quiet, |ch, gain| {
+                self.channels[ch].air[bank].decay(gain);
+            });
         }
     }
 }
@@ -155,7 +151,8 @@ impl Kernel<5> for State {
     ) {
         self.interpolation.configure(math::scale(sample_rate));
         let settings = Settings::new(params);
-        self.prepare_bands(&settings, left.len());
+        let quiet = self.silence.count_block([left, right]);
+        self.prepare_bands(&settings, left.len(), quiet);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             if self.interpolation.advance() {

@@ -16,7 +16,8 @@ struct State {
     channels: [Channel; 2],
     bank: usize,
     noise: noise::Stereo,
-    color_idle: stages::Idle,
+    color_idle: stages::TapIdle,
+    silence: stages::StereoSilence,
 }
 
 #[derive(Debug, Default)]
@@ -118,8 +119,12 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let settings = Settings::new(params);
-        if self.color_idle.resumed(settings.color > 0.0, left.len()) {
-            for channel in &mut self.channels {
+        let quiet = self.silence.count_block([left, right]);
+        let expired = self
+            .color_idle
+            .retire(settings.color > 0.0, left.len(), quiet);
+        for (channel, clear) in self.channels.iter_mut().zip(expired) {
+            if clear {
                 channel.color = History::default();
             }
         }

@@ -188,7 +188,36 @@ impl Resume {
 impl DampedIdle {
     #[inline]
     pub fn advance(&mut self, enabled: bool, frames: usize, quiet: [usize; 2]) -> Resume {
-        if self.idle.resumed(enabled, frames) {
+        let reset = self.idle.resumed(enabled, frames);
+        self.transition(enabled, quiet, reset)
+    }
+
+    /// Apply a suspended resonator's decay just before its next update.
+    /// A block with no tick still advances the host-frame clock. When
+    /// enabled, the normal gaps between ticks must leave the tail alone.
+    #[inline]
+    pub fn on_updates(
+        &mut self,
+        updates: crate::resample::Updates,
+        enabled: bool,
+        quiet: [usize; 2],
+        mut release: impl FnMut(usize, f64),
+    ) {
+        let reset = updates.resumed(&mut self.idle, enabled);
+        if enabled && !updates.has_tick() {
+            return;
+        }
+        let resume = self.transition(enabled, quiet, reset);
+        for ch in 0..2 {
+            if let Some(gain) = resume.gain(ch) {
+                release(ch, gain);
+            }
+        }
+    }
+
+    #[inline]
+    fn transition(&mut self, enabled: bool, quiet: [usize; 2], reset: bool) -> Resume {
+        if reset {
             self.quiet = [0; 2];
             return Resume::Reset;
         }
@@ -611,5 +640,38 @@ mod tests {
             assert_eq!(run(false, 1024, 0.25, -0.25), keep);
         }
         assert_eq!(run(true, 1, 0.25, -0.25), [true; 2]);
+    }
+
+    #[test]
+    fn a_release_waits_for_the_first_tick_even_across_blocks() {
+        let mut clock = crate::resample::Interpolator::default();
+        clock.configure(4.);
+        let mut idle = super::DampedIdle::default();
+        let mut step = |frames, active, quiet| {
+            let mut gains = [None; 2];
+            idle.on_updates(clock.updates(frames), active, quiet, |ch, gain| {
+                gains[ch] = Some(gain);
+            });
+            for _ in 0..frames {
+                clock.advance();
+            }
+            gains
+        };
+        let keep = [None; 2];
+        assert_eq!(step(128, false, [128, 0]), keep);
+        for _ in 0..3 {
+            assert_eq!(step(1, true, [1, 0]), keep);
+        }
+        assert_eq!(
+            step(1, true, [1, 0]),
+            [Some(super::release_gain(128)), None]
+        );
+        // Ordinary gaps between scheduled ticks do not incur decay.
+        for _ in 0..8 {
+            assert_eq!(step(1, true, [1, 0]), keep);
+        }
+        assert_eq!(step(HISTORY_FRAMES, false, [0; 2]), keep);
+        assert_eq!(step(3, true, [0; 2]), keep);
+        assert_eq!(step(1, true, [0; 2]), [Some(0.); 2]);
     }
 }

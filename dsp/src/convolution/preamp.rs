@@ -24,7 +24,8 @@ struct Channel {
 pub struct Preamp<M> {
     channels: [Channel; 2],
     noise: noise::Stereo,
-    idle: stages::Idle,
+    idle: stages::TapIdle,
+    silence: stages::StereoSilence,
     model: std::marker::PhantomData<M>,
 }
 
@@ -109,8 +110,12 @@ impl<M: Model> Kernel<4> for Preamp<M> {
         let settings = Settings::new::<M>(params);
         // Zero personality bypasses the response. Keep the output smoother
         // running, and preserve the taps across brief changes.
-        if self.idle.resumed(settings.personality > 0.0, left.len()) {
-            for channel in &mut self.channels {
+        let quiet = self.silence.count_block([left, right]);
+        let expired = self
+            .idle
+            .retire(settings.personality > 0.0, left.len(), quiet);
+        for (channel, clear) in self.channels.iter_mut().zip(expired) {
+            if clear {
                 channel.history = History::default();
             }
         }
