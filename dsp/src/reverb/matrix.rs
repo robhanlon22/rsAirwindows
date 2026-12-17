@@ -1,22 +1,23 @@
 //! Reverb stages that return the first mixed tap. Early reflections stay on
 //! their input channel. The late tail feeds the opposite channel each sample.
 
-use super::{Banks, Early, delay_banks, diffuse_six, diffuse_three, reset_banks, stereo_layout};
+use super::{
+    Banks, RoomPositions, delay_banks, diffuse_six, diffuse_three, reset_banks, stereo_layout,
+};
 use std::array;
 
 #[derive(Debug)]
 pub struct EarlyMatrix {
     delays: Banks<3>,
-    positions: [usize; 36],
+    positions: RoomPositions,
     lengths: [[[usize; 3]; 3]; 2],
     next: usize,
 }
 
 impl EarlyMatrix {
     pub fn new(lengths: [[usize; 6]; 6]) -> Self {
-        let mut positions = array::from_fn(|i| lengths[i / 6][i % 6]);
-        positions.sort_unstable();
-        let longest = Early::at_position(&positions, 1.0);
+        let positions = RoomPositions::new(lengths);
+        let longest = positions.at(1.0);
         Self {
             delays: delay_banks(longest),
             positions,
@@ -27,20 +28,15 @@ impl EarlyMatrix {
 
     pub fn reset(&mut self) {
         reset_banks(&mut self.delays);
-        self.lengths = stereo_layout(Early::at_position(&self.positions, 1.0));
+        self.lengths = stereo_layout(self.positions.at(1.0));
         self.next = 0;
     }
 
     pub fn lengths_for(&self, position: f32) -> [[usize; 3]; 3] {
-        Early::at_position(&self.positions, position)
+        self.positions.at(position)
     }
 
-    /// kWoodRoom adjusts every tap at the start of each block.
-    pub fn set_position(&mut self, position: f32) {
-        self.lengths = stereo_layout(self.lengths_for(position));
-    }
-
-    /// Other rooms check one tap per tick and retune only quiet pairs.
+    /// Check one tap per tick and retune only quiet pairs.
     /// Left rows correspond to right columns in reverse stage order.
     pub fn retune_if_quiet(&mut self, target: &[[usize; 3]; 3], input: [f64; 2]) {
         let row = self.next / 3;

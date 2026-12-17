@@ -6,8 +6,8 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision, math, noise,
     reverb::{
-        Clock,
-        matrix::{EarlyMatrix, LateMatrix, Topology},
+        Clock, PositionedEarly,
+        matrix::{LateMatrix, Topology},
         render::Accumulator,
     },
 };
@@ -45,7 +45,7 @@ impl Band {
 }
 
 struct State {
-    early: EarlyMatrix,
+    early: PositionedEarly,
     late: LateMatrix,
     room: Band,
     filter: Band,
@@ -55,7 +55,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            early: EarlyMatrix::new(LATE_DELAYS),
+            early: PositionedEarly::new(LATE_DELAYS),
             late: LateMatrix::new(LATE_DELAYS),
             room: Default::default(),
             filter: Default::default(),
@@ -65,7 +65,7 @@ impl Default for State {
 }
 impl State {
     fn reflect(&mut self, input: [f64; 2], regen: f64, level: f64, clock: &Clock) -> [f64; 2] {
-        let early = self.early.process(input);
+        let early = self.early.first_reflection(input);
         let residual = std::array::from_fn(|ch| input[ch] - early[ch]);
         let late = self
             .late

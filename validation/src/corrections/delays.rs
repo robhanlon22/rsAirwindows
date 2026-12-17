@@ -7,6 +7,11 @@ pub(super) type Correction = fn(&mut String) -> io::Result<()>;
 
 pub(super) fn for_processor(name: &str) -> Option<Correction> {
     match name {
+        "kCathedral5" => Some(|source| early_positions(source, "kCathedral5")),
+        "kStation" => Some(|source| early_positions(source, "kStation")),
+        "kAlienSpaceship" => Some(|source| early_positions(source, "kAlienSpaceship")),
+        "kGuitarHall2" => Some(|source| early_positions(source, "kGuitarHall2")),
+        "kWoodRoom" => Some(|source| early_positions(source, "kWoodRoom")),
         "CreamCoat" => Some(|source| predelay(source, "CreamCoat")),
         "kBeyond" => Some(|source| predelay(source, "kBeyond")),
         "kCathedral4" => Some(|source| predelay(source, "kCathedral4")),
@@ -56,6 +61,24 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "Wider" => Some(wider),
         _ => None,
     }
+}
+
+// Each side writes its own array, sometimes in a different stage.
+// The last entry of the sorted position table is the longest tap.
+fn early_positions(source: &mut String, name: &str) -> io::Result<()> {
+    for tap in 'A'..='I' {
+        for ch in ['L', 'R'] {
+            let line = format!("3{tap}{ch}");
+            let advance = format!("c{line}++;");
+            let record = format!(
+                "static DelayHistory history{line}(early[35] + 1);
+                history{line}.record(c{line}, ld3{tap}, a{line}, a{line});
+                {advance}"
+            );
+            replace(name, source, &advance, 1, &record)?;
+        }
+    }
+    Ok(())
 }
 
 fn predelay(source: &mut String, name: &str) -> io::Result<()> {

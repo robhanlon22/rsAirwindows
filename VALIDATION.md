@@ -14,6 +14,12 @@ At 44.1 kHz the [modulated-room test](validation/host/tests/native/delay_history
 
 Left and right share the same write position in each of the 13 delays. Each read still follows its own phase. The stereo layout matched the independent-channel fix for 13,808,184 automated frames and matched the old fixed settings for 6,183,936 frames across six sample rates and both precisions.
 
+## Listener position after silence
+
+The [position test](validation/host/tests/native/delay_history.rs) plays a left impulse on the last of 480 frames at 44.1 kHz. With Regen at zero, Positin moves from maximum to minimum for 65,536 silent frames, then returns to maximum. The previous output differed from an unstruck control by 0.0072 in kAlienSpaceship, about 0.039 in kCathedral5, kGuitarHall2 and kStation, and 0.375 in kWoodRoom. All five comparisons now cancel in both precisions.
+
+With fixed controls the five rooms matched the previous version for 13,135,800 frames. Four rooms with fixed early reflections use their full buffers without tracking. kBeyond, kCathedral, kCathedral4 and kChamberAR matched 13,802,976 automated frames against the previous version.
+
 ## Room size after silence
 
 The [room tests](validation/host/tests/native/delay_history.rs) send an impulse through a large room, set the room size to zero for 65,536 frames and restore it. At 44.1 kHz the old Chamber, Verbity and Verbity2 returned peaks near 0.375, 0.125 and 0.162 respectively. The updated plug-ins matched the unstruck instances in both VST3 precisions.

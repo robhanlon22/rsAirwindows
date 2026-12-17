@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **kAlienSpaceship, kCathedral5, kGuitarHall2, kStation and kWoodRoom** retire old early reflections when you move Positin. Returning to an earlier position after a long rest no longer repeats a note.
+
 - **MatrixVerb and Reverb** keep old audio out of the predelay and the modulated taps after a large room has been closed down for a long rest.
 
 - **Ultralight, Ultralight2 and Ultralight3** let you turn Predlay back up after a long silence without hearing the note that played before the gap.
