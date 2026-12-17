@@ -2,6 +2,10 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Fractional reverb taps
+
+The [GalacticVibe regression](validation/host/tests/native/modulation.rs) uses a three-frame impulse at full wet. After Drift changes from 0.5 to 0.036, the right tap is just below 254. Adding the cursor first rounds the position to 257. The interpolation weight still favors the next sample, so the impulse appears on frames two and three. In both VST3 precisions the corrected version plays it once on frame three. The [tap test](dsp/src/reverb/delay.rs) covers the representable values immediately below and at 254.
+
 ## Input noise at high gain
 
 The [high-gain test](validation/host/tests/native/silent_filters.rs) sends 4,096 silent frames through each effect, then plays a short note. At the tested settings Edge reached 0.000591, MultiBandDistortion reached 0.000122 and both ConsoleX2 input stages exceeded 0.00007 on silence. With a lower denormal guard the peak stayed below 6e−24 for all eight additional effects. The test covers both VST3 precisions at 44.1, 96 and 192 kHz.

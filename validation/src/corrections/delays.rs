@@ -10,8 +10,11 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "BrightAmbience" => Some(bright_ambience),
         "BrightAmbience2" => Some(bright_ambience2),
         "Verbity" => Some(|source| tone_filters(source, "Verbity")),
-        "Galactic" => Some(|source| tone_filters(source, "Galactic")),
-        "Galactic3" => Some(|source| tone_filters(source, "Galactic3")),
+        "Galactic" => Some(|source| galactic_taps(source, "Galactic")),
+        "Galactic3" => Some(|source| galactic_taps(source, "Galactic3")),
+        "GalacticVibe" => Some(|source| fractional_taps(source, "GalacticVibe", "M")),
+        "MatrixVerb" => Some(|source| fractional_taps(source, "MatrixVerb", "ABCDEFGH")),
+        "Reverb" => Some(|source| fractional_taps(source, "Reverb", "ABCDEFGH")),
         "Chamber" => Some(|source| {
             discharge(
                 "Chamber",
@@ -42,6 +45,28 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "Wider" => Some(wider),
         _ => None,
     }
+}
+
+fn galactic_taps(source: &mut String, name: &str) -> io::Result<()> {
+    tone_filters(source, name)?;
+    fractional_taps(source, name, "M")
+}
+
+// Keep the C++ blend. Use the same floor for its first tap as for its weight.
+fn fractional_taps(source: &mut String, name: &str, lines: &str) -> io::Result<()> {
+    for line in lines.chars() {
+        for side in ['L', 'R'] {
+            let offset = format!("offset{line}{side}");
+            replace(
+                name,
+                source,
+                &format!("count{line} + {offset};"),
+                1,
+                &format!("count{line} + static_cast<int>(floor({offset}));"),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 // Reuse upstream's first-use initialization. The reference counts each

@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **GalacticVibe, Galactic, Galactic3, MatrixVerb and Reverb** keep both interpolation samples aligned when a modulated delay lands just below a whole sample. A rounding error could play a transient twice.
+
 - **Density, Density2, Edge, MultiBandDistortion, XNotch, DubSub2, ConsoleX2Channel and ConsoleX2Pre** lower the noise used to prevent denormals. At high gain the previous level could produce a tone or hiss when both inputs were silent.
 
 - **DubSub2, ToTape7, ToTape8, ToTape9 and their mono tape versions** keep a change of HeadFrq from turning a steady input into a bass hit. The two band-pass filters now carry their state into the new tuning.

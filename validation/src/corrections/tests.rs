@@ -80,6 +80,20 @@ fn logical4_keeps_left_and_right_detectors_independent() {
 }
 
 #[test]
+fn fractional_taps_require_both_channels_in_each_precision() {
+    let name = "GalacticVibe";
+    let left = "int workingML = countM + offsetML;";
+    let both = format!("{left} int workingMR = countM + offsetMR;");
+    let mut source = paths(name, &both, &both);
+    apply_corrections(name, &mut source).unwrap();
+    assert_eq!(source.matches("floor(offsetML)").count(), 2);
+    assert_eq!(source.matches("floor(offsetMR)").count(), 2);
+
+    let mut partial = paths(name, &both, left);
+    assert!(apply_corrections(name, &mut partial).is_err());
+}
+
+#[test]
 fn changed_source_is_an_error_even_when_only_one_path_matches() {
     let mut source = paths("EveryConsole", "int console = (int) A*11.999;", "");
     let err = apply_corrections("EveryConsole", &mut source)

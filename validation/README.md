@@ -168,6 +168,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | DustBunny | The double path reads both masks from float words and uses the original float correction divisor. |
 | SubTight | Halve the retained bass history for each stage added when Steep increases. The new input has a separate trim. |
 | Golem and Wider | Write both microphones in Golem and the side in Wider on every frame, including zero offset. |
+| GalacticVibe, Galactic, Galactic3, MatrixVerb and Reverb | Round the modulation offset down before adding the write cursor. The interpolation weights still use the original fraction. |
 | ChorusEnsemble | Limit the four read heads to the most recent write when Range is short. |
 | BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp, MidAmp, Doublelay and StereoDoubler | Interpolate only the effect return. Keep the original input blend before the cabinet and apply Output to both branches. Add the dry contribution before final dither. |
 | SampleUndelay | Read the dry reference at 50 ms from the backward-writing AU buffer. Use the full 100 ms plus 100 samples and one fractional neighbor at 192 kHz. Calculate delay directly from the sample rate. |

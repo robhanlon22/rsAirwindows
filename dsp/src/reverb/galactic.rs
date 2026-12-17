@@ -1,6 +1,6 @@
 //! Galactic and Chamber use the same three rows of four stereo delays.
 //! Their clocks, feedback routing and delay length mappings are distinct.
-use super::{StereoDelay, four::diffuse};
+use super::{StereoDelay, delay::fractional_tap, four::diffuse};
 use std::{
     array,
     f64::consts::{FRAC_PI_2, TAU},
@@ -131,8 +131,7 @@ impl Vibrato {
         let phases = [self.phase, self.phase + FRAC_PI_2];
         array::from_fn(|ch| {
             let offset = (phases[ch].sin() + 1.0) * 127.0;
-            let position = (self.write as f64 + offset) as usize;
-            let fraction = offset - offset.floor();
+            let (position, fraction) = fractional_tap(self.write, offset);
             let first = self.history[position % self.history.len()][ch];
             let second = self.history[(position + 1) % self.history.len()][ch];
             first * (1.0 - fraction) + second * fraction

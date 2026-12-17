@@ -1,5 +1,29 @@
 //! Delay taps, modulation filters and pitch transitions.
-use super::{find, render_in_blocks};
+use super::{find, load_small, render_in_blocks};
+
+#[test]
+fn a_fractional_tap_near_wrap_plays_the_impulse_once() {
+    for single in [false, true] {
+        let mut vibe = load_small(find("GalacticVibe"));
+        let mut left = [0.0; 3];
+        let mut right = [1.0, 0.0, 0.0];
+        // Force a phase wrap, then let the right tap slip just below 254.
+        // Adding the write cursor (3) before truncation would round up to 257.
+        for (frames, drift) in [(0..1, 0.5), (1..3, 0.036)] {
+            let l = &mut left[frames.clone()];
+            let r = &mut right[frames];
+            if single {
+                vibe.process_f32(44_100.0, &[drift, 1.0], l, r);
+            } else {
+                vibe.process(44_100.0, &[drift, 1.0], l, r);
+            }
+        }
+        let tolerance = if single { 2.0e-7 } else { 1.0e-12 };
+        assert!(right[0].abs() < tolerance, "{right:?}");
+        assert!(right[1].abs() < tolerance, "{right:?}");
+        assert!((right[2] - 1.0).abs() < tolerance, "{right:?}");
+    }
+}
 
 #[test]
 fn doublelay_returns_one_echo_per_channel_at_the_requested_time() {
