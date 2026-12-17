@@ -612,9 +612,22 @@ fn weight_cannot_turn_silence_into_a_tone_when_frequency_moves() {
 
 #[test]
 fn high_gain_amps_and_output_stages_keep_the_input_guard_quiet() {
+    let mut channel = [1.0; 18];
+    channel[15] = 0.0; // Hipass off
+    channel[16] = 0.5; // Centered pan
+    let mut pre = [1.0; 17];
+    pre[15] = 0.0;
     // Test both channels at rest. Some cabinets intentionally crossfeed.
     for (name, settings) in [
-        ("BigAmp", &[1.0, 0.375, 1.0, 1.0][..]),
+        ("Density", &[1.0, 0.01, 1.0, 1.0][..]),
+        ("Density2", &[1.0, 0.01, 1.0, 1.0]),
+        ("Edge", &[1.0, 1.0, 0.01, 1.0, 1.0]),
+        ("MultiBandDistortion", &[1.0; 9]),
+        ("XNotch", &[1.0; 4]),
+        ("ConsoleX2Channel", &channel),
+        ("ConsoleX2Pre", &pre),
+        ("DubSub2", &[1.0, 0.01, 1.0]),
+        ("BigAmp", &[1.0, 0.375, 1.0, 1.0]),
         ("FireAmp", &[1.0, 1.0, 1.0, 1.0]),
         ("GrindAmp", &[1.0, 0.0, 1.0, 1.0]),
         ("LeadAmp", &[1.0, 1.0, 1.0, 1.0]),

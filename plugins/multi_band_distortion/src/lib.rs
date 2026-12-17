@@ -113,7 +113,7 @@ impl Kernel<9> for State {
         let dry = dry * total;
         let trim = 10_f64.powf((output - 1.0) * 48.0 / 20.0);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let output = std::array::from_fn(|i| {
                 let correction = self.channels[i].distortion(input[i], &crossover, self.bank);
                 (input[i] * dry + correction) * trim

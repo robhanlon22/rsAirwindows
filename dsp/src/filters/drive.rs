@@ -112,6 +112,10 @@ impl<R: XTuning> Kernel<4> for XFilter<R> {
             let raw = [*l, *r];
             let dry = if R::EXACT_SILENCE {
                 raw.map(noise::flush_tiny)
+            } else if R::MODE == Mode::Notch {
+                // A fully driven notch amplifies the usual guard. Exact
+                // silence can leave subnormal feedback after a note.
+                self.noise.high_gain_input(*l, *r)
             } else {
                 self.noise.input(*l, *r)
             };

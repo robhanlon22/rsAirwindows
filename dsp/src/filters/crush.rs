@@ -24,10 +24,7 @@ impl Resonator {
             let sum_ratio = next_gain / previous_gain;
             let difference_ratio = sum_ratio * (previous_k / k);
             for state in &mut self.channels {
-                let sum = (state.z1 + state.z2) * sum_ratio;
-                let difference = (state.z1 - state.z2) * difference_ratio;
-                state.z1 = (sum + difference) * 0.5;
-                state.z2 = (sum - difference) * 0.5;
+                state.retune_bandpass(sum_ratio, difference_ratio);
             }
         }
         self.coefficients = next;

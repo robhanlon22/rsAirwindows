@@ -2,7 +2,7 @@
 
 [Browse the 223 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
-Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #85](https://github.com/robhanlon22/rsAirwindows/pull/85) and the [native adapter fixes](https://github.com/robhanlon22/rsAirwindows/tree/96fb188e70af4e089d042b4dfdc88f603fbf7ef5). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
+Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #87](https://github.com/robhanlon22/rsAirwindows/pull/87) and the [tape and high-gain fixes](https://github.com/robhanlon22/rsAirwindows/tree/0d4baa4a325d57941d58471fada80a3c80a0fc39). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
@@ -29,7 +29,7 @@ Keep these IDs stable. If a later investigation changes an attribution, record t
 
 ## Since the first 79 pull requests
 
-The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78c09adb5058ac5619ce8d567bc43234b82/validation/PROVENANCE.md) attributed 198 defect families. [PR #85](https://github.com/robhanlon22/rsAirwindows/pull/85) added six more. The following adapter pass added five. The [validation record](../VALIDATION.md) gives the test inputs and measurements.
+The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78c09adb5058ac5619ce8d567bc43234b82/validation/PROVENANCE.md) attributed 198 defect families. [PR #85](https://github.com/robhanlon22/rsAirwindows/pull/85) added six more. [PR #87](https://github.com/robhanlon22/rsAirwindows/pull/87) added five. The tape and high-gain pass extended three existing families. The [validation record](../VALIDATION.md) gives the test inputs and measurements.
 
 | IDs | Evidence |
 | --- | --- |
@@ -52,6 +52,13 @@ The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78
 | P054, D017 | A [batch submitted after the final automation boundary](https://github.com/robhanlon22/rsAirwindows/blob/96fb188e70af4e089d042b4dfdc88f603fbf7ef5/au/src/kernel.rs#L499) must reach the next block. An intermediate version confused [an invalid frame count](https://github.com/robhanlon22/rsAirwindows/blob/96fb188e70af4e089d042b4dfdc88f603fbf7ef5/au/src/render/tests.rs#L305) with the marker for an idle processor. |
 | P055 | A [rejected VST3 audio call](https://github.com/robhanlon22/rsAirwindows/blob/96fb188e70af4e089d042b4dfdc88f603fbf7ef5/validation/host/src/vst.rs#L195) could change Madoggy's reported delay from zero to 84 samples. A [failed reset](https://github.com/robhanlon22/rsAirwindows/blob/96fb188e70af4e089d042b4dfdc88f603fbf7ef5/vst3/src/engine.rs#L219) also prevents restarting the processor until it recovers. |
 | P029 | The [queue test](https://github.com/robhanlon22/rsAirwindows/blob/96fb188e70af4e089d042b4dfdc88f603fbf7ef5/vst3/src/processor.rs#L756) simulates a missing queue on a later read. A point the host already provided must still take effect at its offset. |
+
+### Tape and high-gain processors after PR #87
+
+| IDs | Evidence |
+| --- | --- |
+| U049 | A [change in head frequency on a steady input](https://github.com/robhanlon22/rsAirwindows/blob/0d4baa4a325d57941d58471fada80a3c80a0fc39/validation/host/tests/native/tape_decay.rs#L123) produced a burst in DubSub2 and both versions of ToTape7, ToTape8 and ToTape9. The band-pass [preserves both integrators](https://github.com/robhanlon22/rsAirwindows/blob/0d4baa4a325d57941d58471fada80a3c80a0fc39/dsp/src/biquad.rs#L254) across the change. |
+| U028, U045 | The [silent input test](https://github.com/robhanlon22/rsAirwindows/blob/0d4baa4a325d57941d58471fada80a3c80a0fc39/validation/host/tests/native/silent_filters.rs#L614) covers eight more processors. In DubSub2, the guard excited the bass feedback path. The other seven amplified it at high drive. |
 
 ## Resolved attributions
 

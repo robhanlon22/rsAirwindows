@@ -96,14 +96,45 @@ impl Bias {
     }
 }
 
+/// The two staggered band-passes in DubSub2 and the tape heads.
+/// Each processor owns its nonlinear drive, mix and bypass policy.
+#[derive(Debug, Default)]
+pub struct HeadFilters {
+    first: biquad::Stereo,
+    second: biquad::Stereo,
+    center: f64,
+}
+
+impl HeadFilters {
+    /// Update the two centers together. The main frequency is in cycles per sample.
+    pub fn tune(&mut self, frequency: f64) {
+        const RESONANCE: f64 = 0.6180339887498949;
+        if self.center == frequency {
+            return;
+        }
+        self.center = frequency;
+        self.first.move_bandpass(frequency, RESONANCE);
+        self.second.move_bandpass(frequency * 0.9375, RESONANCE);
+    }
+
+    #[inline]
+    pub fn left(&mut self, sample: f64) -> f64 {
+        self.second.left(self.first.left(sample))
+    }
+
+    #[inline]
+    pub fn right(&mut self, sample: f64) -> f64 {
+        self.second.right(self.first.right(sample))
+    }
+}
+
 /// The head resonance is a nonlinear integrator feeding two detuned bandpasses.
 #[derive(Debug, Default)]
 pub struct HeadBump {
     idle: Idle,
     left: f64,
     right: f64,
-    first: biquad::Stereo,
-    second: biquad::Stereo,
+    filters: HeadFilters,
     drive: f64,
     damping: f64,
     mix: f64,
@@ -111,15 +142,13 @@ pub struct HeadBump {
 
 impl HeadBump {
     fn tune(&mut self, amount: f32, frequency: f64, scale: f64, frames: usize) {
-        const RESONANCE: f64 = 0.6180339887498949;
         if self.idle.resumed(amount > 0.0, frames) {
             *self = Self::default();
         }
         self.drive = f64::from(amount) * 0.1 / scale;
         self.mix = f64::from(amount) * 0.5;
         self.damping = 0.0618 / scale.sqrt();
-        self.first.tune_bandpass(frequency, RESONANCE);
-        self.second.tune_bandpass(frequency * 0.9375, RESONANCE);
+        self.filters.tune(frequency);
     }
 
     #[inline]
@@ -129,7 +158,7 @@ impl HeadBump {
         }
         self.left += sample * self.drive;
         self.left -= self.left * self.left * self.left * self.damping;
-        self.second.left(self.first.left(self.left)) * self.mix
+        self.filters.left(self.left) * self.mix
     }
 
     #[inline]
@@ -139,7 +168,7 @@ impl HeadBump {
         }
         self.right += sample * self.drive;
         self.right -= self.right * self.right * self.right * self.damping;
-        self.second.right(self.first.right(self.right)) * self.mix
+        self.filters.right(self.right) * self.mix
     }
 }
 

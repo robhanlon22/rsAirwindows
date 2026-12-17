@@ -3,14 +3,14 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, biquad, math, noise};
+use airwindows_dsp::{Kernel, Precision, math, noise, tape::HeadFilters};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
     bump: [f64; 2],
-    filters: [biquad::Stereo; 2],
+    filters: HeadFilters,
     noise: noise::Stereo,
 }
 
@@ -20,11 +20,10 @@ impl State {
             *bump += sample * drive;
             math::cubic_feedback(bump, decay);
         }
-        let mut signal = self.bump;
-        for filter in &mut self.filters {
-            signal = [filter.left(signal[0]), filter.right(signal[1])];
-        }
-        signal
+        [
+            self.filters.left(self.bump[0]),
+            self.filters.right(self.bump[1]),
+        ]
     }
 }
 
@@ -42,12 +41,10 @@ impl Kernel<3> for State {
         let drive = f64::from(amount) * 0.1 / scale;
         let decay = 0.0618 / scale.sqrt();
         let center = (f64::from(frequency * frequency) * 175.0 + 25.0) / rate;
-        for (filter, f) in self.filters.iter_mut().zip([center, center * 0.9375]) {
-            filter.tune_bandpass(f, 0.6180339887498949);
-        }
+        self.filters.tune(center);
         let wet = f64::from(wet);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let bump = self.head_bump(input, drive, decay);
             let frame = std::array::from_fn(|i| bump[i] * wet + input[i] * (1.0 - wet));
             [*l, *r] = self.noise.output(frame, precision);

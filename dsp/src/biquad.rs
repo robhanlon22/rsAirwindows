@@ -57,6 +57,15 @@ impl TransposedState {
         output
     }
 
+    // In a band-pass the delay sum represents the low integrator.
+    // The difference represents the band integrator. Move them together.
+    pub(crate) fn retune_bandpass(&mut self, sum_ratio: f64, difference_ratio: f64) {
+        let sum = (self.z1 + self.z2) * sum_ratio;
+        let difference = (self.z1 - self.z2) * difference_ratio;
+        self.z1 = (sum + difference) * 0.5;
+        self.z2 = (sum - difference) * 0.5;
+    }
+
     /// Switching coefficients can pump energy into a stable section. Scale both
     /// integrators together so ordinary signals and relative phase are unchanged.
     #[inline]
@@ -89,6 +98,24 @@ impl Stereo {
 
     pub fn tune_bandpass(&mut self, frequency: f64, resonance: f64) {
         self.tune::<Bandpass>(frequency, resonance);
+    }
+
+    /// Preserve the two physical integrators when only the center
+    /// frequency of a band-pass changes. Q must remain constant.
+    pub(crate) fn move_bandpass(&mut self, frequency: f64, resonance: f64) {
+        let old = self.coefficients;
+        self.tune_bandpass(frequency, resonance);
+        if old.feedforward[0] > 0.0 && old.feedback != self.coefficients.feedback {
+            // With g = tan(pi*f) the delay sum scales with a0 and the
+            // difference with a0/g = norm/Q. Recover 4*norm from the
+            // feedback coefficients without storing or recomputing g.
+            let four_norm = |[b1, b2]: [f64; 2]| 1.0 - b1 + b2;
+            let sum = self.coefficients.feedforward[0] / old.feedforward[0];
+            let difference = four_norm(self.coefficients.feedback) / four_norm(old.feedback);
+            for channel in &mut self.history {
+                channel.retune_bandpass(sum, difference);
+            }
+        }
     }
 
     pub fn tune_lowpass(&mut self, frequency: f64, resonance: f64) {
@@ -222,6 +249,34 @@ pub fn bound_retune<const LIMIT: u16, const TARGET: u16>(
 #[cfg(test)]
 mod tests {
     use super::{Coefficients, Stereo, TransposedState, bound_retune};
+
+    #[test]
+    fn a_moving_bandpass_preserves_both_integrators() {
+        const Q: f64 = 0.6180339887498949;
+        let decode = |filter: &Stereo, frequency: f64| {
+            let g = (std::f64::consts::PI * frequency).tan();
+            let gain = 2.0 * filter.coefficients.feedforward[0];
+            filter
+                .history
+                .map(|s| [(s.z1 - s.z2) * g / gain, -(s.z1 + s.z2) / gain])
+        };
+        let mut filter = Stereo::default();
+        let start = 200.0 / 44_100.0;
+        filter.move_bandpass(start, Q);
+        for _ in 0..32 {
+            filter.left(0.25);
+            filter.right(-0.125);
+        }
+        let original = decode(&filter, start);
+        assert!(original.iter().flatten().all(|x| x.abs() > 0.01));
+        for frequency in [25.0 / 192_000.0, 140.0 / 48_000.0, start] {
+            filter.move_bandpass(frequency, Q);
+            let after = decode(&filter, frequency);
+            for (before, after) in original.iter().flatten().zip(after.iter().flatten()) {
+                assert!((before - after).abs() < 1.0e-12);
+            }
+        }
+    }
 
     #[test]
     fn changing_poles_bounds_only_the_overloaded_channel() {

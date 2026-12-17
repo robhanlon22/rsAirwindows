@@ -60,7 +60,7 @@ impl Kernel<18> for State {
         self.pan.set(pan);
 
         for (l, r, ramp) in ramp::frames(left, right) {
-            let input = self.tape.process(self.noise.input(*l, *r), &tape);
+            let input = self.tape.process(self.noise.high_gain_input(*l, *r), &tape);
             let mut frame = self.eq.process(input);
 
             // Channel links the detector and pauses its clock on bypass.

@@ -1,7 +1,8 @@
 //! Tape controls must release old audio during pauses and on reactivation.
-use super::load;
+use super::{find, load, load_small};
 use airwindows_catalog::CATALOG;
 use airwindows_dsp::Metadata;
+use airwindows_host::Vst3;
 
 fn pause_peak(
     desc: &Metadata,
@@ -117,6 +118,60 @@ const DECKS: &[&str] = &[
     "ToTape9",
     "ToTape9Mono",
 ];
+
+#[test]
+fn changing_head_frequency_does_not_turn_dc_into_a_note() {
+    for name in std::iter::once("DubSub2").chain(DECKS.iter().copied()) {
+        let desc = find(name);
+        let mut effect = load_small(desc);
+        let mut controls: Vec<_> = desc
+            .params
+            .iter()
+            .map(|p| match p.name {
+                "HeadBmp" | "Dry/Wet" => 1.0,
+                "Flutter" => 0.0,
+                _ => p.default,
+            })
+            .collect();
+        let freq = desc
+            .params
+            .iter()
+            .position(|p| p.name == "HeadFrq")
+            .expect("head frequency");
+        let input = if name == "DubSub2" { 0.125 } else { 1.0 / 64.0 };
+        // The tape path still carries a steady signal. Isolate the retune by
+        // comparing with a second run at the original center frequency.
+        for rate in [44_100.0, 96_000.0, 192_000.0] {
+            for render in [Vst3::process, Vst3::process_f32] {
+                let mut response = |target| {
+                    effect.reset();
+                    let mut left = [0.0; 1024];
+                    let mut right = left;
+                    for block in 0..=8 {
+                        controls[freq] = if block == 8 { target } else { 1.0 };
+                        left.fill(input);
+                        right.fill(-input);
+                        render(&mut effect, rate, &controls, &mut left, &mut right);
+                    }
+                    [left, right]
+                };
+                let steady = response(1.0);
+                let moved = response(0.0);
+                for (before, after) in steady.iter().zip(&moved) {
+                    if name != "DubSub2" {
+                        assert!(before[0].abs() > 0.01);
+                    }
+                    for (i, (&a, &b)) in before.iter().zip(after).enumerate() {
+                        assert!(
+                            (a - b).abs() < 1e-6,
+                            "{name} at {rate}, frame {i}, held {a}, moved {b}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
 
 #[test]
 fn flutter_cannot_read_a_note_from_before_the_pause() {
