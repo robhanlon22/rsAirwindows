@@ -5,6 +5,20 @@ pub struct Pole {
 }
 
 impl Pole {
+    pub(crate) fn from_sample(previous: f64) -> Self {
+        Self { previous, slew: 0. }
+    }
+
+    pub fn attenuate(&mut self, gain: f64) {
+        self.previous = crate::noise::flush_tiny(self.previous * gain);
+        self.slew = crate::noise::flush_tiny(self.slew * gain);
+    }
+
+    pub fn process_nonlinear(&mut self, input: f64, frequency: f64, sensitivity: f64) -> f64 {
+        let cutoff = (frequency * (1.0 + input * sensitivity)).abs().min(1.0);
+        self.process(input, cutoff)
+    }
+
     pub fn process(&mut self, input: f64, frequency: f64) -> f64 {
         let slew = (input - self.previous + self.slew) * frequency * 0.5;
         self.previous = frequency * input + (1.0 - frequency) * (self.previous + self.slew);

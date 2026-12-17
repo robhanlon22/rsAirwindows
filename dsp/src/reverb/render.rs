@@ -2,6 +2,7 @@
 //! the input accumulator fills. Interpolate its three latest stereo outputs
 //! at the host rate, retaining the fractional phase across block boundaries.
 use super::{Clock, CompensatedDelay, Early, FirstTap, PhaseReset, Resampler, Tail};
+use crate::pear::Pole;
 
 #[derive(Debug, Default)]
 pub struct Interpolator {
@@ -47,27 +48,10 @@ impl Interpolator {
     }
 }
 
-/// A level-dependent low-pass stage with a first-difference predictor.
-#[derive(Debug, Default, Clone, Copy)]
-struct Pear {
-    sample: f64,
-    slew: f64,
-}
-
-impl Pear {
-    fn process(&mut self, input: f64, frequency: f64, sensitivity: f64) -> f64 {
-        let mix = (frequency * (1.0 + input * sensitivity)).abs().min(1.0);
-        let slew = (input - self.sample + self.slew) * mix * 0.5;
-        self.sample = mix * input + (1.0 - mix) * (self.sample + self.slew);
-        self.slew = slew;
-        self.sample
-    }
-}
-
 /// A chain of Pear filters per channel. Each stage has its own sensitivity.
 #[derive(Debug)]
 pub struct PearChain<const N: usize> {
-    stages: [[Pear; N]; 2],
+    stages: [[Pole; N]; 2],
     peaks: [f64; 2],
     idle: crate::stages::Idle,
 }
@@ -75,7 +59,7 @@ pub struct PearChain<const N: usize> {
 impl<const N: usize> Default for PearChain<N> {
     fn default() -> Self {
         Self {
-            stages: [[Pear::default(); N]; 2],
+            stages: std::array::from_fn(|_| std::array::from_fn(|_| Pole::default())),
             peaks: [0.0; 2],
             idle: Default::default(),
         }
@@ -100,13 +84,10 @@ impl<const N: usize> PearChain<N> {
         self.peaks = frame.map(f64::abs);
         for (sample, stages) in frame.iter_mut().zip(&mut self.stages) {
             if restart {
-                stages.fill(Pear {
-                    sample: *sample,
-                    slew: 0.0,
-                });
+                stages.fill_with(|| Pole::from_sample(*sample));
             }
             for (filter, amount) in stages.iter_mut().zip(sensitivity) {
-                *sample = filter.process(*sample, frequency, amount);
+                *sample = filter.process_nonlinear(*sample, frequency, amount);
             }
         }
         frame
@@ -119,8 +100,7 @@ impl<const N: usize> PearChain<N> {
             let amount = crate::math::quiet_release(&mut self.peaks[ch], input, 1.0);
             if amount > 0.0 {
                 for stage in &mut self.stages[ch] {
-                    stage.sample = crate::noise::flush_tiny(stage.sample * (1.0 - amount));
-                    stage.slew = crate::noise::flush_tiny(stage.slew * (1.0 - amount));
+                    stage.attenuate(1.0 - amount);
                 }
             }
         }

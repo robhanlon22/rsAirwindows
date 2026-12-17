@@ -3,7 +3,12 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, delay::History, math, noise, stages::Depth};
+use airwindows_dsp::{
+    Kernel, Precision,
+    delay::History,
+    math, noise,
+    stages::{StereoSilence, TapIdle},
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -21,6 +26,7 @@ type Tap = airwindows_dsp::propagation::ScaledFrame<2>;
 struct Settings {
     gain: f64,
     length: usize,
+    layers: usize,
     filter: f64,
     boost: f64,
 }
@@ -42,13 +48,30 @@ impl Motion {
 #[derive(Debug, Default)]
 struct Layer {
     taps: History<Tap, HISTORY>,
+    idle: TapIdle,
     motion: [Motion; 2],
 }
 impl Layer {
     fn reset(&mut self) {
+        self.idle = TapIdle::default();
         self.taps.reset();
         self.motion = Default::default();
     }
+
+    // A layer holds at most 24 frames. Clear skipped taps once per quiet run.
+    fn prepare(&mut self, active: bool, frames: usize, quiet: [usize; 2]) {
+        let expired = self.idle.retire(active, frames, quiet);
+        if expired == [true; 2] {
+            self.taps.reset();
+            self.motion = Default::default();
+        } else if let Some(ch) = expired.iter().position(|&clear| clear) {
+            self.taps.for_each_mut(|tap| {
+                tap.frame[ch] = 0.;
+            });
+            self.motion[ch] = Motion::default();
+        }
+    }
+
     fn process(&mut self, input: Frame, settings: &Settings) -> Frame {
         let frame = input.map(|sample| (sample * settings.boost).clamp(-LIMIT, LIMIT));
         self.taps.push(Tap::new(frame, settings.gain));
@@ -68,7 +91,7 @@ impl Layer {
 #[derive(Default)]
 struct State {
     layers: [Layer; LAYERS],
-    depth: Depth<LAYERS>,
+    silence: StereoSilence,
     output: Tap,
     noise: noise::Stereo,
 }
@@ -76,7 +99,7 @@ struct State {
 impl State {
     fn process(&mut self, input: Frame, settings: &Settings) -> Frame {
         let mut frame = input.map(|x| x * settings.gain);
-        for layer in &mut self.layers[..self.depth.active_count()] {
+        for layer in &mut self.layers[..settings.layers] {
             frame = layer.process(frame, settings);
         }
         let amount = 1. - settings.filter;
@@ -95,7 +118,7 @@ impl Kernel<5> for State {
         for layer in &mut self.layers {
             layer.reset();
         }
-        self.depth = Default::default();
+        self.silence = Default::default();
         self.output = Tap::default();
         self.noise = Default::default();
     }
@@ -114,12 +137,15 @@ impl Kernel<5> for State {
         let filter = filter.powf(2.);
         let settings = Settings {
             gain,
+            layers,
             length: (size * (MAX_LENGTH - 1) as f64 + 1.) as usize,
             boost: 1. + filter / (layers + 1) as f64,
             filter: if filter == 0. { 1e-6 } else { filter },
         };
-        self.depth
-            .advance(layers, left.len(), |i| self.layers[i].reset());
+        let quiet = self.silence.count_block([left, right]);
+        for (i, layer) in self.layers.iter_mut().enumerate() {
+            layer.prepare(i < layers, left.len(), quiet);
+        }
         self.output.rescale(gain);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
@@ -128,6 +154,11 @@ impl Kernel<5> for State {
             [*l, *r] = self.noise.output(frame, precision);
         }
     }
+}
+
+#[test]
+fn brief_returns_release_the_quiet_channel() {
+    airwindows_validation::checks::assert_depth_release::<State, _>([1., 1., 1., 0.75, 1.], 2);
 }
 
 #[cfg(test)]
@@ -139,6 +170,7 @@ mod tests {
         let mut layer = Layer::default();
         let mut settings = Settings {
             length: 1,
+            layers: 1,
             gain: 1.,
             filter: 1.,
             boost: 1.,

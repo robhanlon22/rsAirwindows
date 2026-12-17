@@ -90,6 +90,11 @@ pub enum Curve {
 }
 
 impl Stage {
+    pub fn attenuate(&mut self, ch: usize, gain: f64) {
+        self.last[ch] = crate::noise::flush_tiny(self.last[ch] * gain);
+        self.memory[ch] = crate::noise::flush_tiny(self.memory[ch] * gain);
+    }
+
     pub fn predict(&mut self, input: [f64; 2], limit: f64, curve: &Curve) -> [f64; 2] {
         std::array::from_fn(|ch| {
             let last = self.last[ch];

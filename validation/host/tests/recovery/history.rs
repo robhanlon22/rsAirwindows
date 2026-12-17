@@ -294,3 +294,77 @@ fn check_adt_delays(host: &mut Offline<'_>) {
         assert!(direct == glided);
     }
 }
+
+#[test]
+fn creature_stays_quiet_after_full_depth_resumes() {
+    super::check_formats("Creature", |host| {
+        for cycles in [2, 3, 6, 64] {
+            host.reset();
+            let full = [1.; 3];
+            host.render(&full, &mut [0.125; 1024], &mut [-0.125; 1024]);
+            for _ in 0..cycles {
+                host.render(&[1., 0., 1.], &mut [0.; 1024], &mut [-0.125; 1024]);
+                host.render(&full, &mut [0.], &mut [-0.125]);
+            }
+            // A tiny first sample can still grow through up to 67 stages.
+            let mut left = [0.; 1024];
+            let mut right = [-0.125; 1024];
+            host.render(&full, &mut left, &mut right);
+            let peak = left.into_iter().map(f64::abs).fold(0., f64::max);
+            assert!(
+                peak < 1e-7,
+                "Creature at {} Hz after {cycles} cycles returned {peak}",
+                host.rate
+            );
+            assert!(right.iter().all(|sample| sample.abs() > 0.9));
+        }
+    });
+}
+
+#[test]
+fn sparse_depth_changes_release_the_silent_channel() {
+    for (name, full, index) in [
+        ("Pear", &[0.3, 1., 1.][..], 1),
+        ("Pear2", &[0.08, 0.5, 1., 1.], 2),
+        ("AverMatrix", &[1., 1., 1.], 1),
+        ("GrooveWear", &[1., 1.], 1),
+        ("CrunchyGrooveWear", &[1., 1.], 1),
+        ("Disintegrate", &[1., 1., 1., 0.75, 1.], 2),
+        ("EverySlew", &[0.84, 1., 0.16, 1.], 1),
+    ] {
+        super::check_formats(name, |host| {
+            let mut reference = Vst3::with_capacity(host.desc, 1024).expect("reference VST3");
+            let mut reduced = full.to_vec();
+            for depth in [0., 0.34] {
+                reduced[index] = depth;
+                host.reset();
+                reference.reset();
+                let mut block = |settings: &[f32], input: f64, n: usize| {
+                    quiet_side(host, &mut reference, settings, input, n)
+                };
+                for _ in 0..7 {
+                    block(full, 0.125, 1024);
+                }
+                block(full, 0.125, 1023);
+                block(full, -0.25, 1);
+                // Each return is one frame short of expiring the bypass.
+                for cycle in 0..16 {
+                    block(&reduced, 0., 1024);
+                    block(&reduced, 0., 1023);
+                    let peak = block(full, 0., 1);
+                    if cycle >= 8 {
+                        assert!(
+                            peak < 1e-5,
+                            "{name} at {depth} cycle {cycle} returned {peak}"
+                        );
+                    }
+                }
+                let peak = block(full, 0., 1024);
+                assert!(
+                    peak < 1e-5,
+                    "{name} after resuming at full depth returned {peak}"
+                );
+            }
+        });
+    }
+}

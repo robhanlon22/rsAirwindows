@@ -86,6 +86,50 @@ pub fn assert_rate_decay<T: airwindows_dsp::Kernel<N>, const N: usize>(
     }
 }
 
+/// Bypass part of a cascade with brief returns to full depth. Check
+/// raw samples before a host can replace invalid output with silence.
+///
+/// # Panics
+/// Panics for an invalid control index, a missing short response,
+/// nonfinite audio or a late return of the original input.
+pub fn assert_depth_release<T: airwindows_dsp::Kernel<N>, const N: usize>(
+    full: [f32; N],
+    index: usize,
+) {
+    use airwindows_dsp::Precision;
+    let mut reduced = full;
+    reduced[index] = 0.;
+    for precision in [Precision::Single, Precision::Double] {
+        let mut state = T::default();
+        let mut render = |controls: &[f32; N], sample: f64, frames: usize| {
+            let mut left = [-0.125; 1024];
+            let mut right = [sample; 1024];
+            let (left, right) = (&mut left[..frames], &mut right[..frames]);
+            state.render(precision, 192_000., controls, left, right);
+            assert!(left.iter().chain(right.iter()).all(|x| x.is_finite()));
+            right.iter().map(|x| x.abs()).fold(0., f64::max)
+        };
+        for _ in 0..7 {
+            render(&full, 0.125, 1024);
+        }
+        render(&full, 0.125, 1023);
+        render(&full, -0.25, 1);
+        for cycle in 0..16 {
+            render(&reduced, 0., 1024);
+            render(&reduced, 0., 1023);
+            let peak = render(&full, 0., 1);
+            if cycle == 0 {
+                assert!(peak > 1e-5, "lost short response {peak}");
+            }
+            if cycle >= 8 {
+                assert!(peak < 1e-5, "{precision:?} cycle {cycle} returned {peak}");
+            }
+        }
+        let tail = render(&full, 0., 1024);
+        assert!(tail < 1e-5, "{precision:?} after full depth resumed {tail}");
+    }
+}
+
 fn bundle_directory(format: &str) -> PathBuf {
     std::env::var_os("RSAIRWINDOWS_BUNDLES")
         .map_or_else(

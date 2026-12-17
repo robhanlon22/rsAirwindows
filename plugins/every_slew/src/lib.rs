@@ -3,13 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise, slew, stages::Depth};
+use airwindows_dsp::{Kernel, Precision, noise, slew, stages::StereoDepth};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
-    depth: Depth<10>,
+    depth: StereoDepth<10>,
     stages: [slew::Stage; 10],
     noise: noise::Stereo,
 }
@@ -26,22 +26,30 @@ impl Kernel<4> for State {
         let &[amount, depth, halo, mix] = params;
         let limits = slew::thresholds(amount, rate);
         let skip = ((1.0 - f64::from(depth)) * 9.99) as usize;
-        // The first stages to switch off are at the front of this array.
-        let len = self.stages.len();
-        self.depth.advance(len - skip, left.len(), |i| {
-            self.stages[len - 1 - i] = Default::default();
-        });
+        // Store the last stage first so reducing depth removes a suffix.
+        let count = self.stages.len() - skip;
+        let active = self.depth.active_with(
+            &mut self.stages,
+            count,
+            [left, right],
+            slew::Stage::attenuate,
+        );
         let curve = slew::Curve::Halo(f64::from(halo));
         let wet = f64::from(mix) * 2.0 - 1.0;
         let dry = (2.0 - f64::from(mix) * 2.0).min(1.0);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let mut frame = input;
-            for (stage, threshold) in self.stages.iter_mut().zip(limits).skip(skip) {
+            for (stage, &threshold) in active.iter_mut().rev().zip(&limits[skip..]) {
                 frame = stage.predict(frame, threshold, &curve);
             }
             frame = std::array::from_fn(|i| frame[i] * wet + input[i] * dry);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }
+}
+
+#[test]
+fn brief_returns_release_the_quiet_channel() {
+    airwindows_validation::checks::assert_depth_release::<State, _>([0.84, 1., 0.16, 1.], 1);
 }

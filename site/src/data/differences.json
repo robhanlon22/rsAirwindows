@@ -2085,23 +2085,15 @@
     ],
     "effects": [
       "AngleFilter",
-      "AverMatrix",
       "ConsoleX3",
       "ConsoleX3Mono",
-      "Creature",
-      "CrunchyGrooveWear",
       "DeRez4",
       "DeRez5",
-      "Disintegrate",
-      "EverySlew",
       "FastDistance",
-      "GrooveWear",
       "Highpass2",
       "Holt",
       "Holt2",
       "Lowpass2",
-      "Pear",
-      "Pear2",
       "ToTape7",
       "ToTape7Mono",
       "ToTape8",
@@ -2122,6 +2114,77 @@
       "ZRegion"
     ],
     "note": "After a long pause, bringing a stage back in no longer replays stored audio."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "Creature"
+    ],
+    "note": "At high Drive, moving Depth up and down during silence could bring back a loud burst even after you stopped moving the control. After 2,048 quiet samples the skipped stages on that side now clear."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "Pear",
+      "Pear2"
+    ],
+    "note": "Raising Poles for an instant at a time during silence could keep an earlier sound in the filter. The unused poles now fade between changes while the other channel continues to respond to its input."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "AverMatrix"
+    ],
+    "note": "Increasing Depth after repeated short changes could bring back audio from an earlier average. The unused averages now fade during silence on that channel."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "EverySlew"
+    ],
+    "note": "Raising Depth after repeated short changes could bring back an earlier transient. Unused stages now let go during silence. The hold at maximum Slew and zero Halo still works."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "GrooveWear"
+    ],
+    "note": "Moving Dry/Wet up and down as the sound faded could bring back part of an earlier transient. The unused stages now let go of the earlier motion on the quiet channel."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "CrunchyGrooveWear"
+    ],
+    "note": "Raising Apply briefly during silence could keep an earlier transient in the wear stages. Returning to a higher setting now leaves the quiet channel clear."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "Disintegrate"
+    ],
+    "note": "Brief increases in Layers during silence could keep an earlier sound in the delays. The unused layers now clear their taps on the quiet side without shifting the opposite channel."
   },
   {
     "records": [
