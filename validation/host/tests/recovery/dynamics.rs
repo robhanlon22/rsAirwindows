@@ -2,9 +2,22 @@ use super::{check_formats, check_rates};
 use airwindows_dsp::Metadata;
 
 #[test]
-fn both_polarities_recover_after_a_long_rest() {
+fn both_polarities_recover_during_silence() {
     for name in ["ButterComp", "ButterComp2", "CStrip", "CStrip2"] {
-        check_rates(name, &[44_100.], |host| {
+        let rates: &[f64] = if name == "CStrip" {
+            &[44_100., 192_000.]
+        } else {
+            &[44_100.]
+        };
+        check_rates(name, rates, |host| {
+            if name == "CStrip" {
+                compare_open_gate(host, 7, 0.59460354);
+                strip_treble_cannot_bypass_a_closed_gate(host);
+                if host.rate != 44_100. {
+                    return;
+                }
+                host.reset();
+            }
             let d = host.desc;
             let mut on: Vec<_> = d.params.iter().map(|p| p.default).collect();
             for (param, value) in d.params.iter().zip(&mut on) {
@@ -49,7 +62,7 @@ fn check_compression(
         for _ in 0..64 {
             render(on, 0.25, 1024);
         }
-        // Turning Compress down during a sustained note should
+        // Turning Compress down with a constant input should
         // release the previous reduction without a gain step.
         let mut off = on.to_vec();
         off[0] = 0.;
@@ -273,7 +286,7 @@ fn logical4_releases_between_sparse_ratio_changes(host: &mut super::Offline<'_>)
     for (hi, lo) in [(0.7, 0.4), (1., 0.4), (1., 0.7)] {
         let on = [0.5, hi, 0.2, 0.5, 1.];
         let off = [0.5, lo, 0.2, 0.5, 1.];
-        let [rested, loaded] = [0., 0.75].map(|level| {
+        let [unprimed, loaded] = [0., 0.75].map(|level| {
             host.reset();
             for _ in 0..4 {
                 host.render(&on, &mut [level; 1024], &mut [level; 1024]);
@@ -287,7 +300,7 @@ fn logical4_releases_between_sparse_ratio_changes(host: &mut super::Offline<'_>)
             host.render(&on, &mut l, &mut r);
             [l, r]
         });
-        for (reference, hit) in rested
+        for (reference, hit) in unprimed
             .into_iter()
             .flatten()
             .zip(loaded.into_iter().flatten())
@@ -297,5 +310,80 @@ fn logical4_releases_between_sparse_ratio_changes(host: &mut super::Offline<'_>)
                 "{hi} {lo}: {reference}, {hit}"
             );
         }
+    }
+}
+
+#[test]
+fn dynamics_opens_on_both_signs_and_releases_both_gain_lanes() {
+    for name in ["Dynamics", "DynamicsMono"] {
+        check_formats(name, |host| {
+            let mut l = [0.044; 81];
+            l[1] = 0.04;
+            l[80] = -0.044;
+            let mut r = l.map(|x| -x);
+            host.render(&[0., 0.5, 0.5, 1.], &mut l, &mut r);
+            assert!(
+                l.iter().chain(&r).all(|v| v.abs() > 0.037),
+                "{name} muted the initial signal"
+            );
+            let range = [1., 1., 0., 1.];
+            let [unprimed, loaded] = [0., 0.75].map(|level| {
+                host.reset();
+                for _ in 0..64 {
+                    host.render(&range, &mut [level; 1023], &mut [-level; 1023]);
+                    let x = if level == 0. { 0. } else { -0.0002 };
+                    host.render(&range, &mut [x], &mut [-x]);
+                }
+                for _ in 0..64 {
+                    host.render(&range, &mut [0.; 1024], &mut [0.; 1024]);
+                }
+                let mut l = [0.005; 4];
+                let mut r = l;
+                host.render(&range, &mut l, &mut r);
+                [l, r]
+            });
+            for (a, b) in unprimed
+                .into_iter()
+                .flatten()
+                .zip(loaded.into_iter().flatten())
+            {
+                assert!(a > 0.004 && (a - b).abs() < 1e-6, "{name} {a} {b}");
+            }
+        });
+    }
+}
+
+fn compare_open_gate(host: &mut super::Offline<'_>, gate: usize, value: f32) {
+    let mut params: Vec<_> = host.desc.params.iter().map(|p| p.default).collect();
+    let [open, gated] = [0., value].map(|setting| {
+        host.reset();
+        params[gate] = setting;
+        let mut l = [0.044; 81];
+        l[80] = -0.044;
+        let mut r = l.map(|x| -x);
+        host.render(&params, &mut l, &mut r);
+        [l, r]
+    });
+    assert!(open.iter().flatten().any(|x| x.abs() > 0.001));
+    assert_eq!(open, gated, "{} lost part of the attack", host.desc.name);
+}
+
+#[test]
+fn guitar_gates_keep_the_quiet_first_half_cycle() {
+    for name in ["PointyGuitar", "PunchyGuitar"] {
+        check_formats(name, |host| compare_open_gate(host, 8, 0.5));
+    }
+}
+
+fn strip_treble_cannot_bypass_a_closed_gate(host: &mut super::Offline<'_>) {
+    for first in [0.5, 1.] {
+        host.reset();
+        let mut params = [first, 0.5, 0.5, 1., 0.4, 0.4, 0., 1., 0., 0., 0., 0.5];
+        host.render(&params, &mut [0.125], &mut [-0.125]);
+        params[0] = 1.;
+        let mut l = [0.125; 128];
+        let mut r = [-0.125; 128];
+        host.render(&params, &mut l, &mut r);
+        assert!(l.into_iter().chain(r).all(|v| v.abs() < 1e-7));
     }
 }

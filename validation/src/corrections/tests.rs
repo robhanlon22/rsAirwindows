@@ -639,6 +639,19 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
                 assert_eq!(broken, original);
             }
         }
+        if name == "CStrip" {
+            for suffix in ["L", "R"] {
+                use std::fmt::Write as _;
+                writeln!(
+                    method,
+                    "if (gate{suffix} == 0.0)\nif (gateroller{suffix} == 0.0)"
+                )
+                .unwrap();
+                for _ in 0..4 {
+                    writeln!(method, "gateroller{suffix} -= release;").unwrap();
+                }
+            }
+        }
         if name == "kCosmos" {
             method.push_str("\ndouble inputSampleL = *in1;\ncountZ++;");
         }

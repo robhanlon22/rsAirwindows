@@ -49,6 +49,17 @@ fn slow_tank(prefix: &str, rate: u32) -> Option<u16> {
 fn parameter_value(prefix: &str, rate: u32, block: u16, p: u16, fixed: &[f32]) -> f32 {
     match rate {
         48_000 if prefix == "cathedral" => 1.,
+        48_000 if prefix == "strip" => {
+            [1., 0.5, 0.5, 1., 0.4, 0.4, 0., 1., 0., 0., 0., 0.5][usize::from(p.min(11))]
+        }
+        48_000 if prefix == "dynamics" => f32::from(p != 2),
+        88_200 if prefix == "dynamics" => [0., 0.5, 0.5, 1.][usize::from(p.min(3))],
+        88_200 if prefix == "strip" => {
+            [0.5, 0.5, 0.5, 1., 0.4, 0.4, 0., 0.59460354, 0., 0., 0., 0.5][usize::from(p.min(11))]
+        }
+        88_200 if prefix == "guitar" => {
+            [0.35, 0.5, 0.5, 0.5, 0.5, 0.5, 0.9, 0.1, 0.5, 0.7][usize::from(p.min(9))]
+        }
         48_000 if prefix == "logical" => [0.2, 0.4, 0.2, 0.5, 1.][usize::from(p.min(4))],
         48_000 if prefix == "smooth" => f32::from(p != 0 || block < 7),
         48_000 if prefix == "balance" => [0.75, 0.25, 0.875, 0., 1.][usize::from(p.min(4))],
@@ -159,6 +170,33 @@ fn input_sample(prefix: &str, rate: u32, block: u16, i: u32, channel: u32) -> f6
     let t = f64::from(i) / f64::from(rate);
     let phase = std::f64::consts::TAU * t;
     match (i, channel) {
+        _ if prefix == "strip" && rate == 48_000 => {
+            if channel == 0 {
+                0.125
+            } else {
+                -0.125
+            }
+        }
+        _ if prefix == "dynamics" && rate == 48_000 => {
+            let x = match i {
+                0..65_536 if i % 1024 == 1023 => -0.0002,
+                0..65_536 => 0.75,
+                131_072.. => return 0.005,
+                _ => 0.,
+            };
+            if channel == 0 { x } else { -x }
+        }
+        _ if matches!(prefix, "dynamics" | "guitar" | "strip") && rate == 88_200 => {
+            // Dip below the gate for just one sample. The rest of
+            // the first half-cycle is between the two thresholds.
+            let x = match i {
+                1 => 0.04,
+                0..80 => 0.044,
+                80 => -0.044,
+                _ => -0.02,
+            };
+            if channel == 0 { x } else { -x }
+        }
         _ if prefix == "logical" && rate == 48_000 => match i {
             0..4096 => -0.75,
             69_632 | 69_633 => 0.01,
@@ -196,8 +234,8 @@ fn input_sample(prefix: &str, rate: u32, block: u16, i: u32, channel: u32) -> f6
         }
         _ if prefix == "type" && rate == 48_000 => f64::from(i == 2414 && channel == 1) * 0.125,
         _ if prefix == "space" && rate == 48_000 => f64::from(i == 2 && channel == 0),
-        // The first hit must expire. The second confirms that the
-        // reopened wet path is still passing new notes.
+        // The first impulse must expire. The second tests the
+        // reopened wet path.
         _ if slow_tank(prefix, rate).is_some() => {
             f64::from(matches!(i, 4096 | 135_193) && channel == 0) * 0.125
         }
@@ -291,9 +329,15 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
             blocks.extend(std::iter::repeat_n(2048, 32));
             blocks
         } else if prefix == "cathedral" && rate == 48_000 {
-            // Bring in a new note before the tail has fallen silent.
+            // Start a 997 Hz sine while the impulse response is still decaying.
             let mut blocks = vec![1];
             blocks.extend(std::iter::repeat_n(2048, 4 + 12));
+            blocks
+        } else if prefix == "dynamics" && rate == 48_000 {
+            // Sparse sign changes load one gain. Exercise both
+            // alternating lanes after 65,536 zero samples.
+            let mut blocks = vec![2048; 64];
+            blocks.push(4);
             blocks
         } else if prefix == "logical" && rate == 48_000 {
             // Charge one sign, let go, then test both alternating lanes.
@@ -301,7 +345,7 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
             blocks.push(2);
             blocks
         } else if prefix == "bass" && rate == 48_000 {
-            // Briefly engage one additional filter stage between rests.
+            // Enable one more filter stage for a frame between blocks with zero left input.
             vec![256, 1024, 1, 1024, 1, 1024, 1, 1132]
         } else if prefix == "headroom" && rate == 96_000 {
             // Let ADT settle on its last tap before the impulse.
@@ -409,10 +453,10 @@ fn write_au(
     } else {
         format!("DualMono<{ty}, {ty}::{name}Kernel>")
     };
-    let signal = if name == "curvemono" {
-        "curve"
-    } else {
-        "signals"
+    let signal = match name {
+        "curvemono" => "curve",
+        "DynamicsMono" => "dynamics",
+        _ => "signals",
     };
     writeln!(
         calls,
@@ -462,6 +506,9 @@ fn write_vst(
         "curve" | "Recurve" => "curve",
         "kCathedral" => "cathedral",
         "Logical4" => "logical",
+        "Dynamics" => "dynamics",
+        "CStrip" => "strip",
+        "PointyGuitar" | "PunchyGuitar" => "guitar",
         "Smooth" => "smooth",
         "Preponderant" => "balance",
         "SubTight" => "bass",
@@ -636,6 +683,9 @@ fn main() -> io::Result<()> {
         "cathedral",
         "curve",
         "logical",
+        "dynamics",
+        "strip",
+        "guitar",
         "smooth",
         "balance",
         "bass",
