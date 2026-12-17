@@ -7,10 +7,9 @@ use airwindows_dsp::{Kernel, Precision, noise, sag};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-const SPAN: usize = 4000;
 #[derive(Default)]
 struct State {
-    supply: sag::StereoSupply<SPAN>,
+    supply: sag::VariableSupply,
     noise: noise::Stereo,
 }
 

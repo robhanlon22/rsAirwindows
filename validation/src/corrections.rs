@@ -99,18 +99,29 @@ fn resize_envelope(name: &str, source: &mut String) -> io::Result<()> {
     let span = match name {
         "Cabs" => 10,
         "BussColors4" => 44,
+        "PowerSag" => 4000,
+        "Desk4" => 4900,
         _ => return Ok(()),
     };
+    let supply = matches!(name, "PowerSag" | "Desk4");
+    if supply {
+        for ch in ["L", "R"] {
+            let retire = format!("control{ch} -= (d{ch}[gcount+offsetA] / offsetA);");
+            replace(name, source, &retire, 1, &format!("if (!resized) {retire}"))?;
+        }
+    }
+    let last = if supply { "offsetA-1" } else { "offsetA" };
     let marker = format!("dL[gcount+{span}] = dL[gcount] =");
     let update = format!(
-        r"if (offsetA != previousWindow && previousWindow != 0) {{
-        auto mean = [&](const double* history, int size) {{
+        r"const bool resized = offsetA != previousWindow && previousWindow != 0;
+    if (resized) {{
+        auto total = [&](const double* history, int size) {{
             double sum = 0.0;
             for (int i=1; i<=size; ++i) sum += history[gcount+i];
-            return sum / size;
+            return sum;
         }};
-        controlL += mean(dL,offsetA) - mean(dL,previousWindow);
-        controlR += mean(dR,offsetA) - mean(dR,previousWindow);
+        controlL += total(dL,{last})/offsetA - total(dL,previousWindow)/previousWindow;
+        controlR += total(dR,{last})/offsetA - total(dR,previousWindow)/previousWindow;
     }}
     previousWindow = offsetA;
     {marker}"
@@ -400,7 +411,9 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         // Prevent out-of-bounds writes even in the unmodified profile.
         "PunchyGuitar" => Some(("bip[bip_total][12]", "bip[bip_total][16]")),
         _ if profile.upstream => None,
-        "Cabs" | "BussColors4" => Some(("int gcount;", "int gcount; int previousWindow = 0;")),
+        "Cabs" | "BussColors4" | "PowerSag" | "Desk4" => {
+            Some(("int gcount;", "int gcount; int previousWindow = 0;"))
+        }
         "Dynamics3" | "Dynamics3Mono" | "Dynamics4" | "Dynamics4Mono" => Some((
             "double bezComp[bez_total];",
             "double bezComp[bez_total]; bool detectorReady = false;",

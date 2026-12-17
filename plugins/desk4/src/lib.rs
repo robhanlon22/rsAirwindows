@@ -3,14 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, console::desk, math, noise, sag::StereoSupply};
+use airwindows_dsp::{Kernel, Precision, console::desk, math, noise, sag::VariableSupply};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    // The longest window is floor(940.00001 * 192000 / 44100) = 4092.
-    supply: StereoSupply<4096>,
+    supply: VariableSupply,
     channels: [desk::Desk; 2],
     noise: noise::Stereo,
 }

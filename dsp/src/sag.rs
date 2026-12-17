@@ -111,9 +111,19 @@ impl<const N: usize> StereoSupply<N> {
     #[inline]
     pub fn apply(&mut self, frame: [f64; 2], window: usize, intensity: f64) -> [f64; 2] {
         let window = window.clamp(1, N);
-        // Before the push, delay zero holds the preceding sample.
         let retired = self.history.at(window - 1);
         let incoming = frame.map(|x| x.abs() * intensity);
+        self.apply_weighted(frame, window, incoming, retired)
+    }
+
+    #[inline]
+    fn apply_weighted(
+        &mut self,
+        frame: [f64; 2],
+        window: usize,
+        incoming: [f64; 2],
+        retired: [f64; 2],
+    ) -> [f64; 2] {
         self.history.push(incoming);
         let divisor = window as f64;
         std::array::from_fn(|i| {
@@ -121,6 +131,106 @@ impl<const N: usize> StereoSupply<N> {
             let demand = *level + incoming[i] / divisor - retired[i] / divisor - 1e-6;
             saturate(frame[i], demand, level)
         })
+    }
+}
+
+const CAPACITY: usize = 4096;
+const GROUP: usize = 64;
+const GROUPS: usize = CAPACITY / GROUP;
+const _: () = assert!(CAPACITY.is_multiple_of(GROUP));
+
+/// PowerSag and Desk4 can change their supply window during a note.
+/// Their longest windows at supported rates are 3,901 and 4,092 frames.
+#[derive(Debug)]
+pub struct VariableSupply {
+    supply: StereoSupply<CAPACITY>,
+    sums: [[f64; 2]; GROUPS],
+    window: usize,
+}
+
+impl Default for VariableSupply {
+    fn default() -> Self {
+        Self {
+            supply: StereoSupply::default(),
+            sums: [[0.; 2]; GROUPS],
+            window: 0,
+        }
+    }
+}
+
+impl VariableSupply {
+    pub fn reset(&mut self) {
+        self.supply.reset();
+        self.window = 0;
+        self.sums.fill([0.; 2]);
+    }
+
+    /// Preserve the accumulated discharge relative to the old mean.
+    /// Only the most recent next-1 frames stay in the new window. Adding an
+    /// expired overload and then subtracting it could erase the new note.
+    fn resize(&mut self, next: usize) {
+        let previous = std::mem::replace(&mut self.window, next);
+        if previous == 0 {
+            return;
+        }
+        let old = self.sum(previous);
+        let kept = self.sum(next - 1);
+        for ch in 0..2 {
+            self.supply.levels[ch] += kept[ch] / next as f64 - old[ch] / previous as f64;
+        }
+    }
+
+    fn sum(&self, frames: usize) -> [f64; 2] {
+        // The older slice ends at the write head, so its length is
+        // the newest sample's index. Writes run from high to low.
+        // The newest group may be partial. Scan the oldest partial
+        // group directly, since its total can include expired frames.
+        let pos = self.supply.history.as_slices().1.len();
+        let mut start = 0;
+        let mut sum = [0.; 2];
+        let part = GROUP - pos % GROUP;
+        if frames >= part {
+            let newest = pos / GROUP;
+            sum = self.sums[newest];
+            start = part;
+            let mut i = newest;
+            while start + GROUP <= frames {
+                i = (i + 1) % GROUPS;
+                sum[0] += self.sums[i][0];
+                sum[1] += self.sums[i][1];
+                start += GROUP;
+            }
+        }
+        for i in start..frames {
+            let frame = self.supply.history.at(i);
+            sum[0] += frame[0];
+            sum[1] += frame[1];
+        }
+        sum
+    }
+
+    #[inline]
+    pub fn apply(&mut self, frame: [f64; 2], window: usize, intensity: f64) -> [f64; 2] {
+        let window = window.clamp(1, CAPACITY);
+        let retired = if self.window == window {
+            self.supply.history.at(window - 1)
+        } else {
+            self.resize(window);
+            [0.; 2]
+        };
+        let incoming = frame.map(|x| x.abs() * intensity);
+        let output = self.supply.apply_weighted(frame, window, incoming, retired);
+        let pos = self.supply.history.as_slices().1.len();
+        // Start each group afresh. An overload in an older group must
+        // eventually leave the detector even at maximum width.
+        let sum = &mut self.sums[pos / GROUP];
+        if pos % GROUP == GROUP - 1 {
+            *sum = incoming;
+        } else {
+            sum[0] += incoming[0];
+            sum[1] += incoming[1];
+        }
+        output
     }
 }
 
@@ -236,5 +346,61 @@ mod tests {
         supply.skip();
         supply.apply(0., 3, 1.);
         assert_eq!(supply.envelope.value, 0.);
+    }
+
+    #[test]
+    fn supply_sums_match_every_width_around_group_and_history_wraps() {
+        let mut detector = VariableSupply::default();
+        let mut history = Vec::new();
+        for i in 1..=2 * CAPACITY + 1 {
+            let input = [(i % 31) as f64 / 32., -((i % 11) as f64) / 16.];
+            detector.apply(input, 3, 1.);
+            history.push(input.map(f64::abs));
+            if matches!(
+                i,
+                1 | 63 | 64 | 65 | 4095 | 4096 | 4097 | 8191 | 8192 | 8193
+            ) {
+                let mut sum = [0.; 2];
+                for (age, sample) in history.iter().rev().take(CAPACITY).enumerate() {
+                    sum[0] += sample[0];
+                    sum[1] += sample[1];
+                    assert_eq!(detector.sum(age + 1), sum, "frame {i} at age {age}");
+                }
+                assert_eq!(detector.sum(CAPACITY), sum);
+            }
+        }
+        detector.reset();
+        assert_eq!(detector.sum(CAPACITY), [0.; 2]);
+        assert_eq!(detector.supply.levels, [0.; 2]);
+        assert_eq!(detector.window, 0);
+    }
+
+    #[test]
+    fn supply_retuning_preserves_discharge_and_the_previous_input_weights() {
+        let mut detector = VariableSupply::default();
+        let mut history = Vec::new();
+        let mut level = [0f64; 2];
+        let mut previous = [0.; 2];
+        for i in 0..2 * CAPACITY + 1 {
+            let width = [1, 1, 64, 65, 3901, 4092, 4092, 3, 63][i % 9];
+            let intensity = [0.125, 0., 1., 4., 0.75][i % 5];
+            let input = [(i % 13) as f64 / 16., -((i % 3) as f64) / 4.];
+            detector.apply(input, width, intensity);
+            history.push(input.map(|x| x.abs() * intensity));
+            let mut total = [0.; 2];
+            for frame in history.iter().rev().take(width) {
+                total[0] += frame[0];
+                total[1] += frame[1];
+            }
+            for ch in 0..2 {
+                let mean = total[ch] / width as f64;
+                level[ch] = (level[ch] + (mean - previous[ch]) - 1e-6).clamp(0., 1.);
+                previous[ch] = mean;
+                assert!(
+                    (detector.supply.levels[ch] - level[ch]).abs() < 1e-12,
+                    "frame {i}, channel {ch}"
+                );
+            }
+        }
     }
 }

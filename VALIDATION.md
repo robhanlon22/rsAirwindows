@@ -52,7 +52,11 @@ The [native test](validation/host/tests/native/delay_history.rs) checks a smooth
 
 Desk4, TransDesk and TubeDesk wrote the first two frames to the same history slot at each wrap. Only one of the two levels would leave the detector. With two equal pulses one detector window apart, shifting one channel by a frame changed the second pulse by up to 0.0672 in Desk4, 0.00228 in TransDesk and 0.00023 in TubeDesk. The [native test](validation/host/tests/native/envelopes.rs) checks agreement within 0.000001 at startup and on two later wraps.
 
-These three effects and PowerSag now use one stereo history with independent levels. The [unit test](dsp/src/sag.rs) compares it with two mono detectors at every window length in a small ring, with a changing window and after resets. The supply still loses a fixed amount each frame. Changing the window does not recompute the accumulated level.
+These three effects and PowerSag now use one stereo history with independent levels. The [unit test](dsp/src/sag.rs) compares it with two mono detectors at every window length in a small ring, with a changing window and after resets. The supply still loses a fixed amount each frame. PowerSag and Desk4 account for changes in the averaging window before applying the next discharge. They keep the original weight of each recorded sample and exclude the one due to leave. TransDesk and TubeDesk keep their fixed windows.
+
+The [supply tests](validation/host/tests/native/envelopes.rs) compare the next note after a rest at two different window lengths. Previously a 0.125 probe fell from 0.12488 to 0.02345 in PowerSag and from 0.12476 to 0.05946 in Desk4. Each pair now agrees within 0.000001. A separate test puts the largest finite float at the first tap outside the new window. Including it even briefly used to change the next PowerSag output by 0.00108.
+
+Direct sums check all 4,096 history lengths around wrap. The two plug-ins store a stereo sum for each group of 64 frames. Each window measurement reads at most 64 sums and 63 individual frames. The C++ comparison reads each frame independently.
 
 ## Square roots and silent inputs
 

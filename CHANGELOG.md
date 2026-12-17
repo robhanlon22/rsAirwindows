@@ -6,6 +6,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **PowerSag and Desk4** release the previous note when Speed or Frequency changes during a rest. An overload at the edge of the new window no longer affects the first sample of the next note.
 - **Cabs and BussColors4** adjust their level detectors when CabSize or Color changes the averaging window. An earlier note could otherwise change the response after a long pause.
 - **Cabs** computes both speaker responses together. With Intense at zero it keeps recording the input and skips the tap calculations.
 - **Cabs** no longer generates a bass signal from silence at high OffAxis settings. The resonance now decays symmetrically on quiet signals. Room Loud keeps its different rise and fall rates.
