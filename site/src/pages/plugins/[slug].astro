@@ -82,20 +82,10 @@ const value = (text: string) => (text === '-inf' ? '−∞' : text.replace(/^-/,
           <section class="changes">
             <h2>Differences from {e.parent ?? 'Airwindows'}</h2>
             <ul>
-              {e.changes.slice(0, 2).map((note) => (
+              {e.changes.map((note) => (
                 <li>{note}</li>
               ))}
             </ul>
-            {e.changes.length > 2 && (
-              <details>
-                <summary>More changes ({e.changes.length - 2})</summary>
-                <ul>
-                  {e.changes.slice(2).map((note) => (
-                    <li>{note}</li>
-                  ))}
-                </ul>
-              </details>
-            )}
           </section>
         )}
         <section>
