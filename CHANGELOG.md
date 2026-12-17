@@ -6,6 +6,10 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **EQ and CStrip** could replay old audio when fast automation switched a filter or tone band on every second or third sample. CStrip could also alternate between two gain levels after rapid changes to Compres. Only the parts of the filter or compressor that missed the signal now pick up from the active ones.
+
+- **CStrip2** could bring back an old bass sound when Compres started alternating between EQ filters again. In both strips, cycling Bass with the input cut by Gate or HiCap now lets the old sound fade.
+
 - **BiquadOneHalf, Baxandall, Baxandall2, Baxandall3 and DubPlate2** use two filters on alternate samples. An edit lasting one sample could cut off the other filter’s tail or bring back a bright tick. Each filter now follows only the settings it actually uses.
 
 - **XRegion, ZRegion and ZRegion2** preserve the ringing of briefly bypassed bands. Moving Last while Nuke or Poles was down could change the tail even after you put Last back. The first time you raise Nuke or Poles, unused settings no longer reduce the level of the active band.

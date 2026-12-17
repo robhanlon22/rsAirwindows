@@ -4,7 +4,7 @@ use crate::{
     clip::SINE_LIMIT,
     math,
     noise::flush_tiny,
-    stages::{DampedIdle, Resume, release_gain},
+    stages::{DampedIdle, HISTORY_FRAMES, Resume, release_gain},
 };
 
 fn integrate(state: &mut f64, input: f64, amount: f64) -> f64 {
@@ -40,6 +40,135 @@ impl Tone {
     }
 }
 
+/// Frames since each phase last processed a sample. A repeated
+/// one-frame bypass can skip the same phase indefinitely.
+#[derive(Debug)]
+struct Phases<const N: usize> {
+    age: [usize; N],
+    running: bool,
+}
+
+impl<const N: usize> Default for Phases<N> {
+    fn default() -> Self {
+        Self {
+            age: [0; N],
+            running: false,
+        }
+    }
+}
+
+impl<const N: usize> Phases<N> {
+    fn skip(&mut self, frames: usize) {
+        self.running = false;
+        for age in &mut self.age {
+            *age = age.saturating_add(frames);
+        }
+    }
+
+    fn most_recent(&self) -> usize {
+        let mut live = 0;
+        for i in 1..N {
+            if self.age[i] < self.age[live] {
+                live = i;
+            }
+        }
+        live
+    }
+
+    fn advance(
+        &mut self,
+        enabled: bool,
+        first: usize,
+        frames: usize,
+        mut restore: impl FnMut(usize, usize),
+    ) {
+        if frames == 0 {
+            return;
+        }
+        if !enabled {
+            self.skip(frames);
+            return;
+        }
+        if !self.running {
+            self.running = true;
+            let live = self.most_recent();
+            // Prepare the first cycle together, even if the host splits it.
+            // A complete bypass already cleared the entire bank.
+            if self.age[live] < HISTORY_FRAMES {
+                for offset in 0..N {
+                    let i = (first + offset) % N;
+                    if self.age[i] >= HISTORY_FRAMES - offset && i != live {
+                        restore(i, live);
+                    }
+                }
+            }
+        }
+        // Count the trailing frames after each phase's last turn.
+        // A block shorter than one cycle can miss a phase entirely.
+        let last = (first + (frames - 1) % N) % N;
+        for (i, age) in self.age.iter_mut().enumerate() {
+            let tail = (last + N - i) % N;
+            *age = if tail < frames {
+                tail
+            } else {
+                age.saturating_add(frames)
+            };
+        }
+    }
+}
+
+/// A strip alternates either the detector or the EQ independently
+/// of the control that turns that section on.
+#[derive(Debug, Default)]
+pub struct Alternation(Phases<2>);
+
+impl Alternation {
+    /// CStrip keeps alternating even while compression is off.
+    pub fn prepare_gain(
+        &mut self,
+        compressor: &mut Compressor,
+        settings: &Compression,
+        bank: usize,
+        frames: usize,
+    ) {
+        self.0
+            .advance(settings.active(), bank ^ 1, frames, |i, live| {
+                for pair in &mut compressor.channels {
+                    pair.positive.gain[i] = pair.positive.gain[live];
+                    pair.negative.gain[i] = pair.negative.gain[live];
+                }
+            });
+    }
+
+    /// CStrip2 holds one bank when compression stops. With the EQ
+    /// switched out neither bank sees the signal, even if the clock runs.
+    pub fn prepare_eq(
+        &mut self,
+        eq: &mut [Equalizer; 2],
+        tone: &Tone,
+        compression: &Compression,
+        bank: usize,
+        frames: usize,
+    ) {
+        let phases = &mut self.0;
+        if frames > 0 && tone.active() && !compression.active() {
+            if phases.age[bank] >= HISTORY_FRAMES && phases.age[bank ^ 1] < HISTORY_FRAMES {
+                for channel in eq {
+                    channel.resume_alternation(bank ^ 1);
+                }
+            }
+            phases.skip(frames);
+            phases.age[bank] = 0;
+        } else {
+            phases.advance(tone.active(), bank ^ 1, frames, |_, live| {
+                for channel in eq.iter_mut() {
+                    channel.resume_alternation(live);
+                }
+            });
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Equalizer {
     last: f64,
@@ -55,9 +184,8 @@ impl Equalizer {
         std::mem::replace(&mut self.last, input)
     }
 
-    /// CStrip2 alternates banks only while compressing. Seed the
-    /// dormant lane from the live one before switching banks again.
-    pub fn resume_alternation(&mut self, live: usize) {
+    // The half-rate pair occupies indices 3 and 4 in each band.
+    fn resume_alternation(&mut self, live: usize) {
         self.high[3 + (live ^ 1)] = self.high[3 + live];
         self.low[3 + (live ^ 1)] = self.low[3 + live];
     }
@@ -150,15 +278,33 @@ pub struct Filters {
     eq_idle: DampedIdle,
     high_idle: DampedIdle,
     low_idle: DampedIdle,
+    high_banks: Phases<2>,
+    low_banks: Phases<2>,
+    eq_banks: Phases<2>,
+    crossovers: Phases<3>,
 }
 
 impl Filters {
+    /// Account for a closed gate after it has processed the block.
+    pub fn record_quiet(&mut self, cuts: &Cuts, tone: &Tone, quiet: [usize; 2]) {
+        if cuts.high.is_none() {
+            self.high_idle.record_quiet(quiet);
+        }
+        if cuts.low.is_none() {
+            self.low_idle.record_quiet(quiet);
+        }
+        if !tone.active() {
+            self.eq_idle.record_quiet(quiet);
+        }
+    }
+
     /// Both channels share the bypass switches. Only a quiet channel
     /// releases during a series of short gaps.
     pub fn prepare(
         &mut self,
         cuts: &Cuts,
         tone: &Tone,
+        bank: usize,
         frames: usize,
         quiet: [usize; 2],
     ) -> &mut [Channel; 2] {
@@ -187,6 +333,36 @@ impl Filters {
                 state.eq.release_bands(gain);
             }
         }
+        let first = bank ^ 1;
+        self.high_banks
+            .advance(cuts.high.is_some(), first, frames, |i, live| {
+                for ch in &mut self.channels {
+                    ch.highpass[i] = ch.highpass[live];
+                }
+            });
+        self.low_banks
+            .advance(cuts.low.is_some(), first, frames, |i, live| {
+                for ch in &mut self.channels {
+                    ch.lowpass[i] = ch.lowpass[live];
+                }
+            });
+        self.eq_banks
+            .advance(tone.active(), first, frames, |_, live| {
+                for ch in &mut self.channels {
+                    ch.eq.resume_alternation(live);
+                }
+            });
+        self.crossovers.advance(
+            tone.active(),
+            (self.channels[0].eq.phase + 1) % 3,
+            frames,
+            |i, live| {
+                for ch in &mut self.channels {
+                    ch.eq.high[i] = ch.eq.high[live];
+                    ch.eq.low[i] = ch.eq.low[live];
+                }
+            },
+        );
         &mut self.channels
     }
 }
@@ -307,18 +483,18 @@ pub struct Compressor {
 }
 
 impl Compressor {
+    /// Only a bypassed detector needs the deferred silence count.
+    pub fn record_quiet(&mut self, settings: &Compression, quiet: [usize; 2]) {
+        if !settings.active() {
+            self.idle.record_quiet(quiet);
+        }
+    }
+
     /// Reset expired banks or release gain for skipped quiet frames.
-    /// On reset, return true so CStrip2 can restart EQ from the active bank.
-    pub fn reset_if_expired(
-        &mut self,
-        settings: &Compression,
-        frames: usize,
-        quiet: [usize; 2],
-    ) -> bool {
+    pub fn prepare(&mut self, settings: &Compression, frames: usize, quiet: [usize; 2]) {
         match self.idle.advance(settings.active(), frames, quiet) {
             Resume::Reset => {
                 self.channels = Default::default();
-                return true;
             }
             Resume::Release(missed) => {
                 for (pair, elapsed) in self.channels.iter_mut().zip(missed) {
@@ -331,9 +507,7 @@ impl Compressor {
             }
             Resume::Hold => {}
         }
-        false
     }
-
     /// Observe the source before noise injection and the filtered
     /// input at the compressor. A closed gate supplies zero as the source.
     pub fn compress(
@@ -366,5 +540,34 @@ impl Compressor {
         let positive = pair.positive.track(x, bank, x > 0.0, settings.speed);
         let negative = pair.negative.track(-x, bank, x <= 0.0, settings.speed);
         x * (positive + negative) / settings.makeup
+    }
+}
+
+#[test]
+fn only_expired_crossover_phases_resume_from_the_live_phase() {
+    // The last cycle ended on 2. Phase 0 is two frames older
+    // and phase 1 is one frame older. Reopen in order 1, 2, 0.
+    for (gap, expected) in [
+        (HISTORY_FRAMES - 5, [1, 2, 3]),
+        (HISTORY_FRAMES - 4, [3, 2, 3]),
+        (HISTORY_FRAMES - 1, [3, 3, 3]),
+    ] {
+        for split in [false, true] {
+            let mut phases = Phases::<3>::default();
+            let mut state = [1, 2, 3];
+            phases.advance(true, 0, 3, |_, _| panic!("initial cycle"));
+            phases.advance(false, 0, gap, |_, _| panic!("bypass"));
+            let mut restore = |i, live| state[i] = state[live];
+            phases.advance(true, 1, 0, &mut restore);
+            if split {
+                for i in [1, 2, 0] {
+                    phases.advance(true, i, 1, &mut restore);
+                }
+            } else {
+                phases.advance(true, 1, 3, &mut restore);
+            }
+            assert_eq!(state, expected, "{gap} skipped frames, split {split}");
+            assert_eq!(phases.age, [0, 2, 1]);
+        }
     }
 }

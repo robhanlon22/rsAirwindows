@@ -61,7 +61,7 @@
   "C5RawBuss": "Expands the combined peaks of encoded tracks and lets you remove a slowly drifting offset.",
   "C5RawChannel": "Rounds track peaks and shapes fast transitions, with a control for low-frequency drift.",
   "CStrip": "Cleans up bleed, evens out peaks and lets you align a close microphone with the rest of the kit.",
-  "CStrip2": "Controls low-end buildup and peaks before adding tone and output saturation.",
+  "CStrip2": "Cuts rumble before it can drive the compressor, then lets you shape the tone and saturate the output.",
   "Cabs": "Shapes a driven guitar with a cabinet response and an adjustable low-end resonance.",
   "Cabs2": "Narrows the frequency range of a driven guitar to give it a cabinet-like tone.",
   "Calibre": "Gives tracks a steely preamp tone that can cancel bass at high personality settings.",
