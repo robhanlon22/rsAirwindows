@@ -2,15 +2,67 @@
 //! their input channel. The late tail feeds the opposite channel each sample.
 
 use super::{
-    Banks, RoomPositions, delay_banks, diffuse_six, diffuse_three, reset_banks, stereo_layout,
+    Banks, Delay, RoomPositions, delay_banks, diffuse_six, diffuse_three, reset_banks,
+    stereo_layout,
 };
 use std::array;
 
+/// A quiet retune keeps the write position. Mute a lap of reads instead
+/// of clearing both buffers during the audio callback.
+#[derive(Debug)]
+struct QuietTap {
+    line: Delay,
+    length: usize,
+    remaining: usize,
+}
+
+impl QuietTap {
+    fn new(maximum: usize) -> Self {
+        Self {
+            line: Delay::new(maximum),
+            length: maximum,
+            remaining: 0,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.line.reset();
+        self.length = self.line.samples.len() - 1;
+        self.remaining = 0;
+    }
+
+    fn retune(&mut self, length: usize) {
+        self.length = length;
+        // Include the current slot. A write outside the new ring wraps
+        // without refreshing any part of the new delay.
+        self.remaining = length + 1 + usize::from(self.line.write > length);
+    }
+
+    fn current(&self) -> f64 {
+        if self.remaining == 0 {
+            self.line.current()
+        } else {
+            0.0
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, sample: f64) -> f64 {
+        let value = self.line.push(sample, self.length);
+        if self.remaining > 0 {
+            self.remaining -= 1;
+            if self.remaining > 0 {
+                return 0.0;
+            }
+        }
+        value
+    }
+}
+
 #[derive(Debug)]
 pub struct EarlyMatrix {
-    delays: Banks<3>,
+    delays: [[[QuietTap; 3]; 3]; 2],
     positions: RoomPositions,
-    lengths: [[[usize; 3]; 3]; 2],
     next: usize,
 }
 
@@ -19,16 +71,16 @@ impl EarlyMatrix {
         let positions = RoomPositions::new(lengths);
         let longest = positions.at(1.0);
         Self {
-            delays: delay_banks(longest),
+            delays: stereo_layout(longest).map(|bank| bank.map(|row| row.map(QuietTap::new))),
             positions,
-            lengths: stereo_layout(longest),
             next: 0,
         }
     }
 
     pub fn reset(&mut self) {
-        reset_banks(&mut self.delays);
-        self.lengths = stereo_layout(self.positions.at(1.0));
+        for tap in self.delays.iter_mut().flatten().flatten() {
+            tap.reset();
+        }
         self.next = 0;
     }
 
@@ -43,7 +95,7 @@ impl EarlyMatrix {
         let column = self.next % 3;
         self.next = (self.next + 1) % 9;
         let length = target[row][column];
-        if length == self.lengths[0][row][column] {
+        if length == self.delays[0][row][column].length {
             return;
         }
         let [left, right] = &mut self.delays;
@@ -51,10 +103,8 @@ impl EarlyMatrix {
         let right = &mut right[2 - column][row];
         let level = input[0].abs() + input[1].abs() + left.current().abs() + right.current().abs();
         if level < 0.06125 {
-            left.clear_history();
-            right.clear_history();
-            self.lengths[0][row][column] = length;
-            self.lengths[1][2 - column][row] = length;
+            left.retune(length);
+            right.retune(length);
         }
     }
 
@@ -62,9 +112,9 @@ impl EarlyMatrix {
         let mut output = [0.0; 2];
         for (ch, stages) in self.delays.iter_mut().enumerate() {
             let mut values = [input[ch]; 3];
-            for (taps, lengths) in stages.iter_mut().zip(self.lengths[ch]) {
-                for ((value, delay), length) in values.iter_mut().zip(taps).zip(lengths) {
-                    *value = delay.push(*value, length);
+            for taps in stages {
+                for (value, tap) in values.iter_mut().zip(taps) {
+                    *value = tap.push(*value);
                 }
                 values = diffuse_three(values);
             }
@@ -194,20 +244,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn retuning_mid_lap_matches_a_cleared_line() {
+        let mut seed = 1_u32;
+        for maximum in 0..=29 {
+            let mut tap = QuietTap::new(maximum);
+            let mut cleared = Delay::new(maximum);
+            let mut length = maximum;
+            for step in 0..4096 {
+                seed = seed.wrapping_mul(16_807);
+                if step % 257 == 0 {
+                    tap.reset();
+                    cleared.reset();
+                    length = maximum;
+                } else if seed.is_multiple_of(7) {
+                    length = (seed as usize / 7) % (maximum + 1);
+                    tap.retune(length);
+                    cleared.clear_history();
+                }
+                assert_eq!(tap.current(), cleared.current());
+                let sample = f64::from(step);
+                assert_eq!(tap.push(sample), cleared.push(sample, length));
+            }
+        }
+    }
+
+    #[test]
     fn early_position_waits_for_quiet_and_updates_matching_stereo_taps() {
         let lengths = array::from_fn(|r| array::from_fn(|c| r * 6 + c));
         let mut matrix = EarlyMatrix::new(lengths);
         let target = matrix.lengths_for(0.0);
-        let initial = matrix.lengths;
+        let active = |m: &EarlyMatrix| {
+            m.delays.each_ref().map(|bank| {
+                bank.each_ref()
+                    .map(|row| row.each_ref().map(|tap| tap.length))
+            })
+        };
+        let initial = active(&matrix);
         matrix.retune_if_quiet(&target, [0.0625, 0.0]);
-        assert_eq!(matrix.lengths, initial);
+        assert_eq!(active(&matrix), initial);
         for _ in 1..9 {
             matrix.retune_if_quiet(&target, [0.0; 2]);
         }
-        assert_eq!(matrix.lengths[0][0][0], initial[0][0][0]);
-        assert_eq!(matrix.lengths[1][2][0], initial[1][2][0]);
+        assert_eq!(active(&matrix)[0][0][0], initial[0][0][0]);
+        assert_eq!(active(&matrix)[1][2][0], initial[1][2][0]);
         matrix.retune_if_quiet(&target, [0.0; 2]);
-        assert_eq!(matrix.lengths, stereo_layout(target));
+        assert_eq!(active(&matrix), stereo_layout(target));
     }
 
     #[test]

@@ -14,6 +14,12 @@ At 44.1 kHz the [modulated-room test](validation/host/tests/native/delay_history
 
 Left and right share the same write position in each of the 13 delays. Each read still follows its own phase. The stereo layout matched the independent-channel fix for 13,808,184 automated frames and matched the old fixed settings for 6,183,936 frames across six sample rates and both precisions.
 
+## Quiet position changes
+
+kCyberCity, kRockstar and kRockstar2 retune one quiet pair per network tick. A tap now returns silence until it has overwritten the previous delay, including an extra write when the cursor starts outside the new ring. A [unit test](dsp/src/reverb/matrix.rs) compares every output and the current value used by the quiet detector against a physically cleared line, including zero delay, resets and repeated length changes.
+
+Both precisions matched the previous build for 47,589,696 frames across six rates. In ten paired runs at 96 kHz, alternating the two ends of Positin on silent 32-frame blocks took 59–76% less time. With a fixed position and 512-frame blocks, the median change averaged across precisions stayed within 1% for each plug-in. These timings describe the local test machine.
+
 ## Listener position after silence
 
 The [position test](validation/host/tests/native/delay_history.rs) plays a left impulse on the last of 480 frames at 44.1 kHz. With Regen at zero, Positin moves from maximum to minimum for 65,536 silent frames, then returns to maximum. The previous output differed from an unstruck control by 0.0072 in kAlienSpaceship, about 0.039 in kCathedral5, kGuitarHall2 and kStation, and 0.375 in kWoodRoom. All five comparisons now cancel in both precisions.

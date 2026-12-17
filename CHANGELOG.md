@@ -282,6 +282,8 @@ Twelve reverbs now advance the right ZA and ZB delays once each. The fifth stage
 
 ### DSP maintenance
 
+- **kCyberCity, kRockstar and kRockstar2** change quiet reflection taps without clearing whole delay buffers in the audio callback. Their output and the timing of position changes stay the same.
+
 - Large processors clear their histories in place on reset. NonlinearSpace, Pop and ResEQ2 reserve only the delays their controls can reach. Flutter and ToTape6 share one clock across their two channels.
 
 - The 24 mono plug-ins and SampleUndelay now use a [one-channel kernel](dsp/src/processor.rs). Independent instances cannot access each other’s input through the processing interface.
