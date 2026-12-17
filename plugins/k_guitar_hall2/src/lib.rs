@@ -6,8 +6,8 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision, math,
     reverb::{
-        Clock, Early, FirstTap,
-        render::{Interpolator, PearChain, Reflections, regeneration},
+        Clock, FirstTap, PositionedEarly, Tail,
+        render::{Interpolator, PearChain, regeneration},
     },
 };
 
@@ -24,7 +24,8 @@ const LATE: [[usize; 6]; 6] = [
 
 struct State {
     interpolator: Interpolator,
-    room: Reflections,
+    early: PositionedEarly,
+    tail: Tail,
     filters: PearChain<3>,
 }
 
@@ -32,7 +33,8 @@ impl Default for State {
     fn default() -> Self {
         Self {
             interpolator: Interpolator::default(),
-            room: Reflections::new(Early::variable(LATE), LATE),
+            early: PositionedEarly::new(LATE),
+            tail: Tail::new(LATE),
             filters: Default::default(),
         }
     }
@@ -41,7 +43,8 @@ impl Default for State {
 impl Kernel<6> for State {
     fn reset(&mut self) {
         self.interpolator = Interpolator::default();
-        self.room.reset();
+        self.early.reset();
+        self.tail.reset();
         self.filters = Default::default();
     }
 
@@ -59,14 +62,16 @@ impl Kernel<6> for State {
         let rate = Clock::new(rate, Some(math::scale(sample_rate)));
         let frequency = f64::from(filter) + 0.02;
         let early_level = f64::from(early);
-        self.room.early.set_position(position);
+        self.early.set_position(position);
         let wet = f64::from(mix);
         self.interpolator
             .render(&rate, -0.0625, wet, precision, [left, right], |input| {
-                self.room
-                    .process(input, regen, early_level, FirstTap::Rectified, |early| {
-                        self.filters.process(early, frequency, SENSITIVITY)
-                    })
+                let early = self.early.process(input);
+                let filtered = self.filters.process(early, frequency, SENSITIVITY);
+                let tail = self
+                    .tail
+                    .process(filtered, regen, 0.001953125, FirstTap::Rectified);
+                std::array::from_fn(|ch| tail[ch] + early[ch] * early_level)
             });
     }
 }

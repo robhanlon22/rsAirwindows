@@ -495,6 +495,44 @@ fn chamber2_thick_retains_the_glitch_echo() {
 }
 
 #[test]
+fn ultralight_predelays_forget_a_note_at_minimum_length() {
+    for (name, params, index, prime) in [
+        ("Ultralight", &[1., 0., 1., 1., 1., 1., 0.][..], 4, 1),
+        ("Ultralight2", &[0., 0., 0., 1., 1., 0.], 3, 7),
+        ("Ultralight3", &[0., 0., 0., 1., 1., 0., 0., 0.], 3, 7),
+    ] {
+        let peak = recalled_note(name, 48_000., params, index, prime, 64);
+        assert_eq!(peak, 0.0, "{name}");
+    }
+}
+
+#[test]
+fn modulated_rooms_forget_an_abandoned_predelay() {
+    for (name, params, index) in [
+        ("MatrixVerb", &[1., 1., 0., 0., 1., 0.5, 1.][..], 4),
+        ("Reverb", &[1., 1.], 0),
+    ] {
+        let peak = recalled_note(name, 44_100., params, index, 1024, 64);
+        assert!(peak < 1e-6, "{name} returned {peak}");
+    }
+}
+
+#[test]
+fn moving_the_listener_cannot_recall_an_abandoned_reflection() {
+    for name in [
+        "kCathedral5",
+        "kStation",
+        "kAlienSpaceship",
+        "kGuitarHall2",
+        "kWoodRoom",
+    ] {
+        let controls = [0., 0.5, 0.5, 1., 1., 1.];
+        let peak = recalled_note(name, 44_100., &controls, 4, 480, 64);
+        assert!(peak < 1e-6, "{name} returned {peak}");
+    }
+}
+
+#[test]
 fn disintegrate_releases_dc_when_the_output_filter_closes() {
     for filter in [1., 0.999999] {
         let mut fx = load(find("Disintegrate"));

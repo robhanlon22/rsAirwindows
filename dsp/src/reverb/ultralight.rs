@@ -5,67 +5,74 @@ use std::{array, ops::Range};
 type Frame = [f32; 2];
 type Lanes = [Frame; 4];
 
-#[derive(Debug)]
-pub struct Delay<const CHANNELS: usize = 2> {
-    samples: Box<[[f32; CHANNELS]]>,
-    write: usize,
-}
+/// Predelay with a variable length. The room uses fixed lines.
+pub type Delay<const CHANNELS: usize = 2> = super::VariableDelay<[f32; CHANNELS]>;
 
-impl<const CHANNELS: usize> Delay<CHANNELS> {
-    pub fn new(maximum: usize) -> Self {
-        Self {
-            samples: vec![[0.0; CHANNELS]; maximum + 1].into_boxed_slice(),
-            write: 1,
-        }
-    }
-
-    pub fn reset(&mut self) {
-        self.samples.fill([0.0; CHANNELS]);
-        self.write = 1;
-    }
-
-    pub fn push(&mut self, frame: [f32; CHANNELS], length: usize) -> [f32; CHANNELS] {
-        self.samples[self.write] = frame;
-        self.write = if self.write >= length {
-            0
-        } else {
-            self.write + 1
-        };
-        self.samples[self.write]
-    }
-
-    // When automation shortens a delay beyond the current cursor, the
-    // all-pass reads one ring length back before push wraps the cursor to zero.
-    fn read_ahead(&self, length: usize) -> [f32; CHANNELS] {
-        let next = if self.write >= length {
-            self.write - length
-        } else {
-            self.write + 1
-        };
-        self.samples[next]
-    }
-
+impl<const CHANNELS: usize> Delay<CHANNELS>
+where
+    [f32; CHANNELS]: Default,
+{
     pub fn allpass(&mut self, input: [f32; CHANNELS], length: usize) -> [f32; CHANNELS] {
-        let delayed = self.read_ahead(length);
+        // A shortened all-pass can read behind the cursor before wrapping.
+        let cursor = self.line.write;
+        let next = if cursor >= length {
+            cursor - length
+        } else {
+            cursor + 1
+        };
+        let delayed = self.read(next);
         let write = array::from_fn(|ch| input[ch] - delayed[ch] * 0.5);
         let output = self.push(write, length);
         array::from_fn(|ch| write[ch] * 0.5 + output[ch])
     }
 }
 
-impl Delay<2> {
+/// A room line always plays its entire buffer. Only the predelay needs
+/// to track which writes survive a change in length.
+#[derive(Debug)]
+pub struct FixedDelay<const CHANNELS: usize = 2> {
+    samples: Box<[[f32; CHANNELS]]>,
+    write: usize,
+}
+
+impl<const CHANNELS: usize> FixedDelay<CHANNELS> {
+    pub fn new(length: usize) -> Self {
+        Self {
+            samples: vec![[0.0; CHANNELS]; length + 1].into_boxed_slice(),
+            write: usize::from(length != 0),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.samples.fill([0.; CHANNELS]);
+        self.write = usize::from(self.samples.len() > 1);
+    }
+
+    fn next(&self) -> usize {
+        let next = self.write + 1;
+        if next == self.samples.len() { 0 } else { next }
+    }
+
+    #[inline]
+    pub fn process(&mut self, input: [f32; CHANNELS]) -> [f32; CHANNELS] {
+        self.samples[self.write] = input;
+        self.write = self.next();
+        self.samples[self.write]
+    }
+}
+
+impl FixedDelay<2> {
     fn excite(&mut self, input: Frame, feedback: Frame, furnished: bool) -> Frame {
-        let length = self.samples.len() - 1;
         if !furnished {
-            return self.push(array::from_fn(|ch| input[ch] + feedback[ch]), length);
+            return self.process(array::from_fn(|ch| input[ch] + feedback[ch]));
         }
         // Here the feedback enters between the two halves of the all-pass.
-        let delayed = self.read_ahead(length);
+        let delayed = self.samples[self.next()];
         let write = array::from_fn(|ch| {
             let sample = (f64::from(input[ch]) - f64::from(delayed[ch]) * 0.5) as f32;
             sample + feedback[ch]
         });
-        let output = self.push(write, length);
+        let output = self.process(write);
         array::from_fn(|ch| write[ch] * 0.5 + output[ch])
     }
 }
@@ -92,16 +99,23 @@ pub struct Predelay<const CHANNELS: usize> {
     previous: [[f32; CHANNELS]; 4],
 }
 
-impl<const CHANNELS: usize> Default for Predelay<CHANNELS> {
+impl<const CHANNELS: usize> Default for Predelay<CHANNELS>
+where
+    [f32; CHANNELS]: Default,
+{
     fn default() -> Self {
+        let maximum = delay_lengths(1.0);
         Self {
-            lines: delay_lengths(1.0).map(Delay::new),
+            lines: maximum.map(|length| Delay::with_span(length, maximum[3] + 1)),
             previous: [[0.0; CHANNELS]; 4],
         }
     }
 }
 
-impl<const CHANNELS: usize> Predelay<CHANNELS> {
+impl<const CHANNELS: usize> Predelay<CHANNELS>
+where
+    [f32; CHANNELS]: Default,
+{
     pub fn reset(&mut self) {
         for line in &mut self.lines {
             line.reset();
@@ -142,7 +156,7 @@ pub fn feedback(sample: f32) -> f32 {
 
 #[derive(Debug)]
 pub struct Room {
-    delays: [[Delay; 4]; 4],
+    delays: [[FixedDelay; 4]; 4],
     feedback: Lanes,
     low_pass: Lanes,
     high_pass: Lanes,
@@ -151,7 +165,7 @@ pub struct Room {
 impl Room {
     pub fn new(lengths: [[usize; 4]; 4]) -> Self {
         Self {
-            delays: lengths.map(|row| row.map(Delay::new)),
+            delays: lengths.map(|row| row.map(FixedDelay::new)),
             feedback: [[0.0; 2]; 4],
             low_pass: [[0.0; 2]; 4],
             high_pass: [[0.0; 2]; 4],
@@ -176,7 +190,7 @@ impl Room {
         for row in &mut self.delays[1..] {
             taps = diffuse(taps);
             for (tap, line) in taps.iter_mut().zip(row) {
-                *tap = line.push(*tap, line.samples.len() - 1);
+                *tap = line.process(*tap);
             }
         }
         self.feedback = diffuse(taps);
@@ -221,28 +235,46 @@ mod tests {
 
     #[test]
     fn a_shorter_mono_predelay_reads_the_old_tail_before_wrapping() {
-        let mut line = Delay::<1>::new(10);
-        line.write = 9;
-        line.samples[6] = [0.25];
-        line.samples[0] = [0.125];
-        assert_eq!(line.allpass([1.0], 3), [0.5625]);
-        assert_eq!(line.samples[9], [0.875]);
-        assert_eq!(line.write, 0);
+        let mut delay = Delay::<1>::new(10);
+        for _ in 0..10 {
+            delay.push([0.0], 10);
+        }
+        delay.push([0.125], 10);
+        for slot in 1..=8 {
+            let sample = if slot == 6 { 0.25 } else { 0.0 };
+            delay.push([sample], 10);
+        }
+        assert_eq!(delay.allpass([1.0], 3), [0.5625]);
+        assert_eq!(delay.line.samples[9], [0.875]);
+        assert_eq!(delay.line.write, 0);
     }
 
     #[test]
     fn shortening_an_allpass_preserves_the_pre_wrap_read() {
         let mut delay = Delay::new(5);
-        let storage = delay.samples.as_ptr();
+        let storage = delay.line.samples.as_ptr();
         for x in [1.0, 2.0, 3.0, 4.0] {
             delay.push([x, -x], 5);
         }
         // Cursor 5 reads slot 3, writes slot 5, then wraps to slot 0.
         assert_eq!(delay.allpass([6.0, -6.0], 2), [2.25, -2.25]);
-        assert_eq!(delay.write, 0);
+        assert_eq!(delay.line.write, 0);
         delay.reset();
-        assert_eq!(delay.samples.as_ptr(), storage);
-        assert_eq!(delay.write, 1);
+        assert_eq!(delay.line.samples.as_ptr(), storage);
+        assert_eq!(delay.line.write, 1);
         assert_eq!(delay.allpass([0.0; 2], 2), [0.0; 2]);
+    }
+
+    #[test]
+    fn zero_length_lines_pass_through_before_and_after_reset() {
+        let mut line = Delay::<1>::new(0);
+        assert_eq!(line.push([0.25], 0), [0.25]);
+        line.reset();
+        assert_eq!(line.push([-0.5], 0), [-0.5]);
+
+        let mut fixed = FixedDelay::<1>::new(0);
+        assert_eq!(fixed.process([0.25]), [0.25]);
+        fixed.reset();
+        assert_eq!(fixed.process([-0.5]), [-0.5]);
     }
 }

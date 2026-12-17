@@ -7,6 +7,11 @@ pub(super) type Correction = fn(&mut String) -> io::Result<()>;
 
 pub(super) fn for_processor(name: &str) -> Option<Correction> {
     match name {
+        "kCathedral5" => Some(|source| early_positions(source, "kCathedral5")),
+        "kStation" => Some(|source| early_positions(source, "kStation")),
+        "kAlienSpaceship" => Some(|source| early_positions(source, "kAlienSpaceship")),
+        "kGuitarHall2" => Some(|source| early_positions(source, "kGuitarHall2")),
+        "kWoodRoom" => Some(|source| early_positions(source, "kWoodRoom")),
         "CreamCoat" => Some(|source| predelay(source, "CreamCoat")),
         "kBeyond" => Some(|source| predelay(source, "kBeyond")),
         "kCathedral4" => Some(|source| predelay(source, "kCathedral4")),
@@ -23,8 +28,8 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "Galactic" => Some(|source| galactic_taps(source, "Galactic")),
         "Galactic3" => Some(|source| galactic_taps(source, "Galactic3")),
         "GalacticVibe" => Some(|source| fractional_taps(source, "GalacticVibe", "M")),
-        "MatrixVerb" => Some(|source| fractional_taps(source, "MatrixVerb", "ABCDEFGH")),
-        "Reverb" => Some(|source| fractional_taps(source, "Reverb", "ABCDEFGH")),
+        "MatrixVerb" => Some(|source| modulated_room(source, "MatrixVerb")),
+        "Reverb" => Some(|source| modulated_room(source, "Reverb")),
         "Chamber" => Some(|source| {
             discharge(
                 "Chamber",
@@ -56,6 +61,24 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "Wider" => Some(wider),
         _ => None,
     }
+}
+
+// Each side writes its own array, sometimes in a different stage.
+// The last entry of the sorted position table is the longest tap.
+fn early_positions(source: &mut String, name: &str) -> io::Result<()> {
+    for tap in 'A'..='I' {
+        for ch in ['L', 'R'] {
+            let line = format!("3{tap}{ch}");
+            let advance = format!("c{line}++;");
+            let record = format!(
+                "static DelayHistory history{line}(early[35] + 1);
+                history{line}.record(c{line}, ld3{tap}, a{line}, a{line});
+                {advance}"
+            );
+            replace(name, source, &advance, 1, &record)?;
+        }
+    }
+    Ok(())
 }
 
 fn predelay(source: &mut String, name: &str) -> io::Result<()> {
@@ -95,6 +118,11 @@ fn room_delays(source: &mut String, name: &str, last: char, longest: &str) -> io
         )?;
     }
     Ok(())
+}
+
+fn modulated_room(source: &mut String, name: &str) -> io::Result<()> {
+    fractional_taps(source, name, "ABCDEFGH")?;
+    room_delays(source, name, 'M', "7900")
 }
 
 fn galactic_taps(source: &mut String, name: &str) -> io::Result<()> {
@@ -159,6 +187,15 @@ fn room_return(source: &mut String, name: &str) -> io::Result<()> {
 
 fn ultralight(source: &mut String) -> io::Result<()> {
     let name = "Ultralight";
+    replace(
+        name,
+        source,
+        "cZ++;",
+        1,
+        "static DelayHistory historyZ(4097);
+        historyZ.record(cZ, preDlay, lZ, rZ);
+        cZ++;",
+    )?;
     distance_steps(source, name)?;
     room_return(source, name)?;
     for lane in 'A'..='D' {
@@ -181,6 +218,20 @@ fn ultralight(source: &mut String) -> io::Result<()> {
 
 fn predelay_monitor(source: &mut String, name: &str, channels: &[&str]) -> io::Result<()> {
     room_return(source, name)?;
+    let (left, right) = if channels.len() == 1 {
+        ('a', 'a')
+    } else {
+        ('l', 'r')
+    };
+    for line in 'Q'..='T' {
+        let advance = format!("c{line}++;");
+        let record = format!(
+            "static DelayHistory history{line}(7920);
+            history{line}.record(c{line}, dp{line}, {left}{line}, {right}{line});
+            {advance}"
+        );
+        replace(name, source, &advance, 1, &record)?;
+    }
     for lane in 'A'..='D' {
         for ch in channels {
             let feed = format!("f{lane}{ch}*damping + oQ{ch}");

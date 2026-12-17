@@ -51,15 +51,24 @@ impl RecentWrites {
 /// that intentionally recall those samples use [super::Delay] directly.
 #[derive(Debug)]
 pub struct VariableDelay<T> {
-    line: Forward<T>,
+    pub(super) line: Forward<T>,
     recent: RecentWrites,
+    span: usize,
 }
 
 impl<T: Copy + Default> VariableDelay<T> {
     pub fn new(max_delay: usize) -> Self {
+        Self::with_span(max_delay, max_delay + 1)
+    }
+
+    // Lines sharing a control can keep the same amount of history,
+    // even when some lines have shorter physical buffers.
+    pub(super) fn with_span(max_delay: usize, span: usize) -> Self {
+        debug_assert!(max_delay < span);
         Self {
             line: Forward::new(max_delay),
             recent: RecentWrites::default(),
+            span,
         }
     }
 
@@ -68,10 +77,20 @@ impl<T: Copy + Default> VariableDelay<T> {
         self.recent = RecentWrites::default();
     }
 
+    // Before the next write, the current lap has already refreshed
+    // every slot below the cursor. The rest belong to earlier laps.
+    #[inline]
+    pub(super) fn read(&self, slot: usize) -> T {
+        if slot < self.line.write.max(self.recent.readable) {
+            self.line.samples[slot]
+        } else {
+            T::default()
+        }
+    }
+
     #[inline]
     pub fn push(&mut self, input: T, delay: usize) -> T {
-        let span = self.line.samples.len();
-        self.recent.push(&mut self.line, input, delay, span)
+        self.recent.push(&mut self.line, input, delay, self.span)
     }
 }
 
@@ -222,6 +241,38 @@ mod tests {
             ring.reset();
             for _ in 0..capacity {
                 assert_eq!(ring.push(0, capacity - 1), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn random_access_taps_match_physical_clears_even_with_a_longer_shared_span() {
+        let mut seed = 1_u32;
+        for (capacity, span) in [(1, 1), (7, 7), (11, 43)] {
+            let mut ring = VariableDelay::with_span(capacity - 1, span);
+            let mut written = vec![0; capacity];
+            let mut samples = vec![0; capacity];
+            let mut cursor = usize::from(capacity > 1);
+            let mut lap = 0;
+            for time in 1..=8192 {
+                seed = seed.wrapping_mul(16_807);
+                let delay = seed as usize % capacity;
+                written[cursor] = lap / span;
+                samples[cursor] = time;
+                cursor += 1;
+                if cursor > delay {
+                    lap += cursor;
+                    cursor = 0;
+                    for (sample, &group) in samples.iter_mut().zip(&written) {
+                        if group + 1 < lap / span {
+                            *sample = 0;
+                        }
+                    }
+                }
+                assert_eq!(ring.push(time, delay), samples[cursor]);
+                for (i, &expected) in samples.iter().enumerate() {
+                    assert_eq!(ring.read(i), expected);
+                }
             }
         }
     }

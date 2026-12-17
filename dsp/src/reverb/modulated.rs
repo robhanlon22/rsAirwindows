@@ -1,9 +1,11 @@
 //! MatrixVerb and Reverb. Four allpasses excite two banks of modulated
 //! delay lines. The first taps of the banks can feed into one another.
 pub use super::tone::Cutoff;
-use super::{Delay, delay::fractional_tap, four::diffuse, tone::Filters};
+use super::{VariableDelay, delay::fractional_tap, four::diffuse, tone::Filters};
 use crate::{Precision, noise};
 use std::array;
+
+type Frame = [f64; 2];
 
 const BASE: [usize; 13] = [79, 73, 71, 67, 61, 59, 53, 47, 43, 41, 37, 31, 29];
 const RATES: [f64; 8] = [
@@ -42,55 +44,15 @@ impl Settings {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Channel {
-    delays: [Delay; 13],
     phase: [f64; 8],
     feedback: [f64; 8],
 }
 
 impl Channel {
-    fn new() -> Self {
-        Self {
-            delays: BASE.map(|n| Delay::new(n * 100)),
-            phase: [0.0; 8],
-            feedback: [0.0; 8],
-        }
-    }
-
-    fn diffuse_input(&mut self, input: f64, tuning: &Tuning) -> [f64; 4] {
-        array::from_fn(|i| {
-            let line = &mut self.delays[8 + i];
-            let len = tuning.lengths[8 + i];
-            line.allpass(input, len, 0.5)
-        })
-    }
-
-    fn modulate(&mut self, input: [f64; 8], s: &Settings, tuning: &Tuning) -> [f64; 8] {
-        array::from_fn(|i| {
-            let line = &mut self.delays[i];
-            let length = tuning.lengths[i];
-            line.push(input[i] + self.feedback[i], length);
-            self.phase[i] += RATES[i] * s.speed;
-            let offset = (self.phase[i].sin() + 1.0) * s.vibrato;
-            let (index, frac) = fractional_tap(line.write, offset);
-            let wrap = |index| {
-                if index > length {
-                    index - (length + 1)
-                } else {
-                    index
-                }
-            };
-            let first = line.samples[wrap(index)];
-            let second = line.samples[wrap(index + 1)];
-            let interpolated = first * (1.0 - frac) + second * frac;
-            (1.0 - tuning.blend) * interpolated + first * tuning.blend
-        })
-    }
-
-    fn process(&mut self, x: f64, s: &Settings, tuning: &Tuning) -> f64 {
-        let [i, j, k, l] = self.diffuse_input((x * s.wet).sin(), tuning);
-        let [mut a, b, c, d, mut e, f, g, h] = self.modulate([l, k, j, i, i, j, k, l], s, tuning);
+    fn mix(&mut self, taps: [f64; 8], s: &Settings, tuning: &Tuning) -> f64 {
+        let [mut a, b, c, d, mut e, f, g, h] = taps;
         // The return path intentionally sees the updated first tap.
         a = a * (1.0 - s.cross.abs()) + e * s.cross;
         e = e * (1.0 - s.cross.abs()) + a * s.cross;
@@ -104,14 +66,17 @@ impl Channel {
 pub struct Tank {
     filters: Filters,
     channels: [Channel; 2],
+    delays: [VariableDelay<Frame>; 13],
     noise: noise::Stereo,
 }
 
 impl Default for Tank {
     fn default() -> Self {
+        const MAX_SIZE: usize = 100;
         let mut tank = Self {
             filters: Default::default(),
-            channels: array::from_fn(|_| Channel::new()),
+            channels: Default::default(),
+            delays: BASE.map(|n| VariableDelay::with_span(n * MAX_SIZE, BASE[0] * MAX_SIZE + 1)),
             noise: Default::default(),
         };
         tank.seed_phases();
@@ -133,8 +98,51 @@ impl Tank {
         self.filters = Default::default();
         for ch in &mut self.channels {
             ch.feedback.fill(0.0);
-            ch.delays.iter_mut().for_each(Delay::reset);
         }
+        self.delays.iter_mut().for_each(VariableDelay::reset);
+    }
+
+    fn diffuse_input(&mut self, input: Frame, tuning: &Tuning) -> [Frame; 4] {
+        array::from_fn(|i| {
+            let line = &mut self.delays[8 + i];
+            let len = tuning.lengths[8 + i];
+            let next = line.line.next(len);
+            let ahead = line.read(next);
+            let send: Frame = array::from_fn(|ch| input[ch] - ahead[ch] * 0.5);
+            let delayed = line.push(send, len);
+            array::from_fn(|ch| send[ch] * 0.5 + delayed[ch])
+        })
+    }
+
+    // Both channels write to the same position but read at independent phases.
+    fn modulate(&mut self, input: [Frame; 8], s: &Settings, tuning: &Tuning) -> [[f64; 8]; 2] {
+        let mut out = [[0.; 8]; 2];
+        for (i, frame) in input.into_iter().enumerate() {
+            let line = &mut self.delays[i];
+            let length = tuning.lengths[i];
+            line.push(
+                array::from_fn(|ch| frame[ch] + self.channels[ch].feedback[i]),
+                length,
+            );
+            let wrap = |index| {
+                if index > length {
+                    index - (length + 1)
+                } else {
+                    index
+                }
+            };
+            for (ch, tail) in out.iter_mut().enumerate() {
+                let phase = &mut self.channels[ch].phase[i];
+                *phase += RATES[i] * s.speed;
+                let offset = (phase.sin() + 1.0) * s.vibrato;
+                let (index, frac) = fractional_tap(line.line.write, offset);
+                let first = line.read(wrap(index))[ch];
+                let second = line.read(wrap(index + 1))[ch];
+                let interpolated = first * (1.0 - frac) + second * frac;
+                tail[i] = (1.0 - tuning.blend) * interpolated + first * tuning.blend;
+            }
+        }
+        out
     }
 
     pub fn render(
@@ -147,23 +155,22 @@ impl Tank {
         let tuning = s.tune();
         self.filters
             .tune(s.cutoff, 1.618033988749895, 0.6180339887498949);
-        let [a, b] = &mut self.channels;
-        for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            let input = self.filters.input([
-                a.delays[12].push(dry[0], tuning.lengths[12]),
-                b.delays[12].push(dry[1], tuning.lengths[12]),
-            ]);
-            let tail = [
-                a.process(input[0], s, &tuning),
-                b.process(input[1], s, &tuning),
-            ];
+        for (left, right) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*left, *right);
+            let delayed = self.delays[12].push(dry, tuning.lengths[12]);
+            let input = self
+                .filters
+                .input(delayed)
+                .map(|sample| (sample * s.wet).sin());
+            let [i, j, k, l] = self.diffuse_input(input, &tuning);
+            let taps = self.modulate([l, k, j, i, i, j, k, l], s, &tuning);
+            let tail = array::from_fn(|ch| self.channels[ch].mix(taps[ch], s, &tuning));
             let mut frame = self.filters.decode(tail);
             if s.wet != 1.0 {
                 frame[0] += dry[0] * (1.0 - s.wet);
                 frame[1] += dry[1] * (1.0 - s.wet);
             }
-            [*l, *r] = self.noise.output(frame, precision);
+            [*left, *right] = self.noise.output(frame, precision);
         }
     }
 }

@@ -6,6 +6,12 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **kAlienSpaceship, kCathedral5, kGuitarHall2, kStation and kWoodRoom** retire old early reflections when you move Positin. Returning to an earlier position after a long rest no longer repeats a note.
+
+- **MatrixVerb and Reverb** keep old audio out of the predelay and the modulated taps after a large room has been closed down for a long rest.
+
+- **Ultralight, Ultralight2 and Ultralight3** let you turn Predlay back up after a long silence without hearing the note that played before the gap.
+
 - **Chamber, Verbity and Verbity2** discard old echoes left outside a smaller room. Enlarging the room after silence no longer brings those echoes back. Chamber2 keeps its intentional glitch effect.
 
 - **CreamCoat, kBeyond, kCathedral3, kCathedral4, kCosmos and kGuitarHall** let you lengthen the predelay after a long silence without bringing back the previous note. Short changes keep the recent audio.
@@ -275,6 +281,8 @@ The [three variants](README.md#fork-variants) bring the catalog to 570 standalon
 Twelve reverbs now advance the right ZA and ZB delays once each. The fifth stage previously advanced ZB twice and left ZA stationary. This affects **kAlienSpaceship, kBeyond, kCathedral4, kCathedral5, kCyberCity, kGuitarHall2, kRockstar, kRockstar2, kStation, kWoodRoom, VerbSixes and VerbSevens**.
 
 ### DSP maintenance
+
+- **kCyberCity, kRockstar and kRockstar2** change quiet reflection taps without clearing whole delay buffers in the audio callback. Their output and the timing of position changes stay the same.
 
 - Large processors clear their histories in place on reset. NonlinearSpace, Pop and ResEQ2 reserve only the delays their controls can reach. Flutter and ToTape6 share one clock across their two channels.
 

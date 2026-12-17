@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, noise, propagation,
-    reverb::ultralight::{Delay, Predelay, delay_lengths, feedback},
+    reverb::ultralight::{FixedDelay, Predelay, delay_lengths, feedback},
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -47,7 +47,7 @@ impl Feedback {
 
 struct State {
     pre: Predelay<1>,
-    network: [[Delay<1>; 4]; 4],
+    network: [[FixedDelay<1>; 4]; 4],
     feedback: Feedback,
     previous: [f32; 2],
     current: [f32; 2],
@@ -60,7 +60,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             pre: Predelay::default(),
-            network: LENGTHS.map(|row| row.map(Delay::new)),
+            network: LENGTHS.map(|row| row.map(FixedDelay::new)),
             feedback: Default::default(),
             previous: [0.0; 2],
             current: [0.0; 2],
@@ -82,9 +82,8 @@ impl State {
             if stage != 0 {
                 frame = diffuse(frame);
             }
-            for (tap, (line, length)) in frame.iter_mut().zip(lines.iter_mut().zip(LENGTHS[stage]))
-            {
-                [*tap] = line.push([*tap], length);
+            for (tap, line) in frame.iter_mut().zip(lines) {
+                [*tap] = line.process([*tap]);
             }
             if stage == 2 {
                 floor = frame.map(|x| x * 0.25);
@@ -107,7 +106,10 @@ fn position([floor, top]: [Row; 2], back: f32, ceiling: f32) -> [f64; 2] {
 impl Kernel<8> for State {
     fn reset(&mut self) {
         self.pre.reset();
-        self.network.iter_mut().flatten().for_each(Delay::reset);
+        self.network
+            .iter_mut()
+            .flatten()
+            .for_each(FixedDelay::reset);
         self.feedback = Default::default();
         self.previous = [0.0; 2];
         self.current = [0.0; 2];

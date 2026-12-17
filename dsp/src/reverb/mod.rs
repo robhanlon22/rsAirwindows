@@ -168,13 +168,10 @@ impl Diffusion {
     }
 }
 
-/// Three diffusion stages for early reflections. Rooms with a position
-/// control take nine consecutive lengths from the sorted late-delay matrix.
+/// Fixed early reflections use the full length of every line.
 #[derive(Debug)]
 pub struct Early {
     delays: Banks<3>,
-    lengths: [[[usize; 3]; 3]; 2],
-    positions: Option<[usize; 36]>,
     diffusion: Diffusion,
 }
 
@@ -182,31 +179,7 @@ impl Early {
     pub fn fixed(lengths: [[usize; 3]; 3], diffusion: Diffusion) -> Self {
         Self {
             delays: delay_banks(lengths),
-            lengths: stereo_layout(lengths),
-            positions: None,
             diffusion,
-        }
-    }
-
-    pub fn variable(lengths: [[usize; 6]; 6]) -> Self {
-        let mut positions = array::from_fn(|i| lengths[i / 6][i % 6]);
-        positions.sort_unstable();
-        // Allocate once for each tap's longest possible position.
-        let mut early = Self::fixed(Self::at_position(&positions, 1.0), Diffusion::Householder);
-        early.positions = Some(positions);
-        early
-    }
-
-    fn at_position(positions: &[usize; 36], position: f32) -> [[usize; 3]; 3] {
-        // Nine consecutive taps must fit, even at the far end of the room.
-        let start = (f64::from(position.clamp(0.0, 1.0)) * 27.0) as usize;
-        let [g, h, d, a, e, i, f, b, c] = array::from_fn(|j| positions[start + j]);
-        [[a, b, c], [d, e, f], [g, h, i]]
-    }
-
-    pub fn set_position(&mut self, position: f32) {
-        if let Some(positions) = &self.positions {
-            self.lengths = stereo_layout(Self::at_position(positions, position));
         }
     }
 
@@ -229,13 +202,95 @@ impl Early {
                     samples = self.diffusion.mix(samples);
                 }
                 for (i, tap) in taps.iter_mut().enumerate() {
-                    samples[i] = tap.push(samples[i], self.lengths[ch][stage][i]);
+                    samples[i] = tap.process(samples[i]);
                 }
             }
             let [a, b, c] = samples;
             output[ch] = a + b + c;
         }
         output
+    }
+}
+
+/// The same sorted positions drive immediate and quiet retuning.
+#[derive(Debug)]
+struct RoomPositions([usize; 36]);
+
+impl RoomPositions {
+    fn new(late: [[usize; 6]; 6]) -> Self {
+        let mut positions = array::from_fn(|i| late[i / 6][i % 6]);
+        positions.sort_unstable();
+        Self(positions)
+    }
+
+    fn span(&self) -> usize {
+        self.0[35] + 1
+    }
+
+    fn at(&self, position: f32) -> [[usize; 3]; 3] {
+        // Nine consecutive taps must fit, even at the far end of the room.
+        let start = (f64::from(position.clamp(0.0, 1.0)) * 27.0) as usize;
+        let [g, h, d, a, e, i, f, b, c] = array::from_fn(|j| self.0[start + j]);
+        [[a, b, c], [d, e, f], [g, h, i]]
+    }
+}
+
+/// The listener moves through nine consecutive lengths in the sorted
+/// late-delay matrix. The left and right stages visit them in different orders.
+#[derive(Debug)]
+pub struct PositionedEarly {
+    delays: [[[VariableDelay<f64>; 3]; 3]; 2],
+    lengths: [[[usize; 3]; 3]; 2],
+    positions: RoomPositions,
+}
+
+impl PositionedEarly {
+    pub fn new(late: [[usize; 6]; 6]) -> Self {
+        let positions = RoomPositions::new(late);
+        let lengths = stereo_layout(positions.at(1.0));
+        let span = positions.span();
+        let delays =
+            lengths.map(|stages| stages.map(|row| row.map(|n| VariableDelay::with_span(n, span))));
+        Self {
+            delays,
+            lengths,
+            positions,
+        }
+    }
+
+    pub fn set_position(&mut self, position: f32) {
+        self.lengths = stereo_layout(self.positions.at(position));
+    }
+
+    pub fn reset(&mut self) {
+        for line in self.delays.iter_mut().flatten().flatten() {
+            line.reset();
+        }
+    }
+
+    fn taps(&mut self, input: [f64; 2]) -> [[f64; 3]; 2] {
+        array::from_fn(|ch| {
+            let mut taps = [input[ch]; 3];
+            for (stage, lines) in self.delays[ch].iter_mut().enumerate() {
+                if stage != 0 {
+                    taps = diffuse_three(taps);
+                }
+                for (i, line) in lines.iter_mut().enumerate() {
+                    taps[i] = line.push(taps[i], self.lengths[ch][stage][i]);
+                }
+            }
+            taps
+        })
+    }
+
+    pub fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
+        self.taps(input).map(|[a, b, c]| (a + b + c) * 0.03125)
+    }
+
+    /// kWoodRoom listens to the first reflection after a final diffusion.
+    pub fn first_reflection(&mut self, input: [f64; 2]) -> [f64; 2] {
+        self.taps(input)
+            .map(|taps| diffuse_three(taps)[0] * -0.0625)
     }
 }
 
@@ -413,7 +468,7 @@ pub trait Room: Send {
 
 #[derive(Debug)]
 pub struct Reverb<R> {
-    early: Early,
+    early: PositionedEarly,
     tail: Tail,
     room: Resampler,
     filter: Resampler,
@@ -424,7 +479,7 @@ pub struct Reverb<R> {
 impl<R: Room> Default for Reverb<R> {
     fn default() -> Self {
         Self {
-            early: Early::variable(R::LENGTHS),
+            early: PositionedEarly::new(R::LENGTHS),
             tail: Tail::new(R::LENGTHS),
             room: Resampler::default(),
             filter: Resampler::default(),
@@ -521,14 +576,15 @@ mod tests {
 
     #[test]
     fn early_tap_selection_is_bounded_at_both_ends() {
-        let positions = array::from_fn(|i| i);
-        let first = Early::at_position(&positions, 0.0);
-        let last = Early::at_position(&positions, 1.0);
+        let positions =
+            RoomPositions::new(array::from_fn(|i| array::from_fn(|j| 35 - (6 * i + j))));
+        let first = positions.at(0.0);
+        let last = positions.at(1.0);
         assert_eq!(first, [[3, 7, 8], [2, 4, 6], [0, 1, 5]]);
         assert_eq!(last, first.map(|row| row.map(|n| n + 27)));
-        assert_eq!(Early::at_position(&positions, -0.5), first);
-        assert_eq!(Early::at_position(&positions, f32::NAN), first);
-        assert_eq!(Early::at_position(&positions, 1.5), last);
+        assert_eq!(positions.at(-0.5), first);
+        assert_eq!(positions.at(f32::NAN), first);
+        assert_eq!(positions.at(1.5), last);
     }
 
     #[test]
