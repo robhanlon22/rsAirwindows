@@ -1,6 +1,6 @@
 //! The Infinity and modulated networks low-pass the input before the tank,
 //! then filter its return on both sides of the arcsine decoder.
-use crate::biquad::Stereo;
+use crate::{biquad::Stereo, filters::Lowpass};
 
 /// Room compensation moves over a narrow 7–10 kHz range. Keep its
 /// response intact. A user sweep can traverse several octaves per block.
@@ -29,7 +29,7 @@ impl Filters {
         ] {
             match cutoff {
                 Cutoff::Room(frequency) => filter.retune_lowpass::<8, 16>(frequency, resonance),
-                Cutoff::Swept(frequency) => filter.move_lowpass(frequency, resonance),
+                Cutoff::Swept(frequency) => filter.retune::<Lowpass>(frequency, resonance),
             }
         }
     }

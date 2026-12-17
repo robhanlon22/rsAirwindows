@@ -45,7 +45,7 @@ impl Kernel<2> for State {
         let &[freq, excite] = params;
         let center = (f64::from(freq) * 7000.0 + 8000.0) / rate;
         let resonance = f64::from(freq + excite) + 0.7071;
-        self.filter.tune::<ExciterBand>(center, resonance);
+        self.filter.retune::<ExciterBand>(center, resonance);
         let boost = f64::from(excite).powf(2.0) * 16.0;
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);

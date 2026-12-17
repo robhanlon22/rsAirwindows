@@ -174,6 +174,63 @@ fn direct_filters_stay_quiet_during_model_and_cutoff_changes() {
 }
 
 #[test]
+fn moving_driven_bands_cannot_feed_a_silent_channel() {
+    for (name, len) in [("BiquadStack", 3), ("Parametric", 10)] {
+        let mut low = [1.; 10];
+        low[0] = 0.25;
+        let mut high = low;
+        high[0] = 0.875;
+        // Unequal lengths catch moving to the block target before a ramp.
+        for (a, b) in [(1, 1), (3, 3), (2, 7)] {
+            quiet_alternation(name, 44_100., (a, &low[..len]), (b, &high[..len]));
+        }
+    }
+    for name in ["ConsoleXBuss", "ConsoleXChannel", "ConsoleXPre"] {
+        let mut low = [1.; 37];
+        low[31] = 0.;
+        quiet_alternation(name, 48_000., (32, &low), (32, &[1.; 37]));
+    }
+    quiet_alternation("Exciter", 44_100., (1, &[0., 1.]), (1, &[1., 1.]));
+}
+
+#[test]
+fn moving_driven_bands_follow_each_effects_ramp() {
+    // Independent angle reconstruction from the two C++ feedback terms.
+    // BiquadStack ramps its poles and level but drive changes immediately.
+    for (name, expected) in [
+        (
+            "BiquadStack",
+            [-0.062_217_924, -0.062_349_089, -0.061_586_428],
+        ),
+        (
+            "Parametric",
+            [-0.077_565_478, -0.040_020_487, -0.047_537_522],
+        ),
+    ] {
+        let d = find(name);
+        let mut p = load_small(d);
+        for render in [Vst3::process, Vst3::process_f32] {
+            p.reset();
+            let mut c = [0.5; 10];
+            c[9] = 1.;
+            let settings = &mut c[..d.params.len()];
+            settings[..3].copy_from_slice(&[0.25, 0.875, 1.]);
+            let mut l = [0.25, -0.125, 0.25, -0.125, 0.25, -0.125, 0.25];
+            render(&mut p, 44_100., settings, &mut l, &mut [0.; 7]);
+            settings[..3].copy_from_slice(&[0.875, 0.25, 0.375]);
+            let mut l = [-0.0625; 3];
+            render(&mut p, 44_100., settings, &mut l, &mut [0.; 3]);
+            for (actual, target) in l.into_iter().zip(expected) {
+                assert!(
+                    (actual - target).abs() < 1e-7,
+                    "{name} got {actual}, expected {target}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn moving_cutoff_and_high_gain_do_not_start_z2_on_silence() {
     for name in ["ZLowpass2", "ZHighpass2", "ZBandpass2", "ZNotch2"] {
         let tone = |freq| [0.1, freq, 1., 0.5];

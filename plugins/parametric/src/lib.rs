@@ -43,6 +43,9 @@ impl Kernel<10> for State {
             low_mid,
             lq,
         );
+        a.retune(&treble);
+        b.retune(&upper);
+        c.retune(&lower);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let high = a.process(input, &treble);

@@ -115,7 +115,6 @@ impl Cuts {
 #[derive(Debug, Default)]
 struct EqBand {
     band: parametric::Band,
-    retune: super::strip::Retune,
     driven: bool,
     tuning: parametric::Tuning,
 }
@@ -125,17 +124,15 @@ impl EqBand {
         // A neutral band with empty history produces zero. Once driven,
         // keep ticking it even after the control returns to neutral.
         self.driven |= drive != 0.5;
-        let gain = self.retune.gain(frequency);
-        if gain < 1.0 {
-            self.band.scale_history(gain);
-        }
         self.tuning = parametric::Tuning::new(frequency.max(0.0001), drive, resonance);
+        if self.driven {
+            self.band.retune(&self.tuning);
+        }
     }
 
     #[inline(always)]
     fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
         if self.driven {
-            self.retune.advance();
             let frame = self.band.process(input, &self.tuning);
             self.band.bound::<{ u16::MAX }>();
             frame
@@ -483,6 +480,7 @@ mod tests {
         let mut reference = super::parametric::Band::default();
         for drive in [0.5, 1.0, 0.5, 0.5, 0.8] {
             band.tune(0.2, drive, 0.3);
+            reference.retune(&band.tuning);
             for input in [[0.5, -0.25], [0.0; 2]] {
                 assert_eq!(band.process(input), reference.process(input, &band.tuning));
             }
