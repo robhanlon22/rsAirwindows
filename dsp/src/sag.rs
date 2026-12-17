@@ -81,10 +81,11 @@ impl<const N: usize> Supply<N> {
         self.envelope.value = 0.;
     }
 
-    /// Logical4 advances the common sample clock even for inactive stages.
+    /// A bypassed stage draws no current. Retire the old sample on
+    /// schedule, including the discharge it would have had on silence.
     #[inline]
-    pub fn skip(&mut self) {
-        self.envelope.advance();
+    pub fn skip(&mut self, delay: usize) {
+        self.envelope.value = self.envelope.demand(0., delay, 1e-6).clamp(0., 1.);
     }
 
     #[inline]
@@ -339,13 +340,19 @@ mod tests {
     }
 
     #[test]
-    fn inactive_stages_still_advance_the_clock() {
-        let mut supply = Supply::<8>::default();
-        supply.apply(0.5, 3, 1.);
-        supply.skip();
-        supply.skip();
-        supply.apply(0., 3, 1.);
-        assert_eq!(supply.envelope.value, 0.);
+    fn inactive_stages_retire_each_sample_once() {
+        let mut detector = Supply::<8>::default();
+        detector.apply(0.75, 3, 1.);
+        detector.skip(3);
+        detector.skip(3);
+        assert!((detector.envelope.value - (0.25 - 3e-6)).abs() < 1e-12);
+        detector.skip(3);
+        assert_eq!(detector.envelope.value, 0.);
+        for _ in 0..7 {
+            detector.skip(3);
+        }
+        detector.apply(0.375, 3, 1.);
+        assert!((detector.envelope.value - (0.125 - 1e-6)).abs() < 1e-12);
     }
 
     #[test]

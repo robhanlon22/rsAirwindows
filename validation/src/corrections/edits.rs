@@ -282,10 +282,28 @@ fn envelopes(name: &str) -> &'static [Edit] {
             "if (gcount < 0 || gcount > 44) gcount = 44;",
             "if (gcount < 0 || gcount >= 44) gcount = 43;",
         )],
-        "Logical4" => &[(
-            "if (gcount < 0 || gcount > 499) {gcount = 499;}",
-            "if (gcount < 0 || gcount >= 499) {gcount = 498;}",
-        )],
+        "Logical4" => &[
+            (
+                "if (gcount < 0 || gcount > 499) {gcount = 499;}",
+                "if (gcount < 0 || gcount >= 499) {gcount = 498;}",
+            ),
+            (
+                "if (ratioselector > 0) {",
+                r"if (ratioselector <= 0) {
+    bL[gcount+499] = bL[gcount] = 0.0;
+    bR[gcount+499] = bR[gcount] = 0.0;
+    controlBL = std::clamp(controlBL - bL[gcount+offsetB]/offsetB - 0.000001, 0.0, 1.0);
+    controlBR = std::clamp(controlBR - bR[gcount+offsetB]/offsetB - 0.000001, 0.0, 1.0);
+}
+if (ratioselector <= 1) {
+    cL[gcount+499] = cL[gcount] = 0.0;
+    cR[gcount+499] = cR[gcount] = 0.0;
+    controlCL = std::clamp(controlCL - cL[gcount+offsetC]/offsetC - 0.000001, 0.0, 1.0);
+    controlCR = std::clamp(controlCR - cR[gcount+offsetC]/offsetC - 0.000001, 0.0, 1.0);
+}
+if (ratioselector > 0) {",
+            ),
+        ],
         "TransDesk" => &[(
             "if (gcount < 0 || gcount > 9) {gcount = 9;}",
             "if (gcount < 0 || gcount >= 9) {gcount = 8;}",

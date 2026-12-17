@@ -154,7 +154,7 @@ impl Kernel<5> for State {
                 current = frame.map(|v| v / drive);
             }
             for channel in self.stages[last + 1..].iter_mut().flatten() {
-                channel.supply.skip();
+                channel.supply.skip(delay);
             }
             self.lane ^= 1;
             let processed = std::array::from_fn(|i| {

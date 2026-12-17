@@ -402,3 +402,43 @@ fn widening_power_sag_excludes_an_overload_at_the_retiring_tap() {
         }
     }
 }
+
+#[test]
+fn inactive_logical4_stages_release_their_supply_history() {
+    const LOW: f64 = 1. / 1073741824.;
+    let mut p = load_small(find("Logical4"));
+    let mut gap = [LOW; 1024];
+    for process in [Vst3::process, Vst3::process_f32] {
+        for ratio in [0., 0.6] {
+            let mut run = |mut remaining: usize| {
+                p.reset();
+                let active = &[0., 1., 0., 0.5, 1.];
+                process(&mut p, 44100., active, &mut [0.75], &mut [0.75]);
+                while remaining > 0 {
+                    let n = remaining.min(gap.len());
+                    gap[..n].fill(LOW);
+                    process(
+                        &mut p,
+                        44100.,
+                        &[0., ratio, 0., 0.5, 1.],
+                        &mut gap[..n],
+                        &mut [LOW; 1024][..n],
+                    );
+                    remaining -= n;
+                }
+                let mut l = [0.75];
+                let mut r = l;
+                process(&mut p, 44100., active, &mut l, &mut r);
+                [l[0], r[0]]
+            };
+            // Same gain lane. Only the first probe could retire the
+            // original note a second time after 64 turns of the old ring.
+            for (a, b) in run(499 * 64 + 1).into_iter().zip(run(499 * 64 + 3)) {
+                assert!(
+                    a.abs() > 0.01 && (a - b).abs() < 1e-6,
+                    "ratio {ratio}: {a} vs {b}"
+                );
+            }
+        }
+    }
+}
