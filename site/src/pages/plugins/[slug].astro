@@ -104,7 +104,9 @@ const value = (text: string) => (text === '-inf' ? '−∞' : text.replace(/^-/,
                   <tr>
                     <th scope="row">
                       {p.name}
-                      {p.unit && <small>{p.unit}</small>}
+                      {p.unit && p.name.split(' ').at(-1) !== p.unit && (
+                        <small>{' ' + p.unit}</small>
+                      )}
                     </th>
                     <td>{value(p.display)}</td>
                     <td>
