@@ -44,19 +44,6 @@ impl<const N: usize> History<N> {
         self.record(input * drive);
         output
     }
-
-    /// Cabs blends the direct signal separately. Keep the full history even
-    /// when the current model is short, since the speaker can change mid-stream.
-    #[inline]
-    pub fn speaker(&mut self, input: f64, level: f64, response: &[Tap]) -> f64 {
-        debug_assert!(response.len() <= N);
-        let mut output = 0.0;
-        for (&delayed, &tap) in self.0.iter().zip(response) {
-            output += delayed * tap.gain(level);
-        }
-        self.record(input);
-        output
-    }
 }
 
 #[cfg(test)]
