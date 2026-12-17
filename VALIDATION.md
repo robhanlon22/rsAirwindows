@@ -12,6 +12,8 @@ At 48 kHz, MidBump produced an 8.0 peak on silence with HighF alternating every 
 
 A separate 0.00125 note followed by simultaneous changes in frequency and Q produced tail peaks of 0.167, 8 and 8 in MidBump's three bands. Accounting for makeup gain in the resonator and its smoothing taps reduced those peaks to 0.000534, 0.000578 and 0.001034. The dry signal, level control and input used for oversampling retain their original behavior.
 
+The high-pass and low-pass filters in ConsoleXPre and ConsoleXChannel bypass at zero. The [cutoff test](validation/host/tests/native/silent_filters.rs) keeps them active by alternating 0.01 and 1. At 96 kHz the high-pass schedule holds each setting for 384 and 56 frames. Silent input reached peaks of 23.6 and 17.0. At 44.1 kHz the low-pass schedule holds 1 for four frames and 0.01 for 24. Peaks reached 3.46 and 2.22. Transferring the history at each change kept all four peaks below 0.000000037 in both VST3 precisions.
+
 ## Cabinet changes during silence
 
 The [envelope tests](validation/host/tests/native/envelopes.rs) compare a fixed setting with the same patch after changing CabSize or Color during a 512-frame gap. The old Cabs response differed by 0.000861 on sample 10 of the next note. BussColors4 differed by 0.000378 on sample 2. In both host precisions the differences are now below 0.000001. The level detector adjusts by the change in the mean of its history. It still discharges and limits once per processed sample.
@@ -978,12 +980,12 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 490 | 3.6864e-11 | 526 | 4.8169e-8 |
-| Release | 470 | 6.4449e-10 | 525 | 4.8169e-8 |
+| Debug | 480 | 3.6864e-11 | 526 | 4.8169e-8 |
+| Release | 462 | 6.4449e-10 | 525 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 239 effects in the double and AU profile and 230 in the single profile, 243 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 245 effects in the double and AU profile and 236 in the single profile, 249 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

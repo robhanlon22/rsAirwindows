@@ -175,6 +175,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | StereoEnsemble | Move the read taps while the twelve original buffers keep their full lengths. Rust reads the same taps from one stereo history. |
 | TakeCare | Start each newly exposed slot at zero. Interpolate across the end of the ring using both neighboring samples. Finish a release to zero before the depth becomes subnormal. |
 | Dirt, Edge, Infinity, Infinity2, MatrixVerb and Isolator | Transfer the previous response through the pole angle in each low-pass stage. For Isolator reconstruct the two residuals from the last two inputs and outputs. |
+| ConsoleXPre and ConsoleXChannel | Transfer the high-pass and low-pass history at each cutoff change. Clear it on bypass as before. |
 | BiquadStack, Parametric, ConsoleXBuss, ConsoleXChannel, ConsoleXPre and Exciter | Carry both residuals through the new pole angle. Use each interpolated pair in BiquadStack and the block coefficients in the other effects. Keep the original input-dependent numerator and drive timing. |
 | MidBump, ConsoleR and ConsoleRMono | Solve for each resonator's old pole angle and convert its delays to the new angle. Reduce the stored values, including the smoothing taps, when the tuning increases makeup gain. Use the actual smoothed controls in both ConsoleR versions. |
 | Channel9 and SlewSonic | Reconstruct the two residuals of each direct-form section from its four stored samples and project them at the new pole angle. Channel9 skips both sections when the selected model bypasses them. |

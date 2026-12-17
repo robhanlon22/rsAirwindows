@@ -4,7 +4,7 @@ use super::strip::{LinearControl, Pan};
 use crate::{
     Parameter, Precision, air,
     biquad::TransposedState,
-    filters::{Coefficients, Highpass, Lowpass, kalman, limits::THREE, parametric},
+    filters::{Coefficients, Feedback, Highpass, Lowpass, kalman, limits::THREE, parametric},
     math, noise,
     propagation::Discontinuity,
     ramp::Ramp,
@@ -53,26 +53,20 @@ pub const PARAMETERS: [Parameter; 37] = [
 
 #[derive(Debug, Default)]
 struct Cut {
-    retune: super::strip::Retune,
     coefficients: Option<Coefficients>,
     channels: [TransposedState; 2],
 }
 
 impl Cut {
-    fn retune(&mut self, cutoff: f64, coefficients: Option<Coefficients>) {
-        let gain = self.retune.gain(cutoff);
-        if gain < 1.0 {
-            for state in &mut self.channels {
-                state.z1 *= gain;
-                state.z2 *= gain;
-            }
+    fn retune(&mut self, coefficients: Option<Coefficients>) {
+        if let (Some(old), Some(next)) = (self.coefficients, coefficients) {
+            Feedback::transfer(old.feedback, next.feedback, &mut self.channels);
         }
         self.coefficients = coefficients;
     }
 
     #[inline(always)]
     fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
-        self.retune.advance();
         let Some(coefficients) = self.coefficients else {
             // Bypass clears both histories on the first bypassed sample.
             self.channels = [TransposedState::default(); 2];
@@ -96,14 +90,10 @@ impl Cuts {
     fn tune(&mut self, high: f64, low: f64, q: f64, rate: f64) {
         let upper = (high * 330.0 + 20.0) / rate;
         let lower = ((1.0 - low).powf(2.0) * 17000.0 + 3000.0) / rate;
-        self.high.retune(
-            upper,
-            (high != 0.0).then(|| Coefficients::tune::<Highpass>(upper, q)),
-        );
-        self.low.retune(
-            lower,
-            (low != 0.0).then(|| Coefficients::tune::<Lowpass>(lower, q)),
-        );
+        self.high
+            .retune((high != 0.0).then(|| Coefficients::tune::<Highpass>(upper, q)));
+        self.low
+            .retune((low != 0.0).then(|| Coefficients::tune::<Lowpass>(lower, q)));
     }
 
     #[inline(always)]

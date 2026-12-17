@@ -279,6 +279,24 @@ fn resonator_changes_keep_a_quiet_note_audible_without_a_burst() {
 }
 
 #[test]
+fn console_x_cuts_do_not_pump_silent_audio() {
+    for name in ["ConsoleXPre", "ConsoleXChannel"] {
+        let defaults: Vec<_> = find(name).params.iter().map(|v| v.default).collect();
+        // Zero bypasses the cut, so use the bottom of the active range.
+        for (index, rate, a, n, b, m) in [
+            (0, 96_000., 0.01, 384, 1., 56),
+            (1, 44_100., 1., 4, 0.01, 24),
+        ] {
+            let mut first = defaults.clone();
+            let mut second = defaults.clone();
+            first[index] = a;
+            second[index] = b;
+            quiet_alternation(name, rate, (n, &first), (m, &second));
+        }
+    }
+}
+
+#[test]
 fn moving_cutoff_and_high_gain_do_not_start_z2_on_silence() {
     for name in ["ZLowpass2", "ZHighpass2", "ZBandpass2", "ZNotch2"] {
         let tone = |freq| [0.1, freq, 1., 0.5];

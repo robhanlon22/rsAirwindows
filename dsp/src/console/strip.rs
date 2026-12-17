@@ -2,34 +2,6 @@
 use super::purest::{self, Compensation};
 use crate::{math, ramp::Ramp};
 
-/// A succession of large cutoff jumps can excite the same resonator
-/// over and over, even without a signal. Count relative movement, allowing
-/// one full sweep to settle every 16 processed samples.
-#[derive(Debug, Default)]
-pub(super) struct Retune {
-    previous: f64,
-    travel: f64,
-}
-impl Retune {
-    #[inline]
-    pub(super) fn advance(&mut self) {
-        self.travel = (self.travel - 1.0 / 16.0).max(0.0);
-    }
-
-    /// A single move or a round trip keeps the full tail. During repeated
-    /// sweeps, preserve the phase but reduce both integrators together in
-    /// proportion to the ratio between the old and new cutoff periods.
-    pub(super) fn gain(&mut self, cutoff: f64) -> f64 {
-        let old = std::mem::replace(&mut self.previous, cutoff);
-        if old == 0.0 || old == cutoff {
-            return 1.0;
-        }
-        let ratio = old.min(cutoff) / old.max(cutoff);
-        self.travel = (self.travel + (1.0 - ratio)).min(3.0);
-        if self.travel > 2.0 { ratio } else { 1.0 }
-    }
-}
-
 /// ConsoleR and ConsoleX3 weight the middle point twice.
 #[inline]
 pub(super) fn interpolate(oldest: f64, previous: f64, target: f64, phase: f64) -> f64 {
@@ -174,23 +146,5 @@ impl RetroBass {
             sample = self.compensation.apply(x, biased);
         }
         sample - self.bass * 0.92
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn only_rapid_repeated_sweeps_dissipate_the_history() {
-        let mut retune = super::Retune::default();
-        assert_eq!(retune.gain(0.025), 1.0);
-        assert_eq!(retune.gain(0.4), 1.0);
-        retune.advance();
-        assert_eq!(retune.gain(0.025), 1.0);
-        retune.advance();
-        assert_eq!(retune.gain(0.4), 0.0625);
-        for _ in 0..48 {
-            retune.advance();
-        }
-        assert_eq!(retune.gain(0.025), 1.0);
     }
 }

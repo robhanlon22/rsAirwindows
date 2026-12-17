@@ -6,9 +6,14 @@ use std::{fmt::Write as _, io};
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     let mut setup = String::from(PROJECTION);
     match name {
-        "BiquadHiLo" => cuts(name, source)?,
+        "BiquadHiLo" => cuts(name, source, 0)?,
         "Parametric" | "BiquadStack" | "ConsoleXBuss" | "ConsoleXChannel" | "ConsoleXPre" => {
             parametric(name, source, &mut setup)?;
+            // The four EQ bands occupy the first twelve slots. The buss
+            // uses its own continuous cut ramps.
+            if matches!(name, "ConsoleXChannel" | "ConsoleXPre") {
+                cuts(name, source, 12)?;
+            }
         }
         "Exciter" => {
             for (channel, slot) in [("L", 7), ("R", 9)] {
@@ -18,8 +23,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 check_occurrences(name, source, &marker, 1)?;
             }
             setup.push_str(
-                "retune(0, biquad[5], biquad[6], biquad[7], biquad[8], biquad[9], biquad[10]);
-",
+                "retune(0, biquad[5], biquad[6], biquad[7], biquad[8], biquad[9], biquad[10]);\n",
             );
         }
         "BiquadPlus" | "BiquadNonLin" => {
@@ -162,7 +166,7 @@ fn nonlinear_taps(name: &str, source: &mut String) -> io::Result<()> {
     Ok(())
 }
 
-fn cuts(name: &str, source: &mut String) -> io::Result<()> {
+fn cuts(name: &str, source: &mut String, first_slot: usize) -> io::Result<()> {
     for (offset, bank) in [(0, "highpass"), (3, "lowpass")] {
         for (i, (tap, pole)) in [('a', 'b'), ('c', 'd'), ('e', 'f')].into_iter().enumerate() {
             let first = format!(
@@ -170,7 +174,7 @@ fn cuts(name: &str, source: &mut String) -> io::Result<()> {
             );
             let call = format!(
                 "retune({}, {bank}[hilp_{pole}1], {bank}[hilp_{pole}2], {bank}[hilp_{tap}L1], {bank}[hilp_{tap}L2], {bank}[hilp_{tap}R1], {bank}[hilp_{tap}R2]);\n",
-                offset + i
+                first_slot + offset + i
             );
             insert(name, source, &first, &call)?;
         }
@@ -219,8 +223,8 @@ const OPEN_TONE: &str = r"
 ";
 
 const PROJECTION: &str = r"
-    static bool active[12] = {};
-    static double last1[12] = {}, last2[12] = {};
+    static bool active[18] = {};
+    static double last1[18] = {}, last2[18] = {};
     auto retune = [](int i, double b1, double b2,
                      double &l1, double &l2, double &r1, double &r2) {
         const double p = last1[i], q = last2[i];
