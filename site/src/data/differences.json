@@ -1983,8 +1983,6 @@
       "PitchDelay",
       "Preponderant",
       "SlewSonic",
-      "SmoothEQ",
-      "SmoothEQ2",
       "TapeDelay2",
       "X2Buss",
       "XBandpass",
@@ -2326,5 +2324,24 @@
       "ZRegion2"
     ],
     "note": "Lowering Poles lets the unused stages fade on a quiet channel. Briefly raising Poles during the gap no longer keeps the previous note ringing."
+  },
+  {
+    "records": [
+      "U049"
+    ],
+    "effects": [
+      "SmoothEQ",
+      "SmoothEQ2"
+    ],
+    "note": "Rapid crossover moves no longer turn the end of a note into a loud burst during the gap that follows."
+  },
+  {
+    "records": [
+      "U029"
+    ],
+    "effects": [
+      "SmoothEQ2"
+    ],
+    "note": "Turning LMidF and BassF down together lets the last bass note fade. The lowest settings used to hold a steady offset."
   }
 ]
