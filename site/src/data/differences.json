@@ -1297,12 +1297,13 @@
   },
   {
     "records": [
+      "U049",
       "U128"
     ],
     "effects": [
       "Biquad2"
     ],
-    "note": "Sweeping Freq with Q fixed updates the complete filter response, preventing a runaway tone."
+    "note": "Fast Freq sweeps at high Q no longer turn silence into a ringing tone. The filter carries the tail into the new tuning as the cutoff moves."
   },
   {
     "records": [
@@ -2651,7 +2652,8 @@
   },
   {
     "records": [
-      "U044"
+      "U044",
+      "I015"
     ],
     "effects": [
       "Infinity",
@@ -2878,5 +2880,115 @@
       "StudioTan"
     ],
     "note": "In NJAD, a sample already on a quantization step now stays there when both rounding choices agree."
+  },
+  {
+    "records": [
+      "U157"
+    ],
+    "effects": [
+      "Biquad2"
+    ],
+    "note": "Changing Type after a hit keeps the old filter’s tail without starting a loud new note."
+  },
+  {
+    "records": [
+      "U156"
+    ],
+    "effects": [
+      "Biquad2"
+    ],
+    "note": "Highpass and Notch keep passing audio at the top of the Freq range. The last averaging tap could disappear there."
+  },
+  {
+    "records": [
+      "U028"
+    ],
+    "effects": [
+      "CreamCoat",
+      "CrunchCoat"
+    ],
+    "note": "Full Regen can sustain a note without building up a steady offset on an empty track."
+  },
+  {
+    "records": [
+      "U160"
+    ],
+    "effects": [
+      "CrunchCoat"
+    ],
+    "note": "After a loud passage, turning DeRez down now spreads the echoes out right away. The clock could run ahead and keep updating at full speed."
+  },
+  {
+    "records": [
+      "U028"
+    ],
+    "effects": [
+      "NonlinearSpace"
+    ],
+    "note": "At maximum Livenes the room stays quiet on silence. Turning Livenes back down no longer releases a stored offset on silence."
+  },
+  {
+    "records": [
+      "U029"
+    ],
+    "effects": [
+      "NonlinearSpace"
+    ],
+    "note": "Turning Treble all the way down lets the previous note fade. The filters could hold a steady offset until you moved Treble again."
+  },
+  {
+    "records": [
+      "U044",
+      "I015",
+      "U158"
+    ],
+    "effects": [
+      "NonlinearSpace"
+    ],
+    "note": "Lowering SmpRate keeps adjacent echoes distinct. Switching back to a larger room after a long rest no longer brings back a note from before the change."
+  },
+  {
+    "records": [
+      "U074"
+    ],
+    "effects": [
+      "kCathedral3",
+      "kGuitarHall"
+    ],
+    "note": "Quick DeRez changes ease the damping into its new setting. Abrupt jumps could start a loud tone even on an empty track."
+  },
+  {
+    "records": [
+      "U044",
+      "I015"
+    ],
+    "effects": [
+      "kPlateA",
+      "kPlateB",
+      "kPlateC",
+      "kPlateD"
+    ],
+    "note": "Short Predelay changes keep recent reflections. Raising Predelay after a long pause no longer brings back a hit from before the pause."
+  },
+  {
+    "records": [
+      "U044",
+      "I015"
+    ],
+    "effects": [
+      "kPlate140",
+      "kPlate240"
+    ],
+    "note": "At full DeRez, raising Predlay after a long pause no longer brings back a hit from before the pause. Short changes keep recent reflections."
+  },
+  {
+    "records": [
+      "U159"
+    ],
+    "effects": [
+      "kPlate140",
+      "kPlate240"
+    ],
+    "note": "At full Regen a sharp reversal of the input could leave a large DC offset. The offset now fades while the plate keeps ringing."
   }
 ]
