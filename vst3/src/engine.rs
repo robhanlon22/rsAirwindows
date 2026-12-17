@@ -32,6 +32,8 @@ impl Buses {
 pub(crate) enum Cursor {
     Start,
     Pending {
+        id: u32,
+        points: i32,
         index: i32,
         offset: usize,
         value: f64,
@@ -60,6 +62,7 @@ pub(crate) struct Engine {
     dry: Vec<[f64; 2]>,
     bypassed: Vec<bool>,
     wet_start: usize,
+    dry_frames: usize,
 }
 
 impl Engine {
@@ -78,6 +81,7 @@ impl Engine {
             dry: vec![],
             bypassed: vec![],
             wet_start: 0,
+            dry_frames: 0,
         }
     }
 
@@ -127,6 +131,7 @@ impl Engine {
         let at = segment.start;
         if at == 0 {
             self.wet_start = 0;
+            self.dry_frames = 0;
         }
         for id in 0..self.params.len() {
             // A setup edit arriving mid-block belongs to the next block.
@@ -154,6 +159,7 @@ impl Engine {
         let right = &self.right[segment.clone()];
         self.bypassed[segment.clone()].fill(bypass);
         if bypass {
+            self.dry_frames += segment.len();
             self.delay
                 .capture(left, right, |i, frame| self.dry[at + i] = frame);
         } else {
@@ -189,17 +195,15 @@ impl Engine {
         }
 
         // Select delayed dry samples only after the wet history has advanced.
-        for (i, (l, r)) in segment.zip(left.iter_mut().zip(right.iter_mut())) {
-            if self.bypassed[i] {
-                [*l, *r] = self.dry[i];
-            } else if self.precision == Precision::Double {
-                // The float output conversion performs this check after
-                // narrowing, so it catches overflow and f32 subnormals too.
-                if !l.is_normal() {
-                    *l = 0.0;
-                }
-                if !r.is_normal() {
-                    *r = 0.0;
+        let dry = std::mem::take(&mut self.dry_frames);
+        if dry == segment.len() {
+            for ((l, r), &frame) in left.iter_mut().zip(right).zip(&self.dry[segment]) {
+                [*l, *r] = frame;
+            }
+        } else if dry > 0 {
+            for (i, (l, r)) in segment.zip(left.iter_mut().zip(right)) {
+                if self.bypassed[i] {
+                    [*l, *r] = self.dry[i];
                 }
             }
         }
@@ -349,32 +353,57 @@ mod tests {
         let desc = &airwindows_validation::fixtures::RAMP;
         let state = State::new(desc);
         let mut engine = Engine::new(desc);
-        engine.setup(48_000.0, 32, 0, Precision::Double);
-        assert!(engine.activate(desc));
-        let mut left = [0.25; 32];
-        let mut right = [-0.5; 32];
-        engine.left.copy_from_slice(&left);
-        engine.right.copy_from_slice(&right);
-        let mut reference = (desc.create)();
-        let mut params = std::array::from_fn::<_, 3, _>(|id| state.get(id as u32));
-        reference.process(48_000.0, &params, &mut left[..12], &mut right[..12]);
-        params[1] = 0.9;
-        reference.process(48_000.0, &params, &mut left[12..], &mut right[12..]);
-        left[5..16].fill(0.25);
-        right[5..16].fill(-0.5);
-        let activity = allocation_counter::measure(|| {
-            for (start, end, bypass) in [(0, 5, 0.0), (5, 12, 1.0), (12, 16, 1.0), (16, 32, 0.0)] {
-                if start == 12 {
-                    state.set(1, 0.9);
-                }
-                state.set(state.bypass_id(), bypass);
-                assert!(engine.render(&state, start..end, 32));
+        for precision in [Precision::Single, Precision::Double] {
+            engine.setup(48_000.0, 32, 0, precision);
+            assert!(engine.activate(desc));
+            let mut reference = (desc.create)();
+            state.set(1, 0.5);
+            let mut params = std::array::from_fn::<_, 3, _>(|id| state.get(id as u32));
+            let mut render = |params: &[f32], left: &mut [f64], right: &mut [f64]| match precision {
+                Precision::Double => reference.process(48_000., params, left, right),
+                Precision::Single => reference.process_widened_f32(48_000., params, left, right),
+            };
+            let mut left = [0.25; 32];
+            let mut right = [-0.5; 32];
+            engine.left.copy_from_slice(&left);
+            engine.right.copy_from_slice(&right);
+            render(&params, &mut left[..12], &mut right[..12]);
+            params[1] = 0.9;
+            render(&params, &mut left[12..], &mut right[12..]);
+            for dry in [5..16, 20..23] {
+                left[dry.clone()].fill(0.25);
+                right[dry].fill(-0.5);
             }
-            assert!(engine.stop());
-        });
-        assert_eq!(activity, allocation_counter::AllocationInfo::default());
-        assert_eq!(engine.left, left);
-        assert_eq!(engine.right, right);
+            let activity = allocation_counter::measure(|| {
+                for (start, end, bypass) in [
+                    (0, 5, 0.),
+                    (5, 12, 1.),
+                    (12, 16, 1.),
+                    (16, 20, 0.),
+                    (20, 23, 1.),
+                    (23, 32, 0.),
+                ] {
+                    if start == 12 {
+                        state.set(1, 0.9);
+                    }
+                    state.set(state.bypass_id(), bypass);
+                    assert!(engine.render(&state, start..end, 32));
+                }
+                assert_eq!(engine.left, left);
+                assert_eq!(engine.right, right);
+                // No dry selections may leak into the following wet block.
+                engine.left.fill(0.25);
+                engine.right.fill(-0.5);
+                assert!(engine.render(&state, 0..32, 32));
+                assert!(engine.stop());
+            });
+            assert_eq!(activity, allocation_counter::AllocationInfo::default());
+            left.fill(0.25);
+            right.fill(-0.5);
+            render(&params, &mut left, &mut right);
+            assert_eq!(engine.left, left);
+            assert_eq!(engine.right, right);
+        }
     }
 
     #[test]

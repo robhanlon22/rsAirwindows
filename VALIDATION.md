@@ -6,6 +6,10 @@ Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revis
 
 The [native VST3 host](validation/host/src/vst.rs) sends Madoggy a parameter-only change while inactive, followed by audio with the opposite setting. Rejecting the audio used to change the reported latency from zero to 84 samples. Both precisions must keep the latency from the parameter-only call.
 
+The [queue tests](vst3/src/processor.rs) cover duplicate offsets, an unreadable queue after the first point, and a bypass value just below 0.5 that would round up in single precision. The native check schedules an invalid point and two writes at the same offset. The final write must win.
+
+The [bypass tests](vst3/src/engine.rs) compare two dry intervals with a direct render. A control change on frame 12 must still reach the wet processor during bypass. The next block is fully wet. Rendering and stopping together allocate nothing in either precision. The bus test passes the largest and smallest normal doubles through a delayed bypass, with both signs. Zero, subnormal, infinite and NaN inputs must return positive zero.
+
 ## Audio Unit render lifecycle
 
 The [render tests](au/src/render/tests.rs) count source pulls when two clients ask for the same timestamp. A zero-frame call or a rejected automation offset between requests used to force a third pull instead of two. The tests also check a setup conflict and a processor panic. The latter must deliver a post-render notification with a readable error. A short property read must leave the error available.

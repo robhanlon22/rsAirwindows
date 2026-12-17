@@ -233,7 +233,10 @@ fn compare(
     latency: usize,
 ) {
     let mut reference = (desc.create)();
-    let bypass = changes(desc.params.len(), vec![(ON, 1.0), (OFF, 0.0)]);
+    let bypass = changes(
+        desc.params.len(),
+        vec![(ON - 1, f64::NAN), (ON, 0.), (ON, 1.0), (OFF, 0.0)],
+    );
     let resume = (latency > 0).then(|| changes(desc.params.len(), vec![(0, 1.0), (OFF, 0.0)]));
     // Prime long dry delays across ordinary host blocks. The previous
     // single-block check compared only zeros when latency exceeded OFF.
