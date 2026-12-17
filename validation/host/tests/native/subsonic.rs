@@ -3,9 +3,9 @@ use super::{find, load};
 use airwindows_dsp::Metadata;
 use std::f64::consts::TAU;
 
-/// Play a note, move the controls during the pause, then restore them.
+/// Send a 71 Hz tone, change the controls during silence, then restore them.
 /// A muted output during the pause alone cannot detect a frozen filter.
-fn check_pause(d: &Metadata, playing: &[f32], paused: &[f32]) {
+fn check_pause(d: &Metadata, initial_controls: &[f32], quiet_controls: &[f32]) {
     for single in [false, true] {
         for rate in [44_100., 192_000.] {
             let mut effect = load(d);
@@ -20,9 +20,9 @@ fn check_pause(d: &Metadata, playing: &[f32], paused: &[f32]) {
                 }
                 let mut right = left.map(|x| -0.3 * x);
                 let controls = if (16..272).contains(&block) {
-                    paused
+                    quiet_controls
                 } else {
-                    playing
+                    initial_controls
                 };
                 if single {
                     effect.process_f32(rate, controls, &mut left, &mut right);
@@ -36,7 +36,7 @@ fn check_pause(d: &Metadata, playing: &[f32], paused: &[f32]) {
                     } else if block >= 268 {
                         assert!(
                             x.abs() < 1e-6,
-                            "{} {rate}Hz, single={single}, {paused:?}, block={block}, x={x}",
+                            "{} {rate}Hz, single={single}, {quiet_controls:?}, block={block}, x={x}",
                             d.name
                         );
                     }
@@ -49,9 +49,9 @@ fn check_pause(d: &Metadata, playing: &[f32], paused: &[f32]) {
 
 #[test]
 fn bass_amp_releases_both_voices_while_their_controls_are_down() {
-    let playing = [0.75, 0., 0.75, 1.];
-    for paused in [playing, [0.75, 0., 0., 0.]] {
-        check_pause(find("BassAmp"), &playing, &paused);
+    let initial_controls = [0.75, 0., 0.75, 1.];
+    for quiet_controls in [initial_controls, [0.75, 0., 0., 0.]] {
+        check_pause(find("BassAmp"), &initial_controls, &quiet_controls);
     }
 }
 
@@ -64,23 +64,27 @@ fn deckwrecka_stops_ringing_with_wreck_raised_or_lowered() {
 
 #[test]
 fn from_tape_releases_both_closed_and_almost_closed_filters() {
-    let playing = [0.5, 0.3, 0.5, 0.5, 1.];
+    let initial_controls = [0.5, 0.3, 0.5, 0.5, 1.];
     let near = 1. - f32::EPSILON;
     for (softer, weight) in [(1., 0.5), (0.3, 1.), (near, near)] {
-        check_pause(find("FromTape"), &playing, &[0.5, softer, weight, 0.5, 1.]);
+        check_pause(
+            find("FromTape"),
+            &initial_controls,
+            &[0.5, softer, weight, 0.5, 1.],
+        );
     }
 }
 
 #[test]
 fn to_tape5_releases_the_old_head_bump_across_a_change_in_delay_length() {
-    let playing = [0.25, 0., 1., 0., 1., 1.];
-    for paused in [playing, [0.25, 0., 0., 0., 1., 1.]] {
-        check_pause(find("ToTape5"), &playing, &paused);
+    let initial_controls = [0.25, 0., 1., 0., 1., 1.];
+    for quiet_controls in [initial_controls, [0.25, 0., 0., 0., 1., 1.]] {
+        check_pause(find("ToTape5"), &initial_controls, &quiet_controls);
     }
 }
 
 #[test]
-fn to_tape5_hears_quiet_input_without_holding_a_loud_note() {
+fn to_tape5_output_settles_after_a_drop_in_sine_amplitude() {
     let mut fx = load(find("ToTape5"));
     let mut peak = 0f64;
     for block in 0..400 {

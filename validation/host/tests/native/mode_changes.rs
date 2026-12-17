@@ -120,7 +120,7 @@ fn slew_monitors_use_the_immediately_preceding_input() {
 }
 
 #[test]
-fn returning_to_a_listening_mode_does_not_replay_a_previous_note() {
+fn reselecting_a_monitoring_mode_does_not_replay_stored_audio() {
     for name in ["Ditherbox", "Monitoring", "Monitoring2", "Monitoring3"] {
         let d = find(name);
         let mut processor = load_small(d);

@@ -167,12 +167,12 @@ mod tests {
     #[test]
     fn the_tail_does_not_swell_during_gain_recovery() {
         let mut state = State::default();
-        for hit in [128., 192.] {
+        for impulse_amplitude in [128., 192.] {
             state.reset();
             for block in 0..862 {
                 let mut left = [0.; 1024];
                 if block == 0 {
-                    left[0] = hit;
+                    left[0] = impulse_amplitude;
                 }
                 let mut right = left;
                 state.render(Precision::Double, 44100., &[1.], &mut left, &mut right);

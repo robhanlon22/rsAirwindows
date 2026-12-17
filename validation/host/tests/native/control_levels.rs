@@ -2,7 +2,7 @@
 use super::{Vst3, find, load_small};
 
 #[test]
-fn a_distant_note_keeps_its_level_as_the_source_moves_away() {
+fn increasing_distance_does_not_raise_the_tail_above_the_previous_level() {
     let mut p = load_small(find("Distance"));
     for rate in [44100., 96000., 192000.] {
         for render in [Vst3::process, Vst3::process_f32] {

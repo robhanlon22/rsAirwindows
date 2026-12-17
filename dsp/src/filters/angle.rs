@@ -24,8 +24,8 @@ impl Pole {
         output
     }
 
-    /// The position and slope belong to the same stored note.
-    /// Damping just one can resurrect the other on reopening.
+    /// Damp position and slope together as the cutoff closes.
+    /// Either value can restart the filter transient when it reopens.
     #[inline]
     pub fn release_near_dc(&mut self, frequency: f64) {
         self.position = math::release_near_dc(self.position, frequency);

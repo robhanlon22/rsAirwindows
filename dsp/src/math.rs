@@ -63,7 +63,7 @@ pub fn release_near_dc(previous: f64, coefficient: f64) -> f64 {
 }
 
 /// A low-pass with a cutoff that can close under automation. A tiny
-/// coefficient can otherwise replay an old note for minutes or longer.
+/// coefficient can otherwise retain an offset for minutes.
 #[inline]
 pub fn one_pole(previous: f64, input: f64, amount: f64) -> f64 {
     // For example, a cutoff derived from sin(π) can be nonzero while

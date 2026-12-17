@@ -76,7 +76,7 @@ fn x_bandpass_does_not_drive_the_filter_with_its_noise_floor() {
 }
 
 // A full cascade can be active for just one sample every 1,024
-// frames. Keep moving depth for several seconds after the note ends.
+// frames. Keep moving depth for several seconds after the input stops.
 fn sparse_depth<const N: usize>(
     name: &str,
     mut settings: [f32; N],
@@ -89,12 +89,12 @@ fn sparse_depth<const N: usize>(
     let mut left = [0.; 1024];
     let mut right = left;
     let period = first + second;
-    let note = (10_000 / period).max(12);
+    let input_cycles = (10_000 / period).max(12);
     for render in [Vst3::process, Vst3::process_f32] {
         p.reset();
         let mut peak = 0f64;
-        for cycle in 0..note + 262_144 / period {
-            let input = if cycle < note { 0.00125 } else { 0. };
+        for cycle in 0..input_cycles + 262_144 / period {
+            let input = if cycle < input_cycles { 0.00125 } else { 0. };
             for (len, value, level) in [(first, 1., input), (second, low, -2. * input)] {
                 settings[axis] = value;
                 let l = &mut left[..len];
@@ -104,7 +104,7 @@ fn sparse_depth<const N: usize>(
                 render(&mut p, 44_100., &settings, l, r);
                 for sample in l.iter().chain(r.iter()) {
                     assert!(sample.is_finite(), "{name} cycle {cycle}");
-                    if cycle >= note + 131_072 / period {
+                    if cycle >= input_cycles + 131_072 / period {
                         peak = peak.max(sample.abs());
                     }
                 }
@@ -115,7 +115,7 @@ fn sparse_depth<const N: usize>(
 }
 
 #[test]
-fn reopening_an_x_stage_cannot_replay_a_note_indefinitely() {
+fn intermittent_x_filter_stages_release_stored_audio() {
     for (name, first, second, low) in [
         ("XBandpass", 64, 512, 0.1),
         ("XNotch", 1, 1024, 0.),
@@ -133,7 +133,7 @@ fn reopening_a_z_stage_leaves_only_the_noise_floor() {
 }
 
 #[test]
-fn reopening_a_region_band_lets_the_previous_note_decay() {
+fn intermittent_region_bands_allow_filter_history_to_decay() {
     for (name, gain) in [("XRegion", 0.5), ("ZRegion", 0.1)] {
         sparse_depth(name, [gain, 0., 0., 1., 1.], 3, 64, 512, 0.1);
     }

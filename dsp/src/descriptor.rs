@@ -22,7 +22,7 @@ pub struct Metadata {
     pub params: &'static [Parameter],
     /// Whether the processor uses independent mono kernels for each channel.
     pub mono: bool,
-    /// Delay in samples at 44.1 kHz with factory defaults.
+    /// Latency reported to the host in samples at 44.1 kHz with factory defaults.
     /// Use [`Self::configured_latency`] for the current session.
     pub latency: u32,
 }
@@ -448,7 +448,7 @@ impl Metadata {
         }
     }
 
-    /// Return the delay in samples for the current controls and sample rate in Hz.
+    /// Return the latency to report to the host in samples for the current controls and rate in Hz.
     ///
     /// If [`Self::setup_parameter`] returns an index, `value` supplies its
     /// normalized setting. Finite values are clamped to `0.0..=1.0` and
@@ -469,7 +469,7 @@ impl Metadata {
         }
     }
 
-    /// Return the maximum delay in samples across all settings at `rate` Hz.
+    /// Return the maximum reported latency in samples across all settings at `rate` Hz.
     ///
     /// Reserve this many frames with [`crate::bypass::DryDelay::new`] at setup.
     pub fn max_latency_at(&self, rate: f64) -> u32 {
@@ -503,7 +503,7 @@ impl Metadata {
         self
     }
 
-    /// Delay in samples at the supplied rate in Hz with factory defaults.
+    /// Reported latency in samples at the supplied rate in Hz with factory defaults.
     pub fn latency_at(&self, rate: f64) -> u32 {
         self.configured_latency(rate, |i| self.params[i].default)
     }

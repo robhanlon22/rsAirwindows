@@ -119,11 +119,11 @@ mod tests {
     #[test]
     fn feedback_does_not_gain_energy_when_a_cluster_shrinks() {
         let mut effect = State::default();
-        for hit in [0., 1e-6] {
+        for impulse_amplitude in [0., 1e-6] {
             effect.reset();
             let mut peak = 0_f64;
             for i in 0..4096 {
-                let mut left = [if i == 0 { hit } else { 0. }];
+                let mut left = [if i == 0 { impulse_amplitude } else { 0. }];
                 let mut right = [0.];
                 let length = if i == 0 || i % 2 == 1 { 0.185 } else { 0. };
                 let feedback = if i == 0 { 0. } else { 1. };
@@ -137,7 +137,7 @@ mod tests {
                 peak = peak.max(left[0].abs()).max(right[0].abs());
                 assert!(left[0].is_finite() && right[0].is_finite());
             }
-            if hit == 0. {
+            if impulse_amplitude == 0. {
                 assert_eq!(peak, 0.);
             } else {
                 assert!((1e-7..1e-6).contains(&peak), "peak {peak}");

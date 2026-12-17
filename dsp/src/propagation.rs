@@ -108,7 +108,7 @@ pub struct FastDistance {
 impl FastDistance {
     pub fn process(&mut self, input: f64, distance: f32, precision: crate::Precision) -> f64 {
         // At maximum distance even the velocity stops changing. Release
-        // both coordinates so reopening cannot replay the previous note.
+        // both coordinates so reopening cannot restore the old output.
         if distance < crate::math::NEAR_DC as f32 {
             for state in self.position.iter_mut().chain(&mut self.velocity) {
                 *state =

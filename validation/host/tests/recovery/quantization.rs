@@ -3,12 +3,12 @@ use super::{Offline, check_formats};
 #[test]
 fn monitoring3_releases_a_saturated_code() {
     check_formats("Monitoring3", |host| {
-        for (mode, hit) in [(0., 256.125), (0., 512.), (0.09, 131072.)] {
+        for (mode, overload) in [(0., 256.125), (0., 512.), (0.09, 131072.)] {
             host.reset();
             for block in 0..65 {
                 let mut l = [0.; 1024];
                 if block == 0 {
-                    l[0] = hit;
+                    l[0] = overload;
                 }
                 let mut r = l.map(|x| -x);
                 host.render(&[mode], &mut l, &mut r);
@@ -43,28 +43,28 @@ fn dither_float_keeps_the_top_float() {
 }
 
 #[test]
-fn slope_dithers_release_the_last_step_without_muting_a_playing_channel() {
+fn slope_dithers_release_the_last_step_without_muting_the_active_channel() {
     for (name, params) in [("Dark", &[0., 0.75][..]), ("Beam", &[0., 0.5, 0.75][..])] {
         check_formats(name, |host| {
             check_coarse_silence(host, params);
             let mut active = Vec::new();
-            for hit in [0., 0.125] {
+            for impulse_amplitude in [0., 0.125] {
                 host.reset();
                 for block in 0..16 {
                     let mut l = [0.; 257];
                     let mut r: [f64; 257] =
                         std::array::from_fn(|i| if (block + i) % 2 == 0 { 0.375 } else { -0.25 });
                     if block == 0 {
-                        l[0] = hit;
+                        l[0] = impulse_amplitude;
                     }
                     host.render(params, &mut l, &mut r);
                     if block == 0 {
-                        assert_eq!(l[0], hit);
+                        assert_eq!(l[0], impulse_amplitude);
                     }
                     if block >= 8 {
                         assert_eq!(l, [0.; 257]);
                     }
-                    if hit == 0. {
+                    if impulse_amplitude == 0. {
                         active.push(r);
                     } else {
                         assert_eq!(r, active[block]);
@@ -337,7 +337,7 @@ fn check_coarse_silence(host: &mut Offline<'_>, params: &[f32]) {
 }
 
 #[test]
-fn coarse_reduction_cannot_turn_the_input_guard_into_a_note() {
+fn coarse_quantization_does_not_sustain_input_guard_noise() {
     for name in ["RawGlitters", "RawTimbers", "NotJustAnotherDither"] {
         check_formats(name, |host| check_coarse_silence(host, &[0., 0.75]));
     }

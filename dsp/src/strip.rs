@@ -286,9 +286,9 @@ impl Detector {
         self.gain[bank] * weight
     }
 
-    fn rest(&mut self, sample: f64, bank: usize, speed: f64) -> f64 {
+    fn update_during_silence(&mut self, sample: f64, bank: usize, speed: f64) -> f64 {
         let weight = self.weight(sample, speed);
-        let gain = crate::linked::butter::resting_gain(self.target);
+        let gain = crate::linked::butter::release_target_gain(self.target);
         integrate(&mut self.gain[bank], gain, speed) * weight
     }
 }
@@ -307,9 +307,14 @@ pub struct Compressor {
 }
 
 impl Compressor {
-    /// True when both banks have been idle long enough for CStrip2
-    /// to restart its alternating EQ from the live bank.
-    pub fn resumed(&mut self, settings: &Compression, frames: usize, quiet: [usize; 2]) -> bool {
+    /// Reset expired banks or release gain for skipped quiet frames.
+    /// On reset, return true so CStrip2 can restart EQ from the active bank.
+    pub fn reset_if_expired(
+        &mut self,
+        settings: &Compression,
+        frames: usize,
+        quiet: [usize; 2],
+    ) -> bool {
         match self.idle.advance(settings.active(), frames, quiet) {
             Resume::Reset => {
                 self.channels = Default::default();
@@ -352,8 +357,10 @@ impl Compressor {
             source
         };
         if pair.silence.advance(observed) > 0 {
-            let positive = pair.positive.rest(x, bank, settings.speed);
-            let negative = pair.negative.rest(-x, bank, settings.speed);
+            let positive = pair.positive.update_during_silence(x, bank, settings.speed);
+            let negative = pair
+                .negative
+                .update_during_silence(-x, bank, settings.speed);
             return x * (positive + negative) / settings.makeup;
         }
         let positive = pair.positive.track(x, bank, x > 0.0, settings.speed);

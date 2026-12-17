@@ -273,7 +273,7 @@ mod tests {
     }
 
     #[test]
-    fn reverse_retuning_clears_only_the_played_suffix_and_keeps_the_write_slot() {
+    fn reverse_retuning_clears_only_the_read_suffix_and_keeps_the_write_slot() {
         let mut line = ReverseAllpass::new(5, 2);
         line.retune(5);
         let storage = line.samples.as_ptr();

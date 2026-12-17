@@ -329,7 +329,7 @@ fn chorus_ensemble_has_no_full_buffer_echo_at_short_ranges() {
 }
 
 #[test]
-fn longer_delays_do_not_reveal_a_previous_note_after_silence() {
+fn lengthening_delays_after_silence_does_not_replay_stale_samples() {
     // Disable regeneration. The remaining delay times are shorter
     // than the silent interval, even with a full buffer.
     for (desc, active, index, short) in [
@@ -380,14 +380,14 @@ fn longer_delays_do_not_reveal_a_previous_note_after_silence() {
             .fold(0., f64::max);
         assert!(
             peak < 1e-6,
-            "{} returned {peak} from an old note",
+            "{} returned stale audio with peak {peak}",
             desc.name
         );
     }
 }
-// Compare against an unstruck instance with the same random seed and
-// control changes. This keeps the noise floor and dither out of the result.
-fn recalled_note(
+// Measure the peak difference from a silent run with the same seed and
+// control changes. Subtraction cancels the common noise floor and dither.
+fn peak_stale_response(
     name: &str,
     rate: f64,
     params: &[f32],
@@ -398,12 +398,12 @@ fn recalled_note(
     let mut effect = load_small(find(name));
     let mut peak = 0.0_f64;
     for process in [Vst3::process, Vst3::process_f32] {
-        let mut render = |strike: f64| {
+        let mut render = |impulse_amplitude: f64| {
             effect.reset();
             let mut controls = params.to_vec();
             let mut left = [0.0; 1024];
             let mut right = left;
-            left[prime - 1] = strike;
+            left[prime - 1] = impulse_amplitude;
             process(
                 &mut effect,
                 rate,
@@ -429,8 +429,8 @@ fn recalled_note(
             }
             output
         };
-        let struck = render(1.0);
-        for (x, y) in struck.into_iter().zip(render(0.0)) {
+        let impulse_response = render(1.0);
+        for (x, y) in impulse_response.into_iter().zip(render(0.0)) {
             let delta = (x - y).abs();
             assert!(delta.is_finite(), "{name}");
             peak = peak.max(delta);
@@ -449,19 +449,19 @@ fn opening_a_room_predelay_cannot_replay_the_first_frame() {
         ("kCathedral3", &[0.5, 0., 1., 0., 1.], 3),
         ("kGuitarHall", &[0.5, 0., 1., 0., 1.], 3),
     ] {
-        let peak = recalled_note(name, 44_100., controls, predelay, 1, 128);
+        let peak = peak_stale_response(name, 44_100., controls, predelay, 1, 128);
         assert!(peak < 1e-6, "{name} returned {peak} from a closed predelay");
     }
 }
 
 #[test]
-fn resizing_a_room_after_silence_cannot_restore_the_last_note() {
+fn resizing_a_room_after_silence_does_not_restore_stale_reflections() {
     for (name, controls, prime) in [
         ("Chamber", &[1., 0., 0., 0., 1.][..], 61),
         ("Verbity", &[1., 0., 0., 1.], 401),
         ("Verbity2", &[1., 0., 0., 1.], 551),
     ] {
-        let peak = recalled_note(name, 44_100., controls, 0, prime, 64);
+        let peak = peak_stale_response(name, 44_100., controls, 0, prime, 64);
         assert!(peak < 1e-6, "{name} returned {peak} after a size change");
     }
 }
@@ -495,13 +495,13 @@ fn chamber2_thick_retains_the_glitch_echo() {
 }
 
 #[test]
-fn ultralight_predelays_forget_a_note_at_minimum_length() {
+fn ultralight_predelays_expire_stale_samples_at_minimum_length() {
     for (name, params, index, prime) in [
         ("Ultralight", &[1., 0., 1., 1., 1., 1., 0.][..], 4, 1),
         ("Ultralight2", &[0., 0., 0., 1., 1., 0.], 3, 7),
         ("Ultralight3", &[0., 0., 0., 1., 1., 0., 0., 0.], 3, 7),
     ] {
-        let peak = recalled_note(name, 48_000., params, index, prime, 64);
+        let peak = peak_stale_response(name, 48_000., params, index, prime, 64);
         assert_eq!(peak, 0.0, "{name}");
     }
 }
@@ -512,7 +512,7 @@ fn modulated_rooms_forget_an_abandoned_predelay() {
         ("MatrixVerb", &[1., 1., 0., 0., 1., 0.5, 1.][..], 4),
         ("Reverb", &[1., 1.], 0),
     ] {
-        let peak = recalled_note(name, 44_100., params, index, 1024, 64);
+        let peak = peak_stale_response(name, 44_100., params, index, 1024, 64);
         assert!(peak < 1e-6, "{name} returned {peak}");
     }
 }
@@ -527,7 +527,7 @@ fn moving_the_listener_cannot_recall_an_abandoned_reflection() {
         "kWoodRoom",
     ] {
         let controls = [0., 0.5, 0.5, 1., 1., 1.];
-        let peak = recalled_note(name, 44_100., &controls, 4, 480, 64);
+        let peak = peak_stale_response(name, 44_100., &controls, 4, 480, 64);
         assert!(peak < 1e-6, "{name} returned {peak}");
     }
 }
@@ -750,7 +750,7 @@ fn verbity_releases_its_last_reflection_in_the_dark() {
 }
 
 #[test]
-fn ultralight_sustains_a_note_without_amplifying_it() {
+fn ultralight_sustains_reflections_below_the_impulse_peak() {
     let mut p = load_small(find("Ultralight"));
     for render in [Vst3::process, Vst3::process_f32] {
         for solid in [0., 1.] {
@@ -777,7 +777,10 @@ fn ultralight_sustains_a_note_without_amplifying_it() {
                 }
             }
             if solid == 1. {
-                assert!(last > 0.005, "lost infinite sustain");
+                assert!(
+                    last > 0.005,
+                    "tail fell below threshold in the final second"
+                );
             }
         }
     }
@@ -988,7 +991,7 @@ fn delay_heads_ignore_tuning_between_clock_ticks() {
                     peak = peak.max(expected.abs());
                 }
             }
-            assert!(peak > 1e-3, "{name} never played the recorded pulse");
+            assert!(peak > 1e-3, "{name} did not return the recorded pulse");
         }
     }
 }
@@ -1083,7 +1086,7 @@ fn closed_room_filters_release_the_last_sample() {
 }
 
 #[test]
-fn reopening_the_room_filter_does_not_replay_a_previous_note() {
+fn reopening_the_room_filter_does_not_restore_stale_audio() {
     for (name, derez) in [("kCathedral4", 1.0), ("kGuitarHall2", 0.5)] {
         let mut room = load_small(find(name));
         let active = [0., derez, 0., 0., 0., 1.];

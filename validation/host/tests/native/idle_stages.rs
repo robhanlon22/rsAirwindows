@@ -81,7 +81,7 @@ fn restoring_filter_depth_does_not_replay_idle_stages() {
 // A few samples of inactivity should preserve feedback. A longer gap
 // must not replay that feedback when a control is automated.
 #[test]
-fn restoring_filter_banks_after_silence_does_not_repeat_a_note() {
+fn restoring_filter_banks_after_silence_does_not_replay_stale_audio() {
     for (name, control) in [
         ("AngleFilter", "Poles"),
         ("AverMatrix", "Average"),
@@ -329,7 +329,7 @@ fn exercise_sparse_depth(name: &str, axis: usize) {
         process(&mut p, 192_000., &controls, &mut left, &mut right);
         let mut peak = 0f64;
         // Opening for one frame prevents a timeout based only on
-        // consecutive inactive frames. Keep the other channel playing.
+        // consecutive inactive frames. Keep the other channel active.
         for cycle in 0..96 {
             for (len, value) in [(1023, 0.), (1, 1.)] {
                 controls[axis] = value;
@@ -363,7 +363,7 @@ fn exercise_sparse_depth(name: &str, axis: usize) {
 }
 
 #[test]
-fn short_pulses_of_drive_cannot_hold_an_old_guitar_note() {
+fn brief_drive_pulses_allow_inactive_amp_stages_to_decay() {
     for name in [
         "ChimeyGuitar",
         "ChimeyGuitar2",
@@ -445,7 +445,7 @@ fn reopening_the_desk_or_personality_retires_only_long_idle_filters() {
                     if gap < 2048 {
                         assert!(peak > 0.01, "{name} lost a short tail at {gap}: {peak}");
                     } else {
-                        assert!(peak < 1e-5, "{name} replayed a note at {gap}: {peak}");
+                        assert!(peak < 1e-5, "{name} returned stale audio at {gap}: {peak}");
                     }
                 }
             }
@@ -799,7 +799,7 @@ fn brief_pole_changes_release_the_idle_z_sections() {
 }
 
 #[test]
-fn intermittent_strip_filters_do_not_bring_back_an_old_note() {
+fn intermittent_strip_filters_release_stale_audio() {
     for name in ["CStrip", "CStrip2", "EQ"] {
         let d = find(name);
         let index = |label: &str| {

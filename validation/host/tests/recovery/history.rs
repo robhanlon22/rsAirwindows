@@ -66,7 +66,7 @@ fn console_filter(host: &mut Offline<'_>, edits: &[(&str, f32)], prime: f64) {
 fn console_tape(host: &mut Offline<'_>) {
     let edits = [("More", 1.), ("Trim", 1.)];
     let on = settings(host.desc, &edits);
-    // Move the head back into the old note. Match the ramp and noise
+    // Move the read head back to the stored sample. Match the ramp and noise
     // state in the reference by repeating the test with a silent lead-in.
     let [positive, negative, fresh] = [0.125, -0.125, 0.].map(|prime| {
         console_returns(host, &edits, prime);
@@ -126,7 +126,7 @@ fn quiet_console_stages_retire_even_with_one_frame_returns() {
 }
 
 // Keep the right input identical in a separate VST3 whose left
-// channel never goes quiet. Only the resting side may change.
+// channel never goes quiet. Only the quiet side may change.
 fn quiet_side(
     host: &mut Offline<'_>,
     live: &mut Vst3<'_>,
@@ -161,7 +161,7 @@ fn quiet_side(
 }
 
 #[test]
-fn one_frame_of_personality_cannot_keep_a_note_alive() {
+fn one_frame_personality_pulses_allow_the_quiet_channel_to_decay() {
     for name in [
         "Apicolypse",
         "Calibre",
@@ -242,11 +242,11 @@ fn adt_never_replays_input_noise_and_both_voices_reach_their_taps() {
 
 fn check_adt_headroom(host: &mut Offline<'_>) {
     for headroom in [1e-4, 1e-8, 1e-30] {
-        for hit in [0., 1e-4] {
+        for impulse_amplitude in [0., 1e-4] {
             host.reset();
             let mut l = [0.; 512];
             let mut r = l;
-            l[0] = hit;
+            l[0] = impulse_amplitude;
             for (gain, range) in [(headroom, 0..64), (1., 64..512)] {
                 host.render(
                     &[gain, 0.5, 1., 0.5, 0.5, 0.5],
@@ -255,7 +255,7 @@ fn check_adt_headroom(host: &mut Offline<'_>) {
                 );
             }
             assert!(r.iter().all(|x| x.abs() < 1e-7));
-            if hit == 0. {
+            if impulse_amplitude == 0. {
                 assert!(l.iter().all(|x| x.abs() < 1e-7));
             } else {
                 assert!(l[298..302].iter().any(|x| x.abs() > 0.1));

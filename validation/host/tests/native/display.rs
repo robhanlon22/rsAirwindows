@@ -39,7 +39,7 @@ fn mastering_dither_quantizes_both_channels_except_in_bypass() {
 }
 
 #[test]
-fn triplet_text_edits_match_the_clock_that_actually_plays() {
+fn triplet_display_round_trip_preserves_pulse_timing() {
     let clock = find("SoftClock3");
     let render = |triplet| {
         let mut left = vec![0.0; 8192];

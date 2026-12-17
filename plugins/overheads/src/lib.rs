@@ -59,16 +59,16 @@ impl Kernel<3> for State {
         let trim = drive * drive;
         let offset = (sharp.powf(7.0) * 16.0 * math::scale(rate) + 1.0) as usize;
         for (l, r) in left.iter_mut().zip(right) {
-            // A quiet upstream guard can outlast a hit. Count a rest
-            // below one 24-bit step, without changing either audio sample.
+            // The upstream noise guard can persist after the source stops.
+            // Count frames below one 24-bit step on both channels before adding noise.
             let quiet = l.abs().max(r.abs()) < f64::from(f32::EPSILON);
-            let resting = self.silence.advance_while(quiet) > 0;
+            let past_hold = self.silence.advance_while(quiet) > 0;
             let dry = self.noise.input(*l, *r);
             let input = dry.map(|x| x * trim);
             self.history.push(input);
             // No difference can drive the detector at zero compression
-            // or during a rest. Keep the delay current in both cases.
-            self.gain = if trim == 1.0 || resting {
+            // or after sustained quiet input. Keep the delay current in both cases.
+            self.gain = if trim == 1.0 || past_hold {
                 math::release_to_unity(self.gain)
             } else {
                 detect(self.gain, input, self.history.at(offset), trim)
@@ -117,7 +117,7 @@ mod tests {
     }
 
     #[test]
-    fn linked_gain_only_releases_on_a_two_channel_rest() {
+    fn linked_gain_waits_for_both_channels_to_stay_quiet() {
         let mut state = State::default();
         let controls = [0.05, 0., 1.];
         state.render(
@@ -178,7 +178,7 @@ mod tests {
                 &mut [-step; 1024],
             );
         }
-        let mut rest = |n| {
+        let mut gain_after_quiet_frames = |n| {
             let mut l = [step * 0.5; 1024];
             let mut r = [-step * 0.5; 1024];
             state.render(
@@ -191,12 +191,12 @@ mod tests {
             assert!(l[..n].iter().all(|&x| x > 0.) && r[..n].iter().all(|&x| x < 0.));
             state.gain
         };
-        rest(1024);
-        let held = rest(1024);
+        gain_after_quiet_frames(1024);
+        let held = gain_after_quiet_frames(1024);
         assert!(held < 0.1);
-        assert!(rest(1) > held + 0.001);
+        assert!(gain_after_quiet_frames(1) > held + 0.001);
         for _ in 0..4 {
-            rest(1024);
+            gain_after_quiet_frames(1024);
         }
         assert_eq!(state.gain, 1.);
     }

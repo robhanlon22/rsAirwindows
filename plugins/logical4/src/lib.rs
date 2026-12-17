@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    linked::butter::resting_gain,
+    linked::butter::release_target_gain,
     math, noise, sag,
     stages::{Depth, StereoSilence},
 };
@@ -124,7 +124,7 @@ impl Channel {
         other: &mut Channel,
         lane: usize,
         response: &Response,
-        resting: bool,
+        past_hold: bool,
     ) -> f64 {
         let pos_mix = self.positive.follow(x, response.rate);
         let neg_mix = self.negative.follow(-x, response.rate);
@@ -142,9 +142,9 @@ impl Channel {
         }
         // The positive input guard otherwise leaves the other half
         // of the gain pair frozen during silence.
-        if resting {
+        if past_hold {
             let idle = polarity ^ 1;
-            let release = resting_gain(targets[idle]);
+            let release = release_target_gain(targets[idle]);
             let g = &mut self.gains[lane][idle];
             *g = *g * response.retention + release * (1. - response.retention);
         }
@@ -207,7 +207,7 @@ impl Kernel<5> for State {
                 channel.resume();
             }
         }
-        self.silence.visit(left, right, |l, r, resting| {
+        self.silence.visit(left, right, |l, r, past_hold| {
             let mut frame = self.noise.input(*l, *r);
             let dry = frame.map(|v| f64::from(v as f32));
             let mut previous = dry;
@@ -223,21 +223,21 @@ impl Kernel<5> for State {
                         right_channel,
                         self.lane,
                         &responses[i],
-                        resting[0],
+                        past_hold[0],
                     ),
                     right_channel.compress(
                         right_input,
                         left_channel,
                         self.lane,
                         &responses[i],
-                        resting[1],
+                        past_hold[1],
                     ),
                 ];
                 previous = current;
                 current = frame.map(|v| v / drive);
             }
             for stage in &mut self.stages[last + 1..] {
-                for (channel, quiet) in stage.iter_mut().zip(resting) {
+                for (channel, quiet) in stage.iter_mut().zip(past_hold) {
                     channel.supply.skip(delay);
                     channel.missed = channel.missed.saturating_add(usize::from(quiet));
                 }

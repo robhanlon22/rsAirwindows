@@ -233,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn opening_the_grain_cannot_replay_the_previous_note() {
+    fn lengthening_the_grain_does_not_replay_stale_samples() {
         let mut pitch = State::default();
         let mut render = |grind, input: f64, frames| {
             let mut l = [input; 1024];
@@ -283,7 +283,7 @@ mod tests {
     }
 
     #[test]
-    fn feedback_sustains_a_note_but_cannot_start_one_from_silence() {
+    fn feedback_sustains_input_without_self_excitation_on_silence() {
         for feedback in [0.999, 1.] {
             let mut effect = State::default();
             let mut run = |input: f64| {

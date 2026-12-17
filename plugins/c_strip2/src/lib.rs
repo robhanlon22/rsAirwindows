@@ -86,7 +86,10 @@ impl Kernel<10> for State {
             Resume::Reset => self.eq = Default::default(),
             _ => {}
         }
-        if self.compressor.resumed(&compression, left.len(), quiet) {
+        if self
+            .compressor
+            .reset_if_expired(&compression, left.len(), quiet)
+        {
             for channel in &mut self.eq {
                 channel.resume_alternation(self.bank);
             }

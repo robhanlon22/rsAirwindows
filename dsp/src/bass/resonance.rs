@@ -2,7 +2,7 @@
 use crate::{clip, math, noise};
 
 /// Pull a bass resonator toward zero. The usual DC correction is a fixed
-/// step. Limit it to half the remaining amplitude to keep quiet notes
+/// step. Limit it to half the remaining amplitude to keep small samples
 /// from changing sign or falling into a dead zone.
 #[inline]
 pub fn discharge(sample: f64, step: f64) -> f64 {
@@ -119,7 +119,7 @@ impl Oscillator {
         self.gate = (self.gate + sidechain.abs() - 0.001).clamp(0.0, 1.0);
         if self.gate < 0.5 {
             // Start with zero slope halfway through release. Otherwise the
-            // slowest filters can excite the sub for seconds after a note.
+            // slowest filters can drive the sub for seconds after input stops.
             let depth = 1.0 - 2.0 * self.gate;
             let keep = 1.0 - depth * depth / 128.0;
             for value in history {

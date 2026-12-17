@@ -11,7 +11,7 @@ fn zero_count_does_not_recall_the_previous_downbeat() {
     ] {
         let mut effect = load_small(find(name));
         for render in [Vst3::process, Vst3::process_f32] {
-            let mut play = |previous| {
+            let mut render_after_count = |previous| {
                 effect.reset();
                 let mut start = controls.to_vec();
                 start[1] = previous;
@@ -30,8 +30,8 @@ fn zero_count_does_not_recall_the_previous_downbeat() {
                 }
                 left
             };
-            let fresh = play(0.);
-            let changed = play(0.125);
+            let fresh = render_after_count(0.);
+            let changed = render_after_count(0.125);
             assert!(fresh == changed, "{name}");
         }
     }

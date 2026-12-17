@@ -45,7 +45,7 @@ function arrange() {
     value.textContent = String(latency ? e.latency : e.controls);
     const unit = document.createElement('span');
     unit.className = 'sr';
-    unit.textContent = latency ? ' samples at 48 kHz' : ' controls';
+    unit.textContent = latency ? ' samples of reported latency at 48 kHz' : ' controls';
     value.append(unit);
   }
   catalog.append(...ordered.map((e) => e.row));
@@ -63,11 +63,11 @@ async function findNotes(q: string) {
     await engine.filters();
     return engine;
   });
-  // The filter counts include every hit, without downloading one excerpt per plug-in.
+  // Use the filter counts to find every match without downloading an excerpt for each plug-in.
   const { filters } = await (await searchEngine).search(q);
   return new Set(
     Object.entries(filters.plugin ?? {})
-      .filter(([, hits]) => hits > 0)
+      .filter(([, matches]) => matches > 0)
       .map(([slug]) => slug)
   );
 }
@@ -112,7 +112,7 @@ function update(writeURL = true) {
     selected === 'variants'
       ? 'Three alternative takes on ClipOnly3, Mackity and Slew4. The original ports are also available.'
       : '',
-    sort.value === 'latency' ? 'Latency in samples at 48 kHz with default settings.' : '',
+    sort.value === 'latency' ? 'Reported latency in samples at 48 kHz with default settings.' : '',
   ]
     .filter(Boolean)
     .join(' ');

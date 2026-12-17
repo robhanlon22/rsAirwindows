@@ -133,7 +133,7 @@ mod tests {
 }
 
 #[test]
-fn rate_changes_do_not_sustain_a_single_hit() {
+fn impulse_response_decays_across_alternating_sample_rates() {
     airwindows_validation::checks::assert_rate_decay::<State, _>(
         &[0., 0., 0.5, 0.5, 0.5, 1.],
         [(49_000, 2), (192_000, 1)],

@@ -89,7 +89,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rapid_limit_edits_do_not_charge_the_hidden_lowpass() {
+    fn rapid_limit_changes_keep_the_smoothing_filter_response_bounded() {
         for precision in [Precision::Single, Precision::Double] {
             let mut state = State::default();
             for cycle in 0..32 {

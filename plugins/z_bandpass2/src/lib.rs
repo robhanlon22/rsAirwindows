@@ -28,7 +28,7 @@ impl Tuning for Profile {
 }
 
 #[test]
-fn rate_changes_do_not_sustain_a_single_hit() {
+fn impulse_response_decays_across_alternating_sample_rates() {
     airwindows_validation::checks::assert_rate_decay::<Filter<Profile>, _>(
         &[1.; 4],
         [(44_100, 1), (192_000, 3)],

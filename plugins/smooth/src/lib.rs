@@ -25,8 +25,8 @@ impl Default for Stage {
 impl Stage {
     fn process(&mut self, x: f64, ratio: f64, chase: f64) -> f64 {
         let slew = (x - std::mem::replace(&mut self.previous, x)).abs();
-        // Keep measuring the slew while disengaged so reopening the
-        // detector never compares a new note with the preceding one.
+        // Update the previous sample even with the detector disabled
+        // so the first slew on reactivation spans just one sample.
         if chase == 0.0 {
             self.gain = math::release_to_unity(self.gain);
             return x * self.gain;

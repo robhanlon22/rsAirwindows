@@ -1,4 +1,4 @@
-//! A clipped signal, its dry path and the host must agree on which frame plays.
+//! Check alignment of the clipped and dry signals against the latency reported to the host.
 use super::{find, load_small};
 use airwindows_host::Vst3;
 
@@ -70,7 +70,7 @@ fn adclip8_keeps_the_same_edges_when_a_host_splits_a_block() {
 }
 
 #[test]
-fn adclip8_cannot_replay_a_note_from_an_inactive_stage() {
+fn adclip8_discards_samples_from_inactive_stages() {
     let mut processor = load_small(find("ADClip8"));
     for process in [Vst3::process, Vst3::process_f32] {
         for mode in [0., 0.3] {

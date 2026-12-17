@@ -260,7 +260,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_bass_resonance_keeps_quiet_notes_and_the_normal_discharge() {
+    fn bass_discharge_preserves_quiet_sample_polarity_and_full_level_decay() {
         for size in [0., 0.5, 1.] {
             let settings = Settings::new(&[0., 0., 0., size, 1., 1.]);
             for sample in [0.005, -0.005, 0.5, -0.5] {

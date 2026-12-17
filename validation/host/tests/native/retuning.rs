@@ -219,7 +219,7 @@ fn the_first_filter_response_is_independent_of_buffer_size() {
 fn preponderant_can_retune_into_silence_without_amplifying_the_tail() {
     let mut processor = load(super::find("Preponderant"));
     // Excite the selected band in quadrature, then change its center,
-    // resonance, or both while the original note is still ringing.
+    // resonance, or both while the filter is still ringing.
     for (rate, band, from, to, q, next_q) in [
         (44100., 0, 0.75_f32, 0., 1., 1.),
         (44100., 1, 0.5001, 0., 0.5, 0.5),
@@ -305,7 +305,7 @@ fn switching_filter_response_retains_a_quiet_tail_in_both_lanes() {
 }
 
 #[test]
-fn a_resonance_boost_does_not_reprocess_a_note_through_three_peaks() {
+fn raising_q_in_biquad_triple_keeps_the_tail_below_the_input_peak() {
     let mut p = super::load_small(super::find("BiquadTriple"));
     let cutoff = 0.02_f32.cbrt();
     let mut controls = [1. / 3., cutoff, (0.697_f32 / 29.99).cbrt(), 1.];
