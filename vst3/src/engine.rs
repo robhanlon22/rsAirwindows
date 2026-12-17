@@ -100,6 +100,10 @@ impl Engine {
         self.active.is_some()
     }
 
+    pub(crate) fn ready(&self) -> bool {
+        self.active.as_ref().is_some_and(|effect| !effect.failed)
+    }
+
     pub(crate) fn deactivate(&mut self) {
         self.active = None;
         self.delay.reset();
@@ -206,6 +210,21 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_reset_needs_a_successful_reset_before_restart() {
+        let unit = &airwindows_validation::fixtures::INTERRUPTED_RESET;
+        let mut engine = Engine::new(unit);
+        assert!(!engine.ready());
+        assert!(engine.activate(unit));
+        assert!(engine.ready());
+        assert!(!engine.stop());
+        assert!(!engine.ready());
+        assert!(engine.stop());
+        assert!(engine.ready());
+        engine.deactivate();
+        assert!(!engine.ready());
+    }
 
     #[test]
     fn reactivation_starts_with_a_fresh_instance_and_preserves_parameters() {

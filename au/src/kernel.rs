@@ -573,19 +573,8 @@ mod tests {
 
     #[test]
     fn a_failed_reset_suspends_processing_until_reset_succeeds() -> Status {
-        use airwindows_dsp::{Metadata, Precision};
-        #[derive(Default)]
-        struct Interrupted(bool);
-        impl airwindows_dsp::Kernel<0> for Interrupted {
-            fn reset(&mut self) {
-                assert!(std::mem::replace(&mut self.0, true), "interrupted reset");
-            }
-            fn render(&mut self, _: Precision, _: f64, _: &[f32; 0], _: &mut [f64], _: &mut [f64]) {
-            }
-        }
-        const UNIT: Descriptor =
-            Descriptor::stereo::<Interrupted, _>(Metadata::stereo("Test", "rstRST", &[]));
-        let unit = crate::Plugin::new(&UNIT, u32::from_be_bytes(*b"tRST"));
+        use airwindows_validation::fixtures::INTERRUPTED_RESET;
+        let unit = crate::Plugin::new(&INTERRUPTED_RESET, u32::from_be_bytes(*b"tRST"));
         unit.initialize()?;
         assert_eq!(
             crate::reset(&unit, 0, 0),

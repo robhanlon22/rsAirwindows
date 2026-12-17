@@ -27,7 +27,7 @@ use vst3::Steinberg::Vst::{
 };
 use vst3::Steinberg::{
     IPluginBaseTrait, IPluginFactory, IPluginFactory2, IPluginFactory2Trait, IPluginFactoryTrait,
-    TUID, kInvalidArgument, kNotImplemented, kResultOk, tresult,
+    TUID, kInvalidArgument, kNotImplemented, kResultFalse, kResultOk, tresult,
 };
 use vst3::{Class, ComPtr, ComWrapper, Interface};
 
@@ -191,6 +191,14 @@ fn render(
                 processContext: null_mut(),
             };
             assert_eq!(processor.process(&raw mut flush), kResultOk);
+
+            // While inactive, real audio must fail without consuming the
+            // new setup point. The parameter-only flush above is valid.
+            let rejected = changes(index, vec![(0, if latency == 0 { 1. } else { 0. })]);
+            assert_eq!(
+                process_block(&processor, format, Some(&rejected), [0.; N], [0.; N]),
+                Err(kResultFalse)
+            );
         }
         assert_eq!(processor.getLatencySamples(), latency, "{setting:?}");
         assert_eq!(component.setActive(1), kResultOk);
@@ -243,7 +251,8 @@ fn compare(
         } else {
             (None, 0..0)
         };
-        let [l, r] = process_block(processor, format, changes, left, right);
+        let [l, r] =
+            process_block(processor, format, changes, left, right).expect("active processor");
         // Bypass selects dry samples without splitting the wet ramp.
         match format {
             Format::Double => reference.process(rate, params, &mut left, &mut right),
@@ -279,7 +288,7 @@ fn process_block(
     changes: Option<&ComPtr<IParameterChanges>>,
     mut left: [f64; N],
     mut right: [f64; N],
-) -> [[f64; N]; 2] {
+) -> Result<[[f64; N]; 2], tresult> {
     let mut in_l = left.map(|x| x as f32);
     let mut in_r = right.map(|x| x as f32);
     let mut out_l = [f32::NAN; N];
@@ -316,13 +325,16 @@ fn process_block(
         outputEvents: null_mut(),
         processContext: null_mut(),
     };
-    // SAFETY: The active processor borrows the queue and both N-frame
+    // SAFETY: The live processor borrows the queue and both N-frame
     // channels only until this call returns.
-    assert_eq!(unsafe { processor.process(&raw mut data) }, kResultOk);
-    match format {
+    let result = unsafe { processor.process(&raw mut data) };
+    if result != kResultOk {
+        return Err(result);
+    }
+    Ok(match format {
         Format::Single => [out_l.map(f64::from), out_r.map(f64::from)],
         Format::Double => [left, right],
-    }
+    })
 }
 
 fn class_ids(desc: &Metadata) -> [TUID; 2] {

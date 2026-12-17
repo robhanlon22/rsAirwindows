@@ -267,15 +267,15 @@ impl IAudioProcessorTrait for Processor {
     }
 
     unsafe fn setProcessing(&self, active: TBool) -> tresult {
-        if active == 0 {
-            let Ok(mut engine) = self.engine.try_borrow_mut() else {
-                return kResultFalse;
-            };
-            if !engine.stop() {
-                return kResultFalse;
-            }
-        }
-        kResultOk
+        let Ok(mut engine) = self.engine.try_borrow_mut() else {
+            return kResultFalse;
+        };
+        let ok = if active == 0 {
+            engine.stop()
+        } else {
+            engine.ready()
+        };
+        if ok { kResultOk } else { kResultFalse }
     }
 
     unsafe fn process(&self, data: *mut ProcessData) -> tresult {
@@ -301,6 +301,11 @@ impl IAudioProcessorTrait for Processor {
         let Ok(audio) = (unsafe { Audio::read(data, &mut engine, n) }) else {
             return kInvalidArgument;
         };
+        // Reject an inactive or failed processor before committing any
+        // automation. Parameter-only flushes remain valid while stopped.
+        if audio.is_some() && !engine.ready() {
+            return kResultFalse;
+        }
         // A preset arriving while we consume host queues belongs to the
         // next call, even if there are more automation boundaries in this one.
         let state = self.presets.begin_block(&mut engine.preset);
@@ -527,7 +532,10 @@ mod tests {
                 ..data
             };
             assert_eq!(processor.process(&raw mut flush), kResultOk);
+            assert_eq!(processor.process(&raw mut data), kResultFalse);
+            assert_eq!(processor.setProcessing(1), kResultFalse);
             assert_eq!(processor.setActive(1), kResultOk);
+            assert_eq!(processor.setProcessing(1), kResultOk);
             assert_eq!(
                 processor.process((&raw mut data).wrapping_byte_add(1)),
                 kInvalidArgument

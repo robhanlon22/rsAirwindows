@@ -2,6 +2,10 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## VST3 activation
+
+The [native VST3 host](validation/host/src/vst.rs) sends Madoggy a parameter-only change while inactive, followed by audio with the opposite setting. Rejecting the audio used to change the reported latency from zero to 84 samples. Both precisions must keep the latency from the parameter-only call.
+
 ## Audio Unit render lifecycle
 
 The [render tests](au/src/render/tests.rs) count source pulls when two clients ask for the same timestamp. A zero-frame call or a rejected automation offset between requests used to force a third pull instead of two. The tests also check a setup conflict and a processor panic. The latter must deliver a post-render notification with a readable error. A short property read must leave the error available.

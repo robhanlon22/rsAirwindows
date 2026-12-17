@@ -70,3 +70,17 @@ impl Kernel<3> for Gain {
         }
     }
 }
+
+#[derive(Default)]
+struct Interrupted(bool);
+
+impl Kernel<0> for Interrupted {
+    fn reset(&mut self) {
+        assert!(std::mem::replace(&mut self.0, true), "interrupted reset");
+    }
+    fn render(&mut self, _: Precision, _: f64, _: &[f32; 0], _: &mut [f64], _: &mut [f64]) {}
+}
+
+/// The first reset interrupts the processor with a panic. The second succeeds.
+pub const INTERRUPTED_RESET: Descriptor =
+    Descriptor::stereo::<Interrupted, _>(Metadata::stereo("Test", "rstRST", &[]));
