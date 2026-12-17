@@ -1,6 +1,8 @@
 //! Three resonators shared by MidBump and ConsoleR. ConsoleR interpolates
 //! the same targets before passing them to the equalizer.
 
+use crate::{biquad::TransposedState, filters::Feedback};
+
 /// Return the last smoothing tap at the current gain. A rapid frequency or Q
 /// change can amplify energy left by the old tuning by five orders of magnitude.
 /// When a band exceeds 18 dB of headroom, attenuate the entire resonator
@@ -89,6 +91,63 @@ fn resonate(history: &mut [f64], tuning: &Tuning, excitation: f64) {
 fn smooth(history: &mut [f64]) {
     for i in 2..history.len() {
         history[i] = 0.5 * history[i] + history[i - 1];
+    }
+}
+
+impl Tuning {
+    /// On silence o' = -(n + o) - (f + q - 2) o and
+    /// -(n' + o') = -(1 - q) o. These are the two biquad residuals.
+    fn poles(&self) -> [f64; 2] {
+        [self.frequency + self.q - 2., 1. - self.q]
+    }
+
+    #[inline]
+    pub(crate) fn retune<const N: usize>(
+        &self,
+        old: &Self,
+        band: usize,
+        channels: [&mut Equalizer; N],
+    ) {
+        if self.frequency == old.frequency && self.q == old.q {
+            return;
+        }
+        let mut memories = channels.map(|eq| match band {
+            0 => &mut eq.high[..],
+            1 => &mut eq.mid[..],
+            _ => &mut eq.low[..],
+        });
+        let mut states = memories.each_ref().map(|h| TransposedState {
+            z1: h[1],
+            z2: -(h[0] + h[1]),
+        });
+        Feedback::transfer(old.poles(), self.poles(), &mut states);
+        // Output includes 1 / sqrt(f q). A rise in that gain would also
+        // amplify the smoothing taps. Keep the level knob independent.
+        let before = old.frequency * old.q;
+        let after = self.frequency * self.q;
+        let scale = if after < before {
+            (after / before).sqrt()
+        } else {
+            1.
+        };
+        for (h, z) in memories.iter_mut().zip(states) {
+            h[1] = z.z1;
+            h[0] = -z.z2 - z.z1;
+            if scale < 1. {
+                for sample in h.iter_mut() {
+                    *sample *= scale;
+                }
+            }
+        }
+    }
+}
+
+impl Settings {
+    /// Call once per actual tuning change, before either oversampling step.
+    pub fn retune(&self, previous: &Self, channels: &mut [Equalizer; 2]) {
+        for (i, (old, new)) in previous.bands.iter().zip(&self.bands).enumerate() {
+            new.retune(old, i, channels.each_mut());
+        }
     }
 }
 

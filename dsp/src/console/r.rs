@@ -99,6 +99,14 @@ impl Band {
         }
     }
 
+    fn current(&self) -> Tuning {
+        Tuning {
+            frequency: self.frequency.output,
+            q: self.q.output,
+            gain: self.gain.output,
+        }
+    }
+
     fn next(&mut self, target: &Tuning, phase: f64) -> Tuning {
         Tuning {
             frequency: self.frequency.follow(target.frequency, phase),
@@ -167,7 +175,12 @@ impl<const N: usize> Processor<N> {
         let threshold = controls.threshold.follow(block.threshold, phase);
         let ratio = controls.ratio.follow(block.ratio, phase);
         let tuning = mid_bump::Settings {
-            bands: std::array::from_fn(|i| controls.bands[i].next(&block.eq.bands[i], phase)),
+            bands: std::array::from_fn(|i| {
+                let old = controls.bands[i].current();
+                let next = controls.bands[i].next(&block.eq.bands[i], phase);
+                next.retune(&old, i, self.channels.each_mut().map(|ch| &mut ch.eq));
+                next
+            }),
             ..block.eq
         };
         let bus = block.mode > 0.5;

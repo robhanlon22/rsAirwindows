@@ -4,6 +4,7 @@ mod classic;
 mod driven;
 mod feedback;
 mod holt;
+mod mid_bump;
 mod svf;
 
 use super::{check_occurrences, replace, unique_offset};
@@ -19,10 +20,12 @@ pub(super) enum Filter {
     Holt,
     Svf,
     Feedback,
+    MidBump,
 }
 
 pub(super) fn filter(name: &str) -> Option<Filter> {
     match name {
+        "MidBump" | "ConsoleR" | "ConsoleRMono" => Some(Filter::MidBump),
         "Isolator2" | "Isolator3" => Some(Filter::Isolator),
         "ConsoleHBuss" | "ConsoleXBuss" => Some(Filter::Console),
         "Baxandall" | "Baxandall2" | "Baxandall3" | "DubPlate2" => Some(Filter::Shelves),
@@ -52,6 +55,7 @@ impl Filter {
             Self::Shelves => shelves(name, source, &mut setup)?,
             Self::Holt => return holt::apply(name, source),
             Self::Svf => return svf::apply(name, source),
+            Self::MidBump => return mid_bump::apply(name, source),
             Self::Feedback => return feedback::apply(name, source),
             Self::Driven => return driven::apply(name, source),
             Self::Classic => return classic::apply(name, source),

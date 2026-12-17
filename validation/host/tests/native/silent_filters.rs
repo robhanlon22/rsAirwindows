@@ -135,7 +135,7 @@ fn moving_the_y_filters_cannot_excite_the_unconnected_channel() {
 // channels, so a note on the left can legitimately reach the right.
 fn quiet_alternation(name: &str, rate: f64, first: (usize, &[f32]), second: (usize, &[f32])) {
     let mut p = load_small(find(name));
-    let mut l = [0.; 128];
+    let mut l = [0.; 384];
     let mut r = l;
     for render in [Vst3::process, Vst3::process_f32] {
         p.reset();
@@ -226,6 +226,54 @@ fn moving_driven_bands_follow_each_effects_ramp() {
                     "{name} got {actual}, expected {target}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn resonator_changes_do_not_amplify_the_silence_guard() {
+    let mut high = [1.; 9];
+    high[1] = 0.;
+    quiet_alternation("MidBump", 48_000., (3, &high), (3, &[1.; 9]));
+    // Let the ConsoleR control clock turn over between the two values.
+    for name in ["ConsoleR", "ConsoleRMono"] {
+        let defaults: Vec<_> = find(name).params.iter().map(|v| v.default).collect();
+        for (index, a, b) in [(11, 192, 128), (14, 384, 64)] {
+            let mut low = defaults.clone();
+            low[0] = 0.5;
+            low[1] = 0.;
+            low[index - 1..=index + 1].copy_from_slice(&[1., 0., 1.]);
+            let mut high = low.clone();
+            high[index] = 1.;
+            quiet_alternation(name, 48_000., (a, &low), (b, &high));
+        }
+    }
+}
+
+#[test]
+fn resonator_changes_keep_a_quiet_note_audible_without_a_burst() {
+    let mut p = load_small(find("MidBump"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        for band in [0, 3, 6] {
+            p.reset();
+            let mut controls = [0., 0.5, 0.5, 0., 0.5, 0.5, 0., 0.5, 0.5];
+            controls[band..band + 3].copy_from_slice(&[1., 1., 0.]);
+            let mut l = [0.00125; 256];
+            let mut r = [0.; 256];
+            render(&mut p, 48_000., &controls, &mut l, &mut r);
+            controls[band..band + 3].copy_from_slice(&[1., 0., 1.]);
+            let mut peak = 0_f64;
+            for _ in 0..8 {
+                l.fill(0.);
+                r.fill(0.);
+                render(&mut p, 48_000., &controls, &mut l, &mut r);
+                assert!(r.iter().all(|x| x.abs() < 1e-5));
+                for sample in l {
+                    assert!(sample.is_finite());
+                    peak = peak.max(sample.abs());
+                }
+            }
+            assert!((0.0001..0.01).contains(&peak), "band {band}, peak {peak}");
         }
     }
 }

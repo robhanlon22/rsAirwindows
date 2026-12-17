@@ -8,6 +8,10 @@ The [silent filter tests](validation/host/tests/native/silent_filters.rs) altern
 
 At maximum drive and resonance, alternating between 0.25 and 0.875 on the first frequency control took BiquadStack and Parametric to 15.67 on silence. Sweeping Exciter at maximum boost reached 0.998. The ConsoleXChannel and ConsoleXPre bass sweeps reached 0.343 and 0.362. The maximum after the change was below 0.000002 over 27,216 silent VST3 cases, including ConsoleXBuss. A separate short note checks the timing of BiquadStack's ramp against Parametric's immediate change. All 14,885,280 stereo frames at fixed settings matched the previous binaries bit for bit.
 
+At 48 kHz, MidBump produced an 8.0 peak on silence with HighF alternating every three frames. ConsoleR and ConsoleRMono reached the same peak with their middle frequency alternating every 192 and 128 frames. The [regressions](validation/host/tests/native/silent_filters.rs) cover those cases and the low band at 384 and 64 frames. With each band's history transferred when its actual tuning changes, the worst silent peak stayed below 0.000002 in the six-rate test.
+
+A separate 0.00125 note followed by simultaneous changes in frequency and Q produced tail peaks of 0.167, 8 and 8 in MidBump's three bands. Accounting for makeup gain in the resonator and its smoothing taps reduced those peaks to 0.000534, 0.000578 and 0.001034. The dry signal, level control and input used for oversampling retain their original behavior.
+
 ## Cabinet changes during silence
 
 The [envelope tests](validation/host/tests/native/envelopes.rs) compare a fixed setting with the same patch after changing CabSize or Color during a 512-frame gap. The old Cabs response differed by 0.000861 on sample 10 of the next note. BussColors4 differed by 0.000378 on sample 2. In both host precisions the differences are now below 0.000001. The level detector adjusts by the change in the mean of its history. It still discharges and limits once per processed sample.
