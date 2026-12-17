@@ -91,6 +91,16 @@ Three 48 kHz cases exercise changes immediately after a hit. All indices start a
 - NonlinearSpace gets a unit impulse on the left at frame 2. SmpRate drops from 96K to 16K for blocks 2 through 11 and returns to 96K. The remaining controls stay at 0, 0.5, 1, 0.5 and 1.
 - The six kPlate effects get a unit impulse on the left at minimum predelay followed by 131,072 silent frames. The last 36,864 frames use maximum predelay. The other controls stay at 1, 0, 1 and 1, in order. Each render lasts 167,937 frames.
 
+Five more 48 kHz signals exercise recovery.
+
+- Smooth gets 1,391 samples alternating between ±0.03125 at maximum Smooth and then 3,072 samples at 0.125 with Smooth off.
+- Preponderant receives 4,462 silent frames and one stereo hit at 0.125. Narrow, Medium, Wide, Resonan and Dry/Wet are 0.75, 0.25, 0.875, 0 and 1.
+- SubTight starts at full Trim and Steep 0.5 with 256 samples of an 80 Hz sine at 0.125. The left input then goes quiet and the right holds at 0.125. Steep alternates between 0.49 for 1,024 frames and 0.5 for one frame before the final 1,132 frames at 0.49.
+- curve, curvemono and Recurve get a single sample at 4 followed by 0.03125. At index 2,053 the left input rises to 0.6 for one frame. The [native tests](host/tests/recovery/dynamics.rs) also check opposite polarities.
+- kCathedral gets a stereo hit at 128 and 8,192 frames of silence. A 997 Hz sine at 0.0625 starts under the tail and continues to the end of the 32,769-frame case. Use full wet gain.
+
+At 96 kHz, ADT starts at 1, 0.95, 1, 0, 0.5 and 0.5. A Delay moves to its maximum after the first frame. A 0.25 impulse follows 32,768 frames later on the left. The case lasts 38,913 frames.
+
 At 48 kHz, the three Console5 servos get 3,200 frames at opposite levels of +4 and −4 followed by silence. Each case lasts 8,559 frames. Infinity and Infinity2 get opposite peaks of ±8 at frames 0 and 129 with the smallest room, Damping off and full wet gain. BrightAmbience2 gets a small impulse before Length starts switching. ADT changes Headrm on silence. Echojam starts at full Regen on silence. Channel5 mutes a repeating pattern of positive and negative pairs. Dark and Beam get one coarse step on the left and silence on the right.
 
 At 48 kHz, BrightAmbience3 receives digital silence with Start at 0.006, Length at 0.326 and Feedback at maximum. MV and MV2 get silence at zero Depth and full Regen. The [feedback tests](host/tests/recovery/feedback.rs) also check a real note, a quiet channel and a change of feedback during a rest.
@@ -152,7 +162,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | BrightAmbience2 | Write the original input into the float delay, clear unrepresentable values and subnormals, and use the previous divisor until its share of the crossfeed has decayed. Take the sine before dividing. |
 | BrightAmbience3 | At zero Feedback, discard the filter residual after 2,048 quiet reflection updates per channel. Flush returns below 1.18 × 10⁻²³ after applying Feedback. |
 | Infinity and Infinity2 | Deduct the fraction already heard when Damping falls or a Size move changes the next tap. Retire old all-pass and feedback slots after the room shrinks. Stop the six feedback gains at zero under overload. |
-| ADT | Exclude the noise guard from the headroom division and clear vanishing delay offsets. |
+| ADT | Exclude the noise guard from the headroom division and clear vanishing delay offsets. Stop smoothing when either tap reaches its target or rounds to the preceding position. In the latter case use the exact target. |
+| Smooth | Ease each stage back to unity at zero Smooth. Taper this correction to zero at a chase coefficient of 0.00002. Drop gains below 1e-100. |
+| curve, curvemono, Recurve, kPlateA, kPlateB, kPlateC, kPlateD, kCathedral and kChamberAR | After gain falls to 1/32 or below, allow 2,048 detector updates before closing 1/128 of the gap to maximum gain per update. New compression above 0.25 after gain staging or reaching maximum gain ends recovery. For each reverb output count only consecutive returns at or below 1/32768 before trim. While waiting, increase gain by 1/65536 of its current value per update if either dry input exceeds that level. |
 | Echojam | Keep the input guard on the dry branch. Remove it from the resonator and clear tiny reflections before regeneration. |
 | Console5Channel, Console5DarkCh and Console5Buss | Reject a correction step larger than the centering stage can use. Release the stored output and correction independently per channel after 2,048 quiet frames. |
 | Channel5 | Add the last rounding residual before the next float conversion and clear it at zero Output. Flush tiny high-pass and error memories. |
@@ -209,7 +221,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | FathomFive | Reduce the DC correction to half the remaining amplitude as each channel approaches zero. |
 | DubSub and DubCenter | Apply signed outputs to both paths in DubSub. Limit each bass and sub phase above magnitude 2, decay toward zero without crossing it and fade all 26 filter memories and six phases together as the gate closes. |
 | DustBunny | The double path reads both masks from float words and uses the original float correction divisor. |
-| SubTight | Halve the retained bass history for each stage added when Steep increases. The new input has a separate trim. |
+| SubTight | Halve the retained bass history for each stage added when Steep increases. The new input has a separate trim. Limit the bass feedback weight to 1 and retire inactive stages after a long bypass or a sustained rest on that channel. |
 | Golem and Wider | Write both microphones in Golem and the side in Wider on every frame, including zero offset. |
 | Ultralight, Ultralight2 and Ultralight3 | Retain recent predelay writes, including those in the three all-passes, for the current and previous spans of the longest line. Fixed room delays use their original signal path. |
 | MatrixVerb and Reverb | Apply the shared write span to the predelay, all-pass reads and both taps of each moving delay. Left and right keep their separate modulation phases. |
@@ -251,7 +263,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | XBandpass, XHighpass, XLowpass, XNotch, ZBandpass, ZHighpass, ZLowpass and ZNotch | Convert the last inputs and outputs to two delays, adjust for the downstream gain at the new cutoff and check both delays against the measured integrator response. Keep the same rounding order before high-pass clipping. In XHighpass respect the moving clip ceiling. In Z filters lower the noise floor before input gain. The [native tests](host/tests/native/driven_filters.rs) cover intermittent bypass over longer silences than the C++ fixtures. |
 | Biquad, BiquadDouble, BiquadOneHalf, BiquadStereo and BiquadTriple | Measure the first two zero-input samples of two independent integrator states, recover the old state and project it onto the new filter. Account for downstream resonance in cascades. Each alternating bank retunes independently. |
 | Biquad2 | Recompute normalization when the cutoff or Q moves. After the first cutoff edit, scale the difference between the previous outputs on a falling sweep. On a Type change, carry the two pending residuals into the new response at the same poles. Use at least one averaging tap. Let Output and the wet gain reach zero. |
-| Preponderant | Solve three band-pass filters per channel. Normalize both integrators by frequency and the square root of each band’s Q so that retuning preserves the stored level. Keep the original peak tracking and gain transfers. |
+| Preponderant | Solve three band-pass filters per channel. Normalize both integrators by frequency and the square root of each band’s Q so that retuning preserves the stored level. Keep tracking peaks. On silent input, stop swapping gain between bands once all three peaks fit within one release step. Retain the pull toward a common gain. |
 | Isolator2, Isolator3, ConsoleHBuss and ConsoleXBuss | Solve both trapezoidal filters independently on each sample. Interpolate their outputs and normalized integrator values. Rust instead interpolates the precomputed coefficients that update the integrators. |
 | Baxandall, Baxandall2, Baxandall3 and DubPlate2 | Keep the original biquads and convert the sum and difference of their two state values when the shelf changes. Reduce stored levels on a gain increase. Rust uses normalized integrators throughout. |
 | Discontinuity, Distance3, ConsoleXChannel, ConsoleXPre, ConsoleXBuss, kCathedral3, kGuitarHall, Discontapeity, ConsoleHChannel, ConsoleHPre, ConsoleX2Channel and ConsoleX2Pre | Convert every delay line when Top dB or More changes. Rust converts the two samples at each read head before interpolation. |

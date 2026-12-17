@@ -138,26 +138,22 @@ fn plate_return(host: &mut Offline<'_>, bass: bool, pause: usize) -> f64 {
         .fold(0., f64::max)
 }
 
+fn check_plate_predelay(host: &mut Offline<'_>) {
+    let name = host.desc.name;
+    assert!(plate_return(host, false, 300) > 0.005, "{name}");
+    let old = plate_return(host, false, 128 * 1024);
+    assert!(old < 1e-6, "{name} predelay returned {old}");
+}
+
 #[test]
-fn plates_keep_recent_hits_and_retire_abandoned_delay_slots() {
-    for name in [
-        "kPlateA",
-        "kPlateB",
-        "kPlateC",
-        "kPlateD",
-        "kPlate140",
-        "kPlate240",
-    ] {
+fn modulated_plates_retain_recent_hits_and_retire_abandoned_delay_slots() {
+    for name in ["kPlate140", "kPlate240"] {
         check_rates(name, &[44_100.], |host| {
-            assert!(plate_return(host, false, 300) > 0.005, "{name}");
-            let old = plate_return(host, false, 128 * 1024);
-            assert!(old < 1e-6, "{name} predelay returned {old}");
-            if matches!(name, "kPlate140" | "kPlate240") {
-                assert!(plate_return(host, true, 8192) > 0.005, "{name}");
-                check_plate_bias(host);
-                let old = plate_return(host, true, 192 * 1024);
-                assert!(old < 1e-6, "{name} bass returned {old}");
-            }
+            check_plate_predelay(host);
+            assert!(plate_return(host, true, 8192) > 0.005, "{name}");
+            check_plate_bias(host);
+            let old = plate_return(host, true, 192 * 1024);
+            assert!(old < 1e-6, "{name} bass returned {old}");
         });
     }
 }
@@ -332,6 +328,140 @@ fn check_nonlinear_room(host: &mut Offline<'_>) {
             assert!(peak > 0.01);
         } else {
             assert!(peak < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn a_room_overload_cannot_permanently_attenuate_the_next_note() {
+    check_rates("kCathedral", &[44_100.], |host| {
+        check_overload(host, &[1.]);
+    });
+    check_rates("kChamberAR", &[44_100.], |host| {
+        check_focused_reflection(host, &[1., 0., 0., 0., 1.], 0.03125);
+    });
+    for (name, level) in [
+        ("kPlateA", 0.1875),
+        ("kPlateB", 0.25),
+        ("kPlateC", 0.0625),
+        ("kPlateD", 0.125),
+    ] {
+        check_rates(name, &[44_100.], |host| {
+            check_plate_predelay(host);
+            let params = &[1., 0.5, 1., 0., 1.];
+            check_overload(host, params);
+            check_focused_reflection(host, params, level);
+        });
+    }
+}
+
+fn probe_peaks(host: &mut Offline<'_>, params: &[f32], level: f64, warmup: usize) -> [f64; 2] {
+    let mut peaks = [0f64; 2];
+    for block in 0..warmup + 16 {
+        let mut l = std::array::from_fn::<_, 1024, _>(|i| {
+            level * ((block * 1024 + i) as f64 * std::f64::consts::TAU * 997. / host.rate).sin()
+        });
+        let mut r = l;
+        host.render(params, &mut l, &mut r);
+        if block >= warmup {
+            for (peak, channel) in peaks.iter_mut().zip([&l, &r]) {
+                for sample in channel {
+                    *peak = peak.max(sample.abs());
+                }
+            }
+        }
+    }
+    peaks
+}
+
+fn check_overload(host: &mut Offline<'_>, params: &[f32]) {
+    let name = host.desc.name;
+    let cathedral = name == "kCathedral";
+    let mut measure = |loaded: bool| {
+        host.reset();
+        if cathedral {
+            let attack = if loaded { 128. } else { 0. };
+            host.render(params, &mut [attack], &mut [attack]);
+        } else {
+            // A polarity reversal after sustained input also
+            // reaches the detector behind kPlateD's sine stage.
+            for block in 0..8 {
+                let mut left = std::array::from_fn::<_, 1024, _>(|i| {
+                    let ramp = ((block * 1024 + i + 1) as f64 / 4096.).min(1.);
+                    if loaded { -1.6 * ramp } else { 0. }
+                });
+                let mut right = left;
+                host.render(params, &mut left, &mut right);
+            }
+            let attack = if loaded { 6. } else { 0. };
+            host.render(params, &mut [attack], &mut [attack]);
+        }
+        for block in 0..if cathedral { 862 } else { 100 } {
+            let mut l = [0.; 1024];
+            let mut r = l;
+            host.render(params, &mut l, &mut r);
+            if cathedral && block >= 8 {
+                assert!(
+                    l.iter().chain(&r).all(|x| x.abs() < 0.02),
+                    "tail grew on block {block}"
+                );
+            }
+        }
+        probe_peaks(host, params, 0.0625, 16)
+    };
+    let before = measure(false);
+    let after = measure(true);
+    for (fresh, played) in before.into_iter().zip(after) {
+        assert!(
+            fresh > 0.01 && (played - fresh).abs() < fresh * 0.01,
+            "{name} {fresh} vs {played}"
+        );
+    }
+}
+
+fn check_focused_reflection(host: &mut Offline<'_>, params: &[f32], level: f64) {
+    let name = host.desc.name;
+    host.reset();
+    // Time-reverse the signs of the room's response so that many
+    // small reflections reach just one channel at the same time.
+    let mut response = vec![[0.; 2]; 8192];
+    for (i, chunk) in response.chunks_exact_mut(1024).enumerate() {
+        let mut l = [0.; 1024];
+        if i == 0 {
+            l[1] = 0.125;
+        }
+        let mut r = l;
+        host.render(params, &mut l, &mut r);
+        for ((out, a), b) in chunk.iter_mut().zip(l).zip(r) {
+            *out = [a, b];
+        }
+    }
+    let mut measure = |side: usize, amplitude: f64| {
+        host.reset();
+        for chunk in response.rchunks_exact(1024) {
+            let mut l = std::array::from_fn::<_, 1024, _>(|i| {
+                let h = chunk[1023 - i][side];
+                if h.abs() < 1e-6 {
+                    0.
+                } else {
+                    amplitude.copysign(h)
+                }
+            });
+            let mut r = l;
+            host.render(params, &mut l, &mut r);
+        }
+        for _ in 0..300 {
+            host.render(params, &mut [0.; 1024], &mut [0.; 1024]);
+        }
+        probe_peaks(host, params, 0.03125, 0)
+    };
+    let reference = measure(0, 0.);
+    for side in 0..2 {
+        for (expected, actual) in reference.into_iter().zip(measure(side, level)) {
+            assert!(
+                expected > 0.01 && (actual - expected).abs() < 0.01 * expected,
+                "{name} side {side} expected {expected}, got {actual}"
+            );
         }
     }
 }

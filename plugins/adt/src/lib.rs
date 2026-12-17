@@ -34,10 +34,14 @@ fn drive(input: f64, gain: f64) -> f64 {
 }
 
 fn approach(delay: &mut f64, target: f64) {
-    if (*delay - target).abs() > 1000.0 {
+    if *delay == target || (*delay - target).abs() > 1000.0 {
         *delay = target;
+        return;
     }
-    *delay = (*delay * 999.0 + target) / 1000.0;
+    // A glide to a whole sample can stall just below it. The tap
+    // would then apply its curvature correction one sample early.
+    let next = (*delay * 999.0 + target) / 1000.0;
+    *delay = if next == *delay { target } else { next };
     // Leave exponent headroom for a quiet sample multiplied by
     // this fraction, even before the offset itself becomes subnormal.
     if *delay < 2.0 * f64::MIN_POSITIVE / noise::DENORMAL_THRESHOLD {
@@ -97,6 +101,31 @@ impl Kernel<6> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glides_reach_the_whole_sample_and_keep_the_next_jump_threshold() {
+        let delay = |x: f32| f64::from(x).powf(4.0) * 4790.;
+        let held = delay(0.83879);
+        let mut offset = held;
+        approach(&mut offset, held);
+        assert_eq!(offset, held);
+        for target in [4790., delay(0.9885033)] {
+            let mut offset = delay(0.95);
+            let previous = offset;
+            approach(&mut offset, target);
+            assert!(previous < offset && offset < target);
+            for _ in 0..32768 {
+                approach(&mut offset, target);
+            }
+            assert_eq!(offset, target);
+            if target < 4790. {
+                let next = delay(0.9293715);
+                assert!(target - next > 1000.);
+                approach(&mut offset, next);
+                assert_eq!(offset, next);
+            }
+        }
+    }
 
     #[test]
     fn raising_headroom_can_recall_an_attack_but_cannot_create_one() {

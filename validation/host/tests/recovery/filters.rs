@@ -167,3 +167,63 @@ fn biquad2_sweeps_cannot_excite_resonance_from_silence() {
         }
     });
 }
+
+#[test]
+fn preponderant_does_not_pan_the_first_note_after_silence() {
+    check_formats("Preponderant", |host| {
+        for params in [[0.75, 0.25, 0.875, 0., 1.], [0.25, 0.5, 0.75, 0.5, 1.]] {
+            let mut first = 0.;
+            for pause in [0, 8, 128] {
+                host.reset();
+                for _ in 0..pause {
+                    host.render(&params, &mut [0.; 1024], &mut [0.; 1024]);
+                }
+                let mut l = [0.125];
+                let mut r = l;
+                host.render(&params, &mut l, &mut r);
+                if pause == 0 {
+                    first = l[0];
+                }
+                assert!(first > 0.01);
+                assert!(l[0] > 0.98 * first);
+                assert!((l[0] - r[0]).abs() < 1e-6, "{l:?} {r:?}");
+            }
+        }
+    });
+}
+
+#[test]
+fn subtight_forgets_the_resting_channel_during_brief_slope_changes() {
+    check_formats("SubTight", |host| {
+        let mut render = |rest: bool| {
+            host.reset();
+            let tone =
+                |i: usize| 0.125 * ((i + 1) as f64 * std::f64::consts::TAU * 80. / host.rate).sin();
+            let mut l = std::array::from_fn::<_, 256, _>(tone);
+            let mut r = l;
+            host.render(&[1., 0.5], &mut l, &mut r);
+            let mut probes = Vec::new();
+            for _ in 0..4 {
+                host.render(
+                    &[1., 0.49],
+                    &mut [if rest { 0. } else { 0.125 }; 1024],
+                    &mut [0.125; 1024],
+                );
+                let mut left = [0.];
+                let mut right = [0.125];
+                host.render(&[1., 0.5], &mut left, &mut right);
+                probes.push((left[0], right[0]));
+            }
+            probes
+        };
+        let a = render(true);
+        let b = render(false);
+        for (&(_, right), &(_, other)) in a.iter().zip(&b) {
+            assert_eq!(right, other);
+        }
+        assert!(a[1..].iter().all(|(left, _)| left.abs() < 1e-5), "{a:?}");
+        if host.rate == 44100. {
+            assert!(a[0].0.abs() > 0.05);
+        }
+    });
+}

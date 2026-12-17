@@ -798,9 +798,19 @@ fn preponderant_needs_all_three_bands_in_both_precision_paths() {
             .unwrap();
         }
     }
+    for ch in ['L', 'R'] {
+        writeln!(
+            method,
+            "quickness{ch} *= (1.0-chase);
+             if (bassTrack{ch} > midTrack{ch})
+             if (highBalance{ch} > 0.618033988749894848204586)"
+        )
+        .unwrap();
+    }
     method.push('}');
     let mut source = paths(name, &method, &method);
     apply_corrections(name, &mut source).unwrap();
+    assert_eq!(source.matches("if (!rest").count(), 4);
     assert_eq!(source.matches("= bandpass(inputSample").count(), 12);
     let damaged = method.replace("biquadC[10]", "biquadC[8]");
     for mut source in [
@@ -900,4 +910,29 @@ fn de_essers_match_each_filter_lane_in_each_precision() {
         assert!(apply_corrections(name, &mut broken).is_err());
         assert_eq!(broken, before);
     }
+}
+
+#[test]
+fn recovery_requires_both_precision_paths_and_preserves_the_mono_limit() {
+    let method = "inputSampleL *= gain; inputSampleR *= gain;
+        gain += sin((fabs(inputSampleR*4)>1)?4:fabs(inputSampleR*4))*pow(inputSampleR,4);";
+    for name in ["curve", "Recurve"] {
+        let mut source = paths(name, method, method);
+        apply_corrections(name, &mut source).unwrap();
+        assert_eq!(source.matches("recover_gain.update(").count(), 2);
+        let mut broken = paths(name, method, "inputSampleL *= gain;");
+        let original = broken.clone();
+        assert!(apply_corrections(name, &mut broken).is_err());
+        assert_eq!(broken, original);
+    }
+
+    let mut mono = String::from(
+        "\tgain = 1.0;\nif (gain > 1.0) gain = 1.0;
+        inputSample *= gain;
+        gain += sin((fabs(inputSample*4)>1)?4:fabs(inputSample*4))*pow(inputSample,4);",
+    );
+    correct_au("curvemono", &mut mono).unwrap();
+    assert_eq!(mono.matches("recoverGain = {};").count(), 1);
+    assert!(mono.contains("if (gain > 1.0) gain = 1.0;\n"));
+    assert!(mono.contains("recover_gain=recoverGain"));
 }

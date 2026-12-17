@@ -4,7 +4,9 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, math, noise,
+    Kernel, Precision,
+    linked::curve::Follower,
+    math, noise,
     pear::Pole,
     resample,
     reverb::{
@@ -68,7 +70,7 @@ struct State {
     early: Early,
     late: Banks<5>,
     channels: [Channel; 2],
-    gain: Frame,
+    gain: [Follower<1>; 2],
     excitation: Average,
     return_path: Average,
     interpolation: resample::Interpolator,
@@ -83,7 +85,7 @@ impl Default for State {
             early: Early::fixed(EARLY, Diffusion::Difference),
             late: delay_banks(LATE),
             channels: Default::default(),
-            gain: [1.0; 2],
+            gain: Default::default(),
             excitation: Default::default(),
             return_path: Default::default(),
             interpolation: Default::default(),
@@ -107,20 +109,10 @@ impl State {
         let room = array::from_fn(|ch| {
             let [a, b, c, d, e] = taps[ch];
             let output = (a + b + c + d + e) * 0.0016 + reflections[ch] * 0.2;
-            ride_gain(output, &mut self.gain[ch])
+            self.gain[ch].room_return(output, 0.25, input)
         });
         self.return_path.process(room)
     }
-}
-
-fn ride_gain(sample: f64, gain: &mut f64) -> f64 {
-    *gain = gain.clamp(0.0078125, 1.0);
-    let level = sample * 0.25 * *gain;
-    let output = level * 4.0;
-    let magnitude = output.abs();
-    let angle = if magnitude > 1.0 { 4.0 } else { magnitude };
-    *gain += angle.sin() * level.powf(4.0);
-    output
 }
 
 fn expand(sample: f64) -> f64 {
@@ -138,7 +130,7 @@ impl Kernel<1> for State {
         self.early.reset();
         reset_banks(&mut self.late);
         self.channels = Default::default();
-        self.gain = [1.0; 2];
+        self.gain = Default::default();
         self.excitation = Default::default();
         self.return_path = Default::default();
         self.interpolation = Default::default();
@@ -167,6 +159,36 @@ impl Kernel<1> for State {
                 wet = self.tail.process(wet);
             }
             [*l, *r] = self.noise.output(mix.mix(wet, dry), precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_tail_does_not_swell_during_gain_recovery() {
+        let mut state = State::default();
+        for hit in [128., 192.] {
+            state.reset();
+            for block in 0..862 {
+                let mut left = [0.; 1024];
+                if block == 0 {
+                    left[0] = hit;
+                }
+                let mut right = left;
+                state.render(Precision::Double, 44100., &[1.], &mut left, &mut right);
+                if block >= 8 {
+                    assert!(
+                        left.iter().chain(&right).all(|x| x.abs() < 0.02),
+                        "block {block}"
+                    );
+                }
+            }
+            // Verify both independent detectors have recovered.
+            for gain in &mut state.gain {
+                assert_eq!(gain.room_return(0.01, 0.25, [0.; 2]), 0.01);
+            }
         }
     }
 }

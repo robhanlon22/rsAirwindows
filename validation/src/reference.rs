@@ -37,6 +37,20 @@ fn block_sizes(rate: u32, tail_blocks: usize) -> Vec<u32> {
 
 fn parameter_value(prefix: &str, rate: u32, block: u16, p: u16, fixed: &[f32]) -> f32 {
     match rate {
+        48_000 if prefix == "cathedral" => 1.,
+        48_000 if prefix == "smooth" => f32::from(p != 0 || block < 7),
+        48_000 if prefix == "balance" => [0.75, 0.25, 0.875, 0., 1.][usize::from(p.min(4))],
+        48_000 if prefix == "bass" => match p {
+            1 if block.is_multiple_of(2) => 0.5,
+            1 => 0.49,
+            _ => 1.,
+        },
+        96_000 if prefix == "headroom" => match p {
+            1 if block == 0 => 0.95,
+            3 => 0.,
+            4 | 5 => 0.5,
+            _ => 1.,
+        },
         // Change Notch to Bandpass immediately after a hit.
         48_000 if prefix == "type" => match p {
             0 if block == 8 => 0.625,
@@ -133,6 +147,36 @@ fn input_sample(prefix: &str, rate: u32, block: u16, i: u32, channel: u32) -> f6
     let t = f64::from(i) / f64::from(rate);
     let phase = std::f64::consts::TAU * t;
     match (i, channel) {
+        _ if prefix == "smooth" && rate == 48_000 => {
+            if block >= 7 {
+                0.125
+            } else if i.is_multiple_of(2) {
+                0.03125
+            } else {
+                -0.03125
+            }
+        }
+        _ if prefix == "balance" && rate == 48_000 => f64::from(i == 4462) * 0.125,
+        _ if prefix == "bass" && rate == 48_000 => {
+            if block == 0 {
+                0.125 * (80. * (phase + std::f64::consts::TAU / f64::from(rate))).sin()
+            } else {
+                f64::from(channel == 1) * 0.125
+            }
+        }
+        _ if prefix == "curve" && rate == 48_000 => match i {
+            0 => 4.,
+            2053 if channel == 0 => 0.6,
+            _ => 0.03125,
+        },
+        _ if prefix == "cathedral" && rate == 48_000 => match i {
+            0 => 128.,
+            1..=8192 => 0.,
+            _ => 0.0625 * (phase * 997.).sin(),
+        },
+        _ if prefix == "headroom" && rate == 96_000 => {
+            f64::from(i == 32_769 && channel == 0) * 0.25
+        }
         _ if prefix == "type" && rate == 48_000 => f64::from(i == 2414 && channel == 1) * 0.125,
         _ if prefix == "space" && rate == 48_000 => f64::from(i == 2 && channel == 0),
         _ if prefix == "plate" && rate == 48_000 => f64::from(i == 0 && channel == 0),
@@ -212,6 +256,19 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
         let blocks = if plate {
             let mut blocks = vec![1];
             blocks.extend(std::iter::repeat_n(2048, 64 + 18));
+            blocks
+        } else if prefix == "cathedral" && rate == 48_000 {
+            // Bring in a new note before the tail has fallen silent.
+            let mut blocks = vec![1];
+            blocks.extend(std::iter::repeat_n(2048, 4 + 12));
+            blocks
+        } else if prefix == "bass" && rate == 48_000 {
+            // Briefly engage one additional filter stage between rests.
+            vec![256, 1024, 1, 1024, 1, 1024, 1, 1132]
+        } else if prefix == "headroom" && rate == 96_000 {
+            // Let ADT settle on its last tap before the impulse.
+            let mut blocks = vec![1];
+            blocks.extend(std::iter::repeat_n(2048, 16 + 3));
             blocks
         } else {
             block_sizes(rate, tail_blocks)
@@ -299,9 +356,14 @@ fn write_au(
     } else {
         format!("DualMono<{ty}, {ty}::{name}Kernel>")
     };
+    let signal = if name == "curvemono" {
+        "curve"
+    } else {
+        "signals"
+    };
     writeln!(
         calls,
-        "render<{adapter}, ref_{name}::kNumberOfParameters>(\"{name}\", \"signals\", {});",
+        "render<{adapter}, ref_{name}::kNumberOfParameters>(\"{name}\", \"{signal}\", {});",
         profile.upstream
     )
 }
@@ -345,6 +407,11 @@ fn write_vst(
         | "VerbSixes" => "tail",
         "NonlinearSpace" => "space",
         "Biquad2" => "type",
+        "curve" | "Recurve" => "curve",
+        "kCathedral" => "cathedral",
+        "Smooth" => "smooth",
+        "Preponderant" => "balance",
+        "SubTight" => "bass",
         "SoftClock" | "SoftClock2" | "SoftClock3" => "clock",
         "BrightAmbience3" => "cluster",
         "kPlateA" | "kPlateB" | "kPlateC" | "kPlateD" | "kPlate140" | "kPlate240" => "plate",
@@ -505,6 +572,11 @@ fn main() -> io::Result<()> {
     write_signals(&target, "cluster", 0, &[])?;
     for prefix in [
         "plate",
+        "cathedral",
+        "curve",
+        "smooth",
+        "balance",
+        "bass",
         "channel",
         "beam",
         "dark",

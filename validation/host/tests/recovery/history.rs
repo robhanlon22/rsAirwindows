@@ -231,3 +231,66 @@ fn short_band_visits_release_only_the_quiet_channel() {
         });
     }
 }
+
+#[test]
+fn adt_never_replays_input_noise_and_both_voices_reach_their_taps() {
+    super::check_formats("ADT", |host| {
+        check_adt_headroom(host);
+        check_adt_delays(host);
+    });
+}
+
+fn check_adt_headroom(host: &mut Offline<'_>) {
+    for headroom in [1e-4, 1e-8, 1e-30] {
+        for hit in [0., 1e-4] {
+            host.reset();
+            let mut l = [0.; 512];
+            let mut r = l;
+            l[0] = hit;
+            for (gain, range) in [(headroom, 0..64), (1., 64..512)] {
+                host.render(
+                    &[gain, 0.5, 1., 0.5, 0.5, 0.5],
+                    &mut l[range.clone()],
+                    &mut r[range],
+                );
+            }
+            assert!(r.iter().all(|x| x.abs() < 1e-7));
+            if hit == 0. {
+                assert!(l.iter().all(|x| x.abs() < 1e-7));
+            } else {
+                assert!(l[298..302].iter().any(|x| x.abs() > 0.1));
+            }
+        }
+    }
+}
+
+fn check_adt_delays(host: &mut Offline<'_>) {
+    for second in [false, true] {
+        let mut run = |start| {
+            host.reset();
+            let controls = |delay| {
+                if second {
+                    [1., 0., 0.5, delay, 1., 0.5]
+                } else {
+                    [1., delay, 1., 0., 0.5, 0.5]
+                }
+            };
+            host.render(&controls(start), &mut [0.], &mut [0.]);
+            let end = controls(1.);
+            for _ in 0..32 {
+                host.render(&end, &mut [0.; 1024], &mut [0.; 1024]);
+            }
+            let mut samples = vec![0.; 5120];
+            samples[0] = 0.25;
+            for block in samples.chunks_mut(1024) {
+                host.render(&end, block, &mut [0.; 1024]);
+            }
+            samples
+        };
+        let direct = run(1.);
+        let glided = run(0.95);
+        assert!(direct[4790] > 0.12);
+        assert!(glided[4789].abs() < 1e-6);
+        assert!(direct == glided);
+    }
+}

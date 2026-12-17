@@ -2,6 +2,48 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Gain recovery and delay timing
+
+The [dynamics](validation/host/tests/recovery/dynamics.rs), [filters](validation/host/tests/recovery/filters.rs), [history](validation/host/tests/recovery/history.rs) and [reverb](validation/host/tests/recovery/reverb.rs) tests run offline in the native plug-ins. These measurements use double-precision VST3 at 44.1 kHz. Controls are normalized. Keep overload tests disconnected from playback equipment.
+
+| Plug-in | Measurement | Before | Now |
+| --- | --- | ---: | ---: |
+| Smooth | First 0.125 sample after turning Smooth from 1 to 0 for 32,768 frames | 0.00030847 | 0.125 |
+| Smooth | Same test at 0.001 | 0.00064213 | 0.1250002 |
+| Preponderant | Left and right output for identical 0.125 impulses after 8,192 silent frames | 0.102698 and 0.039100 | 0.11071976 and 0.11071974 |
+| SubTight | Left output on the second return to Steep 0.5 | −0.025272 | −0.00000000246 |
+| ADT | Output at frames 4,789 and 4,790 after a glide to maximum A Delay | −0.002499 and 0.130195 | 0 and 0.122660 |
+| curve | Last magnitude of 65,536 alternating samples at ±0.03125 after a stereo hit at 2 | 0.00024414 | 0.03125 |
+| Recurve | Same probe after a hit at 1.1 | 0.00024414 | 0.0625 |
+| kCathedral | Peak of a 997 Hz probe after a hit at 64 and 882,000 silent frames | 0.00064576 | 0.086191 |
+
+- Feed Smooth 1,024 frames alternating between ±0.03125 with all three controls at 1. Use either silence or a steady 0.125 during the release. A [processor test](plugins/smooth/src/lib.rs) also checks a sustained slew with a zero gain target.
+- Set Preponderant to 0.75, 0.25, 0.875, 0 and 1. The same hit on a fresh instance gives 0.110811 on both sides. The small drift during the pause comes from the original pull toward a common gain.
+- With SubTight at full Trim and Steep 0.5, feed the left channel 256 frames of an 80 Hz sine at 0.125 starting one sample past zero. Alternate 1,024 silent frames at Steep 0.49 with one at 0.5. Both builds give −0.067393 on the first return. The native test also keeps the right channel playing.
+- Start ADT at 1, 0.95, 1, 0, 0.5 and 0.5. After one frame switch A Delay to 1, wait 32,768 frames and send a 0.25 impulse. Both voices now match a fresh instance at the destination. In a separate test, moving from 0.9885033 to 0.9293715 after the same wait gave the first echo at frame 3,600 after a glide and 3,573 after a direct start. Both now arrive at 3,573.
+
+The [shared detector](dsp/src/linked/curve.rs) preserves the ordinary hold. Recovery can start only if gain has reached 1/32 or lower. After 2,048 updates without further compression, gain eases toward the original maximum. A new note can interrupt recovery only if it actually reduces gain. The mono version has an independent detector in each channel.
+
+For kCathedral use full wet gain and a 32,768-frame sine at 0.0625. A fresh instance also peaked at 0.086191. Releasing the output gain while the old tail was still audible caused a second swell in a trial build. The faster release now waits for 2,048 consecutive returns at or below 1/32768 before trim. Each channel waits independently. The [native test](validation/host/tests/recovery/reverb.rs) checks the tail and both channels of the next note.
+
+A new source can keep the room ringing indefinitely. While either input exceeds 1/32768 in magnitude, the output detector can also recover slowly under the new material. After a hit at 128 and only 8,192 silent frames, start the same sine and keep playing. In the fourteenth second, left and right peaks rose from 0.000321 and 0.000806 to 0.04193 and 0.10863.
+
+For kPlateA through kPlateD set the controls to 1, 0.5, 1, 0 and 1. Ramp both inputs from zero to −1.6 over 4,096 frames, hold for 4,096 more, send one sample at 6 and wait 100,000 silent frames. Peaks of the same sine rose from 0.00058–0.00177 to 0.07679–0.25170. The native test compares both channels against cold starts after 102,400 frames of silence.
+
+A different signal exposes attenuation on just one side. Use the same plate controls or set kChamberAR to 1, 0, 0, 0 and 1. Record 8,192 frames of the wet response to a stereo impulse at 0.125 on frame 1, starting at frame 0. Reset the room. Read one side of the response backward. For each sample with magnitude at least 0.000001, feed its sign times the drive level into both inputs. Feed zero elsewhere. After the pause, measure the first 16,384 frames of a 997 Hz sine at 0.03125. These are left peaks when using the left response. The native tests repeat the check with the right response and 307,200 silent frames.
+
+| Room | Drive | Silent frames | Before | Now |
+| --- | ---: | ---: | ---: | ---: |
+| kPlateA | 0.1875 | 300,000 | 0.000495 | 0.06531 |
+| kPlateB | 0.25 | 300,000 | 0.000880 | 0.11900 |
+| kPlateC | 0.0625 | 300,000 | 0.000282 | 0.03680 |
+| kPlateD | 0.125 | 300,000 | 0.000611 | 0.07835 |
+| kChamberAR | 0.03125 | 150,000 | 0.001187 | 0.16421 |
+
+At five fixed or moving settings, six rates and both VST3 precisions, 31,638,552 stereo frames matched the previous build bit for bit across the eleven processors other than ADT and kChamberAR. The input included continuous sines and the output reached 5.07. Of 2,876,232 frames in ADT, 20,094 changed. The largest absolute difference in that comparison was below 9e-12.
+
+For kChamberAR, set controls to 0.8, variable delay, 0.26, 0.15 and 1. Advance two sines by 0.081 and 0.1207 radians per frame. Test delays of 0, 0.25, 0.5 and 0.75, then automate the delay. All 11,504,928 frames matched at amplitudes 0.0625, 0.125, 0.25 and 0.5. At 1.07 the output gain reached the recovery range and 502,376 of 2,876,232 frames changed, with a maximum difference of 0.09624. At 2 the count rose to 1,105,404 and the maximum difference to 0.1048.
+
 ## Resonance, room size and silence
 
 The [filter](validation/host/tests/recovery/filters.rs) and [reverb](validation/host/tests/recovery/reverb.rs) regressions run offline against both native formats. The figures below come from separate double-precision VST3 renders before and after the changes. Values are peak magnitudes unless specified. Settings are normalized and the rate is 44.1 kHz except where marked.
@@ -1227,7 +1269,7 @@ The optimized Rust comparison against `67f84392c` found exactly 70 differences i
 
 The [reference harness](validation/README.md) uses deterministic seeds and initialized histories. It builds the original C++ in temporary test hosts with the documented corrections. Peak error is the largest absolute difference in sample value across both channels. An exact effect matched every sample in every tested case.
 
-Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 19,248,258 stereo frames. The single profile covers 3,240 cases and 18,525,252 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
+Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 19,311,014 stereo frames. The single profile covers 3,240 cases and 18,588,008 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
@@ -1236,7 +1278,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 281 effects in the double and AU profile and 270 in the single profile, 285 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 285 effects in the double and AU profile and 273 in the single profile, 289 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

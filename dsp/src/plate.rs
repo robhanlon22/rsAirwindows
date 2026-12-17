@@ -3,7 +3,9 @@
 //! a bass delay and modulate the final stage.
 
 use crate::{
-    Kernel, Precision, biquad, math, noise,
+    Kernel, Precision, biquad,
+    linked::curve::Follower,
+    math, noise,
     resample::Interpolator,
     reverb::{self, Clock, Resampler, VariableDelay, diffuse_five},
 };
@@ -182,11 +184,6 @@ fn high_pass(x: f64, history: &mut f64, amount: f64) -> f64 {
     x - *history
 }
 
-fn gain_change(sample: f64) -> f64 {
-    let level = (sample * 4.0).abs();
-    (if level > 1.0 { 4.0 } else { level }).sin() * sample.powf(4.0)
-}
-
 impl Drive {
     fn shape_input(&self, sample: f64) -> f64 {
         let x = match self {
@@ -219,7 +216,7 @@ impl Drive {
 struct Input {
     smoothing: [Frame; 2],
     low_cut: [Frame; 2],
-    gain: f64,
+    gain: Follower<1>,
     previous: Frame,
 }
 
@@ -228,7 +225,7 @@ impl Default for Input {
         Self {
             smoothing: [[0.0; 2]; 2],
             low_cut: [[0.0; 2]; 2],
-            gain: 1.0,
+            gain: Follower::default(),
             previous: [0.0; 2],
         }
     }
@@ -236,8 +233,6 @@ impl Default for Input {
 
 impl Input {
     fn process<T: ClassicTuning>(&mut self, mut frame: Frame, pad: f64, cut: f64) -> Frame {
-        self.gain = self.gain.clamp(0.0078125, 1.0);
-        let gain = self.gain;
         for (ch, sample) in frame.iter_mut().enumerate() {
             let mut x = *sample * pad;
             for history in &mut self.smoothing[..T::INPUT_SMOOTHING] {
@@ -252,39 +247,30 @@ impl Input {
             } else {
                 0.5
             };
-            x *= gain;
-            // Both channels use the same starting gain and update it in order.
-            self.gain += gain_change(x);
-            x = high_pass(T::DRIVE.shape_input(x), &mut self.low_cut[1][ch], cut);
-            *sample = average(x, &mut self.previous[ch]);
+            *sample = x;
         }
-        frame
+        let driven = self.gain.process(frame);
+        array::from_fn(|ch| {
+            let x = high_pass(
+                T::DRIVE.shape_input(driven[ch]),
+                &mut self.low_cut[1][ch],
+                cut,
+            );
+            average(x, &mut self.previous[ch])
+        })
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Output {
-    gain: Frame,
+    gain: [Follower<1>; 2],
     smoothing: [Frame; 3],
 }
 
-impl Default for Output {
-    fn default() -> Self {
-        Self {
-            gain: [1.0; 2],
-            smoothing: [[0.0; 2]; 3],
-        }
-    }
-}
-
 impl Output {
-    fn process(&mut self, mut frame: Frame, smoothing: usize) -> Frame {
+    fn process(&mut self, mut frame: Frame, smoothing: usize, dry: Frame) -> Frame {
         for (ch, sample) in frame.iter_mut().enumerate() {
-            let gain = self.gain[ch].clamp(0.0078125, 1.0);
-            *sample *= 0.5;
-            *sample *= gain;
-            self.gain[ch] = gain + gain_change(*sample);
-            *sample *= 2.0;
+            *sample = self.gain[ch].room_return(*sample, 0.5, dry);
             for history in &mut self.smoothing[..smoothing] {
                 *sample = average(*sample, &mut history[ch]);
             }
@@ -405,7 +391,7 @@ impl<T: ClassicTuning> Kernel<5> for Classic<T> {
                 let early = self.early.reflections(source);
                 let delayed = self.predelay.push(early, length);
                 let tail = self.process_tank(delayed, regen);
-                let output = self.output.process(tail, T::OUTPUT_SMOOTHING);
+                let output = self.output.process(tail, T::OUTPUT_SMOOTHING, dry);
                 self.interpolator.push(output);
             }
             let wet = self.interpolator.frame().map(|x| T::DRIVE.decode(x));

@@ -12,6 +12,29 @@
 #include <string>
 #include <vector>
 
+// The original gain law can stop advancing at the bottom of its range.
+// Compare the level reaching the detector with its compression threshold.
+// A room return also needs the unattenuated tail and the source level.
+struct GainRecovery {
+    int quiet = -1;
+    void update(double& gain, double observed, double maximum,
+                double room = 0., double source = 0.) {
+        if (gain >= maximum || observed > 0.25) {
+            quiet = -1;
+            return;
+        }
+        if (quiet < 0 && gain <= 1.0 / 32.0) quiet = 0;
+        if (quiet < 0) return;
+        quiet = room <= 1.0 / 32768.0 ? quiet + 1 : 0;
+        if (quiet > 2048) {
+            const double gap = maximum - gain;
+            gain = gap < maximum * 1e-12 ? maximum : maximum - gap * (127.0 / 128.0);
+        } else if (source > 1.0 / 32768.0) {
+            gain += gain / 65536.0;
+        }
+    }
+};
+
 // Offline oracle for rings with an automated length. Tag each written slot
 // with the buffer span in which its lap started. At the next span boundary
 // discard writes older than the preceding span. Each case runs in a new process.
