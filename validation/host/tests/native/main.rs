@@ -10,6 +10,7 @@ mod bass;
 mod catalog;
 mod cathedral;
 mod clip_timing;
+mod clock;
 mod closed_filters;
 mod console_filters;
 mod console_history;

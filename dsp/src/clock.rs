@@ -158,9 +158,8 @@ impl Clock {
                 p.swagger * (1.0 - beat.accent)
             };
         }
-        if t.code > 0 {
-            self.beats[1].accent = p.first;
-        }
+        // Count zero still wraps to beat one. It has no downbeat accent.
+        self.beats[1].accent = if t.code == 0 { 0.0 } else { p.first };
         self.beats[1].offset = p.first_offset;
         for &(index, accent) in ACCENTS[t.code] {
             self.beats[index] = Beat {

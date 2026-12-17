@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **SoftClock, SoftClock2 and SoftClock3** clear the downbeat accent when you turn Count down to zero. The underlying pulse still follows Accents or Flavor.
+
 - **kAlienSpaceship, kCathedral5, kGuitarHall2, kStation and kWoodRoom** retire old early reflections when you move Positin. Returning to an earlier position after a long rest no longer repeats a note.
 
 - **MatrixVerb and Reverb** keep old audio out of the predelay and the modulated taps after a large room has been closed down for a long rest.

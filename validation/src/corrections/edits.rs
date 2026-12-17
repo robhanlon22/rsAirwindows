@@ -16,6 +16,7 @@ pub(super) fn for_processor(name: &str) -> impl Iterator<Item = &'static Edit> {
         signal_history(name),
         quantization(name),
         channels(name),
+        clock(name),
         timing(name),
         levels(name),
     ]
@@ -725,6 +726,22 @@ fn channels(name: &str) -> &'static [Edit] {
             (
                 "if (ratioAR > 1.0) inputSampleR = iirSampleBR+",
                 "if (ratioBR > 1.0) inputSampleR = iirSampleBR+",
+            ),
+        ],
+        _ => &[],
+    }
+}
+
+fn clock(name: &str) -> &'static [Edit] {
+    match name {
+        "SoftClock" | "SoftClock2" | "SoftClock3" => &[
+            (
+                "(beatMax*1.618033988749894)",
+                "(std::max(beatMax, 1)*1.618033988749894)",
+            ),
+            (
+                "if (beatCode > 0) beatAccent[1] = ",
+                "beatAccent[1] = (beatCode == 0) ? 0.0 : ",
             ),
         ],
         _ => &[],
