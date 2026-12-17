@@ -161,6 +161,33 @@ impl StereoSilence {
         }
     }
 
+    /// Count each side separately and flag any frame past both holds
+    /// for a stereo-linked detector. The two counts alone cannot show
+    /// whether the quiet intervals overlapped.
+    pub fn count_linked(&mut self, [left, right]: [&[f64]; 2]) -> ([usize; 2], bool) {
+        debug_assert_eq!(left.len(), right.len());
+        let mut total = [0; 2];
+        let mut linked = false;
+        for (l, r) in left
+            .chunks(HISTORY_FRAMES)
+            .zip(right.chunks(HISTORY_FRAMES))
+        {
+            // In a block this short only the leading run on either side
+            // can cross the hold. The counts start at these offsets.
+            let [left_start, right_start] = self
+                .0
+                .each_ref()
+                .map(|s| HISTORY_FRAMES.saturating_sub(s.0));
+            let [left_count, right_count] = self.count_block([l, r]);
+            total[0] += left_count;
+            total[1] += right_count;
+            let start = left_start.max(right_start);
+            let end = (left_start + left_count).min(right_start + right_count);
+            linked |= start < end;
+        }
+        (total, linked)
+    }
+
     /// Count this frame only, for controls that ramp through the block.
     #[inline]
     pub fn count_frame(&mut self, input: [f64; 2]) -> [usize; 2] {
@@ -528,6 +555,24 @@ impl<const N: usize> StereoDepth<N> {
 #[cfg(test)]
 mod tests {
     use super::{Depth, HISTORY_FRAMES, Idle, SilentFrames};
+
+    #[test]
+    fn a_linked_detector_requires_overlapping_quiet_frames() {
+        let mut right = [0.; HISTORY_FRAMES];
+        right[0] = 1.;
+        for (left, expected) in [([0., 1.], false), ([0., 0.], true)] {
+            let mut silence = super::StereoSilence::default();
+            silence.count_linked([&[0.; HISTORY_FRAMES], &right]);
+            let (counts, both) = silence.count_linked([&left, &[0.; 2]]);
+            assert_eq!(counts, [if expected { 2 } else { 1 }, 1]);
+            assert_eq!(both, expected);
+        }
+        let mut silence = super::StereoSilence::default();
+        let signal = vec![0.; HISTORY_FRAMES * 2 + 1];
+        let (counts, both) = silence.count_linked([signal.as_slice(); 2]);
+        assert_eq!(counts, [HISTORY_FRAMES + 1; 2]);
+        assert!(both);
+    }
 
     #[test]
     fn silence_counts_agree_after_the_gate_and_input_timers_diverge() {

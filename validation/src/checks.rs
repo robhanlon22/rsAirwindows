@@ -130,6 +130,52 @@ pub fn assert_depth_release<T: airwindows_dsp::Kernel<N>, const N: usize>(
     }
 }
 
+/// Drive the linked detector on the left, then measure the right
+/// channel after bypassing the compressor between brief updates.
+///
+/// # Panics
+/// Panics if the threshold index is invalid, audio is nonfinite
+/// or the prior input mutes the quiet probe.
+pub fn assert_linked_recovery<T: airwindows_dsp::Kernel<N>, const N: usize>(
+    on: [f32; N],
+    threshold: usize,
+    level: f64,
+) {
+    use airwindows_dsp::Precision;
+    let mut off = on;
+    off[threshold] = 1.;
+    for precision in [Precision::Single, Precision::Double] {
+        let mut state = T::default();
+        let mut block = |settings: &[f32; N], left: f64, right: f64, frames: usize| {
+            let mut l = [left; 1024];
+            let mut r = [right; 1024];
+            state.render(
+                precision,
+                44_100.,
+                settings,
+                &mut l[..frames],
+                &mut r[..frames],
+            );
+            assert!(
+                l[..frames]
+                    .iter()
+                    .chain(&r[..frames])
+                    .all(|v| v.is_finite())
+            );
+            r[0]
+        };
+        for _ in 0..16 {
+            block(&on, level, 0., 1024);
+        }
+        for _ in 0..8 {
+            block(&off, 0., 0., 1023);
+            block(&on, 0., 0., 1);
+        }
+        let result = block(&on, 0., 0.01, 1);
+        assert!(result > 0.01, "{precision:?} right response {result}");
+    }
+}
+
 fn bundle_directory(format: &str) -> PathBuf {
     std::env::var_os("RSAIRWINDOWS_BUNDLES")
         .map_or_else(
