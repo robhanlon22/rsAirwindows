@@ -1884,17 +1884,23 @@
       "ChimeyDeluxe",
       "ChimeyGuitar",
       "ChimeyGuitar2",
+      "ConsoleX2Channel",
+      "ConsoleX2Pre",
       "ConsoleX3",
       "ConsoleX3Mono",
       "Creature",
       "CrickBass",
+      "Density",
+      "Density2",
       "Dynamics3",
       "Dynamics3Mono",
+      "Edge",
       "FireAmp",
       "GrindAmp",
       "LeadAmp",
       "LilAmp",
       "MidAmp",
+      "MultiBandDistortion",
       "PointyDeluxe",
       "PointyDeluxe2",
       "PointyGuitar",
@@ -1905,6 +1911,7 @@
       "TapeFat",
       "XBandpass",
       "XLowpass",
+      "XNotch",
       "XRegion",
       "ZAcidLowpass",
       "ZBandpass",
@@ -2146,5 +2153,29 @@
       "AngleEQ"
     ],
     "note": "After 2,048 idle frames, the filter discards the old note before processing a new one."
+  },
+  {
+    "records": [
+      "U028"
+    ],
+    "effects": [
+      "DubSub2"
+    ],
+    "note": "With no input, less low-frequency noise reaches the bass output."
+  },
+  {
+    "records": [
+      "U049"
+    ],
+    "effects": [
+      "DubSub2",
+      "ToTape7",
+      "ToTape7Mono",
+      "ToTape8",
+      "ToTape8Mono",
+      "ToTape9",
+      "ToTape9Mono"
+    ],
+    "note": "Moving HeadFrq on a sustained note no longer produces a sudden bass thump."
   }
 ]
