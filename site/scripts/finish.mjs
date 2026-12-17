@@ -5,9 +5,10 @@ const catalog = JSON.parse(readFileSync('.cache/catalog.json', 'utf8'));
 for (const { slug, plugin, module, changes, parent } of catalog) {
   const html = readFileSync('dist/plugins/' + slug + '/index.html', 'utf8');
   assert(html.includes(plugin), 'Missing ' + plugin);
-  assert(
+  assert.equal(
     html.includes('Differences from ' + (parent ?? 'Airwindows')),
-    'Missing comparison for ' + plugin
+    changes.length > 0,
+    'Comparison section does not match the notes for ' + plugin
   );
   for (const note of changes) {
     assert(
