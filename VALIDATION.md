@@ -2,6 +2,21 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Compressor recovery and strip automation
+
+The [native compressor tests](validation/host/tests/recovery.rs) drive the two channels at −0.25 and +0.25, then play a quiet probe at ±0.00125. At 44.1 kHz the two ButterComp versions get 65,536 driven frames and 262,144 silent frames. The two channel strips get 8,192 and 16,384 with CompSpd at maximum. The table shows the magnitude of the first left sample in double precision.
+
+| Plug-in | Fresh | After silence, before | After silence, now |
+| --- | ---: | ---: | ---: |
+| ButterComp | 0.00170491 | 0.00088441 | 0.00170491 |
+| ButterComp2 | 0.00170491 | 0.00135091 | 0.00170488 |
+| CStrip | 0.00149171 | 0.00073162 | 0.00149170 |
+| CStrip2 | 0.00147679 | 0.00072430 | 0.00147679 |
+
+Both channels and both alternating gain banks must return within 0.0000001 of a fresh instance. A separate overload at ±4 with a 32,768-frame pause checks that the detector still holds gain reduction when it should. The tests compare AU and VST3 float output sample for sample and exercise VST3 double precision. The [CStrip](plugins/c_strip/src/lib.rs) and [CStrip2](plugins/c_strip2/src/lib.rs) tests also check a closed gate and a slow LowCap tail directly in the processor.
+
+The [filter test](validation/host/tests/native/idle_stages.rs) drives the strips and EQ for 1,024 frames and then alternates 1,024 bypassed frames with a one-frame return on silent input. Before the fix, reopening Bass for a full block on the 64th return produced a peak of 0.19414 in EQ and CStrip and 0.20973 in CStrip2. Across all 15 filter settings the last return now peaks below 0.0000003. The other channel, driven continuously, matches a separate instance exactly. The same sequence with the CStrip gate used to pass a 0.00125 probe below threshold after 16 returns. The gate now stays closed.
+
 ## Moving crossovers
 
 The [offline crossover test](validation/host/tests/recovery.rs) feeds a bipolar signal at ±0.125, switches all controls between opposite extremes and keeps switching after the source stops. The first 32 blocks vary from one to 1,024 frames. At 192 kHz the old SmoothEQ peaked at 314.59 during the note and still reached 105.38 after another 100 silent blocks. The corresponding peaks fell to 1.09 and below 0.000001. SmoothEQ2’s first 16 silent blocks peaked at 111.19 before the fix and 0.86 after it.

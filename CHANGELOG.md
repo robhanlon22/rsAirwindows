@@ -6,6 +6,10 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **ButterComp, ButterComp2, CStrip and CStrip2** recover on both halves of the waveform during a long silence. Turning Compress down to zero on either ButterComp now releases the previous gain reduction while you play.
+
+- **EQ, CStrip and CStrip2** let an old note fade when automation briefly brings a filter back during silence. The strips also release a bypassed compressor. CStrip’s gate can close between brief returns.
+
 - **SmoothEQ and SmoothEQ2** no longer amplify the previous note when you move the crossovers rapidly. **SmoothEQ2** also releases a held offset when you turn LMidF and BassF all the way down.
 
 - **ZBandpass2, ZHighpass2, ZLowpass2, ZNotch2 and ZRegion2** let unused filter stages fade during silence even when Poles briefly reopens them. The first stage keeps running.
