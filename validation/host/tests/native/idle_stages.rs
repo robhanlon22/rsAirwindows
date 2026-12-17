@@ -726,10 +726,21 @@ fn holt_releases_bypassed_forecasts_only_on_the_quiet_channel() {
 // A one-frame visit resets the consecutive idle timer. Reach minimum
 // depth in one frame too, then keep it there for another 1,023 frames.
 fn pulsed_filter(name: &str, rate: f64, active: &[f32], axis: usize, third: std::ops::Range<f64>) {
-    let mut p = load_small(find(name));
-    let mut reference = load_small(find(name));
     let mut bypass = active.to_vec();
     bypass[axis] = 0.0;
+    quiet_returns(name, rate, active, &bypass, 256, third);
+}
+
+fn quiet_returns(
+    name: &str,
+    rate: f64,
+    active: &[f32],
+    bypass: &[f32],
+    prime: usize,
+    third: std::ops::Range<f64>,
+) {
+    let mut p = load_small(find(name));
+    let mut reference = load_small(find(name));
     for render in [Vst3::process, Vst3::process_f32] {
         p.reset();
         reference.reset();
@@ -750,14 +761,13 @@ fn pulsed_filter(name: &str, rate: f64, active: &[f32], axis: usize, third: std:
             assert!(l[..n].iter().all(|x| x.is_finite()));
             l[..n].iter().map(|x| x.abs()).fold(0., f64::max)
         };
-        block(active, 0.125, 256);
+        block(active, 0.125, prime);
         for pulse in 1..=64 {
-            block(&bypass, 0., 1);
-            block(&bypass, 0., 1023);
+            block(bypass, 0., 1);
+            block(bypass, 0., 1023);
             let peak = block(active, 0., if pulse == 64 { 1024 } else { 1 });
             if pulse == 3 {
-                // The slow pole must keep its own tail just past the
-                // silence threshold, even when its roots are real.
+                // Check the remaining tail just beyond the silence threshold.
                 assert!(third.contains(&peak), "{name} third return {peak}");
             } else if pulse == 64 {
                 assert!(peak < 1e-5, "{name} replayed {peak}");
@@ -786,4 +796,77 @@ fn brief_pole_changes_release_the_idle_z_sections() {
     let region = [0.1, 0., 0., 1., 1.];
     pulsed_filter("ZRegion2", 44_100., &region, 3, 0.02..0.03);
     pulsed_filter("ZRegion2", 192_000., &region, 3, 0.06..0.09);
+}
+
+#[test]
+fn intermittent_strip_filters_do_not_bring_back_an_old_note() {
+    for name in ["CStrip", "CStrip2", "EQ"] {
+        let d = find(name);
+        let index = |label: &str| {
+            d.params
+                .iter()
+                .position(|p| p.name == label)
+                .expect("strip control")
+        };
+        let mut bypass: Vec<_> = d.params.iter().map(|p| p.default).collect();
+        bypass[index("BassFrq")] = 0.;
+        let cuts = if name == "CStrip2" {
+            ["LowCap", "HiCap"]
+        } else {
+            ["Hipass", "Lowpass"]
+        };
+        for label in ["Bass", "Treble", "Mid", cuts[0], cuts[1]] {
+            let mut active = bypass.clone();
+            active[index(label)] = if cuts.contains(&label) { 0.1 } else { 1. };
+            quiet_returns(name, 44_100., &active, &bypass, 1024, 2e-6..2e-4);
+        }
+    }
+}
+
+#[test]
+fn brief_returns_to_the_gate_and_compressor_do_not_hold_them_open() {
+    for (name, control) in [
+        ("CStrip", "Gate"),
+        ("CStrip", "Compres"),
+        ("CStrip2", "Compres"),
+    ] {
+        let d = find(name);
+        let mut active: Vec<_> = d.params.iter().map(|p| p.default).collect();
+        let index = d
+            .params
+            .iter()
+            .position(|p| p.name == control)
+            .expect("strip control");
+        active[index] = if control == "Gate" { 0.5 } else { 1. };
+        if control == "Compres" {
+            active[index + 1] = 1.; // CompSpd
+        }
+        let mut bypass = active.clone();
+        bypass[index] = 0.;
+        let mut p = load_small(d);
+        for render in [Vst3::process, Vst3::process_f32] {
+            p.reset();
+            let mut block = |params: &[f32], level: f64, frames: usize| {
+                let mut l = [level; 1024];
+                let mut r = [-level; 1024];
+                render(&mut p, 44_100., params, &mut l[..frames], &mut r[..frames]);
+                [l[0], r[0], l[1], r[1]]
+            };
+            let fresh = block(&active, 0.00125, 2);
+            for _ in 0..8 {
+                block(&active, 0.25, 1024);
+            }
+            for _ in 0..16 {
+                block(&bypass, 0., 1024);
+                block(&active, 0., 1);
+            }
+            let after = block(&active, 0.00125, 2);
+            for (x, y) in after.into_iter().zip(fresh) {
+                assert!(
+                    (x - y).abs() < 1e-7,
+                    "{name} {control} expected {y}, got {x}"
+                );
+            }
+        }
+    }
 }

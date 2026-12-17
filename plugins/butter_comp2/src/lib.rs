@@ -9,6 +9,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug)]
 struct State {
+    silence: airwindows_dsp::stages::StereoSilence,
     channels: [butter::Channel<2>; 2],
     bank: usize,
     previous: [f64; 2],
@@ -19,6 +20,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            silence: Default::default(),
             channels: Default::default(),
             bank: 0,
             previous: [0.0; 2],
@@ -40,18 +42,24 @@ impl Kernel<3> for State {
         let &[compress, output, wet] = params;
         let settings = butter::Settings::new(compress, math::scale(sample_rate));
         let level = f64::from(output) * 2.0;
-        for (l, r) in left.iter_mut().zip(right) {
+        self.silence.visit(left, right, |l, r, resting| {
             let dry = [
                 noise::residue(*l, &mut self.residue[0]),
                 noise::residue(*r, &mut self.residue[1]),
             ];
             let frame = std::array::from_fn(|i| {
-                self.channels[i].adaptive(dry[i], &settings, self.bank, self.previous[i]) * level
+                self.channels[i].adaptive(
+                    resting[i],
+                    dry[i],
+                    &settings,
+                    self.bank,
+                    self.previous[i],
+                ) * level
             });
             self.bank ^= 1;
             // The detector listens after the mix, before dither.
             self.previous = math::mix(dry, frame, f64::from(wet));
             [*l, *r] = self.noise.output(self.previous, precision);
-        }
+        });
     }
 }

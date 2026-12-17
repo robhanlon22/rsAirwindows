@@ -83,3 +83,119 @@ fn check_crossover_tail(d: &Metadata, unit: &AudioUnit<'_>, close_to: Option<f32
         au.close().expect("close AU");
     }
 }
+
+#[test]
+fn both_polarities_recover_after_a_long_rest() {
+    for name in ["ButterComp", "ButterComp2", "CStrip", "CStrip2"] {
+        let d = CATALOG
+            .iter()
+            .find(|d| d.name == name)
+            .expect("registered compressor");
+        let unit = AudioUnit::load(d).expect("load AU");
+        let mut vst = Vst3::with_capacity(d, 1024).expect("load VST3");
+        let mut on: Vec<_> = d.params.iter().map(|p| p.default).collect();
+        for (param, value) in d.params.iter().zip(&mut on) {
+            if matches!(param.name, "Compres" | "Compress" | "CompSpd") {
+                *value = 1.;
+            }
+        }
+        for single in [true, false] {
+            let mut au = unit.start(44_100.).expect("start AU");
+            vst.reset();
+            let render = |controls: &[f32], level: f64, n: usize| {
+                let mut l = [-level; 1024];
+                let mut r = [level; 1024];
+                if single {
+                    let (mut a, mut b) = (l, r);
+                    au.process(controls, &mut a[..n], &mut b[..n])
+                        .expect("render AU");
+                    vst.process_f32(44_100., controls, &mut l[..n], &mut r[..n]);
+                    assert_eq!(&l[..n], &a[..n], "{name} AU left");
+                    assert_eq!(&r[..n], &b[..n], "{name} AU right");
+                } else {
+                    vst.process(44_100., controls, &mut l[..n], &mut r[..n]);
+                }
+                assert!(l[..n].iter().chain(&r[..n]).all(|x| x.is_finite()));
+                [l[0], r[0], l[1], r[1]]
+            };
+            check_compression(d, &on, render);
+            au.close().expect("close AU");
+        }
+    }
+}
+fn check_compression(
+    d: &Metadata,
+    on: &[f32],
+    mut render: impl FnMut(&[f32], f64, usize) -> [f64; 4],
+) {
+    let name = d.name;
+    let butter = name.starts_with("Butter");
+    let fresh = render(on, 0.00125, 2);
+    for _ in 0..if butter { 64 } else { 8 } {
+        render(on, 0.25, 1024);
+    }
+    for _ in 0..if butter { 256 } else { 16 } {
+        render(on, 0., 1024);
+    }
+    let after = render(on, 0.00125, 2);
+    for (x, y) in after.into_iter().zip(fresh) {
+        assert!((x - y).abs() < 1e-7, "{name} expected {y}, got {x}");
+    }
+    let mut slow = on.to_vec();
+    if let Some(i) = d.params.iter().position(|p| p.name == "CompSpd") {
+        slow[i] = 0.;
+    }
+    let uncharged = render(&slow, 0.125, 2);
+    if butter {
+        for _ in 0..64 {
+            render(on, 0.25, 1024);
+        }
+        // Turning Compress down during a sustained note should
+        // release the previous reduction without a gain step.
+        let mut off = on.to_vec();
+        off[0] = 0.;
+        let first = render(&off, 0.125, 1024);
+        assert!(first[0].abs() < 0.1 && first[1].abs() < 0.1);
+        for _ in 0..5 {
+            render(&off, 0.125, 1024);
+        }
+        for x in render(&off, 0.125, 2) {
+            assert!((x.abs() - 0.125).abs() < 1e-7, "{name} at zero {x}");
+        }
+    } else if name == "CStrip" {
+        let mut closed = on.to_vec();
+        closed[7] = 0.5; // Gate
+        for _ in 0..16 {
+            render(&closed, 0.25, 1024);
+        }
+        for _ in 0..48 {
+            render(&closed, 0.001, 1024);
+        }
+        for (x, y) in render(on, 0.00125, 2).into_iter().zip(fresh) {
+            assert!((x - y).abs() < 1e-7, "gate {x} vs {y}");
+        }
+    } else if name == "CStrip2" {
+        let mut ringing = on.to_vec();
+        ringing[5] = 0.01; // LowCap
+        for _ in 0..128 {
+            render(&ringing, 0.25, 1024);
+        }
+        for _ in 0..8 {
+            for x in render(&ringing, 0., 1024) {
+                assert!((1e-5..1e-4).contains(&x.abs()), "capacitor tail {x}");
+            }
+        }
+    }
+    // At minimum strip speed a hard overload still holds
+    // substantial gain reduction after 32,768 quiet frames.
+    for _ in 0..64 {
+        render(&slow, 4., 1024);
+    }
+    for _ in 0..32 {
+        render(&slow, 0., 1024);
+    }
+    let charged = render(&slow, 0.125, 2);
+    for (x, y) in charged.into_iter().zip(uncharged) {
+        assert!(x.abs() < y.abs() * 0.75, "{name} early release {x} vs {y}");
+    }
+}
