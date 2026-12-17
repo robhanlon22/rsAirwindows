@@ -43,12 +43,15 @@ impl Kernel<5> for State {
         let balance = f64::from(mix) * 2.0;
         let dry_gain = (2.0 - balance).min(1.0);
         let wet_gain = balance.min(1.0) * balance.min(1.0);
-        for (l, r) in left.iter_mut().zip(right) {
+        let start = self.predelay.begin_block(left.len());
+        for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
             let dry = self.noise.input(*l, *r);
             // Unity regeneration would integrate the dry path's noise.
             let input = [*l, *r].map(noise::flush_tiny);
             if let Some(input) = self.sampler.accumulate(input, &clock) {
-                let delayed = self.predelay.process(input, length);
+                let delayed = self
+                    .predelay
+                    .process_at(input, length, start.wrapping_add(i));
                 let source = std::array::from_fn(|i| delayed[i] + self.previous[i]);
                 self.previous = delayed;
                 self.sampler

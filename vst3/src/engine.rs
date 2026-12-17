@@ -85,7 +85,19 @@ impl Engine {
         }
     }
 
-    pub(crate) fn setup(&mut self, rate: f64, frames: usize, latency: u32, precision: Precision) {
+    // VST3 setup belongs to the inactive component. Even after a stop,
+    // the active kernel and bypass line still belong to the old setup.
+    #[must_use]
+    pub(crate) fn setup(
+        &mut self,
+        rate: f64,
+        frames: usize,
+        latency: u32,
+        precision: Precision,
+    ) -> bool {
+        if self.active.is_some() {
+            return false;
+        }
         self.rate = rate;
         self.precision = precision;
         self.delay = DryDelay::new(latency);
@@ -93,6 +105,7 @@ impl Engine {
         self.bypassed.resize(frames, false);
         self.left.resize(frames, 0.0);
         self.right.resize(frames, 0.0);
+        true
     }
 
     pub(crate) fn activate(&mut self, desc: &Descriptor) -> bool {
@@ -236,7 +249,7 @@ mod tests {
         let state = State::new(desc);
         state.set(0, 0.875);
         let mut engine = Engine::new(desc);
-        engine.setup(48_000.0, 4, desc.latency_at(48_000.0), Precision::Double);
+        assert!(engine.setup(48_000.0, 4, desc.latency_at(48_000.0), Precision::Double));
         let mut render = || {
             assert!(!engine.render(&state, 0..4, 4));
             assert!(engine.activate(desc));
@@ -256,12 +269,12 @@ mod tests {
         let state = State::new(desc);
         state.set(state.bypass_id(), 1.0);
         let mut engine = Engine::new(desc);
-        engine.setup(
+        assert!(engine.setup(
             48_000.0,
             128,
             desc.max_latency_at(48_000.0),
             Precision::Double,
-        );
+        ));
         assert!(engine.activate(desc));
         engine.left.fill(0.75);
         engine.right.fill(-0.25);
@@ -287,7 +300,7 @@ mod tests {
             for bypass in [true, false] {
                 let state = State::new(desc);
                 let mut engine = Engine::new(desc);
-                engine.setup(48_000.0, FRAMES, 0, precision);
+                assert!(engine.setup(48_000.0, FRAMES, 0, precision));
                 assert!(engine.activate(desc));
                 let mut reference = (desc.create)();
                 // Model the native host conversion on each side of the engine.
@@ -354,7 +367,7 @@ mod tests {
         let state = State::new(desc);
         let mut engine = Engine::new(desc);
         for precision in [Precision::Single, Precision::Double] {
-            engine.setup(48_000.0, 32, 0, precision);
+            assert!(engine.setup(48_000.0, 32, 0, precision));
             assert!(engine.activate(desc));
             let mut reference = (desc.create)();
             state.set(1, 0.5);
@@ -403,6 +416,7 @@ mod tests {
             render(&params, &mut left, &mut right);
             assert_eq!(engine.left, left);
             assert_eq!(engine.right, right);
+            engine.deactivate();
         }
     }
 
@@ -414,7 +428,7 @@ mod tests {
         for precision in [Precision::Single, Precision::Double] {
             let input = [0.5, -0.25, 0.75, 0.625, -0.125, 0.5, -0.5, 0.25];
             let mut engine = Engine::new(desc);
-            engine.setup(48_000.0, input.len(), desc.latency_at(48_000.0), precision);
+            assert!(engine.setup(48_000.0, input.len(), desc.latency_at(48_000.0), precision));
             assert!(engine.activate(desc));
             engine.left.copy_from_slice(&input);
             let inverted = input.map(|x| -x);
@@ -448,7 +462,7 @@ mod tests {
         let mut engine = Engine::new(desc);
         for rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
             let latency = desc.latency_at(rate);
-            engine.setup(rate, BLOCK, latency, Precision::Double);
+            assert!(engine.setup(rate, BLOCK, latency, Precision::Double));
             assert!(engine.activate(desc));
             for impulse in [true, false] {
                 for start in (0..latency as usize + BLOCK).step_by(BLOCK) {
@@ -474,6 +488,7 @@ mod tests {
                 }
                 assert!(engine.stop());
             }
+            engine.deactivate();
         }
     }
 }

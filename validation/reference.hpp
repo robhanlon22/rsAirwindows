@@ -58,6 +58,31 @@ struct DelayHistory {
     size_t start = 0;
 };
 
+// Offline oracle for rate-compensated lines. Tag each slot with the
+// host window of its last complete lap. The active part of that lap
+// is still audible even when the tank clock stretches.
+struct CompensatedHistory {
+    explicit CompensatedHistory(size_t span) : written(span) {}
+
+    template <typename T, size_t N>
+    void record(size_t frame, int cursor, int delay, T (&left)[N], T (&right)[N]) {
+        // Every compensated tank has a maximum of 11,000 to 16,000
+        // writes. A 32,768-frame window covers a full lap at step 1.
+        const size_t group = frame / 32768;
+        if (cursor >= delay) {
+            active = (cursor == previousDelay ? cursor : delay) + 1;
+            for (int i = 0; i <= cursor; ++i) written.at(i) = group;
+        } else if (cursor + 1 >= active && written.at(cursor + 1) + 1 < group) {
+            left[cursor + 1] = right[cursor + 1] = T();
+        }
+        previousDelay = delay;
+    }
+
+    std::vector<size_t> written;
+    int active = 0;
+    int previousDelay = 0;
+};
+
 #define __audioeffect__
 using VstInt32 = int32_t;
 using VstPlugCategory = int;

@@ -1,7 +1,7 @@
 //! Five-by-five rooms with a delayed bass path, vibrato on line U and
 //! level-dependent delays around the feedback matrix.
 use super::{
-    Banks, Clock, Delay, Resampler, StereoDelay, VariableDelay, delay_banks, diffuse_five,
+    Banks, Clock, CompensatedDelay, Delay, Resampler, StereoDelay, delay_banks, diffuse_five,
     reset_banks,
 };
 use crate::{Kernel, Precision, noise, pear::Pole, propagation::Discontinuity};
@@ -96,8 +96,6 @@ impl Vibrato {
 
 #[derive(Debug)]
 struct Channel {
-    predelay: VariableDelay<f64>,
-    bass_delay: VariableDelay<f64>,
     bass_in: Bass,
     bass_out: Bass,
     vibrato: Vibrato,
@@ -110,8 +108,6 @@ struct Channel {
 impl Channel {
     fn new(phase: f64) -> Self {
         Self {
-            predelay: VariableDelay::new(PREDELAY),
-            bass_delay: VariableDelay::new(BASS_DELAY),
             bass_in: Default::default(),
             bass_out: Default::default(),
             vibrato: Vibrato::new(phase),
@@ -123,8 +119,6 @@ impl Channel {
     }
 
     fn reset(&mut self, phase: f64) {
-        self.predelay.reset();
-        self.bass_delay.reset();
         self.bass_in = Default::default();
         self.bass_out = Default::default();
         self.vibrato = Vibrato::new(phase);
@@ -132,13 +126,6 @@ impl Channel {
         self.filters = Default::default();
         self.delays = Default::default();
         self.output = Default::default();
-    }
-
-    fn excite<P: Profile>(&mut self, input: f64, tuning: &Tuning) -> Row {
-        let signal = self.predelay.push(input, tuning.predelay);
-        let bass = self.bass_in.extract(signal * P::INPUT_BASS) * 16.0;
-        let send = signal - bass + self.bass_delay.push(bass, tuning.bass_delay) * 2.0;
-        self.feedback.map(|sample| send + sample * tuning.regen)
     }
 
     fn feedback<P: Profile>(&mut self, row: Row, tuning: &Tuning) {
@@ -163,9 +150,12 @@ struct Tuning {
 
 #[derive(Debug)]
 pub struct Hall<P> {
+    predelay: CompensatedDelay<Frame>,
+    bass_delay: CompensatedDelay<Frame>,
     banks: Banks<5>,
     channels: [Channel; 2],
     sampler: Resampler,
+    frames: usize,
     damping: Option<f64>,
     noise: noise::Stereo,
     profile: std::marker::PhantomData<P>,
@@ -174,9 +164,12 @@ pub struct Hall<P> {
 impl<P: Profile> Default for Hall<P> {
     fn default() -> Self {
         Self {
+            predelay: CompensatedDelay::new(PREDELAY),
+            bass_delay: CompensatedDelay::new(BASS_DELAY),
             banks: delay_banks(P::LENGTHS),
             channels: [Channel::new(0.0), Channel::new(std::f64::consts::FRAC_PI_4)],
             sampler: Default::default(),
+            frames: 0,
             damping: None,
             noise: Default::default(),
             profile: std::marker::PhantomData,
@@ -185,11 +178,26 @@ impl<P: Profile> Default for Hall<P> {
 }
 
 impl<P: Profile> Hall<P> {
-    fn reflect(&mut self, input: Frame, tuning: &Tuning) -> Frame {
+    fn excite(&mut self, input: Frame, tuning: &Tuning, frame: usize) -> Frame {
+        let signal = self.predelay.push(input, tuning.predelay, frame);
+        let bass = array::from_fn(|ch| {
+            self.channels[ch]
+                .bass_in
+                .extract(signal[ch] * P::INPUT_BASS)
+                * 16.
+        });
+        let late = self.bass_delay.push(bass, tuning.bass_delay, frame);
+        array::from_fn(|ch| signal[ch] - bass[ch] + late[ch] * 2.)
+    }
+
+    fn reflect(&mut self, input: Frame, tuning: &Tuning, frame: usize) -> Frame {
+        let send = self.excite(input, tuning, frame);
         let seeds = [self.noise.left, self.noise.right];
         let taps: [Row; 2] = array::from_fn(|ch| {
             let channel = &mut self.channels[ch];
-            let mut row = channel.excite::<P>(input[ch], tuning);
+            let mut row = channel
+                .feedback
+                .map(|sample| send[ch] + sample * tuning.regen);
             for (stage, lines) in self.banks[ch].iter_mut().enumerate() {
                 if stage > 0 {
                     row = diffuse_five(row);
@@ -223,10 +231,13 @@ impl<P: Profile> Hall<P> {
 
 impl<P: Profile> Kernel<5> for Hall<P> {
     fn reset(&mut self) {
+        self.predelay.reset();
+        self.bass_delay.reset();
         reset_banks(&mut self.banks);
         self.channels[0].reset(0.0);
         self.channels[1].reset(std::f64::consts::FRAC_PI_4);
         self.sampler = Default::default();
+        self.frames = 0;
         self.damping = None;
         self.noise = Default::default();
     }
@@ -256,7 +267,9 @@ impl<P: Profile> Kernel<5> for Hall<P> {
         let mix = f64::from(mix) * 2.0;
         let dry = (2.0 - mix).clamp(0.0, 1.0);
         let wet = if mix > 1.0 { 1.0 } else { mix * mix };
-        for (l, r) in left.iter_mut().zip(right) {
+        let start = self.frames;
+        self.frames = self.frames.wrapping_add(left.len());
+        for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
             let original = self.noise.input(*l, *r);
             if let Some(input) = self.sampler.accumulate(original, &clock) {
                 // Switching the predictor between tracking and smoothing
@@ -266,7 +279,7 @@ impl<P: Profile> Kernel<5> for Hall<P> {
                     tuning.damping = target.clamp(tuning.damping - 0.005, tuning.damping + 0.005);
                 }
                 self.damping = Some(tuning.damping);
-                let response = self.reflect(input, &tuning);
+                let response = self.reflect(input, &tuning, start.wrapping_add(i + 1));
                 self.sampler.push(response);
             }
             let output = self.sampler.interpolate(&clock, 0.125);

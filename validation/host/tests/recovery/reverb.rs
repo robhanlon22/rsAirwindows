@@ -145,6 +145,75 @@ fn check_plate_predelay(host: &mut Offline<'_>) {
     assert!(old < 1e-6, "{name} predelay returned {old}");
 }
 
+// Lower DeRez after the hit has reached a predelay slot above
+// the new length. Slow and then sparsely advance the tank clock.
+// Subtract the same run without a hit to cancel the noise guards.
+fn check_slow_predelay<const N: usize>(host: &mut Offline<'_>, open: [f32; N], index: usize) {
+    let name = host.desc.name;
+    let mut slow = open;
+    slow[index] = 0.;
+    let mut run = |hit, gap: usize, sparse| {
+        host.reset();
+        let mut l = [0.; 399];
+        l[198] = hit;
+        host.render(&open, &mut l, &mut [0.; 399]);
+        let mut rest = |settings: &[f32], frames: usize| {
+            for start in (0..frames).step_by(1024) {
+                let n = (frames - start).min(1024);
+                host.render(settings, &mut [0.; 1024][..n], &mut [0.; 1024][..n]);
+            }
+        };
+        rest(&slow, 1);
+        rest(&slow, gap - 1);
+        if sparse {
+            // One full-speed frame per 2,000 keeps the write head
+            // moving in the long line without a wrap until after the read.
+            for _ in 0..100 {
+                rest(&slow, 1);
+                rest(&slow, 1998);
+                rest(&open, 1);
+            }
+        }
+        rest(&open, 1);
+        let mut result = Vec::with_capacity(128 * 1024);
+        for _ in 0..64 {
+            let mut l = [0.; 1024];
+            let mut r = l;
+            host.render(&open, &mut l, &mut r);
+            result.extend(l);
+            result.extend(r);
+        }
+        result
+    };
+    for (gap, sparse) in [
+        (300, false),
+        (131_072, false),
+        (2_001, true),
+        (18_009, true),
+        (20_010, true),
+    ] {
+        let peak = run(0.125, gap, sparse)
+            .into_iter()
+            .zip(run(0., gap, sparse))
+            .map(|(a, b)| (a - b).abs())
+            .fold(0., f64::max);
+        if gap == 300 {
+            assert!(peak > 1e-4, "{name} lost a recent hit");
+        } else {
+            assert!(peak < 1e-6, "{name} returned {peak} after {gap} frames");
+        }
+    }
+}
+
+#[test]
+fn early_reflections_keep_a_recent_predelay_through_clock_changes() {
+    for name in ["kBeyond", "kCathedral4", "kCosmos"] {
+        check_rates(name, &[44_100.], |host| {
+            check_slow_predelay(host, [0., 1., 1., 1., 1., 1.], 1);
+        });
+    }
+}
+
 #[test]
 fn modulated_plates_retain_recent_hits_and_retire_abandoned_delay_slots() {
     for name in ["kPlate140", "kPlate240"] {
@@ -152,6 +221,7 @@ fn modulated_plates_retain_recent_hits_and_retire_abandoned_delay_slots() {
             check_plate_predelay(host);
             assert!(plate_return(host, true, 8192) > 0.005, "{name}");
             check_plate_bias(host);
+            check_slow_predelay(host, [1., 0., 1., 1., 1.], 2);
             let old = plate_return(host, true, 192 * 1024);
             assert!(old < 1e-6, "{name} bass returned {old}");
         });
@@ -200,6 +270,7 @@ fn hall_predictors_do_not_build_a_tone_from_silence() {
                     assert!(l.into_iter().chain(r).all(|x| x.abs() < 1e-5), "{name}");
                 }
             }
+            check_slow_predelay(host, [0.5, 0., 1., 1., 1.], 2);
         });
     }
 }
@@ -273,6 +344,7 @@ fn check_sustain(host: &mut Offline<'_>, controls: &mut [f32]) {
 fn sustaining_coats_keep_the_hit_and_reject_input_bias() {
     check_rates("CreamCoat", &[44_100.], |host| {
         check_sustain(host, &mut [0., 1., 1., 0., 1.]);
+        check_slow_predelay(host, [0., 0., 1., 1., 1.], 2);
     });
     check_rates("CrunchCoat", &[44_100.], |host| {
         check_sustain(host, &mut [0., 1., 1., 1.]);

@@ -255,12 +255,14 @@ impl IAudioProcessorTrait for Processor {
             return kResultFalse;
         };
         let latency = self.desc.max_latency_at(setup.sampleRate);
-        engine.setup(
+        if !engine.setup(
             setup.sampleRate,
             setup.maxSamplesPerBlock as usize,
             latency,
             precision,
-        );
+        ) {
+            return kResultFalse;
+        }
         self.sample_rate
             .store(setup.sampleRate.to_bits(), Ordering::Relaxed);
         kResultOk
@@ -545,6 +547,20 @@ mod tests {
                 assert_eq!(processor.activateBus(audio, outs, 0, 1), kResultOk);
             }
             assert_eq!(processor.setActive(1), kResultOk);
+            // An active instance keeps its rate, precision and capacity even
+            // before setProcessing. Deactivation permits the next setup.
+            let mut change = ProcessSetup {
+                sampleRate: 192_000.0,
+                symbolicSampleSize: data.symbolicSampleSize,
+                maxSamplesPerBlock: 1,
+                ..setup
+            };
+            assert_eq!(processor.setupProcessing(&raw mut change), kResultFalse);
+            assert_eq!(
+                processor.sample_rate.load(Ordering::Relaxed),
+                48_000_f64.to_bits()
+            );
+            assert_eq!(processor.engine.try_borrow().unwrap().left.len(), 4);
             assert_eq!(processor.process(&raw mut data), kInvalidArgument);
             assert_eq!(left, [0.25, 0.5, 0.75, 1.0]);
             assert_eq!(processor.setActive(0), kResultOk);

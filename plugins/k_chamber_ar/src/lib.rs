@@ -33,6 +33,8 @@ struct Predelay {
     frames: Box<[[f64; 2]]>,
     previous: [f64; 2],
     position: f64,
+    lap: usize,
+    readable: usize,
 }
 
 impl Default for Predelay {
@@ -41,18 +43,28 @@ impl Default for Predelay {
             frames: vec![[0.0; 2]; MAX_PREDELAY].into_boxed_slice(),
             previous: [0.0; 2],
             position: 0.0,
+            lap: 0,
+            readable: 0,
         }
     }
 }
 
 impl Predelay {
     fn reset(&mut self) {
-        self.frames.fill([0.0; 2]);
+        // The first trip after reset writes every crossed slot and
+        // returns silence. No need to clear the whole tape at once.
+        self.lap = 0;
+        self.readable = 0;
         self.previous = [0.0; 2];
         self.position = 0.0;
     }
 
     fn process(&mut self, input: [f64; 2], speed: f64, length: usize) -> [f64; 2] {
+        // A shorter rate takes effect only as the descending head
+        // crosses zero. The previous lap wrote exactly its own prefix.
+        if self.position < speed {
+            self.readable = std::mem::replace(&mut self.lap, length);
+        }
         let crossed = airwindows_dsp::delay::retreat(&mut self.position, speed, length);
         let increment = [
             (input[0] - self.previous[0]) / speed,
@@ -66,7 +78,12 @@ impl Predelay {
             self.previous[1] += increment[1];
         }
         self.previous = input;
-        self.frames[self.position as usize]
+        let read = self.position as usize;
+        if read < self.readable {
+            self.frames[read]
+        } else {
+            [0.; 2]
+        }
     }
 }
 
@@ -304,9 +321,59 @@ mod tests {
     }
 
     #[test]
+    fn a_longer_lap_keeps_the_last_echo_but_cannot_replay_an_older_one() {
+        let hit = [0.5, -0.5];
+        for shorter_laps in [0, 1, 3] {
+            let mut delay = Predelay::default();
+            delay.process(hit, 1., 64_000);
+            for _ in 1..64_000 {
+                delay.process([0.; 2], 1., 64_000);
+            }
+            for _ in 0..shorter_laps * 44_100 {
+                delay.process([0.; 2], 1., 44_100);
+            }
+            let expected = if shorter_laps == 0 { hit } else { [0.; 2] };
+            assert_eq!(delay.process([0.; 2], 1., 64_000), expected);
+        }
+    }
+
+    #[test]
+    fn reset_masks_the_old_lap_at_every_speed() {
+        let mut delay = Predelay::default();
+        delay.frames.fill([0.5, -0.5]);
+        delay.process([0.25; 2], 1., 64_000);
+        delay.reset();
+        let mut fresh = Predelay::default();
+        for i in 0..8_192 {
+            let speed = [1., 4.25, 81., 1.125][i % 4];
+            let length = if i % 700 < 350 { 44_100 } else { 64_000 };
+            let input = [i as f64 / 8192.; 2];
+            assert_eq!(
+                delay.process(input, speed, length),
+                fresh.process(input, speed, length)
+            );
+        }
+    }
+
+    #[test]
+    fn a_longer_lap_still_reads_the_previous_shorter_lap() {
+        let hit = [0.5, -0.5];
+        let mut delay = Predelay::default();
+        delay.process(hit, 1., 44_100);
+        for _ in 1..44_100 {
+            delay.process([0.; 2], 1., 44_100);
+        }
+        for _ in 0..19_900 {
+            assert_eq!(delay.process([0.; 2], 1., 64_000), [0.; 2]);
+        }
+        assert_eq!(delay.process([0.; 2], 1., 64_000), hit);
+    }
+
+    #[test]
     fn a_fraction_just_before_wrap_reaches_the_last_slot() {
         let mut delay = Predelay {
             position: 1.0_f64.next_down(),
+            lap: 44_100,
             ..Predelay::default()
         };
         delay.frames[44_099] = [0.5, -0.5];

@@ -7,7 +7,7 @@ use crate::{
     linked::curve::Follower,
     math, noise,
     resample::Interpolator,
-    reverb::{self, Clock, Resampler, VariableDelay, diffuse_five},
+    reverb::{self, Clock, CompensatedDelay, Resampler, VariableDelay, diffuse_five},
 };
 use std::{array, marker::PhantomData};
 
@@ -411,19 +411,19 @@ const MODULATED_PREDELAY: usize = 16000;
 
 #[derive(Debug)]
 struct BassDelay {
-    predelay: VariableDelay<Frame>,
+    predelay: CompensatedDelay<Frame>,
     previous: Frame,
     sub: [[f64; 3]; 2],
-    delay: VariableDelay<Frame>,
+    delay: CompensatedDelay<Frame>,
 }
 
 impl BassDelay {
     fn new(length: usize) -> Self {
         Self {
-            predelay: VariableDelay::new(MODULATED_PREDELAY),
+            predelay: CompensatedDelay::new(MODULATED_PREDELAY),
             previous: [0.0; 2],
             sub: [[0.0; 3]; 2],
-            delay: VariableDelay::new(length),
+            delay: CompensatedDelay::new(length),
         }
     }
 
@@ -437,14 +437,14 @@ impl BassDelay {
     /// Remove the bass from the full-range signal and add it back later at
     /// double level. Limit the filter gain so an overload cannot leave the
     /// bass history growing even after the input goes silent.
-    fn process(&mut self, input: Frame, predelay: usize, bass_delay: usize) -> Frame {
-        let delayed = self.predelay.push(input, predelay);
+    fn process(&mut self, input: Frame, predelay: usize, bass_delay: usize, frame: usize) -> Frame {
+        let delayed = self.predelay.push(input, predelay, frame);
         let previous = std::mem::replace(&mut self.previous, delayed);
         let average: Frame = array::from_fn(|ch| (delayed[ch] + previous[ch]) * 0.125);
         let bass = array::from_fn(|ch| {
             -crate::bass::extract(average[ch] * 0.00187, &mut self.sub[ch]) * 16.0
         });
-        let late = self.delay.push(bass, bass_delay);
+        let late = self.delay.push(bass, bass_delay, frame);
         array::from_fn(|ch| average[ch] - bass[ch] + late[ch] * 2.0)
     }
 }
@@ -525,6 +525,7 @@ impl Feedback {
 #[derive(Debug)]
 pub struct Modulated<T> {
     sampler: Resampler,
+    frames: usize,
     input: BassDelay,
     tank: Tank,
     vibrato: Vibrato,
@@ -537,6 +538,7 @@ impl<T: ModulatedTuning> Default for Modulated<T> {
     fn default() -> Self {
         Self {
             sampler: Resampler::default(),
+            frames: 0,
             input: BassDelay::new(T::BASS_DELAY),
             tank: Tank::new(T::TAIL),
             vibrato: Vibrato::default(),
@@ -579,6 +581,7 @@ impl<T: ModulatedTuning> Modulated<T> {
 impl<T: ModulatedTuning> Kernel<5> for Modulated<T> {
     fn reset(&mut self) {
         self.sampler = Resampler::default();
+        self.frames = 0;
         self.input.reset();
         self.tank.reset();
         self.vibrato = Vibrato::default();
@@ -601,11 +604,15 @@ impl<T: ModulatedTuning> Kernel<5> for Modulated<T> {
         let bass_delay = (T::BASS_DELAY as f64 * clock.step) as usize;
         let mut mix = Mix::new(wet);
         mix.wet *= mix.wet;
-        for (l, r) in left.iter_mut().zip(right) {
+        let start = self.frames;
+        self.frames = self.frames.wrapping_add(left.len());
+        for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
             let dry = self.noise.input(*l, *r);
             let padded = dry.map(|x| x * f64::from(pad));
             if let Some(input) = self.sampler.accumulate(padded, &clock) {
-                let delayed = self.input.process(input, predelay, bass_delay);
+                let delayed =
+                    self.input
+                        .process(input, predelay, bass_delay, start.wrapping_add(i + 1));
                 let output = self.process_tank(delayed, &decay);
                 self.sampler.push(output);
             }
@@ -645,18 +652,39 @@ mod tests {
         let mut bass = BassDelay::new(16);
         for i in 0..16 {
             let input = if i == 10 { 0.125 } else { 0.0 };
-            bass.process([input, -input], 1, 16);
+            bass.process([input, -input], 1, 16, i + 1);
         }
-        for _ in 0..512 {
-            bass.process([0.0; 2], 1, 8);
+        for i in 0..512 {
+            bass.process([0.0; 2], 1, 8, 17 + i);
         }
-        for _ in 0..32 {
-            let output = bass.process([0.0; 2], 1, 16);
+        for i in 0..32 {
+            let output = bass.process([0.0; 2], 1, 16, 529 + i);
             assert!(
                 output.into_iter().all(|sample| sample.abs() < 1e-8),
                 "{output:?}"
             );
         }
+    }
+
+    #[test]
+    fn recency_of_the_bass_tap_depends_on_host_time() {
+        let peak = |spacing| {
+            let mut line = BassDelay::new(16_000);
+            let mut frame = 0;
+            let mut tick = |delta, length, input| {
+                frame += delta;
+                line.process([input, -input], 0, length, frame)[0].abs()
+            };
+            for i in 0..200 {
+                tick(2, 16_000, if i == 99 { 0.125 } else { 0. });
+            }
+            for _ in 0..65 {
+                tick(spacing, 8, 0.);
+            }
+            (0..256).map(|_| tick(2, 16_000, 0.)).fold(0., f64::max)
+        };
+        assert!(peak(2) > 0.001);
+        assert!(peak(2_001) < 1e-8);
     }
 
     #[test]
@@ -666,7 +694,7 @@ mod tests {
         // input, which made the old filter diverge within a few dozen ticks.
         for i in 0..1024 {
             let input = if i < 512 { 4.0 * 2048.0 } else { 0.0 };
-            let output = bass.process([input, -input], 0, 8);
+            let output = bass.process([input, -input], 0, 8, i + 1);
             assert!(output.into_iter().all(f64::is_finite));
             assert!(bass.sub.iter().flatten().all(|x| x.is_finite()));
         }

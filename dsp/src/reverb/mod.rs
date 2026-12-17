@@ -23,6 +23,7 @@ pub mod wide;
 use std::array;
 
 pub use delay::{Delay, ReverseAllpass, StereoDelay, reverse_index};
+pub(crate) use history::CompensatedDelay;
 pub use history::{RoomHistory, VariableDelay};
 
 /// Delay lengths for stages A through Z in MV, PocketVerbs and NonlinearSpace.

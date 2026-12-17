@@ -53,10 +53,8 @@ impl Kernel<2> for State {
                 self.feedback = feedback;
                 self.interpolation.push(room);
             }
-            let mut wet = self.bass.subtract(self.interpolation.frame(), sub_rate);
-            if period > 1 {
-                wet = self.tail.process(wet);
-            }
+            let wet = self.bass.subtract(self.interpolation.frame(), sub_rate);
+            let wet = self.tail.smooth_interpolated(wet, period);
             [*l, *r] = self.noise.output(mix.mix(wet, dry), precision);
         }
     }

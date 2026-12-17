@@ -35,6 +35,17 @@ fn block_sizes(rate: u32, tail_blocks: usize) -> Vec<u32> {
     blocks
 }
 
+// In these rooms the predelay length changes along with the tank
+// rate. Leave the 96 kHz automation intact. The plates already
+// have a separate length test at 48 kHz.
+fn slow_tank(prefix: &str, rate: u32) -> Option<u16> {
+    match (prefix, rate) {
+        ("hall", 48_000) | ("modplate", 132_300) => Some(2),
+        ("beyond" | "reflections", 48_000) => Some(1),
+        _ => None,
+    }
+}
+
 fn parameter_value(prefix: &str, rate: u32, block: u16, p: u16, fixed: &[f32]) -> f32 {
     match rate {
         48_000 if prefix == "cathedral" => 1.,
@@ -179,7 +190,14 @@ fn input_sample(prefix: &str, rate: u32, block: u16, i: u32, channel: u32) -> f6
         }
         _ if prefix == "type" && rate == 48_000 => f64::from(i == 2414 && channel == 1) * 0.125,
         _ if prefix == "space" && rate == 48_000 => f64::from(i == 2 && channel == 0),
-        _ if prefix == "plate" && rate == 48_000 => f64::from(i == 0 && channel == 0),
+        // The first hit must expire. The second confirms that the
+        // reopened wet path is still passing new notes.
+        _ if slow_tank(prefix, rate).is_some() => {
+            f64::from(matches!(i, 4096 | 135_193) && channel == 0) * 0.125
+        }
+        _ if matches!(prefix, "plate" | "modplate") && rate == 48_000 => {
+            f64::from(i == 0 && channel == 0)
+        }
         // Two overloads reach the delay bank and the dry feedback control.
         _ if rate == 48_000 && matches!(prefix, "infinity" | "infinity2") => match (i, channel) {
             (0, 0) | (129, 1) => 8.,
@@ -252,10 +270,19 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
     for (case, rate) in RATES.into_iter().enumerate() {
         // Feed one hit at minimum predelay, wait beyond two complete
         // storage spans and open the line for another 36,864 frames.
-        let plate = prefix == "plate" && rate == 48_000;
+        let plate = matches!(prefix, "plate" | "modplate") && rate == 48_000;
+        let derez = slow_tank(prefix, rate);
         let blocks = if plate {
             let mut blocks = vec![1];
             blocks.extend(std::iter::repeat_n(2048, 64 + 18));
+            blocks
+        } else if derez.is_some() {
+            // First move a hit beyond the shortened delay, then slow
+            // the clock for four windows and reopen for one full lap.
+            let mut blocks = vec![2048, 2048, 24, 1];
+            blocks.extend(std::iter::repeat_n(2048, 64));
+            blocks.push(1);
+            blocks.extend(std::iter::repeat_n(2048, 32));
             blocks
         } else if prefix == "cathedral" && rate == 48_000 {
             // Bring in a new note before the tail has fallen silent.
@@ -285,7 +312,22 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
         for (block, &frames) in (0_u16..32).cycle().zip(&blocks) {
             writer.write_all(&frames.to_le_bytes())?;
             for p in 0_u16..64 {
-                let value = if plate {
+                let value = if let Some(resolution) = derez {
+                    match p {
+                        // Use the minimum tank step without making upstream
+                        // convert the reciprocal of zero to an integer.
+                        _ if p == resolution => {
+                            if (4_120..135_193).contains(&sample) {
+                                0.0001
+                            } else {
+                                1.
+                            }
+                        }
+                        0 => f32::from(prefix == "modplate"),
+                        1 => 0.,
+                        _ => 1.,
+                    }
+                } else if plate {
                     match p {
                         1 => 0.,
                         3 => f32::from(sample > 128 * 1024),
@@ -403,8 +445,7 @@ fn write_vst(
         b"}\n#undef __Gain_H\n#undef THREEBYTHREE\n#undef FOURBYFOUR\n#undef SIXBYSIX\n",
     )?;
     let signal = match name {
-        "kAlienSpaceship" | "kStation" | "kCathedral4" | "kCathedral5" | "kCosmos"
-        | "VerbSixes" => "tail",
+        "kAlienSpaceship" | "kStation" | "kCathedral5" | "VerbSixes" => "tail",
         "NonlinearSpace" => "space",
         "Biquad2" => "type",
         "curve" | "Recurve" => "curve",
@@ -414,7 +455,11 @@ fn write_vst(
         "SubTight" => "bass",
         "SoftClock" | "SoftClock2" | "SoftClock3" => "clock",
         "BrightAmbience3" => "cluster",
-        "kPlateA" | "kPlateB" | "kPlateC" | "kPlateD" | "kPlate140" | "kPlate240" => "plate",
+        "kPlateA" | "kPlateB" | "kPlateC" | "kPlateD" => "plate",
+        "kPlate140" | "kPlate240" => "modplate",
+        "kCathedral4" | "kCosmos" => "reflections",
+        "kBeyond" => "beyond",
+        "CreamCoat" | "kCathedral3" | "kGuitarHall" => "hall",
         "Infinity" => "infinity",
         "Infinity2" => "infinity2",
         "Echojam" => "echojam",
@@ -563,6 +608,7 @@ fn main() -> io::Result<()> {
     write_signals(&target, "signals", 0, &[])?;
     // kAlienSpaceship's second stage starts later than the ordinary test ends.
     write_signals(&target, "tail", 16, &[])?;
+    write_signals(&target, "reflections", 16, &[])?;
     write_signals(&target, "space", 16, &[])?;
     write_signals(&target, "type", 0, &[])?;
     // Run past the default first beat at 44.1 kHz. A 13-way division
@@ -572,6 +618,9 @@ fn main() -> io::Result<()> {
     write_signals(&target, "cluster", 0, &[])?;
     for prefix in [
         "plate",
+        "modplate",
+        "beyond",
+        "hall",
         "cathedral",
         "curve",
         "smooth",

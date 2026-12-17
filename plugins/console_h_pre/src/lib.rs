@@ -71,3 +71,14 @@ impl Kernel<25> for State {
         }
     }
 }
+
+#[test]
+fn rate_changes_let_an_impulse_die_away() {
+    use airwindows_validation::checks::assert_rate_decay;
+    let mut controls = std::array::from_fn(|i| DESCRIPTOR.params[i].default);
+    controls[2..5].copy_from_slice(&[0., 1., 0.]);
+    // Excite the 4 kHz and 200 Hz crossovers separately.
+    for (low, high) in [(2, 11), (50, 211)] {
+        assert_rate_decay::<State, _>(&controls, [(44_100, low), (192_000, high)], 1e-6);
+    }
+}

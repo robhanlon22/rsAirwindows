@@ -203,6 +203,12 @@ fn render(
         assert_eq!(processor.getLatencySamples(), latency, "{setting:?}");
         assert_eq!(component.setActive(1), kResultOk);
         assert_eq!(processor.setProcessing(1), kResultOk);
+
+        // A new setup requires deactivation. Exercise the signed binary,
+        // then check that it still renders with the original setup.
+        setup.sampleRate = if rate == 44_100. { 192_000. } else { 44_100. };
+        setup.maxSamplesPerBlock = 1;
+        assert_eq!(processor.setupProcessing(&raw mut setup), kResultFalse);
     }
 
     compare(&processor, desc, rate, format, &params, latency as usize);
@@ -211,6 +217,7 @@ fn render(
     unsafe {
         assert_eq!(processor.getLatencySamples(), latency, "{setting:?}");
         assert_eq!(processor.setProcessing(0), kResultOk);
+        assert_eq!(processor.setupProcessing(&raw mut setup), kResultFalse);
         assert_eq!(component.setActive(0), kResultOk);
     }
 }
