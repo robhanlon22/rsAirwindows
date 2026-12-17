@@ -1,0 +1,2150 @@
+[
+  {
+    "records": [
+      "U002"
+    ],
+    "effects": [
+      "RawGlitters",
+      "RawTimbers",
+      "StudioTan"
+    ],
+    "note": "Changing word length keeps pending audio at its original level, avoiding a spike."
+  },
+  {
+    "records": [
+      "U003"
+    ],
+    "effects": [
+      "StudioTan"
+    ],
+    "note": "The quantizer starts with zero error and measures its error against the unshaped sample."
+  },
+  {
+    "records": [
+      "U004"
+    ],
+    "effects": [
+      "StudioTan"
+    ],
+    "note": "Switching modes keeps the same one-sample delay."
+  },
+  {
+    "records": [
+      "U005"
+    ],
+    "effects": [
+      "Ditherbox"
+    ],
+    "note": "Paul mode takes separate random draws for the input and envelope."
+  },
+  {
+    "records": [
+      "U006"
+    ],
+    "effects": [
+      "Ditherbox",
+      "Monitoring",
+      "Monitoring2",
+      "Monitoring3"
+    ],
+    "note": "Changing listening modes clears old filter audio that could click on re-entry."
+  },
+  {
+    "records": [
+      "U007"
+    ],
+    "effects": [
+      "Monitoring",
+      "Monitoring2",
+      "Monitoring3"
+    ],
+    "note": "Slew mode measures the change between consecutive input samples."
+  },
+  {
+    "records": [
+      "U008"
+    ],
+    "effects": [
+      "DeCrackle"
+    ],
+    "note": "Moving Window keeps playback in place, so beats no longer skip or repeat."
+  },
+  {
+    "records": [
+      "U009"
+    ],
+    "effects": [
+      "DeCrackle"
+    ],
+    "note": "The fade completes even at maximum Window."
+  },
+  {
+    "records": [
+      "U010"
+    ],
+    "effects": [
+      "DeCrackle"
+    ],
+    "note": "Surface responds to negative peaks as well as positive ones."
+  },
+  {
+    "records": [
+      "U011"
+    ],
+    "effects": [
+      "BezEQ2",
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "ConsoleX2Channel",
+      "ConsoleX2Pre",
+      "ConsoleXBuss",
+      "ConsoleXChannel",
+      "ConsoleXPre",
+      "Discontapeity",
+      "Discontinuity",
+      "Disintegrate",
+      "Distance",
+      "Distance3",
+      "kCathedral3",
+      "kGuitarHall"
+    ],
+    "note": "A drive change no longer boosts the audio already stored in the delay, reducing jumps during automation."
+  },
+  {
+    "records": [
+      "U012"
+    ],
+    "effects": [
+      "ADClip8",
+      "ADClip9"
+    ],
+    "note": "Pending peaks keep the settings they entered with when you automate the clipper."
+  },
+  {
+    "records": [
+      "U013"
+    ],
+    "effects": [
+      "ADClip9"
+    ],
+    "note": "Low Noise settings no longer lift quiet samples as far."
+  },
+  {
+    "records": [
+      "U014"
+    ],
+    "effects": [
+      "PurestFade",
+      "PurestGain",
+      "TakeCare"
+    ],
+    "note": "Smoothing reaches its target instead of stalling near unity or leaving a tiny residual at zero."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "PurestFade",
+      "PurestGain"
+    ],
+    "note": "A fully muted 32-bit output stays silent without added dither."
+  },
+  {
+    "records": [
+      "U016"
+    ],
+    "effects": [
+      "LRConvolve",
+      "LRConvolve2",
+      "LRConvolve3",
+      "RingModulator",
+      "RingModulatorMono",
+      "SquareRoot",
+      "SweetWide"
+    ],
+    "note": "The square-root stage no longer turns tiny noise on a silent input into audible hiss."
+  },
+  {
+    "records": [
+      "U018"
+    ],
+    "effects": [
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "DeRez",
+      "DeRez2",
+      "HipCrush",
+      "Pockey"
+    ],
+    "note": "The quantizer no longer turns the tiny noise added to silent inputs into a sustained signal."
+  },
+  {
+    "records": [
+      "U020"
+    ],
+    "effects": [
+      "Pop2"
+    ],
+    "note": "The dry path follows the clipper by one sample, even when returning from full wet."
+  },
+  {
+    "records": [
+      "U021"
+    ],
+    "effects": [
+      "ADClip7",
+      "BrassRider",
+      "BrightAmbience",
+      "BussColors4",
+      "Cabs",
+      "Desk4",
+      "Logical4",
+      "Melt",
+      "NodeDither",
+      "PowerSag",
+      "PurestEcho",
+      "TapeDelay",
+      "TapeFat",
+      "TransDesk",
+      "TubeDesk"
+    ],
+    "note": "The circular buffer keeps every sample at the wrap, so a transient there gets the same treatment as any other."
+  },
+  {
+    "records": [
+      "U023"
+    ],
+    "effects": [
+      "AngleFilter",
+      "Capacitor",
+      "Capacitor2",
+      "ChimeyGuitar",
+      "Console6Channel",
+      "Console8BussOut",
+      "Console8ChannelOut",
+      "Console8LiteBuss",
+      "Console8LiteChannel",
+      "Console8SubOut",
+      "Console9Buss",
+      "Console9BussMono",
+      "Console9Channel",
+      "Console9ChannelMono",
+      "ConsoleHBuss",
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "ConsoleLABuss",
+      "ConsoleLAChannel",
+      "ConsoleMCBuss",
+      "ConsoleMCChannel",
+      "ConsoleMDBuss",
+      "ConsoleMDChannel",
+      "ConsoleR",
+      "ConsoleRMono",
+      "ConsoleX2Buss",
+      "ConsoleX2Channel",
+      "ConsoleX2Pre",
+      "ConsoleX3",
+      "ConsoleX3Mono",
+      "ConsoleXBuss",
+      "ConsoleXChannel",
+      "ConsoleXPre",
+      "Dattorro",
+      "DeBez",
+      "DeRez3",
+      "Donut",
+      "Fracture2",
+      "Galactic2",
+      "Isolator2",
+      "Isolator3",
+      "Pear2",
+      "Pockey",
+      "PurestConsole4",
+      "PurestConsole4Buss",
+      "PurestConsole4Channel",
+      "PurestConsole4Mono",
+      "PurestDualPan",
+      "RingModulator",
+      "RingModulatorMono",
+      "Spiral3",
+      "Stonefire",
+      "Suzan",
+      "TakeCare",
+      "TapeHack3",
+      "Tremolo",
+      "VoiceTrick",
+      "Weave",
+      "X2Buss",
+      "YBandpass",
+      "YHighpass",
+      "YLowpass",
+      "YNotch",
+      "ZAcidLowpass",
+      "ZBandpass2",
+      "ZHighpass2",
+      "ZLowpass2",
+      "ZNotch2",
+      "ZRegion2",
+      "kCosmos"
+    ],
+    "note": "The first frame uses the loaded settings. Listen for the full opening attack after loading a preset or resetting the plug-in."
+  },
+  {
+    "records": [
+      "U024"
+    ],
+    "effects": [
+      "AverMatrix"
+    ],
+    "note": "Maximum Average uses all ten taps."
+  },
+  {
+    "records": [
+      "U025"
+    ],
+    "effects": [
+      "AverMatrix"
+    ],
+    "note": "Inverting the wet signal leaves the dry gain at unity."
+  },
+  {
+    "records": [
+      "U026"
+    ],
+    "effects": [
+      "AverMatrix",
+      "DeBess"
+    ],
+    "note": "Widening the window brings in recent audio instead of an earlier note."
+  },
+  {
+    "records": [
+      "U027"
+    ],
+    "effects": [
+      "ToTape9Mono"
+    ],
+    "note": "Input gain applies once. At 0.25 a quiet signal can be 12 dB louder than in the original mono AU."
+  },
+  {
+    "records": [
+      "U028"
+    ],
+    "effects": [
+      "Deckwrecka",
+      "ToTape5"
+    ],
+    "note": "The bass resonance no longer starts itself from digital silence."
+  },
+  {
+    "records": [
+      "U030"
+    ],
+    "effects": [
+      "BassAmp"
+    ],
+    "note": "The left filter uses its own correction in both phases."
+  },
+  {
+    "records": [
+      "U031"
+    ],
+    "effects": [
+      "BassAmp"
+    ],
+    "note": "The bass resonator uses the same channel balance in 64-bit and 32-bit processing."
+  },
+  {
+    "records": [
+      "U032"
+    ],
+    "effects": [
+      "BrightAmbience",
+      "TapeDelay",
+      "TapeFat"
+    ],
+    "note": "Loud taps can add together without reversing polarity from integer overflow."
+  },
+  {
+    "records": [
+      "U033"
+    ],
+    "effects": [
+      "ButterComp",
+      "ButterComp2",
+      "CStrip",
+      "CStrip2"
+    ],
+    "note": "A long run of one polarity no longer produces extreme gain when the waveform changes sign."
+  },
+  {
+    "records": [
+      "U034"
+    ],
+    "effects": [
+      "ConsoleX3",
+      "ConsoleX3Mono",
+      "Dynamics3",
+      "Dynamics3Mono",
+      "Dynamics4",
+      "Dynamics4Mono"
+    ],
+    "note": "The compressor starts at unity gain so the first sample can pass."
+  },
+  {
+    "records": [
+      "U035"
+    ],
+    "effects": [
+      "ConsoleX3",
+      "ConsoleX3Mono",
+      "Dynamics3",
+      "Dynamics3Mono"
+    ],
+    "note": "The detector releases during bypass, reducing the jump when inverse compression returns."
+  },
+  {
+    "records": [
+      "U036"
+    ],
+    "effects": [
+      "ConsoleX3Mono",
+      "Dynamics3Mono"
+    ],
+    "note": "The detector measures both polarities equally. Sustained negative signals can be much quieter."
+  },
+  {
+    "records": [
+      "U037"
+    ],
+    "effects": [
+      "BrassRider"
+    ],
+    "note": "The detector removes each reading with the same weight it had on entry."
+  },
+  {
+    "records": [
+      "U038"
+    ],
+    "effects": [
+      "BrassRider",
+      "PowerSag2"
+    ],
+    "note": "The detector retains the full running level even when the output reaches its ceiling."
+  },
+  {
+    "records": [
+      "U039"
+    ],
+    "effects": [
+      "Cabs"
+    ],
+    "note": "The four longest cabinet responses include the last five taps that the original skipped."
+  },
+  {
+    "records": [
+      "U040"
+    ],
+    "effects": [
+      "Capacitor",
+      "Capacitor2",
+      "Tremolo",
+      "VoiceTrick"
+    ],
+    "note": "Control changes glide at a consistent speed across host buffer sizes."
+  },
+  {
+    "records": [
+      "U041"
+    ],
+    "effects": [
+      "CStrip",
+      "DigitalBlack",
+      "PointyGuitar",
+      "PunchyGuitar"
+    ],
+    "note": "A positive first sample can open the gate immediately."
+  },
+  {
+    "records": [
+      "U042"
+    ],
+    "effects": [
+      "CStrip",
+      "Golem",
+      "Wider"
+    ],
+    "note": "The delay keeps recording at zero offset, so moving away from zero brings in recent audio."
+  },
+  {
+    "records": [
+      "U043"
+    ],
+    "effects": [
+      "TapeDelay",
+      "TapeFat"
+    ],
+    "note": "The average includes the current sample in its divisor. Check the level at short depths."
+  },
+  {
+    "records": [
+      "U044"
+    ],
+    "effects": [
+      "Disintegrate",
+      "TakeCare",
+      "TapeDelay"
+    ],
+    "note": "Growing the delay clears newly exposed slots so discarded audio cannot return."
+  },
+  {
+    "records": [
+      "U046"
+    ],
+    "effects": [
+      "Compresaturator"
+    ],
+    "note": "The 32-bit path tracks left and right compression independently."
+  },
+  {
+    "records": [
+      "U047"
+    ],
+    "effects": [
+      "Compresaturator"
+    ],
+    "note": "Expand has the same response in 32-bit and 64-bit sessions."
+  },
+  {
+    "records": [
+      "U048"
+    ],
+    "effects": [
+      "Compresaturator",
+      "Hull"
+    ],
+    "note": "At the longest window the oldest sample leaves the average on time."
+  },
+  {
+    "records": [
+      "U050"
+    ],
+    "effects": [
+      "ConsoleX3",
+      "ConsoleX3Mono"
+    ],
+    "note": "Compression waits for a positive threshold, avoiding a startup pulse."
+  },
+  {
+    "records": [
+      "U051"
+    ],
+    "effects": [
+      "ConsoleX3",
+      "ConsoleX3Mono"
+    ],
+    "note": "Threshold and mix follow automation sample by sample, reducing changes in compression with buffer size."
+  },
+  {
+    "records": [
+      "U052"
+    ],
+    "effects": [
+      "DeBess"
+    ],
+    "note": "Both phases of the de-esser now check their own gain reduction."
+  },
+  {
+    "records": [
+      "U053"
+    ],
+    "effects": [
+      "LRConvolve3"
+    ],
+    "note": "The smoothed trigger carries over to the next sample, letting the gate close after a loud hit."
+  },
+  {
+    "records": [
+      "U054"
+    ],
+    "effects": [
+      "Lowpass2"
+    ],
+    "note": "At zero cutoff the 64-bit filter closes fully across the Sft/Hrd range."
+  },
+  {
+    "records": [
+      "U055"
+    ],
+    "effects": [
+      "BassKit",
+      "DubCenter",
+      "DubSub"
+    ],
+    "note": "The bass resonators decay when the gate closes instead of ringing through a rest."
+  },
+  {
+    "records": [
+      "U056"
+    ],
+    "effects": [
+      "FathomFive"
+    ],
+    "note": "The DC correction eases off near silence so a fading note can settle at zero."
+  },
+  {
+    "records": [
+      "U057"
+    ],
+    "effects": [
+      "DubSub"
+    ],
+    "note": "Grd/Out, BassOut and SubOut retain their polarity in 64-bit sessions."
+  },
+  {
+    "records": [
+      "U058"
+    ],
+    "effects": [
+      "DustBunny"
+    ],
+    "note": "Both precisions now read the same bits for the effect. Check the texture in 64-bit sessions."
+  },
+  {
+    "records": [
+      "U059"
+    ],
+    "effects": [
+      "SubTight"
+    ],
+    "note": "Adding stages with Steep reduces the stored bass level, preventing a jump on the next note."
+  },
+  {
+    "records": [
+      "U060"
+    ],
+    "effects": [
+      "ChorusEnsemble"
+    ],
+    "note": "Short Range settings no longer read ahead and repeat a hit roughly 185 ms later at 44.1 kHz."
+  },
+  {
+    "records": [
+      "U061"
+    ],
+    "effects": [
+      "BigAmp",
+      "Doublelay",
+      "FireAmp",
+      "GrindAmp",
+      "LeadAmp",
+      "LilAmp",
+      "MidAmp",
+      "StereoDoubler"
+    ],
+    "note": "At higher sample rates the dry path keeps the original attacks and high notes while only the wet path is interpolated."
+  },
+  {
+    "records": [
+      "U062"
+    ],
+    "effects": [
+      "SampleUndelay"
+    ],
+    "note": "The dry path matches the 50 ms reported to the host. Centered settings stay aligned in a parallel mix."
+  },
+  {
+    "records": [
+      "U063"
+    ],
+    "effects": [
+      "SampleDelay",
+      "SampleUndelay"
+    ],
+    "note": "At 176.4 and 192 kHz the full 100 ms range and fine adjustment are available."
+  },
+  {
+    "records": [
+      "U064"
+    ],
+    "effects": [
+      "GlitchShifter",
+      "TripleSpread"
+    ],
+    "note": "Pitch changes use recent crossings for splices, reducing doubled attacks and the return of old notes."
+  },
+  {
+    "records": [
+      "U065"
+    ],
+    "effects": [
+      "Chorus",
+      "ChorusEnsemble",
+      "Doublelay",
+      "Ensemble",
+      "GlitchShifter",
+      "StereoChorus",
+      "StereoDoubler",
+      "TripleSpread",
+      "Vibrato"
+    ],
+    "note": "Alternating filter stages release offsets that could linger through silence."
+  },
+  {
+    "records": [
+      "U066"
+    ],
+    "effects": [
+      "Doublelay",
+      "StereoDoubler"
+    ],
+    "note": "The two voices read continuously across the write position, avoiding an extra attack at neutral detune."
+  },
+  {
+    "records": [
+      "U067"
+    ],
+    "effects": [
+      "Doublelay"
+    ],
+    "note": "The feedback loop removes DC and softens loud returns, reducing runaway buildup at short delays."
+  },
+  {
+    "records": [
+      "U068"
+    ],
+    "effects": [
+      "StereoEnsemble"
+    ],
+    "note": "Shortening the delay no longer replays old notes."
+  },
+  {
+    "records": [
+      "U069"
+    ],
+    "effects": [
+      "TakeCare"
+    ],
+    "note": "Fractional delay reads interpolate across the end of the buffer without a jump."
+  },
+  {
+    "records": [
+      "U070"
+    ],
+    "effects": [
+      "PitchDelay",
+      "TapeDelay2"
+    ],
+    "note": "An overloaded delay filter sheds excess energy so the repeats can decay again."
+  },
+  {
+    "records": [
+      "U071"
+    ],
+    "effects": [
+      "TapeDelay2"
+    ],
+    "note": "Flutter keeps moving after an input spike large enough to advance it by several cycles."
+  },
+  {
+    "records": [
+      "U072"
+    ],
+    "effects": [
+      "Dattorro",
+      "Donut",
+      "Suzan"
+    ],
+    "note": "Rapid changes in cutoff and resonance are less likely to build up a sustained tone."
+  },
+  {
+    "records": [
+      "U074"
+    ],
+    "effects": [
+      "Holt",
+      "Holt2",
+      "Weight"
+    ],
+    "note": "Changing the filter speed rescales the existing slope so repeated moves cannot build a quiet note into a loud tone."
+  },
+  {
+    "records": [
+      "U075"
+    ],
+    "effects": [
+      "Coils2"
+    ],
+    "note": "Changing the drive preserves the level of the stored magnetic response."
+  },
+  {
+    "records": [
+      "U076"
+    ],
+    "effects": [
+      "DarkNoise"
+    ],
+    "note": "Shrinking the noise pool uses only the remaining samples to set the level."
+  },
+  {
+    "records": [
+      "U077"
+    ],
+    "effects": [
+      "Distance2"
+    ],
+    "note": "The distance control no longer adds a steady offset of its own."
+  },
+  {
+    "records": [
+      "U078"
+    ],
+    "effects": [
+      "EveryConsole"
+    ],
+    "note": "All twelve models are selectable. Check the model when recalling an old setting."
+  },
+  {
+    "records": [
+      "U079"
+    ],
+    "effects": [
+      "Highpass",
+      "Lowpass"
+    ],
+    "note": "The 32-bit path dithers the filtered output."
+  },
+  {
+    "records": [
+      "U080"
+    ],
+    "effects": [
+      "kAlienSpaceship",
+      "kCathedral5",
+      "kStation"
+    ],
+    "note": "The right reverb return now combines consecutive right-channel samples, changing the stereo tail."
+  },
+  {
+    "records": [
+      "U081"
+    ],
+    "effects": [
+      "VerbSevens",
+      "VerbSixes",
+      "kAlienSpaceship",
+      "kBeyond",
+      "kCathedral4",
+      "kCathedral5",
+      "kCyberCity",
+      "kGuitarHall2",
+      "kRockstar",
+      "kRockstar2",
+      "kStation",
+      "kWoodRoom"
+    ],
+    "note": "Two right-channel delays now advance once each. The decay and stereo image can differ on long tails."
+  },
+  {
+    "records": [
+      "U082"
+    ],
+    "effects": [
+      "PurestWarm2",
+      "Shape",
+      "Surge",
+      "SurgeMono",
+      "kCosmos"
+    ],
+    "note": "Processing history carries across buffers. Changing the host buffer size has less effect on the sound."
+  },
+  {
+    "records": [
+      "U083"
+    ],
+    "effects": [
+      "Logical4"
+    ],
+    "note": "The third compressor stage keeps right-channel peaks out of the left detector."
+  },
+  {
+    "records": [
+      "U084"
+    ],
+    "effects": [
+      "Mastering",
+      "Mastering2"
+    ],
+    "note": "The Dither menu selects the displayed mode. Bypass skips 24-bit quantization."
+  },
+  {
+    "records": [
+      "U085"
+    ],
+    "effects": [
+      "Mastering",
+      "Mastering2",
+      "MasteringMono",
+      "NotJustAnotherDither"
+    ],
+    "note": "NJAD returns the selected quantized sample instead of discarding it."
+  },
+  {
+    "records": [
+      "U086"
+    ],
+    "effects": [
+      "MasteringMono"
+    ],
+    "note": "PaulDither uses fresh random draws so the dither continues after the first sample."
+  },
+  {
+    "records": [
+      "U087"
+    ],
+    "effects": [
+      "Melt"
+    ],
+    "note": "Feedback damping stays within unity so an overloaded tail can decay."
+  },
+  {
+    "records": [
+      "U088"
+    ],
+    "effects": [
+      "Meltdown"
+    ],
+    "note": "The gain ramp moves smoothly between peaks instead of stepping abruptly."
+  },
+  {
+    "records": [
+      "U089"
+    ],
+    "effects": [
+      "Meltdown"
+    ],
+    "note": "The peak detector ignores tiny noise on silent inputs."
+  },
+  {
+    "records": [
+      "U090"
+    ],
+    "effects": [
+      "NonlinearSpace",
+      "PitchDelay"
+    ],
+    "note": "Feedback follows the audio clock so changing the host buffer size has less effect on the repeats."
+  },
+  {
+    "records": [
+      "U091"
+    ],
+    "effects": [
+      "OneCornerClip"
+    ],
+    "note": "A polarity reversal at full Voicing or zero threshold no longer leaves a clipped sample hanging in silence."
+  },
+  {
+    "records": [
+      "U092"
+    ],
+    "effects": [
+      "PocketVerbs"
+    ],
+    "note": "In Room mode each gate acts on its own channel at the final mix."
+  },
+  {
+    "records": [
+      "U093"
+    ],
+    "effects": [
+      "PocketVerbs"
+    ],
+    "note": "The Size sweep continues across blocks, keeping the room motion independent of buffer size."
+  },
+  {
+    "records": [
+      "U094"
+    ],
+    "effects": [
+      "Point"
+    ],
+    "note": "Returning to center clears the previous gain change. At 0 dB the center setting passes the dry signal."
+  },
+  {
+    "records": [
+      "U095"
+    ],
+    "effects": [
+      "PowerSag2"
+    ],
+    "note": "Range measures the selected window of recent audio, including all 16,384 samples at maximum. Sustained sounds may be quieter."
+  },
+  {
+    "records": [
+      "U096"
+    ],
+    "effects": [
+      "PhaseNudge"
+    ],
+    "note": "Moving between delay extremes no longer retriggers startup or replays the previous note."
+  },
+  {
+    "records": [
+      "U097"
+    ],
+    "effects": [
+      "ResEQ"
+    ],
+    "note": "The filter updates on the sample clock so the speed of EQ changes no longer depends on host buffer size."
+  },
+  {
+    "records": [
+      "U098"
+    ],
+    "effects": [
+      "Slew4"
+    ],
+    "note": "Each channel uses its own smoothing depth. Listen for a change in stereo balance on uneven attacks."
+  },
+  {
+    "records": [
+      "U099"
+    ],
+    "effects": [
+      "SoftClock3"
+    ],
+    "note": "Changing Flavor updates the swing even when tempo stays fixed."
+  },
+  {
+    "records": [
+      "U100"
+    ],
+    "effects": [
+      "StarChild",
+      "StarChild2"
+    ],
+    "note": "The pitch sweep runs continuously across host buffers."
+  },
+  {
+    "records": [
+      "U101"
+    ],
+    "effects": [
+      "Tape"
+    ],
+    "note": "Negative Slam attenuates before the filter split in 32-bit sessions, matching the 64-bit path."
+  },
+  {
+    "records": [
+      "U102"
+    ],
+    "effects": [
+      "Ultralight"
+    ],
+    "note": "At RT60 zero, the wall filter keeps the highest frequencies from growing on each pass."
+  },
+  {
+    "records": [
+      "U103"
+    ],
+    "effects": [
+      "Ultralight3"
+    ],
+    "note": "At zero damping the reverb matrix drops out before the wet/dry mix."
+  },
+  {
+    "records": [
+      "U104"
+    ],
+    "effects": [
+      "VerbTiny"
+    ],
+    "note": "The 64-bit wet return is 6.02 dB louder. Turn down the return before comparing sessions."
+  },
+  {
+    "records": [
+      "U105"
+    ],
+    "effects": [
+      "X2Buss"
+    ],
+    "note": "The 64-bit path decodes the sum once. Recheck the level and attack on loud mixes."
+  },
+  {
+    "records": [
+      "U106"
+    ],
+    "effects": [
+      "ZHighpass"
+    ],
+    "note": "The 64-bit path applies input trim once, so the response to drive can change."
+  },
+  {
+    "records": [
+      "U107"
+    ],
+    "effects": [
+      "StarChild",
+      "StarChild2"
+    ],
+    "note": "The delay holds enough audio for the full pitch sweep."
+  },
+  {
+    "records": [
+      "U108"
+    ],
+    "effects": [
+      "BezEQ4",
+      "BiquadStereo"
+    ],
+    "note": "The component has a distinct identifier to avoid an upstream ID collision."
+  },
+  {
+    "records": [
+      "U109"
+    ],
+    "effects": [
+      "BitShiftPan"
+    ],
+    "note": "Zero volume stays muted even near hard left."
+  },
+  {
+    "records": [
+      "U110"
+    ],
+    "effects": [
+      "SoftClock"
+    ],
+    "note": "The clock handles a beat count of zero."
+  },
+  {
+    "records": [
+      "U111"
+    ],
+    "effects": [
+      "Hype"
+    ],
+    "note": "Filter spacing follows the active sample rate."
+  },
+  {
+    "records": [
+      "U112"
+    ],
+    "effects": [
+      "PunchyGuitar"
+    ],
+    "note": "All sixteen stages have room for their own history, including at the default setting."
+  },
+  {
+    "records": [
+      "U114"
+    ],
+    "effects": [
+      "Ditherbox",
+      "NotJustAnotherCD",
+      "Righteous4",
+      "StudioTan"
+    ],
+    "note": "Leading-digit calculations handle extreme levels without an invalid integer conversion."
+  },
+  {
+    "records": [
+      "U115"
+    ],
+    "effects": [
+      "Infinity",
+      "Infinity2"
+    ],
+    "note": "Feedback attenuation stops at zero so a loud tail cannot invert and grow on each pass."
+  },
+  {
+    "records": [
+      "U116"
+    ],
+    "effects": [
+      "SubTight",
+      "kCathedral",
+      "kCathedral2",
+      "kCathedral3",
+      "kGuitarHall",
+      "kPlate140",
+      "kPlate240"
+    ],
+    "note": "The bass feedback path limits stored gain so an overloaded tail can settle back to silence."
+  },
+  {
+    "records": [
+      "U117"
+    ],
+    "effects": [
+      "VariMu"
+    ],
+    "note": "The shortest smoothing time stays at one sample at high session rates."
+  },
+  {
+    "records": [
+      "U118"
+    ],
+    "effects": [
+      "BassAmp",
+      "Dirt",
+      "FathomFive",
+      "FireAmp",
+      "Thunder"
+    ],
+    "note": "The bass stage limits extreme feedback that could keep growing after a loud hit."
+  },
+  {
+    "records": [
+      "U119"
+    ],
+    "effects": [
+      "kChamberAR",
+      "kPlateA",
+      "kPlateB",
+      "kPlateC",
+      "kPlateD"
+    ],
+    "note": "The full predelay remains available at intermediate session rates."
+  },
+  {
+    "records": [
+      "U120"
+    ],
+    "effects": [
+      "BitGlitter",
+      "DeRez",
+      "DeRez2",
+      "Pockey"
+    ],
+    "note": "Fine quantization avoids long runs of repeated subtraction that could stall playback."
+  },
+  {
+    "records": [
+      "U121"
+    ],
+    "effects": [
+      "StereoChorus"
+    ],
+    "note": "Opposite-polarity samples can interpolate without an arithmetic wrap and a sharp click."
+  },
+  {
+    "records": [
+      "U122"
+    ],
+    "effects": [
+      "Console8BussHype",
+      "Console8BussIn",
+      "Console8ChannelHype",
+      "Console8ChannelIn",
+      "Console8LiteBuss",
+      "Console8LiteChannel",
+      "Console8SubHype",
+      "Console8SubIn"
+    ],
+    "note": "Sustained overload no longer destabilizes the offset correction."
+  },
+  {
+    "records": [
+      "U123"
+    ],
+    "effects": [
+      "ToTape5"
+    ],
+    "note": "The head bump can recover from overload without corrupting later audio."
+  },
+  {
+    "records": [
+      "U124"
+    ],
+    "effects": [
+      "PitchDelay",
+      "TapeDelay2"
+    ],
+    "note": "The moving record head can cross zero during a speed change without hanging playback."
+  },
+  {
+    "records": [
+      "U125"
+    ],
+    "effects": [
+      "DeHiss"
+    ],
+    "note": "Slope detection follows quiet transitions across block boundaries."
+  },
+  {
+    "records": [
+      "U126"
+    ],
+    "effects": [
+      "Podcast",
+      "PodcastDeluxe"
+    ],
+    "note": "A loud passage no longer drives gain through zero and distorts the quieter speech that follows."
+  },
+  {
+    "records": [
+      "U127"
+    ],
+    "effects": [
+      "NonlinearSpace"
+    ],
+    "note": "The comb filters limit extreme feedback writes during overload or rapid room changes."
+  },
+  {
+    "records": [
+      "U128"
+    ],
+    "effects": [
+      "Biquad2"
+    ],
+    "note": "Sweeping Freq with Q fixed updates the complete filter response, preventing a runaway tone."
+  },
+  {
+    "records": [
+      "U129"
+    ],
+    "effects": [
+      "SoftClock3"
+    ],
+    "note": "Triplet switches on at the same point on screen and in the audio. At 0.4 the display reads 1."
+  },
+  {
+    "records": [
+      "U130"
+    ],
+    "effects": [
+      "GlitchShifter",
+      "TripleSpread"
+    ],
+    "note": "Loud high notes no longer trigger runaway pitch prediction with feedback off."
+  },
+  {
+    "records": [
+      "U131"
+    ],
+    "effects": [
+      "Galactic2"
+    ],
+    "note": "The filter weight stays bounded after a loud hit so the tail can recover."
+  },
+  {
+    "records": [
+      "U132"
+    ],
+    "effects": [
+      "FatEQ"
+    ],
+    "note": "Extreme cuts stop at the first peak of the shaping curve, preventing overload from spreading through the crossovers."
+  },
+  {
+    "records": [
+      "U133"
+    ],
+    "effects": [
+      "DeRez5"
+    ],
+    "note": "After a long pause in sample-rate reduction the first new sample is captured immediately."
+  },
+  {
+    "records": [
+      "I001"
+    ],
+    "effects": [
+      "GlitchShifter"
+    ],
+    "note": "Note moves in equal semitones. Trim bends the selected interval by the same ratio at every setting."
+  },
+  {
+    "records": [
+      "I004"
+    ],
+    "effects": [
+      "ClipOnly3Mod"
+    ],
+    "note": "Unlike ClipOnly3, each delayed sample keeps its own clipping decision. Moving Ceiling starts off. The release is limited when polarity flips, and the delay ranges from one to four samples with session rate."
+  },
+  {
+    "records": [
+      "I005"
+    ],
+    "effects": [
+      "Madoggy"
+    ],
+    "note": "This fork of Mackity adds a selectable 1202 input model and adjustable oversampling. It opens on 1202 at 4×."
+  },
+  {
+    "records": [
+      "I006"
+    ],
+    "effects": [
+      "Slew4Mod"
+    ],
+    "note": "This fork of Slew4 oversamples the smoothing change and mixes it back into a delayed dry path. At zero Compres the dry signal stays intact."
+  },
+  {
+    "records": [
+      "I007"
+    ],
+    "effects": [
+      "Huge",
+      "Pafnuty",
+      "Pafnuty2"
+    ],
+    "note": "Only the harmonic generator limits its input to the range from −1 to 1. The direct signal can still exceed full scale."
+  },
+  {
+    "records": [
+      "I007"
+    ],
+    "effects": [
+      "Huge"
+    ],
+    "note": "Trim acts before the direct and harmonic paths split."
+  },
+  {
+    "records": [
+      "I008"
+    ],
+    "effects": [
+      "BiquadStack",
+      "ConsoleHPre",
+      "ConsoleX2Pre",
+      "Parametric"
+    ],
+    "note": "A soft knee above eight times full scale reduces extreme peaks while leaving smaller signals on the original curve."
+  },
+  {
+    "records": [
+      "I009"
+    ],
+    "effects": [
+      "ConsoleR",
+      "ConsoleRMono"
+    ],
+    "note": "The correction stage limits the difference between dry and shaped audio to ±1 before storing it."
+  },
+  {
+    "records": [
+      "I010"
+    ],
+    "effects": [
+      "Point"
+    ],
+    "note": "Expansion eases off above a ratio of two, reducing extreme boosts."
+  },
+  {
+    "records": [
+      "I011"
+    ],
+    "effects": [
+      "EveryConsole",
+      "PurestConsole3Buss",
+      "PurestConsole3Channel"
+    ],
+    "note": "The PurestConsole3 curves limit extreme inputs before calculating harmonics. Very hot mixes can still exceed full scale."
+  },
+  {
+    "records": [
+      "I011"
+    ],
+    "effects": [
+      "ChromeOxide",
+      "ConsoleR",
+      "ConsoleRMono",
+      "Density3",
+      "HardVacuum",
+      "PurestWarm3",
+      "RetroBass",
+      "Sweeten"
+    ],
+    "note": "The nonlinear stages limit extreme drive, changing the tone of heavily overloaded signals."
+  },
+  {
+    "records": [
+      "I011"
+    ],
+    "effects": [
+      "Air3",
+      "Air4",
+      "Stonefire"
+    ],
+    "note": "At high sample rates the treble stage softens extreme peaks."
+  },
+  {
+    "records": [
+      "I012"
+    ],
+    "effects": [
+      "DeCrackle"
+    ],
+    "note": "The host receives a fixed latency of about 2.25 ms at each sample rate."
+  },
+  {
+    "records": [
+      "U019",
+      "I012"
+    ],
+    "effects": [
+      "ADClip8"
+    ],
+    "note": "Every mode takes six samples. Switching clipping depth keeps the beat in place."
+  },
+  {
+    "records": [
+      "I013"
+    ],
+    "effects": [
+      "Ultralight",
+      "Ultralight2",
+      "Ultralight3"
+    ],
+    "note": "The room softens strong feedback. Check the level of long, loud tails."
+  },
+  {
+    "records": [
+      "I013"
+    ],
+    "effects": [
+      "Ultralight2",
+      "Ultralight3"
+    ],
+    "note": "At zero Damping the room decays while you monitor predelay."
+  },
+  {
+    "records": [
+      "U028",
+      "U056"
+    ],
+    "effects": [
+      "Cabs"
+    ],
+    "note": "High OffAxis settings no longer start a bass tone from silence."
+  },
+  {
+    "records": [
+      "U095"
+    ],
+    "effects": [
+      "BussColors4",
+      "Cabs"
+    ],
+    "note": "The detector adjusts to changes in the averaging window so earlier peaks no longer affect a new note after a rest."
+  },
+  {
+    "records": [
+      "U134"
+    ],
+    "effects": [
+      "Logical4"
+    ],
+    "note": "Compressor stages switched off by Ratio recover during the pause."
+  },
+  {
+    "records": [
+      "U095"
+    ],
+    "effects": [
+      "Desk4",
+      "PowerSag"
+    ],
+    "note": "Changing the detector window during a rest lets the supply recover before the next note."
+  },
+  {
+    "records": [
+      "U135"
+    ],
+    "effects": [
+      "ConsoleR",
+      "ConsoleRMono",
+      "MidBump"
+    ],
+    "note": "Changing frequency and resonance together no longer boosts the tail of the last note with the new makeup gain."
+  },
+  {
+    "records": [
+      "U136"
+    ],
+    "effects": [
+      "ConsoleR",
+      "ConsoleRMono"
+    ],
+    "note": "EQ gain follows the current frequency and Q throughout a sweep, keeping new notes closer to the intended level."
+  },
+  {
+    "records": [],
+    "effects": [
+      "BassKit",
+      "Channel8",
+      "Channel9",
+      "ChannelX",
+      "Deckwrecka",
+      "DubSub2"
+    ],
+    "note": "A large transient is less likely to leave the bass filter ringing out of control."
+  },
+  {
+    "records": [],
+    "effects": [
+      "ChannelX"
+    ],
+    "note": "The bias and drive stages limit extreme peaks before 32-bit output."
+  },
+  {
+    "records": [],
+    "effects": [
+      "OneCornerClip"
+    ],
+    "note": "At 0 dB, unclipped audio passes unchanged. The default Voicing uses the intended curve."
+  },
+  {
+    "records": [],
+    "effects": [
+      "PrimeFIR",
+      "Silken"
+    ],
+    "note": "Window tables are prepared at setup, reducing CPU spikes when you automate Window."
+  },
+  {
+    "records": [],
+    "effects": [
+      "CreamCoat",
+      "Echojam"
+    ],
+    "note": "Changing Room spreads the work of clearing the delay across samples, reducing CPU spikes."
+  },
+  {
+    "records": [],
+    "effects": [
+      "Slew4"
+    ],
+    "note": "The port reports the two samples it holds and matches that delay in bypass."
+  },
+  {
+    "records": [],
+    "effects": [
+      "SampleDelay"
+    ],
+    "note": "Typed offsets accept zero and fractional values. The audio path combines coarse and fine time before rounding down to a sample."
+  },
+  {
+    "records": [],
+    "effects": [
+      "SampleUndelay"
+    ],
+    "note": "Typed offsets round at the same half steps as playback."
+  },
+  {
+    "records": [],
+    "effects": [
+      "ToTape7",
+      "ToTape7Mono"
+    ],
+    "note": "The encoder and decoder keep tracking the signal even with their amounts turned down."
+  },
+  {
+    "records": [],
+    "effects": [
+      "BitGlitter"
+    ],
+    "note": "Each held pair is quantized once, saving CPU at high Glitter settings."
+  },
+  {
+    "records": [],
+    "effects": [
+      "BassAmp",
+      "Deckwrecka",
+      "FromTape",
+      "TapeBias",
+      "ToTape5",
+      "ToTape7",
+      "ToTape7Mono",
+      "ToTape8",
+      "ToTape8Mono",
+      "ToTape9",
+      "ToTape9Mono"
+    ],
+    "note": "Stored low frequencies and DC offsets decay through quiet passages."
+  },
+  {
+    "records": [],
+    "effects": [
+      "ADClip9",
+      "BeziComp",
+      "BeziCompMono",
+      "ClipOnly",
+      "ClipOnly2",
+      "ClipOnly3",
+      "ClipSoftly",
+      "Console8BussOut",
+      "Console8LiteBuss",
+      "DitherMeDiskers",
+      "DitherMeTimbers",
+      "FatEQ",
+      "FinalClip",
+      "Isolator3",
+      "Mastering",
+      "Mastering2",
+      "MasteringMono",
+      "PointyDeluxe",
+      "Pressure5",
+      "PunchyDeluxe2",
+      "RawGlitters",
+      "RawTimbers",
+      "StudioTan",
+      "ToTape7",
+      "ToTape7Mono",
+      "ToTape8",
+      "ToTape8Mono",
+      "ToTape9",
+      "ToTape9Mono",
+      "X2Buss"
+    ],
+    "note": "The port reports one sample of lookahead to the host and keeps bypass aligned."
+  },
+  {
+    "records": [],
+    "effects": [
+      "BitShiftGain"
+    ],
+    "note": "If a boosted sample exceeds the 32-bit floating-point range, the port silences that sample and preserves the other channel."
+  },
+  {
+    "records": [],
+    "effects": [
+      "DitherFloat"
+    ],
+    "note": "At the largest finite float value, the port skips dither to keep the output finite."
+  },
+  {
+    "records": [],
+    "effects": [
+      "Cans"
+    ],
+    "note": "The filters release held audio during silence, reducing the offset on the next note."
+  },
+  {
+    "records": [
+      "U001"
+    ],
+    "effects": [
+      "Air2",
+      "BigAmp",
+      "BrightAmbience3",
+      "Cabs",
+      "Chamber",
+      "Chamber2",
+      "ClearCoat",
+      "CloudCoat",
+      "CrickBass",
+      "Doublelay",
+      "Energy2",
+      "FireAmp",
+      "Galactic",
+      "Galactic2",
+      "GrindAmp",
+      "IronOxideClassic2",
+      "LeadAmp",
+      "LilAmp",
+      "MV2",
+      "MidAmp",
+      "PitchDelay",
+      "StarChild2",
+      "StereoChorus",
+      "StereoDoubler",
+      "StereoEnsemble",
+      "TapeDelay2",
+      "Verbity",
+      "Verbity2",
+      "kCathedral",
+      "kCathedral2",
+      "kChamberAR",
+      "kPlateA",
+      "kPlateB",
+      "kPlateC",
+      "kPlateD"
+    ],
+    "note": "At 132.3 and 144 kHz the two intermediate samples play in the correct order. Listen for smoother attacks."
+  },
+  {
+    "records": [
+      "U017"
+    ],
+    "effects": [
+      "ChimeyGuitar",
+      "DeBez",
+      "DeRez3",
+      "Fracture2",
+      "Pockey",
+      "RingModulator",
+      "RingModulatorMono",
+      "TakeCare",
+      "ZAcidLowpass",
+      "kCosmos"
+    ],
+    "note": "Steady controls keep their exact values across buffer sizes."
+  },
+  {
+    "records": [
+      "U022"
+    ],
+    "effects": [
+      "ADClip7",
+      "Chorus",
+      "ChorusEnsemble",
+      "Compresaturator",
+      "DustBunny",
+      "Ensemble",
+      "FastDistance2",
+      "GlitchShifter",
+      "TripleSpread",
+      "Ultralight",
+      "Ultralight2",
+      "Ultralight3"
+    ],
+    "note": "The port protects internal calculations during overload so extreme peaks are less likely to corrupt later audio."
+  },
+  {
+    "records": [
+      "U029"
+    ],
+    "effects": [
+      "Air4",
+      "AngleEQ",
+      "AngleFilter",
+      "BigAmp",
+      "BrightAmbience2",
+      "CStrip2",
+      "Cabs2",
+      "Capacitor",
+      "Capacitor2",
+      "Chamber",
+      "ChimeyGuitar",
+      "ChimeyGuitar2",
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "ConsoleR",
+      "ConsoleRMono",
+      "ConsoleX2Channel",
+      "ConsoleX2Pre",
+      "ConsoleX3",
+      "ConsoleX3Mono",
+      "Dattorro",
+      "DeBess",
+      "DeEss",
+      "Density",
+      "Density2",
+      "Density3",
+      "Dirt",
+      "Drive",
+      "Edge",
+      "Elliptical",
+      "FastDistance2",
+      "FireAmp",
+      "Floor",
+      "Galactic",
+      "Galactic3",
+      "Hermepass",
+      "Highpass",
+      "Highpass2",
+      "Kalman",
+      "LeadAmp",
+      "LilAmp",
+      "Lowpass",
+      "Lowpass2",
+      "Mastering2",
+      "MidAmp",
+      "MultiBandDistortion",
+      "Noise",
+      "PointyGuitar",
+      "PunchyGuitar",
+      "RetroBass",
+      "SideDull",
+      "Sidepass",
+      "Spiral2",
+      "StereoFX",
+      "Suzan",
+      "Texturize",
+      "TexturizeMS",
+      "Ultralight3",
+      "Verbity",
+      "VoiceTrick",
+      "XLowpass"
+    ],
+    "note": "A nearly closed filter lets the last note decay instead of holding an offset that returns on the next note."
+  },
+  {
+    "records": [
+      "U045"
+    ],
+    "effects": [
+      "ADClip9",
+      "BigAmp",
+      "ChimeyDeluxe",
+      "ChimeyGuitar",
+      "ChimeyGuitar2",
+      "ConsoleX3",
+      "ConsoleX3Mono",
+      "Creature",
+      "CrickBass",
+      "Dynamics3",
+      "Dynamics3Mono",
+      "FireAmp",
+      "GrindAmp",
+      "LeadAmp",
+      "LilAmp",
+      "MidAmp",
+      "PointyDeluxe",
+      "PointyDeluxe2",
+      "PointyGuitar",
+      "PunchyDeluxe",
+      "PunchyDeluxe2",
+      "PunchyGuitar",
+      "TapeDelay",
+      "TapeFat",
+      "XBandpass",
+      "XLowpass",
+      "XRegion",
+      "ZAcidLowpass",
+      "ZBandpass",
+      "ZBandpass2",
+      "ZHighpass",
+      "ZHighpass2",
+      "ZLowpass",
+      "ZLowpass2",
+      "ZNotch",
+      "ZNotch2",
+      "ZOutputStage",
+      "ZRegion"
+    ],
+    "note": "The high-gain stages feed less background noise into the output on a silent channel."
+  },
+  {
+    "records": [
+      "U049"
+    ],
+    "effects": [
+      "Acceleration2",
+      "Baxandall",
+      "Baxandall2",
+      "Baxandall3",
+      "BigAmp",
+      "Biquad",
+      "BiquadDouble",
+      "BiquadHiLo",
+      "BiquadNonLin",
+      "BiquadOneHalf",
+      "BiquadPlus",
+      "BiquadStack",
+      "BiquadStereo",
+      "BiquadTriple",
+      "Channel9",
+      "ConsoleHBuss",
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "ConsoleR",
+      "ConsoleRMono",
+      "ConsoleX2Buss",
+      "ConsoleX2Channel",
+      "ConsoleX2Pre",
+      "ConsoleXBuss",
+      "ConsoleXChannel",
+      "ConsoleXPre",
+      "CrickBass",
+      "Dirt",
+      "DubPlate2",
+      "Edge",
+      "Exciter",
+      "FireAmp",
+      "GrindAmp",
+      "HipCrush",
+      "Infinity",
+      "Infinity2",
+      "Isolator",
+      "Isolator2",
+      "Isolator3",
+      "LeadAmp",
+      "LilAmp",
+      "MatrixVerb",
+      "MidAmp",
+      "MidBump",
+      "Parametric",
+      "PitchDelay",
+      "Preponderant",
+      "SlewSonic",
+      "SmoothEQ",
+      "SmoothEQ2",
+      "TapeDelay2",
+      "X2Buss",
+      "XBandpass",
+      "XHighpass",
+      "XLowpass",
+      "XNotch",
+      "XRegion",
+      "YBandpass",
+      "YHighpass",
+      "YLowpass",
+      "YNotBandpass",
+      "YNotHighpass",
+      "YNotLowpass",
+      "YNotNotch",
+      "YNotch",
+      "ZBandpass",
+      "ZBandpass2",
+      "ZHighpass",
+      "ZHighpass2",
+      "ZLowpass",
+      "ZLowpass2",
+      "ZNotch",
+      "ZNotch2",
+      "ZRegion",
+      "ZRegion2"
+    ],
+    "note": "Fast filter sweeps carry the existing tail into the new tuning without repeatedly boosting it."
+  },
+  {
+    "records": [
+      "U113"
+    ],
+    "effects": [
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "ConsoleX2Channel",
+      "ConsoleX2Pre",
+      "ConsoleXBuss",
+      "ConsoleXChannel",
+      "ConsoleXPre",
+      "Discontapeity",
+      "Discontinuity",
+      "Distance3",
+      "kCathedral3",
+      "kGuitarHall"
+    ],
+    "note": "The delay wraps safely when a read position falls before the start of the buffer."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "Air2",
+      "AngleFilter",
+      "Apicolypse",
+      "AverMatrix",
+      "BiquadHiLo",
+      "CStrip",
+      "CStrip2",
+      "Calibre",
+      "Channel9",
+      "Cider",
+      "ConsoleX3",
+      "ConsoleX3Mono",
+      "Creature",
+      "CrunchyGrooveWear",
+      "Crystal",
+      "DeRez4",
+      "DeRez5",
+      "Disintegrate",
+      "EQ",
+      "Elation",
+      "Energy2",
+      "EverySlew",
+      "FastDistance",
+      "GrooveWear",
+      "Highpass2",
+      "Holt",
+      "Holt2",
+      "Lowpass2",
+      "Luxor",
+      "Neverland",
+      "Pear",
+      "Pear2",
+      "Precious",
+      "SlewSonic",
+      "SubTight",
+      "ToTape7",
+      "ToTape7Mono",
+      "ToTape8",
+      "ToTape8Mono",
+      "ToTape9",
+      "ToTape9Mono",
+      "Ultralight",
+      "Ultralight2",
+      "XBandpass",
+      "XHighpass",
+      "XLowpass",
+      "XNotch",
+      "XRegion",
+      "ZBandpass",
+      "ZBandpass2",
+      "ZHighpass",
+      "ZHighpass2",
+      "ZLowpass",
+      "ZLowpass2",
+      "ZNotch",
+      "ZNotch2",
+      "ZRegion",
+      "ZRegion2"
+    ],
+    "note": "After a long pause, bringing a stage back in no longer replays the previous note."
+  },
+  {
+    "records": [
+      "U017"
+    ],
+    "effects": [
+      "ConsoleX3",
+      "ConsoleX3Mono"
+    ],
+    "note": "The low-pass stays bypassed at maximum cutoff, including across buffer boundaries."
+  },
+  {
+    "records": [
+      "U029"
+    ],
+    "effects": [
+      "Dubly2"
+    ],
+    "note": "At minimum EncFreq or DecFreq the filter lets the previous note fade away during silence."
+  },
+  {
+    "records": [
+      "U029"
+    ],
+    "effects": [
+      "Dubly3"
+    ],
+    "note": "At either end of Shape the filters release the previous note during silence."
+  },
+  {
+    "records": [
+      "U073"
+    ],
+    "effects": [
+      "ToTape5"
+    ],
+    "note": "Moving Fatter rapidly no longer brings back an old head resonance."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "ChimeyGuitar",
+      "ChimeyGuitar2"
+    ],
+    "note": "After all stages have been off for 2,048 frames, compression releases so the next attack stays audible."
+  },
+  {
+    "records": [
+      "U073"
+    ],
+    "effects": [
+      "AngleEQ"
+    ],
+    "note": "After 2,048 idle frames, the filter discards the old note before processing a new one."
+  }
+]

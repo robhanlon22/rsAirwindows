@@ -2,9 +2,19 @@ import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
 const catalog = JSON.parse(readFileSync('.cache/catalog.json', 'utf8'));
-for (const { slug, plugin, module } of catalog) {
+for (const { slug, plugin, module, changes, parent } of catalog) {
   const html = readFileSync('dist/plugins/' + slug + '/index.html', 'utf8');
   assert(html.includes(plugin), 'Missing ' + plugin);
+  assert(
+    html.includes('Differences from ' + (parent ?? 'Airwindows')),
+    'Missing comparison for ' + plugin
+  );
+  for (const note of changes) {
+    assert(
+      html.includes(note.replaceAll('&', '&amp;').replaceAll('<', '&lt;')),
+      'Missing comparison text for ' + plugin
+    );
+  }
   const source = 'plugins/' + module + '/src/lib.rs';
   assert(
     existsSync('../' + source) && html.includes('/blob/main/' + source),

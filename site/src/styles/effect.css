@@ -68,6 +68,20 @@
 .routing {
   margin-top: 12px;
 }
+.changes ul {
+  padding-left: 1.2em;
+  list-style: disc;
+}
+.changes li + li,
+.changes details,
+.changes details ul,
+.changes :is(ul, details) + p {
+  margin-top: 0.5em;
+}
+.changes summary {
+  color: var(--primary);
+  cursor: pointer;
+}
 .params thead th:nth-child(1) {
   width: 37%;
 }
