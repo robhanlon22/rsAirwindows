@@ -65,33 +65,20 @@ impl<const N: usize> Envelope<N> {
         self.value = self.demand(sample.abs(), window, leak).clamp(0., limit);
         self.value
     }
-}
-
-/// The saturation stage also uses excess demand above the upper limit
-/// to attenuate the current sample. Only the bounded value carries over.
-#[derive(Debug, Default)]
-pub struct Supply<const N: usize> {
-    envelope: Box<Envelope<N>>,
-}
-
-impl<const N: usize> Supply<N> {
-    pub fn reset(&mut self) {
-        self.envelope.levels.fill(0.);
-        self.envelope.cursor = 0;
-        self.envelope.value = 0.;
-    }
 
     /// A bypassed stage draws no current. Retire the old sample on
     /// schedule, including the discharge it would have had on silence.
     #[inline]
     pub fn skip(&mut self, delay: usize) {
-        self.envelope.value = self.envelope.demand(0., delay, 1e-6).clamp(0., 1.);
+        self.value = self.demand(0., delay, 1e-6).clamp(0., 1.);
     }
 
+    /// Apply Logical4's signed demand. The excess above the ceiling
+    /// attenuates this sample, but only the bounded level carries over.
     #[inline]
-    pub fn apply(&mut self, x: f64, delay: usize, intensity: f64) -> f64 {
-        let demand = self.envelope.demand(x.abs() * intensity, delay, 1e-6);
-        saturate(x, demand, &mut self.envelope.value)
+    pub fn saturate(&mut self, x: f64, delay: usize, intensity: f64) -> f64 {
+        let demand = self.demand(x.abs() * intensity, delay, 1e-6);
+        saturate(x, demand, &mut self.value)
     }
 }
 
@@ -323,7 +310,7 @@ mod tests {
         let mut stereo = StereoSupply::<N>::default();
         for pass in 0..=N {
             stereo.reset();
-            let mut mono: [Supply<N>; 2] = Default::default();
+            let mut mono: [Envelope<N>; 2] = Default::default();
             for i in 0..4 * N + 1 {
                 let window = if pass == 0 { i % N + 1 } else { pass };
                 let intensity = [0.1, 2.0, 0.0, 1.5, 4.0][i % 5];
@@ -332,27 +319,27 @@ mod tests {
                     if i % 4 == 1 { -0.75 } else { 0.0 },
                 ];
                 let expected =
-                    std::array::from_fn(|ch| mono[ch].apply(frame[ch], window, intensity));
+                    std::array::from_fn(|ch| mono[ch].saturate(frame[ch], window, intensity));
                 assert_eq!(stereo.apply(frame, window, intensity), expected);
-                assert_eq!(stereo.levels, mono.each_ref().map(|m| m.envelope.value));
+                assert_eq!(stereo.levels, mono.each_ref().map(|m| m.value));
             }
         }
     }
 
     #[test]
     fn inactive_stages_retire_each_sample_once() {
-        let mut detector = Supply::<8>::default();
-        detector.apply(0.75, 3, 1.);
+        let mut detector = Envelope::<8>::default();
+        detector.saturate(0.75, 3, 1.);
         detector.skip(3);
         detector.skip(3);
-        assert!((detector.envelope.value - (0.25 - 3e-6)).abs() < 1e-12);
+        assert!((detector.value - (0.25 - 3e-6)).abs() < 1e-12);
         detector.skip(3);
-        assert_eq!(detector.envelope.value, 0.);
+        assert_eq!(detector.value, 0.);
         for _ in 0..7 {
             detector.skip(3);
         }
-        detector.apply(0.375, 3, 1.);
-        assert!((detector.envelope.value - (0.125 - 1e-6)).abs() < 1e-12);
+        detector.saturate(0.375, 3, 1.);
+        assert!((detector.value - (0.125 - 1e-6)).abs() < 1e-12);
     }
 
     #[test]
