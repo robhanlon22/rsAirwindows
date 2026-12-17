@@ -114,6 +114,10 @@ impl Updates {
         self.first < self.frames
     }
 
+    pub(crate) fn count(self) -> usize {
+        self.frames.saturating_sub(self.first).div_ceil(self.period)
+    }
+
     /// Select one of a pair of alternating banks.
     #[must_use]
     pub fn alternating(mut self, skip_first: bool) -> Self {

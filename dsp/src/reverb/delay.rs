@@ -2,6 +2,14 @@
 
 type Frame = [f64; 2];
 
+/// Split a nonnegative offset before adding the cursor. Adding first can
+/// round up to the next slot while the blend still favors its neighbor.
+#[inline]
+pub(super) fn fractional_tap(write: usize, offset: f64) -> (usize, f64) {
+    let whole = offset.floor();
+    (write + whole as usize, offset - whole)
+}
+
 /// A single-tap line with its own cursor.
 pub type Delay = Forward<f64>;
 
@@ -192,6 +200,13 @@ impl ReverseAllpass {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tap_just_below_an_integer_stays_on_the_previous_pair() {
+        let offset = 254.0_f64.next_down();
+        assert_eq!(fractional_tap(3, offset), (256, offset - 253.0));
+        assert_eq!(fractional_tap(3, 254.0), (257, 0.0));
+    }
 
     #[test]
     fn a_forward_impulse_crosses_the_wrap_and_the_read_head_is_non_destructive() {

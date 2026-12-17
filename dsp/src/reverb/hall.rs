@@ -1,6 +1,9 @@
 //! Five-by-five rooms with a delayed bass path, vibrato on line U and
 //! level-dependent delays around the feedback matrix.
-use super::{Banks, Clock, Delay, Resampler, StereoDelay, delay_banks, diffuse_five, reset_banks};
+use super::{
+    Banks, Clock, Delay, Resampler, StereoDelay, VariableDelay, delay_banks, diffuse_five,
+    reset_banks,
+};
 use crate::{Kernel, Precision, noise, pear::Pole, propagation::Discontinuity};
 use std::array;
 
@@ -93,8 +96,8 @@ impl Vibrato {
 
 #[derive(Debug)]
 struct Channel {
-    predelay: Delay,
-    bass_delay: Delay,
+    predelay: VariableDelay<f64>,
+    bass_delay: VariableDelay<f64>,
     bass_in: Bass,
     bass_out: Bass,
     vibrato: Vibrato,
@@ -107,8 +110,8 @@ struct Channel {
 impl Channel {
     fn new(phase: f64) -> Self {
         Self {
-            predelay: Delay::new(PREDELAY),
-            bass_delay: Delay::new(BASS_DELAY),
+            predelay: VariableDelay::new(PREDELAY),
+            bass_delay: VariableDelay::new(BASS_DELAY),
             bass_in: Default::default(),
             bass_out: Default::default(),
             vibrato: Vibrato::new(phase),

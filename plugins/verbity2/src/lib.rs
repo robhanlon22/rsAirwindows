@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision, math, noise, resample,
     reverb::{
-        StereoDelay, diffuse_five,
+        RoomHistory, StereoDelay, diffuse_five,
         verbity::{Lowpass, Return},
     },
 };
@@ -32,6 +32,7 @@ fn damped_feedback(sample: f64, regen: f64) -> f64 {
 
 #[derive(Debug)]
 struct Room {
+    history: RoomHistory<5, 5>,
     delays: [[StereoDelay; 5]; 5],
     feedback: [[Return; 5]; 2],
 }
@@ -39,6 +40,7 @@ struct Room {
 impl Default for Room {
     fn default() -> Self {
         Self {
+            history: RoomHistory::default(),
             delays: LENGTHS.map(|row| row.map(StereoDelay::new)),
             feedback: Default::default(),
         }
@@ -47,16 +49,16 @@ impl Default for Room {
 
 impl Room {
     fn reset(&mut self) {
+        self.history = RoomHistory::default();
         for delay in self.delays.iter_mut().flatten() {
             delay.reset();
         }
         self.feedback = Default::default();
     }
 
-    fn process(
+    fn process<const MOVING: bool>(
         &mut self,
         input: Frame,
-        lengths: &[[usize; 5]; 5],
         regen: f64,
         interpolate: Frame,
     ) -> Frame {
@@ -74,7 +76,8 @@ impl Room {
             }
             for (i, delay) in stage.iter_mut().enumerate() {
                 [lanes[0][i], lanes[1][i]] =
-                    delay.push([lanes[0][i], lanes[1][i]], lengths[row][i]);
+                    self.history
+                        .push::<MOVING>(row, i, delay, [lanes[0][i], lanes[1][i]]);
             }
         }
         // Only return paths A, C and E cross to the opposite channel.
@@ -115,16 +118,41 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [room_size, sustain, mulch, wetness] = *params;
         let scale = math::scale(sample_rate);
         self.interpolation.configure(scale);
-        let size = f64::from(room_size).powf(2.0) * 0.9 + 0.1;
+        let size = f64::from(params[0]).powf(2.0) * 0.9 + 0.1;
+        let lengths = |size: f64| LENGTHS.map(|row| row.map(|x| (x as f64 * size) as usize));
+        let moving = self.room.history.prepare(
+            size,
+            self.interpolation.updates(left.len()),
+            &self.room.delays,
+            lengths,
+        );
+
+        if moving {
+            self.process_block::<true>(precision, scale, params, left, right);
+        } else {
+            self.process_block::<false>(precision, scale, params, left, right);
+        }
+    }
+}
+
+impl State {
+    fn process_block<const MOVING: bool>(
+        &mut self,
+        precision: Precision,
+        scale: f64,
+        params: &[f32; 4],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let [_, sustain, mulch, wetness] = *params;
         let regen = (1.0 - (1.0 - f64::from(sustain)).powf(3.0)) * 0.00032;
         let mulch = f64::from(mulch);
         let lowpass = (1.0 - mulch * 0.75) / scale.sqrt();
         let highpass = (0.007 + mulch * 0.022) / scale.sqrt();
         let depth = 0.07 + mulch * 0.4;
-        let lengths = LENGTHS.map(|row| row.map(|x| (x as f64 * size) as usize));
+
         let mix = airwindows_dsp::math::WetDry::new(wetness);
 
         for (l, r) in left.iter_mut().zip(right) {
@@ -134,7 +162,7 @@ impl Kernel<4> for State {
             if self.interpolation.advance() {
                 let interpolate = [self.noise.left, self.noise.right]
                     .map(|seed| depth + depth * (f64::from(seed) / noise::UINT_MAX));
-                let wet = self.room.process(input, &lengths, regen, interpolate);
+                let wet = self.room.process::<MOVING>(input, regen, interpolate);
                 self.interpolation.push(wet);
             }
             let output = self.output.process(self.interpolation.frame(), lowpass);
@@ -151,13 +179,19 @@ mod tests {
     fn five_stages_cross_only_alternating_feedback_paths() {
         let mut room = Room::default();
         let lengths = [[1; 5]; 5];
+        room.history.prepare(
+            1.0,
+            airwindows_dsp::resample::Interpolator::default().updates(1),
+            &room.delays,
+            |_| lengths,
+        );
         let mut input = [1.0, 0.0];
         for _ in 0..5 {
-            let output = room.process(input, &lengths, 0.0, [0.0; 2]);
+            let output = room.process::<false>(input, 0.0, [0.0; 2]);
             assert_eq!(output, [0.0; 2]);
             input = [0.0; 2];
         }
-        let output = room.process(input, &lengths, 0.0, [0.0; 2]);
+        let output = room.process::<false>(input, 0.0, [0.0; 2]);
         assert_eq!(output, [5.0, 0.0]);
         let [left, right] = room
             .feedback

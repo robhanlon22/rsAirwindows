@@ -2,6 +2,24 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Room size after silence
+
+The [room tests](validation/host/tests/native/delay_history.rs) send an impulse through a large room, set the room size to zero for 65,536 frames and restore it. At 44.1 kHz the old Chamber, Verbity and Verbity2 returned peaks near 0.375, 0.125 and 0.162 respectively. The updated plug-ins matched the unstruck instances in both VST3 precisions.
+
+Using the longest line for the whole room keeps short reflections available through quick changes. The first version, which aged each line independently, changed 36 standard renders. The shared span changed six, all in Verbity2. The [timing test](dsp/src/reverb/history.rs) compares with timestamps stored per slot. A separate signed build that tracked every tick matched the version that skips tracking at fixed settings over 68,004,000 frames at six rates.
+
+Chamber2 deliberately recalls stored audio when Thick returns to zero. Its existing signal path and Galactic’s Bigness behavior stay intact.
+
+## Predelay after silence
+
+The [predelay test](validation/host/tests/native/delay_history.rs) strikes the first frame with zero predelay and regeneration, then processes 131,072 silent frames at 44.1 kHz. With the predelay open, the old plug-ins returned peaks from 0.008 to 0.018 compared with an unstruck instance. All six corrected outputs matched the controls in both VST3 precisions.
+
+A line can still play recent history during a short size change. Every completed lap has written a prefix of the ring. The processor tracks the longest such prefix in each buffer span, measured in internal delay ticks. It keeps this span and the previous one. No audio callback scans for old slots or allocates a timestamp array. The offline C++ comparison instead tags individual slots and clears expired data. Fixed delay lines keep their original cost.
+
+## Fractional reverb taps
+
+The [GalacticVibe regression](validation/host/tests/native/modulation.rs) uses a three-frame impulse at full wet. After Drift changes from 0.5 to 0.036, the right tap is just below 254. Adding the cursor first rounds the position to 257. The interpolation weight still favors the next sample, so the impulse appears on frames two and three. In both VST3 precisions the corrected version plays it once on frame three. The [tap test](dsp/src/reverb/delay.rs) covers the representable values immediately below and at 254.
+
 ## Input noise at high gain
 
 The [high-gain test](validation/host/tests/native/silent_filters.rs) sends 4,096 silent frames through each effect, then plays a short note. At the tested settings Edge reached 0.000591, MultiBandDistortion reached 0.000122 and both ConsoleX2 input stages exceeded 0.00007 on silence. With a lower denormal guard the peak stayed below 6e−24 for all eight additional effects. The test covers both VST3 precisions at 44.1, 96 and 192 kHz.

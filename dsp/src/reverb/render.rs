@@ -1,7 +1,7 @@
 //! Fixed-step and fractional-rate reverbs. The delay network runs only when
 //! the input accumulator fills. Interpolate its three latest stereo outputs
 //! at the host rate, retaining the fractional phase across block boundaries.
-use super::{Clock, Delay, Early, FirstTap, PhaseReset, Resampler, Tail};
+use super::{Clock, Early, FirstTap, PhaseReset, Resampler, Tail, VariableDelay};
 
 #[derive(Debug, Default)]
 pub struct Interpolator {
@@ -180,19 +180,17 @@ impl PredelayedRoom {
 
 const PREDELAY: usize = 15000;
 #[derive(Debug)]
-pub struct Predelay([Delay; 2]);
+pub struct Predelay(VariableDelay<[f64; 2]>);
 
 impl Default for Predelay {
     fn default() -> Self {
-        Self(std::array::from_fn(|_| Delay::new(PREDELAY)))
+        Self(VariableDelay::new(PREDELAY))
     }
 }
 
 impl Predelay {
     pub fn reset(&mut self) {
-        for tap in &mut self.0 {
-            tap.reset();
-        }
+        self.0.reset();
     }
 
     pub fn length(control: f32, rate: &Clock) -> usize {
@@ -200,7 +198,7 @@ impl Predelay {
     }
 
     pub fn process(&mut self, input: [f64; 2], length: usize) -> [f64; 2] {
-        std::array::from_fn(|i| self.0[i].push(input[i], length))
+        self.0.push(input, length)
     }
 }
 

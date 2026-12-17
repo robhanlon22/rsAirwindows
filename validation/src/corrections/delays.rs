@@ -7,11 +7,24 @@ pub(super) type Correction = fn(&mut String) -> io::Result<()>;
 
 pub(super) fn for_processor(name: &str) -> Option<Correction> {
     match name {
+        "CreamCoat" => Some(|source| predelay(source, "CreamCoat")),
+        "kBeyond" => Some(|source| predelay(source, "kBeyond")),
+        "kCathedral4" => Some(|source| predelay(source, "kCathedral4")),
+        "kCosmos" => Some(|source| predelay(source, "kCosmos")),
+        "kCathedral3" => Some(|source| hall_delays(source, "kCathedral3")),
+        "kGuitarHall" => Some(|source| hall_delays(source, "kGuitarHall")),
         "BrightAmbience" => Some(bright_ambience),
         "BrightAmbience2" => Some(bright_ambience2),
-        "Verbity" => Some(|source| tone_filters(source, "Verbity")),
-        "Galactic" => Some(|source| tone_filters(source, "Galactic")),
-        "Galactic3" => Some(|source| tone_filters(source, "Galactic3")),
+        "Verbity" => Some(|source| {
+            tone_filters(source, "Verbity")?;
+            room_delays(source, "Verbity", 'L', "int(7607.0 * 1.87)")
+        }),
+        "Verbity2" => Some(|source| room_delays(source, "Verbity2", 'Y', "5003")),
+        "Galactic" => Some(|source| galactic_taps(source, "Galactic")),
+        "Galactic3" => Some(|source| galactic_taps(source, "Galactic3")),
+        "GalacticVibe" => Some(|source| fractional_taps(source, "GalacticVibe", "M")),
+        "MatrixVerb" => Some(|source| fractional_taps(source, "MatrixVerb", "ABCDEFGH")),
+        "Reverb" => Some(|source| fractional_taps(source, "Reverb", "ABCDEFGH")),
         "Chamber" => Some(|source| {
             discharge(
                 "Chamber",
@@ -20,7 +33,8 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
                 "highpass",
                 ["iirCL", "iirCR"].into_iter().map(String::from),
             )?;
-            tone_filters(source, "Chamber")
+            tone_filters(source, "Chamber")?;
+            room_delays(source, "Chamber", 'L', "19900")
         }),
         "FastDistance" => Some(|source| distance_steps(source, "FastDistance")),
         "FastDistance2" => Some(|source| distance(source, "FastDistance2", ['l', 'r'])),
@@ -42,6 +56,67 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "Wider" => Some(wider),
         _ => None,
     }
+}
+
+fn predelay(source: &mut String, name: &str) -> io::Result<()> {
+    record_delay(source, name, "Z", "adjPredelay", "predelay")
+}
+
+fn hall_delays(source: &mut String, name: &str) -> io::Result<()> {
+    predelay(source, name)?;
+    record_delay(source, name, "VLF", "adjSubDelay", "vlfpredelay")
+}
+
+fn record_delay(
+    source: &mut String,
+    name: &str,
+    line: &str,
+    length: &str,
+    maximum: &str,
+) -> io::Result<()> {
+    let marker = format!("count{line}++;");
+    let record = format!(
+        "static DelayHistory history{line}({maximum} + 1);
+            history{line}.record(count{line}, {length}, a{line}L, a{line}R);
+            {marker}"
+    );
+    replace(name, source, &marker, 1, &record)
+}
+
+// All lines age at the pace of the longest possible line in the room.
+fn room_delays(source: &mut String, name: &str, last: char, longest: &str) -> io::Result<()> {
+    for line in 'A'..=last {
+        record_delay(
+            source,
+            name,
+            &line.to_string(),
+            &format!("delay{line}"),
+            longest,
+        )?;
+    }
+    Ok(())
+}
+
+fn galactic_taps(source: &mut String, name: &str) -> io::Result<()> {
+    tone_filters(source, name)?;
+    fractional_taps(source, name, "M")
+}
+
+// Keep the C++ blend. Use the same floor for its first tap as for its weight.
+fn fractional_taps(source: &mut String, name: &str, lines: &str) -> io::Result<()> {
+    for line in lines.chars() {
+        for side in ['L', 'R'] {
+            let offset = format!("offset{line}{side}");
+            replace(
+                name,
+                source,
+                &format!("count{line} + {offset};"),
+                1,
+                &format!("count{line} + static_cast<int>(floor({offset}));"),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 // Reuse upstream's first-use initialization. The reference counts each

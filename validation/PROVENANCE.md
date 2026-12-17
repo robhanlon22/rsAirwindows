@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 223 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 225 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
-Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #87](https://github.com/robhanlon22/rsAirwindows/pull/87) and the [tape and high-gain fixes](https://github.com/robhanlon22/rsAirwindows/tree/0d4baa4a325d57941d58471fada80a3c80a0fc39). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
+Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #89](https://github.com/robhanlon22/rsAirwindows/pull/89) and the [modulation and reverb fixes](https://github.com/robhanlon22/rsAirwindows/tree/be6f9c710f075206a71387cc62ee32c7916a8e44). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 136 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Upstream (U) | 137 | The failure mechanism appears in the inherited algorithm or implementation. |
 | Port (P) | 56 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 17 | Intermediate revisions introduced eleven processor errors, two control conversion errors, two host errors and two tooling errors. |
-| Intentional (I) | 14 | Selected changes to sound, timing, identity or compatibility. |
+| Intentional (I) | 15 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **209 defect families**. The 73 port findings span 12 processor changes, 11 shared API issues, 32 host integration issues and 18 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **210 defect families**. The 73 port findings span 12 processor changes, 11 shared API issues, 32 host integration issues and 18 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## How to read a record
 
@@ -23,13 +23,13 @@ Each ID groups one mechanism across effects. For example, twelve reverbs advance
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 136 upstream findings, 111 map to a C++ correction. The other 25 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 137 upstream findings, 112 map to a C++ correction. The other 25 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 
 ## Since the first 79 pull requests
 
-The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78c09adb5058ac5619ce8d567bc43234b82/validation/PROVENANCE.md) attributed 198 defect families. [PR #85](https://github.com/robhanlon22/rsAirwindows/pull/85) added six more. [PR #87](https://github.com/robhanlon22/rsAirwindows/pull/87) added five. The tape and high-gain pass extended three existing families. The [validation record](../VALIDATION.md) gives the test inputs and measurements.
+The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78c09adb5058ac5619ce8d567bc43234b82/validation/PROVENANCE.md) attributed 198 defect families. [PR #85](https://github.com/robhanlon22/rsAirwindows/pull/85) added six more. [PR #87](https://github.com/robhanlon22/rsAirwindows/pull/87) added five. [PR #88](https://github.com/robhanlon22/rsAirwindows/pull/88) extended three existing families. The reverb work added one timing defect. The [validation record](../VALIDATION.md) gives the test inputs and measurements.
 
 | IDs | Evidence |
 | --- | --- |
@@ -59,6 +59,14 @@ The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78
 | --- | --- |
 | U049 | A [change in head frequency on a steady input](https://github.com/robhanlon22/rsAirwindows/blob/0d4baa4a325d57941d58471fada80a3c80a0fc39/validation/host/tests/native/tape_decay.rs#L123) produced a burst in DubSub2 and both versions of ToTape7, ToTape8 and ToTape9. The band-pass [preserves both integrators](https://github.com/robhanlon22/rsAirwindows/blob/0d4baa4a325d57941d58471fada80a3c80a0fc39/dsp/src/biquad.rs#L254) across the change. |
 | U028, U045 | The [silent input test](https://github.com/robhanlon22/rsAirwindows/blob/0d4baa4a325d57941d58471fada80a3c80a0fc39/validation/host/tests/native/silent_filters.rs#L614) covers eight more processors. In DubSub2, the guard excited the bass feedback path. The other seven amplified it at high drive. |
+
+### Modulation and reverb after PR #89
+
+| IDs | Evidence |
+| --- | --- |
+| U137 | [GalacticVibe’s C++ tap](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/GalacticVibe/GalacticVibeProc.cpp#L44-L51) rounds the sum of the cursor and offset when they are very close to an integer. The [three-frame test](https://github.com/robhanlon22/rsAirwindows/blob/be6f9c710f075206a71387cc62ee32c7916a8e44/validation/host/tests/native/modulation.rs#L5) plays one impulse twice in the old version. |
+| U044 | Opening a [predelay](https://github.com/robhanlon22/rsAirwindows/blob/be6f9c710f075206a71387cc62ee32c7916a8e44/validation/host/tests/native/delay_history.rs#L443) or [enlarging a room](https://github.com/robhanlon22/rsAirwindows/blob/be6f9c710f075206a71387cc62ee32c7916a8e44/validation/host/tests/native/delay_history.rs#L458) could read an abandoned slot after a long silence. This is the same mechanism as in TapeDelay. |
+| I015 | The [per-slot comparison](https://github.com/robhanlon22/rsAirwindows/blob/be6f9c710f075206a71387cc62ee32c7916a8e44/dsp/src/reverb/history.rs#L230) checks the chosen retention period. Chamber2 [keeps its deliberate recall](https://github.com/robhanlon22/rsAirwindows/blob/be6f9c710f075206a71387cc62ee32c7916a8e44/validation/host/tests/native/delay_history.rs#L470) when Thick returns to zero. |
 
 ## Resolved attributions
 

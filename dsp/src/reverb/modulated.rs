@@ -1,7 +1,7 @@
 //! MatrixVerb and Reverb. Four allpasses excite two banks of modulated
 //! delay lines. The first taps of the banks can feed into one another.
 pub use super::tone::Cutoff;
-use super::{Delay, four::diffuse, tone::Filters};
+use super::{Delay, delay::fractional_tap, four::diffuse, tone::Filters};
 use crate::{Precision, noise};
 use std::array;
 
@@ -73,8 +73,7 @@ impl Channel {
             line.push(input[i] + self.feedback[i], length);
             self.phase[i] += RATES[i] * s.speed;
             let offset = (self.phase[i].sin() + 1.0) * s.vibrato;
-            let index = (line.write as f64 + offset) as usize;
-            let frac = offset - offset.floor();
+            let (index, frac) = fractional_tap(line.write, offset);
             let wrap = |index| {
                 if index > length {
                     index - (length + 1)

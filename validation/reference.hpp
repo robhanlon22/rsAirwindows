@@ -12,6 +12,29 @@
 #include <string>
 #include <vector>
 
+// Offline oracle for rings with an automated length. Tag each written slot
+// with the buffer span in which its lap started. At the next span boundary
+// discard writes older than the preceding span. Each case runs in a new process.
+struct DelayHistory {
+    explicit DelayHistory(size_t span) : written(span) {}
+
+    template <typename T, size_t N>
+    void record(int cursor, int delay, T (&left)[N], T (&right)[N]) {
+        const size_t group = start / written.size();
+        written.at(cursor) = group;
+        if (cursor < delay) return;
+        start += cursor + 1;
+        const size_t next = start / written.size();
+        if (next == group) return;
+        for (size_t i = 0; i < std::min(N, written.size()); ++i) {
+            if (written[i] + 1 < next) left[i] = right[i] = T();
+        }
+    }
+
+    std::vector<size_t> written;
+    size_t start = 0;
+};
+
 #define __audioeffect__
 using VstInt32 = int32_t;
 using VstPlugCategory = int;

@@ -2177,5 +2177,45 @@
       "ToTape9Mono"
     ],
     "note": "Moving HeadFrq on a sustained note no longer produces a sudden bass thump."
+  },
+  {
+    "records": [
+      "U137"
+    ],
+    "effects": [
+      "Galactic",
+      "Galactic3",
+      "GalacticVibe",
+      "MatrixVerb",
+      "Reverb"
+    ],
+    "note": "When the delay passes a whole sample, the moving tap follows the transient without repeating it a frame early."
+  },
+  {
+    "records": [
+      "U044",
+      "I015"
+    ],
+    "effects": [
+      "CreamCoat",
+      "kBeyond",
+      "kCathedral3",
+      "kCathedral4",
+      "kCosmos",
+      "kGuitarHall"
+    ],
+    "note": "Lengthening the predelay after a long silence no longer brings back an earlier note."
+  },
+  {
+    "records": [
+      "U044",
+      "I015"
+    ],
+    "effects": [
+      "Chamber",
+      "Verbity",
+      "Verbity2"
+    ],
+    "note": "Enlarging the room after a long silence no longer brings back an earlier note."
   }
 ]
