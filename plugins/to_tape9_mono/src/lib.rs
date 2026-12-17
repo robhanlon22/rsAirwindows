@@ -34,30 +34,20 @@ impl MonoKernel<9> for State {
         params: &[f32; 9],
         samples: &mut [f64],
     ) {
-        let &[
-            drive,
-            tilt,
-            shape,
-            flutter,
-            speed,
-            bias,
-            bump,
-            head_freq,
-            output,
-        ] = params;
+        let &[drive, tilt, shape, transport @ .., output] = params;
         let scale = math::scale(sample_rate);
+        let recording = self.deck.prepare(transport, drive, sample_rate, samples);
         let eq = tape::Tilt::new(drive, tilt, shape, output, scale);
         let limits = clip::SlewLimits::clip_only3((scale as u32).clamp(1, 16));
-        let recording = tape::Recording::new(flutter, speed, bias, scale);
-        self.deck.tune(bump, head_freq, sample_rate, samples.len());
 
+        self.channel.saturation.prepare(scale);
         for sample in samples {
             let input = self.deck.input(*sample);
             let encoded = eq.encode(input, &mut self.channel.encoder);
             let mut input = self.deck.record(encoded, &recording);
 
             input = self.channel.saturation.hysteresis(input);
-            input = self.channel.saturation.saturate(input, scale);
+            input = self.channel.saturation.saturate(input);
             input += self.deck.bump(input);
 
             input = eq.decode(input, &mut self.channel.decoder);
@@ -65,4 +55,18 @@ impl MonoKernel<9> for State {
             *sample = self.deck.output(input);
         }
     }
+}
+
+#[test]
+fn bias_and_head_bump_release_after_repeated_short_gaps() {
+    airwindows_validation::checks::tape::assert_tape_release::<airwindows_dsp::Dual<State>, _>([
+        0.5, 0.5, 0.5, 0., 0.5, 0.5, 0., 0., 0.5,
+    ]);
+}
+
+#[test]
+fn wider_averages_do_not_replay_old_audio_after_a_rate_change() {
+    airwindows_validation::checks::tape::assert_rate_return::<airwindows_dsp::Dual<State>, _>([
+        0.5, 1., 0.5, 0., 0.5, 0.5, 0., 0.5, 0.5,
+    ]);
 }

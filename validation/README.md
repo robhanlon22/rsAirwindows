@@ -135,6 +135,8 @@ The [variable-depth checks](host/tests/recovery/history.rs) briefly re-enable sk
 
 The [ShortBuss checks](host/tests/recovery/feedback.rs) use a 220 Hz sine, a centered control and alternating high peaks separated by silence. The [raw curve tests](../plugins/short_buss/src/lib.rs) cover polarity and large finite samples. In the [detector checks](host/tests/recovery/history.rs) a left-only input exercises stereo linking in ConsoleH and ConsoleX2. A separate stereo probe measures the independent gains in PurestSquish. Run these tests offline.
 
+The [tape tests](src/checks/tape.rs) drive the raw kernels with a 110 Hz sine before interrupting Bias and HeadBmp. Check the whole response after each control returns. The [native tests](host/tests/recovery/history.rs) keep one input active and repeat the sequence at zero drive. For moving averages change the rate directly on the kernel, since AU and VST3 recreate it during a rate change.
+
 ## Auditing behavior changes
 
 The [provenance ledger](PROVENANCE.md) groups related fixes across effects and distinguishes inherited defects, port regressions and deliberate changes. It lists the revisions covered and the evidence for each attribution.

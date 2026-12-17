@@ -1,6 +1,7 @@
 //! Checks compiled into each effect's own unit-test executable. These never
 //! introduce a dependency between processor crates.
 pub mod overload;
+pub mod tape;
 
 use crate::{
     RATES,

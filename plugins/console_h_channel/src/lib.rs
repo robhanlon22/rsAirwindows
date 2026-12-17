@@ -87,3 +87,10 @@ fn rate_changes_let_an_impulse_die_away() {
         assert_rate_decay::<State, _>(&controls, [(44_100, low), (192_000, high)], 1e-6);
     }
 }
+
+#[test]
+fn wider_averages_do_not_replay_old_audio_after_a_rate_change() {
+    let mut controls = std::array::from_fn(|i| DESCRIPTOR.params[i].default);
+    controls[..2].fill(0.5);
+    airwindows_validation::checks::tape::assert_rate_return::<State, _>(controls);
+}

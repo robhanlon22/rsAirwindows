@@ -38,19 +38,14 @@ impl MonoKernel<10> for State {
             enc_amount,
             enc_freq,
             drive,
-            flutter,
-            speed,
-            bias,
-            bump,
-            head_freq,
+            transport @ ..,
             dec_amount,
             dec_freq,
         ] = params;
         let scale = math::scale(sample_rate);
+        let recording = self.deck.prepare(transport, drive, sample_rate, samples);
         let eq = tape::LogCurve::new(enc_amount, enc_freq, drive, dec_amount, dec_freq, scale);
-        let split = tape::Split::new(enc_freq, bump, scale);
-        let recording = tape::Recording::new(flutter, speed, bias, scale);
-        self.deck.tune(bump, head_freq, sample_rate, samples.len());
+        let split = tape::Split::new(enc_freq, recording.bump, scale);
 
         for sample in samples {
             let input = self.deck.input(*sample);
@@ -65,4 +60,11 @@ impl MonoKernel<10> for State {
             *sample = self.deck.output(input);
         }
     }
+}
+
+#[test]
+fn bias_and_head_bump_release_after_repeated_short_gaps() {
+    airwindows_validation::checks::tape::assert_tape_release::<airwindows_dsp::Dual<State>, _>([
+        0., 1., 0.5, 0., 0.5, 0.5, 0., 0., 0., 0.5,
+    ]);
 }

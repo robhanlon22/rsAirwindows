@@ -59,6 +59,13 @@ mod tests {
     use super::{DESCRIPTOR, State};
 
     #[test]
+    fn wider_averages_do_not_replay_old_audio_after_a_rate_change() {
+        airwindows_validation::checks::tape::assert_rate_return::<State, _>(std::array::from_fn(
+            |i| DESCRIPTOR.params[i].default,
+        ));
+    }
+
+    #[test]
     fn skipped_windows_cannot_mute_the_opposite_channel() {
         let mut on = std::array::from_fn(|i| DESCRIPTOR.params[i].default);
         on[3] = 0.25;

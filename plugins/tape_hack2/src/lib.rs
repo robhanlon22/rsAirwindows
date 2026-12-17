@@ -26,13 +26,23 @@ impl Kernel<3> for State {
         let drive = gain * 10.0;
         let pad = trim * 0.9239;
         let scale = math::scale(rate);
+        for channel in &mut self.channels {
+            channel.prepare(scale);
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let output = std::array::from_fn(|i| {
-                let shaped = self.channels[i].saturate(input[i] * drive, scale);
+                let shaped = self.channels[i].saturate(input[i] * drive);
                 shaped * pad * wet + input[i] * (1.0 - wet)
             });
             [*l, *r] = self.noise.output(output, precision);
         }
     }
+}
+
+#[test]
+fn wider_averages_do_not_replay_old_audio_after_a_rate_change() {
+    airwindows_validation::checks::tape::assert_rate_return::<State, _>(std::array::from_fn(|i| {
+        DESCRIPTOR.params[i].default
+    }));
 }

@@ -8,42 +8,8 @@ use crate::{
     propagation::Discontinuity,
     ramp::Ramp,
     stages::{DampedIdle, Resume, TapIdle, release_gain},
+    tape::{AverageWindow, Averages},
 };
-
-#[derive(Debug, Default)]
-pub(super) struct Averages {
-    longest: [f64; 32],
-    long: [f64; 16],
-    middle: [f64; 8],
-    short: [f64; 4],
-    shortest: [f64; 2],
-}
-
-impl Averages {
-    // Window lengths are fixed. Keep the additions in storage order and
-    // leave each inactive window untouched until the rate selects it again.
-    #[inline]
-    fn average<const N: usize>(
-        window: &mut [f64; N],
-        input: f64,
-        position: usize,
-        spacing: usize,
-    ) -> f64 {
-        if spacing < N {
-            return input;
-        }
-        window[position % N] = input;
-        window.iter().fold(0.0, |sum, &x| sum + x) / N as f64
-    }
-
-    pub(super) fn process(&mut self, input: f64, position: usize, spacing: usize) -> f64 {
-        let x = Self::average(&mut self.longest, input, position, spacing);
-        let x = Self::average(&mut self.long, x, position, spacing);
-        let x = Self::average(&mut self.middle, x, position, spacing);
-        let x = Self::average(&mut self.short, x, position, spacing);
-        Self::average(&mut self.shortest, x, position, spacing)
-    }
-}
 
 #[derive(Debug, Default)]
 struct TapeChannel {
@@ -62,8 +28,8 @@ impl TapeChannel {
     }
 
     #[inline(always)]
-    fn process(&mut self, input: f64, cursor: usize, settings: &TapeSettings) -> f64 {
-        let dark = self.before.process(input, cursor, settings.spacing);
+    fn process(&mut self, input: f64, window: AverageWindow, settings: &TapeSettings) -> f64 {
+        let dark = self.before.process(input, window);
         let slew = ((self.last - input).abs() * 0.12 * settings.scale).min(1.0);
         // The original expression can exceed unity and intentionally
         // blends past the moving average on large transients.
@@ -73,7 +39,7 @@ impl TapeChannel {
         let drive = settings.discontinuity;
         let delayed = self.delay.process_scaled(mixed * drive, drive) / drive;
         let saturated = clip::soft_saturate(delayed);
-        let smoothed = self.after.process(saturated, cursor, settings.spacing);
+        let smoothed = self.after.process(saturated, window);
         saturated * (1.0 - wet) + smoothed * wet
     }
 }
@@ -83,7 +49,6 @@ pub struct TapeSettings {
     trim: f64,
     enabled: bool,
     scale: f64,
-    spacing: usize,
     discontinuity: f64,
 }
 
@@ -100,7 +65,6 @@ impl TapeSettings {
             trim: (more * 2.0 + 1.0) * gain,
             enabled: more != 0.0,
             scale,
-            spacing: ((scale * 2.0).floor() as usize).clamp(2, 32),
             discontinuity: ((more * 0.42).powf(3.0) * scale).max(1e-05),
         }
     }
@@ -110,7 +74,7 @@ impl TapeSettings {
 pub struct Tape {
     idle: TapIdle,
     channels: [TapeChannel; 2],
-    cursor: usize,
+    window: AverageWindow,
 }
 
 impl Tape {
@@ -119,7 +83,7 @@ impl Tape {
         for channel in &mut self.channels {
             channel.reset();
         }
-        self.cursor = 0;
+        self.window = AverageWindow::default();
     }
 
     /// More is fixed for this render call. Advance the bypass timer
@@ -137,12 +101,19 @@ impl Tape {
         // Each quiet side can expire in a different host block.
         // Only the shared return from sustained bypass restarts the clock.
         if settings.enabled && expired == [true; 2] {
-            self.cursor = 0;
+            self.window = AverageWindow::default();
         }
         for (channel, clear) in self.channels.iter_mut().zip(expired) {
             if clear {
                 channel.reset();
             }
+        }
+        if settings.enabled {
+            let banks = self
+                .channels
+                .iter_mut()
+                .flat_map(|ch| [&mut ch.before, &mut ch.after]);
+            self.window.prepare(scale, banks);
         }
         settings
     }
@@ -153,10 +124,8 @@ impl Tape {
         if !settings.enabled {
             return frame;
         }
-        let output =
-            std::array::from_fn(|i| self.channels[i].process(frame[i], self.cursor, settings));
-        self.cursor = (self.cursor + 1) % 32;
-        output
+        let window = self.window.advance();
+        std::array::from_fn(|i| self.channels[i].process(frame[i], window, settings))
     }
 }
 
@@ -596,9 +565,10 @@ mod tests {
         let mut tape = Tape::default();
         let active = tape.prepare(0.5, 0.6, 2.0, 1, [0; 2]);
         tape.process([0.2, 0.3], &active);
+        let after_active = tape.window;
         let bypass = tape.prepare(0.5, 0.0, 2.0, 1, [0; 2]);
         assert_eq!(tape.process([0.2, 0.3], &bypass), [0.4, 0.6]);
-        assert_eq!(tape.cursor, 1);
+        assert_eq!(tape.window, after_active);
         let storage = std::ptr::from_ref(tape.channels[0].delay.as_ref());
         tape.reset();
         assert_eq!(storage, std::ptr::from_ref(tape.channels[0].delay.as_ref()));

@@ -110,6 +110,11 @@ pub struct Stereo {
 }
 
 impl Stereo {
+    /// Release one channel without changing its tuning or the other channel.
+    pub(crate) fn decay(&mut self, channel: usize, gain: f64) {
+        self.history[channel].decay(gain);
+    }
+
     /// Replace the complete response without disturbing either channel's history.
     pub fn tune<R: Response>(&mut self, frequency: f64, resonance: f64) {
         self.coefficients = Coefficients::tune::<R>(frequency, resonance);

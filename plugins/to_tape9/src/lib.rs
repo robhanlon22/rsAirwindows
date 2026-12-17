@@ -37,23 +37,16 @@ impl Kernel<9> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[
-            drive,
-            tilt,
-            shape,
-            flutter,
-            speed,
-            bias,
-            bump,
-            head_freq,
-            output,
-        ] = params;
+        let &[drive, tilt, shape, transport @ .., output] = params;
         let scale = math::scale(sample_rate);
+        let recording = self
+            .deck
+            .prepare(transport, drive, sample_rate, [left, right]);
         let eq = tape::Tilt::new(drive, tilt, shape, output, scale);
         let limits = clip::SlewLimits::clip_only3((scale as u32).clamp(1, 16));
-        let recording = tape::Recording::new(flutter, speed, bias, scale);
-        self.deck.tune(bump, head_freq, sample_rate, left.len());
 
+        self.left.saturation.prepare(scale);
+        self.right.saturation.prepare(scale);
         for (left, right) in left.iter_mut().zip(right) {
             let [l, r] = self.deck.noise.input(*left, *right);
             let encoded = [
@@ -64,8 +57,8 @@ impl Kernel<9> for State {
 
             l = self.left.saturation.hysteresis(l);
             r = self.right.saturation.hysteresis(r);
-            l = self.left.saturation.saturate(l, scale);
-            r = self.right.saturation.saturate(r, scale);
+            l = self.left.saturation.saturate(l);
+            r = self.right.saturation.saturate(r);
             l += self.deck.head.left(l);
             r += self.deck.head.right(r);
 
@@ -76,4 +69,18 @@ impl Kernel<9> for State {
             [*left, *right] = self.deck.noise.output([l, r], precision);
         }
     }
+}
+
+#[test]
+fn bias_and_head_bump_release_after_repeated_short_gaps() {
+    airwindows_validation::checks::tape::assert_tape_release::<State, _>([
+        0.5, 0.5, 0.5, 0., 0.5, 0.5, 0., 0., 0.5,
+    ]);
+}
+
+#[test]
+fn wider_averages_do_not_replay_old_audio_after_a_rate_change() {
+    airwindows_validation::checks::tape::assert_rate_return::<State, _>([
+        0.5, 1., 0.5, 0., 0.5, 0.5, 0., 0.5, 0.5,
+    ]);
 }

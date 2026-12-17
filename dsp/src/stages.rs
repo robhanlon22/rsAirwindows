@@ -38,6 +38,13 @@ impl SilentFrames {
         self.0 > HISTORY_FRAMES
     }
 
+    /// Count a whole block muted before the stage, without scanning the source.
+    pub(crate) fn count_silence(&mut self, frames: usize) -> usize {
+        let hold = HISTORY_FRAMES.saturating_sub(self.0);
+        self.0 = self.0.saturating_add(frames);
+        frames.saturating_sub(hold)
+    }
+
     fn ends_live_before_timeout(&self, input: &[f64]) -> bool {
         self.0.saturating_add(input.len()) <= HISTORY_FRAMES
             && input
@@ -57,13 +64,12 @@ impl SilentFrames {
         let mut elapsed = 0;
         for chunk in input.chunks(HISTORY_FRAMES) {
             let tail = quiet_tail(chunk);
-            let hold = HISTORY_FRAMES.saturating_sub(self.0);
             // A run starting inside this chunk cannot exceed the hold.
             // Only the leading run can count, and only the last carries.
             if tail == chunk.len() {
-                self.0 = self.0.saturating_add(tail);
-                elapsed += tail.saturating_sub(hold);
+                elapsed += self.count_silence(tail);
             } else {
+                let hold = HISTORY_FRAMES.saturating_sub(self.0);
                 if chunk.len() > hold {
                     let leading = chunk
                         .iter()
