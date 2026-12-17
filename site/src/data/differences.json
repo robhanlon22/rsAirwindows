@@ -1538,12 +1538,14 @@
   },
   {
     "records": [
-      "U134"
+      "U134",
+      "U035",
+      "I014"
     ],
     "effects": [
       "Logical4"
     ],
-    "note": "Compressor stages switched off by Ratio recover during the pause."
+    "note": "Lowering Ratio gives the unused stages time to recover. If you raise it briefly during silence, the previous gain reduction no longer dulls the next attack."
   },
   {
     "records": [
@@ -1938,7 +1940,6 @@
       "U049"
     ],
     "effects": [
-      "Acceleration2",
       "Baxandall",
       "Baxandall2",
       "Baxandall3",
@@ -1992,25 +1993,7 @@
       "XHighpass",
       "XLowpass",
       "XNotch",
-      "XRegion",
-      "YBandpass",
-      "YHighpass",
-      "YLowpass",
-      "YNotBandpass",
-      "YNotHighpass",
-      "YNotLowpass",
-      "YNotNotch",
-      "YNotch",
-      "ZBandpass",
-      "ZBandpass2",
-      "ZHighpass",
-      "ZHighpass2",
-      "ZLowpass",
-      "ZLowpass2",
-      "ZNotch",
-      "ZNotch2",
-      "ZRegion",
-      "ZRegion2"
+      "XRegion"
     ],
     "note": "Fast filter sweeps carry the existing tail into the new tuning without repeatedly boosting it."
   },
@@ -3174,5 +3157,160 @@
       "PurestConsole2Channel"
     ],
     "note": "The 30 kHz filter stays stable through sample-rate changes. Switching to a rate that bypasses it also clears the old note so it cannot return with the filter."
+  },
+  {
+    "records": [
+      "U049",
+      "U073"
+    ],
+    "effects": [
+      "Acceleration2"
+    ],
+    "note": "Rapid changes to Limit no longer turn the next attack into a burst. Switching to a lower sample rate also clears taps outside the detector’s shorter window."
+  },
+  {
+    "records": [
+      "U049",
+      "U073"
+    ],
+    "effects": [
+      "Console8BussHype",
+      "Console8BussIn",
+      "Console8BussOut",
+      "Console8ChannelHype",
+      "Console8ChannelIn",
+      "Console8ChannelOut",
+      "Console8LiteBuss",
+      "Console8LiteChannel",
+      "Console8SubHype",
+      "Console8SubIn",
+      "Console8SubOut"
+    ],
+    "note": "The 24 kHz filter lets a transient decay as the sample rate changes. At 49 kHz and below it switches off and drops its old signal."
+  },
+  {
+    "records": [
+      "U049",
+      "U073"
+    ],
+    "effects": [
+      "Pressure5"
+    ],
+    "note": "Changing sample rate keeps the two 24 kHz filters stable. Each clears its own history when the rate drops too low for it to run."
+  },
+  {
+    "records": [
+      "U049"
+    ],
+    "effects": [
+      "HypersonX",
+      "Hypersonic",
+      "UltrasonX",
+      "Ultrasonic",
+      "UltrasonicLite",
+      "UltrasonicMed"
+    ],
+    "note": "Switching sample rates repeatedly could turn a single hit into a growing high tone. The low-pass filter now lets the hit fade."
+  },
+  {
+    "records": [
+      "U049"
+    ],
+    "effects": [
+      "Infrasonic"
+    ],
+    "note": "The 20 Hz cut lets the low end of a hit die away through repeated sample-rate changes. It could previously build up after the input stopped."
+  },
+  {
+    "records": [
+      "U049"
+    ],
+    "effects": [
+      "Coils2"
+    ],
+    "note": "Changing sample rate keeps the 600 Hz band and the transformer’s magnetic memory. The high cut restarts so it cannot build up a tone behind the saturation."
+  },
+  {
+    "records": [
+      "U049"
+    ],
+    "effects": [
+      "Focus"
+    ],
+    "note": "Repeated sample-rate changes no longer turn a transient into sustained ringing around 3.5 kHz."
+  },
+  {
+    "records": [
+      "U049"
+    ],
+    "effects": [
+      "Srsly",
+      "Srsly2",
+      "Srsly3"
+    ],
+    "note": "The center and side filters now let transients decay through repeated sample-rate changes. Previously the ringing could grow louder."
+  },
+  {
+    "records": [
+      "U049"
+    ],
+    "effects": [
+      "YBandpass",
+      "YHighpass",
+      "YLowpass",
+      "YNotBandpass",
+      "YNotHighpass",
+      "YNotLowpass",
+      "YNotNotch",
+      "YNotch"
+    ],
+    "note": "Fast sweeps no longer amplify the filter tail on each pass. The two 20 kHz filters now let the tail decay as the sample rate changes."
+  },
+  {
+    "records": [
+      "U049"
+    ],
+    "effects": [
+      "ZBandpass",
+      "ZBandpass2",
+      "ZHighpass",
+      "ZHighpass2",
+      "ZLowpass",
+      "ZLowpass2",
+      "ZNotch",
+      "ZNotch2",
+      "ZRegion",
+      "ZRegion2"
+    ],
+    "note": "Sweeping the bands preserves the tail without repeatedly boosting it. The output filters also let the tail fade when the sample rate changes."
+  },
+  {
+    "records": [
+      "U049"
+    ],
+    "effects": [
+      "ZAcidLowpass",
+      "ZOutputStage"
+    ],
+    "note": "The 15.5 kHz filters around the output curve let a transient die away through repeated sample-rate changes."
+  },
+  {
+    "records": [
+      "U095"
+    ],
+    "effects": [
+      "Logical4"
+    ],
+    "note": "When the sample rate drops, samples outside the shorter power-supply window no longer color the next transient."
+  },
+  {
+    "records": [
+      "U033",
+      "U141"
+    ],
+    "effects": [
+      "Logical4"
+    ],
+    "note": "After a signal stays on one side of zero, the compressor can no longer turn silence into a loud burst. Both halves of the detector now recover during silence."
   }
 ]
