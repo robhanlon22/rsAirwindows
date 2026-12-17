@@ -2362,7 +2362,7 @@
     "effects": [
       "EQ"
     ],
-    "note": "If automation briefly brings a filter or tone band back during silence, the filter tail keeps fading."
+    "note": "Quickly switching a filter or tone band in and out could bring back earlier audio. The filter now follows the current signal and its tail keeps fading through silence."
   },
   {
     "records": [
@@ -2372,7 +2372,7 @@
     "effects": [
       "CStrip"
     ],
-    "note": "During silence, brief returns to the filters or EQ let residual audio fade. The gate also closes between short activations."
+    "note": "Switching a filter or tone band in and out rapidly could bring back earlier audio. The EQ now fades even when Gate cuts the input. The gate also closes between brief activations during silence."
   },
   {
     "records": [
@@ -2382,7 +2382,7 @@
     "effects": [
       "CStrip2"
     ],
-    "note": "During silence, brief returns to the EQ or capacitor filters let residual audio fade."
+    "note": "Switching Compres back on with the EQ active could bring back old audio. The EQ now fades even when HiCap cuts the input, and the capacitor filters keep fading through brief returns during silence."
   },
   {
     "records": [
@@ -2393,6 +2393,15 @@
       "CStrip2"
     ],
     "note": "Briefly turning Compres back up during silence no longer reduces gain when audio resumes."
+  },
+  {
+    "records": [
+      "U035"
+    ],
+    "effects": [
+      "CStrip"
+    ],
+    "note": "Rapidly switching Compres off and on could leave alternating samples at different levels when you turned it back up."
   },
   {
     "records": [
