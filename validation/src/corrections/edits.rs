@@ -243,6 +243,23 @@ fn reconstruction(name: &str) -> &'static [Edit] {
 
 fn envelopes(name: &str) -> &'static [Edit] {
     match name {
+        "Overheads" => &[
+            (
+                "double inputSampleR = *in2;",
+                "double inputSampleR = *in2;
+             quiet = fmax(fabs(inputSampleL), fabs(inputSampleR)) < 1.18e-23 ?
+                     std::min(quiet + 1, 2049u) : 0;",
+            ),
+            (
+                "double ovhClamp = sin(",
+                "if (ovhTrim == 1.0 || quiet > 2048) {
+                 double difference = ovhGain - 1.0;
+                 ovhGain = fabs(difference) < 1.0e-12 ? 1.0 : 1.0 + difference * (127.0 / 128.0);
+             } else {
+             double ovhClamp = sin(",
+            ),
+            ("inputSampleL *= ovhGain;", "} inputSampleL *= ovhGain;"),
+        ],
         "ConsoleX3Mono" => &[(
             "double ctrl = fmin(inputSampleL,sqrThresh*",
             "double ctrl = fmin(fabs(inputSampleL),sqrThresh*",
@@ -405,6 +422,24 @@ pub(super) const BRASS_WINDOWS: &[Edit] = &[
 
 fn delays(name: &str) -> &'static [Edit] {
     match name {
+        "PitchNasty" => &[
+            (
+                "dL[inCount] = inputSampleL;",
+                "written[inCount] = ++clock;
+             valid = std::min(valid + 1, uint64_t(grindRef * 8.0) + 1);
+             dL[inCount] = inputSampleL;",
+            ),
+            (
+                "int arrayWidth = floor(width);",
+                "int arrayWidth = floor(width);
+             auto expire = [&](int index) {
+                 if (clock - written[index] >= valid) dL[index] = dR[index] = 0.0;
+             };
+             expire(inCount);
+             expire(count > arrayWidth ? count - arrayWidth - 1 : count);
+             expire(count + 1 > arrayWidth ? count - arrayWidth : count + 1);",
+            ),
+        ],
         "PhaseNudge" => &[(
             "if (fabs(maxdelay - maxdelayTarget) > 1500) maxdelay = maxdelayTarget;",
             "if (maxdelay == 9001) maxdelay = maxdelayTarget;",
@@ -671,6 +706,15 @@ fn signal_history(name: &str) -> &'static [Edit] {
             ),
         ],
         "Slew4" => &[
+            ("slewCount > 619315200", "slewCount >= 619315200"),
+            (
+                "sustainSlewL *= 0.9;",
+                "sustainSlewL = sustainSlewL < std::numeric_limits<double>::min() / 0.9 ? 0.0 : sustainSlewL * 0.9;",
+            ),
+            (
+                "sustainSlewR *= 0.9;",
+                "sustainSlewR = sustainSlewR < std::numeric_limits<double>::min() / 0.9 ? 0.0 : sustainSlewR * 0.9;",
+            ),
             (
                 "double depthTrim = depthAmt - (double)z;",
                 "double depthTrim = depthAmt - (double)z; const double leftDepth = depthTrim;",
@@ -767,6 +811,13 @@ fn channels(name: &str) -> &'static [Edit] {
 
 fn clock(name: &str) -> &'static [Edit] {
     match name {
+        // The constructor is outside the two render methods. Only the
+        // startup value can ever fall outside the cycle speed range.
+        "AutoPan" => &[(
+            "double drift = (pow(A,4)*0.01)/overallscale;",
+            "if (oldfpd == 429496.7295) oldfpd = 0.4294967295;
+             double drift = (pow(A,4)*0.01)/overallscale;",
+        )],
         "SoftClock" | "SoftClock2" | "SoftClock3" => &[
             (
                 "sinePos += inc;",

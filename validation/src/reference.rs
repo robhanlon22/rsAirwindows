@@ -53,6 +53,20 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
             for p in 0_u16..64 {
                 let value = match rate {
                     44_100 => -1.0, // Tell the reference host to keep constructor defaults.
+                    // Write part of a long grain, leave its outer slots
+                    // untouched for 3,738 frames, then reopen in silence.
+                    96_000 if prefix == "grain" => match p {
+                        2 => f32::from((5..9).contains(&block)),
+                        3 => 0.,
+                        _ => 1.,
+                    },
+                    // Disable compression during the tone and re-enable
+                    // the detector at a low setting before the quiet hit.
+                    96_000 if prefix == "overheads" && p == 0 => match block {
+                        0..5 => 1.,
+                        5 | 6 => 0.,
+                        _ => 0.02,
+                    },
                     // Short delay times let the echo reach playback while
                     // the filter is still moving. Time is a tape speed.
                     96_000 if prefix == "repeats" && p == 0 => 1.0,
@@ -68,13 +82,17 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
                 for i in sample..sample + frames {
                     let t = f64::from(i) / f64::from(rate);
                     let phase = std::f64::consts::TAU * t;
-                    let x: f64 = match (i, channel) {
-                        (0, 0) => 1.13,
-                        (3, 1) => -0.87,
-                        (0..=7 | 3200.., _) => 0.0,
-                        (_, 0) => 0.69 * (phase * 997.).sin() + 0.1 * (phase * 11023.).cos(),
-                        _ => 0.49 * (phase * 137.).cos() - 0.2 * (phase * 7843.).sin(),
-                    };
+                    let x: f64 =
+                        match (i, channel) {
+                            (0, 0) => 1.13,
+                            (3, 1) => -0.87,
+                            (6511, _) if prefix == "overheads" && rate == 96_000 => {
+                                if channel == 0 { 0.00125 } else { -0.00125 }
+                            }
+                            (0..=7 | 3200.., _) => 0.0,
+                            (_, 0) => 0.69 * (phase * 997.).sin() + 0.1 * (phase * 11023.).cos(),
+                            _ => 0.49 * (phase * 137.).cos() - 0.2 * (phase * 7843.).sin(),
+                        };
                     writer.write_all(&x.to_le_bytes())?;
                 }
             }
@@ -178,6 +196,8 @@ fn write_vst(
         | "VerbSixes" | "NonlinearSpace" => "tail",
         "SoftClock" | "SoftClock2" | "SoftClock3" => "clock",
         "PitchDelay" | "TapeDelay2" => "repeats",
+        "PitchNasty" => "grain",
+        "Overheads" => "overheads",
         "GlitchShifter" | "TripleSpread" => "shift",
         "AverMatrix" => "inverted",
         "Ultralight3" => "bypass",
@@ -317,6 +337,8 @@ fn main() -> io::Result<()> {
     write_signals(&target, "clock", 32, &[1.0, 0.125, 0.8125])?;
     // The old test stopped before the first repeat could feed the record head.
     write_signals(&target, "repeats", 16, &[1.0, 0.9, 0.5, 0.1, 0.5, 1.0])?;
+    write_signals(&target, "grain", 2, &[])?;
+    write_signals(&target, "overheads", 2, &[])?;
     // Both readers must splice during the first 3,200 active frames.
     write_signals(&target, "shift", 0, &[0.89, 0.974, 0.95, 0.2, 1.0])?;
     // Use the fixed control cases to exercise ten taps in inverse mode and the

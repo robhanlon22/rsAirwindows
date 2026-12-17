@@ -2,15 +2,33 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Quiet channels and short returns
+
+The [native history tests](validation/host/tests/recovery/history.rs) let automation bring a stage back briefly between 1,024-frame gaps. At 44.1 kHz the first return of ConsoleHPre’s Low band still peaks at 0.09338. After 64 returns, it fell from 0.03392 to below 0.0000001. ConsoleX2Pre’s Bass band went from 0.22343 to below 0.0000001 at the same point. At 96 kHz a 0.5 probe with More enabled used to play a sample near ±0.808 from the previous note. Reversing that note now leaves the probe within 0.00001 of a silent lead-in.
+
+The same tests keep one channel playing through a pause on the other. Eight preamps have to preserve the first short tail and forget the old note by the 16th return. Air2 and Energy2 get one detector update at a time across four sample rates. Each of the 44 band and rate combinations must settle by the eighth return. In both tests the live channel has to match a separate instance sample for sample.
+
+## Grain length and linked gain
+
+At 44.1 kHz [PitchNasty](validation/host/tests/recovery/automation.rs) gets 512 frames at ±0.25 with Grind at zero, then 65,538 silent frames at maximum Grind. Opening the longest grain previously returned 0.234375 on the first sample. The peak now stays below 0.000000051. A [processor test](plugins/pitch_nasty/src/lib.rs) also raises the rate from 44.1 to 192 kHz after 2,048 silent frames. Only new samples can extend the available history.
+
+The [Overheads test](validation/host/tests/recovery/dynamics.rs) starts at maximum Compr. After turning it to zero and waiting 65,536 frames, a ±0.125 probe now comes back at full level instead of 0.002085. At Compr 0.05, a ±0.00125 probe after the pause rose from 0.00004038 to 0.00125031, matching a fresh instance. The [processor test](plugins/overheads/src/lib.rs) keeps the gain down while one side is still active.
+
+## First sweep and long-running clocks
+
+The [automation tests](validation/host/tests/recovery/automation.rs) check AutoPan at five rates of modulation. At the default settings with a constant 0.25 input and a 44.1 kHz sample rate, the largest jump between samples at startup fell from 0.04697 to less than 0.000000054.
+
+For Slew4, a signal alternating between ±0.125 cancels at Compres 0.375. A separate double-precision VST3 render at 44.1 kHz reached frame 619,315,201, where the previous build produced a spike of −0.12356. The updated build stayed at zero. The [clock test](dsp/src/slew.rs) checks each window against its own period for 10,080 steps. A second test holds a constant input until the curvature detector reaches zero.
+
 ## Aura feedback under automation
 
-The [offline AU and VST3 test](validation/host/tests/recovery.rs) switches Voicing between 1 for four frames and 0.5 for three at full wet. At 44.1 kHz with silent input, the previous double-precision build reached 173,931 by the end of cycle 129. With the fix, the peak stays below 0.000000054 over 513 cycles. A second case holds Voicing at 1 and alternates five wet frames with 57 dry frames. A third moves Voicing while fully dry. The [processor tests](plugins/aura/src/lib.rs) inspect the filter before mixing, since a dry output can hide a growing signal.
+The [offline AU and VST3 test](validation/host/tests/recovery/filters.rs) switches Voicing between 1 for four frames and 0.5 for three at full wet. At 44.1 kHz with silent input, the previous double-precision build reached 173,931 by the end of cycle 129. With the fix, the peak stays below 0.000000054 over 513 cycles. A second case holds Voicing at 1 and alternates five wet frames with 57 dry frames. A third moves Voicing while fully dry. The [processor tests](plugins/aura/src/lib.rs) inspect the filter before mixing, since a dry output can hide a growing signal.
 
 A 0.25 impulse followed by 65,536 silent frames at maximum Voicing and full dry used to return at 0.01798 when the mix went wet again. The peak is now below 0.00000008. A separate check keeps the other channel playing. With five fixed settings and gaps shorter than 2,048 frames, 9,202,848 stereo frames across six rates and both VST3 precisions matched the previous build bit for bit.
 
 ## Compressor recovery and strip automation
 
-The [native compressor tests](validation/host/tests/recovery.rs) drive the two channels at −0.25 and +0.25, then play a quiet probe at ±0.00125. At 44.1 kHz the two ButterComp versions get 65,536 driven frames and 262,144 silent frames. The two channel strips get 8,192 and 16,384 with CompSpd at maximum. The table shows the magnitude of the first left sample in double precision.
+The [native compressor tests](validation/host/tests/recovery/dynamics.rs) drive the two channels at −0.25 and +0.25, then play a quiet probe at ±0.00125. At 44.1 kHz the two ButterComp versions get 65,536 driven frames and 262,144 silent frames. The two channel strips get 8,192 and 16,384 with CompSpd at maximum. The table shows the magnitude of the first left sample in double precision.
 
 | Plug-in | Fresh | After silence, before | After silence, now |
 | --- | ---: | ---: | ---: |
@@ -25,7 +43,7 @@ The [filter test](validation/host/tests/native/idle_stages.rs) drives the strips
 
 ## Moving crossovers
 
-The [offline crossover test](validation/host/tests/recovery.rs) feeds a bipolar signal at ±0.125, switches all controls between opposite extremes and keeps switching after the source stops. The first 32 blocks vary from one to 1,024 frames. At 192 kHz the old SmoothEQ peaked at 314.59 during the note and still reached 105.38 after another 100 silent blocks. The corresponding peaks fell to 1.09 and below 0.000001. SmoothEQ2’s first 16 silent blocks peaked at 111.19 before the fix and 0.86 after it.
+The [offline crossover test](validation/host/tests/recovery/filters.rs) feeds a bipolar signal at ±0.125, switches all controls between opposite extremes and keeps switching after the source stops. The first 32 blocks vary from one to 1,024 frames. At 192 kHz the old SmoothEQ peaked at 314.59 during the note and still reached 105.38 after another 100 silent blocks. The corresponding peaks fell to 1.09 and below 0.000001. SmoothEQ2’s first 16 silent blocks peaked at 111.19 before the fix and 0.86 after it.
 
 A separate case boosts Bass, then turns LMidF and BassF down together at note-off. SmoothEQ2 previously held a DC offset of 1.0 with both controls at zero. At 0.015 the late peak still reached 0.97. Both now fall below 0.000001. The tests compare AU and VST3 float output and check VST3 double output separately. The two processor crates also check the tail directly, before host conversion. Across six rates and both precisions, 18,405,696 frames with fixed controls outside the near-DC region matched the previous build bit for bit.
 
@@ -1117,7 +1135,7 @@ The optimized Rust comparison against `67f84392c` found exactly 70 differences i
 
 The [reference harness](validation/README.md) uses deterministic seeds and initialized histories. It builds the original C++ in temporary test hosts with the documented corrections. Peak error is the largest absolute difference in sample value across both channels. An exact effect matched every sample in every tested case.
 
-Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 18,132,246 stereo frames. The single profile covers 3,240 cases and 17,409,240 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
+Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 18,181,398 stereo frames. The single profile covers 3,240 cases and 17,458,392 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
@@ -1126,7 +1144,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 260 effects in the double and AU profile and 249 in the single profile, 264 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 263 effects in the double and AU profile and 252 in the single profile, 267 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 
