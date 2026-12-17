@@ -854,7 +854,7 @@
       "Highpass",
       "Lowpass"
     ],
-    "note": "The 32-bit path dithers the filtered output."
+    "note": "The 32-bit path now dithers the filtered output and leaves zero samples alone."
   },
   {
     "records": [
@@ -3573,5 +3573,1236 @@
       "ConsoleX2Buss"
     ],
     "note": "Returning to a higher sample rate in the Rust processor without a reset could replay a few old samples. The longer averages now start from recent audio. AU and VST3 already reset on a rate change."
+  },
+  {
+    "records": [
+      "U166"
+    ],
+    "effects": [
+      "Pop3",
+      "StoneFireComp",
+      "ConsoleXBuss",
+      "ConsoleXChannel",
+      "ConsoleXPre"
+    ],
+    "note": "A peak on one side could keep turning both channels down after the peak had passed. The compressor now releases at the selected speed. Check levels if you used a fast attack and slow release."
+  },
+  {
+    "records": [
+      "U089"
+    ],
+    "effects": [
+      "Pop3",
+      "Pop3Mono",
+      "ConsoleXBuss",
+      "ConsoleXChannel",
+      "ConsoleXPre"
+    ],
+    "note": "At very low thresholds, internal noise could trigger compression or hold a gate open on silent input. Raising the threshold could then leave the next sound too quiet or let it through the gate."
+  },
+  {
+    "records": [
+      "U089"
+    ],
+    "effects": [
+      "StoneFireComp"
+    ],
+    "note": "Internal noise could trigger Fire or Stone compression in silence. Raising a very low threshold could then leave that band too quiet when the signal returned."
+  },
+  {
+    "records": [
+      "U139"
+    ],
+    "effects": [
+      "ConsoleXBuss",
+      "ConsoleXChannel",
+      "ConsoleXPre"
+    ],
+    "note": "When a gate or Fader closes, the filters and gain controls now finish decaying. This avoids extra CPU work on extremely small values."
+  },
+  {
+    "records": [
+      "U139"
+    ],
+    "effects": [
+      "Pop3",
+      "Pop3Mono"
+    ],
+    "note": "After prolonged compression or gating, the gain now reaches zero without getting stuck on tiny values that can increase CPU use."
+  },
+  {
+    "records": [
+      "U139"
+    ],
+    "effects": [
+      "StoneFireComp"
+    ],
+    "note": "With a band threshold at zero and a sustained input, that band’s gain now reaches zero. This avoids extra CPU work on extremely small values."
+  },
+  {
+    "records": [
+      "U167"
+    ],
+    "effects": [
+      "Compresaturator"
+    ],
+    "note": "After high Drive, quiet background audio could keep the level down long after the loud signal stopped. The compressor now recovers after a full window of silence, low background sound or disabled Clamp. Short gaps keep the original compression."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "ADClip7"
+    ],
+    "note": "With Mode at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "ADClip8",
+      "BezEQ2",
+      "BeziComp",
+      "BitGlitter",
+      "ClearCoat",
+      "ClipSoftly",
+      "CrickBass",
+      "CrunchCoat",
+      "DeBez",
+      "DeCrackle",
+      "DeEss",
+      "DeRez",
+      "DeRez2",
+      "DeRez3",
+      "Deckwrecka",
+      "DigitalBlack",
+      "Distance2",
+      "Dynamics",
+      "Ensemble",
+      "FastDistance",
+      "FastDistance2",
+      "Flutter2",
+      "GalacticVibe",
+      "Infinity",
+      "Infinity2",
+      "Isolator",
+      "Isolator3",
+      "LRConvolve",
+      "LRConvolve2",
+      "MatrixVerb",
+      "MoNoam",
+      "OrbitKick",
+      "Pockey",
+      "Pockey2",
+      "PointyDeluxe",
+      "PrimeFIR",
+      "PunchyDeluxe2",
+      "PurestAir",
+      "RingModulator",
+      "Silken",
+      "Slew4",
+      "SoftClock3",
+      "StereoChorus",
+      "SweetWide",
+      "Swell",
+      "TakeCare",
+      "TapeDelay",
+      "TapeFat",
+      "ToTape6",
+      "TremoSquare",
+      "Ultralight",
+      "Ultralight3",
+      "VerbSevens",
+      "VerbSixes",
+      "Verbity2",
+      "Vibrato",
+      "XBandpass",
+      "XLowpass",
+      "kCathedral",
+      "kCathedral2"
+    ],
+    "note": "At the default settings, 32-bit dither no longer adds noise to zero samples when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "ADT",
+      "Apicolypse",
+      "BigAmp",
+      "ButterComp2",
+      "CStrip2",
+      "Cabs",
+      "Calibre",
+      "Channel6",
+      "Channel7",
+      "Channel8",
+      "Channel9",
+      "ChannelX",
+      "ChimeyGuitar",
+      "ChimeyGuitar2",
+      "Cider",
+      "Cojones",
+      "Crystal",
+      "DarkNoise",
+      "Dattorro",
+      "DeRez4",
+      "DeRez5",
+      "Density2",
+      "Density3",
+      "Dirt",
+      "Donut",
+      "DrumSlam",
+      "Dubly3",
+      "Edge",
+      "Elation",
+      "ElectroHat",
+      "FireAmp",
+      "Fracture2",
+      "FromTape",
+      "GrindAmp",
+      "HardVacuum",
+      "Holt",
+      "Holt2",
+      "Hypersoft",
+      "LeadAmp",
+      "LilAmp",
+      "Longhand",
+      "Luxor",
+      "MV",
+      "MV2",
+      "Melt",
+      "MidAmp",
+      "NCSeventeen",
+      "Neverland",
+      "PitchNasty",
+      "PointyGuitar",
+      "Pop",
+      "Precious",
+      "Pressure5",
+      "PunchyGuitar",
+      "PurestSquish",
+      "Remap",
+      "Smooth",
+      "Spiral2",
+      "Spiral3",
+      "Suzan",
+      "TapeHack",
+      "TapeHack2",
+      "ToTape5",
+      "ToTape8",
+      "ToTape9",
+      "UnBox",
+      "VariMu",
+      "Weave",
+      "YBandpass",
+      "YHighpass",
+      "YLowpass",
+      "YNotBandpass",
+      "YNotHighpass",
+      "YNotLowpass",
+      "YNotNotch",
+      "YNotch",
+      "ZAcidLowpass",
+      "ZBandpass",
+      "ZBandpass2",
+      "ZHighpass",
+      "ZHighpass2",
+      "ZLowpass",
+      "ZLowpass2",
+      "ZNotch",
+      "ZNotch2",
+      "ZOutputStage"
+    ],
+    "note": "With Output all the way down, 32-bit dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Acceleration"
+    ],
+    "note": "With Limit at maximum, 32-bit dither no longer turns zero output samples into small noise pulses."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Air",
+      "Bite",
+      "Loud"
+    ],
+    "note": "With Output Level all the way down, 32-bit dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Air2",
+      "BrassRider",
+      "BrightAmbience",
+      "BrightAmbience2",
+      "BrightAmbience3",
+      "Cans",
+      "Chorus",
+      "ChorusEnsemble",
+      "Doublelay",
+      "DubCenter",
+      "DubSub",
+      "Echojam",
+      "Galactic",
+      "Galactic3",
+      "GlitchShifter",
+      "HighImpact",
+      "HipCrush",
+      "Lowpass2",
+      "Meltdown",
+      "NonlinearSpace",
+      "PitchDelay",
+      "ResEQ",
+      "Silhouette",
+      "StarChild",
+      "StarChild2",
+      "StereoDoubler",
+      "TapeDelay2",
+      "Texturize",
+      "TripleSpread",
+      "kAlienSpaceship",
+      "kBeyond",
+      "kCathedral4",
+      "kCathedral5",
+      "kCosmos",
+      "kCyberCity",
+      "kGuitarHall2",
+      "kRockstar",
+      "kRockstar2",
+      "kStation",
+      "kWoodRoom"
+    ],
+    "note": "With Dry/Wet fully up, 32-bit dither no longer adds noise to silent samples at startup."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Air3",
+      "Air4"
+    ],
+    "note": "With Air and Gnd fully down, 32-bit dither no longer adds noise to the muted output."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "AngleEQ"
+    ],
+    "note": "With all three bands down and Inv/Wet at maximum, 32-bit dither no longer adds noise to the muted output."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "AngleFilter"
+    ],
+    "note": "With Freq at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "AtmosphereBuss",
+      "AtmosphereChannel",
+      "Baxandall3",
+      "Console5Buss",
+      "Console5Channel",
+      "Console5DarkCh",
+      "Console6Buss",
+      "Console6Channel",
+      "DubPlate2",
+      "Tube2",
+      "ZRegion",
+      "ZRegion2"
+    ],
+    "note": "With Input all the way down, 32-bit dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "AutoPan"
+    ],
+    "note": "With Wide at maximum, 32-bit dither no longer turns zero output samples into small noise pulses."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "AverMatrix",
+      "Pear",
+      "Pear2",
+      "PowerSag2"
+    ],
+    "note": "With Inv/Wet at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Average"
+    ],
+    "note": "With Average at maximum, 32-bit dither no longer turns zero output samples into small noise pulses."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Balanced"
+    ],
+    "note": "When matching signals cancel in the subtraction, 32-bit dither now leaves the resulting zeros alone."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "BassAmp"
+    ],
+    "note": "With High at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "BassDrive",
+      "Creature",
+      "Dynamics4",
+      "Fracture",
+      "Galactic2",
+      "Inflamer",
+      "Pop2"
+    ],
+    "note": "With Drive all the way down, 32-bit dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "BezEQ"
+    ],
+    "note": "With Treble at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "BeziCompMono",
+      "DynamicsMono",
+      "OrbitKickMono",
+      "RingModulatorMono"
+    ],
+    "note": "At the default settings, dither no longer adds noise to zero samples when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "C5RawBuss",
+      "ChimeyDeluxe",
+      "Distortion",
+      "PointyDeluxe2"
+    ],
+    "note": "With opposite polarities on the two inputs, 32-bit dither now leaves any zero output samples alone."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "CStrip"
+    ],
+    "note": "With Gate at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Cabs2",
+      "Highpass2"
+    ],
+    "note": "With Hipass at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Capacitor",
+      "Density",
+      "Drive"
+    ],
+    "note": "With Highpass at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Capacitor2"
+    ],
+    "note": "With Lowpass at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Chamber",
+      "CreamCoat",
+      "Verbity",
+      "kCathedral3",
+      "kChamberAR",
+      "kGuitarHall",
+      "kPlate140",
+      "kPlate240",
+      "kPlateA",
+      "kPlateB",
+      "kPlateC",
+      "kPlateD"
+    ],
+    "note": "With Wetness fully up, 32-bit dither no longer adds noise to silent samples at startup."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Chamber2",
+      "Reverb"
+    ],
+    "note": "With Wet fully up, 32-bit dither no longer adds noise to silent samples at startup."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "CloudCoat",
+      "IronOxideClassic2",
+      "StereoEnsemble"
+    ],
+    "note": "At 192 kHz with the default settings, 32-bit dither now leaves zero samples alone at startup."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Compresaturator"
+    ],
+    "note": "With Dry/Wet at 1 and Output at zero, 32-bit dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Console0Buss",
+      "Console0Channel"
+    ],
+    "note": "With Vol all the way down, 32-bit dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Console4Buss",
+      "Console4Channel"
+    ],
+    "note": "With Trim all the way down, 32-bit dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Console7Buss",
+      "ConsoleLABuss",
+      "ConsoleMCBuss",
+      "ConsoleMDBuss"
+    ],
+    "note": "With Master all the way down, 32-bit dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Console7Cascade"
+    ],
+    "note": "With Cascade at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Console7Channel",
+      "Console8BussOut",
+      "Console8ChannelOut",
+      "Console8LiteBuss",
+      "Console8LiteChannel",
+      "Console8SubOut",
+      "Console9Buss",
+      "Console9Channel",
+      "ConsoleHBuss",
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "ConsoleLAChannel",
+      "ConsoleMCChannel",
+      "ConsoleMDChannel",
+      "ConsoleR",
+      "ConsoleX2Buss",
+      "ConsoleX2Channel",
+      "ConsoleX2Pre",
+      "ConsoleX3",
+      "PurestConsole4",
+      "PurestConsole4Buss",
+      "PurestConsole4Channel",
+      "X2Buss"
+    ],
+    "note": "With Fader all the way down, 32-bit dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Console7Crunch"
+    ],
+    "note": "With Crunch at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Console9BussMono",
+      "Console9ChannelMono",
+      "ConsoleRMono",
+      "ConsoleX3Mono",
+      "PurestConsole4Mono"
+    ],
+    "note": "With Fader all the way down, dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "ConsoleXBuss",
+      "ConsoleXChannel",
+      "ConsoleXPre"
+    ],
+    "note": "With Fader closed, output dither no longer adds noise to zero samples in either host precision."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "DeBess"
+    ],
+    "note": "With Sense at maximum, 32-bit dither no longer adds noise to silent samples in the monitored signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "DeNoise",
+      "Preponderant"
+    ],
+    "note": "With Dry/Wet at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Desk4",
+      "Thunder"
+    ],
+    "note": "With Output Trim all the way down, 32-bit dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Disintegrate"
+    ],
+    "note": "With Filter at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "DitherFloat"
+    ],
+    "note": "With Offset at zero, silence now stays silent even with Dither at 1. If the signal cancels a nonzero offset exactly, the shifted zero also receives no dither."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Dynamics2"
+    ],
+    "note": "With Thresh all the way down, 32-bit dither no longer adds noise when compression reduces the output to zero."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Dynamics2Mono"
+    ],
+    "note": "With Thresh all the way down, dither leaves each channel alone when compression reduces it to zero, even on a 64-bit render."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Dynamics4Mono"
+    ],
+    "note": "With Drive all the way down, dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "EdIsDim"
+    ],
+    "note": "When the stereo sum or difference is zero, 32-bit dither no longer adds noise to the silent output."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Energy",
+      "Energy2"
+    ],
+    "note": "With Hiss at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "EveryConsole"
+    ],
+    "note": "With InTrim all the way down, 32-bit dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "EverySlew",
+      "GoldenSlew",
+      "PlatinumSlew"
+    ],
+    "note": "With Slew at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Facet"
+    ],
+    "note": "With Facet at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "FatEQ",
+      "SquareRoot"
+    ],
+    "note": "With Out all the way down, 32-bit dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Flutter",
+      "IronOxide5"
+    ],
+    "note": "With Flutter at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Golem"
+    ],
+    "note": "At the default blend, opposite signals can cancel exactly. A 32-bit render no longer adds dither to that silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "GuitarConditioner"
+    ],
+    "note": "A 32-bit render no longer adds a noise pulse when the shaped waveform lands exactly on zero."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Huge"
+    ],
+    "note": "With Huge at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Hull"
+    ],
+    "note": "With Bright at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Hull2"
+    ],
+    "note": "With Treble, Mid and Bass fully down, 32-bit dither no longer adds noise to the muted output."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Isolator2"
+    ],
+    "note": "With Reso at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Kalman"
+    ],
+    "note": "With Kalman at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "MackEQ",
+      "PDBuss",
+      "PDChannel",
+      "uLawDecode",
+      "uLawEncode"
+    ],
+    "note": "With Gain all the way down, 32-bit dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Mackity"
+    ],
+    "note": "With In Trim all the way down, 32-bit dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Mastering",
+      "Mastering2",
+      "MasteringMono"
+    ],
+    "note": "With Dither set to Bypass, the silent first frame no longer picks up floating-point dither. The 24-bit modes are unchanged."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "MidSide"
+    ],
+    "note": "When identical inputs cancel in Side, or opposite inputs cancel in Mid, 32-bit dither leaves the silent channel alone."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "OneCornerClip"
+    ],
+    "note": "With Pos Thr at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Overheads"
+    ],
+    "note": "With Compr at maximum, 32-bit dither no longer turns zero output samples into small noise pulses."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Pafnuty"
+    ],
+    "note": "With Second at either extreme, exact zeros in the 32-bit output no longer pick up dither."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Pop3"
+    ],
+    "note": "Once the gate has faded out, 32-bit dither no longer adds noise that can trigger a compressor farther down the chain."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Pop3Mono"
+    ],
+    "note": "Once a channel’s gate has faded out, dither no longer adds noise that can trigger the next compressor. This applies in both host precisions."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "PowerSag"
+    ],
+    "note": "When the sag curve produces an exact zero, 32-bit dither no longer replaces it with low-level noise."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Pressure4"
+    ],
+    "note": "With Output Gain all the way down, 32-bit dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Pressure4Mono"
+    ],
+    "note": "With Output Gain all the way down, dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "PunchyDeluxe"
+    ],
+    "note": "With Hell at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "PurestDualPan"
+    ],
+    "note": "With L Pan at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "PurestSaturation",
+      "ToTape8Mono",
+      "ToTape9Mono"
+    ],
+    "note": "With Output all the way down, dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "SampleDelay"
+    ],
+    "note": "At long delay settings, 32-bit dither no longer fills the silent gap before the delayed signal arrives."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "SampleUndelay"
+    ],
+    "note": "Empty samples at the start of the delay now pass without added dither in both host precisions."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Shape"
+    ],
+    "note": "With both controls at minimum, exact zeros on a 32-bit render no longer pick up dither."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "SideDull"
+    ],
+    "note": "With Cutoff at zero, opposite signals can cancel in the mono sum. The 32-bit output no longer adds noise to those zero samples."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Sidepass"
+    ],
+    "note": "With Cutoff at maximum, 32-bit dither no longer turns zero output samples into small noise pulses."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Sinew"
+    ],
+    "note": "With Sinew at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "SingleEndedTriode"
+    ],
+    "note": "With all three distortion controls and Dry/Wet at maximum, 32-bit dither leaves zero output samples alone."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Slew3"
+    ],
+    "note": "With Clampng at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "SmoothEQ",
+      "SmoothEQ2",
+      "SmoothEQ3"
+    ],
+    "note": "With all the bands turned down, 32-bit dither no longer adds noise to the muted output."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "SoftClock",
+      "SoftClock2"
+    ],
+    "note": "With Swing at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Srsly",
+      "Srsly2",
+      "Srsly3"
+    ],
+    "note": "With Level all the way down, 32-bit dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "StoneFireComp"
+    ],
+    "note": "When Fire and Stone sum to zero on a 32-bit render, output dither no longer adds a pulse of noise."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Stonefire"
+    ],
+    "note": "With Air, Fire and Stone fully down, 32-bit dither no longer adds noise to the muted output."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "TapeBias"
+    ],
+    "note": "With Bias at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "TapeHack3"
+    ],
+    "note": "With Output at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "TexturizeMS"
+    ],
+    "note": "With both paths fully wet and all controls at maximum, 32-bit dither leaves silent output samples alone."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "ToTape7"
+    ],
+    "note": "With TapeDrv all the way down, 32-bit dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "ToTape7Mono"
+    ],
+    "note": "With TapeDrv all the way down, dither no longer adds noise to the muted signal."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "ToneSlant"
+    ],
+    "note": "With Highs at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "VerbThic",
+      "VerbTiny"
+    ],
+    "note": "With Replace fully up, 32-bit dither no longer adds noise to silent samples at startup."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "VoiceTrick"
+    ],
+    "note": "With Tone at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Wider"
+    ],
+    "note": "When the two sides cancel at extreme Width settings, 32-bit dither leaves the resulting zeros alone."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "WoodenBox",
+      "WoodenChest"
+    ],
+    "note": "With Depth at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "XHighpass"
+    ],
+    "note": "With Nuke at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U015"
+    ],
+    "effects": [
+      "Zoom"
+    ],
+    "note": "With Zoom at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
   }
 ]
