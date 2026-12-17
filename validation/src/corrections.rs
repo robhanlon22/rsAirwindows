@@ -411,6 +411,10 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         // Prevent out-of-bounds writes even in the unmodified profile.
         "PunchyGuitar" => Some(("bip[bip_total][12]", "bip[bip_total][16]")),
         _ if profile.upstream => None,
+        "SoftClock" | "SoftClock2" | "SoftClock3" => Some((
+            "double barPos;",
+            "double barPos; double previousUnits = 1.0;",
+        )),
         "Cabs" | "BussColors4" | "PowerSag" | "Desk4" => {
             Some(("int gcount;", "int gcount; int previousWindow = 0;"))
         }

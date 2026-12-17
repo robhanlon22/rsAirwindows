@@ -78,6 +78,7 @@ struct Beat {
 pub struct Clock {
     phase: f64,
     position: f64,
+    step: f64,
     increment: f64,
     index: usize,
     beats: [Beat; 33],
@@ -88,6 +89,7 @@ impl Default for Clock {
         Self {
             phase: 0.0,
             position: 0.0,
+            step: 1.0,
             increment: 0.0,
             index: 0,
             beats: [Beat::default(); 33],
@@ -129,6 +131,8 @@ impl Pulse {
 pub struct Timing {
     pub bpm: f64,
     pub samples: f64,
+    step: f64,
+    period: f64,
     code: usize,
     length: usize,
 }
@@ -137,9 +141,15 @@ impl Timing {
         let bpm = tempo(f64::from(tempo_control));
         let notes = (subdivision(f64::from(tuple)) / 4.0).max(0.125);
         let code = COUNTS.index(count);
+        // Keep the clock in units of BPM times notes per beat. Both are
+        // exact multiples of an eighth, even for a seven-way division.
+        let step = bpm * notes;
+        let period = rate * 60.0;
         Self {
             bpm,
-            samples: rate * 60.0 / (bpm * notes),
+            samples: period / step,
+            step,
+            period,
             code,
             length: BEATS[code] as usize,
         }
@@ -148,6 +158,11 @@ impl Timing {
 
 impl Clock {
     pub fn pattern(&mut self, t: &Timing, p: Pattern) {
+        // Retuning preserves the elapsed time in samples.
+        if self.step != t.step {
+            self.position = (self.position / self.step) * t.step;
+            self.step = t.step;
+        }
         let length = t.length as f64;
         // When the count changes mid-bar, leave the active beat in the old tail intact.
         for (i, beat) in self.beats[..=t.length].iter_mut().enumerate() {
@@ -169,16 +184,22 @@ impl Clock {
         }
     }
     fn tick(&mut self, t: &Timing, p: &Pulse) -> f64 {
-        self.position += 1.0;
-        if self.position > t.samples {
-            self.position = 0.0;
+        self.position += t.step;
+        if self.position >= t.period {
+            self.position -= t.period;
+            // A shorter period can put the cursor beyond the next beat.
+            // Advance once on that edit and start the new beat here.
+            if self.position >= t.step {
+                self.position = 0.0;
+            }
             self.index += 1;
             if self.index > t.length {
                 self.index = 1;
             }
         }
         let beat = self.beats[self.index];
-        if self.position < p.width + beat.offset && self.position > beat.offset {
+        if self.position < (p.width + beat.offset) * t.step && self.position > beat.offset * t.step
+        {
             self.increment = (beat.accent * p.accent + (1.0 - p.accent)) * p.chase
                 + self.increment * (1.0 - p.chase);
         } else {
@@ -226,6 +247,30 @@ impl Clock {
 #[cfg(test)]
 mod tests {
     use super::{Clock, Pattern, Pulse, Timing};
+
+    #[test]
+    fn a_tempo_change_keeps_elapsed_samples_and_wraps_at_most_once() {
+        let mut clock = Clock::default();
+        let slow = Timing::new(44_100., 0., 0.5, 0.25);
+        let fast = Timing::new(44_100., 1., 0.5, 0.25);
+        let pattern = Pattern {
+            first: 1.,
+            first_offset: 0.,
+            accent_offset: 0.,
+            swing: 0.,
+            swagger: 0.,
+        };
+        let pulse = Pulse::new(44_100., 1., 1., 1.);
+        clock.pattern(&slow, pattern);
+        clock.position = 8_000. * slow.step;
+        clock.pattern(&fast, pattern);
+        assert_eq!(clock.position, 8_000. * fast.step);
+        clock.pattern(&slow, pattern);
+        clock.position = 50_000. * slow.step;
+        clock.pattern(&fast, pattern);
+        clock.tick(&fast, &pulse);
+        assert_eq!((clock.index, clock.position), (1, 0.));
+    }
 
     #[test]
     fn silent_pulses_come_to_rest_in_both_envelope_branches() {
