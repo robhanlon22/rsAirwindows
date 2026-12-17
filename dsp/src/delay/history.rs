@@ -29,6 +29,11 @@ impl<T: Copy + Default, const N: usize> History<T, N> {
         (newer, older)
     }
 
+    /// Update every retained sample in storage order, keeping the write head.
+    pub fn for_each_mut(&mut self, update: impl FnMut(&mut T)) {
+        self.frames.iter_mut().for_each(update);
+    }
+
     pub fn reset(&mut self) {
         self.frames.fill(T::default());
         self.newest = 0;

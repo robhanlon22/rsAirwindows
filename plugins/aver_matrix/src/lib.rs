@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, noise,
-    stages::Depth,
+    stages::StereoDepth,
     vinyl::{MovingAverage, weights},
 };
 
@@ -14,7 +14,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Default)]
 struct State {
     stages: [[MovingAverage<10>; 2]; 10],
-    depth: Depth<10>,
+    depth: StereoDepth<10>,
     noise: noise::Stereo,
 }
 
@@ -35,7 +35,12 @@ impl Kernel<3> for State {
         // Keep the next stage warm at integer settings. The tenth stage
         // is the last one that can contribute to the output.
         let count = (whole + 1).min(self.stages.len());
-        let stages = self.depth.active(&mut self.stages, count, left.len());
+        let stages = self.depth.active(
+            &mut self.stages,
+            count,
+            [left, right],
+            MovingAverage::attenuate,
+        );
         let (full, last) = stages.split_at_mut(whole);
         let wet = mix * 2. - 1.;
         let dry = (1. - wet).min(1.);
@@ -55,4 +60,9 @@ impl Kernel<3> for State {
             [*l, *r] = self.noise.output(output, precision);
         }
     }
+}
+
+#[test]
+fn brief_returns_release_the_quiet_channel() {
+    airwindows_validation::checks::assert_depth_release::<State, _>([1., 1., 1.], 1);
 }
