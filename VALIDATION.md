@@ -2,6 +2,16 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Intermittent filter depth
+
+The [filter test](validation/host/tests/native/console_filters.rs) holds the right channel at 0.125 while the left goes quiet. It restores full depth for one frame every 1,025 frames. This restarts the 2,048-frame idle timer before it can clear the previous note. After 64 cycles ConsoleX3 could still return 0.134 through the low-pass or 0.073 through the high-pass. AngleFilter could reach 0.167 with its Poles control. AngleFilter and both versions of ConsoleX3 now stay below 0.000001 and pass the next note.
+
+The first 2,048 quiet frames keep their original tail. After that, skipped poles lose 1/128 of their state per quiet frame. Rust accumulates quiet time and applies the gain when the depth changes. The C++ comparison applies it once per frame. A unit test splits a 2,047-frame gap into 17 and 2,030 frames, reopens one pole and checks that the deeper pole expires on the next frame.
+
+## ConsoleX3 control smoothing
+
+The [filter tests](validation/host/tests/native/console_filters.rs) compare minimum and maximum LowpasQ with the cutoff at 1.0. Rounding in the smoother could move a stationary cutoff just below 1.0 and engage the filter. Both depths must now give identical samples at 44.1 and 192 kHz in both precisions. A separate unit test checks that a fader returning to its starting point still follows the intervening peak.
+
 ## Compressor startup and release
 
 The [native tests](validation/host/tests/native/control_levels.rs) check the first sample at 44.1 and 192 kHz in both host precisions. Dynamics3 and Dynamics4 used to return zero for the first 0.125 input at full compression. Both now return about 0.1247, including in the mono versions.

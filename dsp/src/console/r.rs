@@ -1,11 +1,44 @@
 //! ConsoleR channel and bus processing. All channels share the block peak,
 //! compressor envelope and control clock but keep separate filter histories.
-use super::strip::{ControlHistory, Correction, RetroBass, Transfer};
+use super::strip::{Correction, RetroBass, Transfer, interpolate};
 use super::{
     Timing,
     compressor::{self, Detector, Response},
 };
 use crate::mid_bump::{self, Equalizer, Tuning};
+
+/// Control points for one quadratic smoothing cycle and its current output.
+#[derive(Debug, Clone, Copy)]
+struct ControlHistory {
+    target: f64,
+    previous: f64,
+    oldest: f64,
+    output: f64,
+}
+
+impl ControlHistory {
+    fn new(initial: f64) -> Self {
+        Self {
+            target: initial,
+            previous: initial,
+            oldest: initial,
+            output: initial,
+        }
+    }
+
+    // ConsoleR holds a value that has reached its target, including on a reversal.
+    fn follow(&mut self, target: f64, phase: f64) -> f64 {
+        if phase == 0.0 {
+            self.oldest = self.previous;
+            self.previous = self.target;
+            self.target = target;
+        }
+        if self.output != self.target {
+            self.output = interpolate(self.oldest, self.previous, self.target, phase);
+        }
+        self.output
+    }
+}
 
 #[derive(Debug)]
 pub struct Block<const N: usize> {
@@ -168,5 +201,16 @@ impl<const N: usize> Processor<N> {
                 ch.transfer.encode(output, block.mode, Correction::Limited)
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn returning_to_the_held_value_keeps_the_output_still() {
+        let mut control = super::ControlHistory::new(0.5);
+        assert_eq!(control.follow(1.0, 0.0), 0.5);
+        assert_eq!(control.follow(0.5, 0.0), 0.5);
+        assert_eq!(control.follow(0.5, 0.5), 0.5);
     }
 }

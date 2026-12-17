@@ -1,5 +1,5 @@
 //! Check control smoothing, cutoff history and compressor timing in both precisions.
-use super::{find, load};
+use super::{find, load, load_small};
 use airwindows_dsp::Metadata;
 use airwindows_host::Vst3;
 use std::f64::consts::TAU;
@@ -264,5 +264,86 @@ fn x3_detector_and_mix_are_independent_of_host_block_size() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn bypassed_lowpass_is_independent_of_depth() {
+    for name in ["ConsoleX3", "ConsoleX3Mono"] {
+        let d = find(name);
+        let mut p = load_small(d);
+        let mut c: Vec<_> = d.params.iter().map(|p| p.default).collect();
+        // Use the neutral channel/bus setting. Keep the default smoothing period.
+        c[13] = 0.5;
+        assert_eq!(c[16], 1.0);
+        for rate in [44_100., 192_000.] {
+            for process in [Vst3::process_f32, Vst3::process] {
+                let mut run = |depth| {
+                    p.reset();
+                    c[17] = depth; // LowpasQ
+                    let mut l: [f64; 1024] =
+                        std::array::from_fn(|i| if i % 7 == 0 { 0.625 } else { -0.375 });
+                    let mut r = l.map(|sample| sample * (-0.25));
+                    process(&mut p, rate, &c, &mut l, &mut r);
+                    [l, r]
+                };
+                let shallow = run(0.0);
+                let deep = run(1.0);
+                for (a, b) in shallow
+                    .into_iter()
+                    .flatten()
+                    .zip(deep.into_iter().flatten())
+                {
+                    assert_eq!(a, b, "{name} at {rate} Hz, low-pass off");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn sparse_filter_depth_does_not_preserve_a_silent_note() {
+    check_skipped_poles("AngleFilter", 3, &mut [0.5, 0.5, 1., 1.]);
+    for name in ["ConsoleX3", "ConsoleX3Mono"] {
+        let mut controls: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+        controls[13] = 0.5; // Neutral channel/bus mode
+        controls[16] = 0.125;
+        check_skipped_poles(name, 17, &mut controls);
+        controls[16] = 1.0;
+        controls[17] = 0.;
+        controls[18] = 0.5;
+        check_skipped_poles(name, 19, &mut controls);
+    }
+}
+
+fn check_skipped_poles(name: &str, index: usize, controls: &mut [f32]) {
+    let mut p = load_small(find(name));
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        let mut block = |depth, signal, n: usize| {
+            controls[index] = depth;
+            let mut left = [signal; 1024];
+            let mut right = [0.125; 1024];
+            render(&mut p, 44_100., controls, &mut left[..n], &mut right[..n]);
+            assert!(
+                left[..n].iter().all(|s| s.is_finite()),
+                "{name} control {index}"
+            );
+            left[..n].iter().map(|x| x.abs()).fold(0.0, f64::max)
+        };
+        block(1.0, 0.125, 1024);
+        // Reopen the full cascade just often enough to restart its
+        // idle timer. The other channel never falls silent.
+        let mut last = 0.0;
+        for _ in 0..64 {
+            block(0.0, 0.0, 1024);
+            last = block(1.0, 0.0, 1);
+        }
+        let peak = last.max(block(1.0, 0.0, 1024));
+        assert!(peak < 1e-6, "{name} control {index} replayed {peak}");
+        assert!(
+            block(1.0, 0.125, 1024) > 0.05,
+            "{name} control {index} lost the next note"
+        );
     }
 }

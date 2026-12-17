@@ -1,12 +1,15 @@
 //! Three four-band EQ passes surround a compressor and a tape stage.
 //! Stereo links the detector across channels. Each mono instance uses
 //! its own detector and the original, stronger EQ curve.
-use super::strip::{ControlHistory, Correction, Transfer};
+use super::strip::{Correction, Transfer, interpolate};
 use super::{
     Timing,
     compressor::{self, Detector, Response},
 };
-use crate::filters::angle::{VariableCut, cutoffs};
+use crate::{
+    filters::angle::{VariableCut, cutoffs},
+    stages::SilentFrames,
+};
 
 #[derive(Debug)]
 struct Compression {
@@ -96,33 +99,50 @@ pub struct Settings {
     input: f64,
     mode: f64,
     tape: bool,
-    low_poles: usize,
-    high_poles: usize,
+    high_weight: f64,
 }
 
 #[derive(Debug)]
 struct Smoother {
-    slots: [ControlHistory; 14],
+    oldest: [f64; 14],
+    previous: [f64; 14],
+    target: [f64; 14],
     phase: f64,
+    steady: bool,
 }
+
 impl Smoother {
     fn new(initial: &Levels) -> Self {
+        let target = initial.values();
         Self {
-            slots: initial.values().map(ControlHistory::new),
+            oldest: target,
+            previous: target,
+            target,
             phase: 0.0,
+            steady: true,
         }
     }
 
     fn advance(&mut self, settings: &Settings) -> Levels {
         if settings.smoothing.tick(&mut self.phase) {
-            for (slot, target) in self.slots.iter_mut().zip(settings.targets.values()) {
-                slot.latch(target);
+            self.oldest = self.previous;
+            self.previous = self.target;
+            self.target = settings.targets.values();
+            self.steady = self.oldest == self.previous && self.previous == self.target;
+        }
+        if self.steady {
+            return Levels::from_values(self.target);
+        }
+        Levels::from_values(std::array::from_fn(|i| {
+            let (old, mid, new) = (self.oldest[i], self.previous[i], self.target[i]);
+            // A stationary low-pass must stay at exactly 1.0 while other
+            // controls move. A reversal can leave the middle point different.
+            if old == mid && mid == new {
+                new
+            } else {
+                interpolate(old, mid, new, self.phase)
             }
-        }
-        for slot in &mut self.slots {
-            slot.interpolate(self.phase);
-        }
-        Levels::from_values(self.slots.map(ControlHistory::output))
+        }))
     }
 }
 
@@ -164,6 +184,7 @@ impl Equalizer {
 struct Channel {
     transfer: Transfer,
     eq: [Equalizer; 3],
+    silence: SilentFrames,
     highpass: VariableCut,
     lowpass: VariableCut,
 }
@@ -183,8 +204,8 @@ impl Channel {
         x = self.eq[2].process(x, settings.crossovers, levels);
         x = self
             .highpass
-            .highpass(x, levels.highpass, settings.high_poles);
-        x = self.lowpass.lowpass(x, levels.lowpass, settings.low_poles);
+            .highpass(x, levels.highpass, settings.high_weight);
+        x = self.lowpass.lowpass(x, levels.lowpass);
         x *= gain;
         if settings.mode <= 0.5 {
             x = self.transfer.encode(x, settings.mode, Correction::Raw);
@@ -217,12 +238,21 @@ impl<const N: usize> Strip<N> {
         for channel in &mut self.channels {
             channel.transfer = Transfer::default();
             channel.eq = Default::default();
+            channel.silence = Default::default();
             channel.highpass.reset();
             channel.lowpass.reset();
         }
     }
 
-    pub fn settings(rate: f64, controls: &[f32; 20], output: [f64; 2]) -> Settings {
+    /// Pole count is constant for this block, while the cutoffs follow
+    /// the smoothing clock. Count quiet input before adding the noise guard.
+    pub fn prepare(
+        &mut self,
+        rate: f64,
+        controls: &[f32; 20],
+        output: [f64; 2],
+        audio: [&[f64]; N],
+    ) -> Settings {
         let [
             high,
             upper,
@@ -270,6 +300,13 @@ impl<const N: usize> Strip<N> {
             output,
         };
         let poles = |q: f64| ((q * 3.0).powf(3.0) + 1.0) as usize;
+        let low_poles = poles(low_q);
+        let high_poles = poles(high_q);
+        for (channel, samples) in self.channels.iter_mut().zip(audio) {
+            let quiet = channel.silence.count_block(samples);
+            channel.lowpass.prepare(low_poles, samples.len(), quiet);
+            channel.highpass.prepare(high_poles, samples.len(), quiet);
+        }
         Settings {
             targets,
             smoothing: Timing::smoothing(scale, smooth),
@@ -278,8 +315,7 @@ impl<const N: usize> Strip<N> {
             input: input * 2.0,
             mode,
             tape: tape >= 0.0001,
-            low_poles: poles(low_q),
-            high_poles: poles(high_q),
+            high_weight: 1.0 / high_poles as f64,
         }
     }
 
@@ -305,5 +341,31 @@ impl<const N: usize> Strip<N> {
         std::array::from_fn(|i| {
             self.channels[i].output(processed[i], &levels, settings, levels.output[i])
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reversal_keeps_the_middle_control_point() {
+        let mut controls = [0.5; 20];
+        controls[16] = 1.0;
+        let mut settings = Strip::<2>::default().prepare(44_100., &controls, [0.5; 2], [&[], &[]]);
+        settings.smoothing = Timing {
+            step: 0.5,
+            end: 0.75,
+        };
+        let mut smoother = Smoother::new(&settings.targets);
+        settings.targets.output[0] = 1.;
+        smoother.advance(&settings);
+        assert_eq!(smoother.advance(&settings).output[0], 0.5);
+        settings.targets.output[0] = 0.5;
+        smoother.advance(&settings);
+        assert_eq!(smoother.advance(&settings).output[0], 0.75);
+        let levels = smoother.advance(&settings);
+        assert_eq!(levels.output, [0.875, 0.5]);
+        assert_eq!(levels.lowpass, 1.);
     }
 }

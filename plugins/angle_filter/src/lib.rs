@@ -3,13 +3,15 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, filters::angle::Pole, math, noise, ramp, stages::Depth};
+use airwindows_dsp::{
+    Kernel, Precision, filters::angle::Pole, math, noise, ramp, stages::StereoDepth,
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    depth: Depth<32>,
+    depth: StereoDepth<32>,
     controls: ramp::Targets<3>,
     poles: [[Pole; 2]; 32],
     noise: noise::Stereo,
@@ -30,7 +32,9 @@ impl Kernel<4> for State {
             .controls
             .update([cutoff, hardness, (cutoff + resonance).min(1.0)]);
         let count = (poles * 32.0).ceil() as usize;
-        let stages = self.depth.active(&mut self.poles, count, left.len());
+        let stages = self
+            .depth
+            .active(&mut self.poles, count, [left, right], Pole::attenuate);
         for (l, r, step) in ramp::frames(left, right) {
             let mut frame = self.noise.input(*l, *r);
             let [base, hardness, resonance] = controls.at(step);

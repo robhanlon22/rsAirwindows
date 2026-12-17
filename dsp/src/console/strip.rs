@@ -30,53 +30,13 @@ impl Retune {
     }
 }
 
-/// Control points for one quadratic smoothing cycle and its current output.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct ControlHistory {
-    target: f64,
-    previous: f64,
-    oldest: f64,
-    output: f64,
-}
-
-impl ControlHistory {
-    pub(super) fn new(initial: f64) -> Self {
-        Self {
-            target: initial,
-            previous: initial,
-            oldest: initial,
-            output: initial,
-        }
-    }
-
-    pub(super) fn output(self) -> f64 {
-        self.output
-    }
-
-    pub(super) fn latch(&mut self, target: f64) {
-        self.oldest = self.previous;
-        self.previous = self.target;
-        self.target = target;
-    }
-
-    pub(super) fn interpolate(&mut self, phase: f64) {
-        let a = (1.0 - phase) * (1.0 - phase);
-        let b = 2.0 * (1.0 - phase) * phase;
-        let c = phase * phase;
-        self.output = (self.previous + self.oldest * a + self.previous * b + self.target * c) * 0.5;
-    }
-
-    // ConsoleR holds a value that has reached its target. ConsoleX3
-    // evaluates the curve on every sample, even when the endpoints match.
-    pub(super) fn follow(&mut self, target: f64, phase: f64) -> f64 {
-        if phase == 0.0 {
-            self.latch(target);
-        }
-        if self.output != self.target {
-            self.interpolate(phase);
-        }
-        self.output
-    }
+/// ConsoleR and ConsoleX3 weight the middle point twice.
+#[inline]
+pub(super) fn interpolate(oldest: f64, previous: f64, target: f64, phase: f64) -> f64 {
+    let a = (1.0 - phase) * (1.0 - phase);
+    let b = 2.0 * (1.0 - phase) * phase;
+    let c = phase * phase;
+    (previous + oldest * a + previous * b + target * c) * 0.5
 }
 
 /// A console control that moves between block targets. The first block
@@ -219,8 +179,6 @@ impl RetroBass {
 
 #[cfg(test)]
 mod tests {
-    use super::ControlHistory;
-
     #[test]
     fn only_rapid_repeated_sweeps_dissipate_the_history() {
         let mut retune = super::Retune::default();
@@ -234,17 +192,5 @@ mod tests {
             retune.advance();
         }
         assert_eq!(retune.gain(0.025), 1.0);
-    }
-
-    #[test]
-    fn returning_to_the_held_value_preserves_the_previous_control_point() {
-        let mut control = ControlHistory::new(0.5);
-        assert_eq!(control.follow(1.0, 0.0), 0.5);
-        assert_eq!(control.follow(0.5, 0.0), 0.5);
-        // ConsoleX3 still uses the previous peak in its interpolation.
-        control.interpolate(0.0);
-        assert_eq!(control.output(), 0.75);
-        control.interpolate(0.5);
-        assert_eq!(control.output(), 0.875);
     }
 }

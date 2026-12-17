@@ -126,10 +126,14 @@ impl<const N: usize> Depth<N> {
         frames: usize,
     ) -> (&'a mut [T], &'a mut [T]) {
         self.advance(count, frames, |i| stages[i] = T::default());
-        let end = (count..N)
-            .find(|&i| self.frame.wrapping_sub(self.idle_since[i]) >= HISTORY_FRAMES)
-            .unwrap_or(N);
+        let end = self.recent_end();
         stages[..end].split_at_mut(count)
+    }
+
+    fn recent_end(&self) -> usize {
+        (self.active..N)
+            .find(|&i| self.frame.wrapping_sub(self.idle_since[i]) >= HISTORY_FRAMES)
+            .unwrap_or(N)
     }
 
     /// Use a custom reset when a stage also stores tuning or spans multiple banks.
@@ -163,9 +167,134 @@ impl<const N: usize> Depth<N> {
     }
 }
 
+/// A variable cascade whose idle poles release during sustained silence.
+/// All skipped poles share the same quiet intervals at a given depth.
+/// Accumulate one counter per channel until the depth changes, so splitting
+/// the buffer never rounds a gain twice.
+#[derive(Debug)]
+pub(crate) struct DampedDepth<const N: usize, const C: usize> {
+    depth: Depth<N>,
+    pending: [usize; C],
+}
+
+impl<const N: usize, const C: usize> Default for DampedDepth<N, C> {
+    fn default() -> Self {
+        Self {
+            depth: Depth::default(),
+            pending: [0; C],
+        }
+    }
+}
+
+impl<const N: usize, const C: usize> DampedDepth<N, C> {
+    pub(crate) fn active_count(&self) -> usize {
+        self.depth.active_count()
+    }
+
+    #[inline]
+    pub(crate) fn prepare<'a, T: Default>(
+        &mut self,
+        stages: &'a mut [T; N],
+        count: usize,
+        frames: usize,
+        quiet: [usize; C],
+        attenuate: impl FnMut(&mut T, usize, f64),
+    ) -> &'a mut [T] {
+        if count != self.depth.active_count() {
+            self.release_idle(stages, attenuate);
+            self.pending = quiet;
+        } else {
+            for (pending, elapsed) in self.pending.iter_mut().zip(quiet) {
+                *pending = pending.saturating_add(elapsed);
+            }
+        }
+        self.depth.active(stages, count, frames)
+    }
+
+    fn release_idle<T>(&self, stages: &mut [T; N], mut attenuate: impl FnMut(&mut T, usize, f64)) {
+        if self.pending == [0; C] {
+            return;
+        }
+        // Use the previous depth before new poles are activated.
+        let idle = &mut stages[self.depth.active_count()..self.depth.recent_end()];
+        if idle.is_empty() {
+            return;
+        }
+        for (ch, elapsed) in self.pending.into_iter().enumerate() {
+            if elapsed == 0 {
+                continue;
+            }
+            let gain = release_gain(elapsed);
+            for stage in idle.iter_mut() {
+                attenuate(stage, ch, gain);
+            }
+        }
+    }
+}
+
+/// Select a stereo cascade from the raw input before the noise guard.
+/// Track silence independently on the two sides.
+#[derive(Debug, Default)]
+pub struct StereoDepth<const N: usize> {
+    depth: DampedDepth<N, 2>,
+    silence: [SilentFrames; 2],
+}
+
+impl<const N: usize> StereoDepth<N> {
+    pub(crate) fn active_count(&self) -> usize {
+        self.depth.active_count()
+    }
+
+    /// Release the idle poles of each quiet channel when depth changes.
+    #[inline]
+    pub fn active<'a, T: Default>(
+        &mut self,
+        stages: &'a mut [[T; 2]; N],
+        count: usize,
+        [left, right]: [&[f64]; 2],
+        mut attenuate: impl FnMut(&mut T, f64),
+    ) -> &'a mut [[T; 2]] {
+        debug_assert_eq!(left.len(), right.len());
+        let quiet = [
+            self.silence[0].count_block(left),
+            self.silence[1].count_block(right),
+        ];
+        self.depth
+            .prepare(stages, count, left.len(), quiet, |pair, ch, gain| {
+                attenuate(&mut pair[ch], gain);
+            })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Depth, HISTORY_FRAMES, Idle, SilentFrames};
+
+    #[test]
+    fn partial_reopening_releases_only_the_quiet_channel() {
+        fn render(chunks: &[usize]) -> [[f64; 2]; 3] {
+            let mut depth = super::DampedDepth::default();
+            let mut stages = [[0.5; 2]; 3];
+            let mut step = |count, frames, quiet| {
+                depth.prepare(&mut stages, count, frames, [quiet, 0], |stage, ch, gain| {
+                    stage[ch] *= gain;
+                });
+            };
+            step(3, 1, 0);
+            for &n in chunks {
+                step(1, n, n);
+            }
+            step(2, 1, 0);
+            step(3, 1, 0);
+            stages
+        }
+        let whole = render(&[2047]);
+        assert_eq!(render(&[17, 2030]), whole);
+        assert_eq!(whole[0], [0.5; 2]);
+        assert!((5e-8..6e-8).contains(&whole[1][0]));
+        assert_eq!(whole[1][1], 0.5);
+        assert_eq!(whole[2], [0.; 2]);
+    }
 
     #[test]
     fn a_live_last_sample_does_not_hide_an_earlier_expired_tail() {

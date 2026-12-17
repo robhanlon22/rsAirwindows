@@ -53,7 +53,19 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             states.into_iter().map(String::from),
         );
     }
+    if matches!(kind, Filter::Variable | Filter::Angle) {
+        for ch in channels.chars() {
+            let guard = format!("if (fabs(inputSample{ch})<1.18e-23)");
+            let count = format!(
+                "if (fabs(inputSample{ch}) >= 1.18e-23) silence{ch} = 0;
+                else if (silence{ch} <= 2048) ++silence{ch};
+                {guard}"
+            );
+            super::replace(name, source, &guard, 1, &count)?;
+        }
+    }
     if matches!(kind, Filter::Angle) {
+        retire_idle(name, source, "", channels, "poles*32", 32)?;
         for ch in channels.chars() {
             let angle = format!("iirAngle{ch}[count]");
             let marker = format!("{angle} = (");
@@ -101,7 +113,14 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             ]
         });
         let frequency = if matches!(kind, Filter::Variable) {
-            retire_idle(name, source, band, states.clone())?;
+            retire_idle(
+                name,
+                source,
+                &band.to_string(),
+                channels,
+                &format!("{band}poles"),
+                28,
+            )?;
             format!("bezier[bezier{band}Freq]")
         } else {
             format!("{}Freq", band.to_ascii_lowercase())
@@ -144,18 +163,28 @@ pub(super) fn discharge(
 fn retire_idle(
     name: &str,
     source: &mut String,
-    band: char,
-    states: impl Iterator<Item = String>,
+    band: &str,
+    channels: &str,
+    poles: &str,
+    capacity: usize,
 ) -> io::Result<()> {
-    let marker = format!("for(int count = 0; count < {band}poles; count++) {{");
+    let marker = format!("for(int count = 0; count < {poles}; count++) {{");
     check_occurrences(name, source, &marker, 1)?;
     let mut clear = String::new();
-    for state in states {
-        writeln!(clear, "{state} = 0.0;").expect("writing to a string cannot fail");
+    let mut release = String::new();
+    for ch in channels.chars() {
+        for component in ["Angle", "Position"] {
+            let state = format!("iir{band}{component}{ch}[count]");
+            writeln!(clear, "{state} = 0.0;").expect("writing to a string cannot fail");
+            writeln!(release, "if (silence{ch} > 2048) {state} *= 127.0 / 128.0;")
+                .expect("writing to a string cannot fail");
+        }
     }
     let update = format!(
-        "for (int count={band}poles; count<28; ++count) {{
+        "for (int count=(int)ceil({poles}); count<{capacity}; ++count) {{
+            if (idle{band}[count] >= 2048) continue;
             if (++idle{band}[count] == 2048) {{ {clear} }}
+            else {{ {release} }}
         }}
         {marker}
         idle{band}[count] = 0;"

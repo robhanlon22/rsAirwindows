@@ -129,8 +129,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | BrassRider | Remove each detector reading with the same weight it had on entry. Clamp the gain only at the output and wrap the shared clock after 40,000 updates. |
 | BussColors4 | Wrap the envelope after 44 steps to match the mirrored writes. |
 | Cabs | Wrap the detector after ten steps. Advance both speaker histories through tap 87. The old shift stopped at tap 82, so the four longest responses lost their final taps. |
-| Cabs2, ConsoleHChannel, ConsoleHPre, ConsoleX2Channel, ConsoleX2Pre, ConsoleX3 and ConsoleX3Mono | Fade both position and angle below a coefficient of 0.00002. The ConsoleX3 kernels count inactive samples separately for each pole, clearing after 2,048. |
-| AngleFilter | Release the position and angle when both the base and modulated cutoff approach zero. |
+| Cabs2, ConsoleHChannel, ConsoleHPre, ConsoleX2Channel, ConsoleX2Pre, ConsoleX3 and ConsoleX3Mono | Fade both position and angle below a coefficient of 0.00002. The ConsoleX3 kernels clear each pole after 2,048 inactive frames. On a channel silent for more than 2,048 frames, multiply skipped poles by 127/128 per frame. |
+| AngleFilter | Release the position and angle when both the base and modulated cutoff approach zero. Apply the same idle timeout and quiet-channel decay as ConsoleX3. |
 | Capacitor, Capacitor2, Tremolo and VoiceTrick | Start from the loaded values and keep the smoothing speed until a control changes. |
 | CStrip | Give the gate a hold time on a positive starting sample and write the timing ring at zero delay. |
 | TapeDelay and TapeFat | Use zero on silent input. Sum scaled samples in 64 bits, wrap after 128 slots and divide by the number of delayed taps plus one for the current sample. Clear a newly exposed TapeDelay slot before the loop grows into it. |
@@ -148,6 +148,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ConsoleX2Pre | Keep the final gain linear through magnitude 8. Above it, keep the sign and use 16 minus 64 divided by the magnitude. |
 | ConsoleR, ConsoleX3, their mono versions, the four PurestConsole4 variants, Spiral3, TapeHack3 and Weave | Seed all three history points and the current control value at startup. Start the compressors at unity gain. |
 | ConsoleX3Mono | Measure the absolute input level in the compressor, as in each side of the stereo detector. |
+| ConsoleX3 and ConsoleX3Mono | Use the exact target when all three smoothing points agree so the low-pass stays off at 1.0. |
 | ConsoleX3 and ConsoleX3Mono | Follow the smoothed threshold and dry mix at each sample, including the threshold used to limit the detector. |
 | ConsoleR and ConsoleRMono | Clamp the difference between the dry and shaped signals to ±1 before updating the console correction history, in both modes. |
 | Creature, XBandpass and XLowpass | Preserve digital silence on input so the feedback stages cannot start oscillating from denormal noise. All three clear tiny values in the cascade. On sustained silence XLowpass gradually reduces excess loop gain. |

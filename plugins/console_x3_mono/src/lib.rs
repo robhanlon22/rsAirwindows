@@ -35,7 +35,9 @@ impl MonoKernel<21> for State {
         samples: &mut [f64],
     ) {
         let [controls @ .., fader] = *params;
-        let settings = Strip::<1>::settings(rate, &controls, [f64::from(fader).powf(2.0); 2]);
+        let settings =
+            self.strip
+                .prepare(rate, &controls, [f64::from(fader).powf(2.0); 2], [samples]);
         for x in samples {
             let input = noise::high_gain_denormal(*x, self.seed);
             [*x] = self.strip.process([input], &settings);

@@ -111,6 +111,12 @@ impl<const N: usize> FixedDepth<N> {
             for pole in pair {
                 pole.trend *= slope * gain;
                 pole.sample *= gain;
+                // A skipped pole can be retuned many times before its next
+                // input or release. Bound both coordinates on each retune.
+                if wet == 0.0 {
+                    pole.trend = noise::flush_tiny(pole.trend);
+                    pole.sample = noise::flush_tiny(pole.sample);
+                }
             }
             gain *= upstream_gain(old, new, wet);
         }
@@ -130,8 +136,7 @@ impl<const N: usize> FixedDepth<N> {
 pub struct Cascade<const N: usize> {
     bank: FixedDepth<N>,
     last_wet: f64,
-    depth: stages::Depth<N>,
-    silence: [stages::SilentFrames; 2],
+    depth: stages::StereoDepth<N>,
 }
 
 impl<const N: usize> Cascade<N> {
@@ -150,34 +155,11 @@ impl<const N: usize> Cascade<N> {
             .retune(Forecast::new(frequency, resonance, minimum_trend), weights);
         let count = stages::count(&weights);
         self.last_wet = weights[..count].last().copied().unwrap_or(0.);
-        let [left, right] = input;
-        let frames = left.len();
-        debug_assert_eq!(frames, right.len());
-        let quiet = [
-            self.silence[0].count_block(left),
-            self.silence[1].count_block(right),
-        ];
-        if quiet == [0; 2] {
-            self.depth.active(&mut self.bank.poles, count, frames);
-            return;
-        }
-        let (_, idle) = self.depth.split(&mut self.bank.poles, count, frames);
-        if idle.is_empty() {
-            return;
-        }
-        // Short bursts of extra poles can repeatedly keep a stalled
-        // forecast alive. Only age the dormant part of the quiet channel.
-        for (ch, elapsed) in quiet.into_iter().enumerate() {
-            if elapsed == 0 {
-                continue;
-            }
-            let gain = stages::release_gain(elapsed);
-            for pair in idle.iter_mut() {
-                let pole = &mut pair[ch];
+        self.depth
+            .active(&mut self.bank.poles, count, input, |pole, gain| {
                 pole.sample = noise::flush_tiny(pole.sample * gain);
                 pole.trend = noise::flush_tiny(pole.trend * gain);
-            }
-        }
+            });
     }
 
     #[inline]
@@ -199,6 +181,33 @@ impl<const N: usize> Cascade<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retuning_skipped_forecasts_never_produces_subnormal_history() {
+        fn check<const N: usize>(lo: f64, hi: f64, minimum: f64) {
+            let mut cascade = Cascade::<N>::default();
+            let mut guard = noise::Stereo::default();
+            let silence = &[0.; stages::HISTORY_FRAMES];
+            cascade.tune(1., hi, 1., minimum, [silence; 2]);
+            for _ in silence {
+                cascade.process(guard.input(0., 0.));
+                guard.advance();
+            }
+            // Repeatedly vary the slope while no poles are selected. No
+            // active input can replenish the shrinking trend in this gap.
+            for step in 0..512 {
+                let (frequency, resonance) = if step % 2 == 0 { (0., lo) } else { (1., hi) };
+                cascade.tune(frequency, resonance, 0., minimum, [&[0.]; 2]);
+                for pole in cascade.bank.poles.iter().flatten() {
+                    assert!(
+                        !pole.sample.is_subnormal() && !pole.trend.is_subnormal(),
+                        "{N} poles, step {step}, {pole:?}"
+                    );
+                }
+            }
+        }
+        check::<4>(0., 1., 1e-5);
+        check::<8>(0.12, 0.27, 0.);
+    }
     #[test]
     fn each_forecast_contracts_on_silence_in_normalized_units() {
         // Measure both columns of the one-frame map in coordinates
