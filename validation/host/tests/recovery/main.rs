@@ -7,6 +7,7 @@ use airwindows_dsp::Metadata;
 use airwindows_host::{AuStream, AudioUnit, Vst3};
 
 mod automation;
+mod de_rez;
 mod dynamics;
 mod feedback;
 mod filters;

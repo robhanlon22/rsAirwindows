@@ -1410,7 +1410,7 @@
     "effects": [
       "DeRez5"
     ],
-    "note": "After a long pause in sample-rate reduction the first new sample is captured immediately."
+    "note": "A previous capture interval could delay the first new sample after a long bypass or repeated brief returns during silence. Reduction now resumes with a fresh capture."
   },
   {
     "records": [
@@ -2087,8 +2087,6 @@
       "AngleFilter",
       "ConsoleX3",
       "ConsoleX3Mono",
-      "DeRez4",
-      "DeRez5",
       "FastDistance",
       "Highpass2",
       "Holt",
@@ -2108,6 +2106,17 @@
       "ZRegion"
     ],
     "note": "After a long pause, bringing a stage back in no longer replays stored audio."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "DeRez4",
+      "DeRez5"
+    ],
+    "note": "Bringing Bright, Bassis or sample-rate reduction back in could replay old audio. A long bypass or repeated short changes during silence now clear the skipped history on that channel. A slow clock can still hold a sample."
   },
   {
     "records": [

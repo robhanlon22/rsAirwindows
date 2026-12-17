@@ -5,8 +5,9 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    de_rez::{Interpolator, Stereo, Tone},
+    de_rez::{Interpolator, Signal, Stereo, Tone},
     math, noise,
+    stages::StereoSilence,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -14,6 +15,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Default)]
 struct State {
     filters: Stereo,
+    silence: StereoSilence,
     clocks: [AdaptiveClock; 2],
     noise: noise::Stereo,
 }
@@ -64,13 +66,23 @@ impl Default for AdaptiveClock {
 }
 
 impl AdaptiveClock {
-    fn reduce(&mut self, points: &mut Interpolator, dry: f64, input: f64, timing: &Timing) -> f64 {
+    #[inline]
+    fn reduce(
+        &mut self,
+        points: &mut Interpolator,
+        dry: f64,
+        input: Signal,
+        timing: &Timing,
+    ) -> Signal {
         let rising = dry > self.last;
-        if rising == self.rising {
-            self.duration += timing.increment;
+        // Compute the continuation up front so a direction change
+        // can select the next duration without a branch.
+        let continued = self.duration + timing.increment;
+        self.duration = if rising == self.rising {
+            continued
         } else {
-            self.duration = timing.after_turn;
-        }
+            timing.after_turn
+        };
         self.rising = rising;
         self.last = dry;
         if timing.increment <= 0.0 {
@@ -88,6 +100,7 @@ impl Kernel<6> for State {
         // Clear the filters in place. Only the clocks and noise seeds
         // require nonzero initial values.
         self.filters = Stereo::default();
+        self.silence = StereoSilence::default();
         self.clocks = Default::default();
         self.noise = Default::default();
     }
@@ -105,25 +118,36 @@ impl Kernel<6> for State {
         let tone = Tone::new(bright, bass, scale);
         let output = f64::from(output);
         let timing = Timing::new(derez, trim, square, scale);
-        if self
+        let restart = self
             .filters
-            .prepare(&tone, timing.increment > 0., left.len())
-        {
-            // Take the first new sample immediately. The direction and
-            // duration trackers still follow the dry input during bypass.
-            for clock in &mut self.clocks {
+            .prepare(&tone, timing.increment > 0., left.len());
+        for (clock, expired) in self.clocks.iter_mut().zip(restart) {
+            if expired {
                 clock.step = 1.;
             }
         }
-        for (l, r) in left.iter_mut().zip(right) {
+        self.silence.visit(left, right, |l, r, quiet| {
+            let raw = [*l, *r];
             let dry = self.noise.input(*l, *r);
             let processed = self
                 .filters
-                .process(dry, &tone, |ch, points, sample| {
+                .process(raw, quiet, dry, &tone, |ch, points, sample| {
                     self.clocks[ch].reduce(points, dry[ch], sample, &timing)
                 })
                 .map(|x| x * output);
             [*l, *r] = self.noise.output_decorrelated(processed, precision);
-        }
+        });
+    }
+}
+
+#[test]
+fn repeated_short_gaps_release_bright_bassis_and_the_sample_clock() {
+    let flat = [1., 1., 0., 1., 0., 1.];
+    for on in [
+        [1., 1., 0., 0., 0., 1.],
+        [1., 1., 0., 1., 0.5, 1.],
+        [0.25, 0., 0., 1., 0., 1.],
+    ] {
+        airwindows_validation::checks::assert_sparse_release::<State, _>(on, flat);
     }
 }
