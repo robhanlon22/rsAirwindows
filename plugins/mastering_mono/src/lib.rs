@@ -40,9 +40,7 @@ impl MonoKernel<6> for State {
             MODES,
             airwindows_dsp::Precision::Single,
         );
-        for sample in samples {
-            *sample = self.channel.mono(*sample, &settings, &mut self.seed);
-        }
+        self.channel.mono_block(samples, &settings, &mut self.seed);
     }
 }
 

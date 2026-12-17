@@ -2,6 +2,51 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Overload recovery and quiet channels
+
+The offline [feedback](validation/host/tests/recovery/feedback.rs), [room](validation/host/tests/recovery/reverb.rs) and [quantizer](validation/host/tests/recovery/quantization.rs) tests check the native formats separately from the raw processors. All stress signals stay in memory. Here are measurements from separate 44.1 kHz VST3 renders. Control values are normalized. Channel5 uses float, the others use double.
+
+| Plug-in | Probe | Before | Now |
+| --- | --- | ---: | ---: |
+| BrightAmbience2 | Peak over 32,768 silent frames, alternating Length between 0.185 and 0 each frame at full feedback | 2.823 | 0 |
+| BrightAmbience3 | Peak after a 0.25 impulse and one second at zero Feedback, then 49 seconds at maximum | 1.635 | 0 |
+| Infinity | Peak on silence with Damping alternating every three frames for 524,289 frames | 0.121 | below 0.000000046 |
+| Infinity2 | Same Damping pattern over 65,538 frames | 1.567 | below 0.000000043 |
+| Infinity2 | Peak after 15,840 frames in the smallest room, then returning to full Size with Feedback off | 0.0458 | below 0.000000035 |
+| ADT | Peak on silence after moving Headrm from 0.00000001 to 1 after 64 frames | 1.287 | 0 |
+| Echojam | Mean of the last 131,072 of 1,048,576 silent frames at full Regen | −0.00000315 | 0 |
+| Console5Channel and Console5DarkCh | Left after 32,768 frames at +4 and 65,536 silent frames | 0.850 | below 0.00000003 in magnitude |
+| Console5Buss | Same test | −0.00114 | below 0.00000003 in magnitude |
+| Channel5 | Left after 65,536 frames of alternating pairs at ±1 and 65,536 frames muted | −0.000665 | 0 |
+| Dark and Beam | Peak in the last 1,024 of 65,536 frames after one 0.125 sample at DeRez 0.75 | 0.125 | 0 |
+| Monitoring3 | Peak near the end of 65,536 silent frames after a single 512 sample in Out24 | 255.998 | 0 |
+| Monitoring3 | First silent sample after switching from Out24 to Out16 after 196,608 frames of a 7,350 Hz cosine at 1/32 scale | −0.99997 | 0 |
+| Righteous4 | First sample after returning to 16 bits after clipping and 65,536 silent frames at 32 bits | 0.6773 | 0 |
+
+At 192 kHz, a 0.25 impulse at frame three with BrightAmbience3 Start at 0.03125 and Length at 0.185 left a residual after one second with Feedback off. Raising Feedback to maximum then gave a peak of 1.49 over 13 seconds. Both that case and a 44.1 kHz change of Start from 1 to 0.006 now give zero in double precision. The single-precision peaks were below 0.000000055. With Feedback up from the start, a 0.000001 impulse could still sustain a drone.
+
+At maximum feedback BrightAmbience2 still passed a 0.000001 impulse through the same Length moves, with a peak of 0.000000263. The [DitherFloat test](plugins/dither_float/src/lib.rs) uses a positive draw that pushed the step just below the largest float to infinity. The host used to replace that sample with silence. It now receives the largest finite float.
+
+The three Console5 processors matched the previous build bit for bit on 27,608,544 stereo frames of continuous audio with input peaks up to 3.9. Channel5 intentionally changes float rounding. Its [residual test](plugins/channel5/src/lib.rs) checks that the error stays within one rounding step.
+
+### Moving a room
+
+For the Damping tests, start at 1, alternate with 0, set Size to zero and turn Filter and Dry/Wet fully up. Infinity2 has Allpass off and Feedback at maximum. A 0.000001 impulse in Infinity2 gave a peak of 0.000000109 after the fix. For the Size test, place a unit impulse in the last of 48 frames at full Size. A separate test with an 80-frame opening and only 40 frames in the small room preserved the recent echo with a peak of 0.379686.
+
+Both processors matched the previous VST3 builds bit for bit on 6,881,520 stereo frames at fixed Size and Damping, including peaks up to 2.27. During automation, another 18,405,696 frames matched a version that tracks delay history on every sample. Both comparisons cover six rates and both precisions.
+
+### Quantizer error
+
+At 44.1 kHz, Monitoring3 can round the same phase of a six-sample waveform up on every cycle. Over 262,144 frames of the cosine above, the peak error fell from 43,690 steps to 17 in Out24 and from 256 to 17 in Out16. The [raw tests](dsp/src/quantize.rs) check the old two-accumulator formula inside that range. The bound applies to the correction. The audio can exceed full scale.
+
+In a 12,582,912-frame comparison across 44.1, 96 and 192 kHz at both word lengths, a 997 Hz sine, a two-tone signal and noise within five steps matched the earlier build exactly. White noise and some fades changed when the correction reached its bound.
+
+After 24,576 frames of the same cosine pattern at 192 kHz, switching from Out24 to MonoRat or MonoLat produced 221 nonzero samples on the unused speaker in Monitoring3 and 38 in Monitoring2. Both now return zero there. Across all 17 modes of each Monitoring edition at 44.1, 48, 88.2, 96, 176.4 and 192 kHz, the last 8,192 frames of a 266,240-frame impulse response were zero in both VST3 precisions. The impulse pair was ±0.125.
+
+In the three Mastering editions, nine silent frames in Bypass followed by a −0.125 impulse in Dark at maximum Drive left a one-step offset on the left channel. The [native test](validation/host/tests/recovery/quantization.rs) checks silence on both channels at 44.1 and 192 kHz after the attack.
+
+At 16 bits and DeRez 0.75, noise from Drive on an empty track produced 65,529 nonzero samples in RawGlitters, 65,543 in RawTimbers and 7,768 in NotJustAnotherDither over 65,536 stereo frames. Some steps reached 0.125. All three now returned zero on that input and still passed an impulse.
+
 ## Feedback without a source
 
 The [offline tests](validation/host/tests/recovery/feedback.rs) compare the AU and VST3 float outputs sample by sample. They also render the VST3 at double precision. The table shows measured peaks in the last second of separate 44.1 kHz double-precision renders. All three tests start with digital silence and only return the wet signal.
@@ -1155,16 +1200,16 @@ The optimized Rust comparison against `67f84392c` found exactly 70 differences i
 
 The [reference harness](validation/README.md) uses deterministic seeds and initialized histories. It builds the original C++ in temporary test hosts with the documented corrections. Peak error is the largest absolute difference in sample value across both channels. An exact effect matched every sample in every tested case.
 
-Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 18,193,686 stereo frames. The single profile covers 3,240 cases and 17,470,680 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
+Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 18,267,414 stereo frames. The single profile covers 3,240 cases and 17,544,408 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
 | Debug | 474 | 3.6864e-11 | 523 | 4.8169e-8 |
-| Release | 456 | 6.4449e-10 | 522 | 4.8169e-8 |
+| Release | 454 | 6.4449e-10 | 522 | 4.8169e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 265 effects in the double and AU profile and 254 in the single profile, 269 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 274 effects in the double and AU profile and 263 in the single profile, 278 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

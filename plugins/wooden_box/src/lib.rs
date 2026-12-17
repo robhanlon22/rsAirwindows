@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, math,
-    reverb::four::{Resonance, Resonator},
+    reverb::four::{Feedback, Resonance, Resonator},
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -85,6 +85,7 @@ impl Kernel<3> for State {
             mix: f64::from(mix),
             gain: 0.125,
         };
-        self.0.render::<false>(precision, settings, left, right);
+        self.0
+            .render(Feedback::DualMono, precision, settings, left, right);
     }
 }

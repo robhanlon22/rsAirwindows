@@ -11,6 +11,8 @@ mod dynamics;
 mod feedback;
 mod filters;
 mod history;
+mod quantization;
+mod reverb;
 
 // Compare the AU with the VST3 at float precision and run the same
 // assertions on the independent double output. Register each AU once.

@@ -38,6 +38,11 @@ fn approach(delay: &mut f64, target: f64) {
         *delay = target;
     }
     *delay = (*delay * 999.0 + target) / 1000.0;
+    // Leave exponent headroom for a quiet sample multiplied by
+    // this fraction, even before the offset itself becomes subnormal.
+    if *delay < 2.0 * f64::MIN_POSITIVE / noise::DENORMAL_THRESHOLD {
+        *delay = 0.;
+    }
 }
 
 impl Kernel<6> for State {
@@ -61,7 +66,9 @@ impl Kernel<6> for State {
         let output = output * 2.0;
         let targets = [a, b].map(|x| x.powf(4.0) * 4790.0);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r).map(|x| drive(x, gain));
+            // Headrm divides before recording and multiplies after playback.
+            // Raising it can bring the input noise guard back as a loud echo.
+            let input = [*l, *r].map(|x| drive(noise::flush_tiny(x), gain));
             approach(&mut self.offset_a, targets[0]);
             approach(&mut self.offset_b, targets[1]);
             self.line.record(input);
@@ -84,5 +91,42 @@ impl Kernel<6> for State {
             });
             [*l, *r] = self.noise.output(frame, precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raising_headroom_can_recall_an_attack_but_cannot_create_one() {
+        for hit in [0., 1e-8] {
+            let mut state = State::default();
+            let mut left = [0.; 512];
+            let mut right = left;
+            left[0] = hit;
+            for (gain, range) in [(1e-8, 0..64), (1., 64..512)] {
+                state.render(
+                    Precision::Double,
+                    44_100.,
+                    &[gain, 0.5, 1., 0.5, 0.5, 0.5],
+                    &mut left[range.clone()],
+                    &mut right[range],
+                );
+            }
+            assert_eq!(right, [0.; 512]);
+            if hit == 0. {
+                assert_eq!(left, [0.; 512]);
+            } else {
+                assert!(left[298..302].iter().any(|s| s.abs() > 0.1));
+            }
+        }
+    }
+
+    #[test]
+    fn the_last_step_to_a_zero_delay_settles() {
+        let mut delay = f64::MIN_POSITIVE / super::noise::DENORMAL_THRESHOLD;
+        approach(&mut delay, 0.);
+        assert_eq!(delay, 0.);
     }
 }

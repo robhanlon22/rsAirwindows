@@ -1,4 +1,4 @@
-//! The Mastering output modes share dither histories across parameter changes.
+//! Dark and Ten Nines share slope history. Only Ten Nines uses the alternating error.
 //! All except floating-point bypass quantize to signed 24-bit steps.
 
 use crate::{
@@ -35,20 +35,51 @@ impl Mode {
 #[derive(Debug, Default)]
 pub(super) struct Dither {
     dark: Dark,
+    slope_active: bool,
+    quiet: crate::stages::SilentFrames,
     ten_nines: TenNines,
     previous_draw: f64,
     benford: Benford,
 }
 
 impl Dither {
+    pub(super) fn begin(&mut self, mode: Mode) {
+        let slope = matches!(mode, Mode::Dark(_) | Mode::TenNines(_));
+        if self.slope_active && !slope {
+            self.dark = Dark::default();
+        }
+        self.slope_active = slope;
+        if !matches!(mode, Mode::Dark(_)) {
+            self.quiet = Default::default();
+        }
+        if !matches!(mode, Mode::Njad) {
+            self.benford.shaping = 0.;
+        }
+        // A return from another dither or bypass must not play a
+        // correction from the last time Ten Nines was selected.
+        if !matches!(mode, Mode::TenNines(_)) {
+            self.ten_nines = TenNines::default();
+        }
+    }
+
     pub(super) fn mono(&mut self, sample: f64, mode: Mode, seed: &mut u32) -> f64 {
         match mode {
-            Mode::Dark(depth) => self.dark.quantize(sample * SCALE, depth) / SCALE,
+            Mode::Dark(depth) => {
+                let idle = self
+                    .quiet
+                    .advance_while(sample.abs() <= crate::quantize::GUARD_PEAK);
+                if idle != 0 {
+                    if idle == 1 {
+                        self.dark = Dark::default();
+                    }
+                    return 0.;
+                }
+                self.dark.quantize(sample * SCALE, depth) / SCALE
+            }
             Mode::TenNines(depth) => {
-                let shaped = sample * SCALE + self.ten_nines.correction();
-                let quantized = self.dark.quantize(shaped, depth);
-                self.ten_nines.feed_back(shaped, quantized);
-                quantized / SCALE
+                self.ten_nines
+                    .quantize(&mut self.dark, sample * SCALE, depth)
+                    / SCALE
             }
             Mode::Triangular => quantize_with_noise(sample, triangular(seed)),
             Mode::Paul => {
@@ -57,7 +88,9 @@ impl Dither {
                 noise::xorshift(seed);
                 quantize_with_noise(sample, offset)
             }
-            Mode::Njad => (self.benford.quantize(sample * SCALE) / SCALE).clamp(-1.0, 1.0),
+            Mode::Njad => {
+                (self.benford.quantize(noise::flush_tiny(sample) * SCALE) / SCALE).clamp(-1.0, 1.0)
+            }
             Mode::Bypass(precision) => {
                 noise::xorshift(seed);
                 noise::dither_at_precision(sample, *seed, precision)
@@ -126,6 +159,28 @@ fn quantize_with_noise(sample: f64, offset: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn returning_to_a_shaper_does_not_replay_an_old_correction() {
+        let mut d = Dither::default();
+        let mut seed = 123456789;
+        let ten = Mode::TenNines(17);
+        d.begin(ten);
+        for i in 0..4096 {
+            d.mono([1., 0.5, -0.5, -1., -0.5, 0.5][i % 6] / 32., ten, &mut seed);
+        }
+        d.begin(Mode::Bypass(Precision::Double));
+        d.begin(ten);
+        assert_eq!(d.mono(0., ten, &mut seed), 0.);
+        d.begin(Mode::Dark(17));
+        d.mono(-0.125, Mode::Dark(17), &mut seed);
+        for i in 0..4096 {
+            let y = d.mono(0., Mode::Dark(17), &mut seed);
+            if i >= 2048 {
+                assert_eq!(y, 0.);
+            }
+        }
+    }
 
     #[test]
     fn wide_dither_retries_left_right_left_for_close_draws() {

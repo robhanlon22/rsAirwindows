@@ -37,6 +37,36 @@ fn block_sizes(rate: u32, tail_blocks: usize) -> Vec<u32> {
 
 fn parameter_value(prefix: &str, rate: u32, block: u16, p: u16, fixed: &[f32]) -> f32 {
     match rate {
+        48_000 if prefix == "infinity" => [1., 0., 0., 1.][usize::from(p.min(3))],
+        48_000 if prefix == "infinity2" => [1., 0., 0., 0., 1., 1.][usize::from(p.min(5))],
+        48_000 if prefix == "shorten" => match p {
+            0 => 0.,
+            1 => {
+                if block < 2 || !block.is_multiple_of(2) {
+                    0.185
+                } else {
+                    0.
+                }
+            }
+            2 => f32::from(block != 0),
+            _ => 1.,
+        },
+        48_000 if prefix == "headroom" => match p {
+            0 if block < 4 => 1e-8,
+            0 | 2 => 1.,
+            _ => 0.5,
+        },
+        48_000 if prefix == "servo" => 1.,
+        48_000 if prefix == "beam" => [0., 0.5, 0.75][usize::from(p.min(2))],
+        48_000 if prefix == "dark" => {
+            if p == 0 {
+                0.
+            } else {
+                0.75
+            }
+        }
+        48_000 if prefix == "channel" => f32::from(p == 2 && block < 8),
+        48_000 if prefix == "echojam" => f32::from(p > 0),
         48_000 if prefix == "cluster" => match p {
             0 => 0.006,
             1 => 0.326,
@@ -89,6 +119,12 @@ fn input_sample(prefix: &str, rate: u32, block: u16, i: u32, channel: u32) -> f6
     let t = f64::from(i) / f64::from(rate);
     let phase = std::f64::consts::TAU * t;
     match (i, channel) {
+        // Two overloads reach the delay bank and the dry feedback control.
+        _ if rate == 48_000 && matches!(prefix, "infinity" | "infinity2") => match (i, channel) {
+            (0, 0) | (129, 1) => 8.,
+            (0, 1) | (129, 0) => -8.,
+            _ => 0.,
+        },
         _ if prefix == "grain" && rate == 192_000 => 0.0,
         // An alternating signal excites the slowest mode.
         (0..3200, _) if prefix == "aura" && rate == 96_000 && block >= 8 => {
@@ -98,7 +134,34 @@ fn input_sample(prefix: &str, rate: u32, block: u16, i: u32, channel: u32) -> f6
                 -0.25
             }
         }
-        _ if rate == 48_000 && matches!(prefix, "cluster" | "sustain") => 0.,
+        _ if rate == 48_000 && matches!(prefix, "cluster" | "sustain" | "headroom") => 0.,
+        _ if rate == 48_000 && prefix == "shorten" => {
+            if i == 0 && channel == 0 {
+                1e-6
+            } else {
+                0.
+            }
+        }
+        _ if rate == 48_000 && prefix == "servo" => match (i, channel) {
+            (0..=3199, 0) => 4.,
+            (0..=3199, _) => -4.,
+            _ => 0.,
+        },
+        _ if rate == 48_000 && matches!(prefix, "dark" | "beam") => {
+            if (i, channel) == (0, 0) {
+                0.125
+            } else {
+                0.
+            }
+        }
+        _ if rate == 48_000 && prefix == "channel" => {
+            if (i / 2 + channel).is_multiple_of(2) {
+                1.
+            } else {
+                -1.
+            }
+        }
+        _ if rate == 48_000 && prefix == "echojam" => 0.,
         (0, 0) => 1.13,
         (3, 1) => -0.87,
         // One release frame follows the 2,048 quiet
@@ -248,6 +311,15 @@ fn write_vst(
         | "VerbSixes" | "NonlinearSpace" => "tail",
         "SoftClock" | "SoftClock2" | "SoftClock3" => "clock",
         "BrightAmbience3" => "cluster",
+        "Infinity" => "infinity",
+        "Infinity2" => "infinity2",
+        "Echojam" => "echojam",
+        "Channel5" => "channel",
+        "Beam" => "beam",
+        "Dark" => "dark",
+        "BrightAmbience2" => "shorten",
+        "ADT" => "headroom",
+        "Console5Channel" | "Console5Buss" | "Console5DarkCh" => "servo",
         "MV" | "MV2" => "sustain",
         "PitchDelay" | "TapeDelay2" => "repeats",
         "Aura" => "aura",
@@ -392,6 +464,19 @@ fn main() -> io::Result<()> {
     write_signals(&target, "clock", 32, &[1.0, 0.125, 0.8125])?;
     // At 48 kHz, isolate feedback from any external input.
     write_signals(&target, "cluster", 0, &[])?;
+    for prefix in [
+        "channel",
+        "beam",
+        "dark",
+        "echojam",
+        "infinity",
+        "infinity2",
+    ] {
+        write_signals(&target, prefix, 0, &[])?;
+    }
+    write_signals(&target, "shorten", 0, &[])?;
+    write_signals(&target, "headroom", 0, &[])?;
+    write_signals(&target, "servo", 2, &[])?;
     write_signals(&target, "sustain", 0, &[])?;
     // The old test stopped before the first repeat could feed the record head.
     write_signals(&target, "repeats", 16, &[1.0, 0.9, 0.5, 0.1, 0.5, 1.0])?;

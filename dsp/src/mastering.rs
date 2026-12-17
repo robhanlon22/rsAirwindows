@@ -78,8 +78,20 @@ impl Stereo {
         settings: &Settings,
         mut filter: impl FnMut([f64; 2]) -> [f64; 2],
     ) {
+        if left.is_empty() {
+            return;
+        }
+        self.left.dither.begin(settings.dither);
+        self.right.dither.begin(settings.dither);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r).map(|x| x * settings.drive_in);
+            // Drive can raise the guard above Dark's quiet threshold.
+            // NJAD can give even a small positive input a leading digit.
+            let input = if matches!(settings.dither, Mode::Njad | Mode::Dark(_)) {
+                self.noise.high_gain_input(*l, *r)
+            } else {
+                self.noise.input(*l, *r)
+            }
+            .map(|x| x * settings.drive_in);
             let [filtered_l, filtered_r] = filter(input);
             let frame = [
                 self.left.process(filtered_l, settings),
@@ -106,8 +118,22 @@ pub struct Channel {
 }
 
 impl Channel {
-    pub fn mono(&mut self, sample: f64, settings: &Settings, seed: &mut u32) -> f64 {
-        let input = noise::denormal(sample, *seed) * settings.drive_in;
+    pub fn mono_block(&mut self, samples: &mut [f64], settings: &Settings, seed: &mut u32) {
+        if samples.is_empty() {
+            return;
+        }
+        self.dither.begin(settings.dither);
+        for sample in samples {
+            *sample = self.mono(*sample, settings, seed);
+        }
+    }
+
+    fn mono(&mut self, sample: f64, settings: &Settings, seed: &mut u32) -> f64 {
+        let input = if matches!(settings.dither, Mode::Njad | Mode::Dark(_)) {
+            noise::high_gain_denormal(sample, *seed)
+        } else {
+            noise::denormal(sample, *seed)
+        } * settings.drive_in;
         let output = self.process(input, settings);
         self.dither.mono(output, settings.dither, seed)
     }
@@ -237,4 +263,26 @@ impl Band {
         };
         shaped * self.gain
     }
+}
+
+#[test]
+fn drive_does_not_keep_dark_above_its_quiet_threshold() {
+    let menu = Menu::new(&["Dark", "TenNines", "TPDF", "Paul", "NJAD", "Bypass"]);
+    let settings = |mode| {
+        Settings::new(
+            44100.,
+            [0., 0.5, 0.5, 0.5, 1., mode],
+            menu,
+            Precision::Double,
+        )
+    };
+    let mut channel = Channel::default();
+    let mut seed = noise::Stereo::default().left;
+    // Nine bypass frames select a large positive draw. Dark keeps that seed.
+    channel.mono_block(&mut [0.; 9], &settings(1.), &mut seed);
+    let mut l = vec![0.; 8192];
+    l[0] = -0.125;
+    channel.mono_block(&mut l, &settings(0.), &mut seed);
+    assert!(l[1] < -0.1);
+    assert!(l[4096..].iter().all(|x| *x == 0.));
 }

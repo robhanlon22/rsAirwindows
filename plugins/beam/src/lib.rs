@@ -4,85 +4,46 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, math,
-    noise::{self, RESOLUTIONS},
+    Kernel, Precision,
+    quantize::{self, Dark32, Quantized, Scale},
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-#[derive(Debug)]
-struct State {
-    last_sample_l: [f32; 100],
-    last_sample_r: [f32; 100],
-    noise: noise::Stereo,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            last_sample_l: [0.0; 100],
-            last_sample_r: [0.0; 100],
-            noise: noise::Stereo::default(),
-        }
-    }
-}
-
-fn quantize(history: &mut [f32; 100], sample: f64, depth: usize, sonority: f32) -> f64 {
-    let lower = sample.floor() as i32;
-    let upper = (sample + 1.0).floor() as i32;
-    let mut slew = 0.0f32;
-    for pair in history[..=depth].windows(2) {
-        slew += pair[1] - pair[0];
-    }
-    let limit = sonority.min(sample.abs() as f32);
-    let score = |candidate: i32| {
-        let expected = slew + (history[0] - candidate as f32);
-        (f64::from(expected).abs() - f64::from(limit)).abs() as f32
-    };
-    let output = if score(lower) < score(upper) {
-        lower
-    } else {
-        upper
-    };
-    history.copy_within(..=depth, 1);
-    history[0] = output as f32;
-    f64::from(output)
-}
+#[derive(Debug, Default)]
+struct State(Quantized<Dark32>);
 
 impl Kernel<3> for State {
     fn render(
         &mut self,
         _precision: Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let &[quant, focus, derez] = params;
         let sonority = (f64::from(focus) * 1.618033988749895) as f32;
-        let depth = ((17.0 * math::scale(sample_rate)) as usize).clamp(3, 98);
-        let resolution = if RESOLUTIONS.index(quant) == 1 {
-            8388608.0
-        } else {
-            32768.0
-        };
-        let scale = ((resolution * (1.0 - f64::from(derez)).powf(6.0)) as f32).max(0.0001);
-        let level = f64::from(scale.max(8.0));
-        for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
-            self.noise.advance();
-            *l = quantize(
-                &mut self.last_sample_l,
-                input[0] * f64::from(scale),
-                depth,
-                sonority,
-            ) / level;
-            *r = quantize(
-                &mut self.last_sample_r,
-                input[1] * f64::from(scale),
-                depth,
-                sonority,
-            ) / level;
-        }
+        let scale = Scale::new(quant, derez);
+        let depth = quantize::depth(rate);
+        self.0.process(left, right, |history, sample| {
+            let limit = sonority.min((sample * scale.input).abs() as f32);
+            history.choose(sample, scale, depth, |delta, slew| {
+                (f64::from(slew + delta).abs() - f64::from(limit)).abs() as f32
+            })
+        });
     }
+}
+
+#[test]
+fn an_isolated_step_does_not_repeat_forever() {
+    use airwindows_dsp::{Kernel, Precision};
+    let mut state = State::default();
+    let mut l = vec![0.; 4096];
+    l[0] = 0.125;
+    let mut r = vec![0.; 4096];
+    state.render(Precision::Double, 44_100., &[0., 0.5, 0.75], &mut l, &mut r);
+    assert_eq!(l[0], 0.125);
+    assert!(l[1..2049].contains(&0.125));
+    assert!(l[2049..].iter().chain(&r).all(|&sample| sample == 0.));
 }

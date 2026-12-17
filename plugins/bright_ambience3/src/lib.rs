@@ -9,6 +9,7 @@ use airwindows_dsp::{
     filters::{Bandpass, Coefficients},
     math, noise, resample,
     reverb::ambience::{Cluster, Delay},
+    stages::SilentFrames,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -18,6 +19,7 @@ struct State {
     delay: Delay<f64>,
     feedback: [f64; 2],
     filters: [TransposedState; 2],
+    quiet: [SilentFrames; 2],
     interpolation: resample::Smoothed,
     noise: noise::Stereo,
 }
@@ -53,10 +55,16 @@ impl State {
         let sum = settings.cluster.reflect(&mut self.delay, input);
         let echoes = sum.map(|x| x / settings.normalizer);
         self.feedback = std::array::from_fn(|ch| {
-            self.filters[ch]
-                .feedback_bandpass(echoes[ch], settings.tuning)
-                .sin()
-                * settings.amount
+            // A closed feedback filter can outlive the entire cluster.
+            // Count silent echoes at the filter's rate, not input frames.
+            // Keep both the early reflections and any active drone.
+            let quiet = settings.amount == 0. && echoes[ch].abs() < noise::DENORMAL_THRESHOLD;
+            if self.quiet[ch].advance_while(quiet) > 0 {
+                self.filters[ch] = TransposedState::default();
+                return 0.;
+            }
+            let band = self.filters[ch].feedback_bandpass(echoes[ch], settings.tuning);
+            noise::flush_tiny(band.sin() * settings.amount)
         });
         self.interpolation.push(echoes);
     }
@@ -67,6 +75,7 @@ impl Kernel<4> for State {
         self.delay.reset();
         self.feedback = [0.; 2];
         self.filters = Default::default();
+        self.quiet = Default::default();
         self.interpolation = resample::Smoothed::default();
         self.noise = noise::Stereo::default();
     }
@@ -142,6 +151,40 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_closed_feedback_filter_cannot_restart_an_old_note() {
+        use super::{Kernel, Precision, State};
+        let mut state = State::default();
+        for (rate, start, next, length, hit) in [
+            (44100, 0.006, 0.006, 0.326, 0),
+            (44100, 1., 0.006, 0.326, 0),
+            (192000, 0.03125, 0.03125, 0.185, 3),
+        ] {
+            state.reset();
+            let mut l = vec![0.; rate];
+            l[hit] = 0.25;
+            let mut r = vec![0.; l.len()];
+            state.render(
+                Precision::Double,
+                rate as f64,
+                &[start, length, 0., 1.],
+                &mut l,
+                &mut r,
+            );
+            assert!(l.iter().any(|x| x.abs() > 0.01));
+            l.fill(0.);
+            r.fill(0.);
+            state.render(
+                Precision::Double,
+                rate as f64,
+                &[next, length, 1., 1.],
+                &mut l,
+                &mut r,
+            );
+            assert!(l.into_iter().chain(r).all(|x| x == 0.));
         }
     }
 

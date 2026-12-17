@@ -1,13 +1,14 @@
 //! Three-sample rounding for RawGlitters and RawTimbers.
-use crate::{Kernel, noise::Stereo, quantize::Scale};
+use crate::{
+    Kernel, noise,
+    quantize::{Scale, upper_step},
+};
 
 #[derive(Debug, Default)]
 pub struct Quantizer<R> {
     // Keep the two preceding inputs unscaled across automation boundaries.
-    // Empty taps start at zero without the rounding offset.
-    previous: Option<[f64; 2]>,
-    older: Option<[f64; 2]>,
-    noise: Stereo,
+    previous: [f64; 2],
+    older: [f64; 2],
     rounding: R,
 }
 
@@ -42,23 +43,30 @@ impl<R: Rounding> Kernel<2> for Quantizer<R> {
     ) {
         let scale = Scale::new(params[0], params[1]);
         let scaled = |frame: [f64; 2]| frame.map(|x| x * scale.input + 0.381966011250105);
-        let mut previous = self.previous.map_or([0.0; 2], scaled);
-        let mut older = self.older.map_or([0.0; 2], scaled);
+        let mut previous = scaled(self.previous);
+        let mut older = scaled(self.older);
 
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = [*l, *r].map(noise::flush_tiny);
             let current = scaled(input);
             let quantize = |i: usize| {
+                // The delayed tap owns the output. Before it arrives, or
+                // when it was silent, there is no slope to round up.
+                if scale.is_silent(self.previous[i]) {
+                    return 0.;
+                }
                 let middle = previous[i] + previous[i];
                 let neighbors = current[i] + older[i];
                 let down = self.rounding.round_down(middle, neighbors);
-                let sample = if down { previous[i] } else { previous[i] + 1.0 };
-                sample.floor() / scale.output
+                let rounded = if down {
+                    previous[i].floor()
+                } else {
+                    upper_step(previous[i])
+                };
+                rounded / scale.output
             };
-            [*l, *r] = self
-                .noise
-                .output([quantize(0), quantize(1)], crate::Precision::Double);
-            self.older = self.previous.replace(input);
+            [*l, *r] = [quantize(0), quantize(1)];
+            self.older = std::mem::replace(&mut self.previous, input);
             older = previous;
             previous = current;
         }
@@ -80,7 +88,7 @@ impl ShapedChannel {
         let rounded = if Timbers.round_down(middle + middle, current + self.older) {
             middle.floor()
         } else {
-            (middle + 1.0).floor()
+            upper_step(middle)
         };
         self.older = middle;
         self.previous = current;
@@ -121,6 +129,35 @@ mod tests {
     fn automation_requantizes_both_taps_without_a_spike() {
         check_transitions::<Glitters>();
         check_transitions::<Timbers>();
+    }
+
+    #[test]
+    fn coarse_rounding_of_silence_keeps_both_empty_taps_quiet() {
+        fn check<R: Rounding>() {
+            let mut state = Quantizer::<R>::default();
+            let mut l = [0.; 128];
+            let mut r = std::array::from_fn::<_, 128, _>(|i| {
+                if i % 2 == 0 {
+                    noise::denormal(0., u32::MAX)
+                } else {
+                    -1e-20
+                }
+            });
+            l[64] = 0.125;
+            state.render(
+                crate::Precision::Double,
+                44100.,
+                &[0., 0.75],
+                &mut l,
+                &mut r,
+            );
+            assert_eq!(r, [0.; 128]);
+            assert!(l[65] > 0.);
+            l[65] = 0.;
+            assert_eq!(l, [0.; 128]);
+        }
+        check::<Timbers>();
+        check::<Glitters>();
     }
 
     fn check_transitions<R: Rounding>() {

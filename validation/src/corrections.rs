@@ -11,6 +11,7 @@ mod levels;
 mod listening;
 mod modulation;
 mod precision;
+mod quantization;
 mod retuning;
 mod shift;
 mod startup;
@@ -223,6 +224,9 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     if matches!(name, "ConsoleR" | "ConsoleRMono") {
         limit_console_correction(name, source)?;
     }
+    if console5_servo(name) {
+        limit_servo(name, source)?;
+    }
     listening::apply(name, source)?;
     dub::apply(name, source)?;
     chase::apply(name, source)?;
@@ -260,7 +264,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     for &(old, new) in edits::for_processor(name) {
         replace(name, source, old, 1, new)?;
     }
-    Ok(())
+    quantization::apply(name, source)
 }
 
 // Reuse the unmodified C++ release and interpolation loop with zero
@@ -299,6 +303,54 @@ fn standalone_input(source: &mut String, path: Path) -> io::Result<()> {
                 *source = source.replacen(&line, "", 1);
             }
         }
+    }
+    Ok(())
+}
+
+fn console5_servo(name: &str) -> bool {
+    matches!(name, "Console5Channel" | "Console5Buss" | "Console5DarkCh")
+}
+
+fn limit_servo(name: &str, source: &mut String) -> io::Result<()> {
+    let role = if name == "Console5Buss" {
+        "Buss"
+    } else {
+        "Channel"
+    };
+    for ch in ['L', 'R'] {
+        let state = format!("iirCorrect{ch}");
+        let stored = format!("lastFX{role}{ch}");
+        let error = format!("inputSample{ch} - difference{ch}");
+        replace(
+            name,
+            source,
+            &format!("{state} += {error};"),
+            1,
+            &format!(
+                r"{{
+                const double limit = bassTrim / 5e-7;
+                const double step = {state} + ({error});
+                if (fabs(step) <= limit) {state} = step;
+                else {state} = std::clamp({state}, -limit, limit);
+            }}"
+            ),
+        )?;
+        let update = format!("{stored} *= (1.0 - (nearZero{ch} * bassTrim));");
+        replace(
+            name,
+            source,
+            &update,
+            1,
+            &format!(
+                r"{update}
+            if (fabs(lastSample{role}{ch}) >= 0x1p-23) quiet{ch} = 0;
+            else if (quiet{ch} < 2048) ++quiet{ch};
+            else {{
+                {state} = fabs({state}) < 1e-30 ? 0. : {state} * (127./128.);
+                {stored} = fabs({stored}) < 1e-30 ? 0. : {stored} * (127./128.);
+            }}"
+            ),
+        )?;
     }
     Ok(())
 }
@@ -371,10 +423,12 @@ pub(super) fn correct_au(name: &str, source: &mut String) -> io::Result<()> {
 pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
     !profile.upstream
         && (matches!(name, "DubSub" | "DubCenter" | "BassKit")
+            || console5_servo(name)
             || listening::applies(name)
             || modulation::applies(name)
             || host_mix::for_processor(name).is_some()
             || precision::applies(name)
+            || quantization::applies(name)
             || chase::applies(name)
             || crush::applies(name)
             || x2::applies(name)
@@ -414,6 +468,18 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         "SoftClock" | "SoftClock2" | "SoftClock3" => Some((
             "double barPos;",
             "double barPos; double previousUnits = 1.0;",
+        )),
+        "BrightAmbience2" => Some((
+            "double feedbackA;",
+            "double feedbackA; double previousScale = 0.;",
+        )),
+        "Console5Channel" | "Console5Buss" | "Console5DarkCh" => Some((
+            "double iirCorrectL;",
+            "double iirCorrectL; unsigned quietL = 0, quietR = 0;",
+        )),
+        "Dark" | "Beam" => Some((
+            "float lastSampleL[100];",
+            "float lastSampleL[100]; unsigned idleL = 0, idleR = 0;",
         )),
         "Overheads" => Some(("double ovhGain;", "double ovhGain; unsigned quiet = 0;")),
         "PitchNasty" => Some((

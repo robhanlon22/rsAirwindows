@@ -85,7 +85,11 @@ The [shared rate list](src/lib.rs) also drives the Rust comparison and the two n
 
 Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. PitchDelay and TapeDelay2 use maximum Time and Regen at 0.9 to catch the second repeat. Pitch and Flutter stay centered. The fixed GlitchShifter and TripleSpread settings force the pitch readers to switch within 3,200 frames, while the tone is still playing. Most cases last 4,463 frames.
 
-At 48 kHz, BrightAmbience3 receives digital silence with Start at 0.006, Length at 0.326 and Feedback at maximum. MV and MV2 get silence at zero Depth and full Regen. The [longer native tests](host/tests/recovery/feedback.rs) also check a real note, a quiet channel and a change of feedback during a rest.
+At 48 kHz, the three Console5 servos get 3,200 frames at opposite levels of +4 and −4 followed by silence. Each case lasts 8,559 frames. Infinity and Infinity2 get opposite peaks of ±8 at frames 0 and 129 with the smallest room, Damping off and full wet gain. BrightAmbience2 gets a small impulse before Length starts switching. ADT changes Headrm on silence. Echojam starts at full Regen on silence. Channel5 mutes a repeating pattern of positive and negative pairs. Dark and Beam get one coarse step on the left and silence on the right.
+
+At 48 kHz, BrightAmbience3 receives digital silence with Start at 0.006, Length at 0.326 and Feedback at maximum. MV and MV2 get silence at zero Depth and full Regen. The [feedback tests](host/tests/recovery/feedback.rs) also check a real note, a quiet channel and a change of feedback during a rest.
+
+Two longer checks use the native plug-ins directly. The [room tests](host/tests/recovery/reverb.rs) alternate Damping in three-frame blocks, then check short and long Size changes with regeneration off in Infinity2. The [quantizer tests](host/tests/recovery/quantization.rs) repeat a six-sample waveform for 196,608 frames, switch bit depth, return from bypass and check that the other channel can still pass an impulse. The [raw tests](../dsp/src/quantize.rs) also check the error before any host conversion.
 
 Three cases extend the 96 kHz automation past a 2,048-frame pause. The sample indices start at zero.
 
@@ -139,6 +143,23 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | BassAmp | The left filter adds its own correction term in both phases. Double precision uses the single-precision resonator weights, which sum to unity. |
 | BrightAmbience | Wrap after 12,680 samples. Accumulate all 657 taps in 64 bits. Keep truncation between banks and soften the wet return above magnitude two. |
 | Chamber, Galactic and Galactic3 | Discharge the input and output filters as their coefficients approach zero. Apply the same release to Chamber's bass filter. |
+| BrightAmbience2 | Write the original input into the float delay, clear unrepresentable values and subnormals, and use the previous divisor until its share of the crossfeed has decayed. Take the sine before dividing. |
+| BrightAmbience3 | At zero Feedback, discard the filter residual after 2,048 quiet reflection updates per channel. Flush returns below 1.18 × 10⁻²³ after applying Feedback. |
+| Infinity and Infinity2 | Deduct the fraction already heard when Damping falls or a Size move changes the next tap. Retire old all-pass and feedback slots after the room shrinks. Stop the six feedback gains at zero under overload. |
+| ADT | Exclude the noise guard from the headroom division and clear vanishing delay offsets. |
+| Echojam | Keep the input guard on the dry branch. Remove it from the resonator and clear tiny reflections before regeneration. |
+| Console5Channel, Console5DarkCh and Console5Buss | Reject a correction step larger than the centering stage can use. Release the stored output and correction independently per channel after 2,048 quiet frames. |
+| Channel5 | Add the last rounding residual before the next float conversion and clear it at zero Output. Flush tiny high-pass and error memories. |
+| Dark, Beam, Monitoring2 and the three Mastering editions | Keep the slope decision for 2,048 frames at or below the input guard. Then clear the quiet channel’s history and return zero in Dark or Beam. |
+| Monitoring, Monitoring2 and Monitoring3 | Reset rounding on entering or leaving Out16. Clear the unused speaker’s error on entry to MonoRat or MonoLat. Use the lower input guard for the filters and remove it before rounding. |
+| Monitoring3 | Saturate both integer candidates before measuring the error relative to the lower candidate. |
+| Monitoring3, Mastering, Mastering2 and MasteringMono | Limit the alternating correction to one code per slope interval. The reference still computes both accumulators independently. |
+| Mastering, Mastering2 and MasteringMono | Discard the alternating error when leaving Ten Nines, the NJAD error when leaving NJAD and the shared slope on leaving both Dark and Ten Nines. Lower the input guard for Dark and NJAD. |
+| Righteous4 | Drop the previous fixed-point clipping correction on entry to 32-bit output. |
+| NotJustAnotherDither, RawGlitters and RawTimbers | Return zero for a silent sample, including input guard noise below CD resolution. For the Raw pair, test the delayed sample and initialize both taps at the rounding offset. |
+| DitherMeDiskers, DitherMeTimbers, RawGlitters, RawTimbers, StudioTan, Dark, Beam, Monitoring2, Monitoring3 and the three Mastering editions | Add one to the floored lower candidate. Adding before rounding could skip the zero step for small negative values. |
+| Monitoring, NotJustAnotherDither, StudioTan and the three Mastering editions | Emit the same ceiling code that the digit histogram scored. On an exact integer the two candidates agree. |
+| DitherFloat | Keep the last finite float when the unsigned draw would otherwise overflow. |
 | BrightAmbience2 and Verbity | Discharge the cross-channel echo or the input and output filters as their coefficients approach zero. |
 | ButterComp, ButterComp2, CStrip and CStrip2 | Give each polarity a minimum target of 0.5 before computing its reciprocal square. |
 | Dynamics3, Dynamics4 and their mono versions | Start the detector at unity so the first sample reaches the mix. |

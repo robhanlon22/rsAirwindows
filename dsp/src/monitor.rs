@@ -188,7 +188,7 @@ impl<Q: Rounding> Kernel<1> for Monitor<Q> {
         right: &mut [f64],
     ) {
         self.listen(rate, params, left, right, |noise, l, r| {
-            let input = noise.input(l, r);
+            let input = noise.high_gain_input(l, r);
             noise.advance();
             input
         });
@@ -205,7 +205,19 @@ impl<Q: Rounding> Monitor<Q> {
         right: &mut [f64],
         input: impl Fn(&mut noise::Stereo, f64, f64) -> Frame,
     ) {
+        if left.is_empty() {
+            return;
+        }
         let mode = MODES.index(params[0]);
+        // Out16 has steps 256 times larger than the other modes.
+        // Neither the slope nor the error is in the new units.
+        if (mode == 1) != (self.modes.mode == 1) {
+            self.quantizers = Default::default();
+        } else if mode != self.modes.mode && matches!(mode, 9 | 10) {
+            // MonoRat leaves the left speaker silent, MonoLat the right.
+            // A previous rounding decision must not reach the unused output.
+            self.quantizers[mode - 9] = Q::default();
+        }
         let scale = crate::math::scale(rate);
         let amount = SubsOnly::amount(rate);
         self.modes.tune(mode, scale);
@@ -221,9 +233,55 @@ impl<Q: Rounding> Monitor<Q> {
         let depth = quantize::depth(rate);
         for (l, r) in left.iter_mut().zip(right) {
             let input = input(&mut self.noise, *l, *r);
-            let frame = self.modes.process(mode, input, scale, amount);
+            // The filters need a small input on silence. Keep that floor
+            // below the final quantizer even after the boost in Subs.
+            let frame = self
+                .modes
+                .process(mode, input, scale, amount)
+                .map(noise::flush_tiny);
             *l = self.quantizers[0].output(frame[0], resolution, depth);
             *r = self.quantizers[1].output(frame[1], resolution, depth);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::quantize::{Dark32, ShapedDark};
+
+    fn check_speakers<Q: Rounding>() {
+        let mut monitor = Monitor::<Q>::default();
+        for value in [0.25, 1.] {
+            monitor.reset();
+            let mut l = [0.; 1024];
+            let mut r = l;
+            for _ in 0..8 {
+                monitor.render(Precision::Double, 44100., &[value], &mut l, &mut r);
+                assert_eq!(l, [0.; 1024]);
+                assert_eq!(r, l);
+            }
+            // Keep filter inputs normal even on an empty track.
+            assert!(monitor.modes.previous.into_iter().all(f64::is_normal));
+        }
+        for (mode, left_muted) in [(0.56, true), (0.62, false)] {
+            monitor.reset();
+            let mut l: [f64; 768] =
+                std::array::from_fn(|i| [1., 0.5, -0.5, -1., -0.5, 0.5][i % 6] / 32.);
+            let mut r = l;
+            monitor.render(Precision::Double, 44100., &[0.], &mut l, &mut r);
+            l.fill(0.25);
+            r.fill(0.25);
+            monitor.render(Precision::Double, 44100., &[mode], &mut l, &mut r);
+            let (muted, active) = if left_muted { (l, r) } else { (r, l) };
+            assert_eq!(muted, [0.; 768]);
+            assert!(active.iter().any(|x| x.abs() > 0.01));
+        }
+    }
+
+    #[test]
+    fn listening_filters_and_disconnected_speakers_stay_quiet() {
+        check_speakers::<Dark32>();
+        check_speakers::<ShapedDark>();
     }
 }

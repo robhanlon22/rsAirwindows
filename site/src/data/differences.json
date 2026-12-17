@@ -1615,7 +1615,7 @@
       "CreamCoat",
       "Echojam"
     ],
-    "note": "Changing Room spreads the work of clearing the delay across samples, reducing CPU spikes."
+    "note": "Changing Select clears each delay slot just before its first use. This avoids the CPU spike of clearing the entire room at once."
   },
   {
     "records": [],
@@ -1714,11 +1714,13 @@
     "note": "If a boosted sample exceeds the 32-bit floating-point range, the port silences that sample and preserves the other channel."
   },
   {
-    "records": [],
+    "records": [
+      "U149"
+    ],
     "effects": [
       "DitherFloat"
     ],
-    "note": "At the largest finite float value, the port skips dither to keep the output finite."
+    "note": "Dither near the largest 32-bit float can now round up to that value without turning the sample into infinity."
   },
   {
     "records": [],
@@ -2516,12 +2518,14 @@
   },
   {
     "records": [
-      "U028"
+      "U028",
+      "U154",
+      "I014"
     ],
     "effects": [
       "BrightAmbience3"
     ],
-    "note": "High Feedback could build a loud drone from digital silence. A sound can still start the drone, even at a very low level."
+    "note": "High Feedback no longer starts a drone from digital silence or a trace left by the filter after a long pause at zero Feedback. Even a very quiet new sound can still start one."
   },
   {
     "records": [
@@ -2568,5 +2572,311 @@
       "Slew4"
     ],
     "note": "The smoothing windows stay in step when their counters wrap. This removes a possible click after nearly four hours at 44.1 kHz."
+  },
+  {
+    "records": [
+      "U028",
+      "U145"
+    ],
+    "effects": [
+      "BrightAmbience2"
+    ],
+    "note": "Shortening Length with Feedbck up keeps the previous reflections at their original level as they fade. Rapid changes used to amplify even the noise added on an empty track."
+  },
+  {
+    "records": [
+      "U022"
+    ],
+    "effects": [
+      "BrightAmbience2"
+    ],
+    "note": "An overload too large for the delay to store no longer leaves the room silent or distorted on later notes."
+  },
+  {
+    "records": [
+      "U028"
+    ],
+    "effects": [
+      "Echojam"
+    ],
+    "note": "At full Regen, a silent track no longer builds up a DC offset. A note can still repeat indefinitely."
+  },
+  {
+    "records": [
+      "U045"
+    ],
+    "effects": [
+      "ADT"
+    ],
+    "note": "Raising Headrm from near zero during a pause no longer brings back a loud burst from the delays."
+  },
+  {
+    "records": [
+      "U139"
+    ],
+    "effects": [
+      "ADT"
+    ],
+    "note": "A delay set back to zero now reaches zero. The last tiny fraction used to keep the interpolator working on extremely small numbers."
+  },
+  {
+    "records": [
+      "U146",
+      "I014"
+    ],
+    "effects": [
+      "Console5Buss",
+      "Console5Channel",
+      "Console5DarkCh"
+    ],
+    "note": "After a sustained overload, a quiet channel now sheds the DC offset that could color the next attack. The first 2,048 quiet samples keep the usual decay."
+  },
+  {
+    "records": [
+      "U147"
+    ],
+    "effects": [
+      "Channel5"
+    ],
+    "note": "In single precision, a repeating signal could build up a DC offset. The rounding error now carries forward for one sample and clears when Output reaches zero."
+  },
+  {
+    "records": [
+      "U139"
+    ],
+    "effects": [
+      "Channel5"
+    ],
+    "note": "The two bass filters now settle at zero after the note dies away, avoiding extra CPU work during a long pause."
+  },
+  {
+    "records": [
+      "U044"
+    ],
+    "effects": [
+      "Infinity",
+      "Infinity2"
+    ],
+    "note": "Shrinking Size and opening it again after a long wait no longer brings back an old note from the larger room. Short changes keep the recent reflections."
+  },
+  {
+    "records": [
+      "U155"
+    ],
+    "effects": [
+      "Infinity",
+      "Infinity2"
+    ],
+    "note": "Rapid Damping changes could turn silence into a loud tone by repeating part of each reflection. A held chord can still sustain."
+  },
+  {
+    "records": [
+      "U002"
+    ],
+    "effects": [
+      "Monitoring",
+      "Monitoring2",
+      "Monitoring3"
+    ],
+    "note": "Switching to or from Out16 starts with a fresh rounding history. A stored 24-bit error could jump to 256 times its previous level in Out16."
+  },
+  {
+    "records": [
+      "U006"
+    ],
+    "effects": [
+      "Monitoring2",
+      "Monitoring3"
+    ],
+    "note": "When you switch to MonoRat or MonoLat, the unused speaker no longer plays the previous mode’s last few rounding errors."
+  },
+  {
+    "records": [
+      "U018"
+    ],
+    "effects": [
+      "Monitoring2"
+    ],
+    "note": "Subs now leaves digital silence alone. Previously its bass boost could turn the input noise into a steady one-step offset."
+  },
+  {
+    "records": [
+      "U018"
+    ],
+    "effects": [
+      "Monitoring3"
+    ],
+    "note": "On a silent track, Subs could create a few nonzero steps and V Trick could leave one speaker at a constant negative step. Both modes now stay quiet."
+  },
+  {
+    "records": [
+      "U148"
+    ],
+    "effects": [
+      "Monitoring3"
+    ],
+    "note": "One extreme peak could keep the output pinned long after the input stopped. The rounding error now depends only on the two available steps."
+  },
+  {
+    "records": [
+      "U151"
+    ],
+    "effects": [
+      "Monitoring3"
+    ],
+    "note": "A repeating tone could build up a loud buzz even at a fixed word length. The correction is now bounded, which can also change the noise texture on fades."
+  },
+  {
+    "records": [
+      "U151"
+    ],
+    "effects": [
+      "Mastering",
+      "Mastering2",
+      "MasteringMono"
+    ],
+    "note": "Ten Nines now keeps the rounding correction small on sustained tones. This can change the noise texture on some fades."
+  },
+  {
+    "records": [
+      "U073"
+    ],
+    "effects": [
+      "Mastering",
+      "Mastering2",
+      "MasteringMono"
+    ],
+    "note": "Leaving a dither mode or returning from Bypass no longer plays a correction saved from the previous passage."
+  },
+  {
+    "records": [
+      "U073"
+    ],
+    "effects": [
+      "Righteous4"
+    ],
+    "note": "Switching BtDepth back to 16 or 24 after working at 32 no longer replays a loud sample left by the clipper."
+  },
+  {
+    "records": [
+      "U150",
+      "I014"
+    ],
+    "effects": [
+      "Beam",
+      "Dark"
+    ],
+    "note": "A note could leave a single step repeating indefinitely, especially at high DeRez. After 2,048 quiet samples the silent channel now returns to zero."
+  },
+  {
+    "records": [
+      "U150",
+      "I014"
+    ],
+    "effects": [
+      "Monitoring2"
+    ],
+    "note": "A step left by the last transient now clears after 2,048 quiet samples on that channel."
+  },
+  {
+    "records": [
+      "U150",
+      "I014"
+    ],
+    "effects": [
+      "Mastering",
+      "Mastering2",
+      "MasteringMono"
+    ],
+    "note": "Dark lets the last step die away after 2,048 quiet samples. A single hit could previously leave a steady offset."
+  },
+  {
+    "records": [
+      "U018"
+    ],
+    "effects": [
+      "NotJustAnotherDither",
+      "RawGlitters",
+      "RawTimbers"
+    ],
+    "note": "With DeRez raised, faint noise from an earlier plug-in could become a pattern of loud steps. The quantizer now treats that noise as silence below CD resolution."
+  },
+  {
+    "records": [
+      "U018"
+    ],
+    "effects": [
+      "Monitoring"
+    ],
+    "note": "In Out16 and Out24, the noise added to silence could round up to a constant output. A silent track now stays quiet."
+  },
+  {
+    "records": [
+      "U018"
+    ],
+    "effects": [
+      "Mastering",
+      "Mastering2",
+      "MasteringMono"
+    ],
+    "note": "NJAD no longer turns the faint noise added on an empty track into a steady offset."
+  },
+  {
+    "records": [
+      "U152"
+    ],
+    "effects": [
+      "Beam",
+      "Dark",
+      "DitherMeDiskers",
+      "DitherMeTimbers",
+      "Monitoring2",
+      "Monitoring3",
+      "RawGlitters",
+      "RawTimbers"
+    ],
+    "note": "Just below zero the upper rounding choice could jump past zero to a positive step. Zero now stays available."
+  },
+  {
+    "records": [
+      "U152"
+    ],
+    "effects": [
+      "Mastering",
+      "Mastering2",
+      "MasteringMono"
+    ],
+    "note": "Dark and Ten Nines keep zero as a rounding choice for very small negative samples."
+  },
+  {
+    "records": [
+      "U152"
+    ],
+    "effects": [
+      "StudioTan"
+    ],
+    "note": "ST and DMT keep zero as a rounding choice for very small negative samples."
+  },
+  {
+    "records": [
+      "U153"
+    ],
+    "effects": [
+      "Monitoring",
+      "NotJustAnotherDither"
+    ],
+    "note": "A sample already on a quantization step now stays there when both rounding choices agree."
+  },
+  {
+    "records": [
+      "U153"
+    ],
+    "effects": [
+      "Mastering",
+      "Mastering2",
+      "MasteringMono",
+      "StudioTan"
+    ],
+    "note": "In NJAD, a sample already on a quantization step now stays there when both rounding choices agree."
   }
 ]

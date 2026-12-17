@@ -381,6 +381,15 @@ pub fn cross_diffusion(frame: [f64; 4]) -> [f64; 4] {
     frame.map(|sample| sample * 2.0 + sum)
 }
 
+/// Feedback wiring for the preset resonators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Feedback {
+    DualMono,
+    Cross,
+    SustainingCross,
+}
+
 #[derive(Debug)]
 pub struct Resonator {
     tank: Tank,
@@ -417,11 +426,14 @@ impl Resonator {
         self.noise = Default::default();
     }
 
-    fn cross_feedback(&mut self, input: Frame, regen: f64) -> Frame {
+    fn cross_feedback(&mut self, input: Frame, regen: f64, sustaining: bool) -> Frame {
         let [left, right] = self
             .tank
             .speakers(input, self.feedback, regen, cross_diffusion);
         self.feedback = [right, left].map(cross_diffusion);
+        if sustaining {
+            self.feedback = self.feedback.map(|row| row.map(crate::noise::flush_tiny));
+        }
         [left, right].map(|[a, b, c, d]| (a + b + c + d) * 0.0625)
     }
 
@@ -434,8 +446,10 @@ impl Resonator {
         [b, a].map(|[a, b, c, d]| (a + b + c + d) * 0.125)
     }
 
-    pub fn render<const CROSS: bool>(
+    #[inline]
+    pub fn render(
         &mut self,
+        feedback: Feedback,
         precision: crate::Precision,
         settings: Resonance,
         left: &mut [f64],
@@ -449,17 +463,30 @@ impl Resonator {
         let wet = 1.0 - (1.0 - settings.mix).powf(2.0);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if let Some(input) = self.sampler.accumulate(dry, step, 1.0, PhaseReset::Restart) {
-                let response = if CROSS {
-                    self.cross_feedback(input, settings.regen)
-                } else {
-                    self.dual_mono(input, settings.regen)
+            // At unity regeneration the four reflections multiply DC by
+            // sixteen, exactly cancelling Echojam's 1/16 return gain.
+            // Keep input noise out of that loop even before Regen rises.
+            let sustaining = feedback == Feedback::SustainingCross;
+            let source = if sustaining {
+                [*l, *r].map(crate::noise::flush_tiny)
+            } else {
+                dry
+            };
+            if let Some(input) = self
+                .sampler
+                .accumulate(source, step, 1.0, PhaseReset::Restart)
+            {
+                let response = match feedback {
+                    Feedback::DualMono => self.dual_mono(input, settings.regen),
+                    Feedback::Cross | Feedback::SustainingCross => {
+                        self.cross_feedback(input, settings.regen, sustaining)
+                    }
                 };
                 self.sampler.push(response);
             }
             let output = self.sampler.interpolate(trim, settings.gain);
             let mixed = array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet));
-            [*l, *r] = if CROSS {
+            [*l, *r] = if feedback != Feedback::DualMono {
                 self.noise.output_decorrelated(mixed, precision)
             } else {
                 self.noise.output(mixed, precision)
