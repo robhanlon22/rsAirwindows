@@ -132,7 +132,7 @@ pub struct RampedRegion {
     levels: [ramp::Targets<3>; 5],
     last: Option<[[f64; 3]; 5]>,
     stages: [super::sections::RampedSection; 5],
-    depth: stages::Depth<5>,
+    depth: stages::DampedDepth<5, 2>,
 }
 impl RampedRegion {
     fn retune_levels(&mut self, current: [[f64; 3]; 5], mixes: [f64; 5]) {
@@ -163,11 +163,19 @@ impl RampedRegion {
         gains: &[ramp::Block<3>; 5],
         poles: f64,
         ramp: ramp::Ramp,
+        quiet: [usize; 2],
     ) -> [f64; 2] {
         let [a, b, c, d] = math::stage_mix(poles);
         let levels = [1., a, b, c, d];
         let count = stages::count(&levels);
-        self.depth.advance(count, 1, |i| self.stages[i].clear());
+        if let Some((idle, missed)) = self
+            .depth
+            .advance(count, 1, quiet, |i| self.stages[i].clear())
+        {
+            for stage in &mut self.stages[idle] {
+                stage.release(missed);
+            }
+        }
         let values = std::array::from_fn(|i| gains[i].at_or_hold(ramp));
         self.retune_levels(values, levels);
         for ((stage, [drive, compensation, _]), level) in

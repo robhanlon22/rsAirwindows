@@ -52,11 +52,19 @@ impl Pear {
 
 /// A chain of Pear filters per channel. Each stage has its own sensitivity.
 #[derive(Debug)]
-pub struct PearChain<const N: usize>([[Pear; N]; 2]);
+pub struct PearChain<const N: usize> {
+    stages: [[Pear; N]; 2],
+    peaks: [f64; 2],
+    idle: crate::stages::Idle,
+}
 
 impl<const N: usize> Default for PearChain<N> {
     fn default() -> Self {
-        Self([[Pear::default(); N]; 2])
+        Self {
+            stages: [[Pear::default(); N]; 2],
+            peaks: [0.0; 2],
+            idle: Default::default(),
+        }
     }
 }
 
@@ -67,14 +75,41 @@ impl<const N: usize> PearChain<N> {
         frequency: f64,
         sensitivity: [f64; N],
     ) -> [f64; 2] {
-        if frequency < 1.0 {
-            for (sample, stages) in frame.iter_mut().zip(&mut self.0) {
-                for (filter, amount) in stages.iter_mut().zip(sensitivity) {
-                    *sample = filter.process(*sample, frequency, amount);
-                }
+        // Count actual network ticks. Derez can skip many host samples.
+        let enabled = frequency < 1.0;
+        let restart = self.idle.resumed(enabled, 1);
+        if !enabled {
+            self.release_quiet_channels(frame);
+            return frame;
+        }
+
+        self.peaks = frame.map(f64::abs);
+        for (sample, stages) in frame.iter_mut().zip(&mut self.stages) {
+            if restart {
+                stages.fill(Pear {
+                    sample: *sample,
+                    slew: 0.0,
+                });
+            }
+            for (filter, amount) in stages.iter_mut().zip(sensitivity) {
+                *sample = filter.process(*sample, frequency, amount);
             }
         }
         frame
+    }
+
+    // A single enabled tick can keep restarting the idle timer. Let a
+    // quiet side lose its old prediction even during intermittent bypass.
+    fn release_quiet_channels(&mut self, frame: [f64; 2]) {
+        for (ch, input) in frame.into_iter().enumerate() {
+            let amount = crate::math::quiet_release(&mut self.peaks[ch], input, 1.0);
+            if amount > 0.0 {
+                for stage in &mut self.stages[ch] {
+                    stage.sample = crate::noise::flush_tiny(stage.sample * (1.0 - amount));
+                    stage.slew = crate::noise::flush_tiny(stage.slew * (1.0 - amount));
+                }
+            }
+        }
     }
 }
 
@@ -274,5 +309,54 @@ impl Average {
     pub fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
         let previous = std::mem::replace(&mut self.0, input);
         std::array::from_fn(|ch| (input[ch] + previous[ch]) * 0.5)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PearChain;
+    use crate::stages::HISTORY_FRAMES;
+
+    #[test]
+    fn a_brief_bypass_preserves_a_live_filter_until_the_timeout() {
+        let input = [0.25, -0.5];
+        let sensitivity = [1.; 2];
+        for gap in [HISTORY_FRAMES - 1, HISTORY_FRAMES] {
+            let mut filters = PearChain::default();
+            filters.process(input, 0.2, sensitivity);
+            for _ in 0..gap {
+                assert_eq!(filters.process(input, 1., sensitivity), input);
+            }
+
+            let output = filters.process([-0.5, 0.25], 0.25, sensitivity);
+            if gap == HISTORY_FRAMES {
+                assert_eq!(output, [-0.5, 0.25]);
+            } else {
+                let mut held = PearChain::default();
+                held.process(input, 0.2, sensitivity);
+                assert_eq!(output, held.process([-0.5, 0.25], 0.25, sensitivity));
+            }
+        }
+    }
+
+    #[test]
+    fn quiet_channels_release_independently_during_intermittent_bypass() {
+        let mut both = PearChain::default();
+        let mut live = PearChain::default();
+        let sensitivity = [0.125, 1., 1.];
+        for _ in 0..128 {
+            both.process([0.25, 0.5], 0.2, sensitivity);
+            live.process([0.25, 0.5], 0.2, sensitivity);
+        }
+        let mut quiet = 0.;
+        for _ in 0..8 {
+            for _ in 0..1024 {
+                both.process([0., 0.375], 1., sensitivity);
+            }
+            let [left, right] = both.process([0., 0.375], 0.02, sensitivity);
+            assert_eq!(right, live.process([0., 0.375], 0.02, sensitivity)[1]);
+            quiet = left;
+        }
+        assert!(quiet.abs() < 1e-10, "{quiet}");
     }
 }

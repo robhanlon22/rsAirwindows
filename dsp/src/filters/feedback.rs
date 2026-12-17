@@ -13,6 +13,10 @@ use crate::biquad::TransposedState;
 pub(crate) struct Feedback(Option<[f64; 2]>);
 
 impl Feedback {
+    pub(super) fn radius(&self) -> Option<f64> {
+        self.0.map(super::pole_radius)
+    }
+
     /// Only the denominator matters, including for nonlinear numerators.
     #[inline]
     pub(crate) fn retune(&mut self, coefficients: Coefficients, lanes: &mut [TransposedState]) {

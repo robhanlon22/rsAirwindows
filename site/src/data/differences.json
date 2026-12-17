@@ -2043,11 +2043,9 @@
       "AngleFilter",
       "Apicolypse",
       "AverMatrix",
-      "BiquadHiLo",
       "CStrip",
       "CStrip2",
       "Calibre",
-      "Channel9",
       "Cider",
       "ConsoleX3",
       "ConsoleX3Mono",
@@ -2072,7 +2070,6 @@
       "Pear",
       "Pear2",
       "Precious",
-      "SlewSonic",
       "SubTight",
       "ToTape7",
       "ToTape7Mono",
@@ -2088,15 +2085,10 @@
       "XNotch",
       "XRegion",
       "ZBandpass",
-      "ZBandpass2",
       "ZHighpass",
-      "ZHighpass2",
       "ZLowpass",
-      "ZLowpass2",
       "ZNotch",
-      "ZNotch2",
-      "ZRegion",
-      "ZRegion2"
+      "ZRegion"
     ],
     "note": "After a long pause, bringing a stage back in no longer replays the previous note."
   },
@@ -2279,5 +2271,60 @@
       "SoftClock3"
     ],
     "note": "Subdivisions keep time with one another. At 120 BPM, seven pulses with Tuple 7 take the same time as four with Tuple 4."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "kCathedral4",
+      "kGuitarHall2"
+    ],
+    "note": "With Filter fully open, the filter feeding the tail lets go of old audio. Lowering Filter after silence no longer brings back the previous note."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "BiquadHiLo"
+    ],
+    "note": "A cut at zero lets its filter stages fade through silence, even if automation briefly brings the cut back in."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "Channel9"
+    ],
+    "note": "Switching between desks that use the ultrasonic filters and desks that skip them no longer brings back an earlier note after silence."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "SlewSonic"
+    ],
+    "note": "When Bright drops, unused stages can fade on a quiet channel even if Bright keeps rising briefly between notes."
+  },
+  {
+    "records": [
+      "U073",
+      "I014"
+    ],
+    "effects": [
+      "ZBandpass2",
+      "ZHighpass2",
+      "ZLowpass2",
+      "ZNotch2",
+      "ZRegion2"
+    ],
+    "note": "Lowering Poles lets the unused stages fade on a quiet channel. Briefly raising Poles during the gap no longer keeps the previous note ringing."
   }
 ]

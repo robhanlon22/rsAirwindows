@@ -170,6 +170,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Golem and Wider | Write both microphones in Golem and the side in Wider on every frame, including zero offset. |
 | Ultralight, Ultralight2 and Ultralight3 | Retain recent predelay writes, including those in the three all-passes, for the current and previous spans of the longest line. Fixed room delays use their original signal path. |
 | MatrixVerb and Reverb | Apply the shared write span to the predelay, all-pass reads and both taps of each moving delay. Left and right keep their separate modulation phases. |
+| kCathedral4 and kGuitarHall2 | Release each quiet channel’s Pear filter history during bypass. After 2,048 consecutive skipped reverb ticks, start all stages at the current input with zero slope. |
 | kAlienSpaceship, kCathedral5, kGuitarHall2, kStation and kWoodRoom | Track the early reflections in the current and previous spans of the longest tap in each position table. Keep each channel’s original tap order and the final diffusion in kWoodRoom. |
 | Chamber, Verbity and Verbity2 | Age abandoned taps together using the longest delay in the room. Keep the most recent two spans of written slots and leave feedback inside the active delays alone. |
 | CreamCoat, kBeyond, kCathedral3, kCathedral4, kCosmos and kGuitarHall | Tag writes by the buffer span in which the lap starts. At wrap, retain writes from the current and previous spans. Apply this to the predelay and the two halls’ variable bass delays. |

@@ -18,7 +18,8 @@ struct State {
     bank: usize,
     bass: [[f64; 2]; 2],
     slew: [channel::Slew; 2],
-    filter_idle: stages::Idle,
+    silence: stages::StereoSilence,
+    filter_idle: stages::DampedIdle,
     pre: console::Lowpass,
     post: console::Lowpass,
 }
@@ -40,9 +41,17 @@ impl Kernel<3> for State {
         let cutoff = model.cutoff / rate;
         let filter = cutoff < 0.49999;
         // At lower rates some desks bypass both ultrasonic filters.
-        if self.filter_idle.resumed(filter, left.len()) {
-            self.pre = console::Lowpass::default();
-            self.post = console::Lowpass::default();
+        let quiet = self.silence.count_block([left, right]);
+        match self.filter_idle.advance(filter, left.len(), quiet) {
+            stages::Resume::Release(missed) => {
+                self.pre.release(missed);
+                self.post.release(missed);
+            }
+            stages::Resume::Reset => {
+                self.pre = console::Lowpass::default();
+                self.post = console::Lowpass::default();
+            }
+            _ => {}
         }
         if filter {
             self.pre.retune(cutoff, 1.618033988749895);

@@ -722,3 +722,68 @@ fn holt_releases_bypassed_forecasts_only_on_the_quiet_channel() {
         }
     }
 }
+
+// A one-frame visit resets the consecutive idle timer. Reach minimum
+// depth in one frame too, then keep it there for another 1,023 frames.
+fn pulsed_filter(name: &str, rate: f64, active: &[f32], axis: usize, third: std::ops::Range<f64>) {
+    let mut p = load_small(find(name));
+    let mut reference = load_small(find(name));
+    let mut bypass = active.to_vec();
+    bypass[axis] = 0.0;
+    for render in [Vst3::process, Vst3::process_f32] {
+        p.reset();
+        reference.reset();
+        let mut block = |controls: &[f32], level: f64, n: usize| {
+            let mut l = [level; 1024];
+            let mut r = [-0.125; 1024];
+            let mut live = [0.125; 1024];
+            let mut expected = r;
+            render(&mut p, rate, controls, &mut l[..n], &mut r[..n]);
+            render(
+                &mut reference,
+                rate,
+                controls,
+                &mut live[..n],
+                &mut expected[..n],
+            );
+            assert_eq!(&r[..n], &expected[..n], "{name} changed the live side");
+            assert!(l[..n].iter().all(|x| x.is_finite()));
+            l[..n].iter().map(|x| x.abs()).fold(0., f64::max)
+        };
+        block(active, 0.125, 256);
+        for pulse in 1..=64 {
+            block(&bypass, 0., 1);
+            block(&bypass, 0., 1023);
+            let peak = block(active, 0., if pulse == 64 { 1024 } else { 1 });
+            if pulse == 3 {
+                // The slow pole must keep its own tail just past the
+                // silence threshold, even when its roots are real.
+                assert!(third.contains(&peak), "{name} third return {peak}");
+            } else if pulse == 64 {
+                assert!(peak < 1e-5, "{name} replayed {peak}");
+            }
+        }
+    }
+}
+
+#[test]
+fn intermittent_bypass_preserves_the_short_tail_and_releases_the_quiet_side() {
+    pulsed_filter("BiquadHiLo", 192_000., &[0.01, 0.], 0, 0.02..0.04);
+    pulsed_filter("SlewSonic", 44_100., &[1., 1.], 1, 0.003..0.005);
+    pulsed_filter("Channel9", 48_000., &[0.5, 0., 1.], 0, 1e-6..0.0001);
+}
+
+#[test]
+fn brief_pole_changes_release_the_idle_z_sections() {
+    for (name, third) in [
+        ("ZBandpass2", 0.0015..0.003),
+        ("ZLowpass2", 0.0002..0.0005),
+        ("ZHighpass2", 0.00002..0.00005),
+        ("ZNotch2", 0.0002..0.0006),
+    ] {
+        pulsed_filter(name, 44_100., &[0.1, 0., 0.1, 1.], 3, third);
+    }
+    let region = [0.1, 0., 0., 1., 1.];
+    pulsed_filter("ZRegion2", 44_100., &region, 3, 0.02..0.03);
+    pulsed_filter("ZRegion2", 192_000., &region, 3, 0.06..0.09);
+}

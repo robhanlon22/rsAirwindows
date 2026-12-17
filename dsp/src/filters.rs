@@ -87,17 +87,20 @@ pub struct Coefficients {
     pub feedback: [f64; 2],
 }
 
+/// Use the slower pole when the roots are real, as in ZBandpass.
+/// A complex conjugate pair has a common radius of sqrt(b2).
+fn pole_radius([b1, b2]: [f64; 2]) -> f64 {
+    let discriminant = b1 * b1 - 4.0 * b2;
+    if discriminant > 0.0 {
+        0.5 * (b1.abs() + discriminant.sqrt())
+    } else {
+        b2.sqrt()
+    }
+}
+
 impl Coefficients {
-    /// Use the slower pole when the roots are real, as in ZBandpass.
-    /// A complex conjugate pair has a common radius of sqrt(b2).
     fn pole_radius(self) -> f64 {
-        let [b1, b2] = self.feedback;
-        let discriminant = b1 * b1 - 4.0 * b2;
-        if discriminant > 0.0 {
-            0.5 * (b1.abs() + discriminant.sqrt())
-        } else {
-            b2.sqrt()
-        }
+        pole_radius(self.feedback)
     }
 
     pub fn tune<R: Response>(frequency: f64, resonance: f64) -> Self {
@@ -189,6 +192,21 @@ impl MovingSection {
     #[inline]
     fn retune(&mut self, coefficients: Coefficients) {
         self.feedback.retune(coefficients, &mut self.state.history);
+    }
+
+    /// Use the poles that produced the history, even if the cutoff
+    /// continued moving while this section was suspended.
+    #[cold]
+    fn release(&mut self, quiet: [usize; 2]) {
+        if let Some(radius) = self.feedback.radius() {
+            for (z, frames) in self.state.history.iter_mut().zip(quiet) {
+                if frames > 0 {
+                    let gain = radius.powi(frames as i32);
+                    z.z1 = crate::noise::flush_tiny(z.z1 * gain);
+                    z.z2 = crate::noise::flush_tiny(z.z2 * gain);
+                }
+            }
+        }
     }
 
     /// In the second-generation Z filters both integrators see the clipped output.

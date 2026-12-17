@@ -1081,3 +1081,41 @@ fn closed_room_filters_release_the_last_sample() {
         }
     }
 }
+
+#[test]
+fn reopening_the_room_filter_does_not_replay_a_previous_note() {
+    for (name, derez) in [("kCathedral4", 1.0), ("kGuitarHall2", 0.5)] {
+        let mut room = load_small(find(name));
+        let active = [0., derez, 0., 0., 0., 1.];
+        let bypass = [0., derez, 1., 0., 0., 1.];
+        for render in [Vst3::process, Vst3::process_f32] {
+            for intermittent in [false, true] {
+                room.reset();
+                let mut left = [0.; 1024];
+                let mut right = left;
+                for _ in 0..32 {
+                    left.fill(0.25);
+                    right.fill(0.25);
+                    render(&mut room, 44_100., &active, &mut left, &mut right);
+                }
+                for _ in 0..128 {
+                    left.fill(0.);
+                    right.fill(0.);
+                    render(&mut room, 44_100., &bypass, &mut left, &mut right);
+                    if intermittent {
+                        render(&mut room, 44_100., &active, &mut [0.], &mut [0.]);
+                    }
+                }
+                for _ in 0..64 {
+                    left.fill(0.);
+                    right.fill(0.);
+                    render(&mut room, 44_100., &active, &mut left, &mut right);
+                    assert!(
+                        left.iter().chain(&right).all(|x| x.abs() < 1e-6),
+                        "{name} intermittent {intermittent}"
+                    );
+                }
+            }
+        }
+    }
+}

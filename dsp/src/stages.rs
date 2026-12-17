@@ -27,16 +27,19 @@ impl SilentFrames {
         self.0.saturating_sub(HISTORY_FRAMES)
     }
 
+    fn ends_live_before_timeout(&self, input: &[f64]) -> bool {
+        self.0.saturating_add(input.len()) <= HISTORY_FRAMES
+            && input
+                .last()
+                .is_some_and(|x| x.abs() >= crate::noise::DENORMAL_THRESHOLD)
+    }
+
     /// Count just the samples beyond the unmodified tail. This can span
     /// several separate quiet passages in a long buffer.
     pub fn count_block(&mut self, input: &[f64]) -> usize {
         // A live final sample resets the timer. If even an all-zero
         // block couldn't have crossed the tail, no scan is needed.
-        if self.0.saturating_add(input.len()) <= HISTORY_FRAMES
-            && input
-                .last()
-                .is_some_and(|x| x.abs() >= crate::noise::DENORMAL_THRESHOLD)
-        {
+        if self.ends_live_before_timeout(input) {
             self.0 = 0;
             return 0;
         }
@@ -47,6 +50,36 @@ impl SilentFrames {
             }
         }
         elapsed
+    }
+}
+
+/// Observe both channels before denormal protection adds noise.
+/// Share one count across banks controlled by the same input.
+#[derive(Debug, Default)]
+pub struct StereoSilence([SilentFrames; 2]);
+
+impl StereoSilence {
+    /// Skip per-frame observation when neither side can reach the end
+    /// of the hold and the last live frame will reset both counters.
+    pub(crate) fn needs_scan(&mut self, [left, right]: [&[f64]; 2]) -> bool {
+        if self.0[0].ends_live_before_timeout(left) && self.0[1].ends_live_before_timeout(right) {
+            *self = Self::default();
+            false
+        } else {
+            true
+        }
+    }
+
+    /// Count this frame only, for controls that ramp through the block.
+    #[inline]
+    pub fn count_frame(&mut self, input: [f64; 2]) -> [usize; 2] {
+        std::array::from_fn(|ch| usize::from(self.0[ch].advance(input[ch]) > 0))
+    }
+
+    #[inline]
+    pub fn count_block(&mut self, [left, right]: [&[f64]; 2]) -> [usize; 2] {
+        debug_assert_eq!(left.len(), right.len());
+        [self.0[0].count_block(left), self.0[1].count_block(right)]
     }
 }
 
@@ -69,6 +102,42 @@ impl Idle {
     /// end of a block. Only the leading gap belongs to the previous run.
     pub(crate) fn visit(&mut self, before: usize, after: usize) -> bool {
         std::mem::replace(&mut self.0, after).saturating_add(before) >= HISTORY_FRAMES
+    }
+}
+
+/// A short gap keeps live signal history. Only the portion beyond the
+/// ordinary tail counts toward the quiet channel's release.
+#[derive(Debug, Default)]
+pub struct DampedIdle {
+    idle: Idle,
+    quiet: [usize; 2],
+}
+
+/// What a bypassable bank should do before processing this block.
+#[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[must_use]
+pub enum Resume {
+    Hold,
+    Release([usize; 2]),
+    Reset,
+}
+
+impl DampedIdle {
+    #[inline]
+    pub fn advance(&mut self, enabled: bool, frames: usize, quiet: [usize; 2]) -> Resume {
+        if self.idle.resumed(enabled, frames) {
+            self.quiet = [0; 2];
+            return Resume::Reset;
+        }
+        if !enabled {
+            for (pending, elapsed) in self.quiet.iter_mut().zip(quiet) {
+                *pending = pending.saturating_add(elapsed);
+            }
+        } else if self.quiet != [0; 2] {
+            return Resume::Release(std::mem::take(&mut self.quiet));
+        }
+        Resume::Hold
     }
 }
 
@@ -191,6 +260,37 @@ impl<const N: usize, const C: usize> DampedDepth<N, C> {
         self.depth.active_count()
     }
 
+    /// On a depth change, return the stages that missed quiet frames at
+    /// the previous depth. Only still-valid histories need attenuation.
+    #[inline]
+    pub(crate) fn advance(
+        &mut self,
+        count: usize,
+        frames: usize,
+        quiet: [usize; C],
+        retire: impl FnMut(usize),
+    ) -> Option<(std::ops::Range<usize>, [usize; C])> {
+        let previous = self.depth.active_count();
+        let release = if count == previous {
+            for (pending, elapsed) in self.pending.iter_mut().zip(quiet) {
+                *pending = pending.saturating_add(elapsed);
+            }
+            None
+        } else {
+            let missed = std::mem::replace(&mut self.pending, quiet);
+            if missed == [0; C] || previous == N {
+                None
+            } else {
+                // Capture the range before advancing the clock. Retired
+                // stages start at recent_end and reset on their next use.
+                let idle = previous..self.depth.recent_end();
+                (!idle.is_empty()).then_some((idle, missed))
+            }
+        };
+        self.depth.advance(count, frames, retire);
+        release
+    }
+
     #[inline]
     pub(crate) fn prepare<'a, T: Default>(
         &mut self,
@@ -198,37 +298,22 @@ impl<const N: usize, const C: usize> DampedDepth<N, C> {
         count: usize,
         frames: usize,
         quiet: [usize; C],
-        attenuate: impl FnMut(&mut T, usize, f64),
+        mut attenuate: impl FnMut(&mut T, usize, f64),
     ) -> &'a mut [T] {
-        if count != self.depth.active_count() {
-            self.release_idle(stages, attenuate);
-            self.pending = quiet;
-        } else {
-            for (pending, elapsed) in self.pending.iter_mut().zip(quiet) {
-                *pending = pending.saturating_add(elapsed);
+        if let Some((idle, missed)) =
+            self.advance(count, frames, quiet, |i| stages[i] = T::default())
+        {
+            let idle = &mut stages[idle];
+            for (ch, elapsed) in missed.into_iter().enumerate() {
+                if elapsed > 0 {
+                    let gain = release_gain(elapsed);
+                    for stage in idle.iter_mut() {
+                        attenuate(stage, ch, gain);
+                    }
+                }
             }
         }
-        self.depth.active(stages, count, frames)
-    }
-
-    fn release_idle<T>(&self, stages: &mut [T; N], mut attenuate: impl FnMut(&mut T, usize, f64)) {
-        if self.pending == [0; C] {
-            return;
-        }
-        // Use the previous depth before new poles are activated.
-        let idle = &mut stages[self.depth.active_count()..self.depth.recent_end()];
-        if idle.is_empty() {
-            return;
-        }
-        for (ch, elapsed) in self.pending.into_iter().enumerate() {
-            if elapsed == 0 {
-                continue;
-            }
-            let gain = release_gain(elapsed);
-            for stage in idle.iter_mut() {
-                attenuate(stage, ch, gain);
-            }
-        }
+        &mut stages[..count]
     }
 }
 
@@ -237,7 +322,7 @@ impl<const N: usize, const C: usize> DampedDepth<N, C> {
 #[derive(Debug, Default)]
 pub struct StereoDepth<const N: usize> {
     depth: DampedDepth<N, 2>,
-    silence: [SilentFrames; 2],
+    silence: StereoSilence,
 }
 
 impl<const N: usize> StereoDepth<N> {
@@ -254,11 +339,7 @@ impl<const N: usize> StereoDepth<N> {
         [left, right]: [&[f64]; 2],
         mut attenuate: impl FnMut(&mut T, f64),
     ) -> &'a mut [[T; 2]] {
-        debug_assert_eq!(left.len(), right.len());
-        let quiet = [
-            self.silence[0].count_block(left),
-            self.silence[1].count_block(right),
-        ];
+        let quiet = self.silence.count_block([left, right]);
         self.depth
             .prepare(stages, count, left.len(), quiet, |pair, ch, gain| {
                 attenuate(&mut pair[ch], gain);
@@ -269,6 +350,50 @@ impl<const N: usize> StereoDepth<N> {
 #[cfg(test)]
 mod tests {
     use super::{Depth, HISTORY_FRAMES, Idle, SilentFrames};
+
+    #[test]
+    fn skipping_a_scan_preserves_both_timers_across_block_boundaries() {
+        let mut silence = super::StereoSilence::default();
+        let mut left = [0.; HISTORY_FRAMES];
+        let mut right = left;
+        left[15] = 1.;
+        right[15] = -1.;
+        assert!(!silence.needs_scan([&left[..16], &right[..16]]));
+        left.fill(0.);
+        right.fill(0.);
+        assert!(silence.needs_scan([&left, &right]));
+        for _ in 0..HISTORY_FRAMES {
+            assert_eq!(silence.count_frame([0.; 2]), [0; 2]);
+        }
+
+        // Both sides end live, but the first quiet frame counts.
+        left[1] = 1.;
+        right[..2].fill(-1.);
+        assert!(silence.needs_scan([&left[..2], &right[..2]]));
+        assert_eq!(silence.count_frame([0., -1.]), [1, 0]);
+        assert_eq!(silence.count_frame([1., -1.]), [0, 0]);
+        assert!(!silence.needs_scan([&left[..2], &right[..2]]));
+    }
+
+    #[test]
+    fn bypass_counts_only_skipped_samples_after_the_quiet_hold() {
+        use super::{DampedIdle, Resume, StereoSilence};
+        let mut idle = DampedIdle::default();
+        let mut silence = StereoSilence::default();
+        let mut block = |enabled, n, right| {
+            let quiet =
+                silence.count_block([&[0.; HISTORY_FRAMES][..n], &[right; HISTORY_FRAMES][..n]]);
+            idle.advance(enabled, n, quiet)
+        };
+        assert_eq!(block(true, HISTORY_FRAMES - 1, 0.5), Resume::Hold);
+        assert_eq!(block(false, 129, 0.5), Resume::Hold);
+        assert_eq!(block(false, 256, 0.5), Resume::Hold);
+        assert_eq!(block(true, 1, 0.5), Resume::Release([384, 0]));
+        assert_eq!(block(true, 1, 0.5), Resume::Hold);
+        assert_eq!(block(false, HISTORY_FRAMES, 0.), Resume::Hold);
+        assert_eq!(block(true, 1, 0.), Resume::Reset);
+        assert_eq!(block(true, 1, 0.), Resume::Hold);
+    }
 
     #[test]
     fn partial_reopening_releases_only_the_quiet_channel() {

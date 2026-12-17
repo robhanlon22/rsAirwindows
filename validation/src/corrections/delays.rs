@@ -10,11 +10,17 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "kCathedral5" => Some(|source| early_positions(source, "kCathedral5")),
         "kStation" => Some(|source| early_positions(source, "kStation")),
         "kAlienSpaceship" => Some(|source| early_positions(source, "kAlienSpaceship")),
-        "kGuitarHall2" => Some(|source| early_positions(source, "kGuitarHall2")),
+        "kGuitarHall2" => Some(|source| {
+            early_positions(source, "kGuitarHall2")?;
+            pear_bypass(source, "kGuitarHall2")
+        }),
         "kWoodRoom" => Some(|source| early_positions(source, "kWoodRoom")),
         "CreamCoat" => Some(|source| predelay(source, "CreamCoat")),
         "kBeyond" => Some(|source| predelay(source, "kBeyond")),
-        "kCathedral4" => Some(|source| predelay(source, "kCathedral4")),
+        "kCathedral4" => Some(|source| {
+            predelay(source, "kCathedral4")?;
+            pear_bypass(source, "kCathedral4")
+        }),
         "kCosmos" => Some(|source| predelay(source, "kCosmos")),
         "kCathedral3" => Some(|source| hall_delays(source, "kCathedral3")),
         "kGuitarHall" => Some(|source| hall_delays(source, "kGuitarHall")),
@@ -83,6 +89,44 @@ fn early_positions(source: &mut String, name: &str) -> io::Result<()> {
 
 fn predelay(source: &mut String, name: &str) -> io::Result<()> {
     record_delay(source, name, "Z", "adjPredelay", "predelay")
+}
+
+// The original Pear bank stores sample and slope for left and right,
+// then repeats that group of four for every stage.
+fn pear_bypass(source: &mut String, name: &str) -> io::Result<()> {
+    replace(
+        name,
+        source,
+        "if (freq < 1.0) {",
+        1,
+        r"
+        static int skipped = 0;
+        static double level[2] = {};
+        for (int ch = 0; ch < 2; ++ch) {
+            const double input = ch == 0 ? inputSampleL : inputSampleR;
+            if (freq < 1.0) {
+                level[ch] = fabs(input);
+                if (skipped < 2048) continue;
+                for (int i = ch*2; i < pear_total; i += 4) {
+                    pear[i] = input;
+                    pear[i+1] = 0.0;
+                }
+            } else {
+                level[ch] = std::max(level[ch] * (511.0/512.0), std::min(fabs(input),1.0));
+                if (level[ch] < 1.18e-23) level[ch] = 0.0;
+                if (level[ch] >= 1.0/32768.0) continue;
+                const double depth = 1.0 - level[ch]*32768.0;
+                for (int i = ch*2; i < pear_total; i += 4) {
+                    for (int j : {i, i+1}) {
+                        pear[j] *= 1.0 - depth * depth / 128.0;
+                        if (fabs(pear[j]) < 1.18e-23) pear[j] = 0.0;
+                    }
+                }
+            }
+        }
+        skipped = freq < 1.0 ? 0 : std::min(2048, skipped+1);
+        if (freq < 1.0) {",
+    )
 }
 
 fn hall_delays(source: &mut String, name: &str) -> io::Result<()> {

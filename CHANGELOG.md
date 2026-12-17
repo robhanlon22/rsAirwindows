@@ -6,6 +6,12 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **ZBandpass2, ZHighpass2, ZLowpass2, ZNotch2 and ZRegion2** let unused filter stages fade during silence even when Poles briefly reopens them. The first stage keeps running.
+
+- **BiquadHiLo, SlewSonic and Channel9** let a quiet channel fade when automation keeps briefly switching filters back on. A channel that’s still playing keeps its filter history.
+
+- **kCathedral4 and kGuitarHall2** let you turn Filter back down from maximum after silence without hearing the note that played before the gap.
+
 - **SoftClock, SoftClock2 and SoftClock3** keep subdivisions together over long takes. The previous versions added up to a sample per pulse. Recheck existing arrangements that use a clock as a cue or a sound source.
 
 - **SoftClock, SoftClock2 and SoftClock3** clear the downbeat accent when you turn Count down to zero. The underlying pulse still follows Accents or Flavor.

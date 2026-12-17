@@ -125,6 +125,11 @@ impl Lowpass {
             crate::filters::Coefficients::tune::<crate::filters::Lowpass>(cutoff, resonance);
     }
 
+    /// Suspend both delay pairs with the cutoff that generated them.
+    pub fn release(&mut self, quiet: [usize; 2]) {
+        self.history.release(self.coefficients, quiet);
+    }
+
     /// Channel9 can change the cutoff while a note is still ringing.
     pub fn retune(&mut self, cutoff: f64, resonance: f64) {
         let previous = self.coefficients;

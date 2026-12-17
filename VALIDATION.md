@@ -2,6 +2,26 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Brief filter returns
+
+The [native test](validation/host/tests/native/idle_stages.rs) holds the right channel at −0.125, silences the left after 256 frames and reopens the filters one frame at a time. Each of the 64 gaps lasts 1,024 frames. The last return stays open for 1,024 frames. The table gives absolute left-channel peaks. The right channel matched a separate continuously driven instance sample for sample.
+
+| Plug-in | Rate | Third return, after | Last return, before | Last return, after |
+| --- | ---: | ---: | ---: | ---: |
+| BiquadHiLo | 192 kHz | 0.033 | 0.058 | < 0.00000005 |
+| SlewSonic | 44.1 kHz | 0.0040 | 0.055 | < 0.000003 |
+| Channel9 | 48 kHz | 0.000013 | 0.00057 | < 0.00000004 |
+
+A fixed decay rate would shorten the third return of BiquadHiLo by more than three orders of magnitude. Each section uses the slower pole at its last active cutoff. All 27,608,544 comparison frames with shorter gaps matched the previous build across six rates and both precisions.
+
+The same test takes Poles to zero in one frame and holds it there for the remaining 1,023 frames of each gap. A full-block ramp spends most of the gap filtering and hides the problem. At 44.1 kHz the old final peaks were 0.0133 for ZBandpass2, 0.0017 for ZHighpass2, 0.0039 for ZLowpass2, 0.0044 for ZNotch2 and 0.823 for ZRegion2. All five now stay below 0.000000001. ZRegion2 also stays below 0.000002 at 192 kHz. Another 46,014,240 frames of fixed controls and automation with short gaps matched the previous build.
+
+## Reverb filter bypass
+
+The [room filter test](validation/host/tests/native/delay_history.rs) feeds kCathedral4 and kGuitarHall2 a steady signal at 0.25, raises Filter to maximum for 131,072 silent frames and then lowers it. With Regen at zero, the old peaks after reopening were 0.061 and 0.123. Even a one-frame return every 1,024 frames left peaks of 0.016 and 0.053. Both versions of the test now stay below 0.000001 in both precisions at 44.1 kHz.
+
+[Filter tests](dsp/src/reverb/render.rs) cover the restart boundary at 2,048 reverb ticks and verify that a silent channel can release without changing the active channel. All 10,157,496 frames in the fixed-setting comparison matched the previous build.
+
 ## Timing and silence in the three SoftClocks
 
 The [clock tests](validation/host/tests/native/clock.rs) start the three clocks at 120 BPM with the tone off until one frame before the two-second mark. The numbers below give the onset relative to that last quiet frame. The correct index is 1 in both precisions. Before the fix, rounding each period up and restarting it at zero lost the remainder on every pulse.

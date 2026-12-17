@@ -45,7 +45,8 @@ impl Settings {
 #[derive(Debug, Default)]
 pub struct Filter<R> {
     stages: [MovingSection; 4],
-    depth: stages::Depth<4>,
+    depth: stages::DampedDepth<4, 2>,
+    silence: stages::StereoSilence,
     previous: Option<Settings>,
     output: Output,
     noise: noise::Stereo,
@@ -64,9 +65,17 @@ impl<R> Filter<R> {
         coefficients: Coefficients,
         levels: [f64; 4],
         clip: f64,
+        quiet: [usize; 2],
     ) -> [f64; 2] {
         let count = 1 + stages::count(&levels[1..]);
-        let stages = self.depth.active(&mut self.stages, count, 1);
+        if let Some((idle, missed)) = self.depth.advance(count, 1, quiet, |i| {
+            self.stages[i] = MovingSection::default();
+        }) {
+            for stage in &mut self.stages[idle] {
+                stage.release(missed);
+            }
+        }
+        let stages = &mut self.stages[..count];
         let mut signal = stages[0].filter_clipped(input.map(|x| x / clip), coefficients);
         for (stage, &wet) in stages[1..].iter_mut().zip(&levels[1..]) {
             let filtered = stage.filter_clipped(signal.map(|x| x / clip), coefficients);
@@ -125,12 +134,18 @@ impl<R: Tuning> Kernel<4> for Filter<R> {
         let clip = R::clip_factor(control);
         let trim = 0.1 + 3.712 * frequency;
         self.output.tune(rate);
+        let monitor = self.silence.needs_scan([left, right]);
         for (l, r, ramp) in ramp::frames(left, right) {
+            let quiet = if monitor {
+                self.silence.count_frame([*l, *r])
+            } else {
+                [0; 2]
+            };
             let dry = self.noise.high_gain_input(*l, *r);
             let settings = previous.interpolate(target, ramp);
             let levels = math::stage_mix(settings.depth);
             let input = dry.map(|x| (x * settings.input).clamp(-1.0, 1.0) * trim);
-            let filtered = self.cascade(input, settings.coefficients, levels, clip);
+            let filtered = self.cascade(input, settings.coefficients, levels, clip, quiet);
             let output = self.output.process(filtered).map(|x| x * settings.output);
             [*l, *r] = self
                 .noise
@@ -150,13 +165,13 @@ mod tests {
             feedforward: [4.0, 0.0, 0.0],
             feedback: [-0.5, 0.0],
         };
-        state.cascade([1.0, -1.0], coefficients, [1.0; 4], 1.0);
+        state.cascade([1.0, -1.0], coefficients, [1.0; 4], 1.0, [0; 2]);
         let tail = state.stages[3].state.history;
         assert_eq!(
             tail.map(|state| [state.z1, state.z2]),
             [[0.5, 0.0], [-0.5, 0.0]]
         );
-        state.cascade([0.0; 2], coefficients, [0.0; 4], 1.0);
+        state.cascade([0.0; 2], coefficients, [0.0; 4], 1.0, [0; 2]);
         assert_eq!(state.stages[3].state.history, tail);
         assert_eq!(
             state.stages[0]
