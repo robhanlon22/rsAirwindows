@@ -23,8 +23,8 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "Galactic" => Some(|source| galactic_taps(source, "Galactic")),
         "Galactic3" => Some(|source| galactic_taps(source, "Galactic3")),
         "GalacticVibe" => Some(|source| fractional_taps(source, "GalacticVibe", "M")),
-        "MatrixVerb" => Some(|source| fractional_taps(source, "MatrixVerb", "ABCDEFGH")),
-        "Reverb" => Some(|source| fractional_taps(source, "Reverb", "ABCDEFGH")),
+        "MatrixVerb" => Some(|source| modulated_room(source, "MatrixVerb")),
+        "Reverb" => Some(|source| modulated_room(source, "Reverb")),
         "Chamber" => Some(|source| {
             discharge(
                 "Chamber",
@@ -95,6 +95,11 @@ fn room_delays(source: &mut String, name: &str, last: char, longest: &str) -> io
         )?;
     }
     Ok(())
+}
+
+fn modulated_room(source: &mut String, name: &str) -> io::Result<()> {
+    fractional_taps(source, name, "ABCDEFGH")?;
+    room_delays(source, name, 'M', "7900")
 }
 
 fn galactic_taps(source: &mut String, name: &str) -> io::Result<()> {

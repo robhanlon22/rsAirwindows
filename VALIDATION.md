@@ -8,6 +8,12 @@ At 48 kHz the [predelay regression](validation/host/tests/native/delay_history.r
 
 The all-pass sections keep their special read behind the cursor on a shrink. The [tap test](dsp/src/reverb/history.rs) compares every position with a model that clears expired samples. The [zero-length test](dsp/src/reverb/ultralight.rs) covers a separate Rust API panic. A line with a maximum of zero now passes through the input before and after reset. The plug-ins allocate larger lines.
 
+## Modulated rooms
+
+At 44.1 kHz the [modulated-room test](validation/host/tests/native/delay_history.rs) sends a left impulse at frame 1,023, holds the room size at minimum for 65,536 frames and restores the maximum. MatrixVerb returned a peak of 0.097 and Reverb returned 0.071 relative to an unstruck instance. Both now stay below 0.000001.
+
+Left and right share the same write position in each of the 13 delays. Each read still follows its own phase. The stereo layout matched the independent-channel fix for 13,808,184 automated frames and matched the old fixed settings for 6,183,936 frames across six sample rates and both precisions.
+
 ## Room size after silence
 
 The [room tests](validation/host/tests/native/delay_history.rs) send an impulse through a large room, set the room size to zero for 65,536 frames and restore it. At 44.1 kHz the old Chamber, Verbity and Verbity2 returned peaks near 0.375, 0.125 and 0.162 respectively. The updated plug-ins matched the unstruck instances in both VST3 precisions.

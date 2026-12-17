@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **MatrixVerb and Reverb** keep old audio out of the predelay and the modulated taps after a large room has been closed down for a long rest.
+
 - **Ultralight, Ultralight2 and Ultralight3** let you turn Predlay back up after a long silence without hearing the note that played before the gap.
 
 - **Chamber, Verbity and Verbity2** discard old echoes left outside a smaller room. Enlarging the room after silence no longer brings those echoes back. Chamber2 keeps its intentional glitch effect.

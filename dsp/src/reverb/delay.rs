@@ -62,7 +62,7 @@ impl<T: Copy + Default> Forward<T> {
     }
 
     #[inline]
-    fn next(&self, delay: usize) -> usize {
+    pub(super) fn next(&self, delay: usize) -> usize {
         if self.write >= delay {
             0
         } else {
