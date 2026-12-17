@@ -495,6 +495,18 @@ fn chamber2_thick_retains_the_glitch_echo() {
 }
 
 #[test]
+fn ultralight_predelays_forget_a_note_at_minimum_length() {
+    for (name, params, index, prime) in [
+        ("Ultralight", &[1., 0., 1., 1., 1., 1., 0.][..], 4, 1),
+        ("Ultralight2", &[0., 0., 0., 1., 1., 0.], 3, 7),
+        ("Ultralight3", &[0., 0., 0., 1., 1., 0., 0., 0.], 3, 7),
+    ] {
+        let peak = recalled_note(name, 48_000., params, index, prime, 64);
+        assert_eq!(peak, 0.0, "{name}");
+    }
+}
+
+#[test]
 fn disintegrate_releases_dc_when_the_output_filter_closes() {
     for filter in [1., 0.999999] {
         let mut fx = load(find("Disintegrate"));

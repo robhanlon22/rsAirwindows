@@ -6,6 +6,8 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Ultralight, Ultralight2 and Ultralight3** let you turn Predlay back up after a long silence without hearing the note that played before the gap.
+
 - **Chamber, Verbity and Verbity2** discard old echoes left outside a smaller room. Enlarging the room after silence no longer brings those echoes back. Chamber2 keeps its intentional glitch effect.
 
 - **CreamCoat, kBeyond, kCathedral3, kCathedral4, kCosmos and kGuitarHall** let you lengthen the predelay after a long silence without bringing back the previous note. Short changes keep the recent audio.

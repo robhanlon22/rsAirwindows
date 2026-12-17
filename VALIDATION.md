@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Ultralight predelay
+
+At 48 kHz the [predelay regression](validation/host/tests/native/delay_history.rs) plays one left impulse, closes Predlay for 65,536 frames, then opens it fully. Against an unstruck instance the old peaks were about 0.125, 0.422 and 0.110 in version order. The new renders matched the unstruck control in both precisions. All 11,594,880 frames at fixed settings matched the previous build.
+
+The all-pass sections keep their special read behind the cursor on a shrink. The [tap test](dsp/src/reverb/history.rs) compares every position with a model that clears expired samples. The [zero-length test](dsp/src/reverb/ultralight.rs) covers a separate Rust API panic. A line with a maximum of zero now passes through the input before and after reset. The plug-ins allocate larger lines.
+
 ## Room size after silence
 
 The [room tests](validation/host/tests/native/delay_history.rs) send an impulse through a large room, set the room size to zero for 65,536 frames and restore it. At 44.1 kHz the old Chamber, Verbity and Verbity2 returned peaks near 0.375, 0.125 and 0.162 respectively. The updated plug-ins matched the unstruck instances in both VST3 precisions.
