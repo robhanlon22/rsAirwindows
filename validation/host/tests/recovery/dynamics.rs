@@ -300,14 +300,14 @@ fn logical4_releases_between_sparse_ratio_changes(host: &mut super::Offline<'_>)
             host.render(&on, &mut l, &mut r);
             [l, r]
         });
-        for (reference, hit) in unprimed
+        for (reference, after_load) in unprimed
             .into_iter()
             .flatten()
             .zip(loaded.into_iter().flatten())
         {
             assert!(
-                reference > 0.005 && (reference - hit).abs() < 1e-5,
-                "{hi} {lo}: {reference}, {hit}"
+                reference > 0.005 && (reference - after_load).abs() < 1e-5,
+                "Ratio {hi} to {lo}, unprimed {reference}, after 0.75 input {after_load}"
             );
         }
     }

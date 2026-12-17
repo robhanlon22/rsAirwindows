@@ -187,8 +187,8 @@ fn input_sample(prefix: &str, rate: u32, block: u16, i: u32, channel: u32) -> f6
             if channel == 0 { x } else { -x }
         }
         _ if matches!(prefix, "dynamics" | "guitar" | "strip") && rate == 88_200 => {
-            // Dip below the gate for just one sample. The rest of
-            // the first half-cycle is between the two thresholds.
+            // The first 80 samples sit between the gate thresholds
+            // except for a one-sample dip at index 1.
             let x = match i {
                 1 => 0.04,
                 0..80 => 0.044,
