@@ -1,5 +1,5 @@
 //! Biquad, its cascaded versions, and the interleaved half-rate filter.
-use super::retune::{History, Routing, Tuning};
+use super::retune::{History, Tuning};
 use super::{Bandpass, Coefficients, Highpass, Lowpass, Notch, Section};
 use crate::{Kernel, Precision, biquad, noise};
 
@@ -108,8 +108,7 @@ impl<const N: usize> Cascade<N> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.history
-            .retune(settings.tuning, &mut self.stages, Routing::Cascade);
+        self.history.retune(settings.tuning, &mut self.stages);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let mut signal = dry.map(f64::sin);
@@ -139,7 +138,7 @@ impl<const N: usize> Kernel<4> for Cascade<N> {
 #[derive(Debug, Default)]
 pub struct Interleaved {
     phases: [Section; 2],
-    history: History,
+    history: [History; 2],
     phase: usize,
     noise: noise::Stereo,
 }
@@ -154,14 +153,55 @@ impl Kernel<4> for Interleaved {
         right: &mut [f64],
     ) {
         let settings = Settings::cubic(*params);
-        self.history
-            .retune(settings.tuning, &mut self.phases, Routing::Interleaved);
+        // A one-frame edit reaches only one phase. The other bank
+        // must transition from the tuning it actually processed.
+        for offset in 0..left.len().min(2) {
+            let bank = self.phase ^ offset;
+            self.history[bank].retune(
+                settings.tuning,
+                std::slice::from_mut(&mut self.phases[bank]),
+            );
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let signal = self.phases[self.phase].filter(dry.map(f64::sin), settings.coefficients);
             self.phases[self.phase].bound::<4096>();
             self.phase ^= 1;
             [*l, *r] = self.noise.output(settings.decode(signal, dry), precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_other_phase_cannot_retune_a_stored_impulse() {
+        let a = [0., 0.75, 0.75, 1.];
+        let b = [0.625, 0.5, 1., 1.];
+        for precision in [Precision::Single, Precision::Double] {
+            for lead in 0..2 {
+                let [plain, edited] = [a, b].map(|middle| {
+                    let mut filter = Interleaved::default();
+                    for _ in 0..lead {
+                        filter.render(precision, 44100., &a, &mut [1e-20], &mut [1e-20]);
+                    }
+                    filter.render(precision, 44100., &a, &mut [0.125], &mut [-0.125]);
+                    filter.render(precision, 44100., &middle, &mut [0.25], &mut [-0.25]);
+                    let mut l = [1e-20; 32];
+                    let mut r = l;
+                    filter.render(precision, 44100., &a, &mut l, &mut r);
+                    [l, r]
+                });
+                for (left, right) in plain.into_iter().zip(edited) {
+                    assert!(left[0].abs() > 0.1);
+                    assert_ne!(left[1], right[1]);
+                    for i in (0..32).step_by(2) {
+                        assert_eq!(left[i], right[i]);
+                    }
+                }
+            }
         }
     }
 }

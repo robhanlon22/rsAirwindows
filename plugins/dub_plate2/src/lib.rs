@@ -31,7 +31,8 @@ impl Kernel<3> for State {
     ) {
         let [input, treble, bass] = params.map(f64::from);
         let gain = (input * 2.0).powf(2.0);
-        self.tone.tune(Shelves::quadratic(rate, treble, bass));
+        self.tone
+            .tune(Shelves::quadratic(rate, treble, bass), left.len());
         let scale = math::scale(rate);
         let settings = Settings {
             side: 0.01862 / scale,

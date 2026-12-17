@@ -21,8 +21,8 @@ impl Band {
     }
 }
 
-// Work backwards through the five bands. A note can run through four
-// more gain stages after the controls change. Count each gain once.
+// Work backwards through the five bands. A stored sample can pass through
+// four more gain stages after the controls change. Count each gain once.
 fn carry_gain(
     [old_drive, old_compensation, old_frequency]: [f64; 3],
     [drive, compensation, frequency]: [f64; 3],
@@ -75,26 +75,45 @@ pub struct Region {
     depth: stages::Depth<5>,
 }
 impl Region {
-    fn retune(&mut self, bands: &Bands) {
-        let Some(old) = self.previous.replace(*bands) else {
-            return;
-        };
-        let mut downstream = 1.0;
-        for ((stage, prev), next) in self.stages.iter_mut().zip(old.0).zip(&bands.0).rev() {
-            let gain = carry_gain(prev.levels(), next.levels(), next.mix, &mut downstream);
-            stage.retune(prev.tuning, next.tuning, gain);
-        }
-    }
-
     /// Tuning and depth are constant for one host block in XRegion and ZRegion.
-    pub fn prepare<'a>(&'a mut self, bands: &'a Bands, frames: usize) -> RegionBlock<'a> {
-        self.retune(bands);
-        let count = bands.0.iter().take_while(|band| band.mix > 0.).count();
+    pub fn prepare(&mut self, bands: &Bands, frames: usize) -> RegionBlock<'_> {
+        let stored = self.previous.get_or_insert(*bands);
+        let count = bands.0.iter().take_while(|b| b.mix > 0.).count();
         let (active, idle) = self.depth.split(&mut self.stages, count, frames);
+        // Keep the last active tuning for each suspended section. An
+        // expired section, like a never-used one, has no stored gain.
+        for (i, (old, next)) in stored.0[count..]
+            .iter_mut()
+            .zip(&bands.0[count..])
+            .enumerate()
+        {
+            if i >= idle.len() {
+                old.mix = 0.;
+            }
+            // Track the depth control even when the filter is idle.
+            old.drive = next.drive;
+        }
+        // Only active stages can carry a tail through a change of tuning.
+        let mut downstream = 1.;
+        for ((stage, old), next) in active.iter_mut().zip(&mut stored.0).zip(&bands.0).rev() {
+            if old.mix == 0. {
+                downstream *=
+                    super::retune::upstream_gain(1., next.drive / next.compensation, next.mix);
+                *old = *next;
+                continue;
+            }
+            if downstream == 1. && old.levels() == next.levels() {
+                old.mix = next.mix;
+                continue;
+            }
+            let gain = carry_gain(old.levels(), next.levels(), next.mix, &mut downstream);
+            stage.retune(old.tuning, next.tuning, gain);
+            *old = *next;
+        }
         RegionBlock {
             active,
             idle,
-            bands,
+            bands: stored,
             silence: &mut self.silence,
         }
     }
@@ -130,31 +149,49 @@ impl RegionBlock<'_> {
 #[derive(Debug, Default)]
 pub struct RampedRegion {
     levels: [ramp::Targets<3>; 5],
-    last: Option<[[f64; 3]; 5]>,
+    // Only a band with signal history has a nonzero compensation.
+    last: [[f64; 3]; 5],
+    steady: bool,
     stages: [super::sections::RampedSection; 5],
     depth: stages::DampedDepth<5, 2>,
 }
 impl RampedRegion {
-    fn retune_levels(&mut self, current: [[f64; 3]; 5], mixes: [f64; 5]) {
-        if self.last.as_ref() == Some(&current) {
-            return;
-        }
-        let Some(previous) = self.last.replace(current) else {
-            return;
-        };
-        let mut downstream = 1.0;
-        for i in (0..self.stages.len()).rev() {
-            let gain = carry_gain(previous[i], current[i], mixes[i], &mut downstream);
-            self.stages[i].attenuate(gain);
+    #[inline]
+    fn retune_levels(
+        &mut self,
+        gains: &[ramp::Block<3>; 5],
+        ramp: ramp::Ramp,
+        mixes: [f64; 5],
+        count: usize,
+    ) {
+        let mut downstream = 1.;
+        for i in (0..5).rev() {
+            let next @ [drive, compensation, _] = gains[i].at_or_hold(ramp);
+            if i >= count {
+                // Keep the active compensation and center. The drive follows depth.
+                self.last[i][0] = drive;
+                continue;
+            }
+            let old @ [_, old_compensation, _] = std::mem::replace(&mut self.last[i], next);
+            if old_compensation == 0. {
+                downstream *= super::retune::upstream_gain(1., drive / compensation, mixes[i]);
+            } else {
+                let gain = carry_gain(old, next, mixes[i], &mut downstream);
+                self.stages[i].attenuate(gain);
+            }
         }
     }
 
     pub fn tune(&mut self, bands: &Bands) -> [ramp::Block<3>; 5] {
-        std::array::from_fn(|i| {
+        let gains = std::array::from_fn(|i| {
             let band = &bands.0[i];
             self.stages[i].retune(band.tuning);
             self.levels[i].update(band.levels())
-        })
+        });
+        self.steady = gains
+            .iter()
+            .all(|block| block.stationary().iter().all(Option::is_some));
+        gains
     }
 
     pub fn process(
@@ -168,18 +205,24 @@ impl RampedRegion {
         let [a, b, c, d] = math::stage_mix(poles);
         let levels = [1., a, b, c, d];
         let count = stages::count(&levels);
-        if let Some((idle, missed)) = self
-            .depth
-            .advance(count, 1, quiet, |i| self.stages[i].clear())
-        {
+        // On the first frame or after a depth change, a newly active
+        // band still needs its own gain even at a fixed cutoff.
+        let retune = !self.steady || count != self.depth.active_count();
+        if let Some((idle, missed)) = self.depth.advance(count, 1, quiet, |i| {
+            self.stages[i].clear();
+            self.last[i] = [0.; 3];
+        }) {
             for stage in &mut self.stages[idle] {
                 stage.release(missed);
             }
         }
-        let values = std::array::from_fn(|i| gains[i].at_or_hold(ramp));
-        self.retune_levels(values, levels);
-        for ((stage, [drive, compensation, _]), level) in
-            self.stages[..count].iter_mut().zip(values).zip(levels)
+        if retune {
+            self.retune_levels(gains, ramp, levels, count);
+        }
+        for ((stage, [drive, compensation, _]), level) in self.stages[..count]
+            .iter_mut()
+            .zip(self.last.iter().copied())
+            .zip(levels)
         {
             let input = frame.map(|x| clip::sine(x * drive));
             let filtered = stage.filter(input, ramp).map(|x| x / compensation);
@@ -231,5 +274,47 @@ impl Isolator {
             };
             [*l, *r] = self.noise.output(output, precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Bands, Region};
+
+    #[test]
+    fn skipped_bands_keep_their_last_active_tuning() {
+        let rate = 44100.;
+        let run = |last| {
+            let mut region = Region::default();
+            let settings = Bands::new(rate, 0.5, 0.25, 1.);
+            let mut active = region.prepare(&settings, 128);
+            for i in 0..128 {
+                let x = 0.125 * (std::f64::consts::TAU * 1000. * f64::from(i) / rate).cos();
+                active.process([x, -x]);
+            }
+            // Equal spread keeps the first (only active) band identical.
+            let skipped = Bands::new(rate, 0.5, last, 0.);
+            let mid = region.prepare(&skipped, 1).process([0.; 2]);
+            let mut resumed = region.prepare(&settings, 128);
+            let tail = std::array::from_fn::<_, 128, _>(|_| resumed.process([0.; 2]));
+            (mid, tail)
+        };
+        let (middle, tail) = run(0.25);
+        assert!(tail.iter().flatten().any(|x| x.abs() > 0.05));
+        assert_eq!((middle, tail), run(0.75));
+        assert!((tail[0][0].sin() - 0.700347035).abs() < 1e-7);
+    }
+
+    #[test]
+    fn opening_a_band_for_the_first_time_ignores_earlier_inactive_tunings() {
+        let resume = |last| {
+            let mut region = Region::default();
+            let bypassed = Bands::new(44100., 0.25, last, 0.);
+            region.prepare(&bypassed, 1).process([0.125, -0.125]);
+            let bands = Bands::new(44100., 0.25, 0.1875, 1.);
+            let mut active = region.prepare(&bands, 128);
+            std::array::from_fn::<_, 128, _>(|_| active.process([0.; 2]))
+        };
+        assert_eq!(resume(0.1875), resume(0.3125));
     }
 }
