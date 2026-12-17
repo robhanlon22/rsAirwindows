@@ -2,6 +2,12 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Aura feedback under automation
+
+The [offline AU and VST3 test](validation/host/tests/recovery.rs) switches Voicing between 1 for four frames and 0.5 for three at full wet. At 44.1 kHz with silent input, the previous double-precision build reached 173,931 by the end of cycle 129. With the fix, the peak stays below 0.000000054 over 513 cycles. A second case holds Voicing at 1 and alternates five wet frames with 57 dry frames. A third moves Voicing while fully dry. The [processor tests](plugins/aura/src/lib.rs) inspect the filter before mixing, since a dry output can hide a growing signal.
+
+A 0.25 impulse followed by 65,536 silent frames at maximum Voicing and full dry used to return at 0.01798 when the mix went wet again. The peak is now below 0.00000008. A separate check keeps the other channel playing. With five fixed settings and gaps shorter than 2,048 frames, 9,202,848 stereo frames across six rates and both VST3 precisions matched the previous build bit for bit.
+
 ## Compressor recovery and strip automation
 
 The [native compressor tests](validation/host/tests/recovery.rs) drive the two channels at −0.25 and +0.25, then play a quiet probe at ±0.00125. At 44.1 kHz the two ButterComp versions get 65,536 driven frames and 262,144 silent frames. The two channel strips get 8,192 and 16,384 with CompSpd at maximum. The table shows the magnitude of the first left sample in double precision.
@@ -1120,7 +1126,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 259 effects in the double and AU profile and 248 in the single profile, 263 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 260 effects in the double and AU profile and 249 in the single profile, 264 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

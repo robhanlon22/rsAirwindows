@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 232 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 233 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
-Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #94](https://github.com/robhanlon22/rsAirwindows/pull/94) and the [strip and compressor changes](https://github.com/robhanlon22/rsAirwindows/tree/7c0833c058bf9de87a8231546e12b68aeb520816). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
+Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #95](https://github.com/robhanlon22/rsAirwindows/pull/95) and the [Aura changes](https://github.com/robhanlon22/rsAirwindows/tree/2e2d5580d03b0009c689f93368870661b642d260). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 141 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Upstream (U) | 142 | The failure mechanism appears in the inherited algorithm or implementation. |
 | Port (P) | 57 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 19 | Intermediate revisions introduced thirteen processor errors, two control conversion errors, two host errors and two tooling errors. |
 | Intentional (I) | 15 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **217 defect families**. The 76 port findings span 14 processor changes, 12 shared API issues, 32 host integration issues and 18 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **218 defect families**. The 76 port findings span 14 processor changes, 12 shared API issues, 32 host integration issues and 18 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## How to read a record
 
@@ -23,13 +23,13 @@ Each ID groups one mechanism across effects. For example, twelve reverbs advance
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 141 upstream findings, 116 map to a C++ correction. The other 25 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 142 upstream findings, 117 map to a C++ correction. The other 25 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 
 ## Since the first 79 pull requests
 
-The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78c09adb5058ac5619ce8d567bc43234b82/validation/PROVENANCE.md) attributed 198 defect families. [PR #85](https://github.com/robhanlon22/rsAirwindows/pull/85) added six more. [PR #87](https://github.com/robhanlon22/rsAirwindows/pull/87) added five. [PR #88](https://github.com/robhanlon22/rsAirwindows/pull/88) extended three existing families. [PR #90](https://github.com/robhanlon22/rsAirwindows/pull/90) added one timing defect. [PR #91](https://github.com/robhanlon22/rsAirwindows/pull/91) added one Rust API issue. [PR #92](https://github.com/robhanlon22/rsAirwindows/pull/92) added three upstream findings. [PR #93](https://github.com/robhanlon22/rsAirwindows/pull/93) extended U073 and I014 to more processors. [PR #94](https://github.com/robhanlon22/rsAirwindows/pull/94) extended U029 and U049. The strip and compressor review added one upstream defect and two development findings. The [validation record](../VALIDATION.md) gives the test inputs and measurements.
+The [previous snapshot](https://github.com/robhanlon22/rsAirwindows/blob/494fa78c09adb5058ac5619ce8d567bc43234b82/validation/PROVENANCE.md) attributed 198 defect families. [PR #85](https://github.com/robhanlon22/rsAirwindows/pull/85) added six more. [PR #87](https://github.com/robhanlon22/rsAirwindows/pull/87) added five. [PR #88](https://github.com/robhanlon22/rsAirwindows/pull/88) extended three existing families. [PR #90](https://github.com/robhanlon22/rsAirwindows/pull/90) added one timing defect. [PR #91](https://github.com/robhanlon22/rsAirwindows/pull/91) added one Rust API issue. [PR #92](https://github.com/robhanlon22/rsAirwindows/pull/92) added three upstream findings. [PR #93](https://github.com/robhanlon22/rsAirwindows/pull/93) extended U073 and I014 to more processors. [PR #94](https://github.com/robhanlon22/rsAirwindows/pull/94) extended U029 and U049. [PR #95](https://github.com/robhanlon22/rsAirwindows/pull/95) added one upstream defect and two development findings. The Aura review extended U049 and added U142. The [validation record](../VALIDATION.md) gives the test inputs and measurements.
 
 | IDs | Evidence |
 | --- | --- |
@@ -106,6 +106,12 @@ U141 covers a compressor that stays active. [ButterComp](https://github.com/robh
 U035 also covers both ButterComp versions when Compress reaches zero. The [fixed](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ButterComp/ButterCompProc.cpp#L48-L51) and [adaptive](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ButterComp2/ButterComp2Proc.cpp#L78-L82) update rates both become zero. [CStrip](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/CStrip/CStripProc.cpp#L285) and [CStrip2](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/CStrip2/CStrip2Proc.cpp#L193) skip the compressor entirely. Brief returns during silence could keep stale gain and gate state alive. The [gate and compressor test](https://github.com/robhanlon22/rsAirwindows/blob/7c0833c058bf9de87a8231546e12b68aeb520816/validation/host/tests/native/idle_stages.rs#L827) checks the first quiet note. The [filter test](https://github.com/robhanlon22/rsAirwindows/blob/7c0833c058bf9de87a8231546e12b68aeb520816/validation/host/tests/native/idle_stages.rs#L802) extends U073 and I014 to both strips and EQ.
 
 D018 and D019 arose during development. A [closed gate](https://github.com/robhanlon22/rsAirwindows/blob/7c0833c058bf9de87a8231546e12b68aeb520816/plugins/c_strip/src/lib.rs#L167) can silence a live input and a [slow filter](https://github.com/robhanlon22/rsAirwindows/blob/7c0833c058bf9de87a8231546e12b68aeb520816/plugins/c_strip2/src/lib.rs#L122) can keep playing after a note ends. Even after the detector input falls silent, [stored level](https://github.com/robhanlon22/rsAirwindows/blob/7c0833c058bf9de87a8231546e12b68aeb520816/dsp/src/linked/butter.rs#L160) can still require gain reduction.
+
+### Aura automation after PR #95
+
+U049 also covers Aura. [Changing the filter](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Aura/AuraProc.cpp#L24-L30) kept the velocity and all previous corrections at full strength under the new tuning. Switching either control could amplify the filter’s own residual signal during silence. The [offline test](https://github.com/robhanlon22/rsAirwindows/blob/2e2d5580d03b0009c689f93368870661b642d260/validation/host/tests/recovery.rs#L204) exercises both controls in AU and VST3 and the [processor test](https://github.com/robhanlon22/rsAirwindows/blob/2e2d5580d03b0009c689f93368870661b642d260/plugins/aura/src/lib.rs#L92) checks the state even when the output is fully dry.
+
+U142 also occurs at a fixed setting. At maximum Voicing and full dry, the [ten equal taps](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Aura/AuraProc.cpp#L90-L127) cancel an alternating sequence. The velocity then changes sign at every sample without losing level. The [dry endpoint test](https://github.com/robhanlon22/rsAirwindows/blob/2e2d5580d03b0009c689f93368870661b642d260/plugins/aura/src/lib.rs#L128) checks that a previous note cannot reappear after a pause and that the channel still playing is untouched.
 
 ## Resolved attributions
 
