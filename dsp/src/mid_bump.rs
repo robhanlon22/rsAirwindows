@@ -157,8 +157,8 @@ impl Equalizer {
         if settings.oversample {
             resonate(&mut self.high, high, high.q * (self.previous + x) * 0.5);
             smooth(&mut self.high);
-            self.previous = x;
         }
+        self.previous = x;
         // The original pad divides by min(1 + the three nonnegative gains, 1).
         let mut output = x;
         for (history, settings) in [

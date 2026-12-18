@@ -1,6 +1,6 @@
 //! Reactivating a skipped stage should preserve a live input from an
 //! earlier filter or a slow sample clock.
-use super::{Offline, check_formats, history::quiet_side};
+use super::{Offline, check_formats, constant, history::quiet_side};
 use airwindows_host::Vst3;
 
 fn sparse(host: &mut Offline<'_>, on: &[f32], off: &[f32]) {
@@ -13,17 +13,6 @@ fn sparse(host: &mut Offline<'_>, on: &[f32], off: &[f32]) {
     }
     let peak = quiet_side(host, &mut live, on, 0., 512);
     assert!(peak < 1e-6, "{} {on:?} returned {peak}", host.desc.name);
-}
-
-fn constant(host: &mut Offline<'_>, settings: &[f32], level: f64, frames: usize) -> f64 {
-    let mut last = 0.;
-    for start in (0..frames).step_by(1024) {
-        let n = (frames - start).min(1024);
-        let mut left = [level; 1024];
-        host.render(settings, &mut left[..n], &mut [-level; 1024][..n]);
-        last = left[n - 1];
-    }
-    last
 }
 
 fn held_input(host: &mut Offline<'_>) {

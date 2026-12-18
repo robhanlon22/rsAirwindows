@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, linked::pressure::Envelope, math, noise};
+use airwindows_dsp::{Kernel, Precision, delay::History, linked::pressure::Envelope, math, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -69,31 +69,20 @@ fn saturate(x: f64, gain: f64) -> f64 {
     }
 }
 
+#[derive(Default)]
 struct State {
     noise: noise::Stereo,
     channels: [Channel; 2],
     lane: usize,
-    cursor: usize,
-    delay: Box<[[f64; 2]]>,
+    delay: History<[f64; 2], { MAX_DELAY + 1 }>,
 }
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            noise: Default::default(),
-            channels: Default::default(),
-            lane: 0,
-            cursor: 0,
-            delay: vec![[0.0; 2]; MAX_DELAY + 1].into_boxed_slice(),
-        }
-    }
-}
+
 impl Kernel<3> for State {
     fn reset(&mut self) {
         self.noise = Default::default();
         self.channels = Default::default();
         self.lane = 0;
-        self.cursor = 0;
-        self.delay.fill([0.0; 2]);
+        self.delay.reset();
     }
     fn render(
         &mut self,
@@ -109,7 +98,7 @@ impl Kernel<3> for State {
         let threshold: f64 = 1.001 - (1.0 - f64::powf(1.0 - f64::from(control_intenst), 5.0));
         let mu_makeup_gain = f64::sqrt(1.0 / threshold);
         let mut release = f64::from(control_intenst) * 100000.0 + 300000.0;
-        let max_delay = ((DELAY_AT_44100 as f64 * overallscale) as usize).min(MAX_DELAY);
+        let delay = ((DELAY_AT_44100 as f64 * overallscale) as usize).min(MAX_DELAY);
         release /= overallscale;
         let fastest = f64::sqrt(release);
         let output = f64::from(control_output);
@@ -125,9 +114,8 @@ impl Kernel<3> for State {
         };
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            self.delay[self.cursor] = dry;
-            self.cursor = self.cursor.wrapping_sub(1).min(max_delay);
-            let delayed = self.delay[self.cursor];
+            self.delay.push(dry);
+            let delayed = self.delay.at(delay);
             let frame = std::array::from_fn(|i| {
                 self.channels[i].process(dry[i], delayed[i], self.lane, &settings) * output
             });
@@ -135,4 +123,9 @@ impl Kernel<3> for State {
             [*l, *r] = self.noise.output(math::mix(dry, frame, wet), precision);
         }
     }
+}
+
+#[test]
+fn changing_the_sample_rate_cannot_restore_old_audio() {
+    airwindows_validation::checks::assert_rate_return::<State, _>([0., 1., 1.]);
 }

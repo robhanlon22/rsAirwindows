@@ -5,12 +5,27 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, convolution::cabinets, filters::sections::AmpUltrasonic, guitar::amp, noise,
+    stages::SilentFrames,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
+#[test]
+fn preamp_releases_a_single_overload() {
+    airwindows_validation::checks::amps::assert_preamp_decay::<State, _>([0.75, 0.25, 1., 1.]);
+}
+
+#[test]
+fn opening_tone_does_not_recall_the_quiet_channel() {
+    airwindows_validation::checks::amps::assert_filter_release::<State>(
+        [0.75, 0.00035, 1., 1.],
+        [0.75, 1., 1., 1.],
+    );
+}
+
 #[derive(Debug, Default)]
 struct Channel {
+    silence: SilentFrames,
     bass: amp::Bass,
     previous: f64,
 }
@@ -23,7 +38,16 @@ impl State {
         settings: &amp::BassSettings,
     ) -> [f64; 2] {
         let mut bias = [amp::Bias::default(); 2];
-        let mut frame = self.ultrasonic.stage(0, dry);
+        for (channel, input) in self.channels.iter_mut().zip(dry) {
+            if let Some(decay) = amp::Decay::after_quiet(
+                &mut channel.silence,
+                input,
+                settings.eq.min(settings.speaker_eq),
+            ) {
+                channel.bass.release(decay, settings);
+            }
+        }
+        let mut frame = self.ultrasonic.stage(0, amp::preamp_input(dry));
         for ch in 0..2 {
             frame[ch] = self.channels[ch]
                 .bass

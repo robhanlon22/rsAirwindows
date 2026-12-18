@@ -46,6 +46,63 @@ fn slow_tank(prefix: &str, rate: u32) -> Option<u16> {
     }
 }
 
+// Append fixed stimuli after the standard signal. These holds can run
+// longer than the 32-block automation cycle used by the other tests.
+#[derive(Clone, Copy, Debug)]
+struct AmpBlock {
+    frames: u32,
+    controls: [f32; 4],
+    level: f64,
+}
+
+fn amp_blocks(prefix: &str, rate: u32) -> Vec<AmpBlock> {
+    let mut blocks = Vec::new();
+    let mut hold = |count, frames, controls, level| {
+        blocks.extend(std::iter::repeat_n(
+            AmpBlock {
+                frames,
+                controls,
+                level,
+            },
+            count,
+        ));
+    };
+    match (rate, prefix) {
+        (48_000, "skew_amp" | "valve_amp" | "grind_amp") => {
+            hold(1, 132, [0.; 4], 256.);
+            hold(1, 1024, [0., 0., 1., 1.], 0.);
+        }
+        (192_000, "skew_amp") => {
+            let dark = [1., 0.00004, 1., 1.];
+            hold(1, 1, dark, 256.);
+            hold(16, 2048, dark, 0.);
+            hold(1, 1024, [1.; 4], 0.);
+        }
+        (192_000, "valve_amp" | "grind_amp" | "crick_bass") => {
+            hold(1, 1, [0.5, 0.5, 0.8, 1.], 1e12);
+            hold(4, 2048, [0.5, 0.5, 0.8, 1.], 0.);
+        }
+        (132_300, "skew_amp" | "valve_amp") => {
+            let slow = if prefix == "valve_amp" {
+                [0.003, 0.75, 1., 1.]
+            } else {
+                [0.75, 0.00035, 1., 1.]
+            };
+            hold(4, 2048, slow, 0.5);
+            hold(16, 2048, slow, 1e-20);
+            hold(1, 1024, [1.; 4], 1e-20);
+        }
+        (96_000, "skew_amp" | "valve_amp") => {
+            let quiet = [0.75, 0.75, 0.002, 1.];
+            hold(4, 2048, quiet, 0.5);
+            hold(16, 2048, quiet, 0.);
+            hold(1, 1024, [0.75, 0.75, 1., 1.], 0.);
+        }
+        _ => {}
+    }
+    blocks
+}
+
 fn parameter_value(prefix: &str, rate: u32, block: u16, p: u16, fixed: &[f32]) -> f32 {
     match rate {
         88_200 if prefix == "room" => {
@@ -362,6 +419,7 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
         // storage spans and open the line for another 36,864 frames.
         let plate = matches!(prefix, "plate" | "modplate") && rate == 48_000;
         let derez = slow_tank(prefix, rate);
+        let extra = amp_blocks(prefix, rate);
         let blocks = if plate {
             let mut blocks = vec![1];
             blocks.extend(std::iter::repeat_n(2048, 64 + 18));
@@ -424,7 +482,7 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
         } else {
             block_sizes(rate, tail_blocks)
         };
-        let block_count = u32::try_from(blocks.len()).map_err(io::Error::other)?;
+        let block_count = u32::try_from(blocks.len() + extra.len()).map_err(io::Error::other)?;
         let signal = path.join(format!("{prefix}_{case}.dat"));
         let file = File::create(&signal).map_err(path_error(&signal))?;
         let mut writer = BufWriter::new(file);
@@ -469,6 +527,24 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
                 }
             }
             sample += frames;
+        }
+        for AmpBlock {
+            frames,
+            controls,
+            level,
+        } in extra
+        {
+            writer.write_all(&frames.to_le_bytes())?;
+            let mut params = [0_f32; 64];
+            params[..4].copy_from_slice(&controls);
+            for value in params {
+                writer.write_all(&value.to_le_bytes())?;
+            }
+            for channel in [level, -level] {
+                for _ in 0..frames {
+                    writer.write_all(&channel.to_le_bytes())?;
+                }
+            }
         }
         writer.flush()?;
     }
@@ -584,6 +660,10 @@ fn write_vst(
         "Dynamics" => "dynamics",
         "CStrip" => "strip",
         "PointyGuitar" | "PunchyGuitar" => "guitar",
+        "BigAmp" | "MidAmp" | "LilAmp" => "skew_amp",
+        "FireAmp" | "LeadAmp" => "valve_amp",
+        "GrindAmp" => "grind_amp",
+        "CrickBass" => "crick_bass",
         "Smooth" => "smooth",
         "Preponderant" => "balance",
         "SubTight" => "bass",
@@ -767,6 +847,10 @@ fn main() -> io::Result<()> {
         "dynamics",
         "strip",
         "guitar",
+        "crick_bass",
+        "grind_amp",
+        "valve_amp",
+        "skew_amp",
         "smooth",
         "balance",
         "bass",
@@ -862,6 +946,20 @@ mod tests {
     use super::MakeReference;
     use clap::{Parser, error::ErrorKind};
     use std::io;
+
+    #[test]
+    fn cabinet_probe_reopens_only_after_the_overload() {
+        for prefix in ["grind_amp", "valve_amp", "skew_amp"] {
+            let blocks = super::amp_blocks(prefix, 48_000);
+            assert_eq!(blocks.len(), 2);
+            assert_eq!((blocks[0].level, blocks[0].controls), (256., [0.; 4]));
+            assert_eq!(
+                (blocks[1].level, blocks[1].controls),
+                (0., [0., 0., 1., 1.])
+            );
+        }
+        assert!(super::amp_blocks("crick_bass", 48_000).is_empty());
+    }
 
     #[test]
     fn publishing_replaces_the_empty_manifest_in_one_step() -> io::Result<()> {

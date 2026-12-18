@@ -42,38 +42,3 @@ pub fn assert_tape_release<T: Kernel<N>, const N: usize>(off: [f32; N]) {
         }
     }
 }
-
-/// Switch to shorter tape or console averaging windows, then restore
-/// the longer ones without resetting the kernel. AU and VST3 start a
-/// new kernel on reconfiguration, so this needs a direct render.
-///
-/// # Panics
-/// Panics on nonfinite output, a missing signal or a late return from
-/// a window that was disabled at the lower rate.
-pub fn assert_rate_return<T: Kernel<N>, const N: usize>(params: [f32; N]) {
-    for precision in [Precision::Single, Precision::Double] {
-        for (high, low) in [(192_000., 44_100.), (192_000., 96_000.), (96_000., 44_100.)] {
-            let mut state = T::default();
-            let mut render = |rate, input: f64| {
-                let mut left = [input; 1024];
-                let mut right = [-input; 1024];
-                state.render(precision, rate, &params, &mut left, &mut right);
-                let mut peak = 0.0_f64;
-                for x in left.iter().chain(&right) {
-                    assert!(x.is_finite(), "{precision:?} at {rate} Hz");
-                    peak = peak.max(x.abs());
-                }
-                peak
-            };
-            assert!(render(high, 0.125) > 1e-3);
-            for _ in 0..64 {
-                render(low, 0.);
-            }
-            let peak = render(high, 0.);
-            assert!(
-                peak < 1e-5,
-                "{precision:?} {low} to {high} Hz returned {peak}"
-            );
-        }
-    }
-}

@@ -6,9 +6,11 @@ use airwindows_catalog::CATALOG;
 use airwindows_dsp::Metadata;
 use airwindows_host::{AuStream, AudioUnit, Vst3};
 
+mod amps;
 mod automation;
 mod de_rez;
 mod desk;
+mod detectors;
 mod dynamics;
 mod feedback;
 mod filters;
@@ -81,4 +83,28 @@ fn check_rates(name: &str, rates: &[f64], mut check: impl FnMut(&mut Offline<'_>
             }
         }
     }
+}
+
+fn constant(host: &mut Offline<'_>, settings: &[f32], level: f64, frames: usize) -> f64 {
+    let mut last = 0.;
+    for start in (0..frames).step_by(1024) {
+        let n = (frames - start).min(1024);
+        let mut left = [level; 1024];
+        host.render(settings, &mut left[..n], &mut [-level; 1024][..n]);
+        last = left[n - 1];
+    }
+    last
+}
+
+// Measure a single DFT bin over an integer number of input periods.
+fn amplitude(samples: &[f64], bin: usize) -> f64 {
+    let step = std::f64::consts::TAU * bin as f64 / samples.len() as f64;
+    let mut re = 0.;
+    let mut im = 0.;
+    for (i, &sample) in samples.iter().enumerate() {
+        let (sin, cos) = (step * i as f64).sin_cos();
+        re += sample * cos;
+        im -= sample * sin;
+    }
+    2. * re.hypot(im) / samples.len() as f64
 }

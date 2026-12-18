@@ -8,7 +8,7 @@
 use std::mem;
 
 use crate::{
-    convolution::{History, Tap},
+    convolution::{History, StereoHistory, Tap},
     math, noise,
     resample::Smoothed,
 };
@@ -58,7 +58,9 @@ impl<const N: usize> Cabinet<N> {
 /// the final dry path at the cabinet rate would skip host frames.
 #[derive(Debug, Default)]
 pub struct Cabinets<const N: usize> {
-    pair: [Cabinet<N>; 2],
+    history: StereoHistory<N>,
+    before: [f64; 2],
+    after: [f64; 2],
     previous: [f64; 2],
     interpolation: Smoothed,
 }
@@ -71,7 +73,36 @@ pub struct Mix {
     pub wet: f64,
 }
 
+/// Keep extreme input out of slow preamp filters. The dry signal
+/// stays separate, and the first 18 dB above full scale pass unchanged.
+#[inline]
+pub fn preamp_input(dry: [f64; 2]) -> [f64; 2] {
+    dry.map(|sample| crate::clip::soft_limit(sample, 8.))
+}
+
+// This branch bypasses the power stage, and the cabinet taps multiply
+// each sample by a gain that grows with its level. Keep 6 dB of headroom
+// and taper smoothly toward 2.5 before weighting by Dry/Wet.
+#[inline]
+fn cabinet_send(sample: f64) -> f64 {
+    let level = sample.abs();
+    if level <= 2. {
+        sample
+    } else {
+        (2.5 - 0.25 / (level - 1.5)).copysign(sample)
+    }
+}
+
 impl<const N: usize> Cabinets<N> {
+    #[inline]
+    fn color(&mut self, input: [f64; 2], response: &[Tap]) -> [f64; 2] {
+        let prior = mem::replace(&mut self.before, input);
+        let frame = std::array::from_fn(|ch| (input[ch] + prior[ch]) / 3.);
+        let result = self.history.color(frame, response);
+        let previous = mem::replace(&mut self.after, result);
+        std::array::from_fn(|ch| (result[ch] + previous[ch]) / 3. / 4.)
+    }
+
     pub fn configure(&mut self, rate: f64) {
         self.interpolation.configure(math::scale(rate));
     }
@@ -84,9 +115,14 @@ impl<const N: usize> Cabinets<N> {
         mix: &Mix,
     ) -> [f64; 2] {
         if self.interpolation.advance() {
-            let input = math::mix(dry, driven, mix.wet);
+            let input = if mix.wet == 1. {
+                driven
+            } else {
+                math::mix(dry.map(cabinet_send), driven, mix.wet)
+            };
+            let pair = self.color(input, mix.response);
             let frame = std::array::from_fn(|ch| {
-                let colored = self.pair[ch].color(input[ch], mix.response);
+                let colored = pair[ch];
                 let weight = random[ch] * mix.variation[ch];
                 let blended = colored * (1.0 - weight) + self.previous[ch] * weight;
                 self.previous[ch] = colored;
@@ -109,43 +145,67 @@ pub fn lowpass(history: &mut f64, signal: f64, amount: f64) -> f64 {
     *history
 }
 
-pub fn geometry(rate: f64) -> [usize; 3] {
+pub fn geometry(rate: f64) -> [Reflection; 3] {
     let diagonal = ((0.000861678 * rate) as usize).min(127);
     let side = (diagonal as f64 / std::f64::consts::SQRT_2) as usize;
-    [usize::midpoint(side, diagonal), side, diagonal]
+    [usize::midpoint(side, diagonal), side, diagonal].map(Reflection::new)
+}
+
+/// A fixed pair of delays with the original tap's average response.
+#[derive(Debug, Clone, Copy)]
+pub struct Reflection {
+    early: usize,
+    late: usize,
+    weight: f64,
+}
+
+impl Reflection {
+    pub fn new(offset: usize) -> Self {
+        // The original speaker alternated two 128-frame lines while
+        // counting down through 129 positions. Each tap switched between
+        // two ages. Keep their proportions without moving the delay.
+        let offset = offset.min(127);
+        let (early, late, late_frames) = if offset.is_multiple_of(2) {
+            (offset, offset + 130, offset)
+        } else {
+            (offset + 1, offset + 129, 128 - offset)
+        };
+        Self {
+            early,
+            late,
+            weight: late_frames as f64 / 129.,
+        }
+    }
 }
 
 #[derive(Debug)]
 struct Reflections {
-    lines: [[f64; 128]; 2],
+    history: [f64; 256],
     cursor: usize,
-    phase: usize,
 }
 
 impl Default for Reflections {
     fn default() -> Self {
         Self {
-            lines: [[0.0; 128]; 2],
+            history: [0.; 256],
             cursor: 0,
-            phase: 0,
         }
     }
 }
 
 impl Reflections {
-    fn reflect<const TAPS: usize>(&mut self, input: f64, offsets: [usize; TAPS]) -> f64 {
-        // The two phases share a 129-step countdown. Cursor 128
-        // writes the mirror of slot zero. All taps are at most 127,
-        // so folding the mirror preserves both writes to that slot.
-        let line = &mut self.lines[self.phase];
-        let i = self.cursor;
-        line[i % line.len()] = input;
-        self.cursor = i.checked_sub(1).unwrap_or(128);
-        self.phase ^= 1;
-        offsets
-            .into_iter()
-            .map(|tap| line[(i + tap) % line.len()])
-            .sum()
+    #[inline]
+    fn reflect<const N: usize>(&mut self, input: f64, taps: &[Reflection; N]) -> f64 {
+        // Read first. A delay of 256 still needs the sample at the cursor.
+        let at = |age| self.history[(self.cursor + age) % self.history.len()];
+        let mut sum = 0.;
+        for tap in taps {
+            let early = if tap.early == 0 { input } else { at(tap.early) };
+            sum += early * (1. - tap.weight) + at(tap.late) * tap.weight;
+        }
+        self.history[self.cursor] = input;
+        self.cursor = self.cursor.checked_sub(1).unwrap_or(self.history.len() - 1);
+        sum
     }
 }
 
@@ -158,15 +218,23 @@ pub struct Speaker {
 }
 
 impl Speaker {
+    #[inline]
+    pub fn release(&mut self, decay: Decay, eq: f64) {
+        let keep = decay.feedback(eq);
+        self.send *= keep;
+        self.returned *= keep;
+        self.bass *= keep;
+    }
+
     pub fn bleed<const TAPS: usize>(
         &mut self,
         signal: f64,
         eq: f64,
         amount: f64,
-        offsets: [usize; TAPS],
+        taps: &[Reflection; TAPS],
     ) -> f64 {
         let send = lowpass(&mut self.send, signal, eq);
-        let reflected = self.delay.reflect(send, offsets);
+        let reflected = self.delay.reflect(send, taps);
         signal + lowpass(&mut self.returned, reflected, eq) * amount
     }
 
@@ -234,7 +302,7 @@ pub struct BassSettings {
     pub bleed: f64,
     pub speaker_eq: f64,
     pub fill: f64,
-    pub taps: [usize; 3],
+    pub taps: [Reflection; 3],
     pub output: f64,
 }
 
@@ -251,6 +319,19 @@ pub struct Bass {
 }
 
 impl Bass {
+    #[inline]
+    pub fn release(&mut self, decay: Decay, settings: &BassSettings) {
+        let keep = decay.feedback(settings.eq);
+        self.input_low *= keep;
+        self.driven_low *= keep;
+        for stage in &mut self.middle {
+            stage[0] *= keep;
+            stage[1] *= keep;
+        }
+        self.power_low *= keep;
+        self.speaker.release(decay, settings.speaker_eq);
+    }
+
     pub fn input(&mut self, x: f64, bias: &mut Bias, trim: f64) -> f64 {
         let amount = skew(&mut self.previous, x);
         bias.skew = (amount + amount * trim) / 2.0;
@@ -289,7 +370,7 @@ impl Bass {
         let eq = bias.offset * settings.speaker_eq;
         let mut out = self
             .speaker
-            .bleed(filtered, eq, settings.bleed, settings.taps);
+            .bleed(filtered, eq, settings.bleed, &settings.taps);
         out += self.speaker.bass(out, eq) * settings.fill;
         (out * settings.output).sin()
     }
@@ -314,6 +395,16 @@ pub struct Combo {
 }
 
 impl Combo {
+    #[inline]
+    pub fn release(&mut self, decay: Decay, eq: f64) {
+        let keep = decay.feedback(eq);
+        for stage in &mut self.stages {
+            stage[0] *= keep;
+            stage[1] *= keep;
+        }
+        self.power_low *= keep;
+    }
+
     fn stage([bass, tone]: &mut [f64; 2], mut x: f64, bias: Bias, eq: f64) -> f64 {
         x -= lowpass(bass, x, eq);
         lowpass(tone, single(x, bias.skew), eq)
@@ -349,6 +440,50 @@ impl Combo {
         let driven = x * settings.drive;
         let clipped = rectify(driven, 0.0, bend(driven.abs() + bias.skew));
         lowpass(&mut self.power_low, clipped, settings.eq)
+    }
+}
+
+/// Damping for very slow filters after a sustained drop in input level.
+/// Quiet channels keep their signal and the first 2,048 frames of decay.
+#[derive(Debug, Clone, Copy)]
+pub struct Decay(f64);
+
+impl Decay {
+    const SLOW: f64 = 1. / 512.;
+
+    /// Use the smallest unmodulated coefficient for the early exit.
+    /// Keep counting on faster settings so changing a control while
+    /// the input stays quiet cannot restart the hold.
+    #[inline]
+    pub fn after_quiet(
+        wait: &mut crate::stages::SilentFrames,
+        input: f64,
+        slowest: f64,
+    ) -> Option<Self> {
+        const QUIET: f64 = 1. / 1024.;
+        if wait.advance_while(input.abs() < QUIET) == 0 || slowest >= Self::SLOW {
+            return None;
+        }
+        let depth = 1. - input.abs() / QUIET;
+        Some(Self(depth * depth / 128.))
+    }
+
+    /// Fade out the extra damping as the coefficient approaches 1/512.
+    /// Faster filters already lose about 35 dB over the initial hold.
+    #[inline]
+    pub fn feedback(self, eq: f64) -> f64 {
+        let depth = (1. - eq / Self::SLOW).max(0.);
+        1. - self.0 * depth * depth
+    }
+
+    #[inline]
+    pub fn valves(self, valves: &mut [Valve], eq: f64) {
+        let keep = self.feedback(eq);
+        if keep < 1. {
+            for valve in valves {
+                valve.low *= keep;
+            }
+        }
     }
 }
 
@@ -388,6 +523,74 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quiet_decay_spares_the_initial_tail_and_fast_filters() {
+        use crate::stages::{HISTORY_FRAMES, SilentFrames};
+        let mut wait = SilentFrames::default();
+        let slow = 0.00004;
+        for _ in 0..HISTORY_FRAMES {
+            assert!(Decay::after_quiet(&mut wait, 1e-7, slow).is_none());
+        }
+        let decay = Decay::after_quiet(&mut wait, 1e-7, slow).unwrap();
+        let keep = decay.feedback(slow);
+        assert!(keep > 127. / 128. && keep < 1.);
+        assert_eq!(decay.feedback(1. / 512.), 1.);
+        assert_eq!(decay.feedback(0.2), 1.);
+        assert!(Decay::after_quiet(&mut wait, 0., 0.2).is_none());
+        let full = Decay::after_quiet(&mut wait, 0., slow).unwrap();
+        assert!(full.feedback(slow) < decay.feedback(slow));
+        assert!(Decay::after_quiet(&mut wait, -1. / 1024., slow).is_none());
+        assert!(Decay::after_quiet(&mut wait, 0., slow).is_none());
+    }
+
+    #[test]
+    fn cabinet_and_preamp_preserve_headroom_and_polarity() {
+        for sign in [-1., 1.] {
+            for x in [0.125, 1., 1.75, 2.] {
+                assert_eq!(cabinet_send(sign * x), sign * x);
+            }
+            let mut prior = 2.;
+            for x in [2.00001, 3., 8., 256., f64::from(f32::MAX)] {
+                let send = cabinet_send(sign * x) * sign;
+                assert!(send >= prior && send <= 2.5);
+                prior = send;
+            }
+        }
+        for x in [0.125, 1., 2., 4., 8.] {
+            assert_eq!(preamp_input([x, -x]), [x, -x]);
+        }
+        assert_eq!(preamp_input([16., -16.]), [12., -12.]);
+    }
+
+    #[test]
+    fn cabinet_return_after_a_muted_overload_stays_within_the_driven_range() {
+        use crate::convolution::cabinets::HP_STACK;
+        let mut pair = Cabinets::<{ HP_STACK.len() }>::default();
+        pair.configure(44_100.);
+        let mut mix = Mix {
+            response: HP_STACK,
+            variation: [0.; 2],
+            output: 0.,
+            wet: 0.,
+        };
+        for _ in 0..132 {
+            assert_eq!(
+                pair.process([65536., -65536.], [0.; 2], [0.; 2], &mix),
+                [0.; 2]
+            );
+        }
+        mix.output = 1.;
+        mix.wet = 1.;
+        let mut peak = 0f64;
+        for _ in 0..HP_STACK.len() + 3 {
+            let [left, right] = pair.process([0.; 2], [0.; 2], [0.; 2], &mix);
+            assert_eq!(left, -right);
+            peak = peak.max(left.abs());
+        }
+        assert!((1.0..5.).contains(&peak), "cabinet return {peak}");
+        assert_eq!(pair.process([0.; 2], [0.; 2], [0.; 2], &mix), [0.; 2]);
+    }
+
+    #[test]
     fn power_tone_opens_over_eight_milliseconds_at_any_host_rate() {
         for rate in [44_100., 48_000., 88_200., 96_000., 132_300., 192_000.] {
             let mut tone = Tone::default();
@@ -404,36 +607,49 @@ mod tests {
     }
 
     #[test]
-    fn all_speaker_taps_match_the_mirrored_lines_over_two_phase_cycles() {
-        for tap in 0..=127 {
-            let mut delay = Reflections::default();
-            let mut original = [[0.; 257]; 2];
+    fn every_speaker_tap_preserves_the_original_mean_impulse_response() {
+        for offset in 0..128 {
+            // Record the age read by the original C++ code, including
+            // the second write to the mirror of zero. Both phases are
+            // warm before the measurement starts.
+            let mut original = [[0usize; 257]; 2];
+            let mut counts = [0usize; 257];
             for frame in 0..516 {
-                let input = (frame + 1) as f64;
                 let line = &mut original[frame % 2];
                 let cursor = (129 - frame % 129) % 129;
-                line[cursor] = input;
-                line[cursor + 128] = input;
-                assert_eq!(
-                    delay.reflect(input, [tap]),
-                    line[cursor + tap],
-                    "tap {tap}, frame {frame}"
+                line[cursor] = frame;
+                line[cursor + 128] = frame;
+                if frame >= 258 {
+                    counts[frame - line[cursor + offset]] += 1;
+                }
+            }
+            let mut delay = Reflections::default();
+            for (age, frames) in counts.into_iter().enumerate() {
+                let response = delay.reflect(f64::from(age == 0), &[Reflection::new(offset)]);
+                let expected = frames as f64 / 258.;
+                assert!(
+                    (response - expected).abs() < 1e-15,
+                    "offset {offset}, age {age}"
                 );
             }
         }
     }
 
     #[test]
-    fn speaker_reuses_a_phase_only_on_alternate_samples() {
+    fn speaker_impulses_repeat_at_every_cursor_position() {
         let mut delay = Reflections::default();
-        assert_eq!(delay.reflect(1.0, [0, 2]), 1.0);
-        assert_eq!(delay.reflect(2.0, [0, 1]), 2.0);
-        assert_eq!(delay.reflect(3.0, [0, 1]), 4.0);
-        for _ in 0..126 {
-            delay.reflect(0.0, [127]);
+        let taps = [26, 31, 127].map(Reflection::new);
+        let mut previous = [0.; 257];
+        for frame in 0..256 {
+            let mut current = [0.; 257];
+            for (age, sample) in current.iter_mut().enumerate() {
+                *sample = delay.reflect(f64::from(age == 0), &taps);
+            }
+            if frame != 0 {
+                assert_eq!(current, previous);
+            }
+            previous = current;
         }
-        assert_eq!(delay.reflect(4.0, [0]), 4.0);
-        assert_eq!(delay.reflect(5.0, [0]), 5.0);
     }
 
     #[test]

@@ -30,6 +30,12 @@ impl Kernel<1> for State {
         right: &mut [f64],
     ) {
         let stages = (math::scale(rate) as usize).clamp(1, 4);
+        // Discard the filters that this block skips before a later
+        // increase in rate can reintroduce their previous samples.
+        if !left.is_empty() {
+            self.pre[stages..].fill_with(Average::default);
+            self.post[stages..].fill_with(Average::default);
+        }
         let attenuation = 10.0 - (f64::from(params[0]) * 10.0).floor();
         let amount = 2_f64.powf(-attenuation);
         for (l, r) in left.iter_mut().zip(right) {
@@ -42,4 +48,9 @@ impl Kernel<1> for State {
             [*l, *r] = self.noise.output(output, precision);
         }
     }
+}
+
+#[test]
+fn changing_the_sample_rate_cannot_restore_old_audio() {
+    airwindows_validation::checks::assert_rate_return::<State, _>([1.]);
 }

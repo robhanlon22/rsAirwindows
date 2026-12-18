@@ -105,5 +105,5 @@ fn skipped_windows_cannot_mute_the_opposite_channel() {
 fn wider_averages_do_not_replay_old_audio_after_a_rate_change() {
     let mut controls = std::array::from_fn(|i| DESCRIPTOR.params[i].default);
     controls[..2].fill(0.5);
-    airwindows_validation::checks::tape::assert_rate_return::<State, _>(controls);
+    airwindows_validation::checks::assert_rate_return::<State, _>(controls);
 }

@@ -1,5 +1,6 @@
 //! Validate and apply the fork's corrections to generated comparison hosts.
 //! The original checkout is always read-only.
+mod amps;
 mod chase;
 mod crush;
 mod cuts;
@@ -266,6 +267,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     if let Some(correct) = delays::for_processor(name) {
         correct(source)?;
     }
+    amps::apply(name, source)?;
     startup::apply(name, source)?;
     if matches!(
         name,
@@ -495,6 +497,10 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         "Compresaturator" => Some((
             "int dCount;",
             "int dCount; int idleL=0,idleR=0,filledL=0,filledR=0,softL=0,softR=0;",
+        )),
+        "BigAmp" | "MidAmp" | "LilAmp" | "FireAmp" | "LeadAmp" => Some((
+            "double iirSampleAL;",
+            "double iirSampleAL; unsigned quietL = 0, quietR = 0;",
         )),
         "Logical4" => Some((
             "int gcount;",

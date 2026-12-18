@@ -66,7 +66,7 @@ fn bias_and_head_bump_release_after_repeated_short_gaps() {
 
 #[test]
 fn wider_averages_do_not_replay_old_audio_after_a_rate_change() {
-    airwindows_validation::checks::tape::assert_rate_return::<airwindows_dsp::Dual<State>, _>([
+    airwindows_validation::checks::assert_rate_return::<airwindows_dsp::Dual<State>, _>([
         0.5, 1., 0.5, 0., 0.5, 0.5, 0., 0.5, 0.5,
     ]);
 }

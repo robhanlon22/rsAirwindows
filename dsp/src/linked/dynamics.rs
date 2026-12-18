@@ -94,7 +94,8 @@ impl Default for Dynamics2 {
 
 #[derive(Debug)]
 pub struct GateSettings {
-    scale: f64,
+    gate_attack: f64,
+    gate_release: f64,
     threshold: f64,
     fast: f64,
     slow: f64,
@@ -102,10 +103,12 @@ pub struct GateSettings {
 }
 impl Dynamics2 {
     fn gate_gain(&mut self, level: f64, s: &GateSettings) -> f64 {
-        if level > s.gate + s.slow * self.gate {
-            self.gate = (self.gate * s.scale * 3.0 + 3.0) * (0.25 / s.scale);
+        // A threshold that rises as the gate opens makes a steady
+        // above-threshold input repeatedly close and reopen the gate.
+        if level > s.gate {
+            self.gate += (3.0 - self.gate) * s.gate_attack;
         } else {
-            self.gate = (self.gate - s.slow * s.slow).max(0.0);
+            self.gate = (self.gate - s.gate_release).max(0.0);
         }
         if self.gate < 1.0 && s.gate > 0.0 {
             self.gate
@@ -140,7 +143,10 @@ impl Dynamics<4> for Dynamics2 {
         let slow = ((1.0 - f64::from(release)).powf(12.0) / scale - fast * 0.5).clamp(1e-5, 1.0);
         let gate = f64::from(gate).powf(4.0).powf((threshold + 1.0).sqrt());
         GateSettings {
-            scale,
+            // Scale the opening speed while keeping the 44.1 kHz target.
+            // Squaring the slow detector's minimum would take hours to close.
+            gate_attack: 0.25 / scale,
+            gate_release: (slow * slow).max(1e-5 / scale),
             threshold,
             fast: fast.clamp(0.0001, 1.0),
             slow,
@@ -249,5 +255,37 @@ impl Dynamics<4> for Dynamics4 {
             let driven = mixed[i] * s.drive;
             self.shapers[i].apply(driven, clip::soft_saturate(driven)) * s.output
         })
+    }
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+
+    #[test]
+    fn steady_magnitude_above_threshold_holds_the_gate_open() {
+        for rate in [44_100., 192_000.] {
+            let mut processor = Dynamics2::default();
+            let settings = processor.prepare::<2>(rate, &[1., 0., 0., 0.5]);
+            let input = [0.125, -0.03125];
+            for _ in 0..256 {
+                assert_eq!(processor.process(input, &settings), input);
+            }
+        }
+    }
+
+    #[test]
+    fn default_release_closes_the_gate_and_a_louder_signal_reopens_it() {
+        let mut processor = Dynamics2::default();
+        let settings = processor.prepare::<1>(44_100., &[1., 0.5, 0.5, 0.5]);
+        for _ in 0..64 {
+            processor.process([0.125], &settings);
+        }
+        for _ in 0..310_000 {
+            processor.process([0.], &settings);
+        }
+        assert_eq!(processor.process([0.03125], &settings), [0.]);
+        processor.process([0.125], &settings);
+        assert_eq!(processor.process([0.125], &settings), [0.125]);
     }
 }

@@ -22,7 +22,7 @@ impl Default for Channel {
 struct Settings {
     thresholds: [f64; 6],
     frequencies: [f64; 5],
-    speed: f64,
+    steps: [f64; 6],
     wet: f64,
 }
 impl Channel {
@@ -40,12 +40,19 @@ impl Channel {
             bands[5] = low;
             x = 0.0;
             for (i, sample) in bands.into_iter().enumerate() {
-                let frequency = if i == 0 { 1.0 } else { s.frequencies[i - 1] };
                 let level = &mut self.levels[i];
-                *level *= 1.0 - s.speed * frequency;
+                let step = s.steps[i];
+                *level *= 1.0 - step;
                 if sample.abs() >= s.thresholds[i] {
-                    *level += s.speed * 2.0 * frequency;
+                    *level += 2.0 * step;
                 }
+                // Turning off a band must restore unity even at zero Speed.
+                // Keep any excess charge for the next threshold change.
+                *level = if s.thresholds[i] == 0.0 {
+                    level.max(1.0)
+                } else {
+                    noise::flush_tiny(*level)
+                };
                 x += sample * level.min(1.0);
             }
         }
@@ -67,10 +74,18 @@ impl Kernel<8> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let frequencies = pear::frequencies(sample_rate, [0.85, 1.9, 4.1, 6.2, 7.7]);
+        let speed = f64::from(params[6]).powf(3.0) / math::scale(sample_rate);
         let settings = Settings {
             thresholds: std::array::from_fn(|i| (f64::from(params[i]) * 0.25).powf(4.0)),
-            frequencies: pear::frequencies(sample_rate, [0.85, 1.9, 4.1, 6.2, 7.7]),
-            speed: f64::from(params[6]).powf(3.0) / math::scale(sample_rate),
+            frequencies,
+            steps: std::array::from_fn(|i| {
+                if i == 0 {
+                    speed
+                } else {
+                    speed * frequencies[i - 1]
+                }
+            }),
             wet: f64::from(params[7]),
         };
         for (l, r) in left.iter_mut().zip(right) {
@@ -80,6 +95,39 @@ impl Kernel<8> for State {
                 self.channels[1].reduce(y, &settings),
             ];
             [*l, *r] = self.noise.output(frame, precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabling_bands_at_zero_speed_restores_only_their_gains() {
+        let mut state = State::default();
+        let mut left = [0.; 256];
+        let mut right = [0.; 256];
+        for _ in 0..32 {
+            left.fill(0.);
+            right.fill(0.);
+            state.render(Precision::Double, 44_100., &[1.; 8], &mut left, &mut right);
+        }
+        let mut controls = [1.; 8];
+        controls[6] = 0.;
+        for band in 0..6 {
+            controls[band] = 0.;
+            left.fill(0.125);
+            right.fill(-0.25);
+            state.render(Precision::Double, 44_100., &controls, &mut left, &mut right);
+            for channel in &state.channels {
+                for (i, &gain) in channel.levels.iter().enumerate() {
+                    assert_eq!(gain, if i <= band { 1. } else { 0. });
+                }
+            }
+        }
+        for (l, r) in left.into_iter().zip(right) {
+            assert!((l - 0.125).abs() < 1e-12 && (r + 0.25).abs() < 1e-12);
         }
     }
 }

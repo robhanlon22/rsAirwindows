@@ -1,5 +1,6 @@
 //! Checks compiled into each effect's own unit-test executable. These never
 //! introduce a dependency between processor crates.
+pub mod amps;
 pub mod overload;
 pub mod tape;
 
@@ -117,6 +118,48 @@ pub fn assert_desk_rate_return<T: airwindows_dsp::Kernel<0>>(
         }
     }
 }
+
+/// Change the rate long enough to replace the contents of a short delay
+/// or filter. Restore the original rate without resetting the kernel.
+/// AU and VST3 start a new kernel on reconfiguration.
+///
+/// # Panics
+/// Panics on nonfinite output, a missing signal or a late return from
+/// a stage that was inactive at the other rate.
+pub fn assert_rate_return<T: airwindows_dsp::Kernel<N>, const N: usize>(params: [f32; N]) {
+    use airwindows_dsp::Precision;
+    for precision in [Precision::Single, Precision::Double] {
+        for (initial, other) in [
+            (192_000., 44_100.),
+            (192_000., 96_000.),
+            (96_000., 44_100.),
+            (48_000., 192_000.),
+        ] {
+            let mut state = T::default();
+            let mut render = |rate, input: f64| {
+                let mut left = [input; 1024];
+                let mut right = [-input; 1024];
+                state.render(precision, rate, &params, &mut left, &mut right);
+                let mut peak = 0.0_f64;
+                for x in left.iter().chain(&right) {
+                    assert!(x.is_finite(), "{precision:?} at {rate} Hz");
+                    peak = peak.max(x.abs());
+                }
+                peak
+            };
+            assert!(render(initial, 0.125) > 1e-3);
+            for _ in 0..64 {
+                render(other, 0.);
+            }
+            let peak = render(initial, 0.);
+            assert!(
+                peak < 1e-5,
+                "{precision:?} {other} to {initial} Hz returned {peak}"
+            );
+        }
+    }
+}
+
 /// Alternate two short blocks after one stereo impulse. Measure the
 /// second half of the response inside the kernel, before host conversion.
 ///

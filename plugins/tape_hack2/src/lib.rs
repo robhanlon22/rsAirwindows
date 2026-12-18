@@ -42,7 +42,7 @@ impl Kernel<3> for State {
 
 #[test]
 fn wider_averages_do_not_replay_old_audio_after_a_rate_change() {
-    airwindows_validation::checks::tape::assert_rate_return::<State, _>(std::array::from_fn(|i| {
+    airwindows_validation::checks::assert_rate_return::<State, _>(std::array::from_fn(|i| {
         DESCRIPTOR.params[i].default
     }));
 }

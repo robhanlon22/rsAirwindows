@@ -5,9 +5,23 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, convolution::cabinets, filters::sections::AmpUltrasonic, guitar::amp, noise,
+    stages::SilentFrames,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+
+#[test]
+fn preamp_releases_a_single_overload() {
+    airwindows_validation::checks::amps::assert_preamp_decay::<State, _>([1.; 4]);
+}
+
+#[test]
+fn opening_gain_does_not_recall_the_quiet_channel() {
+    airwindows_validation::checks::amps::assert_filter_release::<State>(
+        [0.002, 0.75, 1., 1.],
+        [1., 0.75, 1., 1.],
+    );
+}
 
 struct Settings {
     drives: [(f64, f64); 11],
@@ -15,13 +29,14 @@ struct Settings {
     tone_eq: f64,
     speaker_eq: f64,
     bleed: f64,
-    taps: [usize; 3],
+    taps: [amp::Reflection; 3],
     gain: f64,
     output: f64,
 }
 
 #[derive(Debug, Default)]
 struct Channel {
+    silence: SilentFrames,
     valves: [amp::Valve; 11],
     tone: f64,
     speaker: amp::Speaker,
@@ -31,9 +46,12 @@ struct Channel {
 impl Channel {
     fn power(&mut self, x: f64, random: f64, settings: &Settings) -> f64 {
         let filtered = amp::lowpass(&mut self.tone, x, settings.tone_eq);
-        let mut out =
-            self.speaker
-                .bleed(filtered, settings.speaker_eq, settings.bleed, settings.taps);
+        let mut out = self.speaker.bleed(
+            filtered,
+            settings.speaker_eq,
+            settings.bleed,
+            &settings.taps,
+        );
 
         out += self.speaker.bass(out, settings.speaker_eq) * settings.gain;
         out = amp::saturate(out, settings.output);
@@ -43,7 +61,18 @@ impl Channel {
 
 impl State {
     fn amplify(&mut self, dry: [f64; 2], random: [f64; 2], settings: &Settings) -> [f64; 2] {
-        let mut frame = self.ultrasonic.stage(0, dry);
+        for (channel, input) in self.channels.iter_mut().zip(dry) {
+            if let Some(decay) = amp::Decay::after_quiet(
+                &mut channel.silence,
+                input,
+                settings.eq.min(settings.speaker_eq).min(settings.tone_eq),
+            ) {
+                decay.valves(&mut channel.valves, settings.eq);
+                channel.tone *= decay.feedback(settings.tone_eq);
+                channel.speaker.release(decay, settings.speaker_eq);
+            }
+        }
+        let mut frame = self.ultrasonic.stage(0, amp::preamp_input(dry));
         for (x, channel) in frame.iter_mut().zip(&mut self.channels) {
             *x = channel.valves[0].process(*x, settings.drives[0], settings.eq, |v| {
                 amp::saturate(v, 1.0)
@@ -80,6 +109,7 @@ struct State {
 impl Kernel<4> for State {
     fn reset(&mut self) {
         for channel in &mut self.channels {
+            channel.silence = SilentFrames::default();
             channel.valves = Default::default();
             channel.tone = 0.;
             channel.speaker = Default::default();

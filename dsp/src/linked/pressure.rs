@@ -8,9 +8,17 @@ pub struct Envelope {
 }
 
 impl Envelope {
+    const INITIAL_SPEED: f64 = 10000.;
+
     pub fn track(&mut self, power: f64, threshold: f64, release: f64, fastest: f64) -> f64 {
         let target = (power > threshold).then(|| (threshold / power).max(threshold));
-        self.follow(power, target, release, fastest)
+        self.follow(power, target, release, fastest);
+        // With fixed controls this converges to power * release + fastest.
+        // Allow twice full scale at Pressure's maximum 20x makeup. The
+        // moving thresholds in BlockParty and PurestSquish use follow directly.
+        let longest = (40. * release + fastest).max(Self::INITIAL_SPEED);
+        self.speed = self.speed.min(longest);
+        self.gain
     }
 
     pub(super) fn gain(&self) -> f64 {
@@ -31,7 +39,9 @@ impl Envelope {
         // At high sample rates and maximum Speed, the target can be below one
         // sample. Negative smoothing weights then amplify previous gain errors.
         let next = speed * (speed - 1.0) + power * release + fastest;
-        self.speed = (next / speed).max(1.0);
+        // One peak can increase this duration by orders of magnitude.
+        // The original release can only remove one frame per update.
+        self.speed = (next / speed).clamp(1., speed + Self::INITIAL_SPEED);
         self.gain
     }
 
@@ -71,7 +81,7 @@ impl Envelope {
 impl Default for Envelope {
     fn default() -> Self {
         Self {
-            speed: 10000.0,
+            speed: Self::INITIAL_SPEED,
             gain: 1.0,
         }
     }
@@ -213,5 +223,39 @@ impl Dynamics<2> for Pressure6 {
                 .sin();
             x * (1.0 - s.wet * 1.1) + wet * s.wet
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Envelope;
+
+    #[test]
+    fn one_peak_cannot_freeze_either_gain_detector() {
+        let mut active = Envelope::default();
+        for _ in 0..16384 {
+            active.track(0.3125, 0.05, 56., 56_f64.sqrt());
+        }
+        let mut other = active;
+        active.track(20., 0.05, 112590., 112590_f64.sqrt());
+        assert!(active.speed <= other.speed + Envelope::INITIAL_SPEED);
+        for _ in 0..32768 {
+            active.track(0., 0.05, 56., 56_f64.sqrt());
+            other.track(0., 0.05, 56., 56_f64.sqrt());
+        }
+        assert!(active.gain() > 0.999999);
+        assert_eq!(active.gain(), other.gain());
+    }
+
+    #[test]
+    fn sustained_overload_cannot_stop_the_release_after_a_speed_change() {
+        let mut detector = Envelope::default();
+        for _ in 0..132 {
+            detector.track(f64::from(f32::MAX).powi(2), 0.001, 33000., 33000_f64.sqrt());
+        }
+        for _ in 0..32768 {
+            detector.track(0., 0.001, 1., 1.);
+        }
+        assert_eq!(detector.gain(), 1.);
     }
 }

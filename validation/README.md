@@ -83,7 +83,17 @@ Each processor receives asymmetric impulses, two tones per channel and a silent 
 
 The [shared rate list](src/lib.rs) also drives the Rust comparison and the two native hosts. Regenerate old reference files with `make-reference`. The comparator checks the number and order of the rates before accepting a run.
 
-Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. PitchDelay and TapeDelay2 use maximum Time and Regen at 0.9 to catch the second repeat. Pitch and Flutter stay centered. The fixed GlitchShifter and TripleSpread settings force the pitch readers to switch within 3,200 frames, while the tone is still playing. Most cases last 4,463 frames.
+Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. PitchDelay and TapeDelay2 use maximum Time and Regen at 0.9 to catch the second repeat. Pitch and Flutter stay centered. The fixed GlitchShifter and TripleSpread settings force the pitch readers to switch within 3,200 frames, while the input tone continues. Most cases last 4,463 frames.
+
+The [amp probes](src/reference.rs) follow the nine ordinary blocks. Both channels use the same amplitude with opposite signs.
+
+| Rate | Processors | Stimulus |
+| --- | --- | --- |
+| 48 kHz | Six amps with Dry/Wet | Set all controls to zero for 132 frames at 256. Raise Output and Dry/Wet to full for 1,024 zeros. |
+| 96 kHz | BigAmp, MidAmp, LilAmp, FireAmp and LeadAmp | Set Output to 0.002, Gain and Tone to 0.75 and Dry/Wet to full. After 8,192 frames at 0.5 and 32,768 zeros, raise Output for 1,024 zeros. |
+| 132.3 kHz | Same five | Start at Tone 0.00035 and Gain 0.75 in the first three, or Gain 0.003 and Tone 0.75 in the last two. Use full Output and Dry/Wet. Follow 8,192 frames at 0.5 with 32,768 at 1e−20. Open all controls for 1,024 more frames at that level. |
+| 192 kHz | BigAmp, MidAmp and LilAmp | Set Tone to 0.00004 with the other controls full. Send an impulse at 256 and 32,768 zeros. Open Tone for 1,024 more zeros. |
+| 192 kHz | FireAmp, LeadAmp, GrindAmp and CrickBass | Send an impulse at 1e12 and 8,192 zeros with the first two controls at 0.5. Where present, set Output to 0.8 and Dry/Wet to full. |
 
 Three 48 kHz cases change controls after an impulse. All indices start at zero and the controls use normalized values.
 
@@ -202,6 +212,10 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ButterComp, ButterComp2, CStrip and CStrip2 | Give each polarity a minimum target of 0.5 before computing its reciprocal square. |
 | Dynamics and DynamicsMono | Bound each stored gain at four and keep detector targets at or above `1e-30`. Count quiet samples before adding input noise. After 2,048 consecutive quiet samples, release the inactive gain as well. Give the first positive input a hold of at least one frame. |
 | Dynamics, DynamicsMono, CStrip, PointyGuitar and PunchyGuitar | Let the gate hold count down to one between the opening and retrigger thresholds. Resume the full hold if the signal crosses the opening threshold during the fade. |
+| Dynamics2 and Dynamics2Mono | Compare the input to a fixed gate threshold. Use a target of 3 at all rates and scale the attack coefficient. Keep the closing step at or above 0.00001 divided by the sample rate relative to 44.1 kHz. |
+| DeNoise | Restore each disabled band to at least unity before the gain is applied. Clear enabled gains below 1.18e−23. Keep the shared envelope updates across all nine passes. |
+| SoftGate and SoftGateMono | Let the output filter discharge as its coefficient approaches zero. Keep the original detector and mix. |
+| Pressure4, Pressure4Mono, Pressure5, VariMu, Pop, Thunder, BlockParty and PurestSquish | Keep each smoothing duration at least one sample. Limit its growth to 10,000 samples per update. For fixed thresholds, also bound it by the larger of 10,000 and 40 times the release factor plus its shortest duration. |
 | Dynamics3, Dynamics4 and their mono versions | Start the detector at unity so the first sample reaches the mix. |
 | Dynamics3, ConsoleX3 and their mono versions | Run the release with zero detector input while the compressor is bypassed, until the envelope and interpolation history have drained. Lower the input noise floor before inverse compression. |
 | Dynamics3Mono | Use the magnitude of the driven sample for the detector, preserving the signed sample in the signal path. |
@@ -259,7 +273,12 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | kPlate140 and kPlate240 | Use the same two host windows and active lap for predelay and bass as in the halls. Bound the bias rebound at 63.96875 and clear tiny bias values. This allows at least 1/2,048 of the retained bias to decay per step. |
 | GalacticVibe, Galactic, Galactic3, MatrixVerb and Reverb | Round the modulation offset down before adding the write cursor. The interpolation weights still use the original fraction. |
 | ChorusEnsemble | Limit the four read heads to the most recent write when Range is short. |
-| BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp, MidAmp, Doublelay and StereoDoubler | Interpolate only the effect return. Keep the original input blend before the cabinet and apply Output to both branches. Add the dry contribution before final dither. |
+| BigAmp, MidAmp, FireAmp, LeadAmp and CrickBass | Use two fixed delays for each speaker tap, weighted by how often the original read each age. The 129-step cursor and 128-frame mirror used to repeat one sample and skip another. Keep the combo path in CrickBass unchanged. |
+| BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp, MidAmp, Doublelay and StereoDoubler | Interpolate only the effect return. Blend the input before the cabinet and apply Output to both branches. Add the dry contribution before final dither. |
+| BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp and MidAmp | On the dry branch entering the cabinet, ease magnitudes above 2 toward 2.5 before applying the Dry/Wet weights. Preserve the final dry contribution. |
+| BigAmp, MidAmp, LilAmp, CrickBass, GrindAmp and LeadAmp | Before the first ultrasonic filter, ease magnitudes above 8 toward 16. Where present, the dry branch bypasses this curve. |
+| BigAmp, MidAmp, LilAmp, CrickBass, GrindAmp, LeadAmp and FireAmp | Match the Rust ultrasonic bank. When a delay pair exceeds 64 in magnitude, rescale both values together on that channel, leaving the current output intact. |
+| BigAmp, MidAmp, LilAmp, FireAmp and LeadAmp | Match the existing release in the preamp, tone and speaker filters. Extra damping tapers to zero at a coefficient of 0.00002. If feedback rounds to unity, decay by 1/128 per sample. After 2,048 consecutive inputs below 1/1,024 in magnitude on one channel, apply additional damping to its filters with base coefficients below 1/512. The damping falls to zero quadratically at either threshold. |
 | SampleUndelay | Read the dry reference at 50 ms from the backward-writing AU buffer. Use the full 100 ms plus 100 samples and one fractional neighbor at 192 kHz. Calculate delay directly from the sample rate. |
 | GlitchShifter and TripleSpread | Record into the original forward arrays. Find crossings directly in the audio and score three previous outputs at the current pitch. Rust keeps timestamps instead. Widen the tap sums and soften overload above full scale. GlitchShifter tunes Note in equal semitones and multiplies by the Trim ratio. |
 | Chorus, ChorusEnsemble, Doublelay, Ensemble, GlitchShifter, StereoChorus, StereoDoubler, TripleSpread and Vibrato | Apply the same decay to both alternating accumulators. Rust uses their symmetry to store one value per channel. The maximum filter gain is eight at Nyquist. |

@@ -3,41 +3,11 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, linked::podcast, math, noise};
+use airwindows_dsp::{Kernel, Precision, delay::History, linked::podcast, math, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-struct Stage {
-    history: [[f64; 2]; 101],
-    cursor: usize,
-    compressor: podcast::Stage,
-}
-impl Default for Stage {
-    fn default() -> Self {
-        // The longest delay is 23 samples at 44.1 kHz, 100 at 192 kHz.
-        Self {
-            history: [[0.0; 2]; 101],
-            cursor: 1,
-            compressor: Default::default(),
-        }
-    }
-}
-impl Stage {
-    fn allpass(&mut self, frame: [f64; 2], delay: usize) -> [f64; 2] {
-        const GOLDEN: f64 = 0.6180339887498949;
-        let next = self
-            .cursor
-            .checked_sub(1)
-            .filter(|index| *index <= delay)
-            .unwrap_or(delay);
-        self.history[self.cursor] =
-            std::array::from_fn(|i| frame[i] - self.history[next][i] * GOLDEN);
-        let output =
-            std::array::from_fn(|i| self.history[self.cursor][i] * GOLDEN + self.history[next][i]);
-        self.cursor = next;
-        output
-    }
-}
+const GOLDEN: f64 = 0.6180339887498949;
 
 // The original output clipper never stores a new previous sample, so
 // every overload folds directly to the fixed inner level.
@@ -51,16 +21,15 @@ fn fold_peak(x: f64) -> f64 {
 
 #[derive(Default)]
 struct State {
-    stages: [Stage; 5],
+    // At 192 kHz, the longest delay is 100 frames.
+    history: History<[[f64; 2]; 5], 100>,
+    compressors: [podcast::Stage; 5],
     noise: noise::Stereo,
 }
 impl Kernel<1> for State {
     fn reset(&mut self) {
-        for stage in &mut self.stages {
-            stage.history.fill([0.; 2]);
-            stage.cursor = 1;
-            stage.compressor = podcast::Stage::default();
-        }
+        self.history.reset();
+        self.compressors = Default::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -80,10 +49,14 @@ impl Kernel<1> for State {
         let delays = [23.0, 19.0, 17.0, 13.0, 11.0].map(|n| (n * overallscale) as usize);
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.input(*l, *r);
-            for ((stage, delay), speed) in self.stages.iter_mut().zip(delays).zip(speeds) {
-                let shifted = stage.allpass(frame, delay);
-                frame = stage.compressor.process(shifted, speed, compress);
+            let mut sends = [[0.; 2]; 5];
+            for (i, stage) in self.compressors.iter_mut().enumerate() {
+                let delayed = self.history.at(delays[i] - 1)[i];
+                sends[i] = std::array::from_fn(|ch| frame[ch] - delayed[ch] * GOLDEN);
+                let shifted = std::array::from_fn(|ch| sends[i][ch] * GOLDEN + delayed[ch]);
+                frame = stage.process(shifted, speeds[i], compress);
             }
+            self.history.push(sends);
             [*l, *r] = self
                 .noise
                 .output(frame.map(|x| fold_peak(x / compress)), precision);
@@ -120,4 +93,9 @@ mod tests {
             right[4095]
         );
     }
+}
+
+#[test]
+fn changing_the_sample_rate_cannot_restore_old_audio() {
+    airwindows_validation::checks::assert_rate_return::<State, _>([0.]);
 }

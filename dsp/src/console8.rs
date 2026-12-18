@@ -137,23 +137,17 @@ pub struct Curvature {
 impl Curvature {
     #[inline]
     pub fn shape(&mut self, input: f64, stride: usize, response: Response) -> f64 {
-        // Shift only the taps used at this rate. The intervening samples
-        // remain in place if a later block switches back to a higher rate.
-        match stride {
-            1 => self.history.copy_within(0..8, 1),
-            2 => {
-                for tap in [8, 6, 4, 2] {
-                    self.history[tap] = self.history[tap - 2];
-                }
-            }
-            _ => {
-                self.history[8] = self.history[4];
-                self.history[4] = self.history[0];
-            }
-        }
+        // Keep one timeline. A rate change selects different ages without
+        // bringing back samples from the last block at that rate.
+        self.history.copy_within(..8, 1);
         self.history[0] = input;
-        let middle = self.history[4];
-        let oldest = self.history[8];
+        let interval = match stride {
+            1 => 4,
+            2 => 2,
+            _ => 1,
+        };
+        let middle = self.history[interval];
+        let oldest = self.history[interval * 2];
         let curvature = input - middle - (middle - oldest);
         let (threshold, weight) = match response {
             Response::Channel => (0.91416342, 0.08583658),
@@ -221,34 +215,21 @@ mod tests {
     }
 
     #[test]
-    fn rate_changes_preserve_inactive_taps() {
-        let mut input = Input::default();
-        input.prepare(132_300.0, 0.5);
-        assert_eq!(input.stride, 1);
-        for i in 1..=9 {
-            input
-                .left
-                .curvature
-                .shape(f64::from(i), input.stride, Response::Channel);
+    fn rate_changes_read_the_recent_signal_at_the_new_spacing() {
+        let mut filter = Curvature::default();
+        for (i, rate) in [192000., 44100., 88200., 192000.]
+            .into_iter()
+            .cycle()
+            .take(36)
+            .enumerate()
+        {
+            let y = filter.shape(i as f64, stride(rate), Response::Hype);
+            if i >= 8 {
+                let age = 8 / stride(rate);
+                // With a linear ramp the second difference is zero.
+                assert_eq!(y, (i - age) as f64);
+            }
         }
-        input.prepare(88_200.0, 0.5);
-        input
-            .left
-            .curvature
-            .shape(10.0, input.stride, Response::Channel);
-        assert_eq!(
-            input.left.curvature.history,
-            [10.0, 8.0, 9.0, 6.0, 7.0, 4.0, 5.0, 2.0, 3.0]
-        );
-        input.prepare(44_100.0, 0.5);
-        input
-            .left
-            .curvature
-            .shape(11.0, input.stride, Response::Channel);
-        assert_eq!(
-            input.left.curvature.history,
-            [11.0, 8.0, 9.0, 6.0, 10.0, 4.0, 5.0, 2.0, 7.0]
-        );
     }
 
     #[test]

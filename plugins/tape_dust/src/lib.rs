@@ -7,29 +7,11 @@ use airwindows_dsp::{Kernel, Precision, math, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
-    fp_flip: bool,
-    b_l: [f64; 11],
-    f_l: [f64; 11],
-    b_r: [f64; 11],
-    f_r: [f64; 11],
     random: noise::Random,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            noise: noise::Stereo::default(),
-            fp_flip: true,
-            b_l: [0.0; 11],
-            f_l: [0.0; 11],
-            b_r: [0.0; 11],
-            f_r: [0.0; 11],
-            random: noise::Random::new(),
-        }
-    }
+    positive: bool,
 }
 
 impl Kernel<2> for State {
@@ -41,71 +23,40 @@ impl Kernel<2> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_dust, control_dry_wet] = params;
-        let r_range = f64::powf(f64::from(control_dust), 2.0) * 5.0;
-        let xfuzz: f64 = r_range * 0.002;
-        let r_offset: f64 = r_range * 0.4 + 1.0;
-        let mut r_depth_l: f64;
-        let mut r_depth_r: f64;
-        let mut gain_l: f64;
-        let mut gain_r: f64;
-        let wet = f64::from(control_dry_wet);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*left_sample, *right_sample);
-            let [mut input_sample_l, mut input_sample_r] = dry;
-            {
-                let mut count: i32 = 9;
-                while count < 0 {
-                    self.b_l[(count + 1) as usize] = self.b_l[count as usize];
-                    self.b_r[(count + 1) as usize] = self.b_r[count as usize];
-                    count -= 1;
-                }
-            }
-            self.b_l[0] = input_sample_l;
-            self.b_r[0] = input_sample_r;
-            input_sample_l = f64::from(self.random.next_int()) / 2147483647.0;
-            input_sample_r = f64::from(self.random.next_int()) / 2147483647.0;
-            gain_l = {
-                r_depth_l = input_sample_l * r_range + r_offset;
-                r_depth_l
-            };
-            gain_r = {
-                r_depth_r = input_sample_r * r_range + r_offset;
-                r_depth_r
-            };
-            input_sample_l *= (1.0 - f64::abs(self.b_l[0] - self.b_l[1])) * xfuzz;
-            input_sample_r *= (1.0 - f64::abs(self.b_r[0] - self.b_r[1])) * xfuzz;
-            if self.fp_flip {
-                input_sample_l = -input_sample_l;
-                input_sample_r = -input_sample_r;
-            }
-            self.fp_flip = !self.fp_flip;
-            {
-                let mut count: i32 = 0;
-                while count < 9 {
-                    if gain_l > 1.0 {
-                        self.f_l[count as usize] = 1.0;
-                        gain_l -= 1.0;
-                    } else {
-                        self.f_l[count as usize] = gain_l;
-                        gain_l = 0.0;
-                    }
-                    if gain_r > 1.0 {
-                        self.f_r[count as usize] = 1.0;
-                        gain_r -= 1.0;
-                    } else {
-                        self.f_r[count as usize] = gain_r;
-                        gain_r = 0.0;
-                    }
-                    self.f_l[count as usize] /= r_depth_l;
-                    self.f_r[count as usize] /= r_depth_r;
-                    input_sample_l += self.b_l[count as usize] * self.f_l[count as usize];
-                    input_sample_r += self.b_r[count as usize] * self.f_r[count as usize];
-                    count += 1;
-                }
-            }
-            let mixed = math::mix(dry, [input_sample_l, input_sample_r], wet);
-            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
+        let [dust, wet] = params.map(f64::from);
+        let range = dust.powf(2.0) * 5.0;
+        let offset = range * 0.4 + 1.0;
+        let fuzz = range * 0.002;
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            // The original shift loop never runs, so only the current
+            // sample contributes. TapeDustFix adds the missing history.
+            let processed = dry.map(|sample| {
+                let random = f64::from(self.random.next_int()) / 2_147_483_647.0;
+                let depth = random * range + offset;
+                let grain = random * ((1.0 - sample.abs()) * fuzz);
+                let signed = if self.positive { grain } else { -grain };
+                signed + sample * (1.0 / depth)
+            });
+            self.positive = !self.positive;
+            [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::State;
+    use airwindows_dsp::{Kernel, Precision};
+
+    #[test]
+    fn changing_the_previous_input_leaves_the_current_sample_alone() {
+        let process = |first| {
+            let mut left = [first, 0.25];
+            let mut right = [-first, -0.125];
+            State::default().render(Precision::Double, 44100., &[1., 1.], &mut left, &mut right);
+            [left[1], right[1]]
+        };
+        assert_eq!(process(0.75), process(-0.25));
     }
 }

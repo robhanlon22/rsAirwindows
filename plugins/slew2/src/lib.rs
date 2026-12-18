@@ -3,11 +3,9 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise};
+use airwindows_dsp::{Kernel, Precision, antialias, noise, slew};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
-
-use airwindows_dsp::slew;
 
 #[derive(Default)]
 struct State {
@@ -17,33 +15,18 @@ struct State {
 
 #[derive(Default)]
 struct Channel {
-    history: [f64; 3],
-    correction: [f64; 2],
+    residual: antialias::Residual,
     previous: f64,
 }
 
 impl Channel {
-    fn halfway(&mut self, input: f64) -> f64 {
-        let [a, b, c] = self.history;
-        self.history = [input, a, b];
-        (input + a + (-b + c) * 0.041421356237309505) / 2.0
-    }
-
-    fn antialias(&mut self, phase: usize, difference: f64) -> f64 {
-        const DECAY: f64 = 0.915965594177219;
-        self.correction[phase] = self.correction[phase] * DECAY + difference;
-        self.correction[1 - phase] = self.correction[1 - phase] * DECAY - difference;
-        self.correction[phase] * DECAY
-    }
-
     fn process(&mut self, input: f64, threshold: f64) -> f64 {
         // The reference compares the midpoint with its own dry copy.
         // It advances the antialias filter with zero error, then limits
         // only the second half of the step.
-        let midpoint = self.halfway(input);
-        let half = self.antialias(0, 0.0);
+        let midpoint = self.residual.midpoint(input);
         let limited = slew::limit(input, midpoint, input - midpoint, threshold);
-        let full = self.antialias(1, limited - input);
+        let [half, full] = self.residual.full_step(limited - input);
         let output = input + (full + half + self.previous) / 0.734;
         self.previous = full / 2.0;
         output

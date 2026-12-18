@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     bass::resonance::discharge,
-    convolution::{Tap, cabinets},
+    convolution::{StereoHistory, Tap, cabinets},
     math, noise, resample, sag,
 };
 use metadata::MODES;
@@ -24,37 +24,7 @@ const SPEAKERS: [&[Tap]; 6] = [
 
 const MAX_TAPS: usize = cabinets::LARGE_COMBO.len();
 
-// Store the 87 stereo frames in delay order. The tap coefficients are
-// shared, but each side uses its own level and summation order.
-struct Cabinet {
-    samples: [[f64; 2]; 2 * MAX_TAPS],
-    newest: usize,
-}
-
-impl Default for Cabinet {
-    fn default() -> Self {
-        Self {
-            samples: [[0.; 2]; 2 * MAX_TAPS],
-            newest: 0,
-        }
-    }
-}
-
-impl Cabinet {
-    fn convolve(&mut self, input: [f64; 2], level: [f64; 2], response: &[Tap]) -> [f64; 2] {
-        debug_assert!(response.len() <= MAX_TAPS);
-        let mut output = [0.0; 2];
-        for (&[left, right], &tap) in self.samples[self.newest..].iter().zip(response) {
-            output[0] += left * tap.gain(level[0]);
-            output[1] += right * tap.gain(level[1]);
-        }
-        // Mirror the input so the next set of taps stays contiguous across wrap.
-        self.newest = self.newest.checked_sub(1).unwrap_or(MAX_TAPS - 1);
-        self.samples[self.newest] = input;
-        self.samples[self.newest + MAX_TAPS] = input;
-        output
-    }
-}
+type Cabinet = StereoHistory<MAX_TAPS>;
 
 struct Drive {
     midpoint: f64,

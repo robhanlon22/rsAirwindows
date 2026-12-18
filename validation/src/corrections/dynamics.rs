@@ -8,6 +8,17 @@ pub(super) fn applies(name: &str) -> bool {
         name,
         "Dynamics"
             | "DynamicsMono"
+            | "Pressure4"
+            | "Pressure4Mono"
+            | "Pressure5"
+            | "VariMu"
+            | "Thunder"
+            | "Pop"
+            | "PurestSquish"
+            | "BlockParty"
+            | "Dynamics2"
+            | "Dynamics2Mono"
+            | "DeNoise"
             | "CStrip"
             | "Pop3"
             | "Pop3Mono"
@@ -34,6 +45,28 @@ pub(super) fn applies(name: &str) -> bool {
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
+        "Dynamics2" | "Dynamics2Mono" => {
+            replace(
+                name,
+                source,
+                "gate+(sloRez*bezGate)) bezGate = ((bezGate*overallscale*3.0)+3.0)*(0.25/overallscale);",
+                1,
+                "gate) bezGate += (3.0-bezGate)*(0.25/overallscale);",
+            )?;
+            replace(
+                name,
+                source,
+                "bezGate-(sloRez*sloRez)",
+                1,
+                "bezGate-fmax(sloRez*sloRez,0.00001/overallscale)",
+            )
+        }
+        "DeNoise" => denoise(source),
+        "Pressure4" | "Pressure4Mono" | "Pressure5" | "Thunder" => {
+            pressure(name, source, &[""], "AB")
+        }
+        "VariMu" | "Pop" => pressure(name, source, &["L", "R"], "AB"),
+        "PurestSquish" | "BlockParty" => pressure(name, source, &["L", "R"], "ABCDE"),
         "Dynamics" | "DynamicsMono" | "CStrip" | "PointyGuitar" | "PunchyGuitar" => {
             let channels: &[&str] = if name == "DynamicsMono" {
                 &[""]
@@ -88,6 +121,40 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+fn denoise(source: &mut String) -> io::Result<()> {
+    let name = "DeNoise";
+    let marker = "double wet = H;";
+    replace(
+        name,
+        source,
+        marker,
+        1,
+        "double wet = H;
+         auto bandGain = [](double& level, double threshold) {
+             if (threshold == 0.0) level = fmax(level, 1.0);
+             else if (level < 1.18e-23) level = 0.0;
+             return fmin(level, 1.0);
+         };",
+    )?;
+    for ch in ['L', 'R'] {
+        for band in ["top", "pearA", "pearB", "pearC", "pearD", "pearE"] {
+            let level = if band == "top" {
+                format!("topLevl{ch}")
+            } else {
+                format!("{band}[levl{ch}]")
+            };
+            replace(
+                name,
+                source,
+                &format!("fmin({level},1.0)"),
+                1,
+                &format!("bandGain({level},{band}Thresh)"),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 // Check the level separately from the threshold used to calculate
@@ -474,4 +541,25 @@ fn recover(
         1,
         &format!("{last} {state}.update({gain},{peak},{maximum}{room});"),
     )
+}
+
+fn pressure(name: &str, source: &mut String, channels: &[&str], banks: &str) -> io::Result<()> {
+    for ch in channels {
+        for bank in banks.chars() {
+            let speed = format!("muSpeed{bank}{ch}");
+            let step = format!("muNewSpeed{ch} / {speed}");
+            let mut upper = format!("({speed}+10000.)");
+            if !matches!(name, "PurestSquish" | "BlockParty") {
+                upper = format!("fmin({upper},fmax(10000.,40.*release+fastest))");
+            }
+            replace(
+                name,
+                source,
+                &format!("{speed} = {step};"),
+                1,
+                &format!("{speed} = fmax(1.,fmin({step},{upper}));"),
+            )?;
+        }
+    }
+    Ok(())
 }

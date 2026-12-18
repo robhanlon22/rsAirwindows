@@ -10,6 +10,11 @@ use airwindows_dsp::{
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
+#[test]
+fn preamp_releases_a_single_overload() {
+    airwindows_validation::checks::amps::assert_preamp_decay::<State, _>([1.; 2]);
+}
+
 #[derive(Debug, Default)]
 struct State {
     bass: amp::Bass,
@@ -32,7 +37,7 @@ impl State {
     ) -> [f64; 2] {
         let mut low = amp::Bias::default();
         let mut high = amp::Bias::default();
-        let [l, r] = self.ultrasonic.stage(0, input);
+        let [l, r] = self.ultrasonic.stage(0, amp::preamp_input(input));
         let l = self.bass.input(l, &mut low, bass.trim);
         let r = self.combo.input(r, &mut high, combo);
         let [l, r] = self.ultrasonic.stage(1, [l, r]);

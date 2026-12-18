@@ -6,6 +6,26 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Pressure4, Pressure4Mono, Pressure5 and VariMu** could stay quiet after a peak during a Speed change. Where the gain detectors alternate, every other sample could come back at a different level, adding a second pitch to a steady tone. A single peak can no longer set an arbitrarily long recovery time. The same fix protects **Thunder, Pop, BlockParty and PurestSquish** after extreme overloads.
+
+- **Dynamics2 and Dynamics2Mono** could chop up a steady signal above the gate threshold. At high sample rates the gate could also stay partly closed. It now opens fully and closes within seven seconds below threshold, even with Attack and Release at their defaults. Check levels when reopening sessions that used the gate.
+
+- **DeNoise** could stay muted when you turned down a band after it closed, especially at zero Speed. Setting a band threshold to zero now restores its full level immediately.
+
+- **SoftGate and SoftGateMono** could leave a DC offset after a quiet signal faded out. The filter now releases its last sample as the gate closes.
+
+- **Slew2, Density2, MultiBandDistortion and DeNoise** now clear tiny residual values that could persist during quiet passages.
+
+- **TapeDust and TapeDustFix** use less processing time. TapeDust still varies the level of the current sample. TapeDustFix still blends earlier samples into the output.
+
+- **BigAmp, MidAmp, FireAmp, LeadAmp and CrickBass** could add a faint extra pitch to a sustained tone. The speaker reflections now stay at fixed delays. In CrickBass this change affects only the bass amp on the left input.
+
+- **BigAmp, MidAmp, LilAmp, FireAmp, LeadAmp and GrindAmp** could burst into noise after an overload, even if you had Output and Dry/Wet at zero while the signal was loud. Raising both controls could reveal the overload stored in the cabinet. The cabinet now softens the dry feed above about +6 dBFS before blending it with the amp. The dry signal at the output keeps its original level.
+
+- **BigAmp, MidAmp, LilAmp, CrickBass, GrindAmp and LeadAmp** could keep ringing after an extreme overload. The preamp now softens its input above about +18 dBFS. This also reduces the burst when opening Tone after an overload in BigAmp, MidAmp and LilAmp.
+
+- **BigAmp, MidAmp, LilAmp, FireAmp and LeadAmp** could bring back old audio after the input fell quiet. This could happen when raising Tone, raising Output on models with speaker reflections, or raising Gain in FireAmp and LeadAmp. Each channel now lets its slowest filters discharge after the first 2,048 quiet frames.
+
 - **Desk, Desk4, TransDesk and TubeDesk** could build up a DC offset on repeated ramps. The signal could stay loud after the input stopped. In Desk4, turning Overdrive down could expose the offset as a sudden burst. The console stage now releases the excess as the input falls. Check levels in existing sessions, especially with Hi Choke turned up.
 
 - **Desk4** could send two large spikes through the next quieter signal after an overload with Hi Choke low. The delayed correction now tapers off for extreme changes between samples. The output still allows peaks above full scale.
@@ -393,6 +413,8 @@ The [three variants](README.md#fork-variants) bring the catalog to 570 standalon
 Twelve reverbs now advance the right ZA and ZB delays once each. The fifth stage previously advanced ZB twice and left ZA stationary. This affects **kAlienSpaceship, kBeyond, kCathedral4, kCathedral5, kCyberCity, kGuitarHall2, kRockstar, kRockstar2, kStation, kWoodRoom, VerbSixes and VerbSevens**.
 
 ### DSP maintenance
+
+- **Direct Rust processing** could bring back audio when a sample-rate change reactivated a filter or a longer delay. The affected processors include BussColors4, PeaksOnly, PodcastDeluxe, Pop, Sweeten, Distortion, ConsoleMCChannel, MidBump, ConsoleR, Hype and the Console8 inputs. The Mac plug-ins already reset on reconfiguration.
 
 - **TapeHack2, ToTape9, ToTape9Mono and the ConsoleH and ConsoleX2 series** now share smaller moving averages. Direct Rust callers that lower the sample rate and then raise it without resetting could hear a brief return of old audio. The AU and VST3 adapters already start with fresh histories when the rate changes.
 
