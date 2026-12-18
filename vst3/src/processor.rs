@@ -15,8 +15,8 @@ use vst3::Steinberg::Vst::{
     kInfiniteTail,
 };
 use vst3::Steinberg::{
-    FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, kInvalidArgument, kNotImplemented,
-    kResultFalse, kResultOk, kResultTrue, tresult,
+    FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, int32, kInvalidArgument, kNotImplemented,
+    kResultFalse, kResultOk, kResultTrue, tresult, uint32,
 };
 use vst3::{Class, ComRef};
 
@@ -85,7 +85,7 @@ impl IPluginBaseTrait for Processor {
 }
 
 fn valid_bus(media: MediaType, dir: BusDirection, index: i32) -> bool {
-    media == MediaTypes_::kAudio as i32
+    media == MediaTypes_::kAudio as int32
         && index == 0
         && matches!(
             dir as BusDirections,
@@ -125,13 +125,13 @@ impl IComponentTrait for Processor {
             mediaType: media,
             direction: dir,
             channelCount: 2,
-            name: wide(if dir == BusDirections_::kInput as i32 {
+            name: wide(if dir == BusDirections_::kInput as int32 {
                 "Input"
             } else {
                 "Output"
             }),
             busType: BusTypes_::kMain as BusType,
-            flags: BusInfo_::BusFlags_::kDefaultActive,
+            flags: BusInfo_::BusFlags_::kDefaultActive as uint32,
         };
         // SAFETY: The host provides storage for one BusInfo.
         unsafe { out.write(bus) };
@@ -156,7 +156,7 @@ impl IComponentTrait for Processor {
             return kResultFalse;
         };
         let buses = engine.buses.get_or_insert_default();
-        if dir == BusDirections_::kInput as i32 {
+        if dir == BusDirections_::kInput as int32 {
             buses.input = active != 0;
         } else {
             buses.output = active != 0;
@@ -214,7 +214,7 @@ impl IAudioProcessorTrait for Processor {
         index: i32,
         out: *mut SpeakerArrangement,
     ) -> tresult {
-        if !valid_bus(MediaTypes_::kAudio as i32, dir, index) || out.is_null() {
+        if !valid_bus(MediaTypes_::kAudio as int32, dir, index) || out.is_null() {
             return kInvalidArgument;
         }
         // SAFETY: The host provides storage for one arrangement.
@@ -500,8 +500,8 @@ mod tests {
         let state = processor.presets.latest();
         state.set(state.bypass_id(), 1.0);
         let mut setup = ProcessSetup {
-            processMode: ProcessModes_::kRealtime as i32,
-            symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
+            processMode: ProcessModes_::kRealtime as int32,
+            symbolicSampleSize: SymbolicSampleSizes_::kSample32 as int32,
             maxSamplesPerBlock: 4,
             sampleRate: 48_000.0,
         };
@@ -519,7 +519,7 @@ mod tests {
         let mut output = input;
         let mut data = ProcessData {
             processMode: setup.processMode,
-            symbolicSampleSize: SymbolicSampleSizes_::kSample64 as i32,
+            symbolicSampleSize: SymbolicSampleSizes_::kSample64 as int32,
             numSamples: 4,
             numInputs: 1,
             numOutputs: 1,
@@ -531,9 +531,9 @@ mod tests {
             outputEvents: null_mut(),
             processContext: null_mut(),
         };
-        let audio = MediaTypes_::kAudio as i32;
-        let ins = BusDirections_::kInput as i32;
-        let outs = BusDirections_::kOutput as i32;
+        let audio = MediaTypes_::kAudio as int32;
+        let ins = BusDirections_::kInput as int32;
+        let outs = BusDirections_::kOutput as int32;
         // SAFETY: Both buses share live in-place f64 storage matching ProcessData.
         // The disabled input can be omitted, and a flush has no audio channels.
         unsafe {

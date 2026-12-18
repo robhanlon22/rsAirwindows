@@ -5,12 +5,25 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <climits>
 #include <limits>
 #include <math.h>
 #include <memory>
 #include <set>
 #include <string>
 #include <vector>
+
+// TapeDust draws from rand() in the audio loop. Keep the
+// original Apple reference sequence even when the host links against glibc.
+// The generator runs each processor once per process and sample rate.
+struct ReferenceRandom {
+    unsigned long long state = 1;
+    int next() {
+        state = state * 16807 % 2147483647;
+        return static_cast<int>(state);
+    }
+};
 
 // The original gain law can stop advancing at the bottom of its range.
 // Compare the level reaching the detector with its compression threshold.

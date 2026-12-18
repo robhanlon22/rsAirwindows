@@ -20,30 +20,35 @@ const stages = [
 <Manual
   title="Get started"
   section="Get started"
-  description="Build and install rsAirwindows on macOS, check your first plug-in and route a mix through Console8 or Console8Lite."
+  description="Build and install rsAirwindows on macOS, Windows or Linux, check your first plug-in and route a mix through Console8 or Console8Lite."
 >
   <article class="guide">
     <h1>Get started</h1>
     <p class="lead">
-      Build one plug-in on your Mac and check it in your audio host. If you’re already set up, try
-      the <a href="#listen">listening tests</a> or
+      Build one plug-in and check it in your audio host. If you’re already set up, try the{' '}
+      <a href="#listen">listening tests</a> or
       <a href="#console">mix through Console8</a>.
     </p>
 
     <h2 id="build">Build your first plug-in</h2>
     <p>
-      Install Apple’s{' '}
+      Install Git, <a href="https://rustup.rs/">rustup</a> and the build tools for your system. On
+      macOS, use{' '}
       <a href="https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/">
         Xcode Command Line Tools
       </a>
-      and <a href="https://rustup.rs/">rustup</a>. Open Terminal and run these commands to build
-      <a href={plugin('PurestGain')}>rsPurestGain</a> in both Audio Unit (AUv2) and VST3 formats.
+      . On Windows, use Visual Studio Build Tools with <strong>Desktop development with C++</strong>
+      . On Linux, install your distribution’s C build tools, such as <code>build-essential</code> on
+      Ubuntu.
+    </p>
+    <p>
+      Open a terminal and build <a href={plugin('PurestGain')}>rsPurestGain</a>. This creates CLAP
+      and VST3 plug-ins on every platform, plus an Audio Unit (AUv2) on macOS.
     </p>
     <Copy command={`git clone ${repo}.git\ncd rsAirwindows\n${build(['rsPurestGain'])}`} />
     <p>
-      The packager builds for your Mac’s architecture and signs the bundles locally without
-      notarization. Run all builds from this <code>rsAirwindows</code> folder. Bookmark plug-ins in
-      the
+      To build just CLAP, replace <code>all</code> with <code>clap</code>. Run each build from the
+      <code>rsAirwindows</code> folder. Bookmark plug-ins in the
       <a href={url()}>directory</a> and open <a href={url('?category=saved')}>Saved</a> to build
       them together.
     </p>
@@ -51,19 +56,45 @@ const stages = [
     <h2 id="install">Install for your account</h2>
     <p>
       <a href="#update">Updating an older build?</a> Check for combined bundles first. Quit your
-      host. In Finder, press <strong>Shift–Command–G</strong> and paste the destination for the
-      format your host uses. Create the folder if needed. Copy the entire bundle into it.
+      host. Copy <code>dist/clap/rsPurestGain.clap</code>, <code>dist/vst3/rsPurestGain.vst3</code>
+      or <code>dist/au/rsPurestGain.component</code> into the folder for your format. Create the
+      folder if needed. If the plug-in is a directory, copy it intact.
+    </p>
+    <h3>macOS</h3>
+    <p>
+      In Finder, press <strong>Shift–Command–G</strong> and paste the path. Mac bundles are signed
+      locally without notarization.
     </p>
     <ul>
       <li>
-        For <strong>Audio Units</strong>, copy <code>dist/au/rsPurestGain.component</code> to{' '}
-        <code>~/Library/Audio/Plug-Ins/Components/</code>
+        CLAP <code>~/Library/Audio/Plug-Ins/CLAP/</code>
       </li>
       <li>
-        For <strong>VST3</strong>, copy <code>dist/vst3/rsPurestGain.vst3</code> to{' '}
-        <code>~/Library/Audio/Plug-Ins/VST3/</code>
+        VST3 <code>~/Library/Audio/Plug-Ins/VST3/</code>
+      </li>
+      <li>
+        Audio Units <code>~/Library/Audio/Plug-Ins/Components/</code>
       </li>
     </ul>
+    <h3>Windows</h3>
+    <ul>
+      <li>
+        CLAP <code>%LOCALAPPDATA%\Programs\Common\CLAP\</code>
+      </li>
+      <li>
+        VST3 <code>%LOCALAPPDATA%\Programs\Common\VST3\</code>
+      </li>
+    </ul>
+    <h3>Linux</h3>
+    <ul>
+      <li>
+        CLAP <code>~/.clap/</code>
+      </li>
+      <li>
+        VST3 <code>~/.vst3/</code>
+      </li>
+    </ul>
+    <h3>Find the effect</h3>
     <p>
       Reopen your host and search for <strong>rsPurestGain</strong> under{' '}
       <strong>rsAirwindows</strong>. Rescan plug-ins if it’s missing. Your host supplies the
@@ -85,7 +116,8 @@ const stages = [
     <h2 id="listen">Listen for changes in attack and bass</h2>
     <p>
       Build these two effects and <a href="#install">install</a> their bundles the same way. You can
-      replace <code>both</code> with <code>au</code> or <code>vst3</code> to build one format.
+      replace <code>all</code> with <code>clap</code>, <code>vst3</code> or, on macOS,{' '}
+      <code>au</code> to build one format.
     </p>
     <Copy command={build(['rsSlew4Mod', 'rsMadoggy'])} />
     <ul>
@@ -99,7 +131,7 @@ const stages = [
         level. Raise <strong>In Trim</strong> gradually and lower <strong>Out Pad</strong> to match
         bypass. Switch <strong>Input</strong> from 1202 to Original and compare the lowest notes.
         Stop playback before changing <strong>Oversampling</strong> so the host can adjust for
-        latency.
+        latency. In CLAP, the new setting takes effect when the host reactivates the plug-in.
       </li>
     </ul>
 

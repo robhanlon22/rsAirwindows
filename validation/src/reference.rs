@@ -621,6 +621,14 @@ fn write_vst(
         writeln!(code, "{header}")?;
     }
     writeln!(code, "#include \"{name}/{name}.cpp\"")?;
+    if name == "TapeDust" {
+        // Resolve unqualified rand() calls in the process file only, after
+        // the original constructor. Other effects retain their usual seeds.
+        writeln!(
+            code,
+            "int rand() {{ static ReferenceRandom rng; return rng.next(); }}"
+        )?;
+    }
     // Clang's UB sanitizer catches conversion of very large negative
     // doubles to int in these dithers, before the digit range check.
     let clamp_digit = matches!(

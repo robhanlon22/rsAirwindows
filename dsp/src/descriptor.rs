@@ -2,7 +2,7 @@
 //! count to its controls so a host can never supply a stale declared count.
 use crate::processor::{Dual, Effect, Kernel, MonoKernel, Single, make};
 
-/// Vendor shown in plug-in browsers for both macOS formats.
+/// Vendor shown in plug-in browsers for all formats.
 pub const VENDOR: &str = "rsAirwindows";
 const NAME_PREFIX: &str = "rs";
 
@@ -13,7 +13,7 @@ pub struct Metadata {
     /// Canonical case-sensitive name for source lookups and stable bundle IDs.
     /// Use [Self::plugin_name] for display in the host.
     pub name: &'static str,
-    /// Stable six-byte ID shared by both adapters, including the `rs` prefix.
+    /// Stable six-byte ID shared by all adapters, including the `rs` prefix.
     pub id: &'static str,
     /// Canonical name of the upstream parent for a fork-only variant.
     pub parent: Option<&'static str>,
@@ -27,7 +27,7 @@ pub struct Metadata {
     pub latency: u32,
 }
 
-/// Metadata bound to one effect's processor for use in its two adapters.
+/// Metadata bound to one effect's processor for use in its adapters.
 #[derive(Debug)]
 #[must_use]
 pub struct Descriptor {
@@ -43,7 +43,7 @@ pub struct Descriptor {
 /// `airwindows_dsp::plugin!(stereo, State, metadata::METADATA);`.
 /// Use `stereo` for [`Kernel`] or `mono` for [`MonoKernel`]. The descriptor checks
 /// the channel layout and parameter count at compile time. Each host feature
-/// selects its own adapter. A mono AU processes one channel. The VST3 and
+/// selects its own adapter. A mono AU processes one channel. VST3, CLAP and
 /// the direct processor used by tests keep two independent channel histories.
 #[macro_export]
 macro_rules! plugin {
@@ -52,11 +52,14 @@ macro_rules! plugin {
         pub const DESCRIPTOR: $crate::Descriptor =
             $crate::Descriptor::$layout::<$kernel, _>($metadata);
 
-        #[cfg(all(not(test), feature = "au"))]
+        #[cfg(all(not(test), feature = "au", target_os = "macos"))]
         $crate::plugin!(@au $layout, $kernel, $metadata);
 
         #[cfg(all(not(test), feature = "vst3"))]
         ::airwindows_vst3::export!(DESCRIPTOR);
+
+        #[cfg(all(not(test), feature = "clap"))]
+        ::airwindows_clap::export!(DESCRIPTOR);
 
         #[cfg(test)]
         ::airwindows_validation::processor_tests!(DESCRIPTOR);

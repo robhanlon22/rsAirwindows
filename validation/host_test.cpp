@@ -16,6 +16,10 @@ struct IndexedEffect : AUEffectBase {
 };
 
 int main() {
+    ReferenceRandom noise;
+    assert(noise.next() == 16807);
+    assert(noise.next() == 282475249);
+    assert(noise.next() == 1622650073);
     assert((referenceHeader<AudioEffectX, false>("LeftoMono", false) ==
             "AWREF1 vst64 corrected LeftoMono\n"));
     assert((referenceHeader<AudioEffectX, true>("RightoMono", true) ==

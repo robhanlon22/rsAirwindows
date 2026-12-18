@@ -2,7 +2,7 @@
 
 [Browse the 318 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
-Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #117](https://github.com/robhanlon22/rsAirwindows/pull/117) and the [amplifier, dynamics and history changes](https://github.com/robhanlon22/rsAirwindows/tree/0e169a56f4122a8d52c67ae6be7906f3d4514b66). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
+Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #118](https://github.com/robhanlon22/rsAirwindows/pull/118) and the [CLAP adapter](../clap/README.md). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
@@ -13,6 +13,12 @@ Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirw
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
 The audit attributes **300 defect families**. The 124 port findings span 55 processor changes, 14 shared API issues, 33 host integration issues and 22 build or validation issues. The upstream and fork counts cover different kinds of work.
+
+The [precision test](host/src/lib.rs) extends P008. The CLAP verifier misclassified Float32 subnormals after widening to Float64. This caused false mismatches in AngleFilter, Slew4Mod and SubsOnly. The processor output was correct.
+
+The [CLAP regression](../clap/src/tests.rs) extends P025. Two control edits at frame three canceled each other but shortened an eight-frame gain ramp to three frames. The adapter now resolves edits at one offset together before deciding whether to split the block.
+
+The [packaging test](../packaging/src/main.rs) extends P037 to flat libraries. It creates a directory after preflight and verifies that its contents survive the refused replacement. These checks leave the totals unchanged.
 
 ## How to read a record
 

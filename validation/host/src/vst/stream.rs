@@ -4,7 +4,7 @@ use super::{
     AudioBusBuffers, AudioBusBuffers__type0, Automation, BusDirections_, ComPtr, ComWrapper,
     Format, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait, IParameterChanges,
     IPluginBaseTrait, MediaTypes_, Metadata, Module, ProcessData, ProcessModes_, ProcessSetup,
-    Queue, class_ids, create, kResultOk, null_mut,
+    Queue, class_ids, create, int32, kResultOk, null_mut,
 };
 use std::{cell::Cell, fmt, io};
 
@@ -99,7 +99,7 @@ impl<'a> Vst3<'a> {
         Self::open_path(&crate::binary(desc, "vst3", "vst3")?, desc, capacity)
     }
 
-    /// Render a specific signed bundle, independent of test library overrides.
+    /// Render a specific packaged module, independent of test library overrides.
     ///
     /// # Errors
     /// Returns a load error for an invalid capacity or missing binary or processor.
@@ -112,7 +112,7 @@ impl<'a> Vst3<'a> {
         capacity: usize,
     ) -> io::Result<Self> {
         let name = desc.plugin_name();
-        let path = root.join(format!("{name}.vst3/Contents/MacOS/{name}"));
+        let path = root.join(airwindows_catalog::vst3_binary(&name));
         Self::open_path(&path, desc, capacity)
     }
 
@@ -157,7 +157,7 @@ impl<'a> Vst3<'a> {
             }
         }
         let mut setup = ProcessSetup {
-            processMode: ProcessModes_::kOffline as i32,
+            processMode: ProcessModes_::kOffline as int32,
             symbolicSampleSize: format.sample_size(),
             maxSamplesPerBlock: self.capacity as i32,
             sampleRate: rate,
@@ -168,8 +168,12 @@ impl<'a> Vst3<'a> {
             assert_eq!(self.processor.setupProcessing(&raw mut setup), kResultOk);
             for direction in [BusDirections_::kInput, BusDirections_::kOutput] {
                 assert_eq!(
-                    self.component
-                        .activateBus(MediaTypes_::kAudio as i32, direction as i32, 0, 1),
+                    self.component.activateBus(
+                        MediaTypes_::kAudio as int32,
+                        direction as int32,
+                        0,
+                        1
+                    ),
                     kResultOk
                 );
             }
@@ -272,7 +276,7 @@ impl<'a> Vst3<'a> {
         };
         let mut output = input;
         let mut data = ProcessData {
-            processMode: ProcessModes_::kOffline as i32,
+            processMode: ProcessModes_::kOffline as int32,
             symbolicSampleSize: format.sample_size(),
             numSamples: len as i32,
             numInputs: 1,

@@ -1,5 +1,5 @@
 //! A tiny VST3 host. Run after `cargo xtask package vst3` from the workspace root.
-//! Exercise each signed binary including class isolation, interop,
+//! Exercise each packaged binary including class isolation, interop,
 //! both sample formats, setup-only latency changes, and sample-offset bypass.
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
@@ -10,10 +10,10 @@ use std::cell::Cell;
 pub use stream::Vst3;
 
 use std::error::Error;
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::{CStr, c_char};
 use std::mem::MaybeUninit;
 use std::path::Path;
-use std::ptr::{null, null_mut};
+use std::ptr::null_mut;
 
 use airwindows_catalog::CATALOG;
 use airwindows_dsp::{Descriptor, Metadata};
@@ -27,7 +27,7 @@ use vst3::Steinberg::Vst::{
 };
 use vst3::Steinberg::{
     IPluginBaseTrait, IPluginFactory, IPluginFactory2, IPluginFactory2Trait, IPluginFactoryTrait,
-    TUID, kInvalidArgument, kNotImplemented, kResultFalse, kResultOk, tresult,
+    TUID, int32, kInvalidArgument, kNotImplemented, kResultFalse, kResultOk, tresult,
 };
 use vst3::{Class, ComPtr, ComWrapper, Interface};
 
@@ -37,30 +37,13 @@ const N: usize = 257;
 const ON: usize = 53;
 const OFF: usize = 221;
 
-/// Native VST3 sample format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Format {
-    /// 32-bit host buffers, including single-precision dither.
-    Single,
-    /// 64-bit host buffers.
-    Double,
-}
+use crate::SampleFormat as Format;
 
 impl Format {
     fn sample_size(self) -> i32 {
         match self {
-            Self::Single => SymbolicSampleSizes_::kSample32 as i32,
-            Self::Double => SymbolicSampleSizes_::kSample64 as i32,
-        }
-    }
-
-    fn host_sample(self, sample: f64) -> f64 {
-        match self {
-            Self::Double if sample.is_subnormal() => 0.0,
-            Self::Double => sample,
-            Self::Single if (sample as f32).is_subnormal() => 0.0,
-            Self::Single => f64::from(sample as f32),
+            Self::Single => SymbolicSampleSizes_::kSample32 as int32,
+            Self::Double => SymbolicSampleSizes_::kSample64 as int32,
         }
     }
 }
@@ -159,7 +142,7 @@ fn render(
         .cast::<IAudioProcessor>()
         .expect("effect must implement IAudioProcessor");
     let mut setup = ProcessSetup {
-        processMode: ProcessModes_::kOffline as i32,
+        processMode: ProcessModes_::kOffline as int32,
         symbolicSampleSize: format.sample_size(),
         maxSamplesPerBlock: N as i32,
         sampleRate: rate,
@@ -170,7 +153,7 @@ fn render(
         assert_eq!(processor.setupProcessing(&raw mut setup), kResultOk);
         for direction in [BusDirections_::kInput, BusDirections_::kOutput] {
             assert_eq!(
-                component.activateBus(MediaTypes_::kAudio as i32, direction as i32, 0, 1),
+                component.activateBus(MediaTypes_::kAudio as int32, direction as int32, 0, 1),
                 kResultOk
             );
         }
@@ -322,7 +305,7 @@ fn process_block(
     let mut input = bus(ins.as_mut_ptr());
     let mut output = bus(outs.as_mut_ptr());
     let mut data = ProcessData {
-        processMode: ProcessModes_::kOffline as i32,
+        processMode: ProcessModes_::kOffline as int32,
         symbolicSampleSize: format.sample_size(),
         numSamples: N as i32,
         numInputs: 1,
@@ -352,6 +335,11 @@ fn class_ids(desc: &Metadata) -> [TUID; 2] {
         let mut bytes = [0; 16];
         bytes[..6].copy_from_slice(desc.id.as_bytes());
         bytes[6..].copy_from_slice(role);
+        if cfg!(windows) {
+            bytes[..4].reverse();
+            bytes[4..6].reverse();
+            bytes[6..8].reverse();
+        }
         bytes.map(|b| b as _)
     })
 }
@@ -521,7 +509,7 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor, rates: &[u32]) {
     }
 }
 
-/// Compare one signed VST3 with its direct Rust processor in both precisions.
+/// Compare one packaged VST3 with its direct Rust processor in both precisions.
 /// Load only trusted, locally built bundles.
 ///
 /// # Errors
@@ -531,7 +519,7 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor, rates: &[u32]) {
 /// Panics if a host contract, latency or rendered sample check fails.
 pub fn check_bundle(root: &Path, desc: &Descriptor, rates: &[u32]) -> Result<(), Box<dyn Error>> {
     let name = desc.plugin_name();
-    let path = root.join(format!("{name}.vst3/Contents/MacOS/{name}"));
+    let path = root.join(airwindows_catalog::vst3_binary(&name));
     let loaded = Module::load(&path)?;
     check(&loaded.factory, desc, rates);
     if !loaded.close() {

@@ -11,11 +11,13 @@ crate-type = ["cdylib"]
 [features]
 au = ["dep:airwindows-au"]
 vst3 = ["dep:airwindows-vst3"]
+clap = ["dep:airwindows-clap"]
 
 [dependencies]
 airwindows-dsp.workspace = true
 airwindows-au = { workspace = true, optional = true }
 airwindows-vst3 = { workspace = true, optional = true }
+airwindows-clap = { workspace = true, optional = true }
 
 [dev-dependencies]
 airwindows-validation.workspace = true

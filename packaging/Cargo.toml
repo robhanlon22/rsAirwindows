@@ -8,9 +8,13 @@ default-run = "airwindows-package"
 
 [dependencies]
 clap.workspace = true
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 xtask = { path = "../xtask" }
 airwindows-dsp.workspace = true
 airwindows-catalog.workspace = true
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+object = { version = "0.40", default-features = false, features = ["read_core", "std", "elf", "pe", "unaligned"] }
 
 [lints]
 workspace = true

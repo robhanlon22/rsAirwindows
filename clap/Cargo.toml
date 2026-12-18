@@ -1,0 +1,21 @@
+[package]
+name = "airwindows-clap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+airwindows-dsp.workspace = true
+clack-plugin = "0.2"
+clack-extensions = { workspace = true, features = ["clack-plugin"] }
+
+[dev-dependencies]
+airwindows-catalog.workspace = true
+airwindows-validation.workspace = true
+clack-host = { version = "0.2", features = ["clack-plugin"] }
+clack-extensions = { workspace = true, features = ["clack-host"] }
+allocation-counter.workspace = true
+
+[lints]
+workspace = true

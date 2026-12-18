@@ -1,36 +1,46 @@
-rsAirwindows 0.1.0 for macOS
-=============================
+rsAirwindows 0.1.0
+==================
 
-Each .component or .vst3 bundle contains one effect. Choose the format
-your host uses. You can install just the effects you want.
+Choose the ZIP for your operating system, architecture and plug-in format.
+Extract it and close your audio host. Copy the effects you want from clap/,
+vst3/ or au/ to the matching user folder below. Create the folder if needed.
 
-If you installed the earlier combined rsAirwindows.component or
-rsAirwindows.vst3, quit the host and move that bundle out of the plug-in
-folder before using the standalone version of the same format. Both versions
-declare the same effect IDs. Keep the combined bundle somewhere safe until
-you have checked your saved sessions. Original Airwindows plug-ins have
-different IDs and can stay installed.
-
-rsClipOnly3Mod, rsMadoggy and rsSlew4Mod have their own plug-in IDs.
-They can coexist with rsClipOnly3, rsMackity and rsSlew4. In rsMadoggy,
-stop playback before changing oversampling so the host can update delay
-compensation.
-
-In Finder, use Shift-Command-G to open the folder for the format you use.
-
-    AU      ~/Library/Audio/Plug-Ins/Components/
+macOS
+    CLAP    ~/Library/Audio/Plug-Ins/CLAP/
     VST3    ~/Library/Audio/Plug-Ins/VST3/
+    AUv2    ~/Library/Audio/Plug-Ins/Components/
 
-With the host closed, copy the selected bundles from au/ or vst3/ into that
-folder. For example, copy rsSlew4.component or rsSlew4.vst3. Leave each
-bundle intact. Reopen the host and look under rsAirwindows for rsSlew4.
-Rescan if your host still shows the old names. The plug-in IDs and bundle
-filenames are unchanged from the previous standalone Rust build.
+    Copy each .clap, .vst3 or .component bundle intact. The bundles are
+    signed locally without notarization. If macOS blocks the download,
+    build from source on your Mac.
 
-The filename of the ZIP identifies the Mac architecture. These are ad hoc
-signed builds without notarization. If macOS blocks the downloaded binaries,
-build from the source archive. For VST3 offline renders, choose an explicit
-end time if the host uses automatic tail detection. These VST3 processors
-report an infinite tail.
+Windows
+    CLAP    %LOCALAPPDATA%\Programs\Common\CLAP\
+    VST3    %LOCALAPPDATA%\Programs\Common\VST3\
 
-To uninstall an effect, close the host and remove its corresponding bundle.
+Linux
+    CLAP    ~/.clap/
+    VST3    ~/.vst3/
+
+    On Windows and Linux, copy each .clap file or the whole .vst3 folder.
+    If your host uses a custom scan path, add that folder to its search list.
+
+Reopen the host and rescan. Search for the effect with its rs prefix,
+for example rsSlew4, under rsAirwindows. To uninstall it, close the host
+and remove that file or bundle. Use sample rates from 44.1 to 192 kHz.
+
+Session compatibility
+---------------------
+
+Original Airwindows plug-ins use separate IDs and can stay installed.
+If you installed the old combined rsAirwindows.component or rsAirwindows.vst3,
+move it out of the plug-in folder before installing standalone plug-ins
+of the same format. They share effect IDs.
+
+rsClipOnly3Mod, rsMadoggy and rsSlew4Mod have separate IDs from rsClipOnly3,
+rsMackity and rsSlew4. Stop the transport before changing rsMadoggy's
+Oversampling. A CLAP host must reactivate the plug-in to apply this change
+and update delay compensation.
+
+VST3 reports an infinite tail. Choose an explicit end time for offline
+renders if your host waits for automatic tail detection.

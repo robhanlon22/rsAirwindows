@@ -2,7 +2,14 @@
 
 ## Unreleased
 
-The first Rust release covers all 567 effects in the [upstream Mac catalog](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e). These notes include fixes to the original processors and to earlier Rust builds. Upstream ports are listed under their original names.
+The Rust port covers all 567 effects in the [upstream Mac catalog](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e). These notes include fixes to the original processors and to earlier Rust builds. Upstream ports are listed under their original names.
+
+### Plug-in formats and builds
+
+- All 570 effects now build as CLAP and VST3 on macOS, Windows and Linux. Audio Units remain available on macOS. Each file or bundle contains one effect.
+- `cargo xtask package` and `cargo xtask verify` select every native format. Choose `clap`, `vst3` or `au` for one format. Existing Mac commands that specify `both` still select AU and VST3. The packager checks the destination before replacing a native file and leaves other VST3 architectures untouched.
+- The [Rust workflow](https://github.com/robhanlon22/rsAirwindows/actions/workflows/rust.yml) keeps downloadable ZIPs as run artifacts for seven days. A manual run builds the full catalog. Pull requests and pushes to main check eight effects per platform.
+- CLAP follows sample-offset automation and delays the bypass signal to match the processor. Edits that cancel at the same sample leave gain ramps intact. Changing rsMadoggy’s Oversampling takes effect when the CLAP host reactivates the plug-in and updates its delay compensation.
 
 ### Audio safety and automation
 

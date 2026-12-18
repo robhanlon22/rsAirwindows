@@ -60,7 +60,7 @@ fn shortening_bright_ambience2_cannot_amplify_the_previous_cluster() {
                     }
                 }
                 if impulse_amplitude == 0. {
-                    if host.au.is_some() {
+                    if host.single {
                         assert!(
                             peak < 1e-7,
                             "silence exceeded dither at {peak} with {step}-frame edits"
@@ -313,7 +313,7 @@ fn check_closed_feedback(host: &mut Offline<'_>, start: f32, next: f32, length: 
             );
             if regen == 1. {
                 let peak = l.into_iter().chain(r).map(f64::abs).fold(0., f64::max);
-                if host.au.is_some() {
+                if host.single {
                     assert!(peak < 1e-7);
                 } else {
                     assert_eq!(peak, 0.);

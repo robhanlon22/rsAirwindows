@@ -9,10 +9,14 @@ publish = false
 airwindows-dsp.workspace = true
 airwindows-catalog.workspace = true
 libloading.workspace = true
+vst3.workspace = true
+clack-host = "0.2"
+clack-extensions = { workspace = true, features = ["clack-host"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
 objc2-audio-toolbox.workspace = true
 objc2-core-audio-types.workspace = true
 objc2-core-foundation.workspace = true
-vst3.workspace = true
 
 [lints]
 workspace = true

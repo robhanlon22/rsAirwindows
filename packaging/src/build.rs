@@ -1,4 +1,4 @@
-//! Build isolated AU and VST3 libraries and audit their compiler inputs.
+//! Build isolated plug-in libraries and audit their compiler inputs.
 use airwindows_catalog::Entry;
 use std::env;
 use std::fs;
@@ -16,12 +16,15 @@ fn standalone_flags(root: &Path, home: &Path, encoded: &str, plain: &str) -> Str
     };
     let registry = format!("--remap-path-prefix={}=/cargo", home.display());
     let checkout = format!("--remap-path-prefix={}=/rsAirwindows", root.display());
-    flags.extend([
-        registry.as_str(),
-        checkout.as_str(),
-        "-Clink-arg=-Wl,-headerpad_max_install_names",
-        "-Clink-arg=-Wl,-dead_strip",
-    ]);
+    flags.extend([registry.as_str(), checkout.as_str()]);
+    if cfg!(target_os = "macos") {
+        flags.extend([
+            "-Clink-arg=-Wl,-headerpad_max_install_names",
+            "-Clink-arg=-Wl,-dead_strip",
+        ]);
+    } else {
+        flags.push("-Cstrip=symbols");
+    }
     flags.join("\x1f")
 }
 
@@ -56,7 +59,7 @@ pub(super) fn compile(
     effects: &[Entry],
     formats: &[&str],
 ) -> io::Result<Artifacts> {
-    let target = format!("{}-apple-darwin", env::consts::ARCH);
+    let target = env!("NATIVE_TARGET").to_owned();
     let home = env::var_os("CARGO_HOME").ok_or_else(|| io::Error::other("missing CARGO_HOME"))?;
     let flags = standalone_flags(
         root,
@@ -107,12 +110,15 @@ pub(super) fn audit(root: &Path, binary: &Path, module: &str, format: &str) -> i
 }
 
 fn isolated(root: &Path, deps: &str, module: &str, format: &str) -> bool {
+    // Cargo escapes spaces in dep-info but leaves Windows separators and
+    // drive letters intact. Normalize separators before checking boundaries.
+    let deps = deps.replace("\\ ", " ").replace('\\', "/");
     let Some((_, inputs)) = deps.split_once(": ") else {
         return false;
     };
     // Cargo writes absolute paths with escaped spaces. Strip the checkout
     // prefix first so even a checkout inside a "plugins" directory works.
-    let prefix = format!("{}/", root.to_string_lossy().replace(' ', "\\ "));
+    let prefix = format!("{}/", root.to_string_lossy().replace('\\', "/"));
     let effect = format!("plugins/{module}/");
     let adapter = format!("{format}/src/");
     let mut has_adapter = false;
@@ -173,16 +179,16 @@ mod tests {
         ]));
         let artifacts = Artifacts {
             root: "target/standalone".into(),
-            target: "aarch64-apple-darwin".into(),
+            target: env!("NATIVE_TARGET").into(),
         };
-        assert_eq!(
-            artifacts.binary(effects[1], "au"),
-            Path::new("target/standalone/au/aarch64-apple-darwin/plugin/librs_slew4.dylib")
-        );
-        assert_eq!(
-            artifacts.binary(effects[1], "vst3"),
-            Path::new("target/standalone/vst3/aarch64-apple-darwin/plugin/librs_slew4.dylib")
-        );
+        for &format in xtask::NATIVE_FORMATS {
+            let expected = Path::new("target/standalone")
+                .join(format)
+                .join(env!("NATIVE_TARGET"))
+                .join("plugin")
+                .join(effects[1].library_name());
+            assert_eq!(artifacts.binary(effects[1], format), expected);
+        }
     }
 
     #[test]
@@ -198,8 +204,12 @@ mod tests {
         let defaults = [
             "--remap-path-prefix=/my cargo=/cargo",
             "--remap-path-prefix=/my repo=/rsAirwindows",
+            #[cfg(target_os = "macos")]
             "-Clink-arg=-Wl,-headerpad_max_install_names",
+            #[cfg(target_os = "macos")]
             "-Clink-arg=-Wl,-dead_strip",
+            #[cfg(not(target_os = "macos"))]
+            "-Cstrip=symbols",
         ]
         .join("\x1f");
         assert_eq!(flags("", ""), defaults);
@@ -212,6 +222,14 @@ mod tests {
             flags(encoded, "-C opt-level=0"),
             format!("{encoded}\x1f{defaults}")
         );
+    }
+
+    #[test]
+    fn windows_drive_letters_and_escaped_spaces_are_part_of_the_checkout() {
+        let root = Path::new(r"C:\my repo");
+        let deps = r"C:\out\rs_test.dll: C:\my\ repo\plugins\test\src\lib.rs C:\my\ repo\plugins\test\src\metadata.rs C:\my\ repo\clap\src\lib.rs";
+        assert!(isolated(root, deps, "test", "clap"));
+        assert!(!isolated(root, deps, "test", "vst3"));
     }
 
     #[test]

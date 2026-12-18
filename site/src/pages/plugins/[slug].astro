@@ -142,7 +142,7 @@ const value = (text: string) => (text === '-inf' ? '−∞' : text.replace(/^-/,
               <dd>{e.mono ? 'Mono' : 'Stereo'}</dd>
             </div>
             <div>
-              <dt>VST3</dt>
+              <dt>CLAP / VST3</dt>
               <dd>{e.mono ? 'Independent L/R' : 'Stereo'}</dd>
             </div>
             <div>
@@ -182,7 +182,7 @@ const value = (text: string) => (text === '-inf' ? '−∞' : text.replace(/^-/,
           )}
         </section>
         <section>
-          <h2>Build both formats</h2>
+          <h2>Build this plug-in</h2>
           <Copy command={build([e.plugin])} />
           <a href={url('start/')}>Build and install guide</a>
         </section>

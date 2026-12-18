@@ -7,6 +7,10 @@ const catalog = JSON.parse(readFileSync('.cache/catalog.json', 'utf8'));
 for (const { slug, plugin, module, signalPath, changes, parent } of catalog) {
   const html = readFileSync('dist/plugins/' + slug + '/index.html', 'utf8');
   assert(html.includes(plugin), 'Missing ' + plugin);
+  assert(
+    html.includes('CLAP / VST3') && html.includes('cargo xtask package all ' + plugin),
+    'Missing native formats or build command for ' + plugin
+  );
   assert.equal(
     html.includes('Differences from ' + (parent ?? 'Airwindows')),
     changes.length > 0,

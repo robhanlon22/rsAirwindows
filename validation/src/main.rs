@@ -3,7 +3,9 @@
 
 use airwindows_catalog::CATALOG;
 use airwindows_dsp::Metadata;
-use airwindows_host::{AudioUnit, MAX_FRAMES, Vst3};
+#[cfg(target_os = "macos")]
+use airwindows_host::AudioUnit;
+use airwindows_host::{MAX_FRAMES, Vst3};
 use airwindows_validation::{Profile, RATES, path_error};
 use clap::Parser;
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,6 +49,7 @@ struct Comparison<'a> {
     effect: &'a Metadata,
     // Registration lasts for this process. Reuse it across files, while each
     // rate starts with fresh instances and independent channel histories.
+    #[cfg(target_os = "macos")]
     component: Option<AudioUnit<'a>>,
 }
 
@@ -54,6 +57,7 @@ impl<'a> Comparison<'a> {
     fn new(effect: &'a Metadata) -> Self {
         Self {
             effect,
+            #[cfg(target_os = "macos")]
             component: None,
         }
     }
@@ -70,6 +74,7 @@ impl<'a> Comparison<'a> {
         rates: &[u32],
     ) -> io::Result<Stats> {
         let cases = fixture::parse(self.effect, data, rates)?;
+        #[cfg(target_os = "macos")]
         if mode != RenderMode::Double && self.component.is_none() {
             self.component = Some(AudioUnit::load(self.effect).map_err(io::Error::other)?);
         }
@@ -93,6 +98,7 @@ impl<'a> Comparison<'a> {
     fn run(&self, case: fixture::Case, mode: RenderMode) -> io::Result<Measurement> {
         let rate = f64::from(case.rate);
         let mut plugin = Vst3::with_capacity(self.effect, MAX_FRAMES)?;
+        #[cfg(target_os = "macos")]
         let mut au = match mode {
             RenderMode::Double => None,
             RenderMode::Single | RenderMode::AudioUnit => Some(
@@ -110,6 +116,7 @@ impl<'a> Comparison<'a> {
         for block in case.blocks {
             let [mut left, mut right] = block.input;
             let frames = left.len();
+            #[cfg(target_os = "macos")]
             if let Some(stream) = &mut au {
                 let (mut l, mut r) = (left.clone(), right.clone());
                 stream
@@ -133,6 +140,7 @@ impl<'a> Comparison<'a> {
             result.observe("VST3", &[left, right], &block.expected);
             result.frames += frames;
         }
+        #[cfg(target_os = "macos")]
         if let Some(au) = au {
             au.close().map_err(io::Error::other)?;
         }
@@ -480,6 +488,7 @@ mod tests {
             assert_eq!(error.kind(), io::ErrorKind::InvalidData);
             assert!(error.to_string().contains("reference header"));
             assert!(error.to_string().contains("make-reference"));
+            #[cfg(target_os = "macos")]
             assert!(comparison.component.is_none());
         }
     }

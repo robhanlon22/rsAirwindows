@@ -79,6 +79,7 @@ pub mod pear;
 pub mod pitch;
 #[doc(hidden)]
 pub mod plate;
+pub mod presets;
 mod processor;
 #[doc(hidden)]
 pub mod propagation;

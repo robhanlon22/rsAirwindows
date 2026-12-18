@@ -1,4 +1,4 @@
-//! Each standalone Mac bundle exports one processor and its controller.
+//! Each standalone VST3 module exports one processor and its controller.
 //!
 //! The vst3 crate declares the host ABI methods unsafe. At each entry the caller
 //! owns the COM interfaces and the input/output storage for the call.
@@ -20,8 +20,8 @@ use airwindows_dsp::{Descriptor, Metadata, VENDOR};
 pub use vst3::Steinberg::IPluginFactory;
 use vst3::Steinberg::{
     FIDString, FUnknown, IPluginFactory2, IPluginFactory2Trait, IPluginFactoryTrait, PClassInfo,
-    PClassInfo_, PClassInfo2, PFactoryInfo, TUID, Vst::TChar, kInvalidArgument, kNoInterface,
-    kResultOk, tresult,
+    PClassInfo_, PClassInfo2, PFactoryInfo, TUID, Vst::TChar, int32, kInvalidArgument,
+    kNoInterface, kResultOk, tresult,
 };
 use vst3::com_scrape_types::{Guid, Unknown};
 use vst3::{Class, ComPtr, ComWrapper};
@@ -60,14 +60,23 @@ enum Role {
 }
 
 impl Role {
-    fn id(self, desc: &Metadata) -> TUID {
+    fn bytes(self, desc: &Metadata) -> [u8; 16] {
         let mut id = match self {
             Self::Processor => *b"rs____.audioProc",
             Self::Controller => *b"rs____.paramCtrl",
         };
         // Metadata construction verifies the six-byte rs-prefixed fourCC.
         id[..6].copy_from_slice(desc.id.as_bytes());
-        id.map(|b| b as c_char)
+        id
+    }
+
+    fn id(self, desc: &Metadata) -> TUID {
+        // Keep one canonical identity in saved state. The VST3 SDK encodes
+        // the first three GUID fields in little-endian order on Windows.
+        let bytes = self.bytes(desc);
+        let (words, _) = bytes.as_chunks::<4>();
+        let word = |index: usize| u32::from_be_bytes(words[index]);
+        vst3::uid(word(0), word(1), word(2), word(3))
     }
 }
 
@@ -89,7 +98,7 @@ fn class_info(desc: &Metadata, index: i32) -> Option<PClassInfo> {
         cid: role.id(desc),
         name: ascii(&desc.plugin_name()),
         category: ascii(category),
-        cardinality: PClassInfo_::ClassCardinality_::kManyInstances as i32,
+        cardinality: PClassInfo_::ClassCardinality_::kManyInstances as int32,
     })
 }
 
@@ -194,15 +203,21 @@ impl IPluginFactory2Trait for Factory {
 #[macro_export]
 macro_rules! export {
     ($descriptor:path) => {
-        // SAFETY: The three symbols below uniquely implement the VST3 macOS
-        // module ABI in this bundle. No entry point borrows the bundle handle.
-        #[unsafe(export_name = "bundleEntry")]
-        extern "system" fn bundle_entry(_bundle: *mut ::core::ffi::c_void) -> bool {
+        // SAFETY: Each module exports one set of VST3 entry points for
+        // the native ABI. No entry point borrows the module handle.
+        #[cfg_attr(target_os = "macos", unsafe(export_name = "bundleEntry"))]
+        #[cfg_attr(target_os = "linux", unsafe(export_name = "ModuleEntry"))]
+        #[cfg_attr(windows, unsafe(export_name = "InitDll"))]
+        extern "system" fn bundle_entry(
+            #[cfg(not(windows))] _handle: *mut ::core::ffi::c_void,
+        ) -> bool {
             true
         }
 
         // SAFETY: See bundle_entry.
-        #[unsafe(export_name = "bundleExit")]
+        #[cfg_attr(target_os = "macos", unsafe(export_name = "bundleExit"))]
+        #[cfg_attr(target_os = "linux", unsafe(export_name = "ModuleExit"))]
+        #[cfg_attr(windows, unsafe(export_name = "ExitDll"))]
         extern "system" fn bundle_exit() -> bool {
             true
         }
@@ -257,7 +272,7 @@ mod tests {
         for desc in CATALOG {
             assert_eq!(desc.id.len(), 6, "{}", desc.name);
             for role in [Role::Processor, Role::Controller] {
-                let id = role.id(desc).map(|c| c as u8);
+                let id = role.bytes(desc);
                 assert!(id.starts_with(b"rs"));
                 assert!(id.starts_with(desc.id.as_bytes()), "{}", desc.name);
                 assert!(ids.insert(id), "duplicate class for {}", desc.name);

@@ -17,7 +17,7 @@ use std::path::Path;
 pub const BUFFERED_START_RATE: u32 = 88_200;
 
 /// Exercise each reconstruction period, including the three-frame
-/// interval between 132.3 and 176.4 kHz. Both native hosts and both
+/// interval between 132.3 and 176.4 kHz. The native adapters and both
 /// sample comparison tools use the same rates.
 pub const RATES: [u32; 6] = [
     44_100,

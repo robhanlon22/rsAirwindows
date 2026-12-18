@@ -1,4 +1,4 @@
-//! Latency-compensated dry signal for both native hosts.
+//! Latency-compensated dry signal for the native adapters.
 
 /// Stereo history shared by the host adapters. Feed it the input before
 /// processing each block, including blocks where the effect is audible.
