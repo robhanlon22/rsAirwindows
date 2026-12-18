@@ -96,12 +96,17 @@ fresh clone. Running native tests directly with `cargo test` expects bundles
 in `dist/` unless `RSAIRWINDOWS_TEST_LIBS` points at the absolute path to
 the test libraries. Building the manual requires Node.js 26 and npm.
 
-Four Linux jobs run the processor unit tests in parallel while two other
-workers build the test libraries once per format. The remaining workspace
-tests reuse them with `cargo xtask test --skip-kernels --prebuilt DIR`,
-where `DIR/<format>/debug`
-contains the trusted libraries from this run. Two Linux jobs compare VST3
-against the [C++ references](validation/README.md) in parallel.
+Four Linux jobs run the processor unit tests in parallel. Four workers build
+the VST3 test libraries and two build CLAP. Each worker reuses its libraries
+when the source, build inputs and runner image match. VST3 uses optimization
+level 1 for long renders with debug assertions and overflow checks enabled.
+
+The workspace, native and recovery tests run on separate workers alongside
+the two [C++ comparisons](validation/README.md). To reuse trusted test
+libraries from the same build, run `cargo xtask test --prebuilt DIR` with
+libraries in `DIR/<format>/debug`. CI uses `--exclude` for packages whose
+unit and integration tests run separately. Local `cargo xtask test` still
+runs every suite.
 
 The native build matrix packages eight effects per format on pull requests
 and pushes to `main`. A manual run packages all 570. Linux checks the selected

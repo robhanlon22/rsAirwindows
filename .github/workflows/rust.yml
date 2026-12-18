@@ -81,27 +81,52 @@ jobs:
       - name: Test processors directly
         run: cargo test --locked --all-features --tests --package 'rs-[${{ matrix.group }}]*'
 
-  # Build once per format. Tests and both reference jobs use these same libraries.
+  # Build each library once. VST3 also drives the long signal and C++
+  # comparisons, so optimize those renders and distribute the extra compile
+  # work. Keep dev assertions and overflow checks on in both formats.
   libraries:
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        format: [clap, vst3]
+        include:
+          - { format: vst3, group: a-c }
+          - { format: vst3, group: d-i }
+          - { format: vst3, group: j-p }
+          - { format: vst3, group: '!a-p' }
+          - { format: clap, group: a-i }
+          - { format: clap, group: '!a-i' }
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2.9.3
+      - name: Identify the runner image
+        id: image
+        run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Reuse identical test libraries
+        id: libraries
+        uses: actions/cache@v6.1.0
         with:
-          key: ${{ matrix.format }}
-          cache-workspace-crates: "true"
-      - run: cargo build --locked --lib --no-default-features --features ${{ matrix.format }} --package 'rs-*'
+          path: test-libraries
+          key: libraries-${{ steps.image.outputs.version }}-${{ matrix.format }}-${{ matrix.group }}-${{ hashFiles('.github/workflows/rust.yml', '.cargo/**', 'rust-toolchain.toml', 'Cargo.*', 'dsp/**', 'plugins/**', format('{0}/**', matrix.format)) }}
+      - uses: Swatinem/rust-cache@v2.9.3
+        if: steps.libraries.outputs.cache-hit != 'true'
+        with:
+          key: ${{ matrix.format }}-${{ matrix.group }}
+      - name: Build native test libraries
+        if: steps.libraries.outputs.cache-hit != 'true'
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: ${{ matrix.format == 'vst3' && '1' || '0' }}
+          CARGO_PROFILE_DEV_STRIP: symbols
+        run: |
+          cargo build --locked --lib --no-default-features --features ${{ matrix.format }} --package 'rs-[${{ matrix.group }}]*'
+          mkdir test-libraries
+          mv target/debug/librs_*.so test-libraries/
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: test-libraries-${{ matrix.format }}
-          path: target/debug/librs_*.so
+          name: test-libraries-${{ matrix.format }}-${{ strategy.job-index }}
+          path: test-libraries/*.so
           compression-level: 1
           if-no-files-found: error
           retention-days: 1
@@ -109,22 +134,45 @@ jobs:
   tests:
     needs: libraries
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suite: workspace, targets: '[!nr]*' }
+          - { suite: native, targets: 'n*' }
+          - { suite: recovery, targets: 'r*' }
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@v2.9.3
         with:
+          key: ${{ matrix.suite }}
           cache-workspace-crates: "true"
       - uses: actions/download-artifact@v8.0.2
+        if: matrix.suite == 'workspace'
         with:
-          name: test-libraries-clap
+          pattern: test-libraries-clap-*
+          merge-multiple: true
           path: ${{ runner.temp }}/native-tests/clap/debug
       - uses: actions/download-artifact@v8.0.2
         with:
-          name: test-libraries-vst3
+          pattern: test-libraries-vst3-*
+          merge-multiple: true
           path: ${{ runner.temp }}/native-tests/vst3/debug
-      - run: cargo xtask test --skip-kernels --prebuilt "$RUNNER_TEMP/native-tests"
+      # The long recovery and native suites run concurrently. Complementary
+      # Cargo globs include newly added integration tests exactly once.
+      - name: Test the remaining workspace crates
+        if: matrix.suite == 'workspace'
+        env:
+          RSAIRWINDOWS_TEST_LIBS: ${{ runner.temp }}/native-tests
+        run: |
+          cargo xtask test --prebuilt "$RSAIRWINDOWS_TEST_LIBS" --exclude 'rs-*' --exclude airwindows-host
+          cargo test --locked --all-features -p airwindows-host --lib
+      - name: Run host integration tests
+        env:
+          RSAIRWINDOWS_TEST_LIBS: ${{ runner.temp }}/native-tests
+        run: cargo test --locked --all-features -p airwindows-host --test '${{ matrix.targets }}'
 
   references:
     needs: libraries
@@ -184,7 +232,8 @@ jobs:
         run: cargo run --locked -p airwindows-validation --bin make-reference -- ${{ matrix.flags }} reference-source
       - uses: actions/download-artifact@v8.0.2
         with:
-          name: test-libraries-vst3
+          pattern: test-libraries-vst3-*
+          merge-multiple: true
           path: ${{ runner.temp }}/native-tests/vst3/debug
       - name: Compare every upstream effect in this profile
         env:

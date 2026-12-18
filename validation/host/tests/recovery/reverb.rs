@@ -408,26 +408,46 @@ fn check_nonlinear_room(host: &mut Offline<'_>) {
 }
 
 #[test]
-fn reverb_gain_recovers_after_overload() {
+fn cathedral_gain_recovers_after_overload() {
     check_rates("kCathedral", &[44_100.], |host| {
         check_overload(host, &[1.]);
     });
+}
+
+#[test]
+fn chamber_gain_recovers_after_a_focused_reflection() {
     check_rates("kChamberAR", &[44_100.], |host| {
         check_focused_reflection(host, &[1., 0., 0., 0., 1.], 0.03125);
     });
-    for (name, level) in [
-        ("kPlateA", 0.1875),
-        ("kPlateB", 0.25),
-        ("kPlateC", 0.0625),
-        ("kPlateD", 0.125),
-    ] {
-        check_rates(name, &[44_100.], |host| {
-            check_plate_predelay(host);
-            let params = &[1., 0.5, 1., 0., 1.];
-            check_overload(host, params);
-            check_focused_reflection(host, params, level);
-        });
-    }
+}
+
+fn check_plate_recovery(name: &str, level: f64) {
+    check_rates(name, &[44_100.], |host| {
+        check_plate_predelay(host);
+        let params = &[1., 0.5, 1., 0., 1.];
+        check_overload(host, params);
+        check_focused_reflection(host, params, level);
+    });
+}
+
+#[test]
+fn plate_a_gain_recovers_after_overload() {
+    check_plate_recovery("kPlateA", 0.1875);
+}
+
+#[test]
+fn plate_b_gain_recovers_after_overload() {
+    check_plate_recovery("kPlateB", 0.25);
+}
+
+#[test]
+fn plate_c_gain_recovers_after_overload() {
+    check_plate_recovery("kPlateC", 0.0625);
+}
+
+#[test]
+fn plate_d_gain_recovers_after_overload() {
+    check_plate_recovery("kPlateD", 0.125);
 }
 
 fn probe_peaks(host: &mut Offline<'_>, params: &[f32], level: f64, warmup: usize) -> [f64; 2] {

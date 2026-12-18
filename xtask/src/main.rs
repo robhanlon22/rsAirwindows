@@ -24,9 +24,9 @@ enum Task {
         /// Use trusted test libraries already built by this run under DIR/<format>/debug.
         #[arg(long, value_name = "DIR")]
         prebuilt: Option<PathBuf>,
-        /// Omit the rs-* unit tests when they run in separate jobs.
-        #[arg(long)]
-        skip_kernels: bool,
+        /// Skip a package's unit and integration tests when another job runs them.
+        #[arg(long, value_name = "PACKAGE")]
+        exclude: Vec<String>,
     },
     /// Build standalone plug-ins, audit their contents, and sign Mac bundles.
     #[command(after_help = "Example: cargo xtask package all rsPurestGain")]
@@ -53,10 +53,7 @@ fn dispatch() -> io::Result<()> {
     }
     match Task::parse() {
         Task::Check { format } => check(format),
-        Task::Test {
-            prebuilt,
-            skip_kernels,
-        } => test(prebuilt.as_deref(), skip_kernels),
+        Task::Test { prebuilt, exclude } => test(prebuilt.as_deref(), &exclude),
         Task::Package(_) => package("airwindows-package"),
         Task::Verify(_) => package("verify"),
     }
@@ -113,7 +110,7 @@ fn reference_tests() -> io::Result<()> {
     run(&mut Command::new("target/host_test"))
 }
 
-fn test(prebuilt: Option<&Path>, skip_kernels: bool) -> io::Result<()> {
+fn test(prebuilt: Option<&Path>, exclude: &[String]) -> io::Result<()> {
     if !cfg!(windows) {
         reference_tests()?;
     }
@@ -150,8 +147,8 @@ fn test(prebuilt: Option<&Path>, skip_kernels: bool) -> io::Result<()> {
         "--all-features",
         "--tests",
     ]);
-    if skip_kernels {
-        tests.args(["--exclude", "rs-*"]);
+    for package in exclude {
+        tests.arg("--exclude").arg(package);
     }
     run(tests.env("RSAIRWINDOWS_TEST_LIBS", root))?;
     // Cargo cannot link cdylib-only plug-ins into doctests. Their unit
@@ -205,6 +202,25 @@ mod tests {
         assert_eq!(args.formats(), ["vst3"]);
         assert_eq!(args.out, Path::new("my builds"));
         assert_eq!(args.effects, ["Slew4", "rsMadoggy"]);
+    }
+
+    #[test]
+    fn separate_test_jobs_can_exclude_package_patterns() {
+        let Task::Test { prebuilt, exclude } = Task::try_parse_from([
+            "xtask",
+            "test",
+            "--prebuilt",
+            "native",
+            "--exclude",
+            "rs-*",
+            "--exclude",
+            "airwindows-host",
+        ])
+        .unwrap() else {
+            panic!("expected test")
+        };
+        assert_eq!(prebuilt.as_deref(), Some(Path::new("native")));
+        assert_eq!(exclude, ["rs-*", "airwindows-host"]);
     }
 
     #[test]
