@@ -318,8 +318,10 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | PitchDelay | Calculate each channel's feedback gain at its record head using the last crossfade. |
 | PocketVerbs | Set all delays before the first sample. Subsequent Size changes retune one stage per frame without restarting the sweep. Clear the part of each delay already read only if its length changes. Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. Advance the oldest feedback tap of stage Z in all six modes so Zarathu receives the last three samples in order. |
 | Point | At center match both detector pairs, return the trimmed sample and pass exact dry audio at 0 dB. For expansion ratios above 2 use 4 minus 4 divided by the ratio. |
+| Desk, Desk4, TransDesk and TubeDesk | Keep the signed sum of sine-shaped changes within the drive range. Preserve the direct contribution on a polarity reversal. When the input falls, reduce the retained level by the shaped step or a release with a 2.9 ms time constant. Keep at most one extra sine knee above the current level. |
+| Desk4 | Above a change of two in either direction, ease the slope saved for the delayed subtraction toward a magnitude of four. Apply the input weighting afterward. |
 | Desk4, TransDesk and TubeDesk | Advance the supply detector by one slot per sample, including the wrap. |
-| PowerSag and Desk4 | When the averaging window changes, subtract the old mean and add the retained samples at the new weight. Skip the usual retirement on this frame because the retained sum already excludes it. |
+| PowerSag, Desk4, TransDesk and TubeDesk | When the averaging window changes, subtract the old mean and add the retained samples at the new weight. Skip the usual retirement on this frame because the retained sum already excludes it. |
 | PowerSag | Wrap the supply detector after exactly 4,000 steps. |
 | PowerSag2 | Sum the selected number of recent magnitudes directly and apply the detector ceiling only to the result. |
 | PurestEcho | Wrap the write cursor after exactly 32,701 frames. The previous extra step overwrote the first frame at startup and once per revolution. |
