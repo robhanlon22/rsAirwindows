@@ -8,6 +8,7 @@ use airwindows_host::{AuStream, AudioUnit, Vst3};
 
 mod automation;
 mod de_rez;
+mod desk;
 mod dynamics;
 mod feedback;
 mod filters;
