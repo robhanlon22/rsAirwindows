@@ -29,7 +29,7 @@ The [native checks](validation/host/tests/recovery/detectors.rs) compare AU and 
 
 - Dynamics2 and Dynamics2Mono at 44.1 kHz with controls 1, 0, 0, 0.5 turned a constant 0.125 into repeating levels of 0.09375, 0.0625, 0.03125 and zero. Both now pass 0.125. With Attack and Release halfway, seven seconds of silence closes the gate to a subsequent input of 0.03125. An input at 0.125 reopens it.
 - In DeNoise, 8,192 silent frames with all controls full could keep an input of 0.125 muted after setting Speed and all band thresholds to zero. The output now reaches 0.125 as each disabled band returns to unity.
-- SoftGate at 44.1 kHz with controls 1, 1, 0 left an offset of 0.00952 after 4,096 frames at 1/64 and 65,536 zeros. The residual fell below 1e−6 in both versions. Repeat with an input floor of 1e−8 and check that a louder signal still opens the gate.
+- SoftGate at 44.1 kHz with controls 1, 1, 0 left an offset of 0.00952 after 4,096 frames at 1/64 and 65,536 zeros. The residual now falls below 1e−6 in both SoftGate and SoftGateMono. Repeat with an input floor of 1e−8 and check that a louder signal still opens the gate.
 
 ### Direct sample-rate changes
 
@@ -38,6 +38,25 @@ Both Mac adapters already reset on a sample-rate change. A [direct Rust test](va
 - BussColors4, PeaksOnly, Pop and PodcastDeluxe now write continuously into fixed histories. A rate change selects the new tap ages.
 - Sweeten, Distortion and ConsoleMCChannel retire the averaging stages skipped by the current rate. MidBump and the ConsoleR equalizer keep the preceding input available to the interpolator.
 - Hype and the Console8 input stages select the required sample spacing from eight consecutive frames.
+
+### Processing time
+
+These offline VST3 measurements compare the release build from PR #116 with the updated processors on the same Mac. Each run alternated builds at the default settings with the same repeating seven-sample input. The table shows the median change in nanoseconds per stereo frame across four runs, both precisions and 32- and 512-frame blocks. Positive values mean more time per frame.
+
+| Processor | 44.1 kHz | 192 kHz |
+| --- | ---: | ---: |
+| SoftGate | +1.01 | +1.07 |
+| DeNoise | +23.25 | +23.49 |
+| VariMu | +1.48 | +1.42 |
+| Pressure4 | +0.84 | +0.82 |
+| BlockParty | −5.18 | −5.04 |
+| PurestSquish | −4.31 | −4.25 |
+| BussColors4 | −12.12 | −30.08 |
+| PodcastDeluxe | −8.17 | −7.42 |
+| TapeDust | −5.70 | −5.59 |
+| TapeDustFix | −9.33 | −8.78 |
+
+SoftGate took 20–22% longer on this input. The largest absolute increase was in DeNoise, about 12% at both rates. TapeDust and TapeDustFix took 42% and 47% less time respectively. These are timing comparisons for one workload. They do not predict the CPU load of a session.
 
 ## Speaker reflections on a steady tone
 
@@ -131,7 +150,7 @@ The [shared history](dsp/src/convolution.rs) stores each stereo frame twice so t
 
 Two sets of 4,032 VST3 renders straddled the cabinet and preamp thresholds with dry, wet, mixed and moving controls. All 17,882,928 samples outside the changed ranges matched bit for bit, including the fully dry renders. So did 2,110,080 samples in CrickBass at input magnitudes up to 8 and all 18,385,920 samples in 1,120 Cabs renders.
 
-Compared with the build from PR #116, the six stereo amps took 8–19% less processing time at 44.1 kHz and 2–8% less at 192 kHz with the default controls. Cabs and CrickBass measured within 0.5% of that build. These are median changes over four alternating runs of both release builds in both precisions with 32- and 512-frame blocks on this Mac.
+Before changing the speaker reflections, the six stereo amps took 8–19% less processing time than the build from PR #116 at 44.1 kHz and 2–8% less at 192 kHz with the default controls. Cabs and CrickBass measured within 0.5% of that build. These are median changes over four alternating runs of both release builds in both precisions with 32- and 512-frame blocks on this Mac. The [speaker measurements](#measuring-the-sidebands) cover the additional change to the delay lines.
 
 ## Desk slew and supply recovery
 
@@ -1855,7 +1874,7 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 294 effects in the double and AU profile and 281 in the single profile, 298 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 296 effects in the double and AU profile and 282 in the single profile, 300 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

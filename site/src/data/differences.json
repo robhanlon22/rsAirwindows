@@ -672,6 +672,200 @@
   },
   {
     "records": [
+      "U173"
+    ],
+    "effects": [
+      "Dynamics2",
+      "Dynamics2Mono"
+    ],
+    "note": "A steady signal above the gate threshold could buzz as the gate repeatedly opened and closed. The gate now stays open and passes the full level even at 176.4 and 192 kHz."
+  },
+  {
+    "records": [
+      "U174"
+    ],
+    "effects": [
+      "Dynamics2",
+      "Dynamics2Mono"
+    ],
+    "note": "With Attack and Release at their defaults, the gate could stay open for hours. It now closes within seven seconds once the input stays below threshold."
+  },
+  {
+    "records": [
+      "U175"
+    ],
+    "effects": [
+      "DeNoise"
+    ],
+    "note": "Turning a band down to zero now restores its full level immediately. At zero Speed, a previously closed band could stay muted."
+  },
+  {
+    "records": [
+      "U139"
+    ],
+    "effects": [
+      "DeNoise"
+    ],
+    "note": "A closed band could leave its gain hovering at a tiny nonzero value. The gain now settles to zero."
+  },
+  {
+    "records": [
+      "U029"
+    ],
+    "effects": [
+      "SoftGate",
+      "SoftGateMono"
+    ],
+    "note": "When the gate closed quickly, the filter could hold a steady offset through silence and cause a click when the gate reopened. The offset now fades away."
+  },
+  {
+    "records": [
+      "U176",
+      "I018"
+    ],
+    "effects": [
+      "Pressure4"
+    ],
+    "note": "A peak during a Speed change could leave both channels quiet long after the input dropped. Moving Speed back up now shortens that recovery."
+  },
+  {
+    "records": [
+      "U176",
+      "I018"
+    ],
+    "effects": [
+      "Pressure4Mono",
+      "Pressure5",
+      "VariMu"
+    ],
+    "note": "A peak during a Speed change could leave alternating samples at different levels, adding an extra pitch to a steady tone. The gain detectors now recover together after silence."
+  },
+  {
+    "records": [
+      "U176",
+      "I018"
+    ],
+    "effects": [
+      "BlockParty",
+      "Pop",
+      "PurestSquish",
+      "Thunder"
+    ],
+    "note": "An extreme overload could keep later audio quiet for a long time. Each peak now has a limited effect on the detector’s recovery time."
+  },
+  {
+    "records": [
+      "U139"
+    ],
+    "effects": [
+      "Density2",
+      "MultiBandDistortion",
+      "Slew2"
+    ],
+    "note": "The filter that smooths the half-sample corrections could keep alternating between tiny values. It now settles to zero when the corrections stop."
+  },
+  {
+    "records": [
+      "U021",
+      "I017"
+    ],
+    "effects": [
+      "BigAmp",
+      "FireAmp",
+      "LeadAmp",
+      "MidAmp"
+    ],
+    "note": "A steady tone could acquire a faint extra pitch as the speaker delay repeated and skipped samples. Each reflection now uses a fixed blend of two delays."
+  },
+  {
+    "records": [
+      "U021",
+      "I017"
+    ],
+    "effects": [
+      "CrickBass"
+    ],
+    "note": "A held tone on the left input could pick up an extra pitch as the speaker delay repeated and skipped samples. The bass amp now uses fixed reflections. The right input still runs through the small combo."
+  },
+  {
+    "records": [
+      "U170",
+      "I011"
+    ],
+    "effects": [
+      "BigAmp",
+      "FireAmp",
+      "GrindAmp",
+      "LeadAmp",
+      "LilAmp",
+      "MidAmp"
+    ],
+    "note": "An overload could leave a burst in the cabinet even with Output and Dry/Wet at zero. Turning them back up exposed it. The dry feed into the cabinet now softens above about +6 dBFS. The dry path to the output keeps its full range."
+  },
+  {
+    "records": [
+      "U171",
+      "I011"
+    ],
+    "effects": [
+      "BigAmp",
+      "LilAmp",
+      "MidAmp"
+    ],
+    "note": "With Tone nearly closed, an extreme overload could keep the amp ringing for seconds. The preamp now softens input above about +18 dBFS."
+  },
+  {
+    "records": [
+      "U171",
+      "I011"
+    ],
+    "effects": [
+      "CrickBass"
+    ],
+    "note": "One extreme overload could leave the cabinets ringing after the input stopped. Both amp inputs now soften above about +18 dBFS."
+  },
+  {
+    "records": [
+      "U172",
+      "I011"
+    ],
+    "effects": [
+      "GrindAmp",
+      "LeadAmp"
+    ],
+    "note": "An extreme overload could keep driving the amp after the input stopped. The preamp now softens input above about +18 dBFS before the first bass filter."
+  },
+  {
+    "records": [
+      "U029"
+    ],
+    "effects": [
+      "BigAmp",
+      "MidAmp"
+    ],
+    "note": "Turning Tone or Output up from near zero could bring back old audio. Each channel now releases its slowest filters after 2,048 quiet frames."
+  },
+  {
+    "records": [
+      "U029"
+    ],
+    "effects": [
+      "LilAmp"
+    ],
+    "note": "Opening Tone after a quiet interval could bring back old audio. The slow filters now release it after 2,048 quiet frames on that channel."
+  },
+  {
+    "records": [
+      "U029"
+    ],
+    "effects": [
+      "FireAmp",
+      "LeadAmp"
+    ],
+    "note": "Raising Gain, Tone or Output from near zero could bring back old audio. Each channel now releases its slowest filters after 2,048 quiet frames."
+  },
+  {
+    "records": [
       "U061"
     ],
     "effects": [
@@ -1914,7 +2108,6 @@
       "Air4",
       "AngleEQ",
       "AngleFilter",
-      "BigAmp",
       "BrightAmbience2",
       "CStrip2",
       "Cabs2",
@@ -1942,7 +2135,6 @@
       "Edge",
       "Elliptical",
       "FastDistance2",
-      "FireAmp",
       "Floor",
       "Galactic",
       "Galactic3",
@@ -1950,12 +2142,9 @@
       "Highpass",
       "Highpass2",
       "Kalman",
-      "LeadAmp",
-      "LilAmp",
       "Lowpass",
       "Lowpass2",
       "Mastering2",
-      "MidAmp",
       "MultiBandDistortion",
       "Noise",
       "PointyGuitar",
