@@ -10,6 +10,10 @@ A local sweep tested the [display and parser](dsp/src/display.rs) at 1,025 equal
 
 The [catalog tests](catalog/tests/display.rs) cover distinct full and compact names, menu ordering, host ranges and specific readout boundaries. The rendered manual matched the catalog on all 570 pages, including 2,210 controls and 77 menus.
 
+On the [same revision](https://github.com/robhanlon22/rsAirwindows/commit/d1e52c1d675ec1e63a7eb96a8b5868fe2e7e79b7), `cargo xtask verify all` checked all 1,710 optimized Mac bundles against their Rust processors. After replacing the installed bundles, the Audio Component registry initially retained 14 old subtypes. Updating the modification dates of those 14 components triggered a rescan. All 570 names then resolved to their new subtypes under `rsAw`.
+
+All 570 installed Audio Units passed Apple’s `auval` checks. The reported control names, endpoints, defaults and 567 menu choice strings matched the catalog. The validator also flagged the absence of the recommended Tail Time property.
+
 ## CLAP and native packages
 
 On Apple Silicon, `cargo xtask package clap` and `cargo xtask verify clap` built and compared all 570 standalone CLAP plug-ins against their Rust processors at 44.1, 48, 88.2, 96, 132.3 and 192 kHz. The [native check](validation/host/src/clap/render.rs) covers Float32 and Float64, a control change at frame 37, bypass in the middle of a block and delayed dry audio across a block boundary. A separate [catalog check](validation/host/tests/clap.rs) sends explicit control changes and reloads state. The [adapter tests](clap/src/tests.rs) check that edits cancelled at one sample offset leave the gain ramp unchanged and that rendering and reset allocate no memory.
@@ -18,13 +22,13 @@ On Apple Silicon, `cargo xtask package clap` and `cargo xtask verify clap` built
 
 - The varying-rate test starts at 8 kHz. Every plug-in rejected this unsupported rate. The supported range is 44.1–192 kHz.
 - Both parameter event tests reported unchanged values on 56 plug-ins. Fifty expose only bypass. Six also expose a stepped control. Sending the current value again can leave every control unchanged. A trace of rsClipOnly3Mod confirmed that both events repeated zero. The catalog check uses values distinct from the current settings.
-- Nine plug-ins triggered a timing warning for subnormal input. In three serial reruns of that check, rsDubSub triggered it three times and rsBassKit once. Timings vary with machine load. The [CLAP input path](clap/src/audio.rs) replaces subnormal input with zero before rendering.
+- The timing check for subnormal input warned on 39 plug-ins while the Mac was compiling. Three serial runs across the catalog flagged 24, 30 and 35 plug-ins. Only rsDubSub triggered the warning in all three runs. The [CLAP input path](clap/src/audio.rs) replaces subnormal input with zero before rendering.
 
-The rsDubSub timing check used 512-frame Float32 blocks at 48 kHz with constant inputs of opposite polarity. Each of 12 runs per level began with a reset and 16 warm-up blocks, followed by 256 timed blocks. The input order rotated on each run. Median nanoseconds per stereo frame were 227.1 at zero, 226.3 at the smallest positive subnormal, 226.5 at 1e−8 and 94.5 at 0.125. Zero and subnormal input produced identical final blocks. The extra cost tracks the [oscillator’s filter decay](dsp/src/bass/resonance.rs) below half gate, including for normal quiet samples. Under the same conditions rsBassKit took 131.4–131.6 ns per frame at all four levels.
+The rsDubSub timing check used 512-frame Float32 blocks at 48 kHz with constant inputs of opposite polarity. Each of 12 runs per level began with a reset and 16 warm-up blocks, followed by 256 timed blocks. The input order rotated on each run. Median nanoseconds per stereo frame were 244.7 at zero, 242.4 at the smallest positive subnormal, 232.5 at 1e−8 and 98.9 at 0.125. Zero and subnormal input produced identical final blocks. The extra cost tracks the [oscillator’s filter decay](dsp/src/bass/resonance.rs) below half gate, including for normal quiet samples. Under the same conditions, rsBassKit took 152.8 ns per frame at zero and 153.4 ns with subnormal input.
 
 The [format comparison](validation/host/tests/formats.rs) matched Float32 output bit for bit across all 570 Mac AU, VST3 and CLAP test libraries at the same six rates. Each render uses blocks of 53, 1, 257, 17 and 64 frames, then repeats the sequence after reset. [Boundary tests](validation/host/tests/float_boundaries.rs) check that a bad sample on one channel leaves the other available for mid/side processing and that a large gain cannot bring subnormal Float32 input back into the signal.
 
-The [Linux comparisons](validation/README.md) run the two C++ precision profiles against VST3. On macOS the same commands also compare the native Audio Unit where a float reference exists. CLAP uses the direct Rust processor as its reference.
+The [Linux comparisons](validation/README.md) run the two C++ precision profiles against VST3. The [PR #120 run](https://github.com/robhanlon22/rsAirwindows/actions/runs/50246181679) passed all 540 single-precision comparisons and 567 default comparisons across 42,621,449 stereo frames at a tolerance of 1e−7. On macOS the same commands also compare the native Audio Unit where a float reference exists. CLAP uses the direct Rust processor as its reference.
 
 ### Linux reference portability
 

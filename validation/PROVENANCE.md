@@ -2,7 +2,7 @@
 
 [Browse the 325 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
-Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and covers [PR #119](https://github.com/robhanlon22/rsAirwindows/pull/119) plus the native ID and control changes below. The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
+Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #120](https://github.com/robhanlon22/rsAirwindows/pull/120). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
@@ -15,6 +15,8 @@ Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirw
 The audit attributes **306 defect families**. The 128 port findings span 55 processor changes, 14 shared API issues, 34 host integration issues and 25 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## Native IDs and controls
+
+The [tested revision](https://github.com/robhanlon22/rsAirwindows/commit/d1e52c1d675ec1e63a7eb96a8b5868fe2e7e79b7) includes the control metadata and adapter changes. See the [render and installation checks](../VALIDATION.md#native-ids-and-control-readouts).
 
 - I002 now covers the [name-derived identifiers](../dsp/src/identity.rs). I019 records the new control scales and labels. The [catalog tests](../catalog/tests/display.rs) check distinct names, menu choices, automation and text edits.
 - U177 covers duplicate names for independent controls in six effects. U178 covers values shown outside the range used by the processor. ADT caps Output at unity and Biquad2 floors Q at one.
