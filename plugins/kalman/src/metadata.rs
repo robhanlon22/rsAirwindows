@@ -2,9 +2,8 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Kalman",
-    "rsklmn",
     &[
-        Parameter::new("Kalman", 0.5),
-        Parameter::new("Inv/Wet", 1.0),
+        Parameter::percent("Kalman", 0.5),
+        Parameter::new("Invert/Dry/Wet", 1.0).bipolar_percent(),
     ],
 );

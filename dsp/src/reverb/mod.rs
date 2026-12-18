@@ -454,12 +454,12 @@ impl Resampler {
 pub const fn positioned(filter: f32, position: f32) -> [crate::Parameter; 6] {
     use crate::Parameter;
     [
-        Parameter::new("Regen", 0.5),
-        Parameter::new("Derez", 0.5),
-        Parameter::new("Filter", filter),
-        Parameter::new("EarlyRF", 0.5),
-        Parameter::new("Positin", position),
-        Parameter::new("Dry/Wet", 0.5),
+        Parameter::percent("Feedback", 0.5),
+        Parameter::percent("Rate Reduction", 0.5),
+        Parameter::percent("Filter", filter),
+        Parameter::percent("Early Reflections", 0.5).short("Early Ref"),
+        Parameter::percent("Position", position),
+        Parameter::percent("Dry/Wet", 0.5),
     ]
 }
 

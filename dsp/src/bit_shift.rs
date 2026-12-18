@@ -1,6 +1,32 @@
 //! Discrete gains used in the bit-shift, console and waveshaper controls.
 //! Each step halves the signal. The last step mutes it completely.
 
+/// Show the discrete gain in dB. The uneven step widths are part of the
+/// control law, so the host retains continuous travel for automation.
+pub const fn volume(name: &'static str) -> crate::Parameter {
+    crate::Parameter::new(name, 0.5)
+        .custom(
+            |x| 20.0 * gain(volume_steps(x as f32)).log10(),
+            parse_volume,
+        )
+        .unit("dB")
+}
+
+fn parse_volume(text: &str) -> Option<f64> {
+    if text.eq_ignore_ascii_case("-inf") {
+        return Some(0.0);
+    }
+    let db = text.parse::<f64>().ok()?;
+    let db_per_bit = 20.0 * std::f64::consts::LOG10_2;
+    // Allow the last decimal of a rounded endpoint, then choose the
+    // nearest step. Use its midpoint to survive the conversion to f32.
+    if !(-16.0 * db_per_bit - 0.00005..=2.0 * db_per_bit + 0.00005).contains(&db) {
+        return None;
+    }
+    let steps = (-db / db_per_bit).round();
+    Some((2.0 / (steps + 3.5) - 0.1).min(1.0))
+}
+
 pub fn volume_steps(volume: f32) -> i32 {
     (1.0 / (f64::from(volume) * 0.5 + 0.05)).floor() as i32 - 3
 }
@@ -40,6 +66,18 @@ pub fn pan(steps: i32, position: f32) -> [f64; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gain_edits_choose_the_same_step_after_float32_rounding() {
+        const DESC: crate::Metadata = crate::Metadata::stereo("Gain", &[volume("Volume")]);
+        for step in -2..=17 {
+            let db = format!("{:.4}", 20.0 * gain(step).log10());
+            let x = DESC.parse_display(0, &db).unwrap();
+            assert_eq!(volume_steps(x as f32), step);
+        }
+        assert_eq!(DESC.parse_display(0, "12.05"), None);
+        assert_eq!(DESC.parse_display(0, "-97"), None);
+    }
 
     #[test]
     fn attenuation_steps_are_exact_including_boost_and_mute() {

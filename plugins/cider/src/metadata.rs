@@ -2,11 +2,10 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Cider",
-    "rscidr",
     &[
-        Parameter::new("Hardns", 0.7),
-        Parameter::new("Persnlty", 0.3333333).linear(0.0, 3.0),
+        Parameter::percent("Hardness", 0.7),
+        Parameter::new("Personality", 0.3333333).linear(0.0, 3.0),
         Parameter::new("Drive", 0.3333333).linear(0.0, 3.0),
-        Parameter::new("Output", 1.0),
+        Parameter::new("Output", 1.0).decibels(),
     ],
 );

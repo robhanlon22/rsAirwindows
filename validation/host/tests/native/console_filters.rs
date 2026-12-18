@@ -83,12 +83,14 @@ fn near_closed_filters_release_the_previous_level() {
         "RetroBass",
     ] {
         let d = find(name);
+        let mut checked = 0;
         for (index, control) in d.params.iter().enumerate() {
             let highpass = match control.name {
-                "Hipass" | "Highpas" | "Freq" => true,
+                "Highpass" | "Frequency" => true,
                 "Lowpass" => false,
                 _ => continue,
             };
+            checked += 1;
             for single in [false, true] {
                 for tone in [false, true] {
                     let peak = offset_after_move(d, index, highpass, single, tone);
@@ -98,6 +100,15 @@ fn near_closed_filters_release_the_previous_level() {
                 }
             }
         }
+        assert_eq!(
+            checked,
+            if matches!(name, "ConsoleR" | "ConsoleRMono" | "RetroBass") {
+                1
+            } else {
+                2
+            },
+            "{name}"
+        );
     }
     assert!(failures.is_empty(), "held levels {failures:?}");
 }
@@ -106,8 +117,12 @@ fn near_closed_filters_release_the_previous_level() {
 fn restoring_console_x3_depth_does_not_replay_stale_audio() {
     for name in ["ConsoleX3", "ConsoleX3Mono"] {
         let d = find(name);
-        for q in ["LowpasQ", "HipassQ"] {
-            let index = d.params.iter().position(|p| p.name == q).expect("filter Q");
+        for q in ["Lowpass Depth", "Highpass Depth"] {
+            let index = d
+                .params
+                .iter()
+                .position(|p| p.name == q)
+                .expect("filter depth");
             for single in [false, true] {
                 for rate in [44_100., 192_000.] {
                     let mut p = load(d);

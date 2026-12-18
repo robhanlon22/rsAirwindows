@@ -7,7 +7,6 @@ pub(super) const MAX_DELAY: usize = 4;
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "ClipOnly3Mod",
-    "rsC3md",
     &[Parameter::new("Moving Ceiling", 0.0).menu(MOVING)],
 )
 .variant_of("ClipOnly3")

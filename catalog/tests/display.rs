@@ -20,20 +20,20 @@ fn units_curves_and_menus() {
     assert_eq!(gain.parse_display(0, "45 dB"), None);
     assert_eq!(lookup("ToTape7").display(7, 0.5), "68.75");
     assert_eq!(lookup("ToTape7Mono").display(7, 0.5), "112.5");
-    assert_eq!(lookup("DeBess").display(4, 1.0), "Ess");
-    assert_eq!(lookup("DeBess").display(4, 0.0), "Vox");
+    assert_eq!(lookup("DeBess").display(4, 1.0), "Removed Signal");
+    assert_eq!(lookup("DeBess").display(4, 0.0), "Processed");
     assert_eq!(lookup("SampleUndelay").display(0, 0.0), "-50");
     assert_eq!(lookup("SampleUndelay").display(0, 1.0), "50");
-    assert_eq!(lookup("DeBess").display(4, 0.49999), "Vox");
-    assert_eq!(lookup("DeBess").display(4, 0.499991), "Ess");
-    assert_eq!(lookup("SoftClock3").display(1, 0.9698), "31 (23)");
+    assert_eq!(lookup("DeBess").display(4, 0.49999), "Processed");
+    assert_eq!(lookup("DeBess").display(4, 0.499991), "Removed Signal");
+    assert_eq!(lookup("SoftClock3").display(1, 0.9698), "31 (23 pulses)");
     assert_eq!(lookup("Fracture").display(2, 0.0), "-inf");
     assert_eq!(lookup("Fracture").parse_display(2, "-INF dB"), Some(0.0));
     assert_eq!(lookup("SampleUndelay").latency_at(96000.0), 4800);
     let dither = lookup("Ditherbox");
     assert_eq!(dither.menu_steps(0), 24);
-    assert_eq!(dither.display(0, 0.0), "Trunc 16");
-    assert_eq!(dither.display(0, 11.0 / 24.0), "Trunc 24");
+    assert_eq!(dither.display(0, 0.0), "Truncate 16-bit");
+    assert_eq!(dither.display(0, 11.0 / 24.0), "Truncate 24-bit");
 }
 
 #[test]
@@ -90,11 +90,21 @@ fn sample_undelay_edits_survive_host_precision() {
 fn readouts_round_trip() {
     for effect in CATALOG {
         for (i, param) in effect.params.iter().enumerate() {
-            for x in [0.0, 0.19, 0.5, 0.937, 1.0, f64::from(param.default)] {
+            let positions = (0..=16).map(|step| f64::from(step) / 16.0);
+            for x in positions.chain([0.19, 0.937, f64::from(param.default)]) {
                 let label = effect.display(i, x);
                 let restored = effect
                     .parse_display(i, &label)
                     .unwrap_or_else(|| panic!("{} {}: {label}", effect.name, param.name));
+                // VST3 separates the unit. CLAP and AU include it in the edit.
+                let full = format!("{label}{}{}", effect.unit_separator(i), effect.unit(i));
+                assert_eq!(
+                    effect.parse_display(i, &full),
+                    Some(restored),
+                    "{} {}: {full}",
+                    effect.name,
+                    param.name
+                );
                 assert_eq!(
                     effect.display(i, restored),
                     label,
@@ -128,5 +138,111 @@ fn readouts_round_trip() {
                 assert_eq!(effect.parse_display(i, invalid), None);
             }
         }
+    }
+}
+
+#[test]
+fn control_labels_fit_host_fields_and_identify_one_value() {
+    use std::collections::HashSet;
+
+    for effect in CATALOG {
+        let mut names = HashSet::from([String::from("bypass")]);
+        let mut compact = names.clone();
+        for (i, p) in effect.params.iter().enumerate() {
+            for (label, max, seen) in [(p.name, 51, &mut names), (p.short_name, 16, &mut compact)] {
+                assert!(
+                    label.is_ascii() && label.trim() == label && (1..=max).contains(&label.len()),
+                    "{} {label:?}",
+                    effect.name
+                );
+                assert!(
+                    seen.insert(label.to_ascii_lowercase()),
+                    "duplicate {} {label:?}",
+                    effect.name
+                );
+            }
+            let Some(menu) = effect.menu(i) else { continue };
+            assert_eq!(effect.unit(i), "");
+            let mut labels = HashSet::new();
+            for (choice, &label) in menu.labels.iter().enumerate() {
+                assert_eq!(label, label.trim());
+                assert!(
+                    !label.is_empty()
+                        && !label.chars().any(char::is_control)
+                        && label.encode_utf16().count() < 128
+                        && labels.insert(label.to_lowercase()),
+                    "{} {} {label:?}",
+                    effect.name,
+                    p.name
+                );
+                // VST3 hosts can send any of the evenly spaced step positions.
+                let x = choice as f64 / effect.menu_steps(i) as f64;
+                assert_eq!(effect.display(i, x), label, "{} {}", effect.name, p.name);
+            }
+        }
+    }
+}
+
+#[test]
+fn continuous_automation_preserves_the_processors_float32_values() {
+    for d in CATALOG {
+        for (i, p) in d.params.iter().enumerate() {
+            if d.menu(i).is_some() {
+                continue;
+            }
+            for x in [0.0, 0.001, 0.19, 0.5, 0.937, 1.0, p.default] {
+                let plain = p.host_value(f64::from(x));
+                assert!(plain.is_finite());
+                let restored = p.normalize_host_value(plain).unwrap();
+                assert_eq!(restored as f32, x, "{} {}", d.name, p.name);
+            }
+            for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+                assert_eq!(p.normalize_host_value(bad), None);
+            }
+        }
+    }
+}
+
+#[test]
+fn readouts_match_the_signal_path() {
+    for (name, i, x, value, unit) in [
+        ("ADT", 1, 0.5, "299.375", "samples"),
+        ("ADT", 5, 1.0, "100", "%"),
+        ("BitGlitter", 0, 1.0, "25.7143", "dB"),
+        // The subtraction still rounds to -16 in processor precision.
+        ("BitShiftGain", 0, f64::from(1.0e-9_f32), "-16", "bits"),
+        ("Biquad2", 1, 0.5, "4299.75", "Hz"),
+        ("Biquad2", 2, 0.0, "1", ""),
+        ("Channel4", 1, 0.125, "12.5", "%"),
+        ("ChannelX", 1, 0.12625, "25.25", "%"),
+        ("TapeDelay", 2, 0.5, "22000", "samples"),
+        ("RingModulator", 0, 0.5, "219.335", "Hz"),
+        ("SoftClock3", 2, 0.0, "0.125", "pulses/beat"),
+        ("Mackity", 0, 0.1, "0", "dB"),
+        ("Madoggy", 0, 0.0, "-inf", "dB"),
+        ("Madoggy", 2, 2.0 / 3.0, "4×", ""),
+        ("Madoggy", 3, 1.0, "1202", ""),
+        // Both products round up to the integer in f32, but not in f64.
+        (
+            "PitchNasty",
+            0,
+            f64::from(5.0_f32 / 24.0),
+            "-7",
+            "semitones",
+        ),
+        (
+            "PitchNasty",
+            2,
+            f64::from(11.0_f32 / 72.0),
+            "-25",
+            "semitones",
+        ),
+    ] {
+        let d = lookup(name);
+        assert_eq!(d.display(i, x), value, "{name}");
+        assert_eq!(d.unit(i), unit, "{name}");
+        let label = format!("{value}{}{unit}", d.unit_separator(i));
+        let parsed = d.parse_display(i, &label).expect("value with unit");
+        assert_eq!(d.display(i, parsed), value, "{name}");
     }
 }

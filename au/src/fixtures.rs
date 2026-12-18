@@ -2,9 +2,8 @@
 use super::{Descriptor, Plugin};
 use airwindows_validation::fixtures::{DELAY, SETUP_DELAY};
 
-fn unit(desc: &'static Descriptor) -> Plugin {
-    let subtype = desc.id.as_bytes()[2..].try_into().unwrap();
-    Plugin::new(desc, u32::from_be_bytes(subtype))
+pub(super) fn unit(desc: &'static Descriptor) -> Plugin {
+    Plugin::new(desc, u32::from_be_bytes(desc.au_subtype()))
 }
 
 pub(super) fn stereo() -> Plugin {

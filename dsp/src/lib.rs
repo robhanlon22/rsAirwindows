@@ -57,6 +57,7 @@ pub mod groove;
 pub mod guitar;
 #[doc(hidden)]
 pub mod harmonics;
+mod identity;
 #[doc(hidden)]
 pub mod linked;
 #[doc(hidden)]

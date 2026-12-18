@@ -52,10 +52,7 @@ fn open(path: &Path, desc: &Metadata) -> Result<Instance, Box<dyn Error>> {
         "multiple effects in one CLAP library"
     );
     let id = plugin.id().ok_or("missing CLAP ID")?;
-    assert_eq!(
-        id.to_str()?,
-        format!("rs.com.airwindows.clap.{}", desc.name)
-    );
+    assert_eq!(id.to_str()?, format!("rsAirwindows.{}", desc.name));
     assert_eq!(
         plugin.name().ok_or("missing CLAP name")?.to_str()?,
         desc.plugin_name()
@@ -127,17 +124,14 @@ fn controls(instance: &mut Instance, desc: &Metadata) -> Result<(), Box<dyn Erro
         } else {
             let p = &desc.params[i];
             let value = f64::from(p.default);
-            (
-                ClapId::new(i as u32),
-                p.name,
-                desc.menu_index(i, value).map_or(value, |n| n as f64),
-            )
+            (ClapId::new(i as u32), p.name, p.host_value(value))
         };
         let steps = desc.menu_steps(i);
         assert_eq!(param.id, id);
         assert_eq!(param.name, name.as_bytes());
-        assert_eq!(param.min_value, 0.);
-        assert_eq!(param.max_value, steps.max(1) as f64);
+        let host_value = |x| desc.params.get(i).map_or(x, |p| p.host_value(x));
+        assert_eq!(param.min_value, host_value(0.));
+        assert_eq!(param.max_value, host_value(1.));
         assert_eq!(param.default_value, default);
         assert_eq!(params.get_value(&handle, id), Some(default));
         assert_eq!(param.flags.contains(ParamInfoFlags::IS_BYPASS), i == count);
@@ -151,24 +145,51 @@ fn controls(instance: &mut Instance, desc: &Metadata) -> Result<(), Box<dyn Erro
         );
         assert_eq!(param.flags.contains(ParamInfoFlags::IS_ENUM), steps != 0);
         let mut buffer = [0u8; 256];
-        for choice in 0..=steps.max(1) {
-            let value = choice as f64;
+        let values = (0..=steps.max(1)).map(|choice| {
+            if steps == 0 {
+                host_value(choice as f64)
+            } else {
+                choice as f64
+            }
+        });
+        for value in values.chain([default]) {
             let text = params.value_to_text(&handle, id, value, &mut buffer)?;
-            assert!(!std::str::from_utf8(text)?.is_empty());
+            let expected = if id == BYPASS {
+                if value == 0.0 { "Off" } else { "On" }.to_owned()
+            } else if let Some(menu) = desc.menu(i) {
+                menu.labels[value as usize].to_owned()
+            } else {
+                let x = desc.params[i]
+                    .normalize_host_value(value)
+                    .ok_or("invalid plain value")?;
+                format!(
+                    "{}{}{}",
+                    desc.display(i, f64::from(x as f32)),
+                    desc.unit_separator(i),
+                    desc.unit(i)
+                )
+            };
+            assert_eq!(std::str::from_utf8(text)?, expected, "{} {name}", desc.name);
+            let label = CString::new(text)?;
+            let restored = params
+                .text_to_value(&handle, id, &label)
+                .unwrap_or_else(|| panic!("{} {name} {label:?}", desc.name));
             if steps != 0 || id == BYPASS {
-                let label = CString::new(text.to_vec())?;
-                assert_eq!(
-                    params.text_to_value(&handle, id, &label),
-                    Some(value),
-                    "{} {name} {label:?}",
-                    desc.name
-                );
+                assert_eq!(restored, value, "{} {name} {label:?}", desc.name);
+            } else {
+                // Quantized scales can have several positions with the same label.
+                let again = params.value_to_text(&handle, id, restored, &mut buffer)?;
+                assert_eq!(again, label.as_bytes(), "{} {name} {label:?}", desc.name);
             }
         }
         changes.push(change(
             0,
             id,
-            if default == 0. { param.max_value } else { 0. },
+            if default == param.min_value {
+                param.max_value
+            } else {
+                param.min_value
+            },
         ));
     }
 

@@ -2,12 +2,11 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Doublelay",
-    "rsdbla",
     &[
         Parameter::new("Detune", 0.2).linear(-1.0, 1.0),
-        Parameter::new("Delay L", 0.1).unit("sec"),
-        Parameter::new("Delay R", 0.2).unit("sec"),
-        Parameter::new("Feedbk", 0.0),
-        Parameter::new("Dry/Wet", 0.6),
+        Parameter::new("Left Delay", 0.1).unit("s"),
+        Parameter::new("Right Delay", 0.2).unit("s"),
+        Parameter::percent("Feedback", 0.0),
+        Parameter::percent("Dry/Wet", 0.6),
     ],
 );

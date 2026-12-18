@@ -2,6 +2,11 @@
 use super::{Clock, Delay, PhaseReset, Resampler};
 use std::array;
 
+/// Seventeen delay patterns, numbered from one in the host.
+pub const PATTERNS: crate::Menu = crate::Menu::new(&[
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17",
+]);
+
 type Frame = [f64; 2];
 pub type Lines = [[f64; 4]; 2];
 type Order = [[usize; 4]; 4];
@@ -211,8 +216,7 @@ impl Coat {
     }
 
     pub fn tune(&mut self, select: f32, regen: f32) {
-        self.tank
-            .select(&COATS[(f64::from(select) * 16.999) as usize]);
+        self.tank.select(&COATS[PATTERNS.index(select)]);
         self.gain = (1.0 - (1.0 - f64::from(regen)).powf(2.0)) * 0.0625;
     }
 
@@ -249,8 +253,7 @@ impl CoatReflections {
     }
 
     pub fn select(&mut self, preset: f32) {
-        self.tank
-            .select(&COATS[(f64::from(preset) * 16.999) as usize]);
+        self.tank.select(&COATS[PATTERNS.index(preset)]);
     }
 
     pub fn delays(&mut self, input: Frame, feedback: Lines, gain: f64) -> (Frame, Lines) {
@@ -458,7 +461,7 @@ impl Resonator {
         right: &mut [f64],
     ) {
         self.tank
-            .select(&self.presets[(f64::from(settings.preset) * 16.999) as usize]);
+            .select(&self.presets[PATTERNS.index(settings.preset)]);
         let period = (1.0 / settings.rate.clamp(0.0001, 1.0)).floor();
         let step = 1.0 / period;
         let trim = 1.0 - step * (period / (period + 1.0));

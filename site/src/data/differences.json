@@ -256,7 +256,7 @@
       "Suzan",
       "ZAcidLowpass"
     ],
-    "note": "With Output at zero, the plug-in now starts muted, even after a reset."
+    "note": "With Output at minimum, the plug-in now starts muted, even after a reset."
   },
   {
     "records": [
@@ -364,7 +364,7 @@
     "effects": [
       "ToTape9Mono"
     ],
-    "note": "Input gain applies once. At 0.25 a quiet signal can be 12 dB louder than in the original mono AU."
+    "note": "Input gain applies once. With Input at −12 dB, a quiet signal can be 12 dB louder than in the original mono AU."
   },
   {
     "records": [
@@ -612,7 +612,7 @@
     "effects": [
       "Lowpass2"
     ],
-    "note": "At zero cutoff the 64-bit filter closes fully across the Sft/Hrd range."
+    "note": "At zero cutoff the 64-bit filter closes fully across the Soft/Hard range."
   },
   {
     "records": [
@@ -641,7 +641,7 @@
     "effects": [
       "DubSub"
     ],
-    "note": "At double precision, Grd/Out, BassOut and SubOut now mute their bands at center and invert polarity to the left. Check all three levels before playback."
+    "note": "At double precision, Grind Output, Bass Output and Sub Output now mute their bands at center and invert polarity to the left. Check all three levels before playback."
   },
   {
     "records": [
@@ -659,7 +659,7 @@
     "effects": [
       "SubTight"
     ],
-    "note": "Adding stages with Steep reduces the stored bass level, preventing a jump when input resumes."
+    "note": "Adding stages with Steepness reduces the stored bass level, preventing a jump when input resumes."
   },
   {
     "records": [
@@ -1089,7 +1089,7 @@
     "effects": [
       "kRockstar2"
     ],
-    "note": "Raising Distnce after the reverb faded could bring back a burst of the earlier sound. The filters now follow the current level when they come back in."
+    "note": "Raising Distance after the reverb faded could bring back a burst of the earlier sound. The filters now follow the current level when they come back in."
   },
   {
     "records": [
@@ -1133,7 +1133,7 @@
       "MasteringMono",
       "NotJustAnotherDither"
     ],
-    "note": "NJAD returns the selected quantized sample instead of discarding it."
+    "note": "Not Just Another Dither returns the selected quantized sample instead of discarding it."
   },
   {
     "records": [
@@ -1142,7 +1142,7 @@
     "effects": [
       "MasteringMono"
     ],
-    "note": "PaulDither uses fresh random draws so the dither continues after the first sample."
+    "note": "Paul Dither uses fresh random draws so the dither continues after the first sample."
   },
   {
     "records": [
@@ -1215,7 +1215,7 @@
     "effects": [
       "PocketVerbs"
     ],
-    "note": "Switching to Zarathu after Tiled, Room or Stretch could bring back a faint echo of an earlier sound. Zarathu now takes its feedback from the current tail."
+    "note": "Switching to Zarathustra after Tiled, Room or Stretch could bring back a faint echo of an earlier sound. Zarathustra now takes its feedback from the current tail."
   },
   {
     "records": [
@@ -1297,7 +1297,7 @@
     "effects": [
       "Ultralight"
     ],
-    "note": "At RT60 zero, the wall filter keeps the highest frequencies from growing on each pass."
+    "note": "At Damping zero, the wall filter keeps the highest frequencies from growing on each pass."
   },
   {
     "records": [
@@ -1374,7 +1374,7 @@
       "SoftClock2",
       "SoftClock3"
     ],
-    "note": "Count zero now starts without a downbeat accent, including when you turn it down from another pattern."
+    "note": "Pattern zero now starts without a downbeat accent, including when you turn it down from another pattern."
   },
   {
     "records": [
@@ -1558,7 +1558,7 @@
     "effects": [
       "Biquad2"
     ],
-    "note": "Fast Freq sweeps at high Q no longer turn silence into a ringing tone. The filter carries the tail into the new tuning as the cutoff moves."
+    "note": "Fast Frequency sweeps at high Q no longer turn silence into a ringing tone. The filter carries the tail into the new tuning as the cutoff moves."
   },
   {
     "records": [
@@ -1567,7 +1567,7 @@
     "effects": [
       "SoftClock3"
     ],
-    "note": "Triplet switches on at the same point on screen and in the audio. At 0.4 the display reads 1."
+    "note": "The Triplet menu and the clock now switch together. Selecting On always engages the timing change."
   },
   {
     "records": [
@@ -1640,7 +1640,7 @@
     "effects": [
       "Slew4Mod"
     ],
-    "note": "This fork of Slew4 oversamples the smoothing change and mixes it back into a delayed dry path. At zero Compres the dry signal stays intact."
+    "note": "This fork of Slew4 oversamples the smoothing change and mixes it back into a delayed dry path. At zero Slew Reduction the dry signal stays intact."
   },
   {
     "records": [
@@ -1698,11 +1698,19 @@
       "I011"
     ],
     "effects": [
-      "EveryConsole",
       "PurestConsole3Buss",
       "PurestConsole3Channel"
     ],
     "note": "The PurestConsole3 curves limit extreme inputs before calculating harmonics. Very hot mixes can still exceed full scale."
+  },
+  {
+    "records": [
+      "I011"
+    ],
+    "effects": [
+      "EveryConsole"
+    ],
+    "note": "Bit Shift Channel and Bit Shift Bus limit extreme inputs before calculating harmonics. A heavily driven bus can still exceed full scale."
   },
   {
     "records": [
@@ -1779,7 +1787,7 @@
     "effects": [
       "Cabs"
     ],
-    "note": "High OffAxis settings no longer start a bass tone from silence."
+    "note": "High Off Axis settings no longer start a bass tone from silence."
   },
   {
     "records": [
@@ -1832,7 +1840,7 @@
     "effects": [
       "Desk4"
     ],
-    "note": "With Hi Choke low, an overload could cause two more spikes on the quieter signal that followed. The correction now tapers off for unusually large changes between samples."
+    "note": "With High Choke low, an overload could cause two more spikes on the quieter signal that followed. The correction now tapers off for unusually large changes between samples."
   },
   {
     "records": [
@@ -1905,7 +1913,7 @@
       "CreamCoat",
       "Echojam"
     ],
-    "note": "Changing Select clears each delay slot just before its first use. This avoids the CPU spike of clearing the entire room at once."
+    "note": "Changing Pattern clears each delay slot just before its first use. This avoids the CPU spike of clearing the entire room at once."
   },
   {
     "records": [],
@@ -2337,7 +2345,7 @@
       "DeRez4",
       "DeRez5"
     ],
-    "note": "Bringing Bright, Bassis or sample-rate reduction back in could replay old audio. A long bypass or repeated short changes during silence now clear the skipped history on that channel. A slow clock can still hold a sample."
+    "note": "Bringing Brightness, Bass Cut or sample-rate reduction back in could replay old audio. A long bypass or repeated short changes during silence now clear the skipped history on that channel. A slow clock can still hold a sample."
   },
   {
     "records": [
@@ -2358,7 +2366,7 @@
       "Pear",
       "Pear2"
     ],
-    "note": "Raising Poles for an instant at a time during silence could keep an earlier sound in the filter. The unused poles now fade between changes while the other channel continues to respond to its input."
+    "note": "Raising Stages for an instant at a time during silence could keep an earlier sound in the filter. The unused poles now fade between changes while the other channel continues to respond to its input."
   },
   {
     "records": [
@@ -2398,7 +2406,7 @@
     "effects": [
       "CrunchyGrooveWear"
     ],
-    "note": "Raising Apply briefly during silence could keep an earlier transient in the wear stages. Returning to a higher setting now leaves the quiet channel clear."
+    "note": "Raising Depth briefly during silence could keep an earlier transient in the wear stages. Returning to a higher setting now leaves the quiet channel clear."
   },
   {
     "records": [
@@ -2427,7 +2435,7 @@
     "effects": [
       "Dubly2"
     ],
-    "note": "At minimum EncFreq or DecFreq the filter now decays to silence."
+    "note": "At minimum Encode Frequency or Decode Frequency the filter now decays to silence."
   },
   {
     "records": [
@@ -2489,7 +2497,7 @@
       "ToTape9",
       "ToTape9Mono"
     ],
-    "note": "Moving HeadFrq while audio passes through no longer produces a sudden bass thump."
+    "note": "Moving Head Bump Frequency while audio passes through no longer produces a sudden bass thump."
   },
   {
     "records": [
@@ -2513,7 +2521,7 @@
       "kCathedral3",
       "kGuitarHall"
     ],
-    "note": "Moving Predlay or DeRez keeps recent reflections. Raising either after a long pause no longer brings back the earlier attack or its low end."
+    "note": "Moving Predelay or Rate Reduction keeps recent reflections. Raising either after a long pause no longer brings back the earlier attack or its low end."
   },
   {
     "records": [
@@ -2537,7 +2545,7 @@
       "Ultralight2",
       "Ultralight3"
     ],
-    "note": "Turning Predlay back up after a long pause no longer replays audio from before the pause."
+    "note": "Increasing the predelay after a long silence no longer brings back earlier audio."
   },
   {
     "records": [
@@ -2562,7 +2570,7 @@
       "kStation",
       "kWoodRoom"
     ],
-    "note": "Returning Positin to an earlier setting after a long silence no longer repeats the last reflection."
+    "note": "Returning Position to an earlier setting after a long silence no longer repeats the last reflection."
   },
   {
     "records": [
@@ -2584,7 +2592,7 @@
       "SoftClock2",
       "SoftClock3"
     ],
-    "note": "Subdivisions keep time with one another. At 120 BPM, seven pulses with Tuple 7 take the same time as four with Tuple 4."
+    "note": "Subdivisions keep time with one another. At 120 BPM, seven pulses with Subdivision 7 take the same time as four with Subdivision 4."
   },
   {
     "records": [
@@ -2625,7 +2633,7 @@
     "effects": [
       "SlewSonic"
     ],
-    "note": "When Bright drops, unused stages can fade on a quiet channel even if automation briefly raises Bright again."
+    "note": "When Brightness drops, unused stages can fade on a quiet channel even if automation briefly raises Brightness again."
   },
   {
     "records": [
@@ -2639,7 +2647,7 @@
       "ZNotch2",
       "ZRegion2"
     ],
-    "note": "Lowering Poles lets the unused stages fade on a quiet channel. Briefly raising Poles during the gap no longer prolongs the ringing."
+    "note": "Lowering Filter Depth lets the unused stages fade on a quiet channel. Briefly raising Filter Depth during the gap no longer prolongs the ringing."
   },
   {
     "records": [
@@ -2658,7 +2666,7 @@
     "effects": [
       "SmoothEQ2"
     ],
-    "note": "Turning LMidF and BassF down together lets residual bass decay. The lowest settings used to hold a steady offset."
+    "note": "Turning Low Mid Frequency and Bass Frequency down together lets residual bass decay. The lowest settings used to hold a steady offset."
   },
   {
     "records": [
@@ -2688,7 +2696,7 @@
     "effects": [
       "CStrip2"
     ],
-    "note": "Switching Compres back on with the EQ active could bring back old audio. The EQ now fades even when HiCap cuts the input, and the capacitor filters keep fading through brief returns during silence."
+    "note": "Switching Compression back on with the EQ active could bring back old audio. The EQ now fades even when Highpass cuts the input, and the capacitor filters keep fading through brief returns during silence."
   },
   {
     "records": [
@@ -2698,7 +2706,7 @@
       "CStrip",
       "CStrip2"
     ],
-    "note": "Briefly turning Compres back up during silence no longer reduces gain when audio resumes."
+    "note": "Briefly turning Compression back up during silence no longer reduces gain when audio resumes."
   },
   {
     "records": [
@@ -2707,7 +2715,7 @@
     "effects": [
       "CStrip"
     ],
-    "note": "Rapidly switching Compres off and on could leave alternating samples at different levels when you turned it back up."
+    "note": "Rapidly switching Compression off and on could leave alternating samples at different levels when you turned it back up."
   },
   {
     "records": [
@@ -2717,7 +2725,7 @@
       "ButterComp",
       "ButterComp2"
     ],
-    "note": "At zero, Compress releases the last gain reduction even with continuous input."
+    "note": "At zero, Compression releases the last gain reduction even with continuous input."
   },
   {
     "records": [
@@ -2775,7 +2783,7 @@
       "ConsoleX2Channel",
       "ConsoleX2Pre"
     ],
-    "note": "After a pause, automating More no longer mixes an old sample into the next attack."
+    "note": "After a pause, automating Tape Drive no longer mixes an old sample into the next attack."
   },
   {
     "records": [
@@ -2786,7 +2794,7 @@
       "ConsoleHChannel",
       "ConsoleHPre"
     ],
-    "note": "When CrossFd returns to zero, the idle crush bands settle. Raising it again after a pause no longer adds a burst of grit."
+    "note": "When EQ Blend returns to zero, the idle crush bands settle. Raising it again after a pause no longer adds a burst of grit."
   },
   {
     "records": [
@@ -2802,7 +2810,7 @@
       "Neverland",
       "Precious"
     ],
-    "note": "Short moves of Persnlty during a pause no longer keep a preamp tail alive on the quiet channel."
+    "note": "Short moves of Personality during a pause no longer keep a preamp tail alive on the quiet channel."
   },
   {
     "records": [
@@ -2812,7 +2820,7 @@
     "effects": [
       "Crystal"
     ],
-    "note": "Short moves of Personl during a pause no longer keep a preamp tail alive on the quiet channel."
+    "note": "Short moves of Personality during a pause no longer keep a preamp tail alive on the quiet channel."
   },
   {
     "records": [
@@ -2841,7 +2849,7 @@
     "effects": [
       "PitchNasty"
     ],
-    "note": "Turning up Feedbck can still sustain an input signal. Starting from silence no longer builds up a tone on its own."
+    "note": "Turning up Feedback can still sustain an input signal. Starting from silence no longer builds up a tone on its own."
   },
   {
     "records": [
@@ -2850,7 +2858,7 @@
     "effects": [
       "PitchDelay"
     ],
-    "note": "With Regen high, the delay used to start repeating on its own from digital silence. It now needs an input, even if you raise Regen partway through a pause."
+    "note": "With Feedback high, the delay used to start repeating on its own from digital silence. It now needs an input, even if you raise Feedback partway through a pause."
   },
   {
     "records": [
@@ -2871,7 +2879,7 @@
       "MV",
       "MV2"
     ],
-    "note": "At zero Depth and full Regen, pausing could build up a DC offset and cause a click when you turned Regen down. The silent channel now stays quiet."
+    "note": "At zero Depth and full Feedback, pausing could build up a DC offset and cause a click when you turned Feedback down. The silent channel now stays quiet."
   },
   {
     "records": [
@@ -2882,7 +2890,7 @@
       "MV",
       "MV2"
     ],
-    "note": "Raising Depth or turning Bright back down after a long gap could bring back an old echo. Brief changes keep the tail, and Regen still feeds back the sound passing through the reverb."
+    "note": "Raising Depth or turning Brightness back down after a long gap could bring back an old echo. Brief changes keep the tail, and Feedback still feeds back the sound passing through the reverb."
   },
   {
     "records": [
@@ -2891,7 +2899,7 @@
     "effects": [
       "Overheads"
     ],
-    "note": "Turning Compr down to zero now lets the level return to unity even with continuous input."
+    "note": "Turning Compression down to zero now lets the level return to unity even with continuous input."
   },
   {
     "records": [
@@ -2900,7 +2908,7 @@
     "effects": [
       "Overheads"
     ],
-    "note": "With Compr above zero, the gain now recovers when both inputs stay quiet, even with a little background noise."
+    "note": "With Compression above zero, the gain now recovers when both inputs stay quiet, even with a little background noise."
   },
   {
     "records": [
@@ -2928,7 +2936,7 @@
     "effects": [
       "BrightAmbience2"
     ],
-    "note": "Shortening Length with Feedbck up keeps the previous reflections at their original level as they fade. Rapid changes used to amplify even the noise added on an empty track."
+    "note": "Shortening Length with Feedback up keeps the previous reflections at their original level as they fade. Rapid changes used to amplify even the noise added on an empty track."
   },
   {
     "records": [
@@ -2946,7 +2954,7 @@
     "effects": [
       "Echojam"
     ],
-    "note": "At full Regen, a silent track no longer builds up a DC offset. The delay can still repeat audio indefinitely."
+    "note": "At full Feedback, a silent track no longer builds up a DC offset. The delay can still repeat audio indefinitely."
   },
   {
     "records": [
@@ -2955,7 +2963,7 @@
     "effects": [
       "ADT"
     ],
-    "note": "Raising Headrm from near zero during a pause no longer brings back a loud burst from the delays."
+    "note": "Raising Headroom from near zero during a pause no longer brings back a loud burst from the delays."
   },
   {
     "records": [
@@ -2985,7 +2993,7 @@
     "effects": [
       "Channel5"
     ],
-    "note": "In single precision, a repeating signal could build up a DC offset. The rounding error now carries forward for one sample and clears when Output reaches zero."
+    "note": "In single precision, a repeating signal could build up a DC offset. The rounding error now carries forward for one sample and clears when Output reaches minimum."
   },
   {
     "records": [
@@ -3026,7 +3034,7 @@
       "Monitoring2",
       "Monitoring3"
     ],
-    "note": "Switching to or from Out16 starts with a fresh rounding history. A stored 24-bit error could jump to 256 times its previous level in Out16."
+    "note": "Switching to or from 16-bit Output starts with a fresh rounding history. A stored 24-bit error could jump to 256 times its previous level in 16-bit Output."
   },
   {
     "records": [
@@ -3036,7 +3044,7 @@
       "Monitoring2",
       "Monitoring3"
     ],
-    "note": "When you switch to MonoRat or MonoLat, the unused speaker no longer plays the previous mode’s last few rounding errors."
+    "note": "When you switch to Small Speaker Right or Small Speaker Left, the unused speaker no longer plays the previous mode’s last few rounding errors."
   },
   {
     "records": [
@@ -3045,7 +3053,7 @@
     "effects": [
       "Monitoring2"
     ],
-    "note": "Subs now leaves digital silence alone. Previously its bass boost could turn the input noise into a steady one-step offset."
+    "note": "Sub Bass now leaves digital silence alone. Previously its bass boost could turn the input noise into a steady one-step offset."
   },
   {
     "records": [
@@ -3054,7 +3062,7 @@
     "effects": [
       "Monitoring3"
     ],
-    "note": "On a silent track, Subs could create a few nonzero steps and V Trick could leave one speaker at a constant negative step. Both modes now stay quiet."
+    "note": "On a silent track, Sub Bass could create a few nonzero steps and Voice Trick could leave one speaker at a constant negative step. Both modes now stay quiet."
   },
   {
     "records": [
@@ -3103,7 +3111,7 @@
     "effects": [
       "Righteous4"
     ],
-    "note": "Switching BtDepth back to 16 or 24 after working at 32 no longer replays a loud sample left by the clipper."
+    "note": "Switching Quantization back to 16 or 24 after working at 32 no longer replays a loud sample left by the clipper."
   },
   {
     "records": [
@@ -3113,7 +3121,7 @@
       "Beam",
       "Dark"
     ],
-    "note": "Changing Quant or DeRez could turn a quiet signal into a much louder step. When the step size changes, rounding now starts fresh."
+    "note": "Changing Bit Depth or Resolution Loss could turn a quiet signal into a much louder step. When the step size changes, rounding now starts fresh."
   },
   {
     "records": [
@@ -3124,7 +3132,7 @@
       "Beam",
       "Dark"
     ],
-    "note": "A fade into silence or low background noise could leave one step repeating, especially with DeRez raised. After 2,048 samples below half an output step, that channel now returns to zero."
+    "note": "A fade into silence or low background noise could leave one step repeating, especially with Resolution Loss raised. After 2,048 samples below half an output step, that channel now returns to zero."
   },
   {
     "records": [
@@ -3157,7 +3165,7 @@
       "RawGlitters",
       "RawTimbers"
     ],
-    "note": "With DeRez raised, faint noise from an earlier plug-in could become a pattern of loud steps. The quantizer now treats that noise as silence below CD resolution."
+    "note": "With Resolution Loss raised, faint noise from an earlier plug-in could become a pattern of loud steps. The quantizer now treats that noise as silence below CD resolution."
   },
   {
     "records": [
@@ -3166,7 +3174,7 @@
     "effects": [
       "Monitoring"
     ],
-    "note": "In Out16 and Out24, the noise added to silence could round up to a constant output. A silent track now stays quiet."
+    "note": "In 16-bit Output and 24-bit Output, the noise added to silence could round up to a constant output. A silent track now stays quiet."
   },
   {
     "records": [
@@ -3177,7 +3185,7 @@
       "Mastering2",
       "MasteringMono"
     ],
-    "note": "NJAD no longer turns the faint noise added on an empty track into a steady offset."
+    "note": "Not Just Another Dither no longer turns the faint noise added on an empty track into a steady offset."
   },
   {
     "records": [
@@ -3213,7 +3221,7 @@
     "effects": [
       "StudioTan"
     ],
-    "note": "ST and DMT keep zero as a rounding choice for very small negative samples."
+    "note": "Studio Tan and Dither Me Timbers keep zero as a rounding choice for very small negative samples."
   },
   {
     "records": [
@@ -3235,7 +3243,7 @@
       "MasteringMono",
       "StudioTan"
     ],
-    "note": "In NJAD, a sample already on a quantization step now stays there when both rounding choices agree."
+    "note": "In Not Just Another Dither, a sample already on a quantization step now stays there when both rounding choices agree."
   },
   {
     "records": [
@@ -3244,7 +3252,7 @@
     "effects": [
       "Biquad2"
     ],
-    "note": "Changing Type while the filter rings preserves the tail without triggering a loud tone."
+    "note": "Changing Filter Type while the filter rings preserves the tail without triggering a loud tone."
   },
   {
     "records": [
@@ -3253,7 +3261,7 @@
     "effects": [
       "Biquad2"
     ],
-    "note": "Highpass and Notch keep passing audio at the top of the Freq range. The last averaging tap could disappear there."
+    "note": "Highpass and Notch keep passing audio at the top of the Frequency range. The last averaging tap could disappear there."
   },
   {
     "records": [
@@ -3263,7 +3271,7 @@
       "CreamCoat",
       "CrunchCoat"
     ],
-    "note": "Full Regen can sustain the input signal without building up a steady offset on an empty track."
+    "note": "Full Feedback can sustain the input signal without building up a steady offset on an empty track."
   },
   {
     "records": [
@@ -3272,7 +3280,7 @@
     "effects": [
       "CrunchCoat"
     ],
-    "note": "After a loud passage, turning DeRez down now spreads the echoes out right away. The clock could run ahead and keep updating at full speed."
+    "note": "After a loud passage, turning Rate Reduction down now spreads the echoes out right away. The clock could run ahead and keep updating at full speed."
   },
   {
     "records": [
@@ -3281,7 +3289,7 @@
     "effects": [
       "NonlinearSpace"
     ],
-    "note": "At maximum Livenes the room stays quiet on silence. Turning Livenes back down no longer releases a stored offset on silence."
+    "note": "At maximum Liveness the room stays quiet on silence. Turning Liveness back down no longer releases a stored offset on silence."
   },
   {
     "records": [
@@ -3301,7 +3309,7 @@
     "effects": [
       "NonlinearSpace"
     ],
-    "note": "Lowering SmpRate keeps adjacent echoes distinct. Switching back to a larger room after a long silence no longer replays audio from before the change."
+    "note": "Lowering Internal Rate keeps adjacent echoes distinct. Switching back to a larger room after a long silence no longer replays audio from before the change."
   },
   {
     "records": [
@@ -3311,7 +3319,7 @@
       "kCathedral3",
       "kGuitarHall"
     ],
-    "note": "Quick DeRez changes ease the damping into its new setting. Abrupt jumps could start a loud tone even on an empty track."
+    "note": "Quick Rate Reduction changes ease the damping into its new setting. Abrupt jumps could start a loud tone even on an empty track."
   },
   {
     "records": [
@@ -3335,7 +3343,7 @@
       "kPlate140",
       "kPlate240"
     ],
-    "note": "After a long pause, raising Predlay or DeRez no longer replays stored audio from the predelay or bass path. Brief changes preserve early reflections."
+    "note": "After a long pause, raising Predelay or Rate Reduction no longer replays stored audio from the predelay or bass path. Brief changes preserve early reflections."
   },
   {
     "records": [
@@ -3345,7 +3353,7 @@
       "kPlate140",
       "kPlate240"
     ],
-    "note": "At full Regen a sharp reversal of the input could leave a large DC offset. The offset now fades while the plate keeps ringing."
+    "note": "At full Feedback a sharp reversal of the input could leave a large DC offset. The offset now fades while the plate keeps ringing."
   },
   {
     "records": [
@@ -3355,7 +3363,7 @@
     "effects": [
       "SubTight"
     ],
-    "note": "After a pause on one side, moving Steep back and forth no longer brings back old bass content on that side, even if the other channel stays active."
+    "note": "After a pause on one side, moving Steepness back and forth no longer brings back old bass content on that side, even if the other channel stays active."
   },
   {
     "records": [
@@ -3449,7 +3457,7 @@
       "kCathedral4",
       "kCosmos"
     ],
-    "note": "A brief change to Derez or Predlay keeps the reflection in progress. Turning either back up after a long pause no longer repeats old audio."
+    "note": "A brief change to Rate Reduction or Predelay keeps the reflection in progress. Turning either back up after a long pause no longer repeats old audio."
   },
   {
     "records": [
@@ -3459,7 +3467,7 @@
     "effects": [
       "CreamCoat"
     ],
-    "note": "Turning DeRez or Predlay back up after a long pause no longer replays audio from before the pause. Brief changes preserve the signal in the predelay."
+    "note": "Turning Rate Reduction or Predelay back up after a long pause no longer replays audio from before the pause. Brief changes preserve the signal in the predelay."
   },
   {
     "records": [
@@ -3735,7 +3743,7 @@
       "ConsoleX2Buss",
       "ConsoleX2Channel"
     ],
-    "note": "After leaving Thresh at 1, lowering it could mute the start of a quiet sound on either channel. The compressor now drops old gain reduction after 2,048 bypassed frames or repeated brief changes during silence on both inputs."
+    "note": "After leaving Threshold at 100%, lowering it could mute the start of a quiet sound on either channel. The compressor now drops old gain reduction after 2,048 bypassed frames or repeated brief changes during silence on both inputs."
   },
   {
     "records": [
@@ -3744,7 +3752,7 @@
     "effects": [
       "PurestSquish"
     ],
-    "note": "Lowering BassBlm to or near zero could keep one side much quieter even after silence. Each detector now lets go of its earlier bass estimate as its cutoff falls below about 2 Hz."
+    "note": "Lowering Bass Bloom to or near zero could keep one side much quieter even after silence. Each detector now lets go of its earlier bass estimate as its cutoff falls below about 2 Hz."
   },
   {
     "records": [
@@ -3753,7 +3761,7 @@
     "effects": [
       "ShortBuss"
     ],
-    "note": "High positive ShortBs could turn a steady loud input into a much louder, one-sided signal. The feedback now preserves polarity. Reverse drive also handles large alternating peaks without amplifying them on each pass."
+    "note": "High positive Feedback could turn a steady loud input into a much louder, one-sided signal. The feedback now preserves polarity. Reverse drive also handles large alternating peaks without amplifying them on each pass."
   },
   {
     "records": [
@@ -3762,7 +3770,7 @@
     "effects": [
       "ShortBuss"
     ],
-    "note": "Returning ShortBs to zero could leave audible distortion for several seconds. The earlier coloration now fades quickly around center."
+    "note": "Returning Feedback to zero could leave audible distortion for several seconds. The earlier coloration now fades quickly around center."
   },
   {
     "records": [
@@ -3773,7 +3781,7 @@
       "ToTape7",
       "ToTape7Mono"
     ],
-    "note": "Moving Bias in and out of center or toggling HeadBmp during silence could bring back a buzz or a low thump. Old audio now fades on each quiet channel, including when TapeDrv is at zero."
+    "note": "Moving Bias in and out of center or toggling Head Bump during silence could bring back a buzz or a low thump. Old audio now fades on each quiet channel, including when Tape Drive is at zero."
   },
   {
     "records": [
@@ -3786,7 +3794,7 @@
       "ToTape9",
       "ToTape9Mono"
     ],
-    "note": "Moving Bias in and out of center or toggling HeadBmp during silence could bring back a buzz or a low thump. Old audio now fades on each quiet channel, including when Input is at zero."
+    "note": "Moving Bias in and out of center or toggling Head Bump during silence could bring back a buzz or a low thump. Old audio now fades on each quiet channel, including when Input is at zero."
   },
   {
     "records": [
@@ -3838,7 +3846,7 @@
     "effects": [
       "StoneFireComp"
     ],
-    "note": "Internal noise could trigger Fire or Stone compression in silence. Raising a very low threshold could then leave that band too quiet when the signal returned."
+    "note": "Internal noise could trigger Fire Level or Stone Level compression in silence. Raising a very low threshold could then leave that band too quiet when the signal returned."
   },
   {
     "records": [
@@ -4126,7 +4134,7 @@
       "Air3",
       "Air4"
     ],
-    "note": "With Air and Gnd fully down, 32-bit dither no longer adds noise to the muted output."
+    "note": "With Air and Ground fully down, 32-bit dither no longer adds noise to the muted output."
   },
   {
     "records": [
@@ -4135,7 +4143,7 @@
     "effects": [
       "AngleEQ"
     ],
-    "note": "With all three bands down and Inv/Wet at maximum, 32-bit dither no longer adds noise to the muted output."
+    "note": "With all three bands down and Invert/Dry/Wet at maximum, 32-bit dither no longer adds noise to the muted output."
   },
   {
     "records": [
@@ -4144,7 +4152,7 @@
     "effects": [
       "AngleFilter"
     ],
-    "note": "With Freq at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+    "note": "With Frequency at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
   },
   {
     "records": [
@@ -4173,7 +4181,7 @@
     "effects": [
       "AutoPan"
     ],
-    "note": "With Wide at maximum, 32-bit dither no longer turns zero output samples into small noise pulses."
+    "note": "With Width at maximum, 32-bit dither no longer turns zero output samples into small noise pulses."
   },
   {
     "records": [
@@ -4185,7 +4193,7 @@
       "Pear2",
       "PowerSag2"
     ],
-    "note": "With Inv/Wet at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+    "note": "At minimum mix, 32-bit dither leaves zero output samples alone when starting on silence."
   },
   {
     "records": [
@@ -4279,7 +4287,7 @@
       "Cabs2",
       "Highpass2"
     ],
-    "note": "With Hipass at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+    "note": "With Highpass at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
   },
   {
     "records": [
@@ -4349,7 +4357,7 @@
     "effects": [
       "Compresaturator"
     ],
-    "note": "With Dry/Wet at 1 and Output at zero, 32-bit dither no longer adds noise to the muted signal."
+    "note": "With Dry/Wet at 100% and Output at minimum, 32-bit dither no longer adds noise to the muted signal."
   },
   {
     "records": [
@@ -4359,7 +4367,7 @@
       "Console0Buss",
       "Console0Channel"
     ],
-    "note": "With Vol all the way down, 32-bit dither no longer adds noise to the muted signal."
+    "note": "With Volume all the way down, 32-bit dither no longer adds noise to the muted signal."
   },
   {
     "records": [
@@ -4463,7 +4471,7 @@
     "effects": [
       "DeBess"
     ],
-    "note": "With Sense at maximum, 32-bit dither no longer adds noise to silent samples in the monitored signal."
+    "note": "With Monitor at maximum, 32-bit dither no longer adds noise to silent samples in the monitored signal."
   },
   {
     "records": [
@@ -4501,7 +4509,7 @@
     "effects": [
       "DitherFloat"
     ],
-    "note": "With Offset at zero, silence now stays silent even with Dither at 1. If the signal cancels a nonzero offset exactly, the shifted zero also receives no dither."
+    "note": "With Offset Exponent at zero, silence now stays silent even with Dither at 100%. If the signal cancels a nonzero offset exactly, the shifted zero also receives no dither."
   },
   {
     "records": [
@@ -4510,7 +4518,7 @@
     "effects": [
       "Dynamics2"
     ],
-    "note": "With Thresh all the way down, 32-bit dither no longer adds noise when compression reduces the output to zero."
+    "note": "With Threshold all the way down, 32-bit dither no longer adds noise when compression reduces the output to zero."
   },
   {
     "records": [
@@ -4519,7 +4527,7 @@
     "effects": [
       "Dynamics2Mono"
     ],
-    "note": "With Thresh all the way down, dither leaves each channel alone when compression reduces it to zero, even on a 64-bit render."
+    "note": "With Threshold all the way down, dither leaves each channel alone when compression reduces it to zero, even on a 64-bit render."
   },
   {
     "records": [
@@ -4547,7 +4555,7 @@
       "Energy",
       "Energy2"
     ],
-    "note": "With Hiss at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+    "note": "With Hiss (2 Samples) at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
   },
   {
     "records": [
@@ -4556,7 +4564,7 @@
     "effects": [
       "EveryConsole"
     ],
-    "note": "With InTrim all the way down, 32-bit dither no longer adds noise to the muted signal."
+    "note": "With Input Trim all the way down, 32-bit dither no longer adds noise to the muted signal."
   },
   {
     "records": [
@@ -4586,7 +4594,7 @@
       "FatEQ",
       "SquareRoot"
     ],
-    "note": "With Out all the way down, 32-bit dither no longer adds noise to the muted signal."
+    "note": "With Output all the way down, 32-bit dither no longer adds noise to the muted signal."
   },
   {
     "records": [
@@ -4623,7 +4631,7 @@
     "effects": [
       "Huge"
     ],
-    "note": "With Huge at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+    "note": "With Input Drive at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
   },
   {
     "records": [
@@ -4632,7 +4640,7 @@
     "effects": [
       "Hull"
     ],
-    "note": "With Bright at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+    "note": "With Brightness at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
   },
   {
     "records": [
@@ -4650,7 +4658,7 @@
     "effects": [
       "Isolator2"
     ],
-    "note": "With Reso at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+    "note": "With Resonance at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
   },
   {
     "records": [
@@ -4672,7 +4680,7 @@
       "uLawDecode",
       "uLawEncode"
     ],
-    "note": "With Gain all the way down, 32-bit dither no longer adds noise to the muted signal."
+    "note": "With gain at minimum, 32-bit dither no longer adds noise to the muted signal."
   },
   {
     "records": [
@@ -4681,7 +4689,7 @@
     "effects": [
       "Mackity"
     ],
-    "note": "With In Trim all the way down, 32-bit dither no longer adds noise to the muted signal."
+    "note": "With Input Trim all the way down, 32-bit dither no longer adds noise to the muted signal."
   },
   {
     "records": [
@@ -4710,7 +4718,7 @@
     "effects": [
       "OneCornerClip"
     ],
-    "note": "With Pos Thr at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+    "note": "With Positive Threshold at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
   },
   {
     "records": [
@@ -4719,7 +4727,7 @@
     "effects": [
       "Overheads"
     ],
-    "note": "With Compr at maximum, 32-bit dither no longer turns zero output samples into small noise pulses."
+    "note": "With Compression at maximum, 32-bit dither no longer turns zero output samples into small noise pulses."
   },
   {
     "records": [
@@ -4728,7 +4736,7 @@
     "effects": [
       "Pafnuty"
     ],
-    "note": "With Second at either extreme, exact zeros in the 32-bit output no longer pick up dither."
+    "note": "With 2nd Harmonic at either extreme, exact zeros in the 32-bit output no longer pick up dither."
   },
   {
     "records": [
@@ -4782,7 +4790,7 @@
     "effects": [
       "PunchyDeluxe"
     ],
-    "note": "With Hell at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+    "note": "With Band 1 (Hell) at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
   },
   {
     "records": [
@@ -4791,7 +4799,7 @@
     "effects": [
       "PurestDualPan"
     ],
-    "note": "With L Pan at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+    "note": "With Left Pan at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
   },
   {
     "records": [
@@ -4874,7 +4882,7 @@
     "effects": [
       "Slew3"
     ],
-    "note": "With Clampng at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+    "note": "With Clamping at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
   },
   {
     "records": [
@@ -4915,7 +4923,7 @@
     "effects": [
       "StoneFireComp"
     ],
-    "note": "When Fire and Stone sum to zero on a 32-bit render, output dither no longer adds a pulse of noise."
+    "note": "When Fire Level and Stone Level sum to zero on a 32-bit render, output dither no longer adds a pulse of noise."
   },
   {
     "records": [
@@ -4960,7 +4968,7 @@
     "effects": [
       "ToTape7"
     ],
-    "note": "With TapeDrv all the way down, 32-bit dither no longer adds noise to the muted signal."
+    "note": "With Tape Drive all the way down, 32-bit dither no longer adds noise to the muted signal."
   },
   {
     "records": [
@@ -4969,7 +4977,7 @@
     "effects": [
       "ToTape7Mono"
     ],
-    "note": "With TapeDrv all the way down, dither no longer adds noise to the muted signal."
+    "note": "With Tape Drive all the way down, dither no longer adds noise to the muted signal."
   },
   {
     "records": [
@@ -5025,7 +5033,7 @@
     "effects": [
       "XHighpass"
     ],
-    "note": "With Nuke at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
+    "note": "With Filter Depth at maximum, 32-bit dither now leaves zero output samples alone when starting on silence."
   },
   {
     "records": [
@@ -5035,5 +5043,139 @@
       "Zoom"
     ],
     "note": "With Zoom at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+  },
+  {
+    "records": [
+      "U177"
+    ],
+    "effects": [
+      "BezEQ",
+      "BezEQ2"
+    ],
+    "note": "Upper Crossover and Lower Crossover identify the two controls labeled x in the original."
+  },
+  {
+    "records": [
+      "U177"
+    ],
+    "effects": [
+      "Pop3",
+      "Pop3Mono"
+    ],
+    "note": "Compressor Threshold and Gate Threshold have separate labels so you can identify each automation lane."
+  },
+  {
+    "records": [
+      "U177"
+    ],
+    "effects": [
+      "RingModulator"
+    ],
+    "note": "Left Frequency and Right Frequency identify the two oscillators. Both read in hertz."
+  },
+  {
+    "records": [
+      "U177"
+    ],
+    "effects": [
+      "StoneFireComp"
+    ],
+    "note": "The attack and release controls identify the Fire or Stone band in the host’s automation list."
+  },
+  {
+    "records": [
+      "U178"
+    ],
+    "effects": [
+      "ADT"
+    ],
+    "note": "Output shows 100% throughout the upper half of its travel. The original readout suggested a boost there, but the gain already stops at unity."
+  },
+  {
+    "records": [
+      "U178"
+    ],
+    "effects": [
+      "Biquad2"
+    ],
+    "note": "The Q readout stops at 1, the lowest value the filter uses. Frequency shows the target in hertz."
+  },
+  {
+    "records": [
+      "I019"
+    ],
+    "effects": [
+      "BitGlitter"
+    ],
+    "note": "Input Gain and Output Gain show the actual gain in dB. The original scale of −18 to 18 corresponds to about −25.7 to +25.7 dB."
+  },
+  {
+    "records": [
+      "I019"
+    ],
+    "effects": [
+      "Channel4",
+      "Channel5",
+      "Channel6",
+      "Channel7",
+      "Channel8",
+      "Channel9",
+      "ChannelX"
+    ],
+    "note": "Drive shows fractional percentages. Small adjustments between whole numbers already affect the saturation."
+  },
+  {
+    "records": [
+      "I019"
+    ],
+    "effects": [
+      "SoftClock",
+      "SoftClock2",
+      "SoftClock3"
+    ],
+    "note": "Subdivision reads in pulses per beat. The original setting of 4 is one pulse per beat. At the lowest setting a pulse spans eight beats."
+  },
+  {
+    "records": [
+      "I019"
+    ],
+    "effects": [
+      "Righteous4"
+    ],
+    "note": "No Quantization is the original 32 setting. It skips the 16-bit and 24-bit quantizers and leaves the host’s floating-point precision in effect."
+  },
+  {
+    "records": [
+      "I019"
+    ],
+    "effects": [
+      "Distance",
+      "Distance3"
+    ],
+    "note": "Distance shows knob travel as a percentage. The original scale in miles did not measure propagation delay."
+  },
+  {
+    "records": [
+      "I019"
+    ],
+    "effects": [
+      "ClearCoat",
+      "CloudCoat",
+      "CreamCoat",
+      "CrunchCoat",
+      "Echojam",
+      "WoodenBox",
+      "WoodenChest"
+    ],
+    "note": "The Pattern menu numbers the same delay layouts from 1 to 17. The first layout was numbered 0."
+  },
+  {
+    "records": [
+      "I019"
+    ],
+    "effects": [
+      "VoiceOfTheStarship"
+    ],
+    "note": "The Algorithm menu numbers the same noise patterns from 1 to 17. The first pattern was numbered 0."
   }
 ]

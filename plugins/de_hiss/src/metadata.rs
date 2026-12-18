@@ -2,9 +2,8 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "DeHiss",
-    "rsDehs",
     &[
-        Parameter::new("Thresh", 0.0),
-        Parameter::new("Dry/Wet", 1.0),
+        Parameter::percent("Threshold", 0.0),
+        Parameter::percent("Dry/Wet", 1.0),
     ],
 );

@@ -2,11 +2,16 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "RingModulator",
-    "rsrmod",
     &[
-        Parameter::new("Freq", 0.5),
-        Parameter::new("Freq", 0.5),
-        Parameter::new("Soar", 0.0),
-        Parameter::new("Dry/Wet", 0.0),
+        Parameter::new("Left Frequency", 0.5)
+            .short("Left Freq")
+            .curve(airwindows_dsp::ring::frequency_hz)
+            .unit("Hz"),
+        Parameter::new("Right Frequency", 0.5)
+            .short("Right Freq")
+            .curve(airwindows_dsp::ring::frequency_hz)
+            .unit("Hz"),
+        Parameter::percent("Soar", 0.0),
+        Parameter::percent("Dry/Wet", 0.0),
     ],
 );

@@ -12,43 +12,57 @@ use crate::{
 };
 
 pub const PARAMETERS: [Parameter; 37] = [
-    Parameter::new("Highpas", 0.0),
-    Parameter::new("Lowpass", 0.0),
-    Parameter::new("Air", 0.5),
-    Parameter::new("Fire", 0.5),
-    Parameter::new("Stone", 0.5),
-    Parameter::new("Range", 0.5),
-    Parameter::new("FC Thrs", 1.0),
-    Parameter::new("SC Thrs", 1.0),
-    Parameter::new("FC Rati", 1.0),
-    Parameter::new("SC Rati", 1.0),
-    Parameter::new("FC Atk", 0.5),
-    Parameter::new("SC Atk", 0.5),
-    Parameter::new("FC Rls", 0.5),
-    Parameter::new("SC Rls", 0.5),
-    Parameter::new("FG Thrs", 0.0),
-    Parameter::new("SG Thrs", 0.0),
-    Parameter::new("FG Rati", 1.0),
-    Parameter::new("SG Rati", 1.0),
-    Parameter::new("FG Sust", 0.5),
-    Parameter::new("SG Sust", 0.5),
-    Parameter::new("FG Rls", 0.5),
-    Parameter::new("SG Rls", 0.5),
-    Parameter::new("Tr Freq", 0.5),
-    Parameter::new("Treble", 0.5),
-    Parameter::new("Tr Reso", 0.5),
-    Parameter::new("HM Freq", 0.5),
-    Parameter::new("HighMid", 0.5),
-    Parameter::new("HM Reso", 0.5),
-    Parameter::new("LM Freq", 0.5),
-    Parameter::new("LowMid", 0.5),
-    Parameter::new("LM Reso", 0.5),
-    Parameter::new("Bs Freq", 0.5),
-    Parameter::new("Bass", 0.5),
-    Parameter::new("Bs Reso", 0.5),
-    Parameter::new("Top dB", 0.5).linear(70.0, 140.0).unit("dB"),
-    Parameter::new("Pan", 0.5),
-    Parameter::new("Fader", 0.5),
+    Parameter::percent("Highpass", 0.0),
+    Parameter::percent("Lowpass", 0.0),
+    Parameter::percent("Air", 0.5),
+    Parameter::percent("Fire", 0.5),
+    Parameter::percent("Stone", 0.5),
+    Parameter::percent("Crossover", 0.5),
+    Parameter::percent("Fire Compressor Threshold", 1.0).short("Fire Comp Thresh"),
+    Parameter::percent("Stone Compressor Threshold", 1.0).short("Stone Comp Thr"),
+    Parameter::percent("Fire Compressor Ratio", 1.0).short("Fire Comp Ratio"),
+    Parameter::percent("Stone Compressor Ratio", 1.0).short("Stone Comp Ratio"),
+    Parameter::percent("Fire Compressor Attack", 0.5).short("Fire Comp Atk"),
+    Parameter::percent("Stone Compressor Attack", 0.5).short("Stone Comp Atk"),
+    Parameter::percent("Fire Compressor Release", 0.5).short("Fire Comp Rel"),
+    Parameter::percent("Stone Compressor Release", 0.5).short("Stone Comp Rel"),
+    Parameter::percent("Fire Gate Threshold", 0.0).short("Fire Gate Thresh"),
+    Parameter::percent("Stone Gate Threshold", 0.0).short("Stone Gate Thr"),
+    Parameter::percent("Fire Gate Ratio", 1.0),
+    Parameter::percent("Stone Gate Ratio", 1.0),
+    Parameter::percent("Fire Gate Sustain", 0.5).short("Fire Gate Sus"),
+    Parameter::percent("Stone Gate Sustain", 0.5).short("Stone Gate Sus"),
+    Parameter::percent("Fire Gate Release", 0.5).short("Fire Gate Rel"),
+    Parameter::percent("Stone Gate Release", 0.5).short("Stone Gate Rel"),
+    Parameter::new("Treble Frequency", 0.5)
+        .short("Treble Freq")
+        .curve(|x| x.powf(3.0) * 14_500.0 + 1_500.0)
+        .unit("Hz"),
+    Parameter::percent("Treble", 0.5),
+    Parameter::percent("Treble Resonance", 0.5).short("Treble Res"),
+    Parameter::new("High Mid Frequency", 0.5)
+        .short("High Mid Freq")
+        .curve(|x| x.powf(3.0) * 6_400.0 + 600.0)
+        .unit("Hz"),
+    Parameter::percent("High Mid", 0.5),
+    Parameter::percent("High Mid Resonance", 0.5).short("High Mid Res"),
+    Parameter::new("Low Mid Frequency", 0.5)
+        .short("Low Mid Freq")
+        .curve(|x| x.powf(3.0) * 2_200.0 + 200.0)
+        .unit("Hz"),
+    Parameter::percent("Low Mid", 0.5),
+    Parameter::percent("Low Mid Resonance", 0.5).short("Low Mid Res"),
+    Parameter::new("Bass Frequency", 0.5)
+        .curve(|x| x.powf(3.0) * 570.0 + 30.0)
+        .unit("Hz"),
+    Parameter::percent("Bass", 0.5),
+    Parameter::percent("Bass Resonance", 0.5),
+    Parameter::new("Operating Level", 0.5)
+        .short("Level")
+        .linear(70.0, 140.0)
+        .unit("dB"),
+    Parameter::new("Pan", 0.5).bipolar_percent(),
+    Parameter::percent("Fader", 0.5),
 ];
 
 #[derive(Debug, Default)]

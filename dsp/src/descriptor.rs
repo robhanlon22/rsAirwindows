@@ -13,8 +13,8 @@ pub struct Metadata {
     /// Canonical case-sensitive name for source lookups and stable bundle IDs.
     /// Use [Self::plugin_name] for display in the host.
     pub name: &'static str,
-    /// Stable six-byte ID shared by all adapters, including the `rs` prefix.
-    pub id: &'static str,
+    /// Binary key for native class IDs and preset headers, computed at declaration.
+    pub key: [u8; 8],
     /// Canonical name of the upstream parent for a fork-only variant.
     pub parent: Option<&'static str>,
     latency_source: Latency,
@@ -141,6 +141,8 @@ enum Latency {
 pub struct Parameter {
     /// Host-facing control label.
     pub name: &'static str,
+    /// Compact title for hosts with a separate short label field.
+    pub short_name: &'static str,
     /// Normalized value loaded by a new instance, between zero and one.
     pub default: f32,
     pub(crate) unit: &'static str,
@@ -152,6 +154,7 @@ pub(crate) enum Scale {
     Normalized,
     Linear { min: f64, span: f64 },
     Curve(fn(f64) -> f64),
+    Gain { maximum: f64, exponent: f64 },
     Custom(fn(f64) -> f64, fn(&str) -> Option<f64>),
     Menu(Menu),
 }
@@ -264,10 +267,34 @@ impl Parameter {
         );
         Self {
             name,
+            short_name: name,
             default,
             unit: "",
             scale: Scale::Normalized,
         }
+    }
+
+    /// Supply a shorter title when the full control name is long.
+    ///
+    /// # Panics
+    /// Panics if the short title is empty.
+    pub const fn short(self, short_name: &'static str) -> Self {
+        assert!(!short_name.is_empty(), "a short title cannot be empty");
+        Self { short_name, ..self }
+    }
+
+    /// Display unipolar knob travel from 0% to 100%. The default is normalized.
+    /// Use a physical unit instead when the processor has a fixed calibration.
+    ///
+    /// # Panics
+    /// Panics for an invalid name or default, as in [Self::new].
+    pub const fn percent(name: &'static str, default: f32) -> Self {
+        Self::new(name, default).linear(0.0, 100.0).unit("%")
+    }
+
+    /// Display a percentage with zero at the center detent.
+    pub const fn bipolar_percent(self) -> Self {
+        self.linear(-100.0, 100.0).unit("%")
     }
 
     /// Set the suffix shown next to the value and accepted in text edits.
@@ -317,29 +344,61 @@ impl Parameter {
         }
     }
 
-    /// Linear amplitude in [0, 1], including silence. Only parameters opting
-    /// into this scale reference the logarithmic conversion functions.
+    /// Display a linear amplitude from silence to unity in decibels.
     pub const fn decibels(self) -> Self {
+        self.gain_db(1.0, 1.0)
+    }
+
+    /// Display the amplitude multiplier `maximum * x.powf(exponent)` in dB.
+    /// Use only for a known gain stage. Zero is silence (`-inf`).
+    ///
+    /// # Panics
+    /// Panics unless both arguments are positive and finite.
+    pub const fn gain_db(self, maximum: f64, exponent: f64) -> Self {
+        assert!(maximum.is_finite() && maximum > 0.0, "invalid maximum gain");
+        assert!(
+            exponent.is_finite() && exponent > 0.0,
+            "invalid gain exponent"
+        );
         Self {
             unit: "dB",
-            scale: Scale::Custom(
-                |x| 20.0 * x.log10(),
-                |text| {
-                    if text.eq_ignore_ascii_case("-inf") {
-                        return Some(0.0);
-                    }
-                    let value = text.parse::<f64>().ok()?;
-                    (value.is_finite() && value <= 0.0).then(|| 10.0_f64.powf(value / 20.0))
-                },
-            ),
+            scale: Scale::Gain { maximum, exponent },
             ..self
         }
+    }
+
+    /// Plain automation value for CLAP and the VST3 controller. Linear
+    /// ranges and menus have a direct inverse. Keep the full travel for
+    /// nonlinear readouts, which may have plateaus or infinite endpoints.
+    pub fn host_value(&self, normalized: f64) -> f64 {
+        let x = normalized.clamp(0.0, 1.0);
+        match self.scale {
+            Scale::Linear { .. } | Scale::Menu(_) => self.plain(x),
+            _ => x,
+        }
+    }
+
+    /// Convert a host value to the processor's normalized control. Menu
+    /// indices truncate as required by CLAP. VST3 rounds before calling.
+    pub fn normalize_host_value(&self, value: f64) -> Option<f64> {
+        if !value.is_finite() {
+            return None;
+        }
+        let x = match self.scale {
+            Scale::Linear { min, span } => (value - min) / span,
+            Scale::Menu(menu) => {
+                return menu.normalized((value as usize).min(menu.labels.len().saturating_sub(1)));
+            }
+            _ => value,
+        };
+        Some(x.clamp(0.0, 1.0))
     }
 
     /// Convert a normalized control to its physical value or zero-based menu index.
     pub fn plain(&self, x: f64) -> f64 {
         match self.scale {
             Scale::Normalized => x,
+            Scale::Gain { maximum, exponent } => 20.0 * (maximum * x.powf(exponent)).log10(),
             Scale::Linear { min, span } => x * span + min,
             Scale::Curve(curve) | Scale::Custom(curve, _) => curve(x),
             Scale::Menu(menu) => menu.index(x as f32) as f64,
@@ -358,33 +417,19 @@ impl Metadata {
         name == self.name || name.strip_prefix(NAME_PREFIX) == Some(self.name)
     }
 
-    /// Describe a stereo effect with controls in automation order. Supply the
-    /// unprefixed name and a stable ID of `rs` followed by four printable ASCII bytes.
+    /// Describe a stereo effect with controls in automation order. The stable,
+    /// case-sensitive name identifies the effect independently of catalog order.
     ///
     /// # Panics
-    /// Panics if `name` is empty or `id` has the wrong prefix, length or characters.
+    /// Panics if `name` is empty or contains a character outside ASCII letters,
+    /// digits and hyphens.
     pub const fn stereo<const N: usize>(
         name: &'static str,
-        id: &'static str,
         params: &'static [Parameter; N],
     ) -> Self {
-        let bytes = id.as_bytes();
-        assert!(!name.is_empty(), "a processor needs a name");
-        assert!(
-            id.len() == 6 && bytes[0] == b'r' && bytes[1] == b's',
-            "expected a six-byte ID starting with rs"
-        );
-        let mut i = 2;
-        while i < bytes.len() {
-            assert!(
-                bytes[i] >= 32 && bytes[i] <= 126,
-                "plug-in IDs must use printable ASCII"
-            );
-            i += 1;
-        }
         Self {
             name,
-            id,
+            key: crate::identity::key(name),
             parent: None,
             latency_source: Latency::Fixed,
             params,
@@ -396,15 +441,11 @@ impl Metadata {
     /// Describe a mono effect with independent state for each channel in a stereo host.
     ///
     /// # Panics
-    /// Panics on an empty name or an invalid ID, as in [`Self::stereo`].
-    pub const fn mono<const N: usize>(
-        name: &'static str,
-        id: &'static str,
-        params: &'static [Parameter; N],
-    ) -> Self {
+    /// Panics on an invalid name, as in [`Self::stereo`].
+    pub const fn mono<const N: usize>(name: &'static str, params: &'static [Parameter; N]) -> Self {
         Self {
             mono: true,
-            ..Self::stereo(name, id, params)
+            ..Self::stereo(name, params)
         }
     }
 
@@ -525,12 +566,9 @@ mod tests {
             2
         }
     });
-    const DELAY: Metadata = Metadata::stereo(
-        "Example",
-        "rsexam",
-        &[Parameter::new("Mode", 0.0).menu(UNEVEN)],
-    )
-    .with_setup_latency(0, |x| [0, 32, 4][UNEVEN.index(x)], 0);
+    const DELAY: Metadata =
+        Metadata::stereo("Example", &[Parameter::new("Mode", 0.0).menu(UNEVEN)])
+            .with_setup_latency(0, |x| [0, 32, 4][UNEVEN.index(x)], 0);
 
     #[test]
     fn fixed_latency_replaces_the_previous_source() {
@@ -575,7 +613,6 @@ mod tests {
     fn invalid_custom_control_results_never_reach_the_host() {
         const DESC: Metadata = Metadata::stereo(
             "Custom",
-            "rscust",
             &[Parameter::new("Value", 0.0).custom(|x| x, |s| s.parse().ok())],
         );
         assert_eq!(DESC.parse_display(0, "0.4"), Some(0.4));
@@ -594,8 +631,8 @@ mod tests {
             params[63] = GAIN;
             params
         };
-        let small = Metadata::stereo("Small", "rssmll", &[GAIN, MODE]);
-        let large = Metadata::stereo("Large", "rslrge", &MANY);
+        let small = Metadata::stereo("Small", &[GAIN, MODE]);
+        let large = Metadata::stereo("Large", &MANY);
         for (effect, gain, mode) in [(&small, 0, 1), (&large, 63, 62)] {
             assert_eq!(effect.unit(gain), "dB");
             assert_eq!(effect.display(gain, 0.75), "6");

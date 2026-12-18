@@ -47,15 +47,19 @@ Airwindows. System discovery and `auval` require installation.
 
 ## Identity and processing
 
-AUv2 uses three four-character codes. For a catalog ID `rsXXXX`, the component
-is `aufx XXXX rsAw`. The manufacturer carries the prefix so that the original
-subtype fits. Each bundle ID ends with the original, case-sensitive effect
-name, for example `rs.com.airwindows.audiounit.Slew4`.
+AUv2 uses effect type `aufx`, manufacturer `rsAw` and a four-character subtype
+derived from the [effect key](../dsp/src/identity.rs). For example,
+`rsPurestGain` registers as `aufx D9PL rsAw`. Its bundle ID is
+`rsAirwindows.PurestGain.au`. The catalog checks every subtype for collisions.
 
 The host provides the editor. Each effect accepts noninterleaved 32-bit float
 audio in its declared mono or stereo layout. The engine keeps processing
-during bypass and delays the dry signal by the reported latency. Live
-parameters use normalized values. `AudioUnitSetParameter` and
+during bypass and delays the dry signal by the reported latency. Continuous
+controls accept normalized Float32 values and expose units through text
+conversion. Menus expose zero-based indices and [choice strings](https://developer.apple.com/documentation/audiotoolbox/kaudiounitproperty_parametervaluestrings).
+Direct and scheduled edits use the same ranges.
+
+`AudioUnitSetParameter` and
 `AudioUnitScheduleParameters` share storage for up to 2,048 pending
 sample-offset changes per render. The latter accepts batches of immediate
 events for real-time controls. It validates the batch before applying any

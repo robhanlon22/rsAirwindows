@@ -2,17 +2,25 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Parametric",
-    "rspara",
     &[
-        Parameter::new("Tr Freq", 0.5),
-        Parameter::new("Treble", 0.5),
-        Parameter::new("Tr Reso", 0.5),
-        Parameter::new("HM Freq", 0.5),
-        Parameter::new("HighMid", 0.5),
-        Parameter::new("HM Reso", 0.5),
-        Parameter::new("LM Freq", 0.5),
-        Parameter::new("LowMid", 0.5),
-        Parameter::new("LM Reso", 0.5),
-        Parameter::new("Dry/Wet", 1.0),
+        Parameter::new("Treble Frequency", 0.5)
+            .short("Treble Freq")
+            .curve(|x| x.powf(3.0) * 14_500.0 + 1_500.0)
+            .unit("Hz"),
+        Parameter::percent("Treble", 0.5),
+        Parameter::percent("Treble Resonance", 0.5).short("Treble Res"),
+        Parameter::new("High Mid Frequency", 0.5)
+            .short("High Mid Freq")
+            .curve(|x| x.powf(3.0) * 6_400.0 + 600.0)
+            .unit("Hz"),
+        Parameter::percent("High Mid", 0.5),
+        Parameter::percent("High Mid Resonance", 0.5).short("High Mid Res"),
+        Parameter::new("Low Mid Frequency", 0.5)
+            .short("Low Mid Freq")
+            .curve(|x| x.powf(3.0) * 2_200.0 + 20.0)
+            .unit("Hz"),
+        Parameter::percent("Low Mid", 0.5),
+        Parameter::percent("Low Mid Resonance", 0.5).short("Low Mid Res"),
+        Parameter::percent("Dry/Wet", 1.0),
     ],
 );

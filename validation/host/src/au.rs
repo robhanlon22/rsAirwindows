@@ -7,7 +7,7 @@ mod native;
 mod stream;
 pub use stream::{AuStream, AudioUnit};
 
-use airwindows_dsp::Descriptor;
+use airwindows_dsp::{Descriptor, Metadata};
 use native::{Component, Output, Unit};
 use std::path::Path;
 
@@ -16,6 +16,11 @@ const MAX: usize = 257;
 
 fn sample(channel: usize, index: usize) -> f32 {
     ((index as f32 + 1.0) * (channel + 1) as f32 * 0.125).sin() * 0.2
+}
+
+fn au_value(desc: &Metadata, index: usize, normalized: f32) -> f32 {
+    desc.menu_index(index, f64::from(normalized))
+        .map_or(normalized, |i| i as f32)
 }
 
 fn menu_choice(desc: &Descriptor, index: usize, step: usize) -> Result<f32> {
@@ -27,11 +32,12 @@ fn menu_choice(desc: &Descriptor, index: usize, step: usize) -> Result<f32> {
 fn check_parameter(unit: &Unit, desc: &Descriptor, index: usize) -> Result<()> {
     let param = &desc.params[index];
     let id = index as u32;
-    let (name, default, setup) = unit.parameter_info(id)?;
+    let labels = desc.menu(index).map_or(&[][..], |menu| menu.labels);
+    let (name, default, setup) = unit.parameter_info(id, labels)?;
     if setup != (desc.setup_parameter() == Some(index)) {
         return Err(format!("unexpected NonRealTime flag on {name:?}"));
     }
-    if default != param.default || name != param.name {
+    if default != au_value(desc, index, param.default) || name != param.name {
         return Err(format!("unexpected name or default {name:?} = {default}"));
     }
     let steps = desc.menu_steps(index);
@@ -39,23 +45,24 @@ fn check_parameter(unit: &Unit, desc: &Descriptor, index: usize) -> Result<()> {
     let inputs = [param.default, 0.0, 0.4, 0.5, 1.0].into_iter().map(Ok);
     for input in inputs.chain(choices) {
         let input = input?;
-        let (text, value) = unit.display(id, input)?;
+        let (text, value) = unit.display(id, au_value(desc, index, input))?;
         let formatted = desc.display(index, f64::from(input));
-        let expected = format!("{} {}", formatted, desc.unit(index).trim());
-        if text != expected.trim_end() {
-            return Err(format!(
-                "display {text:?}, expected {:?}",
-                expected.trim_end()
-            ));
+        let expected = format!(
+            "{formatted}{}{}",
+            desc.unit_separator(index),
+            desc.unit(index)
+        );
+        if text != expected {
+            return Err(format!("display {text:?}, expected {:?}", expected));
         }
         let parsed = desc
             .parse_display(index, &formatted)
             .ok_or_else(|| format!("cannot parse formatted value {formatted:?}"))?;
-        if value != parsed as f32 {
+        if value != au_value(desc, index, parsed as f32) {
             return Err(format!("parsed {text:?} as {value}, expected {parsed}"));
         }
     }
-    unit.set_parameter(id, 0.217, 0)
+    unit.set_parameter(id, au_value(desc, index, 0.217), 0)
 }
 
 fn verify(component: &Component, desc: &Descriptor, rate: f64) -> Result<()> {
@@ -73,10 +80,10 @@ fn verify(component: &Component, desc: &Descriptor, rate: f64) -> Result<()> {
     }
     unit.check_invalid_state()?;
     if desc.name == "Madoggy"
-        && (unit.display(2, unit.parameter(2)?)?.0 != "4x"
+        && (unit.display(2, unit.parameter(2)?)?.0 != "4×"
             || unit.display(3, unit.parameter(3)?)?.0 != "1202")
     {
-        return Err("expected 4x oversampling and the 1202 input by default".into());
+        return Err("expected 4× oversampling and the 1202 input by default".into());
     }
     let state = unit.preset()?;
     let expected = format!("rs{}", desc.name);
@@ -86,11 +93,11 @@ fn verify(component: &Component, desc: &Descriptor, rate: f64) -> Result<()> {
     for index in 0..count {
         check_parameter(&unit, desc, index).map_err(|e| format!("parameter {index}: {e}"))?;
     }
-    // Earlier Rust bundles saved the same payload with the upstream name.
-    unit.restore_with_name(&state, desc.name)?;
+    // Hosts can rename a preset without changing the component identity.
+    unit.restore_with_name(&state, "User Preset")?;
     for (i, param) in desc.params.iter().enumerate() {
         let value = unit.parameter(i as u32)?;
-        if value != param.default {
+        if value != au_value(desc, i, param.default) {
             return Err(format!(
                 "restored parameter {i} to {value}, expected {}",
                 param.default
@@ -119,7 +126,7 @@ fn verify(component: &Component, desc: &Descriptor, rate: f64) -> Result<()> {
         if desc.name == "Madoggy" {
             params[3] = 0.0;
             check_setup_choices(&unit, desc, rate, channels, index, &mut params)
-                .map_err(|e| format!("Original input: {e}"))?;
+                .map_err(|e| format!("Mackity input: {e}"))?;
         }
     }
     unit.close()
@@ -137,18 +144,19 @@ fn check_setup_choices(
     for step in 0..=steps {
         params[index] = menu_choice(desc, index, step)?;
         for (id, &value) in params.iter().enumerate() {
-            unit.set_parameter(id as u32, value, 0)?;
+            unit.set_parameter(id as u32, au_value(desc, id, value), 0)?;
         }
         let delay = desc.configured_latency(rate, |i| params[i]);
         check_latency(unit, rate, delay)?;
         let preset = unit.preset()?;
         // Change every control, including compensation, before recalling the preset.
         for (id, &value) in params.iter().enumerate() {
-            unit.set_parameter(id as u32, if value == 0.0 { 1.0 } else { 0.0 }, 0)?;
+            let changed = if value == 0.0 { 1.0 } else { 0.0 };
+            unit.set_parameter(id as u32, au_value(desc, id, changed), 0)?;
         }
         unit.restore(&preset)?;
         for (id, &value) in params.iter().enumerate() {
-            if unit.parameter(id as u32)? != value {
+            if unit.parameter(id as u32)? != au_value(desc, id, value) {
                 return Err(format!("preset lost parameter {id} at setup choice {step}"));
             }
         }
@@ -190,14 +198,21 @@ fn check_render(
     {
         let automate =
             !bypass && !params.is_empty() && desc.setup_parameter() != Some(0) && frames == 87;
+        let (first_edit, last_edit) = if !automate || desc.menu_steps(0) == 0 {
+            (0.76, 0.32)
+        } else if au_value(desc, 0, params[0]) == 0.0 {
+            (1.0, 0.0)
+        } else {
+            (0.0, 1.0)
+        };
         if automate {
             // Submit changes in reverse order to verify sample offsets.
-            unit.set_parameter(0, 0.32, 64)?;
+            unit.set_parameter(0, au_value(desc, 0, last_edit), 64)?;
             // The final value at frame 38 is already active. Neither write
             // should cut the processors' frame 13–63 ramps short.
-            unit.set_parameter(0, 0.0, 38)?;
-            unit.set_parameter(0, 0.76, 38)?;
-            unit.set_parameter(0, 0.76, 13)?;
+            unit.set_parameter(0, au_value(desc, 0, last_edit), 38)?;
+            unit.set_parameter(0, au_value(desc, 0, first_edit), 38)?;
+            unit.set_parameter(0, au_value(desc, 0, first_edit), 13)?;
         }
         // Two downstream consumers can request this same block in either
         // order. Change buffer ownership without advancing the processor.
@@ -217,9 +232,9 @@ fn check_render(
         let [left, right] = &mut expected;
         if automate {
             direct.process_f32(rate, &params, &mut left[..13], &mut right[..13]);
-            params[0] = 0.76;
+            params[0] = first_edit;
             direct.process_f32(rate, &params, &mut left[13..64], &mut right[13..64]);
-            params[0] = 0.32;
+            params[0] = last_edit;
             direct.process_f32(rate, &params, &mut left[64..frames], &mut right[64..frames]);
         } else if !bypass {
             direct.process_f32(rate, &params, &mut left[..frames], &mut right[..frames]);
@@ -253,9 +268,10 @@ fn check_manifest(xml: &str, desc: &Descriptor) -> Result<()> {
     let xml: String = xml.lines().map(str::trim).collect();
     let name = desc.name;
     let executable = format!("rs{name}");
-    let identifier = format!("rs.com.airwindows.audiounit.{name}");
+    let identifier = format!("rsAirwindows.{name}.au");
     let display_name = format!("rsAirwindows: {executable}");
-    let subtype = desc.id.strip_prefix("rs").ok_or("missing rs prefix")?;
+    let subtype = desc.au_subtype();
+    let subtype = std::str::from_utf8(&subtype).map_err(|e| e.to_string())?;
     if !xml.contains("<key>AudioComponents</key><array><dict>") {
         return Err("missing AudioComponents entry".into());
     }

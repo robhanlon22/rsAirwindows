@@ -2,10 +2,9 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "PurestConsole4Buss",
-    "rspc4b",
     &[
-        Parameter::new("Smooth", 0.5),
-        Parameter::new("Pan", 0.5),
-        Parameter::new("Fader", 1.0),
+        Parameter::percent("Smooth", 0.5),
+        Parameter::new("Pan", 0.5).bipolar_percent(),
+        Parameter::percent("Fader", 1.0),
     ],
 );

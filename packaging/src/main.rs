@@ -11,11 +11,25 @@ mod bundle;
 
 use airwindows_catalog::{CATALOG, Entry, select};
 use clap::Parser;
+use object::{NameOrOrdinal, Object};
 use std::fs;
 use std::io::{self, Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::thread;
 use xtask::Package;
+
+fn export_names<'a>(image: &impl Object<'a>) -> io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for export in image.exports().map_err(Error::other)? {
+        let export = export.map_err(Error::other)?;
+        let NameOrOrdinal::Name(name) = export.name() else {
+            return Err(Error::other("unnamed plug-in export"));
+        };
+        names.push(std::str::from_utf8(name).map_err(Error::other)?.to_owned());
+    }
+    names.sort_unstable();
+    Ok(names)
+}
 
 struct Selection {
     formats: &'static [&'static str],
@@ -447,11 +461,11 @@ mod tests {
             let stage = dir.join("stage");
             let au = "au/rsSlew4.component/Contents";
             let vst = "vst3/rsSlew4.vst3/Contents";
-            for (path, namespace) in [(au, "audiounit"), (vst, "vst3")] {
+            for (path, format) in [(au, "au"), (vst, "vst3")] {
                 fs::create_dir_all(stage.join(path))?;
                 fs::create_dir_all(out.join(path))?;
                 let xml = format!(
-                    "<dict>\n<key>CFBundleIdentifier</key><string>rs.com.airwindows.{namespace}.Slew4</string>\n</dict>"
+                    "<dict>\n<key>CFBundleIdentifier</key><string>rsAirwindows.Slew4.{format}</string>\n</dict>"
                 );
                 fs::write(stage.join(path).join("Info.plist"), &xml)?;
                 fs::write(out.join(path).join("Info.plist"), xml)?;

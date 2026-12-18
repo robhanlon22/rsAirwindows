@@ -1,18 +1,22 @@
 use airwindows_dsp::{Menu, Metadata, Parameter};
 
 pub(super) const MODES: Menu = Menu::new(&[
-    "HPStack", "Vintage", "Boutiqe", "Large C", "Small C", "BassAmp",
+    "High Power Stack",
+    "Vintage Stack",
+    "Boutique Stack",
+    "Large Combo",
+    "Small Combo",
+    "Bass Amp",
 ]);
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Cabs",
-    "rskabz",
     &[
-        Parameter::new("CabType", 0.0).menu(MODES),
-        Parameter::new("Intense", 0.66),
-        Parameter::new("Rm Loud", 0.33),
-        Parameter::new("CabSize", 0.66),
-        Parameter::new("OffAxis", 0.33),
-        Parameter::new("Output", 0.5),
+        Parameter::new("Cabinet Type", 0.0).menu(MODES),
+        Parameter::percent("Intensity", 0.66),
+        Parameter::percent("Room Loudness", 0.33),
+        Parameter::percent("Cabinet Size", 0.66),
+        Parameter::percent("Off Axis", 0.33),
+        Parameter::new("Output", 0.5).gain_db(1.0, 2.0),
     ],
 );

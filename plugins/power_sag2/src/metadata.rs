@@ -2,9 +2,10 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "PowerSag2",
-    "rspsah",
     &[
-        Parameter::new("Range", 0.3),
-        Parameter::new("Inv/Wet", 0.5).linear(-1.0, 1.0),
+        Parameter::percent("Range", 0.3),
+        Parameter::new("Difference/Dry/Sag", 0.5)
+            .short("Diff/Dry/Sag")
+            .bipolar_percent(),
     ],
 );

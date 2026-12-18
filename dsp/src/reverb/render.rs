@@ -150,12 +150,12 @@ pub fn regeneration(value: f32) -> f64 {
 }
 
 pub const PREDELAY_CONTROLS: &[crate::Parameter; 6] = &[
-    crate::Parameter::new("Regen", 0.5),
-    crate::Parameter::new("Derez", 1.0),
-    crate::Parameter::new("Filter", 0.5),
-    crate::Parameter::new("EarlyRF", 0.5),
-    crate::Parameter::new("Predlay", 0.0),
-    crate::Parameter::new("Dry/Wet", 0.5),
+    crate::Parameter::percent("Feedback", 0.5),
+    crate::Parameter::percent("Rate Reduction", 1.0),
+    crate::Parameter::percent("Filter", 0.5),
+    crate::Parameter::percent("Early Reflections", 0.5).short("Early Ref"),
+    crate::Parameter::percent("Predelay", 0.0),
+    crate::Parameter::percent("Dry/Wet", 0.5),
 ];
 
 #[derive(Debug)]

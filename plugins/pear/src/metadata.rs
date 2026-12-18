@@ -2,10 +2,11 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Pear",
-    "rspear",
     &[
-        Parameter::new("bitFreq", 1.0),
-        Parameter::new("Poles", 0.5),
-        Parameter::new("Inv/Wet", 1.0),
+        Parameter::percent("Frequency Step", 1.0),
+        Parameter::new("Stages", 0.5)
+            .curve(|x| f64::from((x as f32 * 10.0).ceil()))
+            .unit("stages"),
+        Parameter::new("Invert/Dry/Wet", 1.0).bipolar_percent(),
     ],
 );

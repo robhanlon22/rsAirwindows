@@ -4,10 +4,10 @@
 mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, noise, tape::fatness};
+use metadata::MAX_DELAY;
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-const MAX_DELAY: usize = 44_000;
 type Frame = [f64; 2];
 
 struct Delay {
@@ -93,7 +93,7 @@ impl Kernel<6> for State {
         let &[dry, wet, delay, feedback, balance, depth] = params;
         let dry = f64::from(dry).powf(2.0);
         let wet = f64::from(wet).powf(2.0);
-        let target = (MAX_DELAY as f32 * delay) as usize;
+        let target = metadata::delay_samples(delay);
         let feedback = f64::from(feedback) * 1.3;
         let tone = fatness::Settings::new(balance, depth);
         for (l, r) in left.iter_mut().zip(right) {

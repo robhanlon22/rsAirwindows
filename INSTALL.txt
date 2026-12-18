@@ -33,9 +33,10 @@ Session compatibility
 ---------------------
 
 Original Airwindows plug-ins use separate IDs and can stay installed.
-If you installed the old combined rsAirwindows.component or rsAirwindows.vst3,
-move it out of the plug-in folder before installing standalone plug-ins
-of the same format. They share effect IDs.
+This build assigns new IDs to every rsAirwindows plug-in. Earlier sessions
+and presets will not reconnect automatically. Replace the old rs bundles
+and remove any combined rsAirwindows.component or rsAirwindows.vst3 before
+rescanning. Save or render any work that needs the old versions first.
 
 rsClipOnly3Mod, rsMadoggy and rsSlew4Mod have separate IDs from rsClipOnly3,
 rsMackity and rsSlew4. Stop the transport before changing rsMadoggy's

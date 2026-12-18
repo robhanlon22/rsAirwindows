@@ -7,7 +7,7 @@ use airwindows_dsp::{
 /// A two-sample delay with a quieter wet signal, so a test can distinguish
 /// bypass from wet playback even when both histories are aligned.
 pub const DELAY: Descriptor = Descriptor::stereo::<Dual<Delay>, _>(
-    Metadata::stereo("Delay", "rstDly", &[Parameter::new("Gain", 0.5)]).with_latency(2),
+    Metadata::stereo("Delay", &[Parameter::new("Gain", 0.5)]).with_latency(2),
 );
 
 #[derive(Default)]
@@ -28,24 +28,26 @@ const TRIM: Parameter = Parameter::new("Trim", 0.5);
 const GAINS: [Parameter; 3] = [GAIN, TRIM, Parameter::new("Level", 0.5)];
 const MODE: Menu = Menu::indexed(&["Off", "Short", "Medium", "Long"]);
 
+/// A stepped, automatable control with two intermediate choices.
+pub const STEPPED: Descriptor = Descriptor::stereo::<Dual<Delay>, _>(
+    Metadata::stereo("Stepped", &[Parameter::new("Level", 0.0).menu(MODE)]).with_latency(2),
+);
+
 /// Splitting a wet block changes the slope, making redundant automation observable.
-pub const RAMP: Descriptor =
-    Descriptor::stereo::<Gain, _>(Metadata::stereo("Ramp", "rstAmp", &GAINS));
+pub const RAMP: Descriptor = Descriptor::stereo::<Gain, _>(Metadata::stereo("Ramp", &GAINS));
 
 // Only the adapter delays the dry signal in these bypass tests. The wet
 // path has no delay, so an accidental switch to wet fails the comparison.
 pub const SETUP_DELAY: Descriptor = Descriptor::stereo::<Gain, _>(
     Metadata::stereo(
         "Setup",
-        "rstSet",
         &[GAIN, TRIM, Parameter::new("Delay", 2.0 / 3.0).menu(MODE)],
     )
     .with_setup_latency(2, |value| [0, 64, 80, 84][MODE.index(value)], 80),
 );
 
 pub const LONG_DELAY: Descriptor = Descriptor::stereo::<Gain, _>(
-    Metadata::stereo("Long", "rstLng", &GAINS)
-        .with_rate_dependent_latency(|rate| (rate / 20.0) as u32, 2205),
+    Metadata::stereo("Long", &GAINS).with_rate_dependent_latency(|rate| (rate / 20.0) as u32, 2205),
 );
 
 #[derive(Default)]
@@ -83,4 +85,4 @@ impl Kernel<0> for Interrupted {
 
 /// The first reset interrupts the processor with a panic. The second succeeds.
 pub const INTERRUPTED_RESET: Descriptor =
-    Descriptor::stereo::<Interrupted, _>(Metadata::stereo("Test", "rstRST", &[]));
+    Descriptor::stereo::<Interrupted, _>(Metadata::stereo("Test", &[]));

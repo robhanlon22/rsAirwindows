@@ -1,0 +1,65 @@
+//! Native identifiers use only the effect's canonical name. Parameter labels,
+//! ordering and display text never participate in the key.
+use crate::descriptor::{Metadata, VENDOR};
+
+// FNV-1a 64 over the bytes of Metadata::id(). Pin the algorithm and byte
+// order here instead of relying on the compiler's choice of string hash.
+const fn extend(mut hash: u64, bytes: &[u8]) -> u64 {
+    let mut i = 0;
+    while i < bytes.len() {
+        hash ^= bytes[i] as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        i += 1;
+    }
+    hash
+}
+
+pub(super) const fn key(name: &str) -> [u8; 8] {
+    let bytes = name.as_bytes();
+    assert!(!bytes.is_empty(), "a processor needs a name");
+    let mut i = 0;
+    while i < bytes.len() {
+        assert!(
+            bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-',
+            "invalid effect name"
+        );
+        i += 1;
+    }
+    let namespace = extend(0xcbf2_9ce4_8422_2325, VENDOR.as_bytes());
+    extend(extend(namespace, b"."), bytes).to_be_bytes()
+}
+
+impl Metadata {
+    /// Qualified effect ID, also used as the CLAP descriptor ID.
+    pub fn id(&self) -> String {
+        format!("{VENDOR}.{}", self.name)
+    }
+
+    /// Only AU needs a four-character subtype. Use the last four base-36
+    /// digits of the key. Catalog tests check for collisions.
+    pub const fn au_subtype(&self) -> [u8; 4] {
+        const DIGITS: &[u8; 36] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        let mut value = u64::from_be_bytes(self.key);
+        let mut code = [0; 4];
+        let mut i = code.len();
+        while i > 0 {
+            i -= 1;
+            code[i] = DIGITS[(value % 36) as usize];
+            value /= 36;
+        }
+        code
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_identity_is_stable() {
+        const EXAMPLE: Metadata = Metadata::stereo("PurestGain", &[]);
+        assert_eq!(EXAMPLE.id(), "rsAirwindows.PurestGain");
+        assert_eq!(EXAMPLE.key, 0xa593_381b_5edf_5069_u64.to_be_bytes());
+        assert_eq!(EXAMPLE.au_subtype(), *b"D9PL");
+    }
+}

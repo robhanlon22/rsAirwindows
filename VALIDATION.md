@@ -2,6 +2,14 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 plug-ins per format.
 
+## Native IDs and control readouts
+
+Compared the standalone Apple Silicon VST3 bundles with [the previous build](https://github.com/robhanlon22/rsAirwindows/commit/f64e05ebeba59646d7c95063b74ad0b915de0908). The [Rust comparator](validation/src/bin/compare-rust.rs) recorded all 570 effects at six rates and both precisions with 64 blocks per case. Both builds reproduced their own output after reset. In a separate check, each recording header had the expected old or new ID. Every other header field, **437,760 latency readings and 221,616,000 stereo frames** matched byte for byte.
+
+A local sweep tested the [display and parser](dsp/src/display.rs) at 1,025 equally spaced positions per control, including both endpoints. All 2,265,250 formatted values with their units parsed back to the same text, including after conversion to Float32. Continuous controls returned the same Float32 value through the host automation conversions. All menu choices kept their labels.
+
+The [catalog tests](catalog/tests/display.rs) cover distinct full and compact names, menu ordering, host ranges and specific readout boundaries. The rendered manual matched the catalog on all 570 pages, including 2,210 controls and 77 menus.
+
 ## CLAP and native packages
 
 On Apple Silicon, `cargo xtask package clap` and `cargo xtask verify clap` built and compared all 570 standalone CLAP plug-ins against their Rust processors at 44.1, 48, 88.2, 96, 132.3 and 192 kHz. The [native check](validation/host/src/clap/render.rs) covers Float32 and Float64, a control change at frame 37, bypass in the middle of a block and delayed dry audio across a block boundary. A separate [catalog check](validation/host/tests/clap.rs) sends explicit control changes and reloads state. The [adapter tests](clap/src/tests.rs) check that edits cancelled at one sample offset leave the gain ramp unchanged and that rendering and reset allocate no memory.
@@ -21,6 +29,8 @@ The [Linux comparisons](validation/README.md) run the two C++ precision profiles
 ### Linux reference portability
 
 The first Linux comparison passed 537 of 540 single-precision effects and 563 of 567 effects in the default profile. MatrixVerb and Reverb started with different modulation phases because the Linux and Mac C libraries return different sequences for `rand()` after the same seed. Mastering and MasteringMono crossed a quantization boundary by one step (2⁻²³) at 48, 88.2 and 132.3 kHz. The [test host](validation/README.md) now reproduces the Mac random sequence and the width of Mastering’s intermediate values. Before and after this change, all 567 default reference files had identical SHA-256 hashes on Apple Silicon.
+
+The remaining measurements use the control names and ranges of the builds under test. The recipes often give normalized inputs between 0 and 1. Use the [manual](https://robhanlon22.github.io/rsAirwindows/) for current labels and units.
 
 ## Gain recovery, gates and sample-rate changes
 

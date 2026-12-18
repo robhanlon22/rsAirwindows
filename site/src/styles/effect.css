@@ -85,12 +85,6 @@
   color: var(--quiet);
   padding: 0 5px;
 }
-.params small {
-  margin-left: 0.5em;
-  font-size: 0.83rem;
-  color: var(--muted);
-  font-weight: 450;
-}
 .specs {
   font-size: 0.92rem;
   min-width: 0;
@@ -108,6 +102,12 @@
 .specs dl div {
   justify-content: space-between;
   padding-block: 4px;
+}
+.specs dl .identity {
+  display: block;
+}
+.identity code {
+  font-size: 0.82rem;
 }
 .specs dt,
 .specs th {
@@ -185,13 +185,8 @@
   .reading section + section {
     margin-top: 30px;
   }
-  .params thead,
-  .params small {
+  .params thead {
     font-size: 0.77rem;
-  }
-  .params small {
-    display: block;
-    margin-left: 0;
   }
   .params td span {
     padding: 0;

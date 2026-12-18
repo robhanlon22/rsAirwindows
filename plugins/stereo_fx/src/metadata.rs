@@ -2,10 +2,9 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "StereoFX",
-    "rsstfx",
     &[
-        Parameter::new("Wide", 0.0),
-        Parameter::new("MonoBs", 0.0),
-        Parameter::new("CSquish", 0.0),
+        Parameter::percent("Width", 0.0),
+        Parameter::percent("Mono Bass", 0.0),
+        Parameter::percent("Center Squish", 0.0),
     ],
 );

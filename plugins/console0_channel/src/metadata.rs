@@ -1,7 +1,9 @@
-use airwindows_dsp::{Metadata, Parameter};
+use airwindows_dsp::{Metadata, Parameter, bit_shift};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Console0Channel",
-    "rscn0c",
-    &[Parameter::new("Vol", 0.5), Parameter::new("Pan", 0.5)],
+    &[
+        bit_shift::volume("Volume"),
+        Parameter::new("Pan", 0.5).bipolar_percent(),
+    ],
 );

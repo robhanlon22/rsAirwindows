@@ -1,13 +1,12 @@
-use airwindows_dsp::{Metadata, Parameter};
+use airwindows_dsp::{Metadata, Parameter, console::mackity::INPUT_TRIM};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "MackEQ",
-    "rsmkeq",
     &[
-        Parameter::new("Trim", 0.1),
-        Parameter::new("Hi", 0.5),
-        Parameter::new("Lo", 0.5),
-        Parameter::new("Gain", 1.0),
-        Parameter::new("Dry/Wet", 1.0),
+        INPUT_TRIM,
+        Parameter::percent("High", 0.5),
+        Parameter::percent("Low", 0.5),
+        Parameter::new("Output Pad", 1.0).decibels(),
+        Parameter::percent("Dry/Wet", 1.0),
     ],
 );

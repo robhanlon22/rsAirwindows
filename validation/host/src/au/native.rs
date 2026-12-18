@@ -11,7 +11,9 @@ use objc2_core_audio_types::{
     AudioBuffer, AudioBufferList, AudioStreamBasicDescription, AudioTimeStamp, AudioTimeStampFlags,
     kAudioFormatFlagIsNonInterleaved, kAudioFormatFlagsNativeFloatPacked, kAudioFormatLinearPCM,
 };
-use objc2_core_foundation::{CFDictionary, CFMutableDictionary, CFRetained, CFString, CFType};
+use objc2_core_foundation::{
+    CFArray, CFDictionary, CFMutableDictionary, CFRetained, CFString, CFType,
+};
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
@@ -26,19 +28,14 @@ fn check(status: i32, operation: &str) -> Result<()> {
     }
 }
 
-fn description(desc: &Metadata) -> Result<AudioComponentDescription> {
-    let subtype = desc
-        .id
-        .strip_prefix("rs")
-        .and_then(|id| id.as_bytes().try_into().ok())
-        .ok_or_else(|| format!("invalid AU identifier {:?}", desc.id))?;
-    Ok(AudioComponentDescription {
+fn description(desc: &Metadata) -> AudioComponentDescription {
+    AudioComponentDescription {
         componentType: u32::from_be_bytes(*b"aufx"),
-        componentSubType: u32::from_be_bytes(subtype),
+        componentSubType: u32::from_be_bytes(desc.au_subtype()),
         componentManufacturer: u32::from_be_bytes(*b"rsAw"),
         componentFlags: 0,
         componentFlagsMask: 0,
-    })
+    }
 }
 
 type Preset = CFDictionary<CFString, CFType>;
@@ -63,7 +60,7 @@ impl Component {
 
         // Probe every sibling even when testing only one bundle.
         for sibling in CATALOG.iter().filter(|other| other.name != desc.name) {
-            let mut probe = description(sibling)?;
+            let mut probe = description(sibling);
             // SAFETY: The factory reads this live description synchronously.
             let plugin = unsafe { factory(NonNull::from(&mut probe)) };
             if let Some(plugin) = NonNull::new(plugin) {
@@ -73,7 +70,7 @@ impl Component {
                 return Err(format!("factory also creates {}", sibling.plugin_name()));
             }
         }
-        let mut description = description(desc)?;
+        let mut description = description(desc);
         let name = CFString::from_str(&format!("{VENDOR}: {}", desc.plugin_name()));
         // SAFETY: Core Audio copies the description and retains the factory.
         // Successful process-local registration has no unregister API, so
@@ -261,7 +258,18 @@ impl<const N: usize> Unit<N> {
         Ok(value)
     }
 
-    pub(super) fn parameter_info(&self, id: u32) -> Result<(String, f32, bool)> {
+    fn menu_labels(&self, id: u32) -> Result<Vec<String>> {
+        let mut array = null_mut::<CFArray<CFString>>();
+        // SAFETY: The AU returns an owned array of CFStrings for this
+        // indexed parameter. The pointer slot is writable for the call.
+        let labels = unsafe {
+            self.read(au::kAudioUnitProperty_ParameterValueStrings, id, &mut array)?;
+            CFRetained::from_raw(NonNull::new(array).ok_or("null parameter menu")?)
+        };
+        Ok(labels.iter().map(|s| s.to_string()).collect())
+    }
+
+    pub(super) fn parameter_info(&self, id: u32, labels: &[&str]) -> Result<(String, f32, bool)> {
         let mut info = MaybeUninit::<au::AudioUnitParameterInfo>::uninit();
         // SAFETY: ParameterInfo is output-only. read checks success and the
         // complete SDK byte count before assuming initialization.
@@ -278,6 +286,20 @@ impl<const N: usize> Unit<N> {
         let name = NonNull::new(info.cfNameString.cast_mut()).ok_or("null parameter name")?;
         // SAFETY: Flag_CFNameRelease transfers a +1 reference to this host.
         let name = unsafe { CFRetained::from_raw(name) };
+        let expected = if labels.is_empty() {
+            au::AudioUnitParameterUnit::Generic
+        } else {
+            if self.menu_labels(id)? != labels {
+                return Err(format!("wrong menu choices for parameter {id}"));
+            }
+            au::AudioUnitParameterUnit::Indexed
+        };
+        if info.unit != expected
+            || info.minValue != 0.0
+            || info.maxValue != labels.len().max(2) as f32 - 1.0
+        {
+            return Err(format!("unexpected range or unit for parameter {id}"));
+        }
         let setup = info
             .flags
             .contains(au::AudioUnitParameterOptions::Flag_NonRealTime);

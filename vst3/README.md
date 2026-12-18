@@ -11,7 +11,7 @@ binary on each CI runner is
 | Windows x64 | `Contents/x86_64-win/rsPocketVerbs.vst3` |
 | Linux x64 | `Contents/x86_64-linux/rsPocketVerbs.so` |
 
-On macOS the packager sets the bundle ID `rs.com.airwindows.vst3.PocketVerbs`,
+On macOS the packager sets the bundle ID `rsAirwindows.PocketVerbs.vst3`,
 signs the bundle ad hoc and verifies the signature. On Windows the SDK uses
 COM byte order for class IDs. The bytes written to saved state stay the same
 across platforms.
@@ -52,9 +52,13 @@ independent comparisons with upstream.
 
 ## Interface and state
 
-- Each processor uses the 16-byte ID `rsXXXX.audioProc` and its controller uses
-  `rsXXXX.paramCtrl`, where `XXXX` is the catalog fourCC. The class IDs stay
-  the same across changes to the bundle layout and catalog order.
+- The processor’s 16-byte class ID starts with `rsAWproc` and the controller’s
+  starts with `rsAWctrl`. Both end in the same [eight-byte effect key](../dsp/src/identity.rs).
+  Display labels, bundle layout and catalog order do not affect those IDs.
+- The host gets a full control name, a compact title and a separate unit.
+  The controller maps normalized automation to linear plain values or menu
+  indices. Nonlinear controls keep normalized travel and format their values
+  in the declared units. Text edits use the same scale as the readout.
 - The host provides the parameter editor. Automation points take effect at
   their sample offsets. The final parameter controls bypass. Effects continue
   processing during bypass to preserve their history. A bypass point switches

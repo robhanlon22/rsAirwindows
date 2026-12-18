@@ -2,15 +2,14 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::mono(
     "Pop3Mono",
-    "rspope",
     &[
-        Parameter::new("Thresld", 1.0),
-        Parameter::new("C Ratio", 0.5),
-        Parameter::new("C Atk", 0.5),
-        Parameter::new("C Rls", 0.5),
-        Parameter::new("Thresld", 0.0),
-        Parameter::new("G Ratio", 0.5),
-        Parameter::new("G Sust", 0.5),
-        Parameter::new("G Rls", 0.5),
+        Parameter::percent("Compressor Threshold", 1.0).short("Comp Threshold"),
+        Parameter::percent("Compressor Ratio", 0.5).short("Comp Ratio"),
+        Parameter::percent("Compressor Attack", 0.5).short("Comp Attack"),
+        Parameter::percent("Compressor Release", 0.5).short("Comp Release"),
+        Parameter::percent("Gate Threshold", 0.0),
+        Parameter::percent("Gate Ratio", 0.5),
+        Parameter::percent("Gate Sustain", 0.5),
+        Parameter::percent("Gate Release", 0.5),
     ],
 );

@@ -257,7 +257,7 @@ mod tests {
         let descriptor = DESCRIPTOR;
         let defaults: Vec<_> = descriptor.params.iter().map(|p| p.default).collect();
         assert_eq!(defaults, [0.1, 1.0, 2.0 / 3.0, 1.0]);
-        assert_eq!(descriptor.display(2, f64::from(defaults[2])), "4x");
+        assert_eq!(descriptor.display(2, f64::from(defaults[2])), "4×");
         assert_eq!(descriptor.display(3, f64::from(defaults[3])), "1202");
         assert_eq!(descriptor.configured_latency(RATE, |i| defaults[i]), 80);
         assert_eq!(descriptor.parse_display(0, "0 dB"), Some(0.1));

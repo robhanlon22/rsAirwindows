@@ -2,12 +2,11 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Chamber",
-    "rscham",
     &[
-        Parameter::new("Bigness", 0.35),
-        Parameter::new("Longness", 0.35),
-        Parameter::new("Liteness", 0.35),
-        Parameter::new("Darkness", 0.35),
-        Parameter::new("Wetness", 0.35),
+        Parameter::percent("Size", 0.35),
+        Parameter::percent("Decay", 0.35),
+        Parameter::percent("Lightness", 0.35),
+        Parameter::percent("Darkness", 0.35),
+        Parameter::percent("Wetness", 0.35),
     ],
 );

@@ -55,7 +55,7 @@ const stages = [
 
     <h2 id="install">Install for your account</h2>
     <p>
-      <a href="#update">Updating an older build?</a> Check for combined bundles first. Quit your
+      <a href="#update">Updating an older build?</a> Check the plug-in ID change first. Quit your
       host. Copy <code>dist/clap/rsPurestGain.clap</code>, <code>dist/vst3/rsPurestGain.vst3</code>
       or <code>dist/au/rsPurestGain.component</code> into the folder for your format. Create the
       folder if needed. If the plug-in is a directory, copy it intact.
@@ -123,22 +123,29 @@ const stages = [
     <ul>
       <li>
         Loop bright hi-hats through <a href={plugin('Slew4Mod')}>rsSlew4Mod</a>. Switch{' '}
-        <strong>Compres</strong> between 0.5 and 0. Listen for a softer edge on each hit. At zero
-        you hear the dry signal with the same delay.
+        <strong>Slew Reduction</strong> between 50% and 0%. Listen for a softer attack. At zero you
+        hear the dry signal with the same delay.
       </li>
       <li>
         Play a bass line through <a href={plugin('Madoggy')}>rsMadoggy</a> at a low monitoring
-        level. Raise <strong>In Trim</strong> gradually and lower <strong>Out Pad</strong> to match
-        bypass. Switch <strong>Input</strong> from 1202 to Original and compare the lowest notes.
-        Stop playback before changing <strong>Oversampling</strong> so the host can adjust for
-        latency. In CLAP, the new setting takes effect when the host reactivates the plug-in.
+        level. Raise <strong>Input Trim</strong> gradually and lower <strong>Output Pad</strong> to
+        match bypass. Switch <strong>Input Circuit</strong> from 1202 to Mackity and compare the
+        lowest notes. Stop playback before changing <strong>Oversampling</strong> so the host can
+        adjust for latency. In CLAP, the new setting takes effect when the host reactivates the
+        plug-in.
       </li>
     </ul>
+
+    <p>
+      The manual lists controls in host order. Percentages describe knob travel unless another
+      reference is given. Bipolar percentages read 0% at the center. For gain, 0 dB is unity and −∞
+      dB is silence.
+    </p>
 
     <h2 id="console">Mix through Console8</h2>
     <p>
       Start a fresh session with a kick, bass and hi-hat on separate tracks. Set the host faders to
-      0 dB and leave each plug-in’s <strong>Fader</strong> at 0.5 to start.
+      0 dB and leave each plug-in’s <strong>Fader</strong> at 50% to start.
     </p>
     <h3>Tracks straight to the mix bus</h3>
     <p>
@@ -171,15 +178,17 @@ const stages = [
 
     <h2 id="update">Update an installation</h2>
     <p>
-      Check the <a href={url('changelog/#upgrading-a-session')}>upgrade notes</a> and save a copy of
-      your session. In the repository folder, run <code>git pull --ff-only</code> and repeat your
-      build command. Quit your host, replace the matching bundles and rescan.
+      All 570 effects have new plug-in IDs. Hosts cannot reopen earlier rsAirwindows instances
+      automatically. Render any tracks you need from an old build before replacing it. Original
+      Airwindows plug-ins can stay installed. See the{' '}
+      <a href={url('changelog/#upgrading-a-session')}>upgrade notes</a>.
     </p>
     <p>
-      If you have an older combined <code>rsAirwindows.component</code> or{' '}
-      <code>rsAirwindows.vst3</code>, move it outside the plug-in folders before installing
-      individual effects in that format. They share IDs. Keep original Airwindows plug-ins installed
-      for sessions that use them.
+      Run <code>git pull --ff-only</code> in your checkout. Build into a fresh directory, for
+      example <code>cargo xtask package all rsPurestGain --out dist-new</code>. The packager refuses
+      to overwrite plug-ins with different IDs. Quit the host and replace the matching bundles.
+      Remove any combined <code>rsAirwindows.component</code> or <code>rsAirwindows.vst3</code>{' '}
+      before rescanning.
     </p>
   </article>
 </Manual>

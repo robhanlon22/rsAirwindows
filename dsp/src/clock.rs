@@ -5,22 +5,51 @@ pub fn tempo(x: f64) -> f64 {
     (x * 200.99).trunc() + 40.0
 }
 
-pub fn subdivision(x: f64) -> f64 {
-    (x * 16.99).trunc()
+pub fn pulses_per_beat(x: f64) -> f64 {
+    ((x * 16.99).trunc() / 4.0).max(0.125)
 }
 
 pub fn count(x: f64) -> f64 {
     (x * 32.99).trunc()
 }
 
-// The original clock shows just the code. Later versions display the
-// actual pattern length alongside it when several codes share a length.
+/// Pattern codes with the pulse count when it differs from the code.
+/// Code zero produces an unaccented pulse train.
 pub const COUNTS: Menu = Menu::with_selector(
     &[
-        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12 (11)", "13 (11)",
-        "14 (11)", "15 (13)", "16", "17 (13)", "18 (13)", "19 (17)", "20 (17)", "21 (17)",
-        "22 (17)", "23 (19)", "24", "25 (19)", "26 (19)", "27 (19)", "28 (23)", "29 (23)",
-        "30 (23)", "31 (23)", "32",
+        "0 (Unaccented)",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12 (11 pulses)",
+        "13 (11 pulses)",
+        "14 (11 pulses)",
+        "15 (13 pulses)",
+        "16",
+        "17 (13 pulses)",
+        "18 (13 pulses)",
+        "19 (17 pulses)",
+        "20 (17 pulses)",
+        "21 (17 pulses)",
+        "22 (17 pulses)",
+        "23 (19 pulses)",
+        "24",
+        "25 (19 pulses)",
+        "26 (19 pulses)",
+        "27 (19 pulses)",
+        "28 (23 pulses)",
+        "29 (23 pulses)",
+        "30 (23 pulses)",
+        "31 (23 pulses)",
+        "32",
     ],
     |x, _| count(x) as usize,
 );
@@ -144,7 +173,7 @@ pub struct Timing {
 impl Timing {
     pub fn new(rate: f64, tempo_control: f32, count: f32, tuple: f32) -> Self {
         let bpm = tempo(f64::from(tempo_control));
-        let pulses_per_beat = (subdivision(f64::from(tuple)) / 4.0).max(0.125);
+        let pulses_per_beat = pulses_per_beat(f64::from(tuple));
         let code = COUNTS.index(count);
         // Advance by BPM times pulses per beat. This is an exact multiple
         // of 1/8 even when the period in samples is fractional.

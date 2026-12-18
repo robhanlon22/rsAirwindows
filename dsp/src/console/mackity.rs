@@ -1,6 +1,10 @@
 //! Input amplifier common to Mackity and MackEQ.
 use super::{Lowpass, channel, mackity_gain, mackity_saturate};
 
+/// The shared squared input gain reaches unity at 10% travel.
+pub const INPUT_TRIM: crate::Parameter =
+    crate::Parameter::new("Input Trim", 0.1).gain_db(100.0, 2.0);
+
 #[derive(Debug, Default)]
 pub struct Input {
     pre: Lowpass,

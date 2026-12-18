@@ -510,8 +510,7 @@ fn a_processor_panic_still_pairs_the_pre_and_post_notifications() -> Status {
             panic!("interrupted render")
         }
     }
-    const DESC: Descriptor =
-        Descriptor::stereo::<Broken, _>(Metadata::stereo("Test", "rstERR", &[]));
+    const DESC: Descriptor = Descriptor::stereo::<Broken, _>(Metadata::stereo("Test", &[]));
     thread_local! {
         static UNIT: Plugin=Plugin::new(&DESC,u32::from_be_bytes(*b"tERR"));
         static PAIR: Cell<[i32;2]>=const{Cell::new([-1,-1])};

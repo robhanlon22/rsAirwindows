@@ -1,11 +1,15 @@
 use airwindows_dsp::{Menu, Metadata, Parameter};
 
 pub(super) const MODES: Menu = Menu::new(&[
-    "Dry", "Flip L", "Flip R", "Flip LR", "Swap LR", "Swip L", "Swip R", "Swip LR",
+    "Unchanged",
+    "Invert Left",
+    "Invert Right",
+    "Invert Both",
+    "Swap Channels",
+    "Swap then Invert Left",
+    "Swap then Invert Right",
+    "Swap then Invert Both",
 ]);
 
-pub(super) const METADATA: Metadata = Metadata::stereo(
-    "Flipity",
-    "rsfpty",
-    &[Parameter::new("Flipity", 0.0).menu(MODES)],
-);
+pub(super) const METADATA: Metadata =
+    Metadata::stereo("Flipity", &[Parameter::new("Routing", 0.0).menu(MODES)]);

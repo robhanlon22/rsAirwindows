@@ -1,7 +1,4 @@
 use airwindows_dsp::{Metadata, Parameter, monitor::MODES};
 
-pub(super) const METADATA: Metadata = Metadata::stereo(
-    "Monitoring",
-    "rsmoni",
-    &[Parameter::new("Monitor", 0.0).menu(MODES)],
-);
+pub(super) const METADATA: Metadata =
+    Metadata::stereo("Monitoring", &[Parameter::new("Monitor", 0.0).menu(MODES)]);

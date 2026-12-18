@@ -2,7 +2,6 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "IronOxideClassic",
-    "rsfeoc",
     &[
         Parameter::new("Input Trim", 0.5)
             .linear(-18.0, 18.0)

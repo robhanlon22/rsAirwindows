@@ -17,6 +17,9 @@ lto = "fat"
 
 [profile.dev]
 debug = 0
+# With debug disabled, Cargo otherwise asks rustc to strip debuginfo.
+# That can misalign the Mach-O string pool in native test libraries.
+strip = "none"
 
 [workspace.dependencies]
 airwindows-dsp = { path = "dsp" }
@@ -37,7 +40,7 @@ objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = 
 ] }
 objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["CoreAudioBaseTypes"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
-    "std", "CFString", "CFDictionary", "CFNumber", "CFData"
+    "std", "CFString", "CFDictionary", "CFNumber", "CFData", "CFArray"
 ] }
 vst3 = "0.3"
 

@@ -104,14 +104,11 @@ impl<B: EffectBinding> Plugin for Adapter<B> {
 impl<B: EffectBinding> DefaultPluginFactory for Adapter<B> {
     fn get_descriptor() -> PluginDescriptor {
         let desc = B::DESCRIPTOR;
-        PluginDescriptor::new(
-            &format!("rs.com.airwindows.clap.{}", desc.name),
-            &desc.plugin_name(),
-        )
-        .with_vendor(VENDOR)
-        .with_version(env!("CARGO_PKG_VERSION"))
-        .with_url("https://github.com/robhanlon22/rsAirwindows")
-        .with_features([features::AUDIO_EFFECT, features::STEREO])
+        PluginDescriptor::new(&desc.id(), &desc.plugin_name())
+            .with_vendor(VENDOR)
+            .with_version(env!("CARGO_PKG_VERSION"))
+            .with_url("https://github.com/robhanlon22/rsAirwindows")
+            .with_features([features::AUDIO_EFFECT, features::STEREO])
     }
 
     fn new_shared(_: HostSharedHandle<'_>) -> Result<Shared, PluginError> {

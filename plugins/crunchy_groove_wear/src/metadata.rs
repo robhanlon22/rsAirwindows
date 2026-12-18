@@ -2,6 +2,10 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "CrunchyGrooveWear",
-    "rscgrv",
-    &[Parameter::new("Freq", 0.064), Parameter::new("Apply", 1.0)],
+    &[
+        Parameter::new("Window Length", 0.064)
+            .curve(|x| x.powf(2.0) * 19.0 + 1.0)
+            .unit("samples"),
+        Parameter::new("Depth", 1.0).linear(0.0, 4.0).unit("stages"),
+    ],
 );

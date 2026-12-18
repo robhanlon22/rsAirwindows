@@ -17,7 +17,7 @@ fn pause_peak(
         .map(|p| match p.name {
             // Keep the tape motion still and isolate the emphasis path from
             // the separate high-pass stage driven by the head bump.
-            "Flutter" | "FlutSpd" | "HeadBmp" => 0.0,
+            "Flutter" | "Flutter Speed" | "Head Bump" => 0.0,
             _ => p.default,
         })
         .collect();
@@ -88,7 +88,10 @@ fn check(names: &[&str], controls: &[(&str, f32, f32)]) {
 fn encoding_and_decoding_release_the_last_sample_on_silence() {
     check(
         &["Dubly2", "ToTape7", "ToTape7Mono"],
-        &[("EncFreq", 0.5, 0.0), ("DecFreq", 0.5, 0.0)],
+        &[
+            ("Encode Frequency", 0.5, 0.0),
+            ("Decode Frequency", 0.5, 0.0),
+        ],
     );
     check(
         &["Dubly3", "ToTape8", "ToTape8Mono", "ToTape9", "ToTape9Mono"],
@@ -100,7 +103,7 @@ fn encoding_and_decoding_release_the_last_sample_on_silence() {
 fn maximum_head_bump_releases_the_sub_filter() {
     check(
         &["ToTape7", "ToTape7Mono", "ToTape8", "ToTape8Mono"],
-        &[("HeadBmp", 0.5, 1.0)],
+        &[("Head Bump", 0.5, 1.0)],
     );
 }
 
@@ -128,7 +131,7 @@ fn retuning_the_head_bump_limits_ringing_on_constant_input() {
             .params
             .iter()
             .map(|p| match p.name {
-                "HeadBmp" | "Dry/Wet" => 1.0,
+                "Head Bump" | "Dry/Wet" => 1.0,
                 "Flutter" => 0.0,
                 _ => p.default,
             })
@@ -136,7 +139,7 @@ fn retuning_the_head_bump_limits_ringing_on_constant_input() {
         let freq = desc
             .params
             .iter()
-            .position(|p| p.name == "HeadFrq")
+            .position(|p| p.name == "Head Bump Frequency")
             .expect("head frequency");
         let input = if name == "DubSub2" { 0.125 } else { 1.0 / 64.0 };
         // The tape path still carries a steady signal. Isolate the retune by
@@ -185,13 +188,13 @@ fn neutral_bias_lets_the_slew_history_expire() {
 
 #[test]
 fn restoring_head_bump_after_silence_does_not_replay_stale_audio() {
-    check(DECKS, &[("HeadBmp", 0.8, 0.0)]);
+    check(DECKS, &[("Head Bump", 0.8, 0.0)]);
 }
 
 #[test]
 fn the_static_encoder_and_decoder_track_silence_when_turned_down() {
     check(
         &["ToTape7", "ToTape7Mono"],
-        &[("EncAmt", 1.0, 0.0), ("DecAmt", 1.0, 0.0)],
+        &[("Encode Amount", 1.0, 0.0), ("Decode Amount", 1.0, 0.0)],
     );
 }

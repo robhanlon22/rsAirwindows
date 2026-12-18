@@ -33,8 +33,9 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify all rsPurestGain']
       </li>
       <li>
         The <a href={source('plugins/purest_gain/src/metadata.rs')}>control declaration</a> sets the
-        Gain range from −40 to +40 dB. The host sends a normalized value from 0 to 1. At the default
-        of 0.5, the <a href={source('plugins/purest_gain/src/lib.rs')}>processor</a> reads 0 dB from{' '}
+        Gain range from −40 to +40 dB. CLAP accepts decibels for this linear range. VST3 automation
+        and Audio Unit edits send a normalized value. At the midpoint, the{' '}
+        <a href={source('plugins/purest_gain/src/lib.rs')}>processor</a> reads 0 dB from{' '}
         <code>GAIN.plain</code>.
       </li>
       <li>

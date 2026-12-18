@@ -106,7 +106,7 @@ impl AuStream<'_> {
         let delay = self.desc.configured_latency(self.rate, |i| params[i]);
         for unit in std::iter::once(&self.primary).chain(&self.right) {
             for (id, &p) in params.iter().enumerate() {
-                unit.set_parameter(id as u32, p, 0)?;
+                unit.set_parameter(id as u32, super::au_value(self.desc, id, p), 0)?;
             }
             check_latency(unit, self.rate, delay)?;
         }

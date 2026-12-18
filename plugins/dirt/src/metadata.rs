@@ -2,12 +2,11 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Dirt",
-    "rsdirt",
     &[
-        Parameter::new("Gain", 0.1),
-        Parameter::new("Lowpass", 1.0),
-        Parameter::new("Highpass", 0.0),
-        Parameter::new("Output", 1.0),
-        Parameter::new("Dry/Wet", 1.0),
+        Parameter::percent("Gain", 0.1),
+        Parameter::percent("Lowpass", 1.0),
+        Parameter::percent("Highpass", 0.0),
+        Parameter::new("Output", 1.0).decibels(),
+        Parameter::percent("Dry/Wet", 1.0),
     ],
 );

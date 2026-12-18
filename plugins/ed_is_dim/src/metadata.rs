@@ -1,4 +1,4 @@
 use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata =
-    Metadata::stereo("EdIsDim", "rseddm", &[Parameter::new("ediS/diM", 0.5)]);
+    Metadata::stereo("EdIsDim", &[Parameter::percent("Side/Mid", 0.5)]);

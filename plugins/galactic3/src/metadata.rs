@@ -2,13 +2,12 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Galactic3",
-    "rsgalc",
     &[
-        Parameter::new("Replace", 0.5),
-        Parameter::new("Brightns", 0.5),
-        Parameter::new("Detune", 0.5),
-        Parameter::new("Derez", 1.0),
-        Parameter::new("Bigness", 1.0),
-        Parameter::new("Dry/Wet", 1.0),
+        Parameter::percent("Replace", 0.5),
+        Parameter::percent("Brightness", 0.5),
+        Parameter::percent("Detune", 0.5),
+        Parameter::percent("Rate Reduction", 1.0),
+        Parameter::percent("Bigness", 1.0),
+        Parameter::percent("Dry/Wet", 1.0),
     ],
 );

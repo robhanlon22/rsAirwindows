@@ -1,3 +1,3 @@
 use airwindows_dsp::Metadata;
 
-pub(super) const METADATA: Metadata = Metadata::stereo("ClipOnly2", "rscloz", &[]).with_latency(1);
+pub(super) const METADATA: Metadata = Metadata::stereo("ClipOnly2", &[]).with_latency(1);

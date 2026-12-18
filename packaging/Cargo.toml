@@ -13,6 +13,9 @@ xtask = { path = "../xtask" }
 airwindows-dsp.workspace = true
 airwindows-catalog.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+object = { version = "0.40", default-features = false, features = ["read_core", "std", "macho", "unaligned"] }
+
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 object = { version = "0.40", default-features = false, features = ["read_core", "std", "elf", "pe", "unaligned"] }
 

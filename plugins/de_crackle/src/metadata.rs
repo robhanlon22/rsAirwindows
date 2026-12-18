@@ -2,13 +2,12 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "DeCrackle",
-    "rsdcrk",
     &[
-        Parameter::new("Filter", 0.5),
-        Parameter::new("Window", 0.5),
-        Parameter::new("Thresld", 0.5),
-        Parameter::new("Surface", 0.5),
-        Parameter::new("Dry/Wet", 1.0),
+        Parameter::percent("Filter", 0.5),
+        Parameter::percent("Window", 0.5),
+        Parameter::percent("Threshold", 0.5),
+        Parameter::percent("Surface", 0.5),
+        Parameter::percent("Dry/Wet", 1.0),
     ],
 )
 .with_rate_dependent_latency(latency, 99);

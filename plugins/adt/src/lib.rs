@@ -68,9 +68,9 @@ impl Kernel<6> for State {
         let [headroom, a, level_a, b, level_b, output] = params.map(f64::from);
         let gain = headroom * 1.272;
         let output = output * 2.0;
-        let targets = [a, b].map(|x| x.powf(4.0) * 4790.0);
+        let targets = [a, b].map(metadata::delay);
         for (l, r) in left.iter_mut().zip(right) {
-            // Headrm divides before recording and multiplies after playback.
+            // Headroom divides before recording and multiplies after playback.
             // Raising it can bring the input noise guard back as a loud echo.
             let input = [*l, *r].map(|x| drive(noise::flush_tiny(x), gain));
             approach(&mut self.offset_a, targets[0]);

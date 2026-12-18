@@ -2,14 +2,13 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "MatrixVerb",
-    "rsmxvb",
     &[
-        Parameter::new("Filter", 1.0),
-        Parameter::new("Damping", 0.0),
-        Parameter::new("Speed", 0.0),
-        Parameter::new("Vibrato", 0.0),
-        Parameter::new("RmSize", 0.5),
-        Parameter::new("Flavor", 0.5),
-        Parameter::new("Dry/Wet", 1.0),
+        Parameter::percent("Filter", 1.0),
+        Parameter::percent("Damping", 0.0),
+        Parameter::percent("Speed", 0.0),
+        Parameter::percent("Vibrato", 0.0),
+        Parameter::percent("Room Size", 0.5),
+        Parameter::percent("Flavor", 0.5),
+        Parameter::percent("Dry/Wet", 1.0),
     ],
 );

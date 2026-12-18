@@ -21,7 +21,7 @@ fn effect(desc: &Metadata, module: &str) -> String {
     object([
         ("name", quote(desc.name)),
         ("plugin", quote(&desc.plugin_name())),
-        ("id", quote(desc.id)),
+        ("id", quote(&desc.id())),
         ("parent", desc.parent.map_or_else(|| "null".into(), quote)),
         ("module", quote(module)),
         ("mono", desc.mono.to_string()),
@@ -39,6 +39,7 @@ fn parameter(desc: &Metadata, index: usize) -> String {
         ("default", param.default.to_string()),
         ("display", display(f64::from(param.default))),
         ("unit", quote(desc.unit(index))),
+        ("separator", quote(desc.unit_separator(index))),
         ("min", display(0.0)),
         ("max", display(1.0)),
         ("options", array(menu_values(desc, index).map(display))),
@@ -114,8 +115,8 @@ mod tests {
         assert_eq!(
             setup_latency(desc),
             concat!(
-                r#"[{"option":"1x","samples":0},{"option":"2x","samples":64},"#,
-                r#"{"option":"4x","samples":80},{"option":"8x","samples":84}]"#
+                r#"[{"option":"1×","samples":0},{"option":"2×","samples":64},"#,
+                r#"{"option":"4×","samples":80},{"option":"8×","samples":84}]"#
             )
         );
     }

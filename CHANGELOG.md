@@ -4,6 +4,14 @@
 
 The Rust port covers all 567 effects in the [upstream Mac catalog](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e). These notes include fixes to the original processors and to earlier Rust builds. Upstream ports are listed under their original names.
 
+### New plug-in IDs and controls
+
+- **Breaking change for all 570 effects.** Hosts see new AU, CLAP and VST3 plug-in IDs. Earlier sessions and presets will not reconnect automatically. Each effect uses its full name, such as `rsAirwindows.PurestGain`, as the basis for its native IDs.
+- Hosts now show full control names and 77 labeled menus. The two channels of **RingModulator** have separate frequency labels. **Pop3** and **Pop3Mono** identify the compressor and gate thresholds. **StoneFireComp** distinguishes the controls for its two bands.
+- Calibrated controls show their actual units. Other continuous controls show position as a percentage. The control order and default settings are unchanged. The [manual](https://robhanlon22.github.io/rsAirwindows/) uses the new names and values.
+- **ADT** shows the output ceiling at 100%. **Biquad2** shows the minimum Q of 1. **PitchNasty** and **BitShiftGain** now show the same step the processor selects at rounding boundaries.
+- AU menus support named selections and scheduled changes. Fixed a Mac build problem that could prevent hosts from loading a plug-in with a menu.
+
 ### Plug-in formats and builds
 
 - All 570 effects now build as CLAP and VST3 on macOS, Windows and Linux. Audio Units remain available on macOS. Each file or bundle contains one effect.
@@ -33,47 +41,47 @@ The Rust port covers all 567 effects in the [upstream Mac catalog](https://githu
 
 - **BigAmp, MidAmp, LilAmp, FireAmp and LeadAmp** could bring back old audio after the input fell quiet. This could happen when raising Tone, raising Output on models with speaker reflections, or raising Gain in FireAmp and LeadAmp. Each channel now lets its slowest filters discharge after the first 2,048 quiet frames.
 
-- **Desk, Desk4, TransDesk and TubeDesk** could build up a DC offset on repeated ramps. The signal could stay loud after the input stopped. In Desk4, turning Overdrive down could expose the offset as a sudden burst. The console stage now releases the excess as the input falls. Check levels in existing sessions, especially with Hi Choke turned up.
+- **Desk, Desk4, TransDesk and TubeDesk** could build up a DC offset on repeated ramps. The signal could stay loud after the input stopped. In Desk4, turning Overdrive down could expose the offset as a sudden burst. The console stage now releases the excess as the input falls. Check levels in existing sessions, especially with High Choke turned up.
 
-- **Desk4** could send two large spikes through the next quieter signal after an overload with Hi Choke low. The delayed correction now tapers off for extreme changes between samples. The output still allows peaks above full scale.
+- **Desk4** could send two large spikes through the next quieter signal after an overload with High Choke low. The delayed correction now tapers off for extreme changes between samples. The output still allows peaks above full scale.
 
-- **Dark and Beam** could turn a quiet signal into a loud step when you changed Quant or DeRez. Switching to a coarser setting now starts with a fresh rounding history. With CD 16 selected, a steady input near −78 dBFS could jump to −18 dBFS when DeRez went from 0 to 0.75.
+- **Dark and Beam** could turn a quiet signal into a loud step when you changed Bit Depth or Resolution Loss. Switching to a coarser setting now starts with a fresh rounding history. With 16-bit selected, a steady input near −78 dBFS could jump to −18 dBFS when Resolution Loss went from 0% to 75%.
 
 - **Dark, Beam, Monitoring2 and Dark mode in Mastering, Mastering2 and MasteringMono** could hold a step as a signal faded into low background noise. Each channel now releases the old step after 2,048 consecutive samples below half an output step at the quantizer. This can make the end of a fade quieter.
 
-- **Output dither** could add a small pulse of noise when a signal faded to zero. On a 32-bit render, that noise could keep a sensitive compressor working after a gate closed. Dither now leaves samples alone when they round to zero. This also applies to processors that dither on a 64-bit render. Check the level after a gate reopens if the next compressor has a very low threshold. The signal can come back much louder. Noise generators and the stepped levels at high Offset in DitherFloat still work.
+- **Output dither** could add a small pulse of noise when a signal faded to zero. On a 32-bit render, that noise could keep a sensitive compressor working after a gate closed. Dither now leaves samples alone when they round to zero. This also applies to processors that dither on a 64-bit render. Check the level after a gate reopens if the next compressor has a very low threshold. The signal can come back much louder. Noise generators and the stepped levels at high Offset Exponent in DitherFloat still work.
 
 - **Pop3, StoneFireComp, ConsoleXPre, ConsoleXChannel and ConsoleXBuss** could keep turning both channels down after just one side crossed the compressor threshold. Quiet audio now recovers at the selected release speed. Check levels on existing mixes, especially with fast attacks and slow releases.
 
 - **Pop3, Pop3Mono, StoneFireComp, ConsoleXPre, ConsoleXChannel and ConsoleXBuss** could turn down new audio after silence if you raised a very low compressor threshold. The internal noise that triggered compression could also hold the gates open in Pop3, Pop3Mono and ConsoleX. At a threshold of zero, the gate still opens for any nonzero input to its detector.
 
-- **ToTape7, ToTape8, ToTape9 and their mono versions** could bring back a buzz or a low thump when repeatedly moving Bias away from center or HeadBmp up from zero during silence. The stages now release the old signal on each quiet channel. Turning TapeDrv or Input all the way down also works. Brief changes still preserve the tail.
+- **ToTape7, ToTape8, ToTape9 and their mono versions** could bring back a buzz or a low thump when repeatedly moving Bias away from center or Head Bump up from zero during silence. The stages now release the old signal on each quiet channel. Turning Tape Drive or Input all the way down also works. Brief changes still preserve the tail.
 
-- **ShortBuss** could turn a loud, steady input into a much louder, one-sided signal at high positive ShortBs. The feedback now preserves polarity, including during overload on the reverse setting. Returning ShortBs to zero also lets the old distortion fade. Positive settings can still raise peaks above full scale.
+- **ShortBuss** could turn a loud, steady input into a much louder, one-sided signal at high positive Feedback. The feedback now preserves polarity, including during overload on the reverse setting. Returning Feedback to zero also lets the old distortion fade. Positive settings can still raise peaks above full scale.
 
-- **ConsoleHBuss, ConsoleX2Buss and ConsoleX2Channel** could suppress both channels when you lowered Thresh after leaving it at 1. A long bypass or repeated brief changes during silence now clear the old gain reduction. Short bypasses retain it.
+- **ConsoleHBuss, ConsoleX2Buss and ConsoleX2Channel** could suppress both channels when you lowered Threshold after leaving it at 1. A long bypass or repeated brief changes during silence now clear the old gain reduction. Short bypasses retain it.
 
-- **PurestSquish** could leave one side of a stereo signal much quieter after lowering BassBlm to or near zero. The old bass estimate now releases as the detector cutoff approaches zero.
+- **PurestSquish** could leave one side of a stereo signal much quieter after lowering Bass Bloom to or near zero. The old bass estimate now releases as the detector cutoff approaches zero.
 
 - **Creature** could produce a loud burst in silence when you repeatedly lowered and restored Depth at high Drive. After 2,048 quiet samples, the stages skipped on that channel now forget the old signal.
 
-- **Pear, Pear2, AverMatrix and EverySlew** could bring back an earlier sound when you raised Poles or Depth after briefly returning to higher settings during silence. Short changes still keep the filter tail.
+- **Pear, Pear2, AverMatrix and EverySlew** could bring back an earlier sound when you raised Stages or Depth after briefly returning to higher settings during silence. Short changes still keep the filter tail.
 
-- **GrooveWear, CrunchyGrooveWear and Disintegrate** could replay part of a transient after repeated changes to Dry/Wet, Apply or Layers. The channel carrying continuous audio keeps its history.
+- **GrooveWear, CrunchyGrooveWear and Disintegrate** could replay part of a transient after repeated changes to Dry/Wet, Depth or Layers. The channel carrying continuous audio keeps its history.
 
-- **MV and MV2** could replay an earlier echo when you raised Depth again or bring back a pulse when you lowered Bright after a long gap. Brief changes still preserve the tail. Regen can still sustain a real input.
+- **MV and MV2** could replay an earlier echo when you raised Depth again or bring back a pulse when you lowered Brightness after a long gap. Brief changes still preserve the tail. Feedback can still sustain a real input.
 
-- **PocketVerbs** could feed an old sound back into the reverb when you switched from Tiled, Room or Stretch to Zarathu. Zarathu now uses the most recent audio.
+- **PocketVerbs** could feed an old sound back into the reverb when you switched from Tiled, Room or Stretch to Zarathustra. Zarathustra now uses the most recent audio.
 
-- **kRockstar2** could bring back a burst of the old reverb when you raised Distnce after the tail had faded. The returning filters now start from the current level.
+- **kRockstar2** could bring back a burst of the old reverb when you raised Distance after the tail had faded. The returning filters now start from the current level.
 
-- **EQ and CStrip** could replay old audio when fast automation switched a filter or tone band on every second or third sample. CStrip could also alternate between two gain levels after rapid changes to Compres. Only the parts of the filter or compressor that missed the signal now pick up from the active ones.
+- **EQ and CStrip** could replay old audio when fast automation switched a filter or tone band on every second or third sample. CStrip could also alternate between two gain levels after rapid changes to Compression. Only the parts of the filter or compressor that missed the signal now pick up from the active ones.
 
-- **CStrip2** could bring back an old bass sound when Compres started alternating between EQ filters again. In both strips, cycling Bass with the input cut by Gate or HiCap now lets the old sound fade.
+- **CStrip2** could bring back an old bass sound when Compression started alternating between EQ filters again. In both strips, cycling Bass with the input cut by Gate or Highpass now lets the old sound fade.
 
 - **BiquadOneHalf, Baxandall, Baxandall2, Baxandall3 and DubPlate2** use two filters on alternate samples. An edit lasting one sample could cut off the other filter’s tail or bring back a bright tick. Each filter now follows only the settings it actually uses.
 
-- **XRegion, ZRegion and ZRegion2** preserve the ringing of briefly bypassed bands. Moving Last while Nuke or Poles was down could change the tail even after you put Last back. The first time you raise Nuke or Poles, unused settings no longer reduce the level of the active band.
+- **XRegion, ZRegion and ZRegion2** preserve the ringing of briefly bypassed bands. Moving Last Frequency while Filter Depth was down could change the tail even after you put Last Frequency back. The first time you raise Filter Depth, unused settings no longer reduce the level of the active band.
 
 - **Dynamics and DynamicsMono** now pass an attack that starts above zero. A mostly one-sided signal with occasional changes of sign could make quiet audio much louder after silence. Both halves of the compressor now recover.
 
@@ -91,51 +99,51 @@ The Rust port covers all 567 effects in the [upstream Mac catalog](https://githu
 
 - **Smooth** releases the reduction from a previous passage when you turn Smooth down to zero or close to it. **Preponderant** keeps the stereo image centered when identical signals return on both channels after silence.
 
-- **ADT** settles on the same delay tap whether you glide there or start there. **SubTight** drops old bass in the quiet channel when you move Steep repeatedly across a stage boundary.
+- **ADT** settles on the same delay tap whether you glide there or start there. **SubTight** drops old bass in the quiet channel when you move Steepness repeatedly across a stage boundary.
 
 - **curve, curvemono and Recurve** regain level on quiet material after an overload drives their gain to the bottom of its range. **kPlateA through kPlateD** also recover at the input. On those plates, **kCathedral** and **kChamberAR**, either side of the reverb can recover after a strong reflection. Gain returns slowly under new material so the old tail stays quiet.
 
-- **Biquad2** keeps a high-Q sweep from building a tone on silence. Changing Type while the filter rings preserves the existing tail. Highpass and Notch no longer fade out at the top of the Freq knob.
+- **Biquad2** keeps a high-Q sweep from building a tone on silence. Changing Filter Type while the filter rings preserves the existing tail. Highpass and Notch no longer fade out at the top of the Frequency knob.
 
-- **kCathedral3 and kGuitarHall** stay quiet when you move DeRez quickly on an empty track. **kPlate140 and kPlate240** let a DC offset fade after a polarity reversal at maximum Regen.
+- **kCathedral3 and kGuitarHall** stay quiet when you move Rate Reduction quickly on an empty track. **kPlate140 and kPlate240** let a DC offset fade after a polarity reversal at maximum Feedback.
 
 - **kPlateA, kPlateB, kPlateC, kPlateD, kPlate140 and kPlate240** keep recent reflections when you change the predelay. Reopening it after a long silence no longer replays audio from before the pause.
 
-- **NonlinearSpace** keeps the taps of each comb filter together when you shorten the room with SmpRate. Returning to a larger room after a long silence drops old echoes. Turning Treble all the way down releases the previous sound.
+- **NonlinearSpace** keeps the taps of each comb filter together when you shorten the room with Internal Rate. Returning to a larger room after a long silence drops old echoes. Turning Treble all the way down releases the previous sound.
 
-- **CreamCoat, CrunchCoat and NonlinearSpace** can still sustain reflections at maximum feedback. They no longer build up a steady offset from silence. **CrunchCoat** follows DeRez changes even after a loud passage has pushed the reverb clock ahead.
+- **CreamCoat, CrunchCoat and NonlinearSpace** can still sustain reflections at maximum feedback. They no longer build up a steady offset from silence. **CrunchCoat** follows Rate Reduction changes even after a loud passage has pushed the reverb clock ahead.
 
 - **Infinity and Infinity2** no longer build up sound on an empty track when you move Damping quickly. Shrinking and reopening the room drops old samples while recent reflections continue.
 
-- **BrightAmbience2** can shorten a dense cluster without a burst. **BrightAmbience3** no longer restarts a drone from a filter residue after a long pause. Full feedback can still sustain the input signal in BrightAmbience3 and **Echojam**. **ADT** no longer records amplified noise at very low Headrm settings.
+- **BrightAmbience2** can shorten a dense cluster without a burst. **BrightAmbience3** no longer restarts a drone from a filter residue after a long pause. Full feedback can still sustain the input signal in BrightAmbience3 and **Echojam**. **ADT** no longer records amplified noise at very low Headroom settings.
 
 - **Console5Channel, Console5DarkCh and Console5Buss** shed the DC offset left by an overload. **Channel5** carries only the last rounding error into the next sample and clears it when you mute Output.
 
-- **Monitoring, Monitoring2 and Monitoring3** start with a fresh quantizer when entering or leaving Out16. Subs and V Trick stay quiet on silence. In **Monitoring2 and Monitoring3**, MonoRat and MonoLat keep the unused speaker silent. **Monitoring3** and the **Mastering** family keep a sustained tone from building up a large alternating error. The Mastering editions and **Righteous4** no longer replay a correction after floating-point output.
+- **Monitoring, Monitoring2 and Monitoring3** start with a fresh quantizer when entering or leaving 16-bit Output. Sub Bass and Voice Trick stay quiet on silence. In **Monitoring2 and Monitoring3**, Small Speaker Right and Small Speaker Left keep the unused speaker silent. **Monitoring3** and the **Mastering** family keep a sustained tone from building up a large alternating error. The Mastering editions and **Righteous4** no longer replay a correction after floating-point output.
 
-- **RawGlitters, RawTimbers and NotJustAnotherDither** keep background noise from becoming loud steps at coarse DeRez settings. Several quantizers now preserve exact codes and take adjacent steps around zero. **DitherFloat** keeps the largest finite float when dither would push it past the limit.
+- **RawGlitters, RawTimbers and NotJustAnotherDither** keep background noise from becoming loud steps at coarse Resolution Loss settings. Several quantizers now preserve exact codes and take adjacent steps around zero. **DitherFloat** keeps the largest finite float when dither would push it past the limit.
 
-- **ConsoleH and ConsoleX2** release old EQ tails between short bursts of automation. Their preamp and channel versions also forget old tape samples, and ConsoleH clears the idle crush bands behind CrossFd.
+- **ConsoleH and ConsoleX2** release old EQ tails between short bursts of automation. Their preamp and channel versions also forget old tape samples, and ConsoleH clears the idle crush bands behind EQ Blend.
 
 - **Apicolypse, Calibre, Cider, Crystal, Elation, Luxor, Neverland and Precious** let the old preamp tail fade even if you keep switching the coloration on during a pause. **Air2 and Energy2** release idle bands on the quiet channel while the other channel carries audio.
 
-- **PitchDelay** and **BrightAmbience3** no longer start a loud tone from digital silence. A very quiet sound can still start a sustained tone at high feedback. **MV** and **MV2** no longer build a DC offset from silence at zero Depth and maximum Regen.
+- **PitchDelay** and **BrightAmbience3** no longer start a loud tone from digital silence. A very quiet sound can still start a sustained tone at high feedback. **MV** and **MV2** no longer build a DC offset from silence at zero Depth and maximum Feedback.
 
 - **PitchNasty** keeps expired grains from returning when you change Grind or raise the sample rate. Maximum feedback still sustains incoming audio and stays quiet on silent input.
 
-- **Overheads** releases gain reduction when you turn Compr down to zero or keep both inputs quiet for long enough, even with low background noise.
+- **Overheads** releases gain reduction when you turn Compression down to zero or keep both inputs quiet for long enough, even with low background noise.
 
 - **AutoPan** starts at the selected speed. **Slew4** keeps its smoothing windows in step on long sessions. Slew4 and Slew4Mod let the detector settle completely on a constant input.
 
 - **Aura** stays quiet when you automate Voicing or Dry/Wet over silence. At maximum Voicing, turning the wet signal back up after a pause no longer brings back a high ringing tone, even if a little noise comes through during the pause.
 
-- **ButterComp, ButterComp2, CStrip and CStrip2** recover on both halves of the waveform during a long silence. Turning Compress down to zero on either ButterComp now releases the previous gain reduction even with continuous input.
+- **ButterComp, ButterComp2, CStrip and CStrip2** recover on both halves of the waveform during a long silence. Turning Compression down to zero on either ButterComp now releases the previous gain reduction even with continuous input.
 
 - **EQ, CStrip and CStrip2** let residual audio fade when automation briefly brings a filter back during silence. The strips also release a bypassed compressor. CStrip’s gate can close between brief returns.
 
-- **SmoothEQ and SmoothEQ2** no longer amplify the filter tail when you move the crossovers rapidly. **SmoothEQ2** also releases a held offset when you turn LMidF and BassF all the way down.
+- **SmoothEQ and SmoothEQ2** no longer amplify the filter tail when you move the crossovers rapidly. **SmoothEQ2** also releases a held offset when you turn Low Mid Frequency and Bass Frequency all the way down.
 
-- **ZBandpass2, ZHighpass2, ZLowpass2, ZNotch2 and ZRegion2** let unused filter stages fade during silence even when Poles briefly reopens them. The first stage keeps running.
+- **ZBandpass2, ZHighpass2, ZLowpass2, ZNotch2 and ZRegion2** let unused filter stages fade during silence even when Filter Depth briefly reopens them. The first stage keeps running.
 
 - **BiquadHiLo, SlewSonic and Channel9** let a quiet channel fade when automation keeps briefly switching filters back on. An active channel keeps its filter history.
 
@@ -143,13 +151,13 @@ The Rust port covers all 567 effects in the [upstream Mac catalog](https://githu
 
 - **SoftClock, SoftClock2 and SoftClock3** keep subdivisions together over long takes. The previous versions added up to a sample per pulse. Recheck existing arrangements that use a clock as a cue or a sound source.
 
-- **SoftClock, SoftClock2 and SoftClock3** clear the downbeat accent when you turn Count down to zero. The underlying pulse still follows Accents or Flavor.
+- **SoftClock, SoftClock2 and SoftClock3** clear the downbeat accent when you select 0 (Unaccented) in Pattern. The underlying pulse still follows Accents or Flavor.
 
-- **kAlienSpaceship, kCathedral5, kGuitarHall2, kStation and kWoodRoom** retire old early reflections when you move Positin. Returning to an earlier position after a long silence no longer repeats old audio.
+- **kAlienSpaceship, kCathedral5, kGuitarHall2, kStation and kWoodRoom** retire old early reflections when you move Position. Returning to an earlier position after a long silence no longer repeats old audio.
 
 - **MatrixVerb and Reverb** keep old audio out of the predelay and the modulated taps after a large room has been closed down for an extended silence.
 
-- **Ultralight, Ultralight2 and Ultralight3** let you turn Predlay back up after a long silence without hearing audio from before the gap.
+- **Ultralight, Ultralight2 and Ultralight3** let you turn the predelay back up after a long silence without hearing audio from before the gap.
 
 - **Chamber, Verbity and Verbity2** discard old echoes left outside a smaller room. Enlarging the room after silence no longer brings those echoes back. Chamber2 keeps its intentional glitch effect.
 
@@ -159,7 +167,7 @@ The Rust port covers all 567 effects in the [upstream Mac catalog](https://githu
 
 - **Density, Density2, Edge, MultiBandDistortion, XNotch, DubSub2, ConsoleX2Channel and ConsoleX2Pre** lower the noise used to prevent denormals. At high gain the previous level could produce a tone or hiss when both inputs were silent.
 
-- **DubSub2, ToTape7, ToTape8, ToTape9 and their mono tape versions** keep a change of HeadFrq from turning a steady input into a low-frequency transient. The two band-pass filters now carry their state into the new tuning.
+- **DubSub2, ToTape7, ToTape8, ToTape9 and their mono tape versions** keep a change of Head Bump Frequency from turning a steady input into a low-frequency transient. The two band-pass filters now carry their state into the new tuning.
 
 - **ConsoleR and ConsoleRMono** calculate EQ gain from the current frequency and Q as the knobs move. A sweep could take a quiet tone above full scale even when the filter started empty.
 - **ConsoleXPre and ConsoleXChannel** keep the high-pass and low-pass filters quiet during repeated cutoff changes, even when the host holds one value for several hundred samples.
@@ -168,9 +176,9 @@ The Rust port covers all 567 effects in the [upstream Mac catalog](https://githu
 - **Channel9 and SlewSonic** stay quiet when you switch console models or sweep Mute rapidly. Repeated changes could trigger a burst with both inputs silent.
 - **Logical4** lets the supply recover in compressor stages that Ratio has switched off. Restoring a stage could otherwise change the gain when input resumed depending on the exact length of the pause.
 - **PowerSag and Desk4** let the supply recover when Speed or Frequency changes during silence. An overload at the edge of the new window no longer affects the first sample after silence.
-- **Cabs and BussColors4** adjust their level detectors when CabSize or Color changes the averaging window. An earlier peak could otherwise change the response after a long pause.
-- **Cabs** computes both speaker responses together. With Intense at zero it keeps recording the input and skips the tap calculations.
-- **Cabs** no longer generates a bass signal from silence at high OffAxis settings. The resonance now decays symmetrically on quiet signals. Room Loud keeps its different rise and fall rates.
+- **Cabs and BussColors4** adjust their level detectors when Cabinet Size or Console Type changes the averaging window. An earlier peak could otherwise change the response after a long pause.
+- **Cabs** computes both speaker responses together. With Intensity at zero it keeps recording the input and skips the tap calculations.
+- **Cabs** no longer generates a bass signal from silence at high Off Axis settings. The resonance now decays symmetrically on quiet signals. Room Loud keeps its different rise and fall rates.
 - **Holt and Holt2** clear tiny filter values when repeated retuning would otherwise push unused stages into the subnormal range.
 - **AngleFilter, ConsoleX3 and ConsoleX3Mono** release inactive filter stages during sustained silence. Brief pulses of filter depth could keep bringing back old audio.
 - **ConsoleX3 and ConsoleX3Mono** keep the low-pass fully bypassed at its maximum cutoff. They also skip interpolation when the controls are stationary.
@@ -178,10 +186,10 @@ The Rust port covers all 567 effects in the [upstream Mac catalog](https://githu
 - **Dynamics3, Dynamics4 and their mono versions** start with unity gain after reset. Previously full compression could mute the first sample.
 - **ConsoleX3Mono** fixes runaway gain on sustained negative signals. The compressor measures magnitude on each independent channel. Recheck levels in sessions that use this compressor, especially with a low threshold and a partial wet mix.
 - **BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp, MidAmp, CrickBass, ZAcidLowpass and ZOutputStage** reduce the hiss that high drive could bring up on a silent track.
-- **Chamber, Galactic and Galactic3** let a closed filter release the last sample. Moving Liteness or Darkness to an endpoint in Chamber could previously leave a full-scale DC offset even with Longness at zero. Both Galactic effects had a similar problem at minimum brightness.
+- **Chamber, Galactic and Galactic3** let a closed filter release the last sample. Moving Lightness or Darkness to an endpoint in Chamber could previously leave a full-scale DC offset even with Decay at zero. Both Galactic effects had a similar problem at minimum brightness.
 - **Desk4, TransDesk and TubeDesk** let the first peak leave the power supply detector on time. Previously, one sample per trip around the buffer could change the response to later input.
 - **LRConvolve, LRConvolve2, SweetWide and SquareRoot** keep silent inputs quiet. In particular, a loud signal on one side can no longer turn silence on the other side into a burst in both outputs of LRConvolve2.
-- **RingModulator and RingModulatorMono** keep silence quiet at high Soar. A fixed Freq now gives the same modulation across host buffer sizes. The carrier keeps running while the input is silent or the mix is dry.
+- **RingModulator and RingModulatorMono** keep silence quiet at high Soar. A fixed carrier frequency now gives the same modulation across host buffer sizes. The carrier keeps running while the input is silent or the mix is dry.
 - **BitGlitter** rounds a held pair of samples once and reuses it until the next capture. This reduces CPU use, especially at high Glitter settings.
 - **TakeCare** lets the modulation settle fully when Depth reaches zero. The oscillator keeps moving so that raising Depth again starts at the right phase.
 - **DeBez, DeRez3, Pockey, TakeCare and ZAcidLowpass** keep the same sample timing across buffer sizes when the controls are steady. Previously a rounding error could move a capture or an echo by one frame.
@@ -192,9 +200,9 @@ The Rust port covers all 567 effects in the [upstream Mac catalog](https://githu
 - **FastDistance, Ultralight and Ultralight2** start long-idle distance stages at the incoming signal level. Raising Distance after a long break no longer brings back the previous sound.
 - **PhaseNudge** starts at the loaded setting and moves smoothly between the ends of the dial. A return from zero to maximum delay no longer replays old audio.
 - **Compresaturator** could stay much quieter after a high Drive setting, even after silence, quiet background audio or a stretch with Clamp off. Once the loud signal leaves the detector window, it no longer holds the level down. At maximum Expand the 5,000-sample window also retires the oldest peak before overwriting it.
-- **LRConvolve3** lets the gate close after a loud trigger. A silent channel no longer produces a hiss when the other channel carries audio. **ADClip7** fades leftover bass when Enhance closes, including in Clips mode.
-- **DeBess and DeEss** clear residual audio when Filter or Freq closes. **DeBess** now follows the recent signal as Sharp narrows and widens. It also avoids rebuilding the whole detector history for each sample.
-- **DeRez4 and DeRez5** could replay a sound when you brought Bright, Bassis or sample-rate reduction back in. The fix covers a long bypass and repeated brief changes during silence. A slow clock keeps the sample it is holding. DeRez5 takes the first new sample on time when reduction resumes.
+- **LRConvolve3** lets the gate close after a loud trigger. A silent channel no longer produces a hiss when the other channel carries audio. **ADClip7** fades leftover bass when Enhance closes, including in Clip Only mode.
+- **DeBess and DeEss** clear residual audio when Filter or Frequency closes. **DeBess** now follows the recent signal as Sharpness narrows and widens. It also avoids rebuilding the whole detector history for each sample.
+- **DeRez4 and DeRez5** could replay a sound when you brought Brightness, Bass Cut or sample-rate reduction back in. The fix covers a long bypass and repeated brief changes during silence. A slow clock keeps the sample it is holding. DeRez5 takes the first new sample on time when reduction resumes.
 - **Air2 and Energy2** discard a band's old audio after 2,048 idle frames. A short pause still holds the band's response. This also covers changes between processing steps at high sample rates.
 - **AngleEQ**, **ChimeyGuitar**, **ChimeyGuitar2**, **PointyGuitar** and **PunchyGuitar** let residual audio decay on a silent channel even if brief cutoff changes keep reopening the filter. The other channel keeps its full response.
 - **DigitalBlack, PointyGuitar and PunchyGuitar** let a positive first attack open the gate. The two guitar effects also keep the noise floor low while a gate closes after a loud peak.
@@ -204,100 +212,100 @@ The Rust port covers all 567 effects in the [upstream Mac catalog](https://githu
 - **Highpass2 and Lowpass2** track each alternating filter bank separately. A one-frame change to Poles can no longer bring back audio from the other bank.
 
 - **CStrip and CStrip2** keep the compressor from applying extreme gain when a sustained signal changes polarity.
-- **Weight** keeps repeated Freq moves from turning silence or a single impulse into a loud tone.
-- **Ultralight** keeps its infinite sustain at RT60 zero and prevents the wall filters from amplifying the tail on each pass. **Ultralight2 and Ultralight3** let the room decay while you monitor Predlay at Damping zero. All three soften strong feedback. Check existing long, loud tails and leave headroom on the return.
-- **FastDistance2 and Ultralight3** release the previous sound as Distnce reaches its maximum.
+- **Weight** keeps repeated Frequency moves from turning silence or a single impulse into a loud tone.
+- **Ultralight** keeps its infinite sustain with Damping at zero and prevents the wall filters from amplifying the tail on each pass. **Ultralight2 and Ultralight3** let the room decay while you monitor Predelay Index with Damping at zero. All three soften strong feedback. Check existing long, loud tails and leave headroom on the return.
+- **FastDistance2 and Ultralight3** release the previous sound as Distance reaches its maximum.
 
 - **ButterComp and ButterComp2** no longer apply extreme gain when the waveform changes polarity after sustained one-sided input. **Dynamics3Mono** now responds equally to positive and negative signals. This can change how existing sessions compress or expand negative peaks.
-- **BrightAmbience** preserves polarity when many taps reinforce each other. The wet return softens above twice full scale. Fully dry blocks skip the sum and keep recording the input. **BrightAmbience2** lets old echoes fade when Feedbck closes. **Verbity** releases stored output at full Darkness.
+- **BrightAmbience** preserves polarity when many taps reinforce each other. The wet return softens above twice full scale. Fully dry blocks skip the sum and keep recording the input. **BrightAmbience2** lets old echoes fade when Feedback closes. **Verbity** releases stored output at full Darkness.
 
-- **TapeDelay** no longer starts an echo from silence at high Feedbak or replays a discarded sample when the delay grows. Real repeats can still build up. **TapeFat and TapeDelay** count the current sample in the average, preserve each tap across the buffer wrap and handle louder inputs without reversing polarity. Check the level and tone of existing sessions.
+- **TapeDelay** no longer starts an echo from silence at high Feedback or replays a discarded sample when the delay grows. Real repeats can still build up. **TapeFat and TapeDelay** count the current sample in the average, preserve each tap across the buffer wrap and handle louder inputs without reversing polarity. Check the level and tone of existing sessions.
 - **ChimeyGuitar and ChimeyDeluxe** keep high EQ boosts from turning input noise into a tone on a silent track.
 
 - **ChimeyGuitar, ChimeyGuitar2, PointyDeluxe, PointyGuitar, PunchyDeluxe and PunchyGuitar** let bypassed EQ stages decay after silence even when short bursts of drive keep reopening them. ChimeyGuitar also holds Speed steady across host buffer sizes.
 - **ToTape5** no longer replays old head resonance after rapid Fatter changes leave a delay slot untouched.
 
-- **ADClip9** keeps quiet samples quiet at low Noise. Changing Boost, Match or Mode no longer applies the new gain to the previous sample. The one-frame delay stays the same.
-- **Pockey** no longer turns silence on either channel into a constant offset at coarse DeRez settings.
+- **ADClip9** keeps quiet samples quiet at low Noise. Changing Boost, Match Gain or Mode no longer applies the new gain to the previous sample. The one-frame delay stays the same.
+- **Pockey** no longer turns silence on either channel into a constant offset at coarse Resolution settings.
 
-- **XHighpass** can close and reopen the limiter with Nuke at high Freq without starting a sustained tone. In the original X and Z filters, including XRegion and ZRegion, a briefly enabled stage can no longer replay stored audio indefinitely. The original Z filters and both Region effects feed less noise into high gain.
-- **Dirt, Edge and Isolator** keep rapid cutoff changes from turning silent input into a loud tone. **XRegion and ZRegion** account for the gain of later bands when First or Last moves. Leave headroom when several bands line up at low frequencies.
+- **XHighpass** can close and reopen the limiter with Filter Depth at high Target Frequency without starting a sustained tone. In the original X and Z filters, including XRegion and ZRegion, a briefly enabled stage can no longer replay stored audio indefinitely. The original Z filters and both Region effects feed less noise into high gain.
+- **Dirt, Edge and Isolator** keep rapid cutoff changes from turning silent input into a loud tone. **XRegion and ZRegion** account for the gain of later bands when First Frequency or Last Frequency moves. Leave headroom when several bands line up at low frequencies.
 - **Infinity, Infinity2 and MatrixVerb** keep the reverb tail through fast Filter sweeps without the burst that could accompany a large cutoff change.
 
 - **BigAmp, CrickBass, FireAmp, GrindAmp, LeadAmp, LilAmp and MidAmp** keep the six internal filters stable during fast Tone changes. FireAmp and LeadAmp now open the power-stage tone filter over up to 8 ms to prevent a jump when the preamp is already driven. Lowering Tone still takes effect immediately.
 - **The Y and YNot filters, ZBandpass2, ZHighpass2, ZLowpass2 and ZNotch2** keep cutoff changes from generating sound on a silent channel. The four Z filters also reduce the noise fed into high gain.
 
-- **BiquadHiLo, BiquadNonLin, BiquadPlus, PitchDelay and TapeDelay2** keep a quick filter sweep from starting a loud oscillation on a quiet or silent track. BiquadNonLin now fades both outer taps when switching Type.
-- **ZRegion2** keeps the filter tail from jumping in level as the bands move apart and reduces the noise that high gain could amplify on silence. Widely spaced bands with high Poles can still overload on live input.
+- **BiquadHiLo, BiquadNonLin, BiquadPlus, PitchDelay and TapeDelay2** keep a quick filter sweep from starting a loud oscillation on a quiet or silent track. BiquadNonLin now fades both outer taps when switching Filter Type.
+- **ZRegion2** keeps the filter tail from jumping in level as the bands move apart and reduces the noise that high gain could amplify on silence. Widely spaced bands with high Filter Depth can still overload on live input.
 
-- **Dattorro, Donut and Suzan** stop rapid cutoff and resonance changes from building up a loud tone on a silent input. Closing Freq in Dattorro or Suzan now lets the filter tail decay.
+- **Dattorro, Donut and Suzan** stop rapid cutoff and resonance changes from building up a loud tone on a silent input. Closing Frequency in Dattorro or Suzan now lets the filter tail decay.
 
-- **Holt and Holt2** keep rapid Freq and Reso changes from turning quiet input or even silence into a loud tone. A sustained signal can still overload the filters at high resonance.
+- **Holt and Holt2** keep rapid Frequency and Resonance changes from turning quiet input or even silence into a loud tone. A sustained signal can still overload the filters at high resonance.
 
-- **Coils2** keeps the filter and hysteresis levels consistent when Saturate or Cheapness moves. Lowering Saturate could push even a very quiet tail past full scale.
-- **DarkNoise** no longer turns a downward Freq sweep into a burst or a persistent offset. A maximum random draw now replaces the last active sample.
+- **Coils2** keeps the filter and hysteresis levels consistent when Saturation or Resonance moves. Lowering Saturation could push even a very quiet tail past full scale.
+- **DarkNoise** no longer turns a downward Frequency sweep into a burst or a persistent offset. A maximum random draw now replaces the last active sample.
 - **Distance** keeps the tail of a sound from jumping in level when Distance increases. High settings can still add substantial gain to incoming audio.
 
-- **XBandpass, XHighpass, XLowpass, XNotch, ZBandpass, ZHighpass, ZLowpass and ZNotch** keep filter ringing from jumping in level when you sweep Freq. XBandpass also stays quiet on a silent channel at high Nuke. These filters can still overload with strong drive.
+- **XBandpass, XHighpass, XLowpass, XNotch, ZBandpass, ZHighpass, ZLowpass and ZNotch** keep filter ringing from jumping in level when you sweep the cutoff. XBandpass also stays quiet on a silent channel at high Filter Depth. These filters can still overload with strong drive.
 
-- **Biquad, BiquadDouble, BiquadOneHalf, BiquadStereo and BiquadTriple** keep the filter tail at a more consistent level when Type, Freq or Q changes. A quiet signal could previously turn into sustained clipping. Fixed filter settings sound the same. High Q can still overload the double and triple filters.
+- **Biquad, BiquadDouble, BiquadOneHalf, BiquadStereo and BiquadTriple** keep the filter tail at a more consistent level when Filter Type, Relative Frequency or Q changes. A quiet signal could previously turn into sustained clipping. Fixed filter settings sound the same. High Q can still overload the double and triple filters.
 
-- **Preponderant** keeps the three filters ringing at a controlled level when you sweep Narrow, Medium, Wide or Resonan. A change as the input stopped could produce a loud burst during silence. Fixed settings retain the original response.
+- **Preponderant** keeps the three filters ringing at a controlled level when you sweep Narrow Frequency, Medium Frequency, Wide Frequency or Narrow Band Q. A change as the input stopped could produce a loud burst during silence. Fixed settings retain the original response.
 
 - **BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp, MidAmp, Doublelay and StereoDoubler** mix the dry signal at the host rate. At 88.2 kHz and above, the dry path could miss short attacks and shift high frequencies down in pitch. The six amp models still apply Output to both paths. Recheck parallel mixes at high rates.
 - **SampleUndelay** now delays the dry signal by the 50 ms reported to the host. With delay compensation on, blending in dry no longer adds a copy 50 ms early. The zero offset also stays aligned at rates such as 46,560 Hz.
 
-- **GlitchShifter and TripleSpread** keep a single attack at neutral pitch and no longer replay old audio when Tighten changes. Both readers follow fractional delays continuously. Loud high-frequency signals could trigger an escalating prediction even with feedback off. Overloaded taps now soften above full scale.
+- **GlitchShifter and TripleSpread** keep a single attack at neutral pitch and no longer replay old audio when Tightness changes. Both readers follow fractional delays continuously. Loud high-frequency signals could trigger an escalating prediction even with feedback off. Overloaded taps now soften above full scale.
 - **GlitchShifter** tunes Note in equal semitones. Trim keeps its original response with Note at zero and bends the selected interval by the same ratio at every Note. At the lowest settings playback slows to a quarter speed. Recheck existing pitch automation and feedback tails.
 
 - **StereoDoubler and Doublelay** play one attack per voice at startup. With Detune centered, an unintended second copy could appear about 52 ms later at 44.1 kHz. A pitch change now fades between two complete taps. The rising voice still starts later than the falling voice when Detune is off center.
-- **Doublelay** rejects DC in the feedback loop and softens loud returns. Full Feedbk with short delays could turn a quiet input into a growing tone or offset. Check existing sessions that use long feedback tails.
+- **Doublelay** rejects DC in the feedback loop and softens loud returns. Full Feedback with short delays could turn a quiet input into a growing tone or offset. Check existing sessions that use long feedback tails.
 - **Chorus, ChorusEnsemble, Doublelay, Ensemble, GlitchShifter, StereoChorus, StereoDoubler, TripleSpread and Vibrato** use less high-frequency boost near Nyquist. The former boost could leave a DC offset after a loud high-frequency signal or cause a burst when moving Dry/Wet.
 
 - **DeCrackle** now reports a fixed delay for each sample rate, about 2.25 ms. Moving Window can no longer skip a sample or replay old audio. Maximum Window still catches clicks and releases after them. Surface treats both polarities alike, which removes a DC offset on quiet and one-sided material. Dry/Wet at zero still plays just the removed clicks. Recheck timing in parallel chains and any automation near maximum Window.
 
 - **Isolator2, Isolator3, ConsoleHBuss and ConsoleXBuss** keep filter energy under control during fast sweeps. A cutoff change as the input stopped could produce a burst hundreds of times above full scale. The filters retain their response at fixed settings.
 - **Baxandall, Baxandall2, Baxandall3 and DubPlate2** keep the two alternating filter banks at the correct level when a shelf moves. Baxandall2 still offers up to 24 dB of boost. Leave room for peaks.
-- **Discontinuity, Distance3, ConsoleXChannel, ConsoleXPre, ConsoleXBuss, kCathedral3 and kGuitarHall** preserve the level of delayed samples when Top dB changes. Lowering it used to amplify an earlier sample by the entire gain change. The same fix applies to More in **Discontapeity, ConsoleHChannel, ConsoleHPre, ConsoleX2Channel and ConsoleX2Pre**.
+- **Discontinuity, Distance3, ConsoleXChannel, ConsoleXPre, ConsoleXBuss, kCathedral3 and kGuitarHall** preserve the level of delayed samples when Operating Level changes. Lowering it used to amplify an earlier sample by the entire gain change. The same fix applies to Tape Drive in **Discontapeity, ConsoleHChannel, ConsoleHPre, ConsoleX2Channel and ConsoleX2Pre**.
 
 - **BezEQ2** no longer amplifies delayed highs when Mid rises from near zero. The previous build could emit a sample thousands of times above full scale. Mid at zero now leaves Treble audible. Recheck presets that used the old shared mute. Moving the crossovers can no longer bring back audio from a previous delay setting.
 
-- **ADClip8** reports six samples of latency in every mode. Changing Mode can no longer drop frames or replay audio from a deeper clipping stage. Boost, Atten and Ceiling follow the frame that entered the plug-in. Mode remains automatable.
+- **ADClip8** reports six samples of latency in every mode. Changing Mode can no longer drop frames or replay audio from a deeper clipping stage. Boost, Ceiling and the gain correction in Gain Match mode follow the frame that entered the plug-in. Mode remains automatable.
 - **Pop2** delays the dry signal by one sample to line up with the clipped signal. Half mixes now retain high frequencies. The host sees one sample of latency, including at full dry.
 
-- **StudioTan** keeps the pending audio at its original level when switching between 16 and 24 bits. A quiet input could cause a full-scale click. ST and DMT now measure rounding error against the original sample, so DMT no longer drifts on steady signals. All six modes report one sample of latency. NJAD now plays one sample later to stay aligned with ST and DMT.
+- **StudioTan** keeps the pending audio at its original level when switching between 16 and 24 bits. A quiet input could cause a full-scale click. Studio Tan and Dither Me Timbers now measure rounding error against the original sample, so Dither Me Timbers no longer drifts on steady signals. Not Just Another Dither now delays the output by one sample to align all six choices.
 - **Ditherbox** no longer sends a stored Paul dither value into SlewOnly or Silhouette. Switching modes on silence could produce a full-scale click. **Monitoring**, **Monitoring2** and **Monitoring3** also use consecutive input samples for Slew and clear inactive listening paths when selected again.
 
 - **HipCrush, ConsoleHChannel and ConsoleHPre** no longer turn digital silence into loud steps in the positive Crush range. Quiet *audio* can still become loud. Lower the monitor level before raising Crush.
-- **ConsoleH and ConsoleX2** clear stored audio after extended EQ, More or CrossFd bypass. **ConsoleX2 and X2Buss** release the lowest crossover near zero. Fast frequency changes in those crossovers and the Crush bands no longer build a tone from silence. Check existing automation and leave room for boosted transients.
+- **ConsoleH and ConsoleX2** clear stored audio after extended EQ or Tape Drive bypass. ConsoleH also clears the inactive EQ bands when EQ Blend is down. **ConsoleX2 and X2Buss** release the lowest crossover near zero. Fast frequency changes in those crossovers and the Crush bands no longer build a tone from silence. Check existing automation and leave room for boosted transients.
 
-- **ToTape9Mono** applies Input once, before the encoder. **Check levels before playing old sessions.** On a quiet tone Input 0.1 is now about 28 dB louder and 0.25 is 12 dB louder. Center is unchanged. Above center the level and saturation fall.
-- **ToTape7, ToTape8 and ToTape9**, including mono, no longer replay old audio when Flutter, Bias or HeadBmp returns after a long pause. ToTape7 also tracks the signal with EncAmt or DecAmt turned down. **TapeBias** and all six tape processors release a lingering DC offset at low Bias. Very quiet tails can change.
+- **ToTape9Mono** applies Input once, before the encoder. **Check levels when rebuilding a session.** On a quiet tone, setting Input to −28 dB now gives about 28 dB more output than the previous build at that position. At −12 dB the increase is 12 dB. Unity gain is unchanged. Above 0 dB the level and saturation fall.
+- **ToTape7, ToTape8 and ToTape9**, including mono, no longer replay old audio when Flutter, Bias or Head Bump returns after a long pause. ToTape7 also tracks the signal with Encode Amount or Decode Amount turned down. **TapeBias** and all six tape processors release a lingering DC offset at low Bias. Very quiet tails can change.
 
 - **BassAmp, Deckwrecka, FromTape and ToTape5** release old bass and DC offsets during pauses. Moving FromTape’s Softer or Weight to maximum could hold an offset indefinitely. BassAmp's Dub and Sub and ToTape5's Fatter could bring back old bass content. In very quiet passages the bass decay is shorter. Check levels before playing ToTape5 at high Louder and Fatter settings.
 
-- **BassKit** releases both resonators and their filters when the input stops. Raising BassOut and SubOut after the input stopped could produce a louder peak in the pause than during playback. High SubOut settings still need headroom.
-- **FathomFive** tapers the DC correction near silence. Quiet signals keep their polarity and the processor can settle to zero when Root Note and SubOctave are down.
+- **BassKit** releases both resonators and their filters when the input stops. Raising Bass Output and Sub Output after the input stopped could produce a louder peak in the pause than during playback. High Sub Output settings still need headroom.
+- **FathomFive** tapers the DC correction near silence. Quiet signals keep their polarity and the processor can settle to zero when Root Note and Sub Octave are down.
 
-- **DubSub** now uses signed Grd/Out, BassOut and SubOut in both precisions. The fully wet default is silent. If you use double-precision processing, check all three controls before playing existing sessions. Center mutes a band and turning left inverts it.
+- **DubSub** now uses signed Grind Output, Bass Output and Sub Output in both precisions. The fully wet default is silent. If you use double-precision processing, check all three controls before playing existing sessions. Center mutes a band and turning left inverts it.
 - **DubSub and DubCenter** release the bass and octave when the gate closes. At minimum voicing the resonators could keep oscillating at extreme levels. The resonators now limit feedback internally. High drive and output settings can still clip downstream.
-- **VerbTiny** restores the missing 6.02 dB of wet gain in double-precision processing. Reduce the return before reopening a fully wet instance. **Lowpass2** now stays closed at zero cutoff regardless of Sft/Hrd in double-precision processing.
+- **VerbTiny** restores the missing 6.02 dB of wet gain in double-precision processing. Reduce the return before reopening a fully wet instance. **Lowpass2** now stays closed at zero cutoff regardless of Soft/Hard in double-precision processing.
 - **DustBunny** reads the same float bits at both precisions. When processing 32-bit float input at double precision, it used to drop every sample. **Tape** now applies negative Slam before filtering at single precision. **Compresaturator** uses the displayed Expand window in both precisions, from 50 to 5,000 samples. At single precision the default window increases from 625 to 1,250 samples.
 
-- **PitchDelay** updates Regen as the heads move. **kCosmos** starts the reverb clock at the loaded Derez setting. Changing the host buffer size could change repeats or the first reflections at steady settings.
-- **NonlinearSpace** measures 256 frames at a time. At Nonlin 0 the decay is unchanged. Check existing sessions with positive or negative Nonlin if they used a different buffer size.
+- **PitchDelay** updates Feedback as the heads move. **kCosmos** starts the reverb clock at the loaded Rate Reduction setting. Changing the host buffer size could change repeats or the first reflections at steady settings.
+- **NonlinearSpace** measures 256 frames at a time. At zero Nonlinearity the decay is unchanged. Check existing sessions with positive or negative Nonlinearity if they used a different buffer size.
 
 - **Golem** records each microphone separately, including at zero Offset. **Wider** keeps recording the side signal when Width and Center match. Check any automation that crosses these settings.
 - **ChorusEnsemble** no longer repeats the input about 185 ms later at 44.1 kHz when Range is near zero. **StereoEnsemble** reads all twelve taps from one stereo history, so increasing Depth can no longer bring back old audio.
-- **TakeCare** interpolates across the buffer boundary and clears newly opened slots as Buffer grows. **Disintegrate** keeps recent samples as BufSize changes, retires idle layers after 2,048 frames and lets a closed Filter release DC.
+- **TakeCare** interpolates across the buffer boundary and clears newly opened slots as Buffer grows. **Disintegrate** keeps recent samples as Buffer Size changes, retires idle layers after 2,048 frames and lets a closed Filter release DC.
 
-- **SubTight** scales its bass history when Steep adds stages. A quiet signal could trigger a much louder thump on the next slope change. Check automated Steep moves in existing sessions. High Trim can still drive sustained bass above full scale.
+- **SubTight** scales its bass history when Steepness adds stages. A quiet signal could trigger a much louder thump on the next slope change. Check automated Steepness moves in existing sessions. High Trim can still drive sustained bass above full scale.
 - **AverMatrix** records all ten taps even at a narrow Average setting. Widening the filter now uses recent samples. **ClearCoat** lets the last traces of bass decay to zero.
 - After 2,048 inactive frames, **AngleFilter**, **AverMatrix**, **BiquadHiLo**, **Creature**, **CrunchyGrooveWear**, **EverySlew**, **GrooveWear**, **Highpass2**, **Holt**, **Holt2**, **Lowpass2**, **Pear**, **Pear2**, **SlewSonic** and **SubTight** discard old audio before bringing a stage back into the signal.
 
 - **Capacitor**, **Capacitor2**, **VoiceTrick** and **Tremolo** keep the same smoothing speed when the host splits a buffer. **AngleFilter**, both **Capacitor** versions, **VoiceTrick** and **CStrip2** let old audio fade out when a cutoff closes.
-- Lowering and later raising Poles or Nuke could replay stored audio at full volume. The **X** and **Z** bandpass, highpass, lowpass, notch and Region processors, including the second-generation **Z** filters, now forget a stage after 2,048 inactive frames. Short changes still preserve feedback.
-- **CStrip**, **CStrip2** and **EQ** discard stale filter or detector state after a long bypass. **CStrip** opens its gate on either polarity when the signal starts and keeps recording into the delay at zero TimeLag. Check the gate on the first transient and listen for changes when automating TimeLag in existing sessions.
+- Lowering and later raising Filter Depth could replay stored audio at full volume. The **X** and **Z** bandpass, highpass, lowpass, notch and Region processors, including the second-generation **Z** filters, now forget a stage after 2,048 inactive frames. Short changes still preserve feedback.
+- **CStrip**, **CStrip2** and **EQ** discard stale filter or detector state after a long bypass. **CStrip** opens its gate on either polarity when the signal starts and keeps recording into the delay at zero Time Shift. Check the gate on the first transient and listen for changes when automating Time Shift in existing sessions.
 
 - **Dattorro**, **Donut**, **Fracture2**, **Suzan** and **ZAcidLowpass** now start muted when Output is zero. **Galactic2** starts fully wet when set that way.
 - **AngleFilter**, **ChimeyGuitar**, **DeBez**, **DeRez3**, **Pear2**, **Pockey**, **PurestDualPan**, **RingModulator**, **RingModulatorMono**, **Stonefire** and **TakeCare** start with the controls saved in the session. Previously the first buffer could change the attack, stereo placement or timing. Later control changes still glide.
@@ -310,12 +318,12 @@ The Rust port covers all 567 effects in the [upstream Mac catalog](https://githu
 - **ConsoleR**, **ConsoleX3**, their mono versions, all four **PurestConsole4** variants, **Spiral3** and **Weave** now pass the opening transient after a load or reset. **TapeHack3** starts at the selected wet mix. Smooth still affects later moves. Check the start of existing sessions, especially at high Smooth settings.
 - **ConsoleX3** and **ConsoleX3Mono** now follow the compressor threshold and mix at each sample. Changing a host’s buffer size could previously change the compression, even with the controls held still.
 
-- **AngleEQ**, **Air4**, **Kalman**, the guitar amp models and effects with adjustable one-pole filters now let residual audio fade when a cutoff moves almost to zero. This also fixes a DC offset when audio resumes in **Density**, **Drive**, **Highpass**, **Hermepass** and **Mastering2**, among others. **Noise** fades the previous filter output when lowering HighCut would trap it. Maximum Decay still sustains the generator.
+- **AngleEQ**, **Air4**, **Kalman**, the guitar amp models and effects with adjustable one-pole filters now let residual audio fade when a cutoff moves almost to zero. This also fixes a DC offset when audio resumes in **Density**, **Drive**, **Highpass**, **Hermepass** and **Mastering2**, among others. **Noise** fades the previous filter output when lowering High Cut would trap it. Maximum Decay still sustains the generator.
 
 - **Chorus**, **ChorusEnsemble**, **Ensemble**, **DustBunny**, **FastDistance2** and all three **Ultralight** versions now reject extreme samples before they can corrupt their single-precision histories. Dither skips values at the float limit. The Rust single-precision API silences an output that overflows during conversion, matching the plug-in hosts.
 
 - **Air3**, **Air4** and **Stonefire** soften extreme high-frequency peaks at high sample rates. **ConsoleHPre** now uses the same overload curve as ConsoleX2Pre. **BiquadStack** and **Parametric** apply it to the boosted bands before mixing them back into the dry signal. Leave headroom after these effects.
-- **ChromeOxide**, **Density3** and **Sweeten** limit the nonlinear terms that could multiply an already overloaded signal many times over. Check the tone of hot signals, particularly when pushing Intense in ChromeOxide.
+- **ChromeOxide**, **Density3** and **Sweeten** limit the nonlinear terms that could multiply an already overloaded signal many times over. Check the tone of hot signals, particularly when pushing Intensity in ChromeOxide.
 
 - **Cabs2**, **ConsoleHChannel**, **ConsoleHPre**, **ConsoleX2Channel**, **ConsoleX2Pre**, **ConsoleX3**, **ConsoleX3Mono**, **ConsoleR**, **ConsoleRMono** and **RetroBass** now release old audio when a cutoff moves close to zero. Previously, the signal could return with a large DC offset. Both ConsoleX3 variants also clear filter stages after 2,048 unused frames, so raising Q after a pause no longer brings back old audio.
 
@@ -323,7 +331,7 @@ The Rust port covers all 567 effects in the [upstream Mac catalog](https://githu
 - **ConsoleX2Pre** keeps the full range of clean Trim. When stacked boosts push a sample above 8× full scale, the output now bends toward 16×. Both effects can still overload the next processor.
 
 - **ResEQ** now tunes the full response in 30 samples. **PocketVerbs** starts with both banks set to the chosen Size, then retunes one stage per sample. Continuous Size changes no longer leave 25 stages behind, and a move that keeps a delay at the same length preserves its echoes. Existing sessions can sound different when the signal starts or during automation.
-- **PurestWarm2**, **Surge**, **SurgeMono**, **OneCornerClip** and **kCosmos** now carry their filter, detector, clipping or reverb history across buffers. **Fracture2** holds a steady Drive exactly, even at maximum Fractre. Changing the host buffer size could previously alter these sounds with the controls held still.
+- **PurestWarm2**, **Surge**, **SurgeMono**, **OneCornerClip** and **kCosmos** now carry their filter, detector, clipping or reverb history across buffers. **Fracture2** holds a steady Drive exactly, even at maximum Fracture. Changing the host buffer size could previously alter these sounds with the controls held still.
 - **OneCornerClip** now passes unclipped stereo input unchanged at 0 dB and uses the intended curve at the default Voicing. Recheck clips in sessions that use these settings.
 - At sample rates from 132.3 kHz to just below 176.4 kHz, 35 effects now play the intermediate samples of each ramp in order. This reduces high-frequency images. See the [full list and measurements](VALIDATION.md#three-frame-reconstruction) for Air2, BrightAmbience3, six Amp models and the other affected processors. Returning to a higher sample rate can no longer recall old audio from the interpolator.
 
@@ -335,20 +343,20 @@ The Rust port covers all 567 effects in the [upstream Mac catalog](https://githu
 - **Thunder** and **Galactic2** recover from sustained overload without poisoning their feedback histories. **BassAmp** now uses the stable channel weights from its single-precision path in double precision too.
 - **Distance2** cancels its own control-dependent offset. **OneCornerClip** no longer holds a clipped sample through silence after a polarity reversal at full Voicing or a zero threshold. **Cans**, **Texturize**, **TexturizeMS**, the [tape processors](validation/host/tests/native/tape_decay.rs) and [filters](validation/host/tests/native/closed_filters.rs) release held samples on silence. **AngleEQ** and the guitar processors discard dormant filter history after 2,048 idle frames.
 - **Creature**, **XLowpass**, **ChimeyGuitar2**, both **PointyDeluxe** and both **PunchyDeluxe** models no longer amplify the denormal guard into audible sound on silent channels. XLowpass also reduces excess feedback on sustained silence. **DeRez** and **DeRez2** no longer round injected noise up to a quantization step. VST3 filters subnormal 32-bit inputs before widening them.
-- **PrimeFIR** and **Silken** prepare their window tables at setup, reducing CPU use when automating Window. Instances of the same plug-in share the tables. Changing Select in **Echojam** and **CreamCoat** clears delay slots as needed, avoiding a full buffer clear on a single audio frame.
+- **PrimeFIR** and **Silken** prepare their window tables at setup, reducing CPU use when automating Window. Instances of the same plug-in share the tables. Changing Pattern in **Echojam** and **CreamCoat** clears delay slots as needed, avoiding a full buffer clear on a single audio frame.
 
 ### Automation, delay and recovery fixes
 
 - **StarChild** and **StarChild2** keep the pitch sweep running across host buffers. This can change the sound of existing sessions. Their delay lines now have room for the full sweep. Both effects and **BrightAmbience** retain attacks that previously disappeared at startup and on each delay wrap.
-- **ADClip7** preserves enhancement on the first clipped transient and protects its filters from extreme input after Boost. **NodeDither** now uses the correct earlier noise sample across a wrap. At maximum Freq and rates of 96 kHz and up, **Hull** uses all 2,001 samples in its longest average.
-- **Biquad2** now recalculates the filter coefficients when either Freq or Q changes. Previously a sweep with Q held steady could make the output nonfinite and leave the filter unable to recover on silence.
+- **ADClip7** preserves enhancement on the first clipped transient and protects its filters from extreme input after Boost. **NodeDither** now uses the correct earlier noise sample across a wrap. At maximum Frequency and rates of 96 kHz and up, **Hull** uses all 2,001 samples in its longest average.
+- **Biquad2** now recalculates the filter coefficients when either Frequency or Q changes. Previously a sweep with Q held steady could make the output nonfinite and leave the filter unable to recover on silence.
 
 - **PitchDelay and TapeDelay2** could hang the audio thread when a fractional speed change put the record head just past zero. Both delays now finish the wrap in a bounded number of writes.
 - **DeHiss** carries the previous slope across host blocks. A quiet transition no longer depends on whether it straddles a block boundary.
 - **Podcast and PodcastDeluxe** recover from loud passages that could push a gain stage through zero and leave quiet speech distorted. **Compresaturator** keeps its detector finite when an extreme sample would overflow the single-precision history.
 - **NonlinearSpace** limits what it writes back into the combs. Sustained overload or rapid changes to the room settings could otherwise produce a tail many orders of magnitude louder than the input.
 - Rapid automation could produce runaway gain or nonfinite samples in [these filters, amps and reverbs](validation/host/tests/native/retuning.rs), as well as Acceleration2, BiquadHiLo, ConsoleH, ConsoleX, Dattorro, Donut, Holt and Suzan. The fixes act on each stage’s internal history. Resonant peaks can still exceed full scale.
-- The plug-ins now reset their delay storage in place. Related processors share filter banks, pitch and tape transports, gain detectors and console stages. Plug-in names, IDs, controls and session formats are unchanged.
+- The plug-ins now reset their delay storage in place. Related processors share filter banks, pitch and tape transports, gain detectors and console stages.
 
 ### Reverb overload
 
@@ -358,30 +366,30 @@ The Rust port covers all 567 effects in the [upstream Mac catalog](https://githu
 
 The [three variants](README.md#fork-variants) bring the catalog to 570 standalone plug-ins in each format. They have their own IDs and session state.
 
-- **rsClipOnly3Mod** (`rsC3md`) keeps a separate clipping decision for each delayed sample and bounds the release after abrupt polarity changes. Its optional Moving Ceiling starts off. It reports one to four samples of delay depending on sample rate.
-- **rsMadoggy** (`rsMdog`) defaults to the **1202** input with **Original** available for Mackity’s bass response. Both use Mackity’s drive curve, smoothed trim and pad, and switchable 1× to 8× oversampling with 4× selected by default. The adapters report the selected latency and align bypass when the setup changes.
-- **rsSlew4Mod** (`rsS4md`) keeps every smoothing stage current on each channel. It oversamples at 4× below 88.2 kHz and 2× from 88.2 kHz up. Filtering only the difference preserves the dry bandwidth. See the [render comparisons](VALIDATION.md#fork-variants) for the effect on transients.
+- **rsClipOnly3Mod** keeps a separate clipping decision for each delayed sample and bounds the release after abrupt polarity changes. Its optional Moving Ceiling starts off. It reports one to four samples of delay depending on sample rate.
+- **rsMadoggy** defaults to **1202**. Choose **Mackity** in **Input Circuit** for the original bass response. Both use Mackity’s drive curve, smoothed trim and pad, and switchable 1× to 8× oversampling with 4× selected by default. The adapters report the selected latency and align bypass when the setup changes.
+- **rsSlew4Mod** keeps every smoothing stage current on each channel. It oversamples at 4× below 88.2 kHz and 2× from 88.2 kHz up. Filtering only the difference preserves the dry bandwidth. See the [render comparisons](VALIDATION.md#fork-variants) for the effect on transients.
 - Upstream comparisons still cover the full 567-effect catalog. The sync inventory flags each variant when its parent changes.
 
 ### Upgrading a session
 
-- Look under **rsAirwindows** for **rsSlew4**, **rsEveryConsole** and the other prefixed names. Rescan the plug-ins if the previous names are still cached. The rename preserves the Rust IDs, filenames, parameter order and state formats.
-- Original Airwindows plug-ins have separate IDs and can stay installed. If you used the combined Rust builds, move those bundles out of the host's search path before installing the standalone equivalents. They share IDs.
+- Replace the earlier Rust plug-ins and rescan. Look under **rsAirwindows** for **rsSlew4**, **rsEveryConsole** and the other prefixed names. Recreate any settings and automation you need by hand.
+- Original Airwindows plug-ins have separate IDs and can stay installed.
 - Recheck timing on tracks using **ResEQ**, **RawGlitters**, **RawTimbers** or the [processors with one sample of lookahead](#one-sample-lookahead). ResEQ now reports zero samples of latency. RawGlitters and RawTimbers now report one sample each.
-- Recheck **BassAmp** in double precision and **Distance2** at high Atmosph. Listen through automated filter closures, muted channels, bypass changes and reverb tails. Existing plug-in IDs, saved control values and latency are unchanged.
+- Recheck **BassAmp** in double precision and **Distance2** at high Atmosphere. Listen through automated filter closures, muted channels, bypass changes and reverb tails.
 - Recheck **Biquad2** sweeps with a fixed Q. The corrected resonance can change the sound even when the old filter stayed finite.
 - Audition **EveryConsole** presets and heavily automated or overdriven passages at a conservative level. Previously unreachable models now work. The stability fixes below can change the sound, and some effects still provide very high gain.
 - Check the **Dither** setting on **Mastering** and **Mastering2** before exporting. Saved values now select the displayed mode. In particular, the default **Bypass** setting skips 24-bit quantization.
 - Recheck the gain ramp in **Meltdown**, the stereo balance in **Logical4** and any **SoftClock3** Flavor automation. These fixes can change playback of existing sessions.
-- Recheck **Cabs** on HPStack, Vintage, Boutiqe and Large C. Their final speaker taps are audible again. **MasteringMono** now adds the intended noise in PaulDither mode.
+- Recheck **Cabs** on High Power Stack, Vintage Stack, Boutique Stack and Large Combo. Their final speaker taps are audible again. **MasteringMono** now adds the intended noise in Paul Dither mode.
 
 ### Plug-ins and controls
 
 - Added independent AUv2 and VST3 bundles for macOS, with 540 effects from the VST processing paths and 27 additional Mac Audio Units. Both formats support 44.1 through 192 kHz. The host supplies the editor. Mono processors use independent state per channel in stereo hosts.
-- Added distinct Rust identities using `rs` on the VST3 class IDs and `rsAw` for the AU manufacturer. Resolved upstream ID collisions by using `bze4` for BezEQ4 and `biqs` for BiquadStereo.
-- Moved units, conversion curves, text edits and menus into each effect's control declarations. All 52 menus use the same selection rules in the display and processor. Removed the 37-control display limit and added compile-time checks for control counts, defaults, ranges and menus.
+- Only Audio Units need four-character subtypes. The AU manufacturer remains `rsAw`. The [catalog checks](catalog/tests/catalog.rs) reject duplicate identifiers.
+- Moved units, conversion curves, text edits and menus into each effect's control declarations. All 77 menus use the same selection rules in the display and processor. Removed the 37-control display limit and added compile-time checks for control counts, defaults, ranges and menus.
 - **EveryConsole** now selects all twelve models. Previously the selector rounded before scaling and could reach only two.
-- **SoftClock3** displays the actual Triplet state at the switching threshold. At a normalized value of 0.4 it shows `1`, and entering `0` reliably disables triplets. Existing Triplet automation plays as before.
+- **SoftClock3** shows **On** when Triplet reaches its switching threshold. Choosing **Off** reliably disables triplets.
 - **SampleDelay** accepts zero and fractional offsets. **SampleUndelay** uses the same rounding for typed offsets and playback. Both reach the full delay range at 176.4 and 192 kHz, including fine adjustment.
 
 ### Audio corrections
@@ -393,8 +401,8 @@ The [three variants](README.md#fork-variants) bring the catalog to 570 standalon
 | Logical4 | The third compressor stage now tracks positive right-channel peaks in the right detector. It previously updated the left detector twice. |
 | Meltdown | Ramp gain smoothly toward each channel's peak. Integer division previously held the initial gain until the peak. Keep denormal noise out of the gain calculation and the wet signal so silence around a quiet peak stays quiet. |
 | SoftClock3 | Changing Flavor now updates swing even when the tempo stays fixed. |
-| Cabs | The speaker delay now covers all 87 taps. Four responses previously ended at tap 82. Small C and BassAmp retain their original lengths. |
-| MasteringMono | Advance the random generator on every PaulDither sample. Reusing one draw cancelled the dither on steady signals. |
+| Cabs | The speaker delay now covers all 87 taps. Four responses previously ended at tap 82. Small Combo and Bass Amp retain their original lengths. |
+| MasteringMono | Advance the random generator on every Paul Dither sample. Reusing one draw cancelled the dither on steady signals. |
 | kChamberAR | Reserve a full second of predelay at the internal sample rate. Intermediate host rates such as 57.6 and 64 kHz could overrun the old buffer. A fractional delay that rounds up on wrap can no longer leave the write cursor chasing an unreachable position. |
 | kPlateA, kPlateB, kPlateC, kPlateD | Reserve the full half-second predelay at intermediate sample rates. Maximum predelay at 64 kHz could stop rendering with an out-of-bounds access. |
 | kPlate140, kPlate240 | Bound the gain in the bass feedback path so extreme overload cannot leave the reverb producing NaNs. |
@@ -409,9 +417,9 @@ The [three variants](README.md#fork-variants) bring the catalog to 570 standalon
 | ConsoleX3, ConsoleX3Mono | The compressor starts at unity gain with the selected threshold, removing a startup pulse. |
 | ZHighpass | The 64-bit input trim applies once. |
 | NotJustAnotherDither | The 32-bit path returns each channel's selected quantized sample. |
-| Mastering, Mastering2, MasteringMono | NJAD now outputs the selected 24-bit sample on each channel. Mastering and Mastering2 also correct a one-position offset between the Dither menu and the processor. |
-| RawGlitters, RawTimbers | Keep delayed samples unscaled and quantize the three-sample window at the current setting. Changing Quant or DeRez no longer produces scale-change spikes. |
-| Disintegrate | Preserve the levels of delayed taps and output filter history as Top dB changes. |
+| Mastering, Mastering2, MasteringMono | Not Just Another Dither now outputs the selected 24-bit sample on each channel. Mastering and Mastering2 also correct a one-position offset between the Dither menu and the processor. |
+| RawGlitters, RawTimbers | Keep delayed samples unscaled and quantize the three-sample window at the current setting. Changing Bit Depth or Resolution Loss no longer produces scale-change spikes. |
+| Disintegrate | Preserve the levels of delayed taps and output filter history as Operating Level changes. |
 | PocketVerbs | Room mode applies each channel's gate only at the final mix. The right channel no longer gates the left channel's internal taps. |
 | Ultralight3 | Zero damping bypasses the reverb matrix before the wet/dry mix. |
 | kAlienSpaceship, kCathedral5, kStation | The right reverb accumulator combines the current and previous right samples. |
@@ -438,7 +446,7 @@ Twelve reverbs now advance the right ZA and ZB delays once each. The fifth stage
 - Doublelay and StereoDoubler share pitch tracking. Reverb delays now manage their own buffers and cursors. PaulDither, TapeDither and Monitoring control when they draw random numbers. Recurve applies its own limiter.
 - Added [bit-for-bit Rust comparisons](validation/README.md#comparing-rust-revisions) for automation, latency, long histories and reset across all 570 processors.
 - **Pockey**, **DeRez**, **DeRez2** and **BitGlitter** skip repeated quantizer subtractions where the rounding step stays constant. DeRez and DeRez2 also clear subnormal values in the resolution smoother.
-- Finished splitting the long sample loops into named stages across all 567 effects. Related effects now share parameter ramps, interpolation, clipping, tape processing, response tables, filters, reverb networks and dithering. Controls, plug-in IDs and saved parameter order are unchanged.
+- Finished splitting the long sample loops into named stages across all 567 effects. Related effects now share parameter ramps, interpolation, clipping, tape processing, response tables, filters, reverb networks and dithering.
 - ConsoleR, ConsoleX3 and several dynamics processors share their signal paths with their mono versions. In stereo, linked compressors still advance the detector once per frame. The mono versions keep independent histories.
 - MV and MV2 now use one stereo delay per all-pass stage, reducing the delay samples stored per instance from 3,782,784 bytes to 1,890,976 bytes.
 
@@ -455,7 +463,7 @@ These processors now report the one sample they hold for clipping or quantizatio
 
 - **Dirt** and **ConsoleX2Pre** limit the energy carried into a new filter tuning. Rapid cutoff changes could produce large spikes even after input stopped. **Distance** rescales its detector history when the distance or sample rate changes.
 - **Console8** keeps the offset follower stable on sustained overload. **FatEQ** limits its cut curve before it reaches the next crossover. **ToTape5** clears unstable head bump feedback. These changes prevent nonfinite samples from persisting after a loud passage.
-- **PurestConsole3Channel**, **PurestConsole3Buss** and the corresponding **EveryConsole** modes bound their ninth-order curves. **PurestWarm3**, **RetroBass**, **ConsoleR** and **ConsoleRMono** share ChannelX’s bounded bias curve. **HardVacuum** limits the wet signal between drive stages. These guards change the sound when those stages overload.
+- **PurestConsole3Channel**, **PurestConsole3Buss** and the Bit Shift Channel and Bit Shift Bus modes in **EveryConsole** bound their ninth-order curves. **PurestWarm3**, **RetroBass**, **ConsoleR** and **ConsoleRMono** share ChannelX’s bounded bias curve. **HardVacuum** limits the wet signal between drive stages. These guards change the sound when those stages overload.
 - **StereoChorus** uses a wider accumulator for interpolation. Adjacent delay samples with opposite polarities could wrap the correction or panic in debug builds.
 - **BassKit, Deckwrecka and DubSub2** contain runaway bass feedback after extreme transients. **Channel8, Channel9 and ChannelX** clear the affected filter history if overload would make the bass filter unstable. ChannelX also bounds the bias and drive stages to prevent infinite 32-bit output after a large impulse.
 - **PunchyGuitar** now allocates history for all 16 stages. The old 12-stage buffer was too short even at the default setting.

@@ -84,7 +84,7 @@ pub fn factory(
     let subtype = request.componentSubType;
     if request.componentType != TYPE
         || request.componentManufacturer != MANUFACTURER
-        || desc.id.as_bytes().get(2..) != Some(&subtype.to_be_bytes())
+        || desc.au_subtype() != subtype.to_be_bytes()
     {
         return null_mut();
     }
@@ -237,6 +237,28 @@ extern "C" fn reset(unit: &Plugin, scope: u32, elem: u32) -> i32 {
     })
 }
 
+impl Plugin {
+    // AU menus use whole-number indices. Continuous values stay normalized
+    // so Float32 automation reaches the kernel without a second rounding.
+    fn host_parameter(&self, index: usize, value: f32) -> f32 {
+        self.desc
+            .menu(index)
+            .map_or(value, |menu| menu.index(value) as f32)
+    }
+
+    fn normalized_parameter(&self, index: usize, value: f32) -> Option<f32> {
+        if !value.is_finite() {
+            return None;
+        }
+        if self.desc.menu(index).is_some() {
+            return self.desc.params[index]
+                .normalize_host_value(f64::from(value.round()))
+                .map(|x| x as f32);
+        }
+        Some(value.clamp(0.0, 1.0))
+    }
+}
+
 extern "C" fn get_parameter(
     unit: &Plugin,
     id: u32,
@@ -253,7 +275,7 @@ extern "C" fn get_parameter(
     if scope != 0 || elem != 0 {
         return au::kAudioUnitErr_InvalidParameter;
     }
-    out.write(f32::from_bits(value.load(Relaxed)));
+    out.write(unit.host_parameter(id as usize, f32::from_bits(value.load(Relaxed))));
     0
 }
 
@@ -271,10 +293,9 @@ extern "C" fn set_parameter(
     if scope != 0 || elem != 0 {
         return au::kAudioUnitErr_InvalidParameter;
     }
-    if !value.is_finite() {
+    let Some(value) = unit.normalized_parameter(id as usize, value) else {
         return au::kAudioUnitErr_InvalidParameterValue;
-    }
-    let value = value.clamp(0.0, 1.0);
+    };
     if unit.desc.setup_parameter() == Some(id as usize) {
         if offset > 0 {
             return au::kAudioUnitErr_InvalidParameterValue;
@@ -345,14 +366,14 @@ mod tests {
             };
             assert_eq!(status, 0);
             assert_eq!(
-                set_parameter(unit, 2, 0, 0, 1.0, 1),
+                set_parameter(unit, 2, 0, 0, 3.0, 1),
                 au::kAudioUnitErr_InvalidParameterValue
             );
             assert_eq!(OBSERVED.take(), None);
-            assert_eq!(set_parameter(unit, 2, 0, 0, 1.0, 0), 0);
+            assert_eq!(set_parameter(unit, 2, 0, 0, 3.0, 0), 0);
             assert_eq!(OBSERVED.take(), Some(84.0 / 44_100.0));
-            // A different normalized value still selects the same menu entry.
-            assert_eq!(set_parameter(unit, 2, 0, 0, 0.999, 0), 0);
+            // A fractional index rounds to the same choice without notifying twice.
+            assert_eq!(set_parameter(unit, 2, 0, 0, 2.999, 0), 0);
             assert_eq!(OBSERVED.take(), None);
 
             let ptr = std::ptr::from_ref(&*preset);
@@ -380,7 +401,7 @@ mod tests {
         let mut state = unit.kernel.borrow_mut();
         let kernel = state.as_mut().expect("initialized kernel");
         for (step, delay) in [(2, 80), (3, 84), (1, 64), (0, 0), (2, 80)] {
-            assert_eq!(set_parameter(&unit, 2, 0, 0, step as f32 / 3.0, 0), 0);
+            assert_eq!(set_parameter(&unit, 2, 0, 0, step as f32, 0), 0);
             kernel.audio[0][..85].fill(0.5);
             kernel.process(&unit.controls, 44_100.0, 85)?;
             assert!(kernel.output[0][..delay].iter().all(|&x| x == 0.0));
