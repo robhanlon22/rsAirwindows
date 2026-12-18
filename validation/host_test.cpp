@@ -15,11 +15,25 @@ struct IndexedEffect : AUEffectBase {
     }
 };
 
+// Match the namespace used around each upstream source, including its
+// constructor. A second reset must restart the process sequence.
+namespace phase_probe {
+    using reference_random::rand;
+    struct Processor {
+        int first = rand();
+        int second = rand();
+        int draw() { return rand(); }
+    };
+}
+
 int main() {
-    ReferenceRandom noise;
-    assert(noise.next() == 16807);
-    assert(noise.next() == 282475249);
-    assert(noise.next() == 1622650073);
+    reference_random::reset();
+    phase_probe::Processor probe;
+    assert(probe.first == 16807);
+    assert(probe.second == 282475249);
+    assert(probe.draw() == 1622650073);
+    reference_random::reset();
+    assert(probe.draw() == probe.first);
     assert((referenceHeader<AudioEffectX, false>("LeftoMono", false) ==
             "AWREF1 vst64 corrected LeftoMono\n"));
     assert((referenceHeader<AudioEffectX, true>("RightoMono", true) ==

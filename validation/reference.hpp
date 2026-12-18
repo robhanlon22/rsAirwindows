@@ -14,16 +14,18 @@
 #include <string>
 #include <vector>
 
-// TapeDust draws from rand() in the audio loop. Keep the
-// original Apple reference sequence even when the host links against glibc.
-// The generator runs each processor once per process and sample rate.
-struct ReferenceRandom {
-    unsigned long long state = 1;
-    int next() {
+// The Mac reference uses Park-Miller. MatrixVerb and Reverb draw their
+// initial phases in the constructor. TapeDust draws while processing.
+// Each generated batch runs one render at a time in a separate process.
+namespace reference_random {
+    static_assert(RAND_MAX == 2147483647);
+    static unsigned long long state = 1;
+    void reset() { state = 1; }
+    int rand() {
         state = state * 16807 % 2147483647;
         return static_cast<int>(state);
     }
-};
+}
 
 // The original gain law can stop advancing at the bottom of its range.
 // Compare the level reaching the detector with its compression threshold.
@@ -181,9 +183,9 @@ void render(const char *name, const char *signal, bool upstream) {
     write(output, &blocks);
     // Hype caches coefficients in its constructor.
     initialRate = rate;
-    std::srand(1);
+    reference_random::reset();
     auto plugin = std::make_unique<Fixture<T>>();
-    std::srand(1); // Make TapeDust independent of constructor calls.
+    reference_random::reset(); // Make TapeDust independent of constructor calls.
     plugin->sampleRate = rate;
     for (uint32_t b = 0; b < blocks; b++) {
         uint32_t frames;

@@ -18,6 +18,10 @@ The [format comparison](validation/host/tests/formats.rs) matched Float32 output
 
 The [Linux comparisons](validation/README.md) run the two C++ precision profiles against VST3. On macOS the same commands also compare the native Audio Unit where a float reference exists. CLAP uses the direct Rust processor as its reference.
 
+### Linux reference portability
+
+The first Linux comparison passed 537 of 540 single-precision effects and 563 of 567 effects in the default profile. MatrixVerb and Reverb started with different modulation phases because the Linux and Mac C libraries return different sequences for `rand()` after the same seed. Mastering and MasteringMono crossed a quantization boundary by one step (2⁻²³) at 48, 88.2 and 132.3 kHz. The [test host](validation/README.md) now reproduces the Mac random sequence and the width of Mastering’s intermediate values. Before and after this change, all 567 default reference files had identical SHA-256 hashes on Apple Silicon.
+
 ## Gain recovery, gates and sample-rate changes
 
 ### Alternating gain on a sine
