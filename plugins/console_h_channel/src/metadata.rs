@@ -2,33 +2,43 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "ConsoleHChannel",
-    "rschpc",
     &[
-        Parameter::new("Trim", 0.25).curve(|x| (x * 4.0).trunc()),
-        Parameter::new("More", 0.0),
-        Parameter::new("High", 0.5).unit("eq"),
-        Parameter::new("Mid", 0.5),
-        Parameter::new("Low", 0.5),
-        Parameter::new("CrossFd", 0.0),
-        Parameter::new("Tr Freq", 0.5).unit("crush"),
-        Parameter::new("Treble", 0.0),
-        Parameter::new("TrCrush", 0.5),
-        Parameter::new("HM Freq", 0.5),
-        Parameter::new("HighMid", 0.0),
-        Parameter::new("HMCrush", 0.5),
-        Parameter::new("LM Freq", 0.5),
-        Parameter::new("LowMid", 0.0),
-        Parameter::new("LMCrush", 0.5),
-        Parameter::new("Bs Freq", 0.5),
-        Parameter::new("Bass", 0.0),
-        Parameter::new("BsCrush", 0.5),
-        Parameter::new("Thresh", 1.0).unit("dyn"),
-        Parameter::new("Attack", 0.5),
-        Parameter::new("Release", 0.5),
-        Parameter::new("Gate", 0.0),
-        Parameter::new("Lowpass", 1.0).unit("fltr"),
-        Parameter::new("Hipass", 0.0),
-        Parameter::new("Pan", 0.5),
-        Parameter::new("Fader", 0.5),
+        Parameter::new("Trim", 0.25).menu(airwindows_dsp::console::x2::INPUT_TRIM),
+        Parameter::percent("Tape Drive", 0.0),
+        Parameter::percent("High", 0.5),
+        Parameter::percent("Mid", 0.5),
+        Parameter::percent("Low", 0.5),
+        Parameter::percent("EQ Blend", 0.0),
+        Parameter::new("Treble Frequency", 0.5)
+            .short("Treble Freq")
+            .curve(|x| x.powf(2.0) * 16_000.0 + 1_000.0)
+            .unit("Hz"),
+        Parameter::percent("Treble", 0.0),
+        Parameter::percent("Treble Crush", 0.5),
+        Parameter::new("High Mid Frequency", 0.5)
+            .short("High Mid Freq")
+            .curve(|x| x.powf(3.0) * 7_000.0 + 300.0)
+            .unit("Hz"),
+        Parameter::percent("High Mid", 0.0),
+        Parameter::percent("High Mid Crush", 0.5),
+        Parameter::new("Low Mid Frequency", 0.5)
+            .short("Low Mid Freq")
+            .curve(|x| x.powf(3.0) * 3_000.0 + 40.0)
+            .unit("Hz"),
+        Parameter::percent("Low Mid", 0.0),
+        Parameter::percent("Low Mid Crush", 0.5),
+        Parameter::new("Bass Frequency", 0.5)
+            .curve(|x| x.powf(4.0) * 1_000.0 + 20.0)
+            .unit("Hz"),
+        Parameter::percent("Bass", 0.0),
+        Parameter::percent("Bass Crush", 0.5),
+        Parameter::percent("Threshold", 1.0),
+        Parameter::percent("Attack", 0.5),
+        Parameter::percent("Release", 0.5),
+        Parameter::percent("Gate", 0.0),
+        Parameter::percent("Lowpass", 1.0),
+        Parameter::percent("Highpass", 0.0),
+        Parameter::new("Pan", 0.5).bipolar_percent(),
+        Parameter::percent("Fader", 0.5),
     ],
 );

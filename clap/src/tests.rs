@@ -22,14 +22,7 @@ fn instance() -> PluginInstance<()> {
     let entry = PluginEntry::load_from_clack::<SinglePluginEntry<Adapter<Fixture>>>(c"rsRamp.clap")
         .unwrap();
     let info = HostInfo::new("validation", "rsAirwindows", "", "1").unwrap();
-    PluginInstance::new(
-        |()| (),
-        |()| (),
-        &entry,
-        c"rs.com.airwindows.clap.Ramp",
-        &info,
-    )
-    .unwrap()
+    PluginInstance::new(|()| (), |()| (), &entry, c"rsAirwindows.Ramp", &info).unwrap()
 }
 
 fn point(time: u32, id: u32, value: f64) -> ParamValueEvent {
@@ -119,17 +112,17 @@ fn invalid_presets_never_publish_a_partial_edit() {
     let mut original = Vec::new();
     state.save(&handle, &mut original).unwrap();
     let mut changed = original.clone();
-    changed[14..18].copy_from_slice(&1f32.to_le_bytes());
+    changed[16..20].copy_from_slice(&1f32.to_le_bytes());
     for len in 0..changed.len() {
         assert!(state.load(&handle, &mut &changed[..len]).is_err());
     }
     for (offset, word) in [
-        (0, *b"rsC2"),
+        (0, *b"rsC1"),
         (4, *b"rsXX"),
-        (10, 2u32.to_le_bytes()),
-        (18, f32::NAN.to_le_bytes()),
-        (22, (-1f32).to_le_bytes()),
-        (26, 0.5f32.to_le_bytes()),
+        (12, 2u32.to_le_bytes()),
+        (20, f32::NAN.to_le_bytes()),
+        (24, (-1f32).to_le_bytes()),
+        (28, 0.5f32.to_le_bytes()),
     ] {
         let mut bad = changed.clone();
         bad[offset..offset + 4].copy_from_slice(&word);

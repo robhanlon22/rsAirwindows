@@ -83,43 +83,44 @@ fn restoring_filter_depth_does_not_replay_idle_stages() {
 #[test]
 fn restoring_filter_banks_after_silence_does_not_replay_stale_audio() {
     for (name, control) in [
-        ("AngleFilter", "Poles"),
+        ("AngleFilter", "Stages"),
         ("AverMatrix", "Average"),
         ("AverMatrix", "Depth"),
         ("Creature", "Depth"),
-        ("CrunchyGrooveWear", "Apply"),
+        ("CrunchyGrooveWear", "Depth"),
         ("EverySlew", "Depth"),
         ("GrooveWear", "Dry/Wet"),
         ("Highpass2", "Poles"),
         ("Holt", "Poles"),
         ("Holt2", "Poles"),
         ("Lowpass2", "Poles"),
-        ("Pear", "Poles"),
-        ("Pear2", "Poles"),
-        ("SlewSonic", "Bright"),
-        ("SubTight", "Steep"),
-        ("XBandpass", "Nuke"),
-        ("XHighpass", "Nuke"),
-        ("XLowpass", "Nuke"),
-        ("XNotch", "Nuke"),
-        ("XRegion", "Nuke"),
-        ("ZBandpass", "Poles"),
-        ("ZBandpass2", "Poles"),
-        ("ZHighpass", "Poles"),
-        ("ZHighpass2", "Poles"),
-        ("ZLowpass", "Poles"),
-        ("ZLowpass2", "Poles"),
-        ("ZNotch", "Poles"),
-        ("ZNotch2", "Poles"),
-        ("ZRegion", "Poles"),
-        ("ZRegion2", "Poles"),
+        ("Pear", "Stages"),
+        ("Pear2", "Stages"),
+        ("SlewSonic", "Brightness"),
+        ("SubTight", "Steepness"),
+        ("XBandpass", "Filter Depth"),
+        ("XHighpass", "Filter Depth"),
+        ("XLowpass", "Filter Depth"),
+        ("XNotch", "Filter Depth"),
+        ("XRegion", "Filter Depth"),
+        ("ZBandpass", "Filter Depth"),
+        ("ZBandpass2", "Filter Depth"),
+        ("ZHighpass", "Filter Depth"),
+        ("ZHighpass2", "Filter Depth"),
+        ("ZLowpass", "Filter Depth"),
+        ("ZLowpass2", "Filter Depth"),
+        ("ZNotch", "Filter Depth"),
+        ("ZNotch2", "Filter Depth"),
+        ("ZRegion", "Filter Depth"),
+        ("ZRegion2", "Filter Depth"),
     ] {
         let d = CATALOG.iter().find(|d| d.name == name).unwrap();
         let mut controls: Vec<_> = d.params.iter().map(|p| p.default).collect();
         let index = d.params.iter().position(|p| p.name == control).unwrap();
         for (i, p) in d.params.iter().enumerate() {
             match p.name {
-                "Freq" | "First" | "Last" | "Hipass" | "Lowpass" | "bitFreq" => controls[i] = 0.49,
+                "Frequency" | "Target Frequency" | "First Frequency" | "Last Frequency"
+                | "Highpass" | "Lowpass" | "Frequency Step" => controls[i] = 0.49,
                 "Average" | "Wear" | "Slew" => controls[i] = 0.87,
                 _ => {}
             }
@@ -211,11 +212,9 @@ fn a_long_bypass_drops_the_previous_strip_history() {
                     | "Mid"
                     | "Bass"
                     | "Lowpass"
-                    | "Hipass"
-                    | "LowCap"
-                    | "HiCap"
-                    | "TimeLag"
-                    | "Compres"
+                    | "Highpass"
+                    | "Time Shift"
+                    | "Compression"
                     | "Gate"
             ) {
                 continue;
@@ -232,7 +231,7 @@ fn a_long_bypass_drops_the_previous_strip_history() {
                     right.fill(0.);
                     fx.process(44_100., &defaults, &mut left, &mut right);
                 }
-                let input = if matches!(control.name, "Gate" | "Compres") {
+                let input = if matches!(control.name, "Gate" | "Compression") {
                     0.25
                 } else {
                     0.
@@ -809,12 +808,8 @@ fn intermittent_strip_filters_release_stale_audio() {
                 .expect("strip control")
         };
         let mut bypass: Vec<_> = d.params.iter().map(|p| p.default).collect();
-        bypass[index("BassFrq")] = 0.;
-        let cuts = if name == "CStrip2" {
-            ["LowCap", "HiCap"]
-        } else {
-            ["Hipass", "Lowpass"]
-        };
+        bypass[index("Bass Frequency")] = 0.;
+        let cuts = ["Highpass", "Lowpass"];
         for label in ["Bass", "Treble", "Mid", cuts[0], cuts[1]] {
             let mut active = bypass.clone();
             active[index(label)] = if cuts.contains(&label) { 0.1 } else { 1. };
@@ -827,8 +822,8 @@ fn intermittent_strip_filters_release_stale_audio() {
 fn brief_returns_to_the_gate_and_compressor_do_not_hold_them_open() {
     for (name, control) in [
         ("CStrip", "Gate"),
-        ("CStrip", "Compres"),
-        ("CStrip2", "Compres"),
+        ("CStrip", "Compression"),
+        ("CStrip2", "Compression"),
     ] {
         let d = find(name);
         let mut active: Vec<_> = d.params.iter().map(|p| p.default).collect();
@@ -838,8 +833,8 @@ fn brief_returns_to_the_gate_and_compressor_do_not_hold_them_open() {
             .position(|p| p.name == control)
             .expect("strip control");
         active[index] = if control == "Gate" { 0.5 } else { 1. };
-        if control == "Compres" {
-            active[index + 1] = 1.; // CompSpd
+        if control == "Compression" {
+            active[index + 1] = 1.; // Compressor Speed
         }
         let mut bypass = active.clone();
         bypass[index] = 0.;

@@ -64,10 +64,7 @@ impl<'a> ClapStream<'a> {
             .enumerate()
             .map(|(i, &x)| {
                 let value = f64::from(x);
-                let plain = self
-                    .desc
-                    .menu_index(i, value)
-                    .map_or(value, |index| index as f64);
+                let plain = self.desc.params[i].host_value(value);
                 change(0, ClapId::new(i as u32), plain)
             })
             .collect();
@@ -231,7 +228,7 @@ fn compare(
             let steps = desc.menu_steps(i);
             let (plain, value) = if steps == 0 {
                 let x = if controls[i] < 0.5 { 0.625 } else { 0.375 };
-                (x, x)
+                (desc.params[i].host_value(x), x)
             } else {
                 let choice = usize::from(desc.menu_index(i, f64::from(controls[i])) == Some(0));
                 (

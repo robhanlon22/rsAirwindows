@@ -2,13 +2,18 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "PitchNasty",
-    "rspitn",
     &[
-        Parameter::new("Note", 0.0).curve(|x| (x * 24.0).trunc() - 12.0),
-        Parameter::new("Bend", 0.0).linear(-12.0, 12.0),
-        Parameter::new("Grind", 0.25).curve(|x| (x * 72.0).trunc() - 36.0),
-        Parameter::new("Feedbck", 0.0),
-        Parameter::new("Output", 1.0),
-        Parameter::new("Dry/Wet", 1.0),
+        Parameter::new("Note", 0.0)
+            .curve(|x| f64::from((x as f32 * 24.0).trunc()) - 12.0)
+            .unit("semitones"),
+        Parameter::new("Bend", 0.0)
+            .linear(-12.0, 12.0)
+            .unit("semitones"),
+        Parameter::new("Grind", 0.25)
+            .curve(|x| f64::from((x as f32 * 72.0).trunc()) - 36.0)
+            .unit("semitones"),
+        Parameter::percent("Feedback", 0.0),
+        Parameter::new("Output", 1.0).decibels(),
+        Parameter::percent("Dry/Wet", 1.0),
     ],
 );

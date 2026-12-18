@@ -2,13 +2,12 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Noise",
-    "rsnois",
     &[
-        Parameter::new("HighCut", 0.5),
-        Parameter::new("LowCut", 0.5),
-        Parameter::new("LShape", 0.5),
-        Parameter::new("Decay", 1.0),
-        Parameter::new("Distnc", 0.0),
-        Parameter::new("Dry/Wet", 1.0),
+        Parameter::percent("High Cut", 0.5),
+        Parameter::percent("Low Cut", 0.5),
+        Parameter::percent("Noise Shape", 0.5),
+        Parameter::percent("Decay", 1.0),
+        Parameter::percent("Distance", 0.0),
+        Parameter::percent("Dry/Wet", 1.0),
     ],
 );

@@ -1,4 +1,4 @@
 use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata =
-    Metadata::stereo("ConsoleMDBuss", "rscmcd", &[Parameter::new("Master", 1.0)]);
+    Metadata::stereo("ConsoleMDBuss", &[Parameter::percent("Master", 1.0)]);

@@ -1,4 +1,4 @@
 use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata =
-    Metadata::stereo("Slew4", "rsslw4", &[Parameter::new("Compres", 0.5)]).with_latency(2);
+    Metadata::stereo("Slew4", &[Parameter::percent("Slew Reduction", 0.5)]).with_latency(2);

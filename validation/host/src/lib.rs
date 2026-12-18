@@ -52,7 +52,7 @@ use std::{io, path::PathBuf};
 fn binary(desc: &Metadata, format: &str, extension: &str) -> io::Result<PathBuf> {
     if let Some(root) = std::env::var_os("RSAIRWINDOWS_TEST_LIBS") {
         let entry = entries()
-            .find(|entry| entry.metadata.id == desc.id)
+            .find(|entry| entry.metadata.name == desc.name)
             .ok_or_else(|| io::Error::other(format!("unknown effect {}", desc.name)))?;
         return Ok(PathBuf::from(root)
             .join(format)

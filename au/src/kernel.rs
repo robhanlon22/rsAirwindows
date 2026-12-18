@@ -383,7 +383,7 @@ mod tests {
             }
         }
         const UNIT: Descriptor = Descriptor::mono_unit::<Delay, _>(
-            Metadata::mono("Test", "rstMon", &[Parameter::new("Gain", 1.0)]).with_latency(1),
+            Metadata::mono("Test", &[Parameter::new("Gain", 1.0)]).with_latency(1),
         );
         let controls = Controls::new(&UNIT);
         let mut kernel = Kernel::new(&UNIT, 8, 48_000.0);

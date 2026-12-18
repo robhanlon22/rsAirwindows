@@ -58,28 +58,30 @@ impl Controller {
         if index >= self.state.len() {
             return None;
         }
-        let (title, default, step_count, flags) = match self.state.desc.params.get(index) {
-            Some(param) => {
-                let steps = self.state.desc.menu_steps(index) as i32;
-                (
-                    param.name,
-                    param.default,
-                    steps,
-                    if self.state.desc.setup_parameter() == Some(index) {
-                        kIsList
-                    } else if steps > 0 {
-                        kCanAutomate | kIsList
-                    } else {
-                        kCanAutomate
-                    },
-                )
-            }
-            None => ("Bypass", 0.0, 1, kCanAutomate | kIsBypass),
-        };
+        let (title, short_title, default, step_count, flags) =
+            match self.state.desc.params.get(index) {
+                Some(param) => {
+                    let steps = self.state.desc.menu_steps(index) as i32;
+                    (
+                        param.name,
+                        param.short_name,
+                        param.default,
+                        steps,
+                        if self.state.desc.setup_parameter() == Some(index) {
+                            kIsList
+                        } else if steps > 0 {
+                            kCanAutomate | kIsList
+                        } else {
+                            kCanAutomate
+                        },
+                    )
+                }
+                None => ("Bypass", "Bypass", 0.0, 1, kCanAutomate | kIsBypass),
+            };
         Some(ParameterInfo {
             id: index as u32,
             title: wide(title),
-            shortTitle: wide(title),
+            shortTitle: wide(short_title),
             units: wide(self.state.desc.unit(index)),
             stepCount: step_count,
             defaultNormalizedValue: f64::from(default),
@@ -108,10 +110,7 @@ impl Controller {
         if id == self.state.bypass_id() {
             return f64::from(value >= 0.5);
         }
-        self.state
-            .desc
-            .menu_index(id as usize, value)
-            .map_or_else(|| value.clamp(0.0, 1.0), |index| index as f64)
+        self.state.desc.params[id as usize].host_value(value)
     }
 
     fn normalized(&self, id: u32, value: f64) -> f64 {
@@ -121,14 +120,15 @@ impl Controller {
         if id == self.state.bypass_id() {
             return f64::from(value >= 0.5);
         }
-        match self.state.desc.menu_steps(id as usize) {
-            0 => value.clamp(0.0, 1.0),
-            steps => self
-                .state
-                .desc
-                .menu_value(id as usize, (value.round() as usize).min(steps))
-                .unwrap_or_default(),
-        }
+        let index = id as usize;
+        let plain = if self.state.desc.menu_steps(index) == 0 {
+            value
+        } else {
+            value.round()
+        };
+        self.state.desc.params[index]
+            .normalize_host_value(plain)
+            .unwrap_or_default()
     }
 }
 
@@ -372,11 +372,8 @@ mod tests {
         const MENU: Menu = Menu::with_selector(&["Low", "Mid", "High"], |x, _| {
             usize::from(x >= 0.8) + usize::from(x >= 0.9)
         });
-        const DESC: Metadata = Metadata::stereo(
-            "Example",
-            "rsexam",
-            &[Parameter::new("Mode", 0.0).menu(MENU)],
-        );
+        const DESC: Metadata =
+            Metadata::stereo("Example", &[Parameter::new("Mode", 0.0).menu(MENU)]);
         let controller = Controller::new(&DESC);
         assert_eq!(controller.plain(0, 0.5), 0.0);
         let mid = controller.normalized(0, 1.0);
@@ -391,7 +388,8 @@ mod tests {
             for i in 0..desc.params.len() {
                 let steps = desc.menu_steps(i);
                 if steps == 0 {
-                    assert_eq!(controller.normalized(i as u32, 0.25), 0.25);
+                    let plain = controller.plain(i as u32, 0.25);
+                    assert!((controller.normalized(i as u32, plain) - 0.25).abs() < 1e-12);
                     continue;
                 }
                 for index in 0..=steps {

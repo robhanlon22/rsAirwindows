@@ -1,4 +1,4 @@
 use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata =
-    Metadata::stereo("PurestWarm3", "rspuwo", &[Parameter::new("Asym", 0.5)]);
+    Metadata::stereo("PurestWarm3", &[Parameter::percent("Asymmetry", 0.5)]);

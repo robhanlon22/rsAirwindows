@@ -1,4 +1,3 @@
 use airwindows_dsp::{Metadata, Parameter};
 
-pub(super) const METADATA: Metadata =
-    Metadata::stereo("Tube", "rstube", &[Parameter::new("TUBE", 0.0)]);
+pub(super) const METADATA: Metadata = Metadata::stereo("Tube", &[Parameter::percent("Tube", 0.0)]);

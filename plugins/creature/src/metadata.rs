@@ -2,10 +2,9 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Creature",
-    "rscrea",
     &[
-        Parameter::new("Drive", 0.26),
-        Parameter::new("Depth", 0.26),
-        Parameter::new("Inv/Wet", 1.0),
+        Parameter::percent("Drive", 0.26),
+        Parameter::percent("Depth", 0.26),
+        Parameter::new("Invert/Dry/Wet", 1.0).bipolar_percent(),
     ],
 );

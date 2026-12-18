@@ -4,12 +4,9 @@ pub(super) const MODES: Menu = Menu::new(&["Neve", "API", "SSL"]);
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Channel8",
-    "rscha8",
     &[
         Parameter::new("Console Type", 0.0).menu(MODES),
-        Parameter::new("Drive", 0.0)
-            .curve(|x| (x * 200.0).trunc())
-            .unit("%"),
-        Parameter::new("Output", 1.0),
+        Parameter::new("Drive", 0.0).linear(0.0, 200.0).unit("%"),
+        Parameter::new("Output", 1.0).decibels(),
     ],
 );

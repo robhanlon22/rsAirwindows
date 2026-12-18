@@ -2,12 +2,12 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "DubSub2",
-    "rsdbsc",
     &[
-        Parameter::new("HeadBmp", 0.5),
-        Parameter::new("HeadFrq", 0.5)
+        Parameter::percent("Head Bump", 0.5),
+        Parameter::new("Head Bump Frequency", 0.5)
+            .short("Bump Freq")
             .curve(|x| x * x * 175.0 + 25.0)
             .unit("Hz"),
-        Parameter::new("Dry/Wet", 0.5),
+        Parameter::percent("Dry/Wet", 0.5),
     ],
 );

@@ -1,4 +1,4 @@
-//! State format v1. A six-byte effect ID and count precede little-endian
+//! State format v2. An eight-byte effect key and count precede little-endian
 //! normalized Float32 controls in catalog order, followed by bypass.
 use crate::{Main, controls::Bank};
 use airwindows_dsp::Metadata;
@@ -12,11 +12,11 @@ use clack_plugin::{
 };
 use std::io::{self, Read, Write};
 
-fn header(desc: &Metadata) -> [u8; 14] {
-    let mut bytes = [0; 14];
-    bytes[..4].copy_from_slice(b"rsC1");
-    bytes[4..10].copy_from_slice(desc.id.as_bytes());
-    bytes[10..].copy_from_slice(&(desc.params.len() as u32 + 1).to_le_bytes());
+fn header(desc: &Metadata) -> [u8; 16] {
+    let mut bytes = [0; 16];
+    bytes[..4].copy_from_slice(b"rsC2");
+    bytes[4..12].copy_from_slice(&desc.key);
+    bytes[12..].copy_from_slice(&(desc.params.len() as u32 + 1).to_le_bytes());
     bytes
 }
 
@@ -29,7 +29,7 @@ fn save(desc: &Metadata, bank: &Bank, mut out: impl Write) -> io::Result<()> {
 }
 
 fn load(desc: &Metadata, spare: &Bank, mut input: impl Read) -> io::Result<()> {
-    let mut bytes = [0; 14];
+    let mut bytes = [0; 16];
     input.read_exact(&mut bytes)?;
     if bytes != header(desc) {
         return Err(io::Error::new(

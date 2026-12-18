@@ -5,12 +5,17 @@ pub(super) const DEFAULT_VOICING: f32 = 0.618;
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "OneCornerClip",
-    "rscorn",
     &[
-        Parameter::new("Input", UNITY).linear(-12.0, 24.0),
-        Parameter::new("Pos Thr", 0.966).decibels(),
-        Parameter::new("Neg Thr", 0.966).decibels(),
-        Parameter::new("Voicing", DEFAULT_VOICING),
-        Parameter::new("Dry/Wet", 1.0),
+        Parameter::new("Input Gain", UNITY)
+            .linear(-12.0, 24.0)
+            .unit("dB"),
+        Parameter::new("Positive Threshold", 0.966)
+            .short("Pos Threshold")
+            .decibels(),
+        Parameter::new("Negative Threshold", 0.966)
+            .short("Neg Threshold")
+            .decibels(),
+        Parameter::percent("Voicing", DEFAULT_VOICING),
+        Parameter::percent("Dry/Wet", 1.0),
     ],
 );

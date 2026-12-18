@@ -55,8 +55,7 @@ fn index_of(desc: &Metadata, id: ClapId) -> Option<usize> {
 }
 
 fn plain(desc: &Metadata, i: usize, value: f64) -> f64 {
-    desc.menu_index(i, value)
-        .map_or(value, |choice| choice as f64)
+    desc.params.get(i).map_or(value, |p| p.host_value(value))
 }
 
 fn normalized(desc: &Metadata, i: usize, value: f64) -> Option<f32> {
@@ -66,11 +65,9 @@ fn normalized(desc: &Metadata, i: usize, value: f64) -> Option<f32> {
     if i == desc.params.len() {
         return Some(f32::from(value >= 1.));
     }
-    let steps = desc.menu_steps(i);
-    if steps == 0 {
-        return Some(value.clamp(0., 1.) as f32);
-    }
-    desc.menu_value(i, (value as usize).min(steps))
+    desc.params
+        .get(i)?
+        .normalize_host_value(value)
         .map(|v| v as f32)
 }
 
@@ -105,9 +102,9 @@ impl PluginMainThreadParams for Main<'_> {
         if desc.setup_parameter() != Some(i) {
             flags |= ParamInfoFlags::IS_AUTOMATABLE;
         }
-        let (id, name, max_value, default_value) = if i == desc.params.len() {
+        let (id, name, min_value, max_value, default_value) = if i == desc.params.len() {
             flags |= ParamInfoFlags::IS_BYPASS | ParamInfoFlags::IS_STEPPED;
-            (BYPASS, "Bypass", 1., 0.)
+            (BYPASS, "Bypass", 0., 1., 0.)
         } else if let Some(param) = desc.params.get(i) {
             let steps = desc.menu_steps(i);
             if steps != 0 {
@@ -116,8 +113,9 @@ impl PluginMainThreadParams for Main<'_> {
             (
                 ClapId::new(index),
                 param.name,
-                steps.max(1) as f64,
-                plain(desc, i, f64::from(param.default)),
+                param.host_value(0.),
+                param.host_value(1.),
+                param.host_value(f64::from(param.default)),
             )
         } else {
             return;
@@ -128,7 +126,7 @@ impl PluginMainThreadParams for Main<'_> {
             module: b"",
             flags,
             cookie: Cookie::empty(),
-            min_value: 0.,
+            min_value,
             max_value,
             default_value,
         });
@@ -159,8 +157,9 @@ impl PluginMainThreadParams for Main<'_> {
             return Err(fmt::Error);
         }
         writer.write_str(&text)?;
-        if !unit.is_empty() && unit.len() < writer.remaining_len() {
-            write!(writer, " {unit}")?;
+        let separator = desc.unit_separator(i);
+        if !unit.is_empty() && separator.len() + unit.len() <= writer.remaining_len() {
+            write!(writer, "{separator}{unit}")?;
         }
         Ok(())
     }

@@ -2,14 +2,13 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Dubly2",
-    "rsdblz",
     &[
-        Parameter::new("EncAmnt", 0.5),
-        Parameter::new("EncFreq", 0.5),
-        Parameter::new("TapeDrv", 0.0),
-        Parameter::new("DecAmnt", 0.5),
-        Parameter::new("DecFreq", 0.5),
-        Parameter::new("Out Pad", 0.0),
-        Parameter::new("Dry/Wet", 1.0),
+        Parameter::percent("Encode Amount", 0.5),
+        Parameter::percent("Encode Frequency", 0.5).short("Encode Freq"),
+        Parameter::percent("Tape Drive", 0.0),
+        Parameter::percent("Decode Amount", 0.5),
+        Parameter::percent("Decode Frequency", 0.5).short("Decode Freq"),
+        Parameter::percent("Output Pad", 0.0),
+        Parameter::percent("Dry/Wet", 1.0),
     ],
 );

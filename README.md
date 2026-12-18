@@ -111,8 +111,8 @@ a low monitoring level when adding drive.
 | Plug-in | Based on | What to try |
 | --- | --- | --- |
 | [rsClipOnly3Mod](plugins/clip_only3_mod/src/lib.rs) | ClipOnly3 | Play a drum loop and turn on **Moving Ceiling** to lower the clipping threshold on fast transitions. |
-| [rsMadoggy](plugins/madoggy/src/lib.rs) | Mackity | Raise **In Trim** and lower **Out Pad** to match levels. Switch from **1202** (default) to **Original** to compare the bass response. |
-| [rsSlew4Mod](plugins/slew4_mod/src/lib.rs) | Slew4 | Try this oversampled version on hi-hats. Set **Compres** to 0.5, then to zero to hear the dry signal with the same delay. |
+| [rsMadoggy](plugins/madoggy/src/lib.rs) | Mackity | Raise **Input Trim** and lower **Output Pad** to match levels. Switch **Input Circuit** from **1202** (default) to **Mackity** to compare the bass response. |
+| [rsSlew4Mod](plugins/slew4_mod/src/lib.rs) | Slew4 | Try this oversampled version on hi-hats. Set **Slew Reduction** to 50%, then to zero to hear the dry signal with the same delay. |
 
 rsMadoggy’s **1202** input approximates the MS1202’s bass response from
 the circuit schematic. It hasn’t been measured against hardware. Stop
@@ -121,9 +121,18 @@ can update delay compensation.
 
 ## Session compatibility
 
-Keep the original plug-ins installed for sessions that use them. If you’re
-upgrading from an earlier Rust build, check the [upgrade notes](CHANGELOG.md#upgrading-a-session)
-for changes to timing, gain and automation.
+**All 570 plug-ins have new IDs.** Earlier rsAirwindows sessions and presets
+will not reconnect automatically. Render any tracks that need the older build
+before replacing it. Original Airwindows plug-ins can stay installed.
+
+Build into an empty directory if you still have old output, for example
+`cargo xtask package all rsPurestGain --out dist-new`. Quit the host,
+replace the old bundles and rescan. See the [upgrade notes](CHANGELOG.md#upgrading-a-session).
+
+The [manual](https://robhanlon22.github.io/rsAirwindows/) shows the names,
+defaults and units reported by each plug-in. A percentage describes control
+travel unless the control specifies a different reference. A bipolar
+percentage reads 0% at the center. A gain of 0 dB is unity and −∞ dB is silence.
 
 The [VST3 plug-ins](vst3/README.md#interface-and-state) report an infinite
 tail. Set an explicit export end time if your host normally waits for the

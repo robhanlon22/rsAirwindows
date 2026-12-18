@@ -8,7 +8,7 @@ use airwindows_dsp::{Kernel, Precision, noise};
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 use airwindows_dsp::noise::{Walk, WalkClock, smoothing_weights};
-const ALGORITHMS: [(i32, i32); 17] = [
+const ALGORITHMS: [(i32, i32); metadata::ALGORITHM.labels.len()] = [
     (1, 11),
     (2, 23),
     (3, 37),
@@ -60,7 +60,7 @@ impl Kernel<2> for State {
         let filter = f64::from(params[0]);
         let cutoff = (filter * 0.89 + 0.1).powf(3.0).min(1.0);
         let weights = smoothing_weights(1.0 - filter);
-        let (low, shape) = self.select_algorithm((f64::from(params[1]) * 16.9) as usize);
+        let (low, shape) = self.select_algorithm(metadata::ALGORITHM.index(params[1]));
         let trim = f64::from(low).sqrt();
         for (l, r) in left.iter_mut().zip(right) {
             let turn = self.clock.tick(&[170003, 17011, 1709, shape, low]);

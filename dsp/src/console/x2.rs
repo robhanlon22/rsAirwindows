@@ -44,6 +44,14 @@ impl TapeChannel {
     }
 }
 
+/// The final step is reached only at full clockwise travel.
+pub const INPUT_TRIM: crate::Menu =
+    crate::Menu::with_selector(&["0.5×", "1×", "2×", "4×", "8×"], |x, _| trim_index(x));
+
+fn trim_index(trim: f64) -> usize {
+    (trim * 4.0) as usize
+}
+
 #[derive(Debug)]
 pub struct TapeSettings {
     trim: f64,
@@ -54,7 +62,7 @@ pub struct TapeSettings {
 
 impl TapeSettings {
     fn new(trim: f64, more: f64, scale: f64) -> Self {
-        let gain = match (trim * 4.0) as i32 {
+        let gain = match trim_index(trim) {
             0 => 0.5,
             2 => 2.0,
             3 => 4.0,

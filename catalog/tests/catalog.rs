@@ -49,6 +49,8 @@ fn every_plugin_crate_is_registered() -> std::io::Result<()> {
 #[test]
 fn catalog_is_complete() {
     let mut ids = HashSet::new();
+    let mut keys = HashSet::new();
+    let mut subtypes = HashSet::new();
     let mut names = HashSet::new();
     let upstream: HashSet<_> = CATALOG
         .iter()
@@ -61,25 +63,32 @@ fn catalog_is_complete() {
         .filter_map(|d| {
             let parent = d.parent?;
             assert!(upstream.contains(parent), "missing parent of {}", d.name);
-            Some((d.name, d.id, parent))
+            Some((d.name, parent))
         })
         .collect();
     assert_eq!(
         variants,
         HashSet::from([
-            ("ClipOnly3Mod", "rsC3md", "ClipOnly3"),
-            ("Madoggy", "rsMdog", "Mackity"),
-            ("Slew4Mod", "rsS4md", "Slew4"),
+            ("ClipOnly3Mod", "ClipOnly3"),
+            ("Madoggy", "Mackity"),
+            ("Slew4Mod", "Slew4"),
         ])
     );
     assert_eq!(CATALOG.iter().filter(|d| d.mono).count(), 24);
     for d in CATALOG {
+        assert_eq!(d.id(), format!("rsAirwindows.{}", d.name));
         assert!(
-            d.id.starts_with("rs") && d.id.len() == 6 && d.id.is_ascii(),
+            ids.insert(d.id().to_ascii_lowercase()) && names.insert(d.name),
             "{}",
             d.name
         );
-        assert!(ids.insert(d.id) && names.insert(d.name), "{}", d.name);
+        assert!(keys.insert(d.key), "duplicate binary key for {}", d.name);
+        assert!(
+            subtypes.insert(d.au_subtype()),
+            "duplicate AU subtype for {}",
+            d.name
+        );
+        assert!(d.au_subtype().iter().all(u8::is_ascii_alphanumeric));
         for p in d.params {
             assert!(
                 !p.name.is_empty() && (0.0..=1.0).contains(&p.default),

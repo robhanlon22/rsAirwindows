@@ -1,14 +1,19 @@
 use airwindows_dsp::{Metadata, Parameter};
 
+pub(super) fn delay(x: f64) -> f64 {
+    x.powf(4.0) * 4790.0
+}
+
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "ADT",
-    "rsaadt",
     &[
-        Parameter::new("Headrm", 0.5).linear(0.0, 2.0),
-        Parameter::new("A Delay", 0.5),
-        Parameter::new("A Level", 0.5).linear(-1.0, 1.0),
-        Parameter::new("B Delay", 0.5),
-        Parameter::new("B Level", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Output", 0.5).linear(0.0, 2.0),
+        Parameter::new("Headroom", 0.5).linear(0.0, 1.272).unit("×"),
+        Parameter::new("Delay A", 0.5).curve(delay).unit("samples"),
+        Parameter::new("Level A", 0.5).linear(-50.0, 50.0).unit("%"),
+        Parameter::new("Delay B", 0.5).curve(delay).unit("samples"),
+        Parameter::new("Level B", 0.5).linear(-50.0, 50.0).unit("%"),
+        Parameter::new("Output", 0.5)
+            .curve(|x| (x * 200.0).min(100.0))
+            .unit("%"),
     ],
 );

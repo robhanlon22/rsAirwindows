@@ -16,12 +16,14 @@ See the [installation paths](../INSTALL.txt).
 ## Host behavior
 
 - One factory exposes one effect. For example, `rsPurestGain` has ID
-  `rs.com.airwindows.clap.PurestGain`. The host supplies the editor.
+  `rsAirwindows.PurestGain`. The host supplies the editor.
 - The main stereo ports accept in-place or separate buffers. Both ports
   use the same precision, 32-bit or 64-bit float, at 44.1 through 192 kHz.
   Mono processors keep independent histories for the two channels.
-- Continuous controls use 0 to 1. Menus use zero-based integer choices.
-  The catalog supplies their labels, scales and units. Control IDs follow
+- Linear controls report their plain range. For example, rsPurestGain’s Gain
+  accepts −40 to +40 dB. Nonlinear controls retain normalized travel from
+  0 to 1 and display the mapped value with its unit. Menus expose zero-based
+  integer choices. The catalog supplies their labels. Control IDs follow
   catalog order from zero, with `0x7fffffff` reserved for bypass.
 - Global parameter events take effect at their sample offsets. For several
   edits to one control at one offset, the last valid value wins. A control
@@ -31,7 +33,7 @@ See the [installation paths](../INSTALL.txt).
   The processor stays available during silence for tails and generators.
 - rsMadoggy’s Oversampling menu affects delay compensation. Editing it while
   active requests a host restart. The old setting and delay stay in use
-  until reactivation. Input defaults to 1202.
+  until reactivation. Input Circuit defaults to 1202.
 
 ## Implementation and verification
 
@@ -41,7 +43,7 @@ adapter. Each effect crate keeps its ban on unsafe code. The
 [audio processor](src/audio.rs) reserves audio and bypass storage at
 activation. It reads automation directly from the host’s event list.
 
-[State](src/state.rs) starts with `rsC1`, the six-byte effect ID and a
+[State](src/state.rs) starts with `rsC2`, the [eight-byte effect key](../dsp/src/identity.rs) and a
 little-endian 32-bit control count including bypass. The payload contains
 normalized little-endian Float32 values in order, then bypass. An incomplete
 or invalid load leaves the prior preset active. Complete changes reach the

@@ -1,16 +1,17 @@
-use airwindows_dsp::{Metadata, Parameter, clock};
+use airwindows_dsp::{Menu, Metadata, Parameter, clock};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "SoftClock3",
-    "rssfc3",
     &[
-        Parameter::new("Tempo", 0.2).curve(clock::tempo).unit("bpm"),
-        Parameter::new("Count", 0.2).menu(clock::COUNTS),
-        Parameter::new("Tuple", 0.2)
-            .curve(clock::subdivision)
-            .unit("th note"),
-        Parameter::new("Triplet", 0.0).curve(triplet),
-        Parameter::new("Flavor", 0.5),
+        Parameter::new("Tempo", 0.2).curve(clock::tempo).unit("BPM"),
+        Parameter::new("Pattern", 0.2).menu(clock::COUNTS),
+        Parameter::new("Subdivision", 0.2)
+            .curve(clock::pulses_per_beat)
+            .unit("pulses/beat"),
+        Parameter::new("Triplet", 0.0).menu(Menu::with_selector(&["Off", "On"], |x, _| {
+            triplet(x) as usize
+        })),
+        Parameter::percent("Flavor", 0.5),
     ],
 );
 

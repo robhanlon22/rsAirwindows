@@ -1,18 +1,23 @@
 use airwindows_dsp::{Menu, Metadata, Parameter};
 
-pub(super) const MODES: Menu =
-    Menu::new(&["Dark", "TenNines", "TPDFWde", "PaulWde", "NJAD", "Bypass"]);
+pub(super) const MODES: Menu = Menu::new(&[
+    "Dark",
+    "Ten Nines",
+    "TPDF Wide",
+    "Paul Wide",
+    "Not Just Another Dither",
+    "Bypass",
+]);
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Mastering2",
-    "rsmasu",
     &[
-        Parameter::new("Sidepas", 0.0),
-        Parameter::new("Glue", 0.0),
-        Parameter::new("Scope", 0.5),
-        Parameter::new("Skronk", 0.5),
-        Parameter::new("Girth", 0.5),
-        Parameter::new("Drive", 0.5),
+        Parameter::percent("Side Highpass", 0.0),
+        Parameter::percent("Glue", 0.0),
+        Parameter::percent("Scope", 0.5),
+        Parameter::percent("Skronk", 0.5),
+        Parameter::percent("Girth", 0.5),
+        Parameter::percent("Drive", 0.5),
         Parameter::new("Dither", 1.0).menu(MODES),
     ],
 )

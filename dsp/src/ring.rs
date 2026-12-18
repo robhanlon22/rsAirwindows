@@ -2,6 +2,11 @@
 use crate::noise;
 use std::f64::consts::TAU;
 
+/// Convert the carrier's radians per sample at the reference rate to hertz.
+pub fn frequency_hz(control: f64) -> f64 {
+    control.powf(5.0) * 44_100.0 / TAU
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Mix {
     soar: f64,

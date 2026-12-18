@@ -171,7 +171,7 @@ impl Run {
             } else {
                 "bundle"
             },
-            desc.id,
+            desc.id(),
             desc.mono,
             desc.params.len(),
             self.blocks

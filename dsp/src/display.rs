@@ -9,7 +9,16 @@ impl Metadata {
         self.params.get(index).map_or("", |param| param.unit)
     }
 
-    fn menu(&self, index: usize) -> Option<Menu> {
+    /// Separator between a readout and its unit in a single text field.
+    pub fn unit_separator(&self, index: usize) -> &'static str {
+        match self.unit(index) {
+            "" | "°" | "%" | "% of Nyquist" | ":1" | "×" => "",
+            _ => " ",
+        }
+    }
+
+    /// The named choices of a discrete parameter, in host index order.
+    pub fn menu(&self, index: usize) -> Option<Menu> {
         match self.params.get(index)?.scale {
             Scale::Menu(menu) if menu.labels.len() >= 2 => Some(menu),
             _ => None,
@@ -53,7 +62,14 @@ impl Metadata {
                 .to_owned();
         }
         let value = param.plain(x);
-        let mut text = format!("{value:.6}");
+        // Suppress Float32 roundoff such as 40.000001% at a 0.4 setting.
+        let precision = match param.unit {
+            "Hz" => 3,
+            "°" | "%" | "% of Nyquist" | "dB" | "kHz" | "ips" | "ms" | "min" | "samples"
+            | "semitones" | ":1" => 4,
+            _ => 6,
+        };
+        let mut text = format!("{value:.precision$}");
         text.truncate(text.trim_end_matches('0').trim_end_matches('.').len());
         if text == "-0" {
             return "0".into();
@@ -79,10 +95,41 @@ impl Metadata {
                 let value = text.parse::<f64>().ok()?;
                 (0.0..=1.0).contains(&value).then_some(value)
             }
+            Scale::Gain { maximum, exponent } => {
+                if text.eq_ignore_ascii_case("-inf") {
+                    return Some(0.0);
+                }
+                let value = text.parse::<f64>().ok()?;
+                if !value.is_finite() {
+                    return None;
+                }
+                if value > param.plain(1.0) {
+                    return self.rounded_endpoint(index, value, 1.0);
+                }
+                let x = (10.0_f64.powf(value / 20.0) / maximum).powf(1.0 / exponent);
+                (x > 0.0).then_some(x.min(1.0))
+            }
             Scale::Linear { .. } | Scale::Curve(_) => {
-                inverse(|x| param.plain(x), text.parse().ok()?)
+                let value = text.parse::<f64>().ok()?;
+                if !value.is_finite() {
+                    return None;
+                }
+                if value < param.plain(0.0) || value > param.plain(1.0) {
+                    let end = f64::from(value > param.plain(1.0));
+                    return self.rounded_endpoint(index, value, end);
+                }
+                if let Scale::Linear { min, span } = param.scale {
+                    return Some((value - min) / span);
+                }
+                inverse(|x| param.plain(x), value)
             }
         }
+    }
+
+    // A rounded endpoint can lie just outside the exact range. Accept
+    // that readout without silently clamping other out-of-range edits.
+    fn rounded_endpoint(&self, index: usize, value: f64, end: f64) -> Option<f64> {
+        (self.display(index, end).parse::<f64>().ok()? == value).then_some(end)
     }
 }
 
@@ -90,9 +137,6 @@ impl Metadata {
 // for display rather than maintain duplicate formulas. For quantized values
 // choose the center of the matching interval to survive conversion to f32.
 fn inverse(curve: impl Fn(f64) -> f64, value: f64) -> Option<f64> {
-    if !(curve(0.0) - 1.0e-9..=curve(1.0) + 1.0e-9).contains(&value) {
-        return None;
-    }
     let bound = |upper: bool| {
         let (mut lo, mut hi) = (0.0, 1.0);
         for _ in 0..52 {

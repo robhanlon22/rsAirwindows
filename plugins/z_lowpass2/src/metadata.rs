@@ -2,11 +2,12 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "ZLowpass2",
-    "rszloq",
     &[
-        Parameter::new("Input", 0.1),
-        Parameter::new("Freq", 0.5),
-        Parameter::new("Output", 1.0),
-        Parameter::new("Poles", 0.5),
+        Parameter::new("Input", 0.1).gain_db(10_000.0, 4.0),
+        Parameter::percent("Frequency", 0.5),
+        Parameter::new("Output", 1.0).gain_db(10.0, 1.0),
+        Parameter::new("Filter Depth", 0.5)
+            .curve(|x| 4.0 * x.powf(2.0))
+            .unit("stages"),
     ],
 );

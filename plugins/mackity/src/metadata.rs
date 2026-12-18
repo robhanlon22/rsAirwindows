@@ -1,10 +1,6 @@
-use airwindows_dsp::{Metadata, Parameter};
+use airwindows_dsp::{Metadata, Parameter, console::mackity::INPUT_TRIM};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Mackity",
-    "rsmkty",
-    &[
-        Parameter::new("In Trim", 0.1),
-        Parameter::new("Out Pad", 1.0),
-    ],
+    &[INPUT_TRIM, Parameter::new("Output Pad", 1.0).decibels()],
 );

@@ -9,7 +9,6 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 // Keep the original time mapping. The furthest center is 32668 samples
 // back, with a fractional contribution from the sample on either side.
-const TIME_SCALE: f64 = 32_701.0; // floor(65535 * 0.499)
 type Echoes = History<[f64; 2], 32_768>;
 
 #[derive(Debug, Default)]
@@ -71,7 +70,7 @@ impl Kernel<5> for State {
         right: &mut [f64],
     ) {
         let [time, a, b, c, d] = params.map(f64::from);
-        let span = TIME_SCALE * (time.powf(2.0) * 0.999);
+        let span = metadata::span(time);
         let taps = [
             Tap::new(span, d),
             Tap::new(span * 0.75, c),

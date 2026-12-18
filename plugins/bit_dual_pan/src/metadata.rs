@@ -1,12 +1,11 @@
-use airwindows_dsp::{Metadata, Parameter};
+use airwindows_dsp::{Metadata, Parameter, bit_shift};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "BitDualPan",
-    "rsbitd",
     &[
-        Parameter::new("L Vol", 0.5),
-        Parameter::new("L Pan", 0.0),
-        Parameter::new("R Vol", 0.5),
-        Parameter::new("R Pan", 1.0),
+        bit_shift::volume("Left Volume"),
+        Parameter::new("Left Pan", 0.0).bipolar_percent(),
+        bit_shift::volume("Right Volume"),
+        Parameter::new("Right Pan", 1.0).bipolar_percent(),
     ],
 );

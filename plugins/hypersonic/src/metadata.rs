@@ -1,3 +1,3 @@
 use airwindows_dsp::Metadata;
 
-pub(super) const METADATA: Metadata = Metadata::stereo("Hypersonic", "rshypr", &[]);
+pub(super) const METADATA: Metadata = Metadata::stereo("Hypersonic", &[]);

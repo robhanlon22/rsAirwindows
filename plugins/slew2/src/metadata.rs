@@ -1,4 +1,4 @@
 use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata =
-    Metadata::stereo("Slew2", "rsslw2", &[Parameter::new("Clamping", 0.0)]);
+    Metadata::stereo("Slew2", &[Parameter::percent("Clamping", 0.0)]);

@@ -33,7 +33,10 @@ const delays = changing
   : e.setupLatency;
 const samples = e.latency[0].samples;
 const routing = e.base.startsWith('Console8');
-const value = (text: string) => (text === '-inf' ? '−∞' : text.replace(/^-/, '−'));
+function value(text: string, p: Entry['params'][number]) {
+  const number = text === '-inf' ? '−∞' : text.replace(/^-/, '−');
+  return number + p.separator + p.unit;
+}
 ---
 
 <Manual title={e.plugin} description={e.summary} section="Directory">
@@ -108,19 +111,14 @@ const value = (text: string) => (text === '-inf' ? '−∞' : text.replace(/^-/,
               <tbody>
                 {e.params.map((p) => (
                   <tr>
-                    <th scope="row">
-                      {p.name}
-                      {p.unit && p.name.split(' ').at(-1) !== p.unit && (
-                        <small>{' ' + p.unit}</small>
-                      )}
-                    </th>
-                    <td>{value(p.display)}</td>
+                    <th scope="row">{p.name}</th>
+                    <td>{value(p.display, p)}</td>
                     <td>
                       {p.options.length ? (
                         p.options.join(' · ')
                       ) : (
                         <>
-                          {value(p.min)} <span>to</span> {value(p.max)}
+                          {value(p.min, p)} <span>to</span> {value(p.max, p)}
                         </>
                       )}
                     </td>
@@ -145,8 +143,8 @@ const value = (text: string) => (text === '-inf' ? '−∞' : text.replace(/^-/,
               <dt>CLAP / VST3</dt>
               <dd>{e.mono ? 'Independent L/R' : 'Stereo'}</dd>
             </div>
-            <div>
-              <dt>Catalog ID</dt>
+            <div class="identity">
+              <dt>CLAP ID</dt>
               <dd>
                 <code>{e.id}</code>
               </dd>

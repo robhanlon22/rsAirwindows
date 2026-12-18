@@ -2,7 +2,7 @@
 //! The sequence of random draws is part of each processor's sound.
 
 /// The same two quantization settings are used by the dither processors.
-pub const RESOLUTIONS: crate::Menu = crate::Menu::new(&["CD 16", "HD 24"]);
+pub const RESOLUTIONS: crate::Menu = crate::Menu::new(&["16-bit", "24-bit"]);
 
 /// Stereo state shared by the standard paths. Specialized effects also draw
 /// from the individual channels for modulation or noise shaping.

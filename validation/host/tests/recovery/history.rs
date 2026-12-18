@@ -64,7 +64,7 @@ fn console_filter(host: &mut Offline<'_>, edits: &[(&str, f32)], prime: f64) {
 }
 
 fn console_tape(host: &mut Offline<'_>) {
-    let edits = [("More", 1.), ("Trim", 1.)];
+    let edits = [("Tape Drive", 1.), ("Trim", 1.)];
     let on = settings(host.desc, &edits);
     // Move the read head back to the stored sample. Match the ramp and noise
     // state in the reference by repeating the test with a silent lead-in.
@@ -87,7 +87,7 @@ fn linked_console_detector(host: &mut Offline<'_>) {
     let name = host.desc.name;
     let channel = name == "ConsoleX2Channel";
     let (level, blocks) = if channel { (0.25, 16) } else { (0.75, 4) };
-    let mut edits = vec![("Thresh", 0.25)];
+    let mut edits = vec![("Threshold", 0.25)];
     if channel {
         edits.push(("Attack", 0.875));
     }
@@ -156,10 +156,10 @@ fn quiet_console_stages_retire_even_with_one_frame_returns() {
                     console_filter(
                         host,
                         &[
-                            ("CrossFd", 1.),
-                            ("Bs Freq", 0.),
+                            ("EQ Blend", 1.),
+                            ("Bass Frequency", 0.),
                             ("Bass", 1.),
-                            ("BsCrush", amount),
+                            ("Bass Crush", amount),
                         ],
                         0.125,
                     );

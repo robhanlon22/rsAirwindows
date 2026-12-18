@@ -3,7 +3,6 @@
 use crate::{check_directory, conflict, existing};
 use airwindows_catalog::vst3_binary;
 use airwindows_dsp::Metadata;
-use object::{NameOrOrdinal, Object};
 use std::{
     fs::{self, File},
     io::{self, Error},
@@ -69,18 +68,9 @@ fn matches_effect(data: &[u8], format: &str, desc: &Metadata) -> io::Result<bool
         _ => return Ok(false),
     };
     let image = object::File::parse(data).map_err(Error::other)?;
-    let mut names = Vec::new();
-    for export in image.exports().map_err(Error::other)? {
-        let export = export.map_err(Error::other)?;
-        let NameOrOrdinal::Name(name) = export.name() else {
-            return Ok(false);
-        };
-        names.push(std::str::from_utf8(name).map_err(Error::other)?.to_owned());
-    }
-    names.sort_unstable();
+    let names = crate::export_names(&image)?;
     Ok(names == expected
-        && [desc.id, desc.name].into_iter().all(|text| {
-            data.windows(text.len())
-                .any(|window| window == text.as_bytes())
-        }))
+        && [desc.key.as_slice(), desc.name.as_bytes()]
+            .into_iter()
+            .all(|bytes| data.windows(bytes.len()).any(|window| window == bytes)))
 }

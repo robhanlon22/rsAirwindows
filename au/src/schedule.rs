@@ -53,11 +53,12 @@ pub(super) unsafe extern "C" fn parameters(unit: &Plugin, events: *const Event, 
                 return Err(au::kAudioUnitErr_InvalidParameterValue);
             }
         }
-        unit.controls.schedule(
-            events
-                .iter()
-                .map(|event| (event.id, event.offset, event.value.clamp(0.0, 1.0))),
-        )
+        // IDs and values are validated above. Use the same indexed scale
+        // as AudioUnitSetParameter for immediate and deferred menu changes.
+        unit.controls.schedule(events.iter().map(|event| {
+            let normalized = unit.normalized_parameter(event.id as usize, event.value);
+            (event.id, event.offset, normalized.unwrap_or_default())
+        }))
     })
 }
 
@@ -85,6 +86,31 @@ mod tests {
     use super::*;
     use crate::Status;
     use std::sync::atomic::Ordering::Relaxed;
+
+    #[test]
+    fn scheduled_menu_indices_match_direct_edits_without_allocating() -> Status {
+        let unit = crate::fixtures::unit(&airwindows_validation::fixtures::STEPPED);
+        unit.setup.borrow_mut().max_frames = 8;
+        unit.initialize()?;
+        let value = || f32::from_bits(unit.controls.params[0].load(Relaxed));
+        assert_eq!(crate::set_parameter(&unit, 0, 0, 0, 1.0, 0), 0);
+        let first = value();
+        assert_eq!(crate::set_parameter(&unit, 0, 0, 0, 2.0, 0), 0);
+        let second = value();
+        assert_ne!(first, second);
+        let activity = allocation_counter::measure(|| {
+            assert_eq!(submit(&unit, &[event(0, 1.0), event(5, 2.0)]), 0);
+        });
+        assert_eq!(activity, allocation_counter::AllocationInfo::default());
+        assert_eq!(value(), first);
+        unit.kernel
+            .borrow_mut()
+            .as_mut()
+            .expect("initialized")
+            .process(&unit.controls, 44_100.0, 8)?;
+        assert_eq!(value(), second);
+        Ok(())
+    }
 
     #[test]
     fn scheduled_events_use_host_order_for_equal_offsets_and_reject_partial_batches() -> Status {

@@ -1,18 +1,30 @@
 # Fix provenance
 
-[Browse the 320 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 325 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
-Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #119](https://github.com/robhanlon22/rsAirwindows/pull/119). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
+Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #120](https://github.com/robhanlon22/rsAirwindows/pull/120). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 176 | The failure mechanism appears in the inherited algorithm or implementation. |
-| Port (P) | 64 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
-| Port · development (D) | 62 | Intermediate revisions introduced fifty-one processor errors, one empty-block error, two control conversion errors, two host errors and six tooling errors. |
-| Intentional (I) | 18 | Selected changes to sound, timing, identity or compatibility. |
+| Upstream (U) | 178 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Port (P) | 65 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
+| Port · development (D) | 63 | Intermediate revisions introduced fifty-one processor errors, one empty-block error, two control conversion errors, three host errors and six tooling errors. |
+| Intentional (I) | 19 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **302 defect families**. The 126 port findings span 55 processor changes, 14 shared API issues, 33 host integration issues and 24 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **306 defect families**. The 128 port findings span 55 processor changes, 14 shared API issues, 34 host integration issues and 25 build or validation issues. The upstream and fork counts cover different kinds of work.
+
+## Native IDs and controls
+
+The [tested revision](https://github.com/robhanlon22/rsAirwindows/commit/d1e52c1d675ec1e63a7eb96a8b5868fe2e7e79b7) includes the control metadata and adapter changes. See the [render and installation checks](../VALIDATION.md#native-ids-and-control-readouts).
+
+- I002 now covers the [name-derived identifiers](../dsp/src/identity.rs). I019 records the new control scales and labels. The [catalog tests](../catalog/tests/display.rs) check distinct names, menu choices, automation and text edits.
+- U177 covers duplicate names for independent controls in six effects. U178 covers values shown outside the range used by the processor. ADT caps Output at unity and Biquad2 floors Q at one.
+- D014 originally covered a SampleUndelay issue found during development. The same missing Float32 conversion was present in the [PitchNasty](https://github.com/robhanlon22/rsAirwindows/blob/f64e05ebeba59646d7c95063b74ad0b915de0908/plugins/pitch_nasty/src/metadata.rs) and [BitShiftGain](https://github.com/robhanlon22/rsAirwindows/blob/f64e05ebeba59646d7c95063b74ad0b915de0908/plugins/bit_shift_gain/src/metadata.rs) readouts through #119. The family counts once.
+- P065 covers [misaligned Mach-O string tables](../packaging/src/bundle.rs) in test libraries and staged plug-ins. The [Rust toolchain issue](https://github.com/rust-lang/rust/issues/157750) surfaced when adding the AU menu strings. The build leaves stripping to Apple’s tool on the staged file.
+- D063 records a failure during the indexed AU menu change. The [scheduling test](../au/src/schedule.rs) compares two intermediate choices against direct edits and checks for allocations.
+
+## Cross-platform builds and CLAP
 
 The [precision test](host/src/lib.rs) extends P008. The CLAP verifier misclassified Float32 subnormals after widening to Float64. This caused false mismatches in AngleFilter, Slew4Mod and SubsOnly. The processor output was correct.
 
@@ -31,7 +43,7 @@ Each ID groups one mechanism across effects. For example, twelve reverbs advance
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 176 upstream findings, 157 map to a C++ correction. The other 19 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 178 upstream findings, 157 map to a C++ correction. The other 21 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 

@@ -9,8 +9,14 @@ pub fn filter_type(x: f64) -> f64 {
     (x * 3.999 + 1e-05).ceil()
 }
 
-pub fn frequency(x: f64) -> f64 {
-    x * x * x * 0.9999 + 0.0001
+pub const FILTER_TYPES: crate::Menu =
+    crate::Menu::with_selector(&["Lowpass", "Highpass", "Bandpass", "Notch"], |x, _| {
+        filter_type(x) as usize - 1
+    });
+
+/// The cutoff tracks the sample rate, with a floor at 0.01% of that rate.
+pub fn percent_nyquist(x: f64) -> f64 {
+    ((x * x * x * 0.9999 + 0.0001) * 0.499).max(0.0001) * 200.0
 }
 
 pub fn resonance(x: f64) -> f64 {

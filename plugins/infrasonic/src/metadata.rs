@@ -1,3 +1,3 @@
 use airwindows_dsp::Metadata;
 
-pub(super) const METADATA: Metadata = Metadata::stereo("Infrasonic", "rsinfr", &[]);
+pub(super) const METADATA: Metadata = Metadata::stereo("Infrasonic", &[]);

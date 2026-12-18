@@ -2,16 +2,15 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "MidBump",
-    "rsmidb",
     &[
-        Parameter::new("High", 0.0),
-        Parameter::new("HighF", 0.5),
-        Parameter::new("HighQ", 0.5),
-        Parameter::new("Mid", 0.0),
-        Parameter::new("MidF", 0.5),
-        Parameter::new("MidQ", 0.5),
-        Parameter::new("Low", 0.0),
-        Parameter::new("LowF", 0.5),
-        Parameter::new("LowQ", 0.5),
+        Parameter::percent("High", 0.0),
+        Parameter::percent("High Frequency", 0.5),
+        Parameter::percent("High Q", 0.5),
+        Parameter::percent("Mid", 0.0),
+        Parameter::percent("Mid Frequency", 0.5),
+        Parameter::percent("Mid Q", 0.5),
+        Parameter::percent("Low", 0.0),
+        Parameter::percent("Low Frequency", 0.5),
+        Parameter::percent("Low Q", 0.5),
     ],
 );

@@ -59,7 +59,7 @@ fn triplet_display_round_trip_preserves_pulse_timing() {
     for x in [0.0, edge.next_down(), edge, edge.next_up(), 0.4, 1.0] {
         let audio = render(x);
         let label = clock.display(3, f64::from(x));
-        assert_eq!(label, if audio == swung { "1" } else { "0" });
+        assert_eq!(label, if audio == swung { "On" } else { "Off" });
         let restored = clock.parse_display(3, &label).unwrap() as f32;
         assert!(
             audio == render(restored),

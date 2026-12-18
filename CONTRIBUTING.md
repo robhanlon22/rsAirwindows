@@ -8,7 +8,7 @@ Run `cargo xtask` to list the [workspace tasks](xtask/src/main.rs). The runner u
 
 All crates inherit Rust 2024 and the [workspace lints](Cargo.toml), adapted from [BeautifulRust](https://github.com/morganlinton/BeautifulRust). Keep conversions that deliberately round or quantize a signal explicit. For an intentional exception, use a narrowly scoped `#[expect(..., reason = "...")]` and explain the behavior being preserved.
 
-1. Find the processor in [plugins/](plugins/). Keep the existing ID, parameter order and defaults stable for saved sessions. Put shared algorithms in [airwindows-dsp](dsp/src/lib.rs) and host-specific behavior in the adapter that owns it.
+1. Find the processor in [plugins/](plugins/). Keep the canonical name, control order, defaults and host ranges stable when editing labels. Put shared algorithms in [airwindows-dsp](dsp/src/lib.rs) and host-specific behavior in the adapter that owns it.
 2. Keep memory allocation out of rendering. Retain each effect's state across blocks and reuse its storage on reset. Avoid changing operation order or rounding without measuring both output precisions.
 3. Cover any behavior change with a regression test. For an intentional change from the pinned sources, document the failing case and compare it with the original using the [validation harness](validation/README.md).
 4. Run the [local checks](#local-checks). Build with `cargo xtask package all <Name>` and compare the native plug-ins with `cargo xtask verify all <Name>`.
@@ -34,7 +34,7 @@ Record a [Rust baseline](validation/README.md#comparing-rust-revisions) before c
 Use [PurestGain](plugins/purest_gain/) as a template. The effect owns its signal chain. The catalog and the plug-in compile the same small metadata module. Reading the catalog never constructs a processor.
 
 1. Create `plugins/<stem>/` using snake case for the directory (`purest_gain`) and hyphens for the package name (`rs-purest-gain`). Copy the [manifest](plugins/purest_gain/Cargo.toml) and set the package name. The library is a `cdylib` with optional `au`, `clap` and `vst3` features.
-2. In [src/metadata.rs](plugins/purest_gain/src/metadata.rs), define `METADATA` with the canonical upstream name, a unique six-byte ID, ordered controls and latency. Keep any display and menu selectors here so the kernel and every adapter use the same mappings. `Metadata::plugin_name()` adds the `rs` prefix.
+2. In [src/metadata.rs](plugins/purest_gain/src/metadata.rs), define `METADATA` with the canonical upstream name, ordered controls and latency. Keep any display and menu selectors here so the kernel and every adapter use the same mappings. `Metadata::plugin_name()` adds the `rs` prefix.
 3. In [src/lib.rs](plugins/purest_gain/src/lib.rs), declare the plug-in once with [`airwindows_dsp::plugin!`](dsp/src/descriptor.rs). Pass `stereo` for `Kernel<N>` or `mono` for `MonoKernel<N>`, the kernel type and the metadata. A mono AU runs one kernel. Its CLAP, VST3 and direct reference each run two independent kernels, one per channel. [SampleUndelay](plugins/sample_undelay/src/lib.rs) shows how to use `Dual` for a stereo host with a one-channel kernel.
 4. Register the metadata module by path in the [catalog](catalog/src/lib.rs). Add the module name once in `catalog!(...)`. Each entry uses that name for the crate directory and reads `METADATA` from the same module. Preserve the existing order. The catalog depends only on `airwindows-dsp`.
 5. Update the [catalog completeness test](catalog/tests/catalog.rs) and [document the effect](#update-the-plug-in-manual). For a port whose only reference is MacAU, add its upstream name to [the AU reference list](validation/au-only.txt). A stereo port may also need a MacAU reference. Run `cargo check -p rs-purest-gain --lib` with the new package name to update `Cargo.lock` before the locked checks.
@@ -53,13 +53,29 @@ Append fork variants after the upstream entries and use `.variant_of("Parent")` 
 
 Use `.with_latency(samples)` for fixed latency and `.with_rate_dependent_latency` for sample-rate changes. A non-automatable menu that changes the delay can use `.with_setup_latency`, as in [Madoggy](plugins/madoggy/src/metadata.rs). Use the kernel’s menu selector to compute the delay. The adapters reserve dry history at setup. CLAP requests reactivation to change the delay. Test any new latency through every adapter, including a bypass change partway through a block. For the standard dither paths, use `noise::Stereo::input` before processing and `output` or `output_decorrelated` afterward. Keep any processor-specific noise draws in their original order.
 
+## Plug-in identity
+
+Pass the case-sensitive effect name to `Metadata::stereo` or `Metadata::mono`.
+For `PurestGain` this gives the host name `rsPurestGain` and catalog and CLAP ID
+`rsAirwindows.PurestGain`. The [identity module](dsp/src/identity.rs) computes
+FNV-1a 64 over the qualified ID at compile time and stores the key in big-endian
+order. VST3 prefixes that key with a processor or controller tag. Only AU
+needs a four-character subtype, the last four base-36 digits of the key.
+Each macOS bundle appends `.au`, `.clap` or `.vst3` to the qualified ID.
+
+Run [catalog tests](catalog/tests/catalog.rs) to catch duplicate names, keys
+and subtypes. Changing a canonical name changes every format’s identity.
+Changing a control label leaves identity and automation order alone.
+
 ## Declaring controls
 
-Keep the label, normalized default, unit and scale together in the effect. A plain `Parameter::new` displays a unitless normalized value. All adapters read the same parameter metadata. Avoid branching on an effect name or a catalog position in shared code.
+Keep each label, normalized default, unit and scale in the effect’s metadata. All adapters and the manual read that definition. Avoid branching on an effect name or a catalog position in shared code.
 
-- Use `.linear(min, max)` for an increasing range. [PurestGain](plugins/purest_gain/src/lib.rs) uses `GAIN.plain(x)` in the kernel to reuse its declared dB range. Use `.decibels()` when the normalized value is an amplitude and zero means silence.
+- Give every control a distinct name, including the band or channel where useful. Add `.short("…")` for a compact VST3 title of at most 16 characters. Both names must be unique within the effect.
+- Use `Parameter::percent("Drive", 0.5)` for 0–100% of knob travel and `.bipolar_percent()` for −100% to 100%. Prefer calibrated units when the DSP supports them. A cutoff that depends on sample rate may call for a percentage of Nyquist. Leave a ratio or Q unitless when appropriate.
+- Use `.linear(min, max)` for an increasing range. [PurestGain](plugins/purest_gain/src/lib.rs) uses `GAIN.plain(x)` in the kernel to reuse its declared dB range. Use `.decibels()` when the normalized value is an amplitude and zero means silence. Use `.gain_db(maximum, exponent)` for gain equal to `maximum * x.powf(exponent)`.
 - Use `.curve(function)` for a monotone nonlinear or stepped readout. The text parser inverts the curve, choosing the center of a step when several values have the same label. [SampleUndelay](plugins/sample_undelay/src/lib.rs) shares its rounding functions between readouts and DSP. Preserve the original arithmetic order and precision when a processor uses a different intermediate representation.
-- Declare a `const` menu and pass it to `.menu(...)`. Select the mode in the kernel with the same menu's `.index(control)`, as in [EveryConsole](plugins/every_console/src/lib.rs). `Menu::new` uses the original VST bins. `Menu::indexed` rounds a one-based Float32 index. `Menu::with_selector` supports other thresholds. Each entry needs a distinct, nonempty label. Custom selectors must visit every choice in order as the control increases. Use `Metadata::menu_value` for the reverse mapping. With uneven thresholds, dividing a choice by the number of steps can select a different entry.
+- Declare a `const` menu and pass it to `.menu(...)`. Select the mode in the kernel with the same menu's `.index(control)`, as in [EveryConsole](plugins/every_console/src/lib.rs). `Menu::new` uses the original VST bins. `Menu::indexed` rounds a one-based Float32 index. `Menu::with_selector` supports other thresholds. Each entry needs a distinct, nonempty label. Custom selectors must visit every choice in order as the control increases. Use `Metadata::menu_value` for the reverse mapping. Verify each evenly spaced VST3 step selects the intended choice. AU and CLAP pass whole-number indices. Keep normalized values inside processors and presets.
 
 Run `cargo test --locked -p airwindows-catalog --test display` for catalog round trips. Cover unusual transitions at adjacent Float32 values and check that typing the displayed value preserves the audible setting.
 

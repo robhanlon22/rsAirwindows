@@ -1,9 +1,6 @@
 use airwindows_dsp::{Menu, Metadata, Parameter};
 
-pub(super) const MODES: Menu = Menu::new(&["Reso A", "Reso B", "Reso C", "Reso D", "Reso E"]);
+pub(super) const MODES: Menu = Menu::new(&["3.196", "1.101", "0.707", "0.561", "0.506"]);
 
-pub(super) const METADATA: Metadata = Metadata::stereo(
-    "UltrasonX",
-    "rsultx",
-    &[Parameter::new("Q", 0.5).menu(MODES)],
-);
+pub(super) const METADATA: Metadata =
+    Metadata::stereo("UltrasonX", &[Parameter::new("Q", 0.5).menu(MODES)]);

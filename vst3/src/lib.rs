@@ -61,12 +61,13 @@ enum Role {
 
 impl Role {
     fn bytes(self, desc: &Metadata) -> [u8; 16] {
-        let mut id = match self {
-            Self::Processor => *b"rs____.audioProc",
-            Self::Controller => *b"rs____.paramCtrl",
+        let role = match self {
+            Self::Processor => b"rsAWproc",
+            Self::Controller => b"rsAWctrl",
         };
-        // Metadata construction verifies the six-byte rs-prefixed fourCC.
-        id[..6].copy_from_slice(desc.id.as_bytes());
+        let mut id = [0; 16];
+        id[..8].copy_from_slice(role);
+        id[8..].copy_from_slice(&desc.key);
         id
     }
 
@@ -270,11 +271,10 @@ mod tests {
     fn stable_prefix_and_unique_classes() {
         let mut ids = std::collections::HashSet::new();
         for desc in CATALOG {
-            assert_eq!(desc.id.len(), 6, "{}", desc.name);
             for role in [Role::Processor, Role::Controller] {
                 let id = role.bytes(desc);
                 assert!(id.starts_with(b"rs"));
-                assert!(id.starts_with(desc.id.as_bytes()), "{}", desc.name);
+                assert_eq!(id[8..], desc.key, "{}", desc.name);
                 assert!(ids.insert(id), "duplicate class for {}", desc.name);
             }
         }

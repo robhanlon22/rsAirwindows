@@ -3,19 +3,16 @@
 
 use crate::{check_directory, conflict, existing};
 use airwindows_dsp::{Metadata, VENDOR};
+use object::read::macho::MachOFile64;
 use std::fs;
 use std::io::{self, Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub(super) fn preflight(directory: &Path, format: &str, desc: &Metadata) -> io::Result<PathBuf> {
-    let (extension, namespace) = if format == "au" {
-        ("component", "audiounit")
-    } else {
-        (format, format)
-    };
+    let extension = if format == "au" { "component" } else { format };
     let name = format!("{}.{extension}", desc.plugin_name());
-    let identifier = format!("rs.com.airwindows.{namespace}.{}", desc.name);
+    let identifier = format!("{}.{format}", desc.id());
     check_bundle(&directory.join(&name), &identifier)?;
     Ok(name.into())
 }
@@ -52,17 +49,10 @@ pub(super) fn package(
     format: &str,
     desc: &Metadata,
 ) -> io::Result<()> {
-    let name = desc.name;
-    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            format!("invalid effect name for a macOS bundle identifier: {name:?}"),
-        ));
-    }
     let executable = desc.plugin_name();
-    let (extension, namespace, component) = match format {
-        "au" => ("component", "audiounit", au_entry(desc, &executable)?),
-        "vst3" | "clap" => (format, format, String::new()),
+    let (extension, component) = match format {
+        "au" => ("component", au_entry(desc, &executable)),
+        "vst3" | "clap" => (format, String::new()),
         _ => {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
@@ -76,7 +66,7 @@ pub(super) fn package(
     let staged = contents.join("MacOS").join(&executable);
     let resources = contents.join("Resources");
     let plist = contents.join("Info.plist");
-    let identifier = format!("rs.com.airwindows.{namespace}.{name}");
+    let identifier = format!("{}.{format}", desc.id());
 
     at(out, fs::create_dir_all(out))?;
     // An existing directory indicates a duplicate job or a name collision.
@@ -96,7 +86,7 @@ pub(super) fn package(
         .arg(install_name)
         .arg(&staged))?;
     run(Command::new("/usr/bin/strip").arg("-x").arg(&staged))?;
-    check_exports(&staged, format)?;
+    at(&staged, check_binary(&fs::read(&staged)?, format))?;
     run(Command::new("/usr/bin/codesign")
         .args(["--force", "--sign", "-", "--timestamp=none"])
         .arg(&bundle))?;
@@ -140,31 +130,37 @@ fn run(command: &mut Command) -> io::Result<()> {
     Ok(())
 }
 
-fn check_exports(binary: &Path, format: &str) -> io::Result<()> {
-    let output = Command::new("/usr/bin/nm")
-        .arg("-gjU")
-        .arg(binary)
-        .output()?;
-    if !output.status.success() {
+fn check_binary(data: &[u8], format: &str) -> io::Result<()> {
+    let image = MachOFile64::parse(data).map_err(Error::other)?;
+    check_string_table(&image)?;
+    let names = crate::export_names(&image)?;
+    if !expected_exports(&names, format) {
         return Err(Error::other(format!(
-            "could not inspect {}: {}",
-            binary.display(),
-            String::from_utf8_lossy(&output.stderr)
-        )));
-    }
-    let symbols = String::from_utf8(output.stdout).map_err(Error::other)?;
-    if !expected_exports(&symbols, format) {
-        return Err(Error::other(format!(
-            "unexpected {format} exports from {}: {symbols:?}",
-            binary.display()
+            "unexpected {format} exports: {names:?}"
         )));
     }
     Ok(())
 }
 
-fn expected_exports(symbols: &str, format: &str) -> bool {
-    let mut names: Vec<_> = symbols.lines().collect();
-    names.sort_unstable();
+// A valid signature alone doesn't imply that dyld can load the image.
+// On macOS 27 a 64-bit Mach-O string pool must be 8-byte aligned.
+fn check_string_table(image: &MachOFile64<'_>) -> io::Result<()> {
+    let mut commands = image.macho_load_commands().map_err(Error::other)?;
+    while let Some(command) = commands.next().map_err(Error::other)? {
+        if let Some(table) = command.symtab().map_err(Error::other)? {
+            let offset = table.stroff.get(image.endian());
+            if !offset.is_multiple_of(8) {
+                return Err(Error::other(format!(
+                    "misaligned Mach-O string pool at {offset:#x}"
+                )));
+            }
+            return Ok(());
+        }
+    }
+    Err(Error::other("missing Mach-O symbol table"))
+}
+
+fn expected_exports(names: &[String], format: &str) -> bool {
     match format {
         "au" => names == ["_rsAirwindowsFactory"],
         "clap" => names == ["_clap_entry"],
@@ -173,23 +169,13 @@ fn expected_exports(symbols: &str, format: &str) -> bool {
     }
 }
 
-fn au_entry(desc: &Metadata, name: &str) -> io::Result<String> {
+fn au_entry(desc: &Metadata, name: &str) -> String {
     let subtype = desc
-        .id
-        .strip_prefix("rs")
-        .filter(|s| s.len() == 4 && s.bytes().all(|b| (32..=126).contains(&b)))
-        .ok_or_else(|| {
-            Error::new(
-                ErrorKind::InvalidInput,
-                format!("invalid AU identifier {:?} for {}", desc.id, desc.name),
-            )
-        })?;
-    // Printable FourCCs may include XML metacharacters.
-    let subtype = subtype
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
-    Ok(format!(
+        .au_subtype()
+        .map(char::from)
+        .into_iter()
+        .collect::<String>();
+    format!(
         r"    <key>AudioComponents</key>
     <array>
         <dict>
@@ -204,7 +190,7 @@ fn au_entry(desc: &Metadata, name: &str) -> io::Result<String> {
         </dict>
     </array>
 "
-    ))
+    )
 }
 
 fn manifest(executable: &str, identifier: &str, component: &str) -> String {
@@ -230,24 +216,51 @@ fn manifest(executable: &str, identifier: &str, component: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::expected_exports;
+    use super::{MachOFile64, check_string_table, expected_exports};
+    use object::macho::{CPU_TYPE_ARM64, LC_SYMTAB, MH_DYLIB, MH_MAGIC_64};
+
+    #[test]
+    fn the_linkedit_string_pool_must_start_on_an_eight_byte_boundary() {
+        for offset in [56, 60] {
+            // One LC_SYMTAB, no symbols, one NUL byte in the string pool.
+            let image = [
+                MH_MAGIC_64,
+                CPU_TYPE_ARM64.0,
+                0,
+                MH_DYLIB.0,
+                1,
+                24,
+                0,
+                0,
+                LC_SYMTAB.0,
+                24,
+                56,
+                0,
+                offset,
+                1,
+                0,
+                0,
+            ]
+            .map(u32::to_le_bytes);
+            let file = MachOFile64::parse(image.as_flattened()).expect("valid Mach-O");
+            assert_eq!(check_string_table(&file).is_ok(), offset == 56);
+        }
+    }
 
     #[test]
     fn only_the_selected_formats_entry_points_are_exported() {
-        let au = "_rsAirwindowsFactory\n";
-        let vst = "_bundleEntry\n_bundleExit\n_GetPluginFactory\n";
-        assert!(expected_exports(au, "au"));
-        assert!(expected_exports(vst, "vst3"));
-        assert!(expected_exports("_clap_entry\n", "clap"));
+        let au = ["_rsAirwindowsFactory".to_owned()];
+        let clap = ["_clap_entry".to_owned()];
+        let vst = ["_GetPluginFactory", "_bundleEntry", "_bundleExit"].map(str::to_owned);
+        assert!(expected_exports(&au, "au"));
+        assert!(expected_exports(&clap, "clap"));
+        assert!(expected_exports(&vst, "vst3"));
         for format in ["au", "vst3", "clap"] {
-            assert!(!expected_exports(&format!("{vst}_clap_entry\n"), format));
-            assert!(!expected_exports("", format));
-            assert!(!expected_exports(&format!("{au}{vst}"), format));
+            assert!(!expected_exports(&[vst.as_slice(), &clap].concat(), format));
+            assert!(!expected_exports(&[], format));
+            assert!(!expected_exports(&[au.as_slice(), &vst].concat(), format));
         }
-        assert!(!expected_exports(
-            "_GetPluginFactory\n_bundleEntry\n",
-            "vst3"
-        ));
-        assert!(!expected_exports(&au.repeat(2), "au"));
+        assert!(!expected_exports(&vst[..2], "vst3"));
+        assert!(!expected_exports(&[au.as_slice(), &au].concat(), "au"));
     }
 }

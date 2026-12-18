@@ -35,10 +35,11 @@ fn compressors_release_both_polarities_and_retire_skipped_banks() {
             let d = host.desc;
             let mut on: Vec<_> = d.params.iter().map(|p| p.default).collect();
             for (param, value) in d.params.iter().zip(&mut on) {
-                if matches!(param.name, "Compres" | "Compress" | "CompSpd") {
+                if matches!(param.name, "Compression" | "Compressor Speed") {
                     *value = 1.;
                 }
             }
+            assert!(d.params.iter().any(|p| p.name == "Compression"), "{name}");
             check_compression(d, &on, |controls, level, n| {
                 let mut l = [-level; 1024];
                 let mut r = [level; 1024];
@@ -68,7 +69,7 @@ fn check_compression(
         assert!((x - y).abs() < 1e-7, "{name} expected {y}, got {x}");
     }
     let mut slow = on.to_vec();
-    if let Some(i) = d.params.iter().position(|p| p.name == "CompSpd") {
+    if let Some(i) = d.params.iter().position(|p| p.name == "Compressor Speed") {
         slow[i] = 0.;
     }
     let uncharged = render(&slow, 0.125, 2);
@@ -76,7 +77,7 @@ fn check_compression(
         for _ in 0..64 {
             render(on, 0.25, 1024);
         }
-        // Turning Compress down with a constant input should
+        // Turning Compression down with a constant input should
         // release the previous reduction without a gain step.
         let mut off = on.to_vec();
         off[0] = 0.;

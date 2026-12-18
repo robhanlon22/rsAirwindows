@@ -63,7 +63,7 @@ fn changing_drive_does_not_amplify_buffered_audio() {
         "ConsoleXPre",
         "ConsoleXBuss",
     ] {
-        check_tail(name, "Top dB", 0.125);
+        check_tail(name, "Operating Level", 0.125);
     }
     for name in [
         "Discontapeity",
@@ -72,19 +72,19 @@ fn changing_drive_does_not_amplify_buffered_audio() {
         "ConsoleX2Channel",
         "ConsoleX2Pre",
     ] {
-        check_tail(name, "More", 0.3);
+        check_tail(name, "Tape Drive", 0.3);
     }
 }
 
 #[test]
 fn moving_a_crossover_does_not_pump_the_filters() {
     for (name, control) in [
-        ("Isolator2", "Freq"),
-        ("Isolator3", "Iso"),
+        ("Isolator2", "Frequency"),
+        ("Isolator3", "Isolation"),
         ("Isolator3", "Q"),
-        ("ConsoleHBuss", "Hipass"),
+        ("ConsoleHBuss", "Highpass"),
         ("ConsoleHBuss", "Lowpass"),
-        ("ConsoleXBuss", "Highpas"),
+        ("ConsoleXBuss", "Highpass"),
         ("ConsoleXBuss", "Lowpass"),
     ] {
         check_tail(name, control, 0.2);

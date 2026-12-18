@@ -16,6 +16,7 @@ export type Entry = {
     name: string;
     display: string;
     unit: string;
+    separator: string;
     min: string;
     max: string;
     setup: boolean;

@@ -2,17 +2,16 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Pafnuty2",
-    "rspaf2",
     &[
-        Parameter::new("Second", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Third", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Fourth", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Fifth", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Sixth", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Seventh", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Eighth", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Ninth", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Tenth", 0.5).linear(-1.0, 1.0),
-        Parameter::new("Inv/Wet", 0.5).linear(-1.0, 1.0),
+        Parameter::new("2nd Harmonic", 0.5).linear(-1.0, 1.0),
+        Parameter::new("3rd Harmonic", 0.5).linear(-1.0, 1.0),
+        Parameter::new("4th Harmonic", 0.5).linear(-1.0, 1.0),
+        Parameter::new("5th Harmonic", 0.5).linear(-1.0, 1.0),
+        Parameter::new("6th Harmonic", 0.5).linear(-1.0, 1.0),
+        Parameter::new("7th Harmonic", 0.5).linear(-1.0, 1.0),
+        Parameter::new("8th Harmonic", 0.5).linear(-1.0, 1.0),
+        Parameter::new("9th Harmonic", 0.5).linear(-1.0, 1.0),
+        Parameter::new("10th Harmonic", 0.5).linear(-1.0, 1.0),
+        Parameter::new("Harmonic Mix", 0.5).bipolar_percent(),
     ],
 );

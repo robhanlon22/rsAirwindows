@@ -10,7 +10,7 @@ use objc2_core_audio_types::{
     AudioStreamBasicDescription, kAudioFormatFlagIsNonInterleaved,
     kAudioFormatFlagsNativeFloatPacked, kAudioFormatLinearPCM,
 };
-use objc2_core_foundation::{CFRetained, CFString, CFType};
+use objc2_core_foundation::{CFArray, CFRetained, CFString, CFType};
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::ptr::{NonNull, null};
@@ -126,15 +126,20 @@ fn param_info(unit: &Plugin, index: usize) -> AudioUnitParameterInfo {
     for (ch, byte) in name[..51].iter_mut().zip(param.name.bytes()) {
         *ch = byte.cast_signed();
     }
+    let steps = unit.desc.menu_steps(index);
     AudioUnitParameterInfo {
         name,
         unitName: null(),
         clumpID: 0,
         cfNameString: CFRetained::into_raw(CFString::from_str(param.name)).as_ptr(),
-        unit: AudioUnitParameterUnit::Generic,
+        unit: if steps == 0 {
+            AudioUnitParameterUnit::Generic
+        } else {
+            AudioUnitParameterUnit::Indexed
+        },
         minValue: 0.0,
-        maxValue: 1.0,
-        defaultValue: param.default,
+        maxValue: steps.max(1) as f32,
+        defaultValue: unit.host_parameter(index, param.default),
         flags,
     }
 }
@@ -146,6 +151,7 @@ fn spec(unit: &Plugin, id: u32, scope: u32, elem: u32) -> Result<(u32, bool), i3
         && !matches!(
             id,
             au::kAudioUnitProperty_ParameterInfo
+                | au::kAudioUnitProperty_ParameterValueStrings
                 | au::kAudioUnitProperty_ParameterStringFromValue
                 | au::kAudioUnitProperty_ParameterValueFromString
         )
@@ -169,6 +175,15 @@ fn spec(unit: &Plugin, id: u32, scope: u32, elem: u32) -> Result<(u32, bool), i3
                 return Err(au::kAudioUnitErr_InvalidParameter);
             }
             (size_of::<AudioUnitParameterInfo>(), false)
+        }
+        (au::kAudioUnitProperty_ParameterValueStrings, GLOBAL) => {
+            if elem as usize >= unit.desc.params.len() {
+                return Err(au::kAudioUnitErr_InvalidParameter);
+            }
+            if unit.desc.menu(elem as usize).is_none() {
+                return Err(au::kAudioUnitErr_InvalidProperty);
+            }
+            (size_of::<*const CFArray<CFString>>(), false)
         }
         (au::kAudioUnitProperty_ParameterStringFromValue, GLOBAL) => {
             (size_of::<AudioUnitParameterStringFromValue>(), false)
@@ -251,17 +266,12 @@ unsafe fn format_parameter(unit: &Plugin, query: *mut AudioUnitParameterStringFr
         f32::from_bits(current.load(Relaxed))
     } else {
         // SAFETY: Non-null inValue is live for the duration of the query.
-        unsafe { ptr.read_unaligned() }
+        let supplied = unsafe { ptr.read_unaligned() };
+        unit.normalized_parameter(index, supplied).ok_or(INVALID)?
     };
-    if !value.is_finite() {
-        return Err(INVALID);
-    }
-    let mut text = unit.desc.display(index, f64::from(value.clamp(0.0, 1.0)));
-    let suffix = unit.desc.unit(index).trim();
-    if !suffix.is_empty() {
-        text.push(' ');
-        text.push_str(suffix);
-    }
+    let mut text = unit.desc.display(index, f64::from(value));
+    text.push_str(unit.desc.unit_separator(index));
+    text.push_str(unit.desc.unit(index));
     let string = CFRetained::into_raw(CFString::from_str(&text));
     // SAFETY: outString is writable. The host takes the +1 reference.
     unsafe { (&raw mut (*query).outString).write_unaligned(string.as_ptr()) };
@@ -294,8 +304,9 @@ unsafe fn parse_parameter(unit: &Plugin, query: *mut AudioUnitParameterValueFrom
         .parse_display(index, &text.to_string())
         .filter(|v| (0.0..=1.0).contains(v))
         .ok_or(INVALID)?;
+    let host_value = unit.host_parameter(index, value as f32);
     // SAFETY: outValue is writable. Leave it untouched on parse failure.
-    unsafe { (&raw mut (*query).outValue).write_unaligned(value as f32) };
+    unsafe { (&raw mut (*query).outValue).write_unaligned(host_value) };
     Ok(())
 }
 
@@ -352,6 +363,16 @@ pub(super) unsafe extern "C" fn get(
                 Ok(())
             }
             au::kAudioUnitProperty_ParameterInfo => write(output, param_info(unit, elem as usize)),
+            au::kAudioUnitProperty_ParameterValueStrings => {
+                let menu = unit
+                    .desc
+                    .menu(elem as usize)
+                    .ok_or(au::kAudioUnitErr_InvalidProperty)?;
+                let labels: Vec<_> = menu.labels.iter().map(|s| CFString::from_str(s)).collect();
+                // The array retains the strings. Transfer its +1 reference to the host.
+                let array = CFArray::from_retained_objects(&labels);
+                write(output, CFRetained::into_raw(array).as_ptr())
+            }
             au::kAudioUnitProperty_ParameterStringFromValue => {
                 // SAFETY: spec checked the query size and the host provides its inputs.
                 unsafe { format_parameter(unit, output.as_mut_ptr().cast()) }
@@ -578,6 +599,31 @@ pub(super) unsafe extern "C" fn set(
 mod tests {
     use super::*;
     use crate::fixtures::stereo;
+
+    #[test]
+    fn named_values_are_available_only_for_indexed_controls() {
+        let unit = crate::fixtures::setup_delay();
+        let strings = au::kAudioUnitProperty_ParameterValueStrings;
+        assert_eq!(
+            spec(&unit, strings, GLOBAL, 0),
+            Err(au::kAudioUnitErr_InvalidProperty)
+        );
+        assert_eq!(
+            spec(&unit, strings, GLOBAL, 2),
+            Ok((size_of::<*const CFArray<CFString>>() as u32, false))
+        );
+        assert_eq!(
+            spec(&unit, strings, GLOBAL, 3),
+            Err(au::kAudioUnitErr_InvalidParameter)
+        );
+        let activity = allocation_counter::measure(|| {
+            for step in 0..4 {
+                let x = unit.normalized_parameter(2, step as f32).unwrap();
+                assert_eq!(unit.host_parameter(2, x), step as f32);
+            }
+        });
+        assert_eq!(activity, allocation_counter::AllocationInfo::default());
+    }
 
     fn present_name(unit: &Plugin) -> CFRetained<CFString> {
         let mut preset = AUPreset {

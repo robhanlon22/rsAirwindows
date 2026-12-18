@@ -2,6 +2,8 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "Pressure6",
-    "rsprs6",
-    &[Parameter::new("Compres", 0.0), Parameter::new("Ratio", 1.0)],
+    &[
+        Parameter::percent("Compression", 0.0),
+        Parameter::percent("Ratio", 1.0),
+    ],
 );

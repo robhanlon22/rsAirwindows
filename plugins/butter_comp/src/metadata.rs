@@ -2,9 +2,10 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "ButterComp",
-    "rsbtcp",
     &[
-        Parameter::new("Compress", 0.0),
-        Parameter::new("Dry/Wet", 1.0),
+        Parameter::new("Compression", 0.0)
+            .linear(0.0, 14.0)
+            .unit("dB"),
+        Parameter::percent("Dry/Wet", 1.0),
     ],
 );

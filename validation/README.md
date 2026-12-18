@@ -29,7 +29,7 @@ The C++ hosts run as separate processes and keep a cache per profile in `target/
 
 ## Comparing Rust revisions
 
-The [Rust comparator](src/bin/compare-rust.rs) measures the VST3 binary, including the host’s precision conversions and reported latency. The `vst3-1` recording format distinguishes native output from earlier direct-processor recordings. Use matching native baselines on both revisions. Before editing the DSP, record a reference on the same machine and pinned toolchain you will use for the check. Choose a new directory outside the checkout or under `target/`. The full recording takes about 3 GB. No audio files go in Git.
+The [Rust comparator](src/bin/compare-rust.rs) measures the VST3 binary, including the host’s precision conversions and reported latency. The `vst3-1` recording format distinguishes native output from earlier direct-processor recordings. Each header includes the qualified effect ID (for example, `rsAirwindows.PurestGain`), channel mode, control count and block count. A change in any field invalidates the baseline. Use matching native baselines on both revisions. Before editing the DSP, record a reference on the same machine and pinned toolchain you will use for the check. Choose a new directory outside the checkout or under `target/`. The full recording takes about 3 GB. No audio files go in Git.
 
 ```sh
 cargo xtask package vst3
@@ -77,6 +77,8 @@ The three additional processors have independent sound and timing requirements. 
 
 ## What the test checks
 
+Control settings in the test recipes below are normalized processor inputs from 0 to 1 unless a unit or menu choice is given. The [manual](https://robhanlon22.github.io/rsAirwindows/) shows the values displayed in a host.
+
 Each processor receives asymmetric impulses, two tones per channel and a silent tail over nine blocks of 1 to 2,048 frames. Each rate starts with a fresh instance and a fresh reference process so static noise sources start in the same state.
 
 | Rate | Parameters |
@@ -89,7 +91,7 @@ Each processor receives asymmetric impulses, two tones per channel and a silent 
 
 The [shared rate list](src/lib.rs) also drives the Rust comparison and the two native hosts. Regenerate old reference files with `make-reference`. The comparator checks the number and order of the rates before accepting a run.
 
-Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. PitchDelay and TapeDelay2 use maximum Time and Regen at 0.9 to catch the second repeat. Pitch and Flutter stay centered. The fixed GlitchShifter and TripleSpread settings force the pitch readers to switch within 3,200 frames, while the input tone continues. Most cases last 4,463 frames.
+Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. PitchDelay and TapeDelay2 use maximum Time and Feedback at 0.9 to catch the second repeat. Pitch and Flutter stay centered. The fixed GlitchShifter and TripleSpread settings force the pitch readers to switch within 3,200 frames, while the input tone continues. Most cases last 4,463 frames.
 
 The [amp probes](src/reference.rs) follow the nine ordinary blocks. Both channels use the same amplitude with opposite signs.
 
@@ -103,8 +105,8 @@ The [amp probes](src/reference.rs) follow the nine ordinary blocks. Both channel
 
 Three 48 kHz cases change controls after an impulse. All indices start at zero and the controls use normalized values.
 
-- Biquad2 gets a 0.125 impulse on the right at frame 2,414, then changes Type from Notch to Bandpass. Freq stays at zero and Q, Output and Inv/Wet stay at 1.
-- NonlinearSpace gets a unit impulse on the left at frame 2. SmpRate drops from 96K to 16K for blocks 2 through 11 and returns to 96K. The remaining controls stay at 0, 0.5, 1, 0.5 and 1.
+- Biquad2 gets a 0.125 impulse on the right at frame 2,414, then changes Filter Type from Notch to Bandpass. Frequency stays at zero and Q, Output and Invert/Dry/Wet stay at 1.
+- NonlinearSpace gets a unit impulse on the left at frame 2. Internal Rate drops from 96 kHz to 16 kHz for blocks 2 through 11 and returns to 96 kHz. The remaining controls stay at 0, 0.5, 1, 0.5 and 1.
 - The six kPlate effects get a unit impulse on the left at minimum predelay followed by 131,072 silent frames. The last 36,864 frames use maximum predelay. The other controls stay at 1, 0, 1 and 1, in order. Each render lasts 167,937 frames.
 
 Eight rooms get a 200,730-frame clock test. At 48 kHz use CreamCoat, kBeyond, kCathedral3, kCathedral4, kCosmos and kGuitarHall. At 96 kHz use kPlate140 and kPlate240. Feed a 0.125 impulse on the left at frame 4,096, with maximum predelay and full resolution. Set the resolution to zero for frames 4,120 through 135,192 inclusive and then restore it. All other input samples are zero.
@@ -112,16 +114,16 @@ Eight rooms get a 200,730-frame clock test. At 48 kHz use CreamCoat, kBeyond, kC
 Five more 48 kHz signals exercise recovery.
 
 - Smooth gets 1,391 samples alternating between ±0.03125 at maximum Smooth and then 3,072 samples at 0.125 with Smooth off.
-- Preponderant receives 4,462 silent frames and one stereo impulse at 0.125. Narrow, Medium, Wide, Resonan and Dry/Wet are 0.75, 0.25, 0.875, 0 and 1.
+- Preponderant receives 4,462 silent frames and one stereo impulse at 0.125. Narrow Frequency, Medium Frequency, Wide Frequency, Narrow Band Q and Dry/Wet are 0.75, 0.25, 0.875, 0 and 1.
 - SubTight starts at full Trim and Steep 0.5 with 256 samples of an 80 Hz sine at 0.125. The left input then goes quiet and the right holds at 0.125. Steep alternates between 0.49 for 1,024 frames and 0.5 for one frame before the final 1,132 frames at 0.49.
 - curve, curvemono and Recurve get a single sample at 4 followed by 0.03125. At index 2,053 the left input rises to 0.6 for one frame. The [native tests](host/tests/recovery/dynamics.rs) also check opposite polarities.
 - kCathedral gets a stereo impulse at 128 and 8,192 frames of silence. A 997 Hz sine at 0.0625 starts under the tail and continues to the end of the 32,769-frame case. Use full wet gain.
 
-At 96 kHz, ADT starts at 1, 0.95, 1, 0, 0.5 and 0.5. A Delay moves to its maximum after the first frame. A 0.25 impulse follows 32,768 frames later on the left. The case lasts 38,913 frames.
+At 96 kHz, ADT starts at 1, 0.95, 1, 0, 0.5 and 0.5. Delay A moves to its maximum after the first frame. A 0.25 impulse follows 32,768 frames later on the left. The case lasts 38,913 frames.
 
-At 48 kHz, the three Console5 servos get 3,200 frames at opposite levels of +4 and −4 followed by silence. Each case lasts 8,559 frames. Infinity and Infinity2 get opposite peaks of ±8 at frames 0 and 129 with the smallest room, Damping off and full wet gain. BrightAmbience2 gets a small impulse before Length starts switching. ADT changes Headrm on silence. Echojam starts at full Regen on silence. Channel5 mutes a repeating pattern of positive and negative pairs. Dark and Beam get one coarse step on the left and silence on the right.
+At 48 kHz, the three Console5 servos get 3,200 frames at opposite levels of +4 and −4 followed by silence. Each case lasts 8,559 frames. Infinity and Infinity2 get opposite peaks of ±8 at frames 0 and 129 with the smallest room, Damping off and full wet gain. BrightAmbience2 gets a small impulse before Length starts switching. ADT changes Headroom on silence. Echojam starts at full Feedback on silence. Channel5 mutes a repeating pattern of positive and negative pairs. Dark and Beam get one coarse step on the left and silence on the right.
 
-At 48 kHz, BrightAmbience3 receives digital silence with Start at 0.006, Length at 0.326 and Feedback at maximum. MV and MV2 get silence at zero Depth and full Regen. The [feedback tests](host/tests/recovery/feedback.rs) also check nonzero input, a quiet channel and a feedback change during silence.
+At 48 kHz, BrightAmbience3 receives digital silence with Start at 0.006, Length at 0.326 and Feedback at maximum. MV and MV2 get silence at zero Depth and full Feedback. The [feedback tests](host/tests/recovery/feedback.rs) also check nonzero input, a quiet channel and a feedback change during silence.
 
 Two longer checks use the native plug-ins directly. The [room tests](host/tests/recovery/reverb.rs) alternate Damping in three-frame blocks, then check short and long Size changes with regeneration off in Infinity2. The [quantizer tests](host/tests/recovery/quantization.rs) repeat a six-sample waveform for 196,608 frames, switch bit depth, return from bypass and check that the other channel can still pass an impulse. The [raw tests](../dsp/src/quantize.rs) also check the error before any host conversion.
 
@@ -143,17 +145,17 @@ Keep these signals disconnected from audio hardware. Each processor’s [overloa
 
 The [rate-change tests](../VALIDATION.md#changing-the-sample-rate-and-the-reverb-clock) separate direct DSP transitions from native host negotiation. Alternate short blocks on the raw kernels, keeping their histories. The signed VST3 verifier instead tries to change setup on an active component and checks that it rejects the request without disturbing the stream. Each C++ comparison still starts a fresh instance at its target rate.
 
-The [strip regressions](host/tests/recovery/filters.rs) use 1e−5 input on the left and −1e−5 on the right after 1,024 louder frames. Enable one filter every second or third frame, then leave it on. Compare one-frame calls with a 64-frame block. The [compressor test](host/tests/recovery/dynamics.rs) switches Compres on alternate frames. These checks exercise longer control sequences than the six C++ cases.
+The [strip regressions](host/tests/recovery/filters.rs) use 1e−5 input on the left and −1e−5 on the right after 1,024 louder frames. Enable one filter every second or third frame, then leave it on. Compare one-frame calls with a 64-frame block. The [compressor test](host/tests/recovery/dynamics.rs) switches Compression on alternate frames. These checks exercise longer control sequences than the six C++ cases.
 
-The [MV and MV2 checks](host/tests/recovery/feedback.rs) count delay updates, including at 192 kHz. Compare 2,047 and 2,048 missed updates, repeated brief activations and an impulse after a silent lead-in. The [other reverb tests](host/tests/recovery/reverb.rs) check the first increase of Distnce in kRockstar2, then restore it after the tail has faded. They also switch PocketVerbs to Zarathu after Tiled, Room or Stretch. The 88.2 kHz PocketVerbs reference now changes Type after a stereo impulse. The [offline measurements](../VALIDATION.md#reverb-controls-and-retained-audio) give the full settings.
+The [MV and MV2 checks](host/tests/recovery/feedback.rs) count delay updates, including at 192 kHz. Compare 2,047 and 2,048 missed updates, repeated brief activations and an impulse after a silent lead-in. The [other reverb tests](host/tests/recovery/reverb.rs) check the first increase of Distance in kRockstar2, then restore it after the tail has faded. They also switch PocketVerbs to Zarathustra after Tiled, Room or Stretch. The 88.2 kHz PocketVerbs reference now changes Type after a stereo impulse. The [offline measurements](../VALIDATION.md#reverb-controls-and-retained-audio) give the full settings.
 
 The [variable-depth checks](host/tests/recovery/history.rs) briefly re-enable skipped stages while only one side carries audio. Compare that side with a separate VST3 receiving a signal on both inputs. Inspect the entire block after raising Depth in Creature. Its first sample alone can miss a delayed burst. The [raw checks](src/checks.rs) repeat the short returns before host output conversion.
 
 The [ShortBuss checks](host/tests/recovery/feedback.rs) use a 220 Hz sine, a centered control and alternating high peaks separated by silence. The [raw curve tests](../plugins/short_buss/src/lib.rs) cover polarity and large finite samples. In the [detector checks](host/tests/recovery/history.rs) a left-only input exercises stereo linking in ConsoleH and ConsoleX2. A separate stereo probe measures the independent gains in PurestSquish. Run these tests offline.
 
-For DeRez4 and DeRez5, [switch one stage in for a single frame](src/checks.rs) between 1,023-frame gaps. The [native tests](host/tests/recovery/de_rez.rs) check both passes of Bright and Bassis, a sample held by a slow clock, the first capture on resuming DeRez5 and a continuous input on the other channel. Compare the [uninterrupted bypass](host/tests/native/de_rez.rs) separately.
+For DeRez4 and DeRez5, [switch one stage in for a single frame](src/checks.rs) between 1,023-frame gaps. The [native tests](host/tests/recovery/de_rez.rs) check both passes of Brightness and Bass Cut, a sample held by a slow clock, the first capture on resuming DeRez5 and a continuous input on the other channel. Compare the [uninterrupted bypass](host/tests/native/de_rez.rs) separately.
 
-The [tape tests](src/checks/tape.rs) drive the raw kernels with a 110 Hz sine before interrupting Bias and HeadBmp. Check the whole response after each control returns. The [native tests](host/tests/recovery/history.rs) keep one input active and repeat the sequence at zero drive. For moving averages change the rate directly on the kernel, since AU and VST3 recreate it during a rate change.
+The [tape tests](src/checks/tape.rs) drive the raw kernels with a 110 Hz sine before interrupting Bias and Head Bump. Check the whole response after each control returns. The [native tests](host/tests/recovery/history.rs) keep one input active and repeat the sequence at zero drive. For moving averages change the rate directly on the kernel, since AU and VST3 recreate it during a rate change.
 
 For the [output dither checks](../VALIDATION.md#output-dither-at-zero), compare the raw exponent and the next random draw as well as the rendered audio. A spurious sample near 5.45e−8 passes the normal 1e−7 tolerance and can still trigger a compressor. Except for the existing PurestGain and PurestFade corrections, the reference retains the original dither at zero. The [chain regression](host/tests/recovery/pop.rs) checks for the smaller error directly.
 
@@ -181,14 +183,14 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ADClip9 | Use the preceding frame’s drive for Match and ClipOnly. Limit the lift of the pending sample to ClipOnly3’s ceiling divided by its threshold. Keep silence exact before clipping. |
 | PurestGain and PurestFade | Finish both ramps when they stop moving on the way to unity. Stop a fade to zero before double underflow. Preserve float silence after rounding without skipping the random draw. |
 | LRConvolve, LRConvolve2, SquareRoot and SweetWide | Keep zero input at zero so a square root cannot amplify the denormal guard. |
-| RingModulator and RingModulatorMono | Keep a silent input at zero before applying the square root. Use the exact carrier increment whenever Freq stays fixed. |
+| RingModulator and RingModulatorMono | Keep a silent input at zero before applying the square root. Use the exact carrier increment at a fixed carrier frequency. |
 | Pockey | Remove the tiny positive input on silence before µ-law encoding. Keep the original quantization loop and held samples. |
 | ADClip8 | Retain the six C++ clipping stages and overshoot calculation. Delay the output of shorter paths and apply controls according to the age of each frame. |
 | Pop2 | Keep the previous dry sample at every mix setting, including full wet. |
 | ADClip7 | Preserve the first clipped transient across startup and each write wrap. Allow headroom for the second difference in the Float32 enhancement history. Release both bass filters near zero Enhance. |
 | AngleFilter, ChimeyGuitar, Dattorro, DeBez, DeRez3, Donut, Fracture2, Galactic2, Pear2, Pockey, PurestDualPan, RingModulator, RingModulatorMono, Stonefire, Suzan, TakeCare and ZAcidLowpass | Apply the original control calculations immediately on the first nonempty buffer. Preserve interpolation for subsequent blocks. |
 | AverMatrix | All ten taps contribute at maximum width. A short average still records the nine preceding samples. Dry gain stays at unity when the wet signal is inverted. |
-| ToTape9Mono | Apply Input once before emphasis. The upstream mono AU also applies it after hysteresis. Compare the two [input gain curves](../validation/host/tests/native/precision.rs) with Flutter and HeadBmp off. |
+| ToTape9Mono | Apply Input once before emphasis. The upstream mono AU also applies it after hysteresis. Compare the two [input gain curves](../validation/host/tests/native/precision.rs) with Flutter and Head Bump off. |
 | Deckwrecka and ToTape5 | Keep digital silence at zero before the resonators so the original positive denormal guard cannot drive the low end. Long releases and reopening controls are covered by the [subsonic tests](../validation/host/tests/native/subsonic.rs). |
 | BassAmp | The left filter adds its own correction term in both phases. Double precision uses the single-precision resonator weights, which sum to unity. |
 | BrightAmbience | Wrap after 12,680 samples. Accumulate all 657 taps in 64 bits. Keep truncation between banks and soften the wet return above magnitude two. |
@@ -202,14 +204,14 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Echojam | Keep the input guard on the dry branch. Remove it from the resonator and clear tiny reflections before regeneration. |
 | Console5Channel, Console5DarkCh and Console5Buss | Reject a correction step larger than the centering stage can use. Release the stored output and correction independently per channel after 2,048 quiet frames. |
 | Channel5 | Add the last rounding residual before the next float conversion and clear it at zero Output. Flush tiny high-pass and error memories. |
-| Dark and Beam | Clear the stored integer choices when Quant or DeRez changes the input scale. Below eight steps the output divisor stays fixed while the input scale continues to change. |
+| Dark and Beam | Clear the stored integer choices when Bit Depth or Resolution Loss changes the input scale. Below eight steps the output divisor stays fixed while the input scale continues to change. |
 | Dark, Beam, Monitoring2 and the three Mastering editions | After 2,048 consecutive samples below half an output step, retire the rounding history and output zero on that channel. Test the magnitude in float. Preserve the tie at half a step. In Mastering this applies only to Dark. |
 | Dark, Beam, Monitoring2, Monitoring3 and the three Mastering editions | Update all 99 stored codes across rate changes. Only the active span determines the next slope. The C++ reference shifts the full history and evaluates the ordered sum. |
-| Monitoring, Monitoring2 and Monitoring3 | Reset rounding on entering or leaving Out16. Clear the unused speaker’s error on entry to MonoRat or MonoLat. Use the lower input guard for the filters and remove it before rounding. |
+| Monitoring, Monitoring2 and Monitoring3 | Reset rounding on entering or leaving 16-bit Output. Clear the unused speaker’s error on entry to Small Speaker Right or Small Speaker Left. Use the lower input guard for the filters and remove it before rounding. |
 | Monitoring3 | Saturate both integer candidates before measuring the error relative to the lower candidate. |
 | Monitoring3, Mastering, Mastering2 and MasteringMono | Limit the alternating correction to one code per slope interval. The reference still computes both accumulators independently. |
-| Mastering, Mastering2 and MasteringMono | Discard the alternating error when leaving Ten Nines, the NJAD error when leaving NJAD and the shared slope on leaving both Dark and Ten Nines. Lower the input guard for Dark and NJAD. |
-| Righteous4 | Drop the previous fixed-point clipping correction on entry to 32-bit output. |
+| Mastering, Mastering2 and MasteringMono | Discard the alternating error when leaving Ten Nines, the rounding error when leaving Not Just Another Dither and the shared slope on leaving both Dark and Ten Nines. Lower the input guard for Dark and Not Just Another Dither. |
+| Righteous4 | Drop the previous fixed-point clipping correction on entry to No Quantization. |
 | NotJustAnotherDither, RawGlitters and RawTimbers | Return zero for a silent sample, including input guard noise below CD resolution. For the Raw pair, test the delayed sample and initialize both taps at the rounding offset. |
 | DitherMeDiskers, DitherMeTimbers, RawGlitters, RawTimbers, StudioTan, Dark, Beam, Monitoring2, Monitoring3 and the three Mastering editions | Add one to the floored lower candidate. Adding before rounding could skip the zero step for small negative values. |
 | Monitoring, NotJustAnotherDither, StudioTan and the three Mastering editions | Emit the same ceiling code that the digit histogram scored. On an exact integer the two candidates agree. |
@@ -315,24 +317,24 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Preponderant | Solve three band-pass filters per channel. Normalize both integrators by frequency and the square root of each band’s Q so that retuning preserves the stored level. Keep tracking peaks. On silent input, stop swapping gain between bands once all three peaks fit within one release step. Retain the pull toward a common gain. |
 | Isolator2, Isolator3, ConsoleHBuss and ConsoleXBuss | Solve both trapezoidal filters independently on each sample. Interpolate their outputs and normalized integrator values. Rust instead interpolates the precomputed coefficients that update the integrators. |
 | Baxandall, Baxandall2, Baxandall3 and DubPlate2 | Keep the original biquads and convert the sum and difference of their two state values when the shelf changes. Reduce stored levels on a gain increase relative to the last gain that bank processed. Skip the other bank during a one-frame edit. Rust uses normalized integrators throughout. |
-| Discontinuity, Distance3, ConsoleXChannel, ConsoleXPre, ConsoleXBuss, kCathedral3, kGuitarHall, Discontapeity, ConsoleHChannel, ConsoleHPre, ConsoleX2Channel and ConsoleX2Pre | Convert every delay line when Top dB or More changes. Rust converts the two samples at each read head before interpolation. |
-| Disintegrate | Retain the full read window at short BufSize, retire idle layers and release a closed output filter. Preserve levels when Top dB changes. The reference converts the full buffer, while Rust converts only the taps it reads. |
+| Discontinuity, Distance3, ConsoleXChannel, ConsoleXPre, ConsoleXBuss, kCathedral3, kGuitarHall, Discontapeity, ConsoleHChannel, ConsoleHPre, ConsoleX2Channel and ConsoleX2Pre | Convert every delay line when Operating Level or Tape Drive changes. Rust converts the two samples at each read head before interpolation. |
+| Disintegrate | Retain the full read window at short Buffer Size, retire idle layers and release a closed output filter. Preserve levels when Operating Level changes. The reference converts the full buffer, while Rust converts only the taps it reads. |
 | Acceleration2 | Translate the two smoothing delays when Limit changes. The reference derives the pole angle and the remaining tail energy from the original denominator. The output filter has a fixed cutoff for each reference run. |
-| Coils2 | Derive the change in band-pass gain from the center frequency and Q. Convert the low-pass delays and hysteresis when Saturate changes. |
+| Coils2 | Derive the change in band-pass gain from the center frequency and Q. Convert the low-pass delays and hysteresis when Saturation changes. |
 | DarkNoise | Recompute the sum of the surviving noise samples as the reservoir shrinks. Use the number of remaining samples to set the gain. The Rust loop removes just one contribution per frame. |
 | Distance | Convert the last sample and slope into the new slew units. Account for an increase in makeup gain in both the detector and the two postfilters. |
 | Distance2 | Remove the zero-input response of the asymmetric drive after matching its slew limits, gain and smoothing. |
 | EveryConsole | Scale the normalized selector before the integer conversion so all twelve consoles are audible. |
-| Fracture2 | Skip interpolation for each unchanged control. A tiny rounding error in Drive can reverse the final wave at high Fractre settings. |
+| Fracture2 | Skip interpolation for each unchanged control. A tiny rounding error in Drive can reverse the final wave at high Fracture settings. |
 | Highpass and Lowpass | In the single-precision path, measure the exponent of the filtered output and add dither to that same sample. |
 | Huge, Pafnuty and Pafnuty2 | Limit the Chebyshev polynomial inputs to [−1, 1] to prevent extreme harmonic gain on overload. Preserve the unclipped direct signal. Huge applies its trim before splitting the two paths. |
 | Hull | At maximum depth the long average uses 2,001 distinct frames. The temporary C++ host mirrors the full window. |
 | kAlienSpaceship, kCathedral5 and kStation | The right reverb accumulator combines the current and previous right samples. |
 | kAlienSpaceship, kBeyond, kCathedral4, kCathedral5, kCyberCity, kGuitarHall2, kRockstar, kRockstar2, kStation, kWoodRoom, VerbSixes and VerbSevens | Each right-channel delay advances once per reverb sample. The fifth stage advances ZA instead of advancing ZB twice. |
-| kCosmos | Start the clock at the loaded Derez setting and hold an unchanged step exactly. Retain the feedback sum between calls so the return gain follows the previous sample. |
+| kCosmos | Start the clock at the loaded Rate Reduction setting and hold an unchanged step exactly. Retain the feedback sum between calls so the return gain follows the previous sample. |
 | Isolator2, Isolator3, YBandpass, YHighpass, YLowpass, YNotch, ZBandpass2, ZHighpass2, ZLowpass2, ZNotch2 and ZRegion2 | Use the upstream target coefficients, trims and blend on the first block. Keep the interpolation between later targets. |
 | Logical4 | Match the detector clock to the 499-step history. A bypassed stage records zero demand and retires the old sample at its normal time. The separate Rust test rebalances the supply history when a sample-rate change alters the window width. Update the positive right detector in the third stage before reading it. Leave the left detector alone. Bound each updated gain before stereo linking, with room for the faster attack in stage three. After 2,048 quiet frames let the opposite sign recover. A skipped stage counts quiet time between brief visits and resets after 2,048 consecutive skipped frames. The 48 kHz sequence ends a negative signal with silence, followed by a quiet probe on both lanes. |
-| Mastering, Mastering2 and MasteringMono | NJAD returns each channel's selected 24-bit sample. Mastering and Mastering2 also map the six Dither menu entries to processing modes 1 through 6, from Dark to Bypass. MasteringMono advances the generator after each PaulDither draw. The original AU reused the same value, making the difference between successive draws zero after the first sample. |
+| Mastering, Mastering2 and MasteringMono | Not Just Another Dither returns each channel's selected 24-bit sample. Mastering and Mastering2 also map the six Dither menu entries to processing modes 1 through 6, from Dark to Bypass. MasteringMono advances the generator after each Paul Dither draw. The original AU reused the same value, making the difference between successive draws zero after the first sample. |
 | Melt | Match the 16,000-sample cursor period to the mirrored writes. Keep feedback damping between zero and one and retire an overflowing accumulator on the affected channel. |
 | Meltdown | Divide the current frame number by the peak position in floating point on each channel. Exclude samples below the denormal threshold from both the peak scan and the wet gain path. |
 | NodeDither | Keep every random draw until it reaches the selected offset, including the first one after each wrap. |
@@ -341,7 +343,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | OneCornerClip | Keep each corner target until its threshold changes or the signal leaves that corner. Recognize unity gain and default Voicing at the control’s single precision. |
 | BrightAmbience3, MV, MV2 and PitchDelay | Save the original dry mix, then record exact zeros on a silent input. Keep real input, internal regeneration and output dither intact. |
 | PitchDelay | Calculate each channel's feedback gain at its record head using the last crossfade. |
-| PocketVerbs | Set all delays before the first sample. Subsequent Size changes retune one stage per frame without restarting the sweep. Clear the part of each delay already read only if its length changes. Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. Advance the oldest feedback tap of stage Z in all six modes so Zarathu receives the last three samples in order. |
+| PocketVerbs | Set all delays before the first sample. Subsequent Size changes retune one stage per frame without restarting the sweep. Clear the part of each delay already read only if its length changes. Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. Advance the oldest feedback tap of stage Z in all six modes so Zarathustra receives the last three samples in order. |
 | Point | At center match both detector pairs, return the trimmed sample and pass exact dry audio at 0 dB. For expansion ratios above 2 use 4 minus 4 divided by the ratio. |
 | Desk, Desk4, TransDesk and TubeDesk | Keep the signed sum of sine-shaped changes within the drive range. Preserve the direct contribution on a polarity reversal. When the input falls, reduce the retained level by the shaped step or a release with a 2.9 ms time constant. Keep at most one extra sine knee above the current level. |
 | Desk4 | Above a change of two in either direction, ease the slope saved for the delayed subtraction toward a magnitude of four. Apply the input weighting afterward. |
@@ -351,22 +353,22 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | PowerSag2 | Sum the selected number of recent magnitudes directly and apply the detector ceiling only to the result. |
 | PurestEcho | Wrap the write cursor after exactly 32,701 frames. The previous extra step overwrote the first frame at startup and once per revolution. |
 | PhaseNudge | Use the initial delay sentinel for the startup jump. A later sweep across all 1,501 steps still initializes each returning tap. |
-| RawGlitters and RawTimbers | Use the current quantizer scale for all three samples, preventing spikes when Quant or DeRez changes. |
+| RawGlitters and RawTimbers | Use the current quantizer scale for all three samples, preventing spikes when Bit Depth or Resolution Loss changes. |
 | PurestWarm2 and Shape | Initialize the low-pass filter history to zero on construction and carry it across block boundaries. |
 | ResEQ | Compute the next two response coefficients per audio frame. The reference repeats the calculation even after the response settles. |
 | Slew4 | Each channel interpolates using its own filter depth. Wrap after a whole number of every window and let a constant input release the detector before it reaches subnormal values. |
 | AutoPan | Start at the lower end of the normal speed range, keeping the initial phase and the random speed changes on later cycles. |
 | SoftClock3 | Recompute swing from Flavor each block, including blocks where the tempo is unchanged. |
-| SoftClock, SoftClock2 and SoftClock3 | Give Count zero a finite initial beat and remove the downbeat accent left by the previous Count. |
+| SoftClock, SoftClock2 and SoftClock3 | Give Pattern 0 (Unaccented) a finite initial beat and clear the downbeat accent from the previous pattern. |
 | SoftClock, SoftClock2 and SoftClock3 | Stop the internal pitch increment before a silent pulse produces subnormal values. Leave the phase and dither sequence alone. |
-| SoftClock, SoftClock2 and SoftClock3 | Carry fractional sample time between beats and wrap at the exact period. Tempo or Tuple changes preserve elapsed samples. A shorter period that has already elapsed advances one beat. |
+| SoftClock, SoftClock2 and SoftClock3 | Carry fractional sample time between beats and wrap at the exact period. Tempo or Subdivision changes preserve elapsed samples. A shorter period that has already elapsed advances one beat. |
 | StarChild and StarChild2 | Retune the taps only when the spacing or count changes. Preserve the original clock and the reset at the bottom of the pitch sweep. Use a 32,768-frame history for its full travel. |
 | Surge and SurgeMono | Use the persistent detector maximum through block boundaries. |
 | Texturize and TexturizeMS | Release both retained filter values after two consecutive silent samples on a channel, mid or side. Test for silence before injecting noise. |
 | Tape | Attenuate before the filter split in the single path. Positive Slam still drives only the filtered signal. |
 | FastDistance, Ultralight and Ultralight2 | Seed distance stages at the current input level after 2,048 inactive host frames. Count the frames between internal updates. |
 | FastDistance2 and Ultralight3 | Release the four positions and velocities as the distance filter closes. |
-| Ultralight, Ultralight2 and Ultralight3 | Soften each feedback lane above 0.5. At RT60 zero, normalize the first version’s high-pass gain at Nyquist. At Damping zero in versions 2 and 3, feed silence to the room at the longest finite decay while keeping the predelay live. |
+| Ultralight, Ultralight2 and Ultralight3 | Soften each feedback lane above 0.5. At zero Damping, normalize the first version’s high-pass gain at Nyquist. At Damping zero in versions 2 and 3, feed silence to the room at the longest finite decay while keeping the predelay live. |
 | Ultralight3 | Zero damping bypasses the reverb matrix before the wet and dry signals mix. |
 | VerbTiny | Use the same half-scale reconstruction gain as the original AU and single path. |
 | X2Buss | Omit the decoder found only in the original double-precision path. Both precisions now follow the standalone Mac AU and single-precision VST. ConsoleX2Buss still decodes the channel sum. |

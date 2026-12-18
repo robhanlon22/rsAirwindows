@@ -2,10 +2,9 @@ use airwindows_dsp::{Metadata, Parameter};
 
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "SoftGate",
-    "rslisg",
     &[
-        Parameter::new("Thresh", 0.5),
-        Parameter::new("Darken", 0.5),
-        Parameter::new("Silence", 0.0),
+        Parameter::percent("Bright Threshold", 0.5).short("Bright Thresh"),
+        Parameter::percent("Darken Speed", 0.5),
+        Parameter::percent("Base Silence", 0.0),
     ],
 );

@@ -11,8 +11,23 @@ use crate::{
 type Frame = [f64; 2];
 
 pub const MODES: Menu = Menu::new(&[
-    "Out24", "Out16", "Peaks", "Slew", "Subs", "Mono", "Side", "Vinyl", "Aurat", "MonoRat",
-    "MonoLat", "Phone", "Cans A", "Cans B", "Cans C", "Cans D", "V Trick",
+    "24-bit Output",
+    "16-bit Output",
+    "Peaks",
+    "Slew",
+    "Sub Bass",
+    "Mono",
+    "Side",
+    "Vinyl",
+    "Small Speakers",
+    "Small Speaker Right",
+    "Small Speaker Left",
+    "Telephone",
+    "Headphones A",
+    "Headphones B",
+    "Headphones C",
+    "Headphones D",
+    "Voice Trick",
 ]);
 
 // The longest delay is 223 * 192000 / 44100, under 1,024 frames.

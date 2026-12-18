@@ -67,21 +67,21 @@ fn boosting_a_flat_eq_does_not_restore_stale_audio() {
 }
 
 #[test]
-fn turning_more_back_up_releases_the_delay_and_smoothing_history() {
+fn raising_tape_drive_again_releases_the_delay_and_smoothing_history() {
     for d in [
         find("ConsoleX2Pre"),
         find("ConsoleHPre"),
         find("ConsoleHChannel"),
         find("ConsoleX2Channel"),
     ] {
-        reopen(d, &[("More", 1.)]);
+        reopen(d, &[("Tape Drive", 1.)]);
     }
 }
 
 #[test]
 fn crossfade_cannot_replay_the_last_crushed_return() {
     for d in [find("ConsoleHPre"), find("ConsoleHChannel")] {
-        reopen(d, &[("CrossFd", 1.), ("Bass", 1.), ("Treble", 1.)]);
+        reopen(d, &[("EQ Blend", 1.), ("Bass", 1.), ("Treble", 1.)]);
     }
 }
 
@@ -101,24 +101,24 @@ fn crushed(d: &Metadata, amount: f32) -> Vec<f32> {
                 ("High", 1.),
                 ("Mid", 1.),
                 ("Low", 1.),
-                ("HiCrush", amount),
-                ("MdCrush", amount),
-                ("LoCrush", amount),
+                ("High Crush", amount),
+                ("Mid Crush", amount),
+                ("Low Crush", amount),
             ],
         )
     } else {
         settings(
             d,
             &[
-                ("CrossFd", 1.),
+                ("EQ Blend", 1.),
                 ("Treble", 1.),
-                ("HighMid", 1.),
-                ("LowMid", 1.),
+                ("High Mid", 1.),
+                ("Low Mid", 1.),
                 ("Bass", 1.),
-                ("TrCrush", amount),
-                ("HMCrush", amount),
-                ("LMCrush", amount),
-                ("BsCrush", amount),
+                ("Treble Crush", amount),
+                ("High Mid Crush", amount),
+                ("Low Mid Crush", amount),
+                ("Bass Crush", amount),
             ],
         )
     }
@@ -178,17 +178,30 @@ fn retuning_cannot_build_a_tone_from_silence() {
         find("ConsoleX2Buss"),
         find("X2Buss"),
     ] {
-        let params = settings(d, &[("High", 1.), ("HMid", 0.), ("LMid", 1.), ("Bass", 0.)]);
+        let params = settings(
+            d,
+            &[
+                ("High", 1.),
+                ("High Mid", 0.),
+                ("Low Mid", 1.),
+                ("Bass", 0.),
+            ],
+        );
         check_retuning(d, params);
     }
 }
 
 fn check_retuning(d: &Metadata, mut params: Vec<f32>) {
+    assert!(
+        d.params.iter().any(|p| p.name.ends_with(" Frequency")),
+        "{}",
+        d.name
+    );
     for frames in [1, 2, 4, 8, 16, 32, 64, 128] {
         let mut fx = load(d);
         for block in 0..4096 / frames {
             for (value, param) in params.iter_mut().zip(d.params) {
-                if param.name.contains("Freq") || param.name.ends_with('F') {
+                if param.name.ends_with(" Frequency") {
                     *value = (block % 2) as f32;
                 }
             }

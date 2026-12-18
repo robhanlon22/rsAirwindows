@@ -18,7 +18,11 @@ fn standalone_flags(root: &Path, home: &Path, encoded: &str, plain: &str) -> Str
     let checkout = format!("--remap-path-prefix={}=/rsAirwindows", root.display());
     flags.extend([registry.as_str(), checkout.as_str()]);
     if cfg!(target_os = "macos") {
+        // rustc's debuginfo stripping can discard the padding after an odd
+        // indirect symbol count (rust-lang/rust#157750). Strip only the
+        // staged file with Apple's tool, preserving the linker's alignment.
         flags.extend([
+            "-Cstrip=none",
             "-Clink-arg=-Wl,-headerpad_max_install_names",
             "-Clink-arg=-Wl,-dead_strip",
         ]);
@@ -204,6 +208,8 @@ mod tests {
         let defaults = [
             "--remap-path-prefix=/my cargo=/cargo",
             "--remap-path-prefix=/my repo=/rsAirwindows",
+            #[cfg(target_os = "macos")]
+            "-Cstrip=none",
             #[cfg(target_os = "macos")]
             "-Clink-arg=-Wl,-headerpad_max_install_names",
             #[cfg(target_os = "macos")]

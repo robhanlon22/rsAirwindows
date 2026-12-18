@@ -1,7 +1,7 @@
 use airwindows_dsp::{Metadata, Parameter, oversampling::slew_latency};
 
 pub(super) const METADATA: Metadata =
-    Metadata::stereo("Slew4Mod", "rsS4md", &[Parameter::new("Compres", 0.5)])
+    Metadata::stereo("Slew4Mod", &[Parameter::percent("Slew Reduction", 0.5)])
         .variant_of("Slew4")
         .with_rate_dependent_latency(latency, 91);
 

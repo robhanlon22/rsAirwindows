@@ -331,10 +331,10 @@ fn process_block(
 }
 
 fn class_ids(desc: &Metadata) -> [TUID; 2] {
-    [b".audioProc", b".paramCtrl"].map(|role| {
+    [b"rsAWproc", b"rsAWctrl"].map(|role| {
         let mut bytes = [0; 16];
-        bytes[..6].copy_from_slice(desc.id.as_bytes());
-        bytes[6..].copy_from_slice(role);
+        bytes[..8].copy_from_slice(role);
+        bytes[8..].copy_from_slice(&desc.key);
         if cfg!(windows) {
             bytes[..4].reverse();
             bytes[4..6].reverse();
@@ -439,6 +439,7 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor, rates: &[u32]) {
             );
             let info = info.assume_init();
             assert_eq!(host_string(&info.title), param.name);
+            assert_eq!(host_string(&info.shortTitle), param.short_name);
             assert_eq!(host_string(&info.units), desc.unit(j));
             assert_eq!(info.stepCount as usize, desc.menu_steps(j));
             assert_eq!(info.defaultNormalizedValue, value);
@@ -464,6 +465,17 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor, rates: &[u32]) {
             let choices = (0..info.stepCount)
                 .map(|step| desc.menu_value(j, step as usize).expect("menu choice"));
             for value in [value, 0.0, 0.4, 0.5, 1.0].into_iter().chain(choices) {
+                if info.stepCount == 0 {
+                    let plain = controller.normalizedParamToPlain(id, value);
+                    assert_eq!(plain, param.host_value(value));
+                    let restored = controller.plainParamToNormalized(id, plain);
+                    assert!(
+                        (restored - value).abs() < 1e-12,
+                        "{} {}",
+                        desc.name,
+                        param.name
+                    );
+                }
                 let mut text = [0; 128];
                 assert_eq!(
                     controller.getParamStringByValue(id, value, &raw mut text),
@@ -472,7 +484,7 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor, rates: &[u32]) {
                 let label = host_string(&text);
                 assert_eq!(label, desc.display(j, value));
                 if desc.name == "Madoggy" && j == 3 && value == info.defaultNormalizedValue {
-                    assert_eq!(param.name, "Input");
+                    assert_eq!(param.name, "Input Circuit");
                     assert_eq!(value, 1.0);
                     assert_eq!(label, "1202");
                 }

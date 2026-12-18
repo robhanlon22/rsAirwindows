@@ -603,7 +603,7 @@ mod tests {
 
     #[test]
     fn float_overflow_cannot_pass_as_matching_silence() {
-        let desc = Descriptor::stereo::<Overflow, _>(Metadata::stereo("Overflow", "rstOvf", &[]));
+        let desc = Descriptor::stereo::<Overflow, _>(Metadata::stereo("Overflow", &[]));
         let case = Case {
             desc: &desc,
             rate: 44_100,
@@ -631,7 +631,7 @@ mod tests {
 
     #[test]
     fn an_invalid_kernel_fails_before_the_host_can_replace_it_with_silence() {
-        let desc = Descriptor::stereo::<Nonfinite, _>(Metadata::stereo("Nonfinite", "rstInf", &[]));
+        let desc = Descriptor::stereo::<Nonfinite, _>(Metadata::stereo("Nonfinite", &[]));
         for single in [true, false] {
             let error =
                 overload::check(&desc, single, &[44_100], None).expect_err("infinite sample");
