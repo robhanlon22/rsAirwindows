@@ -42,8 +42,11 @@ impl Scale {
     }
 }
 
+const MAX_DEPTH: usize = 98;
+const CODES: usize = MAX_DEPTH + 1;
+
 pub fn depth(rate: f64) -> usize {
-    ((17.0 * crate::math::scale(rate)) as usize).clamp(3, 98)
+    ((17.0 * crate::math::scale(rate)) as usize).clamp(3, MAX_DEPTH)
 }
 
 pub trait Rounding: Default + Send {
@@ -100,21 +103,18 @@ impl Rounding for Benford {
     }
 }
 
-/// Monitoring2, Dark and Beam store the choices and sum the slopes
-/// at single precision, even for a double-precision host.
-#[derive(Debug)]
-pub struct Dark32 {
-    history: [f32; 100],
-    quiet: crate::stages::SilentFrames,
+#[inline]
+pub(crate) fn below_half_step(sample: f64, steps: f64) -> bool {
+    ((sample.abs() * steps) as f32) < 0.5
 }
 
-impl Default for Dark32 {
-    fn default() -> Self {
-        Self {
-            history: [0.0; 100],
-            quiet: Default::default(),
-        }
-    }
+/// Monitoring2, Dark and Beam round the codes and sum the slopes
+/// at single precision, even for a double-precision host.
+#[derive(Debug, Default)]
+pub struct Dark32 {
+    history: Dark,
+    input_scale: f64,
+    quiet: crate::stages::SilentFrames,
 }
 
 impl Dark32 {
@@ -128,34 +128,38 @@ impl Dark32 {
         depth: usize,
         score: impl Fn(f32, f32) -> f32,
     ) -> f64 {
-        // Guard noise can come from a monitor mode or an earlier processor.
-        // With zero history it is below half a step even at 24 bits.
-        let idle = self.quiet.advance_while(sample.abs() <= GUARD_PEAK);
+        // Nothing in the empty history changes on continued silence.
+        if sample == 0. && self.quiet.past_hold() {
+            return 0.;
+        }
+        // With empty history both scores choose zero below half an
+        // output step. After a full quiet interval any repeating step
+        // comes from the old slope alone. Keep the float tie at 0.5.
+        let idle = self
+            .quiet
+            .advance_while(below_half_step(sample, scale.output));
         if idle != 0 {
             if idle == 1 {
-                self.history.fill(0.);
+                self.history.clear();
             }
-            // With the history cleared, the guard is below half a step,
-            // so both the Dark and Beam scores choose zero.
             return 0.;
         }
 
-        let mut slew = 0_f32;
-        for pair in self.history[..=depth].windows(2) {
-            slew += pair[1] - pair[0];
+        // A code from a previous resolution can represent a much louder
+        // signal here. The input scale keeps changing even after the
+        // output divisor reaches its minimum of eight.
+        if self.input_scale != scale.input {
+            self.history.clear();
+            self.input_scale = scale.input;
         }
-        let input = sample * scale.input;
-        let lower = input.floor() as i32;
-        let upper = upper_step(input) as i32;
-        let distance = |candidate: i32| score(self.history[0] - candidate as f32, slew);
-        let choice = if distance(lower) < distance(upper) {
-            lower
-        } else {
-            upper
-        };
-        self.history.copy_within(..=depth, 1);
-        self.history[0] = choice as f32;
-        f64::from(choice) / scale.output
+        let last = self.history.code(0) as f32;
+        let slew = self.history.slew(depth, |sum, older, newer| {
+            sum + (older as f32 - newer as f32)
+        });
+        let (code, _) = self.history.choose(sample * scale.input, |candidate| {
+            score(last - candidate as f32, slew)
+        });
+        code / scale.output
     }
 }
 
@@ -181,46 +185,105 @@ impl Rounding for ShapedDark {
     }
 }
 
-// Dark chooses the integer step whose slope best matches recent history.
-// The sum and distance tests round to f32 even in the double-precision path.
+/// The last rounding decisions, stored as exact integer codes.
+/// Keep the full supported range current when the sample rate changes.
 #[derive(Debug)]
 pub struct Dark {
-    history: [f64; 100],
+    // Mirror the ring so even the ordered sum can read one slice.
+    codes: [i32; 2 * CODES],
+    newest: usize,
+    filled: usize,
+    // Number of recent codes that can be summed by their endpoints.
+    exact: usize,
 }
 
 impl Default for Dark {
     fn default() -> Self {
         Self {
-            history: [0.0; 100],
+            codes: [0; 2 * CODES],
+            newest: 0,
+            filled: 0,
+            exact: CODES,
         }
     }
 }
 
 impl Dark {
-    pub fn quantize(&mut self, input: f64, depth: usize) -> f64 {
-        self.select(input, depth).0
+    pub(crate) fn clear(&mut self) {
+        self.filled = 0;
+        self.exact = CODES;
     }
 
-    // Feed back the distance from the actual lower candidate. Above
-    // the integer range both candidates coincide, so the error is zero.
-    fn select(&mut self, input: f64, depth: usize) -> (f64, f64) {
-        let mut slew = 0.0_f32;
-        for pair in self.history[..=depth].windows(2) {
-            slew = (f64::from(slew) + (pair[1] - pair[0])) as f32;
+    #[inline]
+    fn code(&self, age: usize) -> i32 {
+        if age >= self.filled {
+            return 0;
         }
-        slew /= depth as f32;
-        let distance =
-            |candidate: f64| (self.history[0] - candidate - f64::from(slew)).abs() as f32;
-        let lower = f64::from(input.floor() as i32);
-        let upper = f64::from(upper_step(input) as i32);
+        self.codes[self.newest + age]
+    }
+
+    #[inline]
+    fn remember(&mut self, code: i32) {
+        self.newest = self.newest.checked_sub(1).unwrap_or(CODES - 1);
+        self.codes[self.newest] = code;
+        self.codes[self.newest + CODES] = code;
+        self.filled = (self.filled + 1).min(CODES);
+        self.exact = if code.unsigned_abs() > HD as u32 {
+            0
+        } else {
+            (self.exact + 1).min(CODES)
+        };
+    }
+
+    // When the codes fit in ±2^23, every difference and partial sum
+    // fits in ±2^24. The float sum is exact and only the endpoints
+    // remain. Keep the original rounding order for larger codes.
+    #[inline]
+    fn slew(&self, depth: usize, add: impl Fn(f32, i32, i32) -> f32) -> f32 {
+        if depth < self.exact {
+            return (self.code(depth) - self.code(0)) as f32;
+        }
+        let count = self.filled.min(depth + 1);
+        let history = &self.codes[self.newest..self.newest + count];
+        let mut sum = 0.;
+        for pair in history.windows(2) {
+            sum = add(sum, pair[1], pair[0]);
+        }
+        // After reset the oldest valid code borders a zero. Any
+        // further differences are 0 - 0 and have no effect.
+        if count <= depth {
+            sum = add(sum, 0, history[count - 1]);
+        }
+        sum
+    }
+
+    // Above the integer range both candidates coincide, so their
+    // difference is zero and cannot charge the error shaper.
+    #[inline]
+    fn choose(&mut self, input: f64, distance: impl Fn(i32) -> f32) -> (f64, f64) {
+        let lower = input.floor() as i32;
+        let upper = upper_step(input) as i32;
         let selected = if distance(lower) < distance(upper) {
             lower
         } else {
             upper
         };
-        self.history.copy_within(..=depth, 1);
-        self.history[0] = selected;
-        (selected, lower - selected)
+        self.remember(selected);
+        (f64::from(selected), f64::from(lower) - f64::from(selected))
+    }
+
+    pub fn quantize(&mut self, input: f64, depth: usize) -> f64 {
+        self.select(input, depth).0
+    }
+
+    fn select(&mut self, input: f64, depth: usize) -> (f64, f64) {
+        let last = f64::from(self.code(0));
+        let slew = self.slew(depth, |sum, older, newer| {
+            (f64::from(sum) + (f64::from(older) - f64::from(newer))) as f32
+        }) / depth as f32;
+        self.choose(input, |candidate| {
+            (last - f64::from(candidate) - f64::from(slew)).abs() as f32
+        })
     }
 }
 
@@ -342,6 +405,82 @@ impl Benford {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slope_matches_the_ordered_sum_at_every_supported_depth() {
+        let mut history = Dark::default();
+        let mut codes = [0; CODES];
+        let hd = HD as i32;
+        for i in 0..7 * CODES {
+            if i == 3 * CODES + 7 {
+                history.clear();
+                codes.fill(0);
+            }
+            let code = match i / CODES {
+                1 | 3 => [hd + 1, i32::MIN, 0, i32::MAX, -hd - 1][i % 5],
+                _ => [hd, 1, -hd, -1, 0][i % 5],
+            };
+            history.remember(code);
+            codes.rotate_right(1);
+            codes[0] = code;
+            let (mut single, mut wide) = (0_f32, 0_f32);
+            for (depth, pair) in codes.windows(2).enumerate() {
+                single += pair[1] as f32 - pair[0] as f32;
+                wide = (f64::from(wide) + (f64::from(pair[1]) - f64::from(pair[0]))) as f32;
+                let depth = depth + 1;
+                assert_eq!(history.code(depth), codes[depth]);
+                assert_eq!(
+                    history.slew(depth, |sum, a, b| sum + (a as f32 - b as f32)),
+                    single
+                );
+                assert_eq!(
+                    history.slew(
+                        depth,
+                        |sum, a, b| (f64::from(sum) + (f64::from(a) - f64::from(b))) as f32
+                    ),
+                    wide
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn half_step_preserves_the_single_precision_tie() {
+        for steps in [8., CD, HD] {
+            let tie = 0.5_f64.midpoint(f64::from(0.5_f32.next_down())) / steps;
+            assert!(below_half_step(tie.next_down(), steps));
+            assert!(!below_half_step(tie, steps));
+            for sign in [-1., 1.] {
+                assert!(below_half_step(
+                    sign * f64::from(0.5_f32.next_down()) / steps,
+                    steps
+                ));
+                assert!(!below_half_step(sign * 0.5_f64.next_down() / steps, steps));
+                assert!(!below_half_step(sign * 0.5 / steps, steps));
+            }
+        }
+    }
+
+    #[test]
+    fn dark_codes_cannot_cross_resolutions_even_with_the_same_output_divisor() {
+        for (previous, next, signal) in [
+            (Scale::new(1., 0.), Scale::new(0., 0.), 1. / HD),
+            (Scale::new(0., 0.), Scale::new(0., 0.75), 1. / 8192.),
+            (Scale::new(0., 0.75), Scale::new(0., 1.), 0.125),
+        ] {
+            let mut channel = Dark32::default();
+            for _ in 0..1024 {
+                assert_eq!(channel.output(signal, previous, 17), signal);
+            }
+            let mut fresh = Dark32::default();
+            for _ in 0..1024 {
+                assert_eq!(
+                    channel.output(1. / HD, next, 17),
+                    fresh.output(1. / HD, next, 17)
+                );
+            }
+        }
+    }
 
     #[test]
     fn saturating_both_dark_candidates_cannot_charge_the_shaper() {

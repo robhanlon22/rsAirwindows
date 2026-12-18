@@ -2873,7 +2873,7 @@
       "Mastering2",
       "MasteringMono"
     ],
-    "note": "Leaving a dither mode or returning from Bypass no longer plays a correction saved from the previous passage."
+    "note": "After you switched dither modes or left Bypass, an old rounding error could reappear in the output. The processor now discards it when leaving the mode."
   },
   {
     "records": [
@@ -2886,6 +2886,16 @@
   },
   {
     "records": [
+      "U002"
+    ],
+    "effects": [
+      "Beam",
+      "Dark"
+    ],
+    "note": "Changing Quant or DeRez could turn a quiet signal into a much louder step. When the step size changes, rounding now starts fresh."
+  },
+  {
+    "records": [
       "U150",
       "I014"
     ],
@@ -2893,7 +2903,7 @@
       "Beam",
       "Dark"
     ],
-    "note": "The quantizer could keep repeating a single step after the input stopped, especially at high DeRez. After 2,048 quiet samples the silent channel now returns to zero."
+    "note": "A fade into silence or low background noise could leave one step repeating, especially with DeRez raised. After 2,048 samples below half an output step, that channel now returns to zero."
   },
   {
     "records": [
@@ -2903,7 +2913,7 @@
     "effects": [
       "Monitoring2"
     ],
-    "note": "A step left by the last transient now clears after 2,048 quiet samples on that channel."
+    "note": "A fade could leave a steady offset or faint ticking. The last rounding step now clears after 2,048 samples below half a step on that channel."
   },
   {
     "records": [
@@ -2915,7 +2925,7 @@
       "Mastering2",
       "MasteringMono"
     ],
-    "note": "After 2,048 quiet samples, Dark releases the last quantization step. Previously the output could stay one step above zero."
+    "note": "With Dark selected, a fade into a low noise floor could leave the output one step above or below zero. The old step now clears after 2,048 samples below half a step at the quantizer."
   },
   {
     "records": [
@@ -4461,7 +4471,7 @@
       "Mastering2",
       "MasteringMono"
     ],
-    "note": "With Dither set to Bypass, the silent first frame no longer picks up floating-point dither. The 24-bit modes are unchanged."
+    "note": "With Dither set to Bypass, floating-point dither no longer adds noise to a silent first frame."
   },
   {
     "records": [

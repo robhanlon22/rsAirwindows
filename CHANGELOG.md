@@ -6,6 +6,10 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Dark and Beam** could turn a quiet signal into a loud step when you changed Quant or DeRez. Switching to a coarser setting now starts with a fresh rounding history. With CD 16 selected, a steady input near −78 dBFS could jump to −18 dBFS when DeRez went from 0 to 0.75.
+
+- **Dark, Beam, Monitoring2 and Dark mode in Mastering, Mastering2 and MasteringMono** could hold a step as a signal faded into low background noise. Each channel now releases the old step after 2,048 consecutive samples below half an output step at the quantizer. This can make the end of a fade quieter.
+
 - **Output dither** could add a small pulse of noise when a signal faded to zero. On a 32-bit render, that noise could keep a sensitive compressor working after a gate closed. Dither now leaves samples alone when they round to zero. This also applies to processors that dither on a 64-bit render. Check the level after a gate reopens if the next compressor has a very low threshold. The signal can come back much louder. Noise generators and the stepped levels at high Offset in DitherFloat still work.
 
 - **Pop3, StoneFireComp, ConsoleXPre, ConsoleXChannel and ConsoleXBuss** could keep turning both channels down after just one side crossed the compressor threshold. Quiet audio now recovers at the selected release speed. Check levels on existing mixes, especially with fast attacks and slow releases.
@@ -78,7 +82,7 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 - **Monitoring, Monitoring2 and Monitoring3** start with a fresh quantizer when entering or leaving Out16. Subs and V Trick stay quiet on silence. In **Monitoring2 and Monitoring3**, MonoRat and MonoLat keep the unused speaker silent. **Monitoring3** and the **Mastering** family keep a sustained tone from building up a large alternating error. The Mastering editions and **Righteous4** no longer replay a correction after floating-point output.
 
-- **Dark and Beam** release a stuck step after a pause. **RawGlitters, RawTimbers and NotJustAnotherDither** keep background noise from becoming loud steps at coarse DeRez settings. Several quantizers now preserve exact codes and take adjacent steps around zero. **DitherFloat** keeps the largest finite float when dither would push it past the limit.
+- **RawGlitters, RawTimbers and NotJustAnotherDither** keep background noise from becoming loud steps at coarse DeRez settings. Several quantizers now preserve exact codes and take adjacent steps around zero. **DitherFloat** keeps the largest finite float when dither would push it past the limit.
 
 - **ConsoleH and ConsoleX2** release old EQ tails between short bursts of automation. Their preamp and channel versions also forget old tape samples, and ConsoleH clears the idle crush bands behind CrossFd.
 

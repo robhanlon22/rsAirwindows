@@ -914,9 +914,18 @@ fn quantization(name: &str) -> &'static [Edit] {
         )],
         "Dark" | "Beam" => &[
             (
+                "if (outScale < 8.0) outScale = 8.0;",
+                r"if (outScale < 8.0) outScale = 8.0;
+             if (scaleFactor != previousScale) {
+                 for (float& x : lastSampleL) x = 0.f;
+                 for (float& x : lastSampleR) x = 0.f;
+                 previousScale = scaleFactor;
+             }",
+            ),
+            (
                 "else inputSampleL = quantB;",
                 r"else inputSampleL = quantB;
-             if (fabs(*in1) > std::nextafter(float(UINT32_MAX*1.18e-17),1.f)) idleL = 0;
+             if (float(fabs(*in1) * double(outScale)) >= 0.5f) idleL = 0;
              else if (idleL < 2048) ++idleL;
              else {
                  for (float& x : lastSampleL) x = 0.f;
@@ -926,7 +935,7 @@ fn quantization(name: &str) -> &'static [Edit] {
             (
                 "else inputSampleR = quantB;",
                 r"else inputSampleR = quantB;
-             if (fabs(*in2) > std::nextafter(float(UINT32_MAX*1.18e-17),1.f)) idleR = 0;
+             if (float(fabs(*in2) * double(outScale)) >= 0.5f) idleR = 0;
              else if (idleR < 2048) ++idleR;
              else {
                  for (float& x : lastSampleR) x = 0.f;

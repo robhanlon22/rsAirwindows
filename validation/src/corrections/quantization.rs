@@ -32,6 +32,17 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     }
     let mastering = matches!(name, "Mastering" | "Mastering2" | "MasteringMono");
     let channels = if name == "MasteringMono" { "L" } else { "LR" };
+    if matches!(name, "Dark" | "Beam" | "Monitoring2" | "Monitoring3") || mastering {
+        // Shift every supported tap even when the current sample rate
+        // reads a shorter span. Mastering has both Dark and Ten Nines.
+        replace(
+            name,
+            source,
+            "for(int x = depth; x >=0; x--)",
+            channels.len() * if mastering { 2 } else { 1 },
+            "for(int x = 97; x >=0; x--)",
+        )?;
+    }
     if mastering {
         mastering_modes(name, source, channels)?;
     }
@@ -131,7 +142,7 @@ fn monitor(name: &str, source: &mut String) -> io::Result<()> {
         )
         .expect("write to string");
         if name == "Monitoring2" {
-            quiet_history(&mut before, c);
+            quiet_history(&mut before, c, "(processing == kDKCD ? 32768. : 8388608.)");
         }
     }
     replace(
@@ -163,10 +174,10 @@ fn monitor(name: &str, source: &mut String) -> io::Result<()> {
     Ok(())
 }
 
-fn quiet_history(setup: &mut String, c: char) {
+fn quiet_history(setup: &mut String, c: char, steps: &str) {
     writeln!(
         setup,
-        "if (fabs(inputSample{c})>{GUARD}) idle{c}=0;
+        "if (float(fabs(inputSample{c})*{steps})>=0.5f) idle{c}=0;
         else if (idle{c}<2048) ++idle{c};
         else {{ for (auto& x : darkSample{c}) x=0.; inputSample{c}=0.; }}"
     )
@@ -193,7 +204,7 @@ fn mastering_modes(name: &str, source: &mut String, channels: &str) -> io::Resul
             if ({mode}!=5) noiseShaping{c}=0.;"
         )
         .expect("write to string");
-        quiet_history(&mut quiet, c);
+        quiet_history(&mut quiet, c, "8388608.");
         writeln!(
             njad,
             "if (fabs(inputSample{c})<1.18e-23) inputSample{c}=0.;"

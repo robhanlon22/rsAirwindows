@@ -19,8 +19,7 @@ pub(super) enum Mode {
 }
 
 impl Mode {
-    pub(super) fn new(index: usize, scale: f64, precision: Precision) -> Self {
-        let depth = ((17.0 * scale) as usize).clamp(3, 98);
+    pub(super) fn new(index: usize, depth: usize, precision: Precision) -> Self {
         [
             Self::Dark(depth),
             Self::TenNines(depth),
@@ -46,7 +45,7 @@ impl Dither {
     pub(super) fn begin(&mut self, mode: Mode) {
         let slope = matches!(mode, Mode::Dark(_) | Mode::TenNines(_));
         if self.slope_active && !slope {
-            self.dark = Dark::default();
+            self.dark.clear();
         }
         self.slope_active = slope;
         if !matches!(mode, Mode::Dark(_)) {
@@ -67,10 +66,10 @@ impl Dither {
             Mode::Dark(depth) => {
                 let idle = self
                     .quiet
-                    .advance_while(sample.abs() <= crate::quantize::GUARD_PEAK);
+                    .advance_while(crate::quantize::below_half_step(sample, SCALE));
                 if idle != 0 {
                     if idle == 1 {
-                        self.dark = Dark::default();
+                        self.dark.clear();
                     }
                     return 0.;
                 }

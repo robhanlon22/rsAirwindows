@@ -280,6 +280,26 @@ mod tests {
     }
 
     #[test]
+    fn returning_to_a_higher_rate_cannot_restore_an_old_out16_code() {
+        fn render<Q: Rounding>(signal: f64, floor: f64, probe: f64) {
+            let mut monitor = Monitor::<Q>::default();
+            let mut block = |rate, input| {
+                let mut l = [input; 1024];
+                let mut r = l;
+                monitor.render(Precision::Double, rate, &[0.09], &mut l, &mut r);
+                l
+            };
+            assert!((block(96_000., signal)[0] - signal).abs() <= 1. / crate::quantize::CD);
+            for _ in 0..64 {
+                block(44_100., floor);
+            }
+            assert_eq!(block(96_000., probe), [0.; 1024]);
+        }
+        render::<Dark32>(-0.125, -5.5e-8, 5.5e-8);
+        render::<ShapedDark>(0.125, 0., 0.);
+    }
+
+    #[test]
     fn listening_filters_and_disconnected_speakers_stay_quiet() {
         check_speakers::<Dark32>();
         check_speakers::<ShapedDark>();
