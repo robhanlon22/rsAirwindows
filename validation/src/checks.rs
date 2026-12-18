@@ -72,6 +72,51 @@ pub fn assert_console_x_fade<T: airwindows_dsp::Kernel<37>>() {
     assert!(left.into_iter().chain(right).all(|x| x == 0.));
 }
 
+/// Let old input age out of a shorter supply window. Restoring the
+/// original rate should leave the same response as a fresh processor.
+///
+/// # Panics
+/// Panics if either channel still carries a different supply charge.
+pub fn assert_desk_rate_return<T: airwindows_dsp::Kernel<0>>(
+    original: usize,
+    short: usize,
+    level: f64,
+) {
+    use airwindows_dsp::Precision;
+    for precision in [Precision::Single, Precision::Double] {
+        let mut desk = T::default();
+        let mut left = vec![level; original - short];
+        let mut right = vec![-level; left.len()];
+        desk.render(precision, 192_000., &[], &mut left, &mut right);
+        let mut floor = [1e-20; 1024];
+        let mut other = [-1e-20; 1024];
+        desk.render(
+            precision,
+            192_000.,
+            &[],
+            &mut floor[..short],
+            &mut other[..short],
+        );
+        for _ in 0..64 {
+            floor.fill(1e-20);
+            other.fill(-1e-20);
+            desk.render(precision, 44_100., &[], &mut floor, &mut other);
+        }
+        let probe = |state: &mut T| {
+            let mut l = [1.];
+            let mut r = [-1.];
+            state.render(precision, 192_000., &[], &mut l, &mut r);
+            [l[0], r[0]]
+        };
+        let expected = probe(&mut T::default());
+        for (current, fresh) in probe(&mut desk).into_iter().zip(expected) {
+            assert!(
+                fresh.abs() > 0.1 && (current - fresh).abs() < 1e-6,
+                "{precision:?} after the rate change {current}, fresh {fresh}"
+            );
+        }
+    }
+}
 /// Alternate two short blocks after one stereo impulse. Measure the
 /// second half of the response inside the kernel, before host conversion.
 ///

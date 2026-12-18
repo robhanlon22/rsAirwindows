@@ -46,7 +46,7 @@ impl Kernel<6> for State {
             let dry = self.noise.input(*l, *r);
             let saturated = self.supply.apply(dry, delay, intensity);
             let frame = std::array::from_fn(|i| {
-                self.channels[i].process(dry[i], saturated[i], &response) * trim * output
+                self.channels[i].process_variable(dry[i], saturated[i], &response) * trim * output
             });
             [*l, *r] = self.noise.output(math::mix(dry, frame, wet), precision);
         }

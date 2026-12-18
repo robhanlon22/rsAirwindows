@@ -11,7 +11,9 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct State {
     noise: noise::Stereo,
     desks: [desk::Desk; 2],
-    supply: StereoSupply<2440>,
+    // 549 frames at 44.1 kHz become 2,390 at 192 kHz.
+    // Round the storage up to the next group of 64.
+    supply: StereoSupply<2432, 38>,
 }
 
 impl Kernel<0> for State {
@@ -40,4 +42,9 @@ impl Kernel<0> for State {
             [*l, *r] = self.noise.output(output, precision);
         }
     }
+}
+
+#[test]
+fn returning_to_a_longer_window_cannot_restore_the_old_supply_charge() {
+    airwindows_validation::checks::assert_desk_rate_return::<State>(2390, 549, 1.);
 }

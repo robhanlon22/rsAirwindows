@@ -2,6 +2,45 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Desk slew and supply recovery
+
+### DC on a repeating ramp
+
+The [native checks](validation/host/tests/recovery/desk.rs) use opposite channel polarities at 44.1 and 192 kHz. They compare AU to 32-bit VST3 sample for sample and also check 64-bit VST3. The following measurements use the left output of 64-bit VST3 at 44.1 kHz. Repeat a linear ramp from −0.5 to +0.5 inclusive for one second, then send zeros. For Desk4 use Overdrive 0.27, Hi Choke 0.3, Power Sag and Frequency zero, Output Trim and Dry/Wet full. Move Overdrive to zero at the first silent sample.
+
+| Processor | Samples per ramp | First output on silence, previous | First output on silence, current |
+| --- | ---: | ---: | ---: |
+| Desk | 3 | 7.407407 | 0.00000013 |
+| Desk4 | 3 | 395.504850 | 0.00000215 |
+| TransDesk | 3 | 7.692308 | 0.00000011 |
+| TubeDesk | 3 | 2.000000 | 0.00000007 |
+| Desk4 | 147 | 10.854783 | 0.02113704 |
+
+The upward and downward changes sum to zero before the sine curve. After it, the small rises can add up to more than the single drop. The [accumulator](dsp/src/console/desk.rs) now keeps the signed sum within a range set by the drive and the previous output. Across 1,152 VST3 ramp trials at 44.1, 96 and 192 kHz, the magnitude after 8,192 zero frames stayed below 0.000001.
+
+### Desk4 after overload
+
+These tests run offline. Use 192 kHz, Hi Choke, Power Sag and Frequency at zero and both final controls at full. Send opposite polarities for one frame, then two frames at ±0.5. The table gives the next two samples on the positive input side.
+
+| First input | Overdrive | Previous output | Current output |
+| ---: | --- | ---: | ---: |
+| 4,096 | Full to zero | −250.079, +250.228 | +0.370, +0.536 |
+| 256 | Zero throughout | −1.061, +1.967 | +0.072, +0.885 |
+
+The previous slope could reach the next sample through the delayed subtraction. Tapering the weighted result in a trial still gave −3.505 and +4.463 in the first case. The correction now acts on the stored slope. Across 1,728 VST3 trials with a single overload and two quieter frames, the largest absolute value on those two frames fell from 1,219.04 to 2.38 or less.
+
+A further 7,200 trials used single impulses and four repeating patterns up to the largest finite 32-bit float. For example, at 192 kHz send 4,096 frames at 6,553,600 with Overdrive, Hi Choke, Power Sag and Frequency at zero. Raise Hi Choke and Frequency to full at silence. The old output was still 10,000 after 16,384 zeros. In the new build the first magnitude on silence stayed below 1.58 and the peak in the final 512 frames was below 0.000001 in every trial. With the overload still present, the output can reach 10,000.
+
+### Signed steps and level
+
+One trial used a slew limiter that kept approaching a constant input. In an isolated stage at 44.1 kHz, 157 samples at +0.5 followed by 166 at −0.5 in a loop raised RMS from 0.0135 to 0.4574 at maximum Hi Choke. Another trial reversed the slope whenever it pointed away from the input. With all six Desk4 controls at full, a 997 Hz square wave at ±1 and 192 kHz rose by 18.5 dB in the second quarter second. The [square wave test](validation/host/tests/recovery/desk.rs) checks that interval. The signed update reproduced all 96,000 frames of the previous 64-bit VST3 render exactly.
+
+At the defaults, the RMS change in each of the four processors stayed below 0.026 dB for sines at 60, 997, 5,000, 11,025 and 16,000 Hz, at 44.1 and 192 kHz with input peaks from 0.01 through 1. The comparison uses the last quarter second of each half-second render. The [direct test](dsp/src/console/desk.rs) also checks that Desk still passes a peak above 1.9 for an input of 2.
+
+### Rate changes within a processor
+
+The [Rust test](validation/src/checks.rs) changes rates without resetting. At 192 kHz send TransDesk five samples at 8 followed by three at 1e−20. For TubeDesk use 1,841 samples at 1 followed by 549 at 1e−20. Process another 65,536 samples at 1e−20 at 44.1 kHz. On returning to 192 kHz, the first input of 1 produced 0.781688 in TransDesk and 0.857692 in TubeDesk. They now match fresh processors at 0.769682 and 0.788993 respectively in double precision. The largest difference from a fresh response in 128 trials across both precisions was below 0.00000006. The native adapters already start with fresh state at a new rate.
+
 ## Quantizer resolution and slope history
 
 ### Word length and DeRez
@@ -1680,12 +1719,12 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 459 | 6.7297e-8 | 382 | 6.7297e-8 |
-| Release | 438 | 6.7297e-8 | 381 | 6.7297e-8 |
+| Debug | 456 | 6.7297e-8 | 382 | 6.7297e-8 |
+| Release | 435 | 6.7297e-8 | 381 | 6.7297e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 293 effects in the double and AU profile and 280 in the single profile, 297 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 294 effects in the double and AU profile and 281 in the single profile, 298 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

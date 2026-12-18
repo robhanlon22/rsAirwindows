@@ -1610,6 +1610,38 @@
   },
   {
     "records": [
+      "U168",
+      "I011"
+    ],
+    "effects": [
+      "Desk",
+      "TransDesk",
+      "TubeDesk"
+    ],
+    "note": "A repeating waveform with a gradual rise and a sharp drop could build a DC offset. The output now settles when the input stops."
+  },
+  {
+    "records": [
+      "U168",
+      "I011"
+    ],
+    "effects": [
+      "Desk4"
+    ],
+    "note": "A repeating ramp could build a DC offset behind the saturation. Lowering Overdrive could release it as a loud burst. The stored level now falls with the input."
+  },
+  {
+    "records": [
+      "U169",
+      "I011"
+    ],
+    "effects": [
+      "Desk4"
+    ],
+    "note": "With Hi Choke low, an overload could cause two more spikes on the quieter signal that followed. The correction now tapers off for unusually large changes between samples."
+  },
+  {
+    "records": [
       "U095"
     ],
     "effects": [

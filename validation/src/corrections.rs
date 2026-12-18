@@ -4,6 +4,7 @@ mod chase;
 mod crush;
 mod cuts;
 mod delays;
+mod desk;
 mod dub;
 mod dynamics;
 mod edits;
@@ -104,9 +105,11 @@ fn resize_envelope(name: &str, source: &mut String) -> io::Result<()> {
         "BussColors4" => 44,
         "PowerSag" => 4000,
         "Desk4" => 4900,
+        "TransDesk" => 9,
+        "TubeDesk" => 2450,
         _ => return Ok(()),
     };
-    let supply = matches!(name, "PowerSag" | "Desk4");
+    let supply = matches!(name, "PowerSag" | "Desk4" | "TransDesk" | "TubeDesk");
     if supply {
         for ch in ["L", "R"] {
             let retire = format!("control{ch} -= (d{ch}[gcount+offsetA] / offsetA);");
@@ -274,6 +277,9 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
         correct_cabinet_bass(name, source)?;
     }
     resize_envelope(name, source)?;
+    if desk::applies(name) {
+        desk::apply(name, source)?;
+    }
     correct_filters(name, source)?;
     for &(old, new) in edits::for_processor(name) {
         replace(name, source, old, 1, new)?;
@@ -438,6 +444,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
     !profile.upstream
         && (matches!(name, "DubSub" | "DubCenter" | "BassKit")
             || console5_servo(name)
+            || desk::applies(name)
             || dynamics::applies(name)
             || listening::applies(name)
             || modulation::applies(name)
@@ -524,7 +531,7 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             "double previousVelocityL;",
             "double previousVelocityL; double priorFeedback = 0; unsigned quietL = 0, quietR = 0;",
         )),
-        "Cabs" | "BussColors4" | "PowerSag" | "Desk4" => {
+        "Cabs" | "BussColors4" | "PowerSag" | "Desk4" | "TransDesk" | "TubeDesk" => {
             Some(("int gcount;", "int gcount; int previousWindow = 0;"))
         }
         "Dynamics3" | "Dynamics3Mono" | "Dynamics4" | "Dynamics4Mono" => Some((

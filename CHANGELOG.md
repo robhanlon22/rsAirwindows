@@ -6,6 +6,10 @@ The first Rust release covers all 567 effects in the [upstream Mac catalog](http
 
 ### Audio safety and automation
 
+- **Desk, Desk4, TransDesk and TubeDesk** could build up a DC offset on repeated ramps. The signal could stay loud after the input stopped. In Desk4, turning Overdrive down could expose the offset as a sudden burst. The console stage now releases the excess as the input falls. Check levels in existing sessions, especially with Hi Choke turned up.
+
+- **Desk4** could send two large spikes through the next quieter signal after an overload with Hi Choke low. The delayed correction now tapers off for extreme changes between samples. The output still allows peaks above full scale.
+
 - **Dark and Beam** could turn a quiet signal into a loud step when you changed Quant or DeRez. Switching to a coarser setting now starts with a fresh rounding history. With CD 16 selected, a steady input near −78 dBFS could jump to −18 dBFS when DeRez went from 0 to 0.75.
 
 - **Dark, Beam, Monitoring2 and Dark mode in Mastering, Mastering2 and MasteringMono** could hold a step as a signal faded into low background noise. Each channel now releases the old step after 2,048 consecutive samples below half an output step at the quantizer. This can make the end of a fade quieter.

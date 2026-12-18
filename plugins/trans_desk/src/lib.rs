@@ -41,3 +41,8 @@ impl Kernel<0> for State {
         }
     }
 }
+
+#[test]
+fn returning_to_a_longer_window_cannot_restore_the_old_supply_charge() {
+    airwindows_validation::checks::assert_desk_rate_return::<State>(8, 3, 8.);
+}
