@@ -47,6 +47,8 @@ fn slope_dithers_release_the_last_step_without_muting_the_active_channel() {
     for (name, params) in [("Dark", &[0., 0.75][..]), ("Beam", &[0., 0.5, 0.75][..])] {
         check_formats(name, |host| {
             check_coarse_silence(host, params);
+            check_quiet_input(host, params, -1e-6, 2);
+            resolution_changes(host, params);
             let mut active = Vec::new();
             for impulse_amplitude in [0., 0.125] {
                 host.reset();
@@ -72,6 +74,61 @@ fn slope_dithers_release_the_last_step_without_muting_the_active_channel() {
                 }
             }
         });
+    }
+}
+
+fn check_quiet_input(host: &mut Offline<'_>, params: &[f32], floor: f64, settle_blocks: usize) {
+    host.reset();
+    host.render(params, &mut [-0.125; 1024], &mut [0.125; 1024]);
+    for block in 0..settle_blocks + 2 {
+        let mut l = [floor; 1024];
+        let mut r = [-floor; 1024];
+        host.render(params, &mut l, &mut r);
+        if block >= settle_blocks {
+            assert!(
+                l.into_iter().chain(r).all(|x| x == 0.),
+                "{} {} Hz keeps a step at {floor}",
+                host.desc.name,
+                host.rate
+            );
+        }
+    }
+}
+
+fn resolution_changes(host: &mut Offline<'_>, params: &[f32]) {
+    let controls = |[quant, derez]: [f32; 2]| {
+        let mut values = params.to_vec();
+        values[0] = quant;
+        *values.last_mut().expect("DeRez is the final control") = derez;
+        values
+    };
+    let hd_step = 1. / 8_388_608.;
+    for (before, after, signal, n, steady) in [
+        ([1., 0.], [0., 0.], hd_step, 1024, hd_step),
+        ([0., 0.], [0., 0.75], 1. / 8192., 1024, 1. / 8192.),
+        ([1., 0.], [1., 1.], hd_step, 1, 0.),
+        // Below eight steps both divisors are identical. Only the
+        // quantizer's input multiplier changes.
+        ([0., 0.75], [0., 1.], 0.125, 1024, 1. / 8192.),
+    ] {
+        host.reset();
+        let fine = controls(before);
+        let reduced = controls(after);
+        let mut left = [signal; 1024];
+        let mut right = [-signal; 1024];
+        host.render(&fine, &mut left[..n], &mut right[..n]);
+        assert!(left[0] > 0.);
+        for _ in 0..4 {
+            left.fill(steady);
+            right.fill(-steady);
+            host.render(&reduced, &mut left, &mut right);
+            assert!(
+                left.into_iter().chain(right).all(|x| x == 0.),
+                "{} {} Hz retained a code going from {before:?} to {after:?}",
+                host.desc.name,
+                host.rate
+            );
+        }
     }
 }
 
@@ -175,6 +232,9 @@ fn mastering_releases_its_previous_dither() {
             let mut params = [0., 0., 0.5, 0.5, 0.5, 0.5, 0.];
             let params = &mut params[usize::from(name != "Mastering2")..];
             check_dark_after_drive(host, params);
+            // Reverse polarity after the drive. Allow the tone filters
+            // to settle before counting the final 24-bit output steps.
+            check_quiet_input(host, params, 5.5e-8, 8);
             for mode in [0., 0.25, 0.8] {
                 host.reset();
                 let wave = [1., 0.5, -0.5, -1., -0.5, 0.5];
@@ -254,6 +314,11 @@ fn rounding_an_exact_code_does_not_add_a_step() {
         check_formats(name, |host| {
             if name != "StudioTan" {
                 check_monitor_outputs(host);
+            }
+            if name == "Monitoring2" {
+                for mode in modes {
+                    check_quiet_input(host, &[mode], 5.5e-8, 2);
+                }
             }
             for mode in modes {
                 host.reset();

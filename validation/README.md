@@ -186,7 +186,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Echojam | Keep the input guard on the dry branch. Remove it from the resonator and clear tiny reflections before regeneration. |
 | Console5Channel, Console5DarkCh and Console5Buss | Reject a correction step larger than the centering stage can use. Release the stored output and correction independently per channel after 2,048 quiet frames. |
 | Channel5 | Add the last rounding residual before the next float conversion and clear it at zero Output. Flush tiny high-pass and error memories. |
-| Dark, Beam, Monitoring2 and the three Mastering editions | Keep the slope decision for 2,048 frames at or below the input guard. Then clear the quiet channel’s history and return zero in Dark or Beam. |
+| Dark and Beam | Clear the stored integer choices when Quant or DeRez changes the input scale. Below eight steps the output divisor stays fixed while the input scale continues to change. |
+| Dark, Beam, Monitoring2 and the three Mastering editions | After 2,048 consecutive samples below half an output step, retire the rounding history and output zero on that channel. Test the magnitude in float. Preserve the tie at half a step. In Mastering this applies only to Dark. |
+| Dark, Beam, Monitoring2, Monitoring3 and the three Mastering editions | Update all 99 stored codes across rate changes. Only the active span determines the next slope. The C++ reference shifts the full history and evaluates the ordered sum. |
 | Monitoring, Monitoring2 and Monitoring3 | Reset rounding on entering or leaving Out16. Clear the unused speaker’s error on entry to MonoRat or MonoLat. Use the lower input guard for the filters and remove it before rounding. |
 | Monitoring3 | Saturate both integer candidates before measuring the error relative to the lower candidate. |
 | Monitoring3, Mastering, Mastering2 and MasteringMono | Limit the alternating correction to one code per slope interval. The reference still computes both accumulators independently. |

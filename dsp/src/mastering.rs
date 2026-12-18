@@ -58,7 +58,7 @@ impl Settings {
             sub_gain: (girth * 0.25 - 0.125 + 1.0).max(1.0),
             slew_threshold: (0.25 + (1.0 - glue) * 0.333) / scale,
             slew_depth: 1.0 - (1.0 - glue).powf(2.0),
-            dither: Mode::new(menu.index(dither), scale, precision),
+            dither: Mode::new(menu.index(dither), crate::quantize::depth(rate), precision),
         }
     }
 }

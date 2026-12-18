@@ -2,6 +2,35 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Quantizer resolution and slope history
+
+### Word length and DeRez
+
+The [native tests](validation/host/tests/recovery/quantization.rs) compare AU and 32-bit VST3 sample for sample and check 64-bit VST3 separately at 44.1 and 192 kHz. For these 44.1 kHz measurements, use opposite input polarities and leave Beam’s Focus at 0.5. The table gives the peak on the left after the control change. The previous version read old codes at the new resolution.
+
+| Quant and DeRez | Input before the change | Next 4,096 frames | Previous peak | Current peak |
+| --- | --- | --- | ---: | ---: |
+| CD 16, 0 to 0.75 | 1,024 frames at 1/8,192 | Same level | 0.125 | 0 |
+| HD 24, 0 to 1 | One frame at 1/8,388,608 | Silence | 0.125 | 0 |
+| CD 16, 0.75 to 1 | 1,024 frames at 0.125 | 1/8,192 | 0.125 | 0 |
+| HD 24 to CD 16, DeRez 0 | 1,024 frames at 1/8,388,608 | Same level | 1/32,768 | 0 |
+
+The third case checks a change in the input multiplier while the output divisor stays at eight. In 160 VST3 renders switching Quant alone, the previous output differed from starting at CD 16 in every case. Both processors now match a fresh instance for every sample. Another 672 changes of DeRez matched from the first sample. These checks include both input polarities and both VST3 precisions.
+
+### Residual steps at fixed settings
+
+Prime the left side with −0.125 and the right with +0.125 for 1,024 frames. At CD 16 with DeRez at 0.75, send Dark and Beam −0.000001 on the left and the opposite on the right. In Monitoring2 and the three Mastering editions with Dark selected, reverse the input polarity and lower the magnitude to 0.000000055. Count 2,048 frames at the quantizer before checking for zero. In Mastering, allow the tone filters to settle first. These three tests failed on the previous binaries.
+
+Across 810 VST3 trials with different starting levels and input floors, 384 previously had a nonzero sample in the last 2,048 of 10,240 frames. The fresh and corrected instances both gave zero in that interval. At the half-step boundary, [Beam](plugins/beam/src/lib.rs) can still choose the upper code.
+
+The fixed-setting comparison used 8,192 frames per render at six rates and both VST3 precisions. It included impulses, tones, overload followed by silence, a nonzero floor and values beyond the 32-bit code range. All 5,760 Dark and Beam renders matched the previous build, including repeated Dark controls. Of 5,040 renders of the other five processors, 90 changed in Monitoring2. All 1,692 changed samples went from one 24-bit step in magnitude to zero.
+
+### Rate changes without reset
+
+At 96 kHz in Out16, send Monitoring3 a constant 0.125 for 1,024 frames. Switch to 44.1 kHz for 65,536 zeros and return to 96 kHz. The first zero previously produced −1/32,768. All 1,024 samples now remain zero. [Both monitoring tests](dsp/src/monitor.rs) keep the Rust processor alive. The AU and VST3 adapters recreate the processor for a rate change.
+
+The old code shifted only the range selected by the current sample rate. The [slope tests](dsp/src/quantize.rs) compare the new history against ordered arithmetic through wraps, resets, the signed 32-bit limits and every supported depth. For codes within ±2²³, all differences and partial sums fit exactly in a float. The sum equals the oldest code minus the newest. Larger codes use the original arithmetic in order. In 2,160 direct comparisons isolating the history change, all 326 differences followed a sample-rate change.
+
 ## Compressor release and quiet inputs
 
 ### Stereo link

@@ -47,3 +47,20 @@ fn an_isolated_step_does_not_repeat_forever() {
     assert!(l[1..2049].contains(&0.125));
     assert!(l[2049..].iter().chain(&r).all(|&sample| sample == 0.));
 }
+
+#[test]
+fn focus_keeps_the_half_step_tie_after_a_quiet_interval() {
+    let mut state = State::default();
+    let params = [0., 0.5, 0.75];
+    let step = 0.125;
+    let below = f64::from(0.5_f32.next_down()) * step;
+    for _ in 0..4 {
+        let mut l = [below; 1024];
+        let mut r = [-below; 1024];
+        state.render(Precision::Double, 44_100., &params, &mut l, &mut r);
+        assert!(l.into_iter().chain(r).all(|x| x == 0.));
+    }
+    let mut tie = [0.5 * step];
+    state.render(Precision::Double, 44_100., &params, &mut tie, &mut [0.]);
+    assert_eq!(tie, [step]);
+}

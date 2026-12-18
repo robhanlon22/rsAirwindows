@@ -513,7 +513,7 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         )),
         "Dark" | "Beam" => Some((
             "float lastSampleL[100];",
-            "float lastSampleL[100]; unsigned idleL = 0, idleR = 0;",
+            "float lastSampleL[100]; unsigned idleL = 0, idleR = 0; float previousScale = 0.f;",
         )),
         "Overheads" => Some(("double ovhGain;", "double ovhGain; unsigned quiet = 0;")),
         "PitchNasty" => Some((
