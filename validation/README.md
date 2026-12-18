@@ -139,6 +139,8 @@ For DeRez4 and DeRez5, [switch one stage in for a single frame](src/checks.rs) b
 
 The [tape tests](src/checks/tape.rs) drive the raw kernels with a 110 Hz sine before interrupting Bias and HeadBmp. Check the whole response after each control returns. The [native tests](host/tests/recovery/history.rs) keep one input active and repeat the sequence at zero drive. For moving averages change the rate directly on the kernel, since AU and VST3 recreate it during a rate change.
 
+For the [output dither checks](../VALIDATION.md#output-dither-at-zero), compare the raw exponent and the next random draw as well as the rendered audio. A spurious sample near 5.45e−8 passes the normal 1e−7 tolerance and can still trigger a compressor. Except for the existing PurestGain and PurestFade corrections, the reference retains the original dither at zero. The [chain regression](host/tests/recovery/pop.rs) checks for the smaller error directly.
+
 ## Auditing behavior changes
 
 The [provenance ledger](PROVENANCE.md) groups related fixes across effects and distinguishes inherited defects, port regressions and deliberate changes. It lists the revisions covered and the evidence for each attribution.
@@ -216,7 +218,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | DigitalBlack, PointyGuitar and PunchyGuitar | Let a positive attack open the gate before the first negative half-cycle. Preserve each channel’s measured release time. |
 | BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp, MidAmp, CrickBass, ZAcidLowpass and ZOutputStage | Use the lower input noise floor before high gain, with the original seeds and output dither. |
 | ChimeyGuitar, ChimeyGuitar2, ChimeyDeluxe, PointyGuitar, PunchyGuitar, PointyDeluxe, PointyDeluxe2, PunchyDeluxe and PunchyDeluxe2 | Reduce the input noise floor before high gain. Preserve output dither and random draw order. |
-| Compresaturator | The 32-bit path updates each compression envelope separately before advancing the buffer index. It retains its dither and uses the square law shown by Expand. At both precisions, bound each float tap and delay its mirror write until the oldest taps have been removed. |
+| Compresaturator | The 32-bit path updates each compression envelope separately before advancing the buffer index. It retains its dither and uses the square law shown by Expand. At both precisions, bound each float tap and delay its mirror write until the oldest taps have been removed. Discard residual gain reduction and exclude the old taps once a full window contains only silence, disabled Clamp or zero contributions during quiet release. A full window of driven levels below 0.01 cannot contribute more than 1e−6 per tap on average. Clear any larger residual and preserve valid quiet contributions. Keep the signed values during active processing. |
+| Pop3, StoneFireComp, ConsoleXBuss, ConsoleXChannel and ConsoleXPre | Limit the higher gain’s linking step to the other gain. Keep the independent attack and release calculations on each channel. |
+| Pop3, Pop3Mono, StoneFireComp, ConsoleXBuss, ConsoleXChannel and ConsoleXPre | Lower the input guard and exclude levels below 1.18e−23 from compression and from gates with a nonzero threshold. Use the exact requested threshold to calculate gain. Clear subnormal compressor and gate values. StoneFireComp has no gates. |
 | Console6Channel, Console8 outputs and Lite variants, Console9 including mono, ConsoleLA, ConsoleMC, ConsoleMD, ConsoleH, ConsoleX, ConsoleX2 and X2Buss | Initialize block ramps at the loaded levels, pan and filter settings. A muted preset stays quiet from the first sample. |
 | ConsoleR, ConsoleRMono and RetroBass | Taper the release of the stored low-frequency signal to zero at a coefficient of 0.00002. |
 | Density, Density2, Edge, MultiBandDistortion, XNotch, DubSub2, ConsoleX2Channel and ConsoleX2Pre | Lower the input guard multiplier from 1.18e−17 to 1.18e−37. Keep its threshold, random draws and output dither. |

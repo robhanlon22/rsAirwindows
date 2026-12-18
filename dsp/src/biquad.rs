@@ -24,6 +24,9 @@ pub struct TransposedState {
     pub z2: f64,
 }
 
+// Leave exponent headroom for the next stage and its feedback gain.
+const MIN_STATE: f64 = f64::MIN_POSITIVE * 65536.0;
+
 impl TransposedState {
     /// Attenuate both delays together to preserve the filter phase.
     #[inline]
@@ -69,11 +72,12 @@ impl TransposedState {
     #[inline]
     pub fn feedback_bandpass(&mut self, input: f64, coefficients: Coefficients) -> f64 {
         let output = self.bandpass(input, coefficients);
-        // Leave exponent headroom for the next filter and its feedback gain.
-        if self.z1.abs().max(self.z2.abs()) < f64::MIN_POSITIVE * 65536.0 {
-            *self = Self::default();
-        }
+        self.settle();
         output
+    }
+
+    pub(crate) fn settle(&mut self) {
+        settle_pair(&mut self.z1, &mut self.z2);
     }
 
     // In a band-pass the delay sum represents the low integrator.
@@ -90,6 +94,15 @@ impl TransposedState {
     #[inline]
     pub fn bound<const LIMIT: u16>(&mut self) {
         bound_pair::<LIMIT>(&mut self.z1, &mut self.z2);
+    }
+}
+
+// Retire both integrators together, never at a zero crossing.
+#[inline]
+pub(crate) fn settle_pair(first: &mut f64, second: &mut f64) {
+    if first.abs().max(second.abs()) < MIN_STATE {
+        *first = 0.;
+        *second = 0.;
     }
 }
 
@@ -342,6 +355,29 @@ mod tests {
         assert_eq!([state.z1, state.z2], [-4.0, 16.0]);
         state.bound::<16>();
         assert_eq!([state.z1, state.z2], [-4.0, 16.0]);
+    }
+
+    #[test]
+    fn a_muted_filter_retires_both_integrators_together() {
+        let coefficients = Coefficients::tune::<crate::filters::Highpass>(350. / 44_100., 0.51764);
+        let mut state = TransposedState::default();
+        assert!(state.filter(0.125, coefficients) > 0.);
+        for _ in 0..32 {
+            for _ in 0..1024 {
+                state.filter(0., coefficients);
+                state.bound::<16>();
+            }
+            state.settle();
+        }
+        assert_eq!(state, TransposedState::default());
+        state.z1 = f64::from_bits(1);
+        state.z2 = super::MIN_STATE;
+        let before = state;
+        state.settle();
+        assert_eq!(before, state);
+        state.z2 = super::MIN_STATE.next_down();
+        state.settle();
+        assert_eq!(state, TransposedState::default());
     }
 
     #[test]

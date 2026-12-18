@@ -485,6 +485,10 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             Some(("const int predelay = 24010;", "const int predelay = 44100;"))
         }
         _ if profile.upstream => None,
+        "Compresaturator" => Some((
+            "int dCount;",
+            "int dCount; int idleL=0,idleR=0,filledL=0,filledR=0,softL=0,softR=0;",
+        )),
         "Logical4" => Some((
             "int gcount;",
             "int gcount; unsigned quietL=0,quietR=0; unsigned idle[2][2]={},missed[2][2]={};",

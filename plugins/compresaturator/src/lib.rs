@@ -19,6 +19,11 @@ struct Window {
     samples: History<f32, MAX_EXPAND>,
     width: usize,
     sum: f64,
+    // Valid taps since the last retirement. The two counters below
+    // track consecutive empty and quiet taps. All three stop at width.
+    filled: usize,
+    idle: usize,
+    quiet: usize,
 }
 
 impl Default for Window {
@@ -27,22 +32,31 @@ impl Default for Window {
             samples: History::default(),
             width: 500,
             sum: 0.0,
+            filled: 0,
+            idle: 0,
+            quiet: 0,
         }
     }
 }
 
 impl Window {
     fn reset(&mut self) {
-        self.samples.reset();
+        // A tap cannot leave until it has been written since reset.
         self.width = 500;
         self.sum = 0.0;
+        self.filled = 0;
+        self.idle = 0;
+        self.quiet = 0;
     }
 
     fn leaving(&self) -> f64 {
+        if self.width > self.filled {
+            return 0.0;
+        }
         f64::from(self.samples.at(self.width - 1))
     }
 
-    fn push(&mut self, spill: f64, target: usize, seed: u32) {
+    fn push(&mut self, spill: f64, target: usize, seed: u32) -> f32 {
         // A finite input can overflow this f32 tap. Keep the running sum
         // finite when that same tap is eventually subtracted.
         let limit = f64::from(f32::MAX);
@@ -63,13 +77,46 @@ impl Window {
         // slot. Preserve the oldest tap through both possible removals.
         self.samples.push(tap);
         self.sum = self.sum.max(0.0);
+        self.filled = (self.filled + 1).min(self.width);
+        tap
     }
 
-    fn process(&mut self, input: f64, seed: u32, s: &Settings) -> f64 {
+    // Subtracting a negative tap adds gain reduction even if adding
+    // that tap left the sum clamped at zero. When the whole window is
+    // empty, discard this residual and ignore any stored guard noise.
+    // Keep tracking Expand.
+    fn release_residual(&mut self, inactive: bool, quiet: bool) {
+        self.idle = if inactive {
+            (self.idle + 1).min(self.width)
+        } else {
+            0
+        };
+        self.quiet = if quiet || inactive {
+            (self.quiet + 1).min(self.width)
+        } else {
+            0
+        };
+        // A noise floor can keep contributing tiny positive taps. During
+        // quiet release |x| < 0.01 and the reference never exceeds |x|.
+        // Each positive tap is at most (|x| - sin |x|) * strength, below
+        // (0.01^3 / 6) * (2 + 2 * 5000 / 3000) < 1e-6 even in f32.
+        // A larger total cannot come from this window.
+        if self.idle == self.width
+            || (self.quiet == self.width && self.sum > self.width as f64 * 1e-6)
+        {
+            self.sum = 0.0;
+            self.filled = 0;
+        }
+    }
+
+    fn gain(&self, s: &Settings) -> f64 {
         let speed = (1.0 + self.sum / self.width as f64 * s.strength).max(1.0);
-        let gain = s.drive / speed;
-        let sample = input * gain;
-        if sample.abs() < 0.01 {
+        s.drive / speed
+    }
+
+    fn update(&mut self, sample: f64, spill: f64, silent: bool, seed: u32, s: &Settings) {
+        let quiet = sample.abs() < 0.01;
+        if quiet {
             self.sum *= 0.9999;
         }
         let target = if sample.abs() > clip::SINE_LIMIT {
@@ -77,11 +124,10 @@ impl Window {
         } else {
             s.width
         };
-        let shaped = clip::sine(sample);
-        let reference = if gain < 1.0 { sample } else { input };
-        let spill = reference.abs() - shaped.abs();
-        self.push(spill * s.strength, target, seed);
-        shaped * s.output
+        let tap = self.push(spill, target, seed);
+        // A clipped input at exactly ±1 can also leave a zero tap.
+        // Only count zero taps during the detector's quiet release.
+        self.release_residual(silent || s.strength == 0.0 || (quiet && tap == 0.0), quiet);
     }
 }
 
@@ -130,10 +176,20 @@ impl Kernel<5> for State {
     ) {
         let settings = Settings::new(params);
         for (l, r) in left.iter_mut().zip(right) {
+            // Compute both gains and the sine curves before advancing either detector.
+            let gains = self.channels.each_ref().map(|w| w.gain(&settings));
+            let silent = [*l, *r].map(|x| x.abs() < noise::DENORMAL_THRESHOLD);
             let dry = self.noise.input(*l, *r);
+            let driven: [f64; 2] = std::array::from_fn(|i| dry[i] * gains[i]);
+            let shaped = driven.map(clip::sine);
             let seeds = [self.noise.left, self.noise.right];
-            let frame =
-                std::array::from_fn(|i| self.channels[i].process(dry[i], seeds[i], &settings));
+            let frame = std::array::from_fn(|i| {
+                // Below unity the detector measures the loss from clipping alone.
+                let reference = if gains[i] < 1.0 { driven[i] } else { dry[i] };
+                let spill = (reference.abs() - shaped[i].abs()) * settings.strength;
+                self.channels[i].update(driven[i], spill, silent[i], seeds[i], &settings);
+                shaped[i] * settings.output
+            });
             let [left, right] = math::mix(dry, frame, settings.wet);
             self.noise.advance();
             [*l, *r] = if precision.is_single() {
@@ -151,6 +207,127 @@ impl Kernel<5> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn complete_window_of_empty_taps_retires_the_detector_on_one_side() {
+        let drive = [1., 1., 0., 1., 1.];
+        let normal = [0.5, 1., 0., 1., 1.];
+        for precision in [Precision::Single, Precision::Double] {
+            let mut state = State::default();
+            state.render(
+                precision,
+                44_100.,
+                &drive,
+                &mut [0.125; 200],
+                &mut [-0.25; 200],
+            );
+            assert_eq!(state.channels[0].width, 300);
+            state.render(
+                precision,
+                44_100.,
+                &normal,
+                &mut [0.; 149],
+                &mut [-0.25; 149],
+            );
+            assert_eq!(state.channels[0].width, 151);
+            assert!(state.channels[0].sum > 1.);
+            state.render(precision, 44_100., &normal, &mut [0.], &mut [-0.25]);
+            let [left, right] = &state.channels;
+            assert_eq!((left.width, left.sum, left.filled), (150, 0., 0));
+            assert_eq!((right.width, right.filled), (150, 150));
+            assert!(right.sum > 0.);
+            let mut left = [0.125; 1024];
+            state.render(precision, 44_100., &normal, &mut left, &mut [-0.25; 1024]);
+            assert!((left[0] - 0.125_f64.sin()).abs() < 1e-6);
+            assert!(left.iter().all(|x| *x > 0.124 && *x < 0.126));
+        }
+    }
+
+    #[test]
+    fn a_low_input_floor_cannot_hold_an_expired_peak() {
+        let drive = [1., 1., 0., 1., 1.];
+        let normal = [0.5, 1., 0., 1., 1.];
+        for floor in [1e-6, 0.001, 0.0099] {
+            let mut state = State::default();
+            state.render(
+                Precision::Double,
+                44100.,
+                &drive,
+                &mut [0.125; 200],
+                &mut [-0.125; 200],
+            );
+            state.render(
+                Precision::Double,
+                44100.,
+                &normal,
+                &mut [floor; 149],
+                &mut [-floor; 149],
+            );
+            assert!(state.channels[0].sum > 1.);
+            state.render(
+                Precision::Double,
+                44100.,
+                &normal,
+                &mut [floor],
+                &mut [-floor],
+            );
+            assert_eq!(state.channels[0].sum, 0.);
+            let mut left = [0.125; 512];
+            state.render(
+                Precision::Double,
+                44100.,
+                &normal,
+                &mut left,
+                &mut [-0.125; 512],
+            );
+            assert!(left.iter().all(|x| *x > 0.124 && *x < 0.126));
+        }
+    }
+
+    #[test]
+    fn quiet_audio_still_contributes_to_the_compression_window() {
+        let mut state = State::default();
+        state.render(
+            Precision::Double,
+            44100.,
+            &[0.5, 1., 0., 1., 1.],
+            &mut [0.008; 1024],
+            &mut [-0.008; 1024],
+        );
+        let window = &state.channels[0];
+        assert_eq!(window.filled, window.width);
+        assert!(window.sum > 0. && window.sum < window.width as f64 * 1e-6);
+        assert!(window.leaving() > 0.);
+    }
+
+    #[test]
+    fn signed_taps_still_shape_the_sustained_response() {
+        let mut state = State::default();
+        let mut left: [f64; 4096] = std::array::from_fn(|i| {
+            0.25 * (i as f64 * std::f64::consts::TAU * 220. / 44_100.).sin()
+        });
+        let mut right = left.map(|v| -v);
+        let settings = [1., 1., 0., 1., 1.];
+        // The initial zero sample still writes its signed guard tap.
+        state.render(
+            Precision::Double,
+            44_100.,
+            &settings,
+            &mut left[..1],
+            &mut right[..1],
+        );
+        assert!(state.channels[0].samples.at(0) < 0.0);
+        state.render(
+            Precision::Double,
+            44_100.,
+            &settings,
+            &mut left[1..],
+            &mut right[1..],
+        );
+        let rms = (left.iter().map(|x| x * x).sum::<f64>() / 4096.).sqrt();
+        // Removing negative taps from active processing raised this to 0.622.
+        assert!((rms - 0.185891).abs() < 1e-6, "220 Hz RMS {rms}");
+    }
 
     #[test]
     fn overflow_of_one_float_tap_cannot_poison_the_gain_detector() {
@@ -173,7 +350,7 @@ mod tests {
             width: 3,
             ..Default::default()
         };
-        let storage = window.samples.as_slices().0.as_ptr();
+        let storage = window.samples.as_slices().1.as_ptr();
         for x in [1.0, 2.0, 3.0] {
             window.push(x, 3, 0);
         }
@@ -183,11 +360,17 @@ mod tests {
         window.push(5.0, 3, u32::MAX);
         assert_eq!((window.sum, window.width), (12.0, 3));
         window.reset();
-        assert_eq!(window.samples.as_slices().0.as_ptr(), storage);
+        assert_eq!(window.samples.as_slices().1.as_ptr(), storage);
         assert_eq!((window.sum, window.width), (0.0, 500));
-        let (recent, older) = window.samples.as_slices();
-        assert!(older.is_empty());
-        assert!(recent.iter().all(|&x| x == 0.));
+        let mut clean = Window::default();
+        for target in [8, MAX_EXPAND, 50] {
+            for i in 0..=MAX_EXPAND {
+                let tap = (i % 7) as f64;
+                window.push(tap, target, u32::MAX);
+                clean.push(tap, target, u32::MAX);
+                assert_eq!((window.sum, window.width), (clean.sum, clean.width));
+            }
+        }
     }
 
     #[test]

@@ -12,6 +12,7 @@ mod dynamics;
 mod feedback;
 mod filters;
 mod history;
+mod pop;
 mod quantization;
 mod reverb;
 

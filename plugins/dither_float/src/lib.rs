@@ -48,6 +48,15 @@ fn round_at_offset(input: f64, offset: f64, blend: f64, seed: u32) -> f64 {
 }
 
 #[test]
+fn dither_tracks_the_shifted_float() {
+    let seed = u32::MAX;
+    assert_eq!(round_at_offset(0., 0., 1., seed), 0.);
+    assert_eq!(round_at_offset(-1., 1., 1., seed), -1.);
+    // Nonzero offsets intentionally expose the coarser step.
+    assert!(round_at_offset(0., 4294967295., 1., seed) > 1.);
+}
+
+#[test]
 fn dither_keeps_the_last_representable_step_finite() {
     let top = f64::from(f32::MAX);
     let near = top - 9. * 2_f64.powi(100);

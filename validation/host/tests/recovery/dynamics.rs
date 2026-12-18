@@ -434,3 +434,104 @@ fn sparse_compressor_switches(host: &mut super::Offline<'_>) {
         );
     }
 }
+
+#[test]
+fn compresaturator_releases_only_after_the_last_detector_tap() {
+    check_formats("Compresaturator", |host| {
+        let drive = [1., 1., 0., 1., 1.];
+        let normal = [0.5, 1., 0., 1., 1.];
+        // Expand starts at 500 samples and shrinks by one each frame.
+        // After 200 driven samples, 150 empty steps retire all 300 taps.
+        for (input, clamp) in [
+            (0., 1.),
+            (1e-20, 1.),
+            (0.25, 0.),
+            (2.0_f64.powi(-17), 2.0_f32.powi(-100)),
+        ] {
+            let mut probe = |lead, gap| {
+                host.reset();
+                host.render(&drive, &mut [lead; 200], &mut [0.25; 200]);
+                let mut settings = normal;
+                settings[1] = clamp;
+                host.render(&settings, &mut [input; 150][..gap], &mut [0.25; 150][..gap]);
+                let mut left = [0.125; 1024];
+                let mut right = [0.25; 1024];
+                host.render(&normal, &mut left, &mut right);
+                [left, right]
+            };
+            let early = probe(0.125, 149)[0][0];
+            assert!(
+                (0.04..0.05).contains(&early),
+                "input {input}, early gain {early}"
+            );
+            let clean = probe(0., 150);
+            let recovered = probe(0.125, 150);
+            assert!(recovered[0][1023] > 0.124);
+            for (actual, expected) in recovered
+                .into_iter()
+                .flatten()
+                .zip(clean.into_iter().flatten())
+            {
+                assert_eq!(actual, expected, "input {input}, Clamp {clamp}");
+            }
+        }
+
+        // Real noise floors leave small positive contributions. They
+        // must not sustain a much larger sum from the driven signal.
+        for level in [1e-6, 0.001, 0.0099] {
+            host.reset();
+            host.render(&drive, &mut [0.125; 200], &mut [-0.125; 200]);
+            host.render(&normal, &mut [level; 512], &mut [-level; 512]);
+            for _ in 0..4 {
+                let mut left = [0.125; 1024];
+                let mut right = [-0.125; 1024];
+                host.render(&normal, &mut left, &mut right);
+                assert!(
+                    left.into_iter()
+                        .zip(right)
+                        .all(|(l, r)| l > 0.124 && l < 0.126 && r < -0.124 && r > -0.126),
+                    "after {level} floor"
+                );
+            }
+        }
+
+        host.reset();
+        let mut muted = [0.25; 128];
+        let mut right = [-0.25; 128];
+        host.render(&[0.5, 1., 0., 0., 1.], &mut muted, &mut right);
+        assert_eq!([muted, right], [[0.; 128]; 2]);
+
+        // Exactly full scale saturates to the same magnitude as the
+        // input. Those zero taps must not restart the detector.
+        host.reset();
+        host.render(&drive, &mut [0.; 1024], &mut [0.; 1024]);
+        host.render(&drive, &mut [0.125; 10], &mut [-0.125; 10]);
+        host.render(&drive, &mut [1.; 25], &mut [-1.; 25]);
+        let mut probe = [0.25];
+        host.render(&drive, &mut probe, &mut [-0.25]);
+        assert!(
+            (probe[0] - 0.588207).abs() < 1e-6,
+            "after clipping {}",
+            probe[0]
+        );
+
+        // A driven detector can also retain denormal guard values. Their
+        // removal later in a loud signal must not change its gain.
+        let mut resumed = |lead| {
+            host.reset();
+            host.render(&drive, &mut [lead; 200], &mut [0.25; 200]);
+            host.render(&drive, &mut [0.; 150], &mut [0.; 150]);
+            let mut tone: Vec<_> = (0..32768)
+                .map(|i| 2.5 * (f64::from(i) * std::f64::consts::TAU * 220. / host.rate).sin())
+                .collect();
+            for chunk in tone.chunks_mut(1024) {
+                host.render(&drive, chunk, &mut [0.; 1024]);
+            }
+            tone
+        };
+        let clean = resumed(0.);
+        for (i, (x, y)) in resumed(0.125).into_iter().zip(clean).enumerate() {
+            assert_eq!(x, y, "resumed sample {i}");
+        }
+    });
+}

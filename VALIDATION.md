@@ -2,6 +2,54 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Compressor release and quiet inputs
+
+### Stereo link
+
+At 44.1 kHz set Pop3 to 0.5, 1, 0, 1, 0, 0, 0, 0. Set StoneFireComp to 0.5, 0, 1, 0.5, 1, 0.5, 0.5, 0, 0, 1 to put the signal in Fire. Send 0.03125 on both sides except for the first left sample. Measure the left output 4,096 frames later at double precision.
+
+| First left sample | Previous Pop3 | Current Pop3 |
+| --- | ---: | ---: |
+| 0.0625 | 0.031250 | 0.031250 |
+| Next higher float32 value | 0.000314 | 0.031250 |
+| 1 | 0.000314 | 0.031196 |
+
+The [kernel tests](dsp/src/linked/pop.rs) reverse the two inputs and check the direction of each gain change. The [native tests](validation/host/tests/recovery/pop.rs) exercise Fire and Stone separately in both the compressor and the three ConsoleX strips. At 44.1 kHz a 0.5 left peak in ConsoleXPre could reduce the steady right Fire signal from 0.005699 to 0.000057. It now measures 0.005676.
+
+### Quiet thresholds
+
+For Pop3 and Pop3Mono, start with the settings above and lower the first threshold to 1/256. After 8,192 frames, set the threshold to 0.5 and send 0.03125 to both channels. To check the gate instead, start at 1, 0, 0, 1, 1/256, 1, 0, 0 and raise the second threshold. Measure the peak in the first 32 frames.
+
+| Input during the first 8,192 frames | Previous Pop3 compressor | Current compressor | Previous gate | Current gate |
+| --- | ---: | ---: | ---: | ---: |
+| Silence | 0.000587 | 0.031250 | 0.031250 | < 1e−8 |
+| 1e−20 | 0.031250 | 0.031250 | < 1e−8 | < 1e−8 |
+
+A real signal of 1e−8 still triggers both detectors. The [native test](validation/host/tests/recovery/pop.rs) repeats these comparisons at 44.1 and 192 kHz and checks the available bands in StoneFireComp and ConsoleX. A separate gate test sends 0.125 for 4,096 frames. Even after compression drops the level below 0.0625, the gate must stay open because its input precedes compression.
+
+At 44.1 kHz, 409,600 frames at 0.25 with minimum compression threshold and attack left the old Pop3 gains at 1.23e−321. The fastest gate release could stop there too. The [shared detector tests](dsp/src/linked/pop.rs) require zero and check recovery. Sending zeros directly to the ConsoleX filters left subnormal residuals in a trial. The lower guard preserves filter activity without driving the detectors.
+
+In ConsoleXPre, ConsoleXChannel and ConsoleXBuss, set Highpas to 1 at 44.1 kHz. Send one stereo frame of 0.125 and −0.125, set Fader to 0 for one silent frame and send 64 more blocks of 1,024 zeros. Before cleanup, the last four blocks contained subnormal values on both sides. The [raw tests](validation/src/checks.rs) now require exact zeros in the final block. The [native tests](validation/host/tests/recovery/pop.rs) repeat the check with 256 blocks at 192 kHz. Each filter checks its two integrators together at a block boundary.
+
+### Output dither at zero
+
+At 44.1 kHz, feed 65,536 zeros to Pop3 with normalized controls of 1, 0, 0, 1, 0.5, 1, 0, 0. Feed its 32-bit output to Pop3Mono set to 1/256, 1, 0, 1, 0, 0, 0, 0. Raise the compressor threshold on the second instance to 0.5 and send 0.125 directly to it. The first left output was 0.003245 with [PR #113](https://github.com/robhanlon22/rsAirwindows/pull/113) and is now 0.124875. In a trial with just the detector fixes, the first gate fell quiet and started emitting noise again at sample index 18,190. After 32,768 frames the probe still returned only 0.003019. The [chain test](validation/host/tests/recovery/pop.rs) covers the shorter stimulus and both Pop3 variants.
+
+To isolate dither, compare the same detector build with and without the zero check. Count individual left and right sample values in VST3 renders of all 570 processors at both precisions. The six-rate comparison uses 64 blocks per rate and precision. At 44.1 and 192 kHz, also check defaults, all controls at 0, 0.5 or 1, alternating endpoints, then each control at each end with the others at default. For each setting start with silence, then opposite polarities, a shared square wave with periodic changes on the right, and silence again. Each segment has 1,024 frames.
+
+| Comparison | Values | Values changed | Changed results rounding to a nonzero float |
+| --- | ---: | ---: | ---: |
+| Six rates | 443,232,000 | 12,037,085 | 0 |
+| Two rates with control changes | 231,669,760 | 20,680,154 | 0 |
+
+The first comparison changed 255 processors, the second 379. GuitarConditioner and PowerSag changed only in the first. The longer gate renders added Pop3 and Pop3Mono for 383 processors in all. DitherFloat had the largest absolute difference, 6.735e−8 at most. The [noise tests](dsp/src/noise.rs) check the following random draw. An offline check also compared all 4,278,190,080 finite binary32 encodings with the exponent calculated directly from the 32-bit fields, including both signed zeros and the two largest finite values.
+
+### Compresaturator
+
+Set Drive to +12 dB, Clamp to 100%, Expand to 50 samples and both output controls to 1. Send 0.125 for 200 frames at 44.1 kHz. Return Drive to 0 dB and send silence. The window starts at 500 samples and shrinks by one each frame. After 149 silent frames, the first 0.125 probe still returns 0.043077. After 150 it returns 0.124675. With 512 silent frames followed by 65,536 samples at 0.125, the last output rose from 0.018961 to 0.124509. Alternating between 0.001 and −0.001 for the same 512 frames gave the same result to six decimal places. A separate check keeps the small, valid contributions of a steady 0.008 input.
+
+The [processor tests](plugins/compresaturator/src/lib.rs) keep the other channel active and check a sustained 220 Hz sine. The [native tests](validation/host/tests/recovery/dynamics.rs) also cover Clamp at zero, a nonzero contribution that rounds to zero in float storage, and a loud return after silence. To check clipping, keep Drive at +12 dB and send 1,024 zeros, ten samples at 0.125, 25 at 1 and one at 0.25. The last output must stay near 0.588207. A zero detector contribution during clipping must not restart the gain.
+
 ## DeRez filter and capture histories
 
 At 44.1 kHz, start with normalized controls of 1, 1, 0, 1 for DeRez4 and 1, 1, 0, 1, 0, 1 for DeRez5. Activate one stage as shown below. Send 1,024 frames at 0.125 on the left and −0.0625 on the right. Keep the right input constant and send zeros on the left. Switch the stage out for 1,023 frames and back in for one frame. Repeat for eight cycles, then leave it active for 512 frames. Measure the left peak in those last 512 frames.
@@ -1603,12 +1651,12 @@ Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The doubl
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 473 | 3.6864e-11 | 520 | 4.8169e-8 |
-| Release | 452 | 6.4449e-10 | 519 | 4.8169e-8 |
+| Debug | 459 | 6.7297e-8 | 382 | 6.7297e-8 |
+| Release | 438 | 6.7297e-8 | 381 | 6.7297e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 
-A second comparison without the intentional signal corrections exceeded the tolerance on 291 effects in the double and AU profile and 278 in the single profile, 295 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
+A second comparison without the intentional signal corrections exceeded the tolerance on 293 effects in the double and AU profile and 280 in the single profile, 297 distinct effects in total. See the [correction table](validation/README.md#auditing-behavior-changes). Both baselines still guard the original out-of-bounds writes and undefined integer conversions. Some robustness fixes only affect conditions outside the comparison signals.
 
 The [Mastering regression](validation/host/tests/native/display.rs) checks both channels in both precisions for Mastering, Mastering2 and MasteringMono. Each of the five dither modes produces 24-bit steps. Bypass retains values between those steps.
 

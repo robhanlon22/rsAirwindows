@@ -3,29 +3,15 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, filters::kalman, math, noise};
+use airwindows_dsp::{
+    Kernel, Precision,
+    filters::kalman,
+    linked::pop::{Compression, Compressor},
+    math, noise,
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-use airwindows_dsp::linked::pop::{Compression, Compressor};
-struct Band {
-    settings: Compression,
-    trim: f64,
-}
-impl Band {
-    fn new(threshold: f32, attack: f32, release: f32, trim: f32, scale: f64) -> Self {
-        Self {
-            settings: Compression::new(threshold, attack, release, scale),
-            trim: (f64::from(trim) * 2.0).powf(3.0),
-        }
-    }
-    fn compress(&self, samples: [f64; 2], compressor: &mut Compressor, ratio: f64) -> [f64; 2] {
-        let gain = compressor.gains(samples, &self.settings);
-        std::array::from_fn(|i| {
-            samples[i] * ((1.0 - ratio) * self.trim.min(1.0) + gain[i] * ratio * self.trim)
-        })
-    }
-}
 #[derive(Default)]
 struct State {
     crossover: [kalman::Predictor; 2],
@@ -42,18 +28,20 @@ impl Kernel<10> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[fire, fa, fr, ft, stone, sa, sr, st, range, ratio] = params;
+        let [fire, fa, fr, ft, stone, sa, sr, st, range, ratio] = params.map(f64::from);
         let scale = math::scale(sample_rate);
-        let high = Band::new(fire, fa, fr, ft, scale);
-        let low = Band::new(stone, sa, sr, st, scale);
-        let cutoff = 1.0 - f64::from(range).powf(2.0) / scale;
-        let ratio = 1.0 - (1.0 - f64::from(ratio)).powf(2.0);
+        let fire_settings = Compression::new([fire, ratio, fa, fr], scale);
+        let stone_settings = Compression::new([stone, ratio, sa, sr], scale);
+        let fire_trim = (ft * 2.).powf(3.);
+        let stone_trim = (st * 2.).powf(3.);
+        let cutoff = 1.0 - range.powf(2.0) / scale;
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            let stone = std::array::from_fn(|i| self.crossover[i].process(dry[i], cutoff) * 0.777);
-            let fire = std::array::from_fn(|i| dry[i] - stone[i]);
-            let high = high.compress(fire, &mut self.fire, ratio);
-            let low = low.compress(stone, &mut self.stone, ratio);
+            let dry = self.noise.high_gain_input(*l, *r);
+            let stone: [f64; 2] =
+                std::array::from_fn(|i| self.crossover[i].process(dry[i], cutoff) * 0.777);
+            let fire: [f64; 2] = std::array::from_fn(|i| dry[i] - stone[i]);
+            let high = self.fire.process(fire, &fire_settings, fire_trim);
+            let low = self.stone.process(stone, &stone_settings, stone_trim);
             [*l, *r] = self
                 .noise
                 .output([low[0] + high[0], low[1] + high[1]], precision);
