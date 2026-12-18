@@ -1,72 +1,44 @@
-//! Exchange complete presets between the UI and the audio thread.
-//!
-//! One slot belongs to the current block, one to the host loading a preset,
-//! and one is available to exchange. The host can finish any number of
-//! loads during a render. Only the last success reaches the next block.
-#![forbid(unsafe_code)]
-
+//! Serialize VST3 stream reads, including reentrant host calls.
 use super::State;
-use airwindows_dsp::Metadata;
+pub(crate) use airwindows_dsp::presets::ActivePreset;
+use airwindows_dsp::{
+    Metadata,
+    presets::{PresetSlots, PresetWriter},
+};
 use atomic_refcell::AtomicRefCell;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use vst3::Steinberg::{kResultFalse, kResultOk, tresult};
 
-// Bits 0 and 1 hold the slot index. Publish its readiness in the same word.
-const READY: usize = 1 << 2;
-
-/// Owned by the engine for its whole lifetime, including parameter flushes.
-#[derive(Default)]
-pub(crate) struct ActivePreset(usize);
-
 pub(crate) struct Presets {
-    slots: [State; 3],
-    spare: AtomicRefCell<usize>,
-    exchange: AtomicUsize,
-    latest: AtomicUsize,
+    slots: PresetSlots<State>,
+    writer: AtomicRefCell<PresetWriter>,
 }
 
 impl Presets {
     pub(crate) fn new(desc: &'static Metadata) -> Self {
-        // ActivePreset starts at zero. Each index must have one owner.
         Self {
-            slots: std::array::from_fn(|_| State::new(desc)),
-            spare: AtomicRefCell::new(2),
-            exchange: AtomicUsize::new(1),
-            latest: AtomicUsize::new(0),
+            slots: PresetSlots::new(|| State::new(desc)),
+            writer: AtomicRefCell::new(PresetWriter::default()),
         }
     }
 
-    /// Setup messages, latency queries and session saves see a successful
-    /// load immediately, even if the host is stopped.
     pub(crate) fn latest(&self) -> &State {
-        &self.slots[self.latest.load(Ordering::Acquire)]
+        self.slots.latest()
     }
 
-    /// The host stream may call back into the component. A nested load
-    /// cannot use the same scratch slot as its caller.
     pub(crate) fn publish(&self, load: impl FnOnce(&State) -> tresult) -> tresult {
-        let Ok(mut spare) = self.spare.try_borrow_mut() else {
+        let Ok(mut writer) = self.writer.try_borrow_mut() else {
             return kResultFalse;
         };
-        let index = *spare;
-        let result = load(&self.slots[index]);
-        if result == kResultOk {
-            // Release the complete state and acquire a slot that neither
-            // the current block nor a future block can still select.
-            *spare = self.exchange.swap(index | READY, Ordering::AcqRel) & !READY;
-            self.latest.store(index, Ordering::Release);
-        }
-        result
+        self.slots
+            .publish(&mut writer, |state| {
+                let result = load(state);
+                (result == kResultOk).then_some(()).ok_or(result)
+            })
+            .map_or_else(|error| error, |()| kResultOk)
     }
 
-    /// Call exactly once with the exclusively borrowed engine. A publication
-    /// between the load and swap replaces the pending preset with a newer one.
-    /// Neither side waits, retries, copies parameters or frees storage here.
     pub(crate) fn begin_block(&self, active: &mut ActivePreset) -> &State {
-        if self.exchange.load(Ordering::Acquire) & READY != 0 {
-            active.0 = self.exchange.swap(active.0, Ordering::AcqRel) & !READY;
-        }
-        &self.slots[active.0]
+        self.slots.begin_block(active)
     }
 }
 

@@ -183,7 +183,7 @@ pub(super) fn quiet_side(
     let mut other = [0.25; 1024];
     let mut expected = r;
     host.render(params, &mut l[..frames], &mut r[..frames]);
-    let process = if host.au.is_some() {
+    let process = if host.single {
         Vst3::process_f32
     } else {
         Vst3::process

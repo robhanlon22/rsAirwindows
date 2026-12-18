@@ -1,5 +1,5 @@
 [workspace]
-members = ["dsp", "plugins/*", "catalog", "vst3", "au", "validation", "validation/host", "macos", "xtask"]
+members = ["dsp", "plugins/*", "catalog", "vst3", "au", "validation", "validation/host", "packaging", "clap", "xtask"]
 resolver = "3"
 
 [workspace.package]
@@ -24,6 +24,8 @@ airwindows-catalog = { path = "catalog" }
 airwindows-validation = { path = "validation" }
 airwindows-host = { path = "validation/host" }
 airwindows-au = { path = "au" }
+airwindows-clap = { path = "clap" }
+clack-extensions = { version = "0.2", features = ["audio-ports", "latency", "params", "state"] }
 airwindows-vst3 = { path = "vst3" }
 clap = { version = "4.6", features = ["derive"] }
 atomic_refcell = "0.1"

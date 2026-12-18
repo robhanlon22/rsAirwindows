@@ -1,10 +1,12 @@
-//! Targeted AU and VST3 renders. Initialize Core Audio in a separate
-//! process from the catalog-wide VST3 tests and register each AU once.
+//! Exercise both VST3 precisions on every platform. On macOS also compare
+//! each float render with the AU, registering each component once.
 #![forbid(unsafe_code)]
 
 use airwindows_catalog::CATALOG;
 use airwindows_dsp::Metadata;
-use airwindows_host::{AuStream, AudioUnit, Vst3};
+use airwindows_host::Vst3;
+#[cfg(target_os = "macos")]
+use airwindows_host::{AuStream, AudioUnit};
 
 mod amps;
 mod automation;
@@ -19,11 +21,11 @@ mod pop;
 mod quantization;
 mod reverb;
 
-// Compare the AU with the VST3 at float precision and run the same
-// assertions on the independent double output. Register each AU once.
 struct Offline<'a> {
     desc: &'a Metadata,
     rate: f64,
+    single: bool,
+    #[cfg(target_os = "macos")]
     au: Option<AuStream<'a>>,
     vst: Vst3<'a>,
 }
@@ -31,6 +33,7 @@ struct Offline<'a> {
 impl Offline<'_> {
     fn reset(&mut self) {
         self.vst.reset();
+        #[cfg(target_os = "macos")]
         if let Some(au) = &mut self.au {
             au.reset().expect("reset AU");
         }
@@ -38,16 +41,24 @@ impl Offline<'_> {
 
     fn render(&mut self, params: &[f32], l: &mut [f64], r: &mut [f64]) {
         let name = self.desc.name;
-        if let Some(au) = &mut self.au {
-            let mut left = [0.; 1024];
-            let mut right = [0.; 1024];
-            let (a, b) = (&mut left[..l.len()], &mut right[..r.len()]);
-            a.copy_from_slice(l);
-            b.copy_from_slice(r);
-            au.process(params, a, b).expect("render AU");
+        if self.single {
+            #[cfg(target_os = "macos")]
+            let [mut left, mut right] = [[0.; 1024]; 2];
+            #[cfg(target_os = "macos")]
+            let (a, b) = {
+                let (a, b) = (&mut left[..l.len()], &mut right[..r.len()]);
+                a.copy_from_slice(l);
+                b.copy_from_slice(r);
+                let au = self.au.as_mut().expect("single-precision AU");
+                au.process(params, a, b).expect("render AU");
+                (a, b)
+            };
             self.vst.process_f32(self.rate, params, l, r);
-            assert_eq!(a, l, "{name} AU left at {} Hz", self.rate);
-            assert_eq!(b, r, "{name} AU right at {} Hz", self.rate);
+            #[cfg(target_os = "macos")]
+            {
+                assert_eq!(a, l, "{name} AU left at {} Hz", self.rate);
+                assert_eq!(b, r, "{name} AU right at {} Hz", self.rate);
+            }
         } else {
             self.vst.process(self.rate, params, l, r);
         }
@@ -68,16 +79,20 @@ fn check_rates(name: &str, rates: &[f64], mut check: impl FnMut(&mut Offline<'_>
         .iter()
         .find(|d| d.name == name)
         .expect("registered effect");
+    #[cfg(target_os = "macos")]
     let unit = AudioUnit::load(d).expect("load AU");
     for &rate in rates {
         for single in [false, true] {
             let mut host = Offline {
                 desc: d,
                 rate,
+                single,
+                #[cfg(target_os = "macos")]
                 au: single.then(|| unit.start(rate).expect("start AU")),
                 vst: Vst3::with_capacity(d, 1024).expect("load VST3"),
             };
             check(&mut host);
+            #[cfg(target_os = "macos")]
             if let Some(au) = host.au {
                 au.close().expect("close AU");
             }

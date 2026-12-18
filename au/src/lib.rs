@@ -3,6 +3,7 @@
 //! During use, selectors take only shared references. Concurrent parameter
 //! changes are atomic. Processing state has one non-blocking mutable borrower.
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
+#![cfg(target_os = "macos")]
 
 mod kernel;
 mod properties;

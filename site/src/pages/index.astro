@@ -42,14 +42,14 @@ const types = categories.map((label) => ({
 <Manual
   title="Plug-in directory"
   section="Directory"
-  description="Browse the rsAirwindows audio effects for macOS by sound, control or category. Find listening notes, default settings and build instructions for AU and VST3."
+  description="Browse rsAirwindows effects by sound, control or category. Find listening guides, default settings and build instructions for CLAP, VST3 and Audio Units."
 >
   <section class="intro">
     <div>
       <h1>Plug-in directory</h1>
       <p>
-        {effects.length} Airwindows effects for macOS, ported to Rust.
-        <br /> Available as Audio Units and VST3 plug-ins.
+        {effects.length} Airwindows effects, ported to Rust.
+        <br /> CLAP and VST3 on macOS, Windows and Linux. Audio Units on macOS.
       </p>
       <a href={url('start/')}>
         Build and install <ArrowRight size={17} />
@@ -132,7 +132,7 @@ const types = categories.map((label) => ({
         <h3>Build saved plug-ins</h3>
         <p>
           Run this command from the <a href={url('start/')}>repository folder</a> to build your
-          whole list in both formats.
+          whole list in every supported format.
         </p>
         <Copy command="" />
       </section>

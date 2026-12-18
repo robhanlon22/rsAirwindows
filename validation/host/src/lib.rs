@@ -1,17 +1,47 @@
 //! Native verification for trusted local rsAirwindows builds.
-//! The two hosts own the ABI calls. Processor tests supply one independent
+//! The test hosts own the ABI calls. Processor tests supply one independent
 //! Rust constructor at a time. The catalog supplies identity and controls.
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
+#[cfg(target_os = "macos")]
 mod au;
+mod clap;
 mod vst;
 
+pub use clap::{ClapStream, check_bundle as check_clap, check_controls as check_clap_controls};
+
+#[cfg(target_os = "macos")]
 pub use au::{AuStream, AudioUnit, verify_bundle as check_au};
 
 /// Largest block in the reference schedules.
 pub const MAX_FRAMES: usize = 2048;
+pub use vst::Vst3;
 pub use vst::check_bundle as check_vst3;
-pub use vst::{Format as Vst3Format, Vst3};
+
+/// Sample format of the native CLAP and VST3 buffers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SampleFormat {
+    /// 32-bit host buffers, including single-precision dither.
+    Single,
+    /// 64-bit host buffers.
+    Double,
+}
+
+impl SampleFormat {
+    fn is_single(self) -> bool {
+        self == Self::Single
+    }
+
+    fn host_sample(self, sample: f64) -> f64 {
+        match self {
+            Self::Double if sample.is_subnormal() => 0.0,
+            Self::Double => sample,
+            Self::Single if (sample as f32).is_subnormal() => 0.0,
+            Self::Single => f64::from(sample as f32),
+        }
+    }
+}
 
 use airwindows_catalog::entries;
 use airwindows_dsp::Metadata;
@@ -34,7 +64,29 @@ fn binary(desc: &Metadata, format: &str, extension: &str) -> io::Result<PathBuf>
         || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../dist"),
         PathBuf::from,
     );
-    Ok(root
-        .join(format)
-        .join(format!("{name}.{extension}/Contents/MacOS/{name}")))
+    let relative = if format == "clap" {
+        format!("{name}.clap").into()
+    } else if format == "vst3" {
+        airwindows_catalog::vst3_binary(&name)
+    } else {
+        format!("{name}.{extension}/Contents/MacOS/{name}").into()
+    };
+    Ok(root.join(format).join(relative))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SampleFormat::{Double, Single};
+
+    #[test]
+    fn classify_subnormal_output_at_the_buffer_precision() {
+        let widened = f64::from(f32::from_bits(1));
+        assert_eq!(Single.host_sample(widened), 0.);
+        assert_eq!(Double.host_sample(widened), widened);
+        assert_eq!(Double.host_sample(f64::from_bits(1)), 0.);
+        assert_eq!(
+            Single.host_sample(f64::from(f32::MIN_POSITIVE)),
+            f64::from(f32::MIN_POSITIVE)
+        );
+    }
 }

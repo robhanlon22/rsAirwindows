@@ -1,1 +1,1 @@
-export const build = (names: string[]) => 'cargo xtask package both ' + names.join(' ');
+export const build = (names: string[]) => 'cargo xtask package all ' + names.join(' ');

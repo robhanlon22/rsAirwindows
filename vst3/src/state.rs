@@ -123,7 +123,7 @@ impl State {
 
     fn header(&self) -> [u8; HEADER_LEN] {
         let mut bytes = [0; HEADER_LEN];
-        let class = Role::Processor.id(self.desc).map(|b| b as u8);
+        let class = Role::Processor.bytes(self.desc);
         bytes[..MAGIC.len()].copy_from_slice(MAGIC);
         bytes[MAGIC.len()..COUNT_OFFSET].copy_from_slice(&class);
         bytes[COUNT_OFFSET..].copy_from_slice(&(self.len() as u32).to_le_bytes());

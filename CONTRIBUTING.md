@@ -2,16 +2,16 @@
 
 Develop against this workspace. The original Airwindows repository is maintained separately by Chris Johnson.
 
-For an upstream sync or a single-effect backport, use [`$airwindows-sync`](.agents/skills/airwindows-sync/SKILL.md). It includes a read-only inventory of changes between two upstream commits, the Rust porting workflow and the checks for both Mac plug-in formats.
+For an upstream sync or a single-effect backport, use [`$airwindows-sync`](.agents/skills/airwindows-sync/SKILL.md). It includes a read-only inventory of changes between two upstream commits, the Rust porting workflow and the checks for CLAP, VST3 and Audio Units.
 
-Run `cargo xtask` to list the [workspace tasks](xtask/src/main.rs). The runner uses the pinned Rust toolchain and needs no separate installation. Append `--help` to a task to see its options. Run `cargo xtask check` for the same formatting and Clippy checks as [macOS CI](.github/workflows/rust.yml). Use `cargo xtask check --format` to apply formatting first.
+Run `cargo xtask` to list the [workspace tasks](xtask/src/main.rs). The runner uses the pinned Rust toolchain and needs no separate installation. Append `--help` to a task to see its options. Run `cargo xtask check` for the same formatting and Clippy checks as [CI](.github/workflows/rust.yml). Use `cargo xtask check --format` to apply formatting first.
 
 All crates inherit Rust 2024 and the [workspace lints](Cargo.toml), adapted from [BeautifulRust](https://github.com/morganlinton/BeautifulRust). Keep conversions that deliberately round or quantize a signal explicit. For an intentional exception, use a narrowly scoped `#[expect(..., reason = "...")]` and explain the behavior being preserved.
 
 1. Find the processor in [plugins/](plugins/). Keep the existing ID, parameter order and defaults stable for saved sessions. Put shared algorithms in [airwindows-dsp](dsp/src/lib.rs) and host-specific behavior in the adapter that owns it.
 2. Keep memory allocation out of rendering. Retain each effect's state across blocks and reuse its storage on reset. Avoid changing operation order or rounding without measuring both output precisions.
 3. Cover any behavior change with a regression test. For an intentional change from the pinned sources, document the failing case and compare it with the original using the [validation harness](validation/README.md).
-4. Run the [local checks](#local-checks). Build an isolated pair with `cargo xtask package both <Name>` and run the [AU](au/README.md) and [VST3](vst3/README.md) test hosts with the corresponding directory and name.
+4. Run the [local checks](#local-checks). Build with `cargo xtask package all <Name>` and compare the native plug-ins with `cargo xtask verify all <Name>`.
 
 ## Refactoring a signal path
 
@@ -33,9 +33,9 @@ Record a [Rust baseline](validation/README.md#comparing-rust-revisions) before c
 
 Use [PurestGain](plugins/purest_gain/) as a template. The effect owns its signal chain. The catalog and the plug-in compile the same small metadata module. Reading the catalog never constructs a processor.
 
-1. Create `plugins/<stem>/` using snake case for the directory (`purest_gain`) and hyphens for the package name (`rs-purest-gain`). Copy the [manifest](plugins/purest_gain/Cargo.toml) and set the package name. The library is a `cdylib` with optional `au` and `vst3` features.
-2. In [src/metadata.rs](plugins/purest_gain/src/metadata.rs), define `METADATA` with the canonical upstream name, a unique six-byte ID, ordered controls and latency. Keep any display and menu selectors here so the kernel and both hosts use the same mappings. `Metadata::plugin_name()` adds the `rs` prefix.
-3. In [src/lib.rs](plugins/purest_gain/src/lib.rs), declare the plug-in once with [`airwindows_dsp::plugin!`](dsp/src/descriptor.rs). Pass `stereo` for `Kernel<N>` or `mono` for `MonoKernel<N>`, the kernel type and the metadata. A mono AU runs one kernel. Its VST3 and the direct reference each run two independent kernels, one per channel. [SampleUndelay](plugins/sample_undelay/src/lib.rs) shows how to use `Dual` for a stereo host with a one-channel kernel.
+1. Create `plugins/<stem>/` using snake case for the directory (`purest_gain`) and hyphens for the package name (`rs-purest-gain`). Copy the [manifest](plugins/purest_gain/Cargo.toml) and set the package name. The library is a `cdylib` with optional `au`, `clap` and `vst3` features.
+2. In [src/metadata.rs](plugins/purest_gain/src/metadata.rs), define `METADATA` with the canonical upstream name, a unique six-byte ID, ordered controls and latency. Keep any display and menu selectors here so the kernel and every adapter use the same mappings. `Metadata::plugin_name()` adds the `rs` prefix.
+3. In [src/lib.rs](plugins/purest_gain/src/lib.rs), declare the plug-in once with [`airwindows_dsp::plugin!`](dsp/src/descriptor.rs). Pass `stereo` for `Kernel<N>` or `mono` for `MonoKernel<N>`, the kernel type and the metadata. A mono AU runs one kernel. Its CLAP, VST3 and direct reference each run two independent kernels, one per channel. [SampleUndelay](plugins/sample_undelay/src/lib.rs) shows how to use `Dual` for a stereo host with a one-channel kernel.
 4. Register the metadata module by path in the [catalog](catalog/src/lib.rs). Add the module name once in `catalog!(...)`. Each entry uses that name for the crate directory and reads `METADATA` from the same module. Preserve the existing order. The catalog depends only on `airwindows-dsp`.
 5. Update the [catalog completeness test](catalog/tests/catalog.rs) and [document the effect](#update-the-plug-in-manual). For a port whose only reference is MacAU, add its upstream name to [the AU reference list](validation/au-only.txt). A stereo port may also need a MacAU reference. Run `cargo check -p rs-purest-gain --lib` with the new package name to update `Cargo.lock` before the locked checks.
 
@@ -51,11 +51,11 @@ The [Balanced kernel](plugins/balanced/src/lib.rs) implements `Kernel<1>` for `S
 
 Append fork variants after the upstream entries and use `.variant_of("Parent")` with the upstream catalog name. Preserve the parent’s ID and behavior. Update the [sync inventory](.agents/skills/airwindows-sync/scripts/upstream_delta.py) and its tests. Compare the variant to its own renders and verify that the parent still passes the C++ comparisons.
 
-Use `.with_latency(samples)` for fixed latency and `.with_rate_dependent_latency` for sample-rate changes. A non-automatable menu that changes the delay can use `.with_setup_latency`, as in [Madoggy](plugins/madoggy/src/metadata.rs). Use the kernel’s menu selector to compute the delay. The adapters reserve the maximum dry history at setup and read the current delay from `configured_latency`. Test any new latency through both host adapters, including a bypass change partway through a block. For the standard dither paths, use `noise::Stereo::input` before processing and `output` or `output_decorrelated` afterward. Keep any processor-specific noise draws in their original order.
+Use `.with_latency(samples)` for fixed latency and `.with_rate_dependent_latency` for sample-rate changes. A non-automatable menu that changes the delay can use `.with_setup_latency`, as in [Madoggy](plugins/madoggy/src/metadata.rs). Use the kernel’s menu selector to compute the delay. The adapters reserve dry history at setup. CLAP requests reactivation to change the delay. Test any new latency through every adapter, including a bypass change partway through a block. For the standard dither paths, use `noise::Stereo::input` before processing and `output` or `output_decorrelated` afterward. Keep any processor-specific noise draws in their original order.
 
 ## Declaring controls
 
-Keep the label, normalized default, unit and scale together in the effect. A plain `Parameter::new` displays a unitless normalized value. Both hosts read the same parameter metadata. Avoid branching on an effect name or a catalog position in shared code.
+Keep the label, normalized default, unit and scale together in the effect. A plain `Parameter::new` displays a unitless normalized value. All adapters read the same parameter metadata. Avoid branching on an effect name or a catalog position in shared code.
 
 - Use `.linear(min, max)` for an increasing range. [PurestGain](plugins/purest_gain/src/lib.rs) uses `GAIN.plain(x)` in the kernel to reuse its declared dB range. Use `.decibels()` when the normalized value is an amplitude and zero means silence.
 - Use `.curve(function)` for a monotone nonlinear or stepped readout. The text parser inverts the curve, choosing the center of a step when several values have the same label. [SampleUndelay](plugins/sample_undelay/src/lib.rs) shares its rounding functions between readouts and DSP. Preserve the original arithmetic order and precision when a processor uses a different intermediate representation.
@@ -86,16 +86,33 @@ Use `cargo fmt` to format the whole Rust workspace. Clippy, builds and tests sta
 ## Local checks
 
 Run these from the repository root before opening a pull request. They match
-the [macOS workflow](.github/workflows/rust.yml). `cargo xtask test` runs
-the Python sync tests and the C++ reference host tests. It builds both sets of
-native test libraries in `target/native-tests/` and runs the workspace tests
+the [CI checks](.github/workflows/rust.yml). On macOS and Linux, `cargo xtask test`
+also runs the Python sync tests and the C++ reference host tests. On every
+platform it builds the supported native test libraries in `target/native-tests/` and runs the workspace tests
 and catalog exporter tests against the checkout. The separate doctest pass
 skips the `rs-*` plug-ins because their only library target is a `cdylib`.
 Their unit and native tests still run. Use `cargo xtask test` on a
 fresh clone. Running native tests directly with `cargo test` expects bundles
 in `dist/` unless `RSAIRWINDOWS_TEST_LIBS` points at the absolute path to
-the test libraries. CI also packages and verifies eight effects. Building the manual
-requires Node.js 26 and npm.
+the test libraries. Building the manual requires Node.js 26 and npm.
+
+Four Linux jobs run the processor unit tests in parallel. Four workers build
+the VST3 test libraries and two build CLAP. Each worker reuses its libraries
+when the source, build inputs and runner image match. VST3 uses optimization
+level 1 for long renders with debug assertions and overflow checks enabled.
+
+The workspace, native and recovery tests run on separate workers alongside
+the two [C++ comparisons](validation/README.md). To reuse trusted test
+libraries from the same build, run `cargo xtask test --prebuilt DIR` with
+libraries in `DIR/<format>/debug`. CI uses `--exclude` for packages whose
+unit and integration tests run separately. Local `cargo xtask test` still
+runs every suite.
+
+The native build matrix packages eight effects per format on pull requests
+and pushes to `main`. A manual run packages all 570. Linux checks the selected
+packages against the Rust processors. macOS and Windows load and render three
+representative plug-ins per format. These checks also run on a package cache
+hit. The ZIP files are temporary Actions artifacts and expire after seven days.
 
 ```sh
 cargo xtask check
@@ -119,14 +136,13 @@ gh actions-lock --verify
 ```
 
 Review the changed commits in [actions.lock](.github/workflows/actions.lock)
-and commit the lockfile with the workflows. The required `verify` job checks
-all workflows. For a quick offline coverage check, run `gh actions-lock --verify-local`.
+and commit the lockfile with the workflows. The required `verify` job waits for the lockfile check and all other scheduled jobs. For a quick offline coverage check, run `gh actions-lock --verify-local`.
 
-## Release checks
+## Full catalog checks
 
 Build the full catalog before running the native hosts. Each host loads the
 bundles from `dist/` without installing them. To check just the effects you
-changed, see the [AU](au/README.md) and [VST3](vst3/README.md) examples.
+changed, see the [AU](au/README.md), [CLAP](clap/README.md) and [VST3](vst3/README.md) examples.
 
 ```sh
 cargo xtask package
@@ -136,8 +152,8 @@ STRESS_BLOCKS=512 cargo test --locked --release -p airwindows-host --tests -- --
 
 `cargo xtask verify` opens the bundles built by `cargo xtask package`. Pass
 the same format, output directory and effect names to both commands.
-Each effect’s test executable compares its kernel with the AU and both VST3
-precisions, including a reset and replay. The verifier requires one successful
+Each effect’s test executable compares its kernel with both CLAP and VST3
+precisions and, on macOS, the AU. The verifier requires one successful
 comparison per selected plug-in and format. The [integration tests](validation/host/tests/)
 load native binaries directly for automation, signal and overload checks.
 Use the [test processors](validation/src/fixtures.rs) to exercise an adapter
@@ -146,11 +162,11 @@ crate or the [native host](validation/host/tests/native/). Importing an
 effect’s entire `lib.rs` would register its tests a second time.
 
 The [runner and packager](xtask/src/lib.rs) share the package arguments.
-The [packager](macos/src/build.rs) selects one feature at a time and writes
-separate `target/standalone/au/` and `target/standalone/vst3/` artifacts.
-`--all-features` checks both adapters together in CI. The `plugin` profile
+The [packager](packaging/src/build.rs) selects one feature at a time and writes
+each artifact to `target/standalone/<format>/`.
+`--all-features` checks the adapters together in CI. The `plugin` profile
 uses full link-time optimization and one code generation unit. The packager
-checks compiler inputs and exported symbols before [signing](macos/src/bundle.rs).
+checks compiler inputs and exported symbols before [signing on macOS](packaging/src/bundle.rs) or [staging the native file](packaging/src/portable.rs).
 
 For comparisons against the pinned Airwindows sources, follow the
 [validation instructions](validation/README.md). The [validation record](VALIDATION.md)

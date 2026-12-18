@@ -1,4 +1,4 @@
-//! Formatting and text edits for normalized AU and VST3 controls.
+//! Formatting and text edits for normalized plug-in controls.
 //! Each parameter declares its own unit, scale and menu at the effect site.
 
 use crate::descriptor::{Menu, Metadata, Scale};

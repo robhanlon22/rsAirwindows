@@ -14,7 +14,7 @@ npm run build
 npm run preview
 ```
 
-Open `/rsAirwindows/` on the local server. Search for `Madoggy`, save it and open **Saved**. The command should build just that plug-in in both formats. Try a word from the guide, such as `schematic`, with **Search notes** enabled. Follow the Rust API link from **Developers**.
+Open `/rsAirwindows/` on the local server. Search for `Madoggy`, save it and open **Saved**. The command should build just that plug-in in all native formats with `cargo xtask package all rsMadoggy`. Try a word from the guide, such as `schematic`, with **Search notes** enabled. Follow the Rust API link from **Developers**.
 
 For layout work, run `npm run dev` in this directory. Restart it after changing the catalog or editorial data. Use the full build for the search index, license files and Rust API. If rustdoc files are missing, check that Cargo writes to the workspace’s default `target/` directory.
 
@@ -34,6 +34,6 @@ The [Rust exporter](../catalog/src/bin/export_catalog.rs) reads the same metadat
 
 ## Publish
 
-[CI](../.github/workflows/rust.yml) builds the manual in the required `verify` job. A successful push to `main` also publishes the verified `site/dist/` artifact through GitHub Pages. Only the deploy job has Pages write permission. Keep the Pages source set to **GitHub Actions**.
+[CI](../.github/workflows/rust.yml) builds the manual in the Linux `docs` job. The required `verify` check waits for that job and every platform build. A successful push to `main` also publishes the verified `site/dist/` artifact through GitHub Pages. Only the deploy job has Pages write permission. Keep the Pages source set to **GitHub Actions**.
 
 The npm override selects the patched CSS selector parser used by the SVG optimizer. Recheck [the advisory](https://github.com/advisories/GHSA-4x64-245j-54h4) and `npm audit` when upstream dependencies allow removing it.

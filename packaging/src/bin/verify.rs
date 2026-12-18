@@ -94,7 +94,7 @@ mod tests {
 
     #[test]
     fn selects_only_the_requested_kernels_and_adapters() -> io::Result<()> {
-        let args = Package::parse_from(["verify", "au", "rsPurestGain", "Slew4"]);
+        let args = Package::parse_from(["verify", "clap", "rsPurestGain", "Slew4"]);
         let command = Verification::new(&args)?.command;
         let args: Vec<_> = command.get_args().collect();
         assert!(
@@ -108,7 +108,7 @@ mod tests {
                     "--ignored",
                     "--show-output",
                     "--exact",
-                    "native_au_matches_kernel"
+                    "native_clap_matches_kernel"
                 ]
                 .map(std::ffi::OsStr::new)
             )
@@ -116,6 +116,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn every_selected_format_must_report_once_for_the_right_effect() -> io::Result<()> {
         let args = Package::parse_from(["verify", "both", "rsPurestGain"]);
@@ -143,7 +144,7 @@ mod tests {
     fn rejects_unknown_or_repeated_effects() {
         for names in [&["rsBadName"][..], &["Slew4", "rsSlew4"]] {
             let args =
-                Package::parse_from(["verify", "both"].into_iter().chain(names.iter().copied()));
+                Package::parse_from(["verify", "all"].into_iter().chain(names.iter().copied()));
             assert!(Verification::new(&args).is_err());
         }
     }

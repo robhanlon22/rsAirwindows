@@ -1,6 +1,6 @@
 ---
 name: airwindows-sync
-description: Compare upstream Airwindows revisions, port new or changed C++ effects into rsAirwindows, update the plug-in manual and verify macOS AUv2 and VST3 compatibility. Use for upstream syncs, single-effect backports and audits of what remains to port.
+description: Compare upstream Airwindows revisions, port new or changed C++ effects into rsAirwindows, update the plug-in manual and verify CLAP and VST3 on macOS, Windows and Linux plus AUv2 on macOS. Use for upstream syncs, single-effect backports and audits of what remains to port.
 ---
 
 # Sync Airwindows into the Rust fork
@@ -42,10 +42,10 @@ python3 -B -m unittest discover -s .agents/skills/airwindows-sync/scripts
 ## Port a processor
 
 - Read the old and new headers, constructors, parameter displays and render paths (including both VST paths in `*Proc.cpp`) alongside the [effect crate](../../../plugins/) and [prior corrections](../../../CHANGELOG.md). Map defaults, scales, menu boundaries, channel layout, startup state, latency and precision-specific behavior. Start with a failing regression or characterization test. Keep kernel tests in the effect crate, [metadata checks](../../../catalog/tests) in the catalog and [native signal regressions](../../../validation/host/tests/native) in the test host.
-- Follow [Declaring an effect](../../../CONTRIBUTING.md#declaring-an-effect). Copy [PurestGain](../../../plugins/purest_gain/) into `plugins/<stem>/` as a first-class `cdylib` with optional `au` and `vst3` features. Put `METADATA`, controls, latency and selectors in `src/metadata.rs`. Declare `airwindows_dsp::plugin!(stereo, State, metadata::METADATA);` in `src/lib.rs` with the effect’s kernel type. Choose `mono` for `MonoKernel<N>`. This supplies the descriptor, feature-gated entry points and shared processor tests. Retain focused tests alongside the kernel. Check the new package with `cargo check -p rs-purest-gain --lib`, substituting its name.
+- Follow [Declaring an effect](../../../CONTRIBUTING.md#declaring-an-effect). Copy [PurestGain](../../../plugins/purest_gain/) into `plugins/<stem>/` as a first-class `cdylib` with optional `au`, `clap` and `vst3` features. Put `METADATA`, controls, latency and selectors in `src/metadata.rs`. Declare `airwindows_dsp::plugin!(stereo, State, metadata::METADATA);` in `src/lib.rs` with the effect’s kernel type. Choose `mono` for `MonoKernel<N>`. This supplies the descriptor, feature-gated entry points and shared processor tests. Retain focused tests alongside the kernel. Check the new package with `cargo check -p rs-purest-gain --lib`, substituting its name.
 - Register `src/metadata.rs` by path in the [catalog](../../../catalog/src/lib.rs). Use the directory name as the module identifier and list it once in `catalog!(...)`. This pairs its directory and metadata. Preserve existing order. Keep processor dependencies out of the catalog. Run `cargo check -p airwindows-catalog` and include the updated lockfile. Update the upstream and mono counts in [the catalog tests](../../../catalog/tests/catalog.rs). Check `write_au` when a new AU needs a stereo reference adapter.
 - Check [the MacAU reference list](../../../validation/au-only.txt) against the upstream source directories. Include every port with a MacAU source and no LinuxVST source, regardless of its channel count. Remove a name when the port switches to a VST reference. Keep the names sorted and update [the single-precision coverage test](../../../validation/src/main.rs) when the VST count changes.
-- Preserve canonical case, existing IDs, control order, defaults and saved state. For new effects use a unique `rs` plus four printable ASCII bytes. Check collisions against both name spellings and IDs, including the existing `rsbze4` and `rsbiqs` exceptions. `plugin_name()` adds the display prefix. Preserve the `rsAw` AU manufacturer and the `rs`-prefixed VST3 class IDs.
+- Preserve canonical case, existing IDs, control order, defaults and saved state. For new effects use a unique `rs` plus four printable ASCII bytes. Check collisions against both name spellings and IDs, including the existing `rsbze4` and `rsbiqs` exceptions. `plugin_name()` adds the display prefix. Preserve the `rsAw` AU manufacturer, the `rs`-prefixed VST3 class IDs and the `rs.com.airwindows.clap.<Name>` CLAP ID. Retain CLAP control indices, menu order and the bypass ID when extending an effect.
 - Keep mutable state per instance and allocate buffers at setup. Reuse them on reset. Preserve sample order, rounding, noise draws and independent channel history. Keep unsafe code out of DSP and packaging. Keep allocations and locks out of rendering. Confine unavoidable unsafe operations to documented host boundaries. Put shared algorithms in [airwindows-dsp](../../../dsp/src/lib.rs). Keep each plug-in independent of other effect crates and the full catalog.
 - Check the [signal path](../../../CONTRIBUTING.md#refactoring-a-signal-path) before sharing a stage. Compare inactive histories, tap order, retuning, feedback and random draw schedules. Preserve the [bounded sub-bass histories](../../../validation/host/tests/native/cathedral.rs) when reviewing kCathedral, kCathedral2 or kGuitarHall.
 - For structural changes, [record and compare Rust renders](../../../validation/README.md#comparing-rust-revisions) including every caller. Keep intentional upstream audio changes in a separate commit. Exercise long delays and pitch splices with `--blocks 640`.
@@ -63,12 +63,12 @@ Include documentation in the same change as each port or backport. Start with th
 
 ## Verify and record
 
-Use a clean, separate checkout of the reviewed upstream candidate. Set `src` to its path and `name` to the canonical effect name without the host prefix. The generator compiles and executes C++ from that checkout. It takes a path and renders a whole profile. The comparator takes optional effect names. Regenerate when the revision changes because caches are keyed only by profile.
+Use a clean, separate checkout of the reviewed upstream candidate. Set `src` to its path and `name` to the canonical effect name without the host prefix. The generator compiles and executes C++ from that checkout. It takes a path and renders a whole profile. The comparator takes optional effect names. Regenerate local renders when the revision changes because the local cache is keyed only by profile. CI compares both precision profiles on Linux. Check AU locally on macOS for changes to the AU path.
 
 ```sh
 test "$(git -C "$src" rev-parse HEAD)" = "$candidate" &&
 test -z "$(git -C "$src" status --porcelain)" &&
-cargo xtask package both "$name" &&
+cargo xtask package all "$name" &&
 cargo run --locked -p airwindows-validation --bin make-reference -- "$src" &&
 cargo run --locked --release -p airwindows-validation -- "$name"
 ```
@@ -80,7 +80,7 @@ cargo run --locked -p airwindows-validation --bin make-reference -- --f32 "$src"
 cargo run --locked --release -p airwindows-validation -- --f32 "$name"
 ```
 
-For a full sync, build the whole catalog with `cargo xtask package both` and run both comparators without effect names. Rebuild the bundles after any further edits. The native hosts read from `dist/`. The full default comparison requires each upstream port exactly once. Pass only upstream names to the C++ comparator. Test variants separately.
+For a full sync, build the whole catalog with `cargo xtask package all` and run both comparators without effect names. Rebuild the bundles after any further edits. The native hosts read from `dist/`. The full default comparison requires each upstream port exactly once. Pass only upstream names to the C++ comparator. Test variants separately.
 
 Use [the correction table](../../../validation/README.md#auditing-behavior-changes) to distinguish intentional differences. Compare with matching `--upstream` flags on generator and comparator when auditing a fix. If a correction marker stops matching, check whether upstream fixed the bug. Retire redundant patches with a regression test. Keep the safety guards, occurrence checks and `1e-7` error threshold intact.
 
@@ -90,7 +90,7 @@ cargo xtask test
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
 npm --prefix site ci --ignore-scripts
 npm --prefix site run build
-cargo xtask verify both "$name"
+cargo xtask verify all "$name"
 ```
 
 Use Node.js 26 and npm for the manual. The build checks catalog coverage and generates the search index. It cannot detect stale advice. [Preview the build](../../../site/README.md#preview-a-complete-build) and check that affected pages are searchable under the correct categories. Compare the rendered controls, menus, defaults and latency with the port. Record which pages changed, which still apply and what you verified in the sync PR. The existing workflow publishes verified builds from `main`.
@@ -99,4 +99,4 @@ The packager and verifier accept the same format, output directory and names. Ch
 
 Update the [provenance ledger](../../../validation/PROVENANCE.md) and [CSV](../../../validation/provenance.csv) for any fixes. Check the upstream source before assigning origin. Reuse stable IDs for shared causes and add affected effects, evidence, coverage and totals. Keep intentional differences separate and mark uncertain cases unresolved.
 
-Record the source-to-Rust mapping, regression cases, preserved quirks and deliberate fixes in the PR and existing validation notes. Update the changelog for session or sound changes. Advance the README and validation pins and current counts only after accounting for the whole upstream range. For partial backports record the selected commits and outstanding effects while keeping the full-sync baseline. Preserve historical results.
+Record the source-to-Rust mapping, regression cases, preserved quirks and deliberate fixes in the PR and existing validation notes. Update the changelog for session or sound changes. Advance the README, validation and [Linux comparison](../../../.github/workflows/rust.yml) `UPSTREAM` pins and current counts only after accounting for the whole upstream range. For partial backports record the selected commits and outstanding effects while keeping the full-sync baseline. Preserve historical results.

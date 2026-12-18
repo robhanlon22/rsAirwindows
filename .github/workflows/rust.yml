@@ -3,38 +3,45 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Manual builds package the whole catalog. Artifacts expire automatically.
+  workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
 jobs:
-  verify:
-    runs-on: macos-15
+  checks:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Verify locked actions for all workflows
         uses: github/gh-actions-lock@verify/v0.5.1
-      - name: Cache Cargo dependencies and build artifacts
-        uses: Swatinem/rust-cache@v2.9.3
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           cache-workspace-crates: "true"
-      - name: Check formatting and lint all targets
-        run: cargo xtask check
-      - name: Test sync tools, reference host, workspace and catalog exporter
-        run: cargo xtask test
-      - name: Verify signed AU and VST3 bundles against the Rust kernels
-        run: |
-          effects=(BitShiftGain ClipOnly3 ClipOnly3Mod ConsoleX2Pre Madoggy PurestGain Slew4 ToTape9Mono)
-          # Restored Cargo caches may contain partial bundles under target/.
-          out=$(mktemp -d "$RUNNER_TEMP/rsAirwindows.XXXXXX")
-          cargo xtask package both --out "$out" "${effects[@]}"
-          cargo xtask verify both --out "$out" "${effects[@]}"
+      - run: cargo xtask check
+
+  docs:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          cache-workspace-crates: "true"
       - name: Check documentation
         run: cargo doc --locked --workspace --all-features --no-deps
         env:
@@ -54,6 +61,260 @@ jobs:
         uses: actions/upload-pages-artifact@v5.0.0
         with:
           path: site/dist
+
+  # The final pattern includes any future name outside a-p, including digits.
+  kernels:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ['a-c', 'd-i', 'j-p', '!a-p']
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: ${{ matrix.group }}
+          cache-workspace-crates: "true"
+      - name: Test processors directly
+        run: cargo test --locked --all-features --tests --package 'rs-[${{ matrix.group }}]*'
+
+  # Build each library once. VST3 also drives the long signal and C++
+  # comparisons, so optimize those renders and distribute the extra compile
+  # work. Keep dev assertions and overflow checks on in both formats.
+  libraries:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { format: vst3, group: a-c }
+          - { format: vst3, group: d-i }
+          - { format: vst3, group: j-p }
+          - { format: vst3, group: '!a-p' }
+          - { format: clap, group: a-i }
+          - { format: clap, group: '!a-i' }
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Identify the runner image
+        id: image
+        run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Reuse identical test libraries
+        id: libraries
+        uses: actions/cache@v6.1.0
+        with:
+          path: test-libraries
+          key: libraries-${{ steps.image.outputs.version }}-${{ matrix.format }}-${{ matrix.group }}-${{ hashFiles('.github/workflows/rust.yml', '.cargo/**', 'rust-toolchain.toml', 'Cargo.*', 'dsp/**', 'plugins/**', format('{0}/**', matrix.format)) }}
+      - uses: Swatinem/rust-cache@v2.9.3
+        if: steps.libraries.outputs.cache-hit != 'true'
+        with:
+          key: ${{ matrix.format }}-${{ matrix.group }}
+      - name: Build native test libraries
+        if: steps.libraries.outputs.cache-hit != 'true'
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: ${{ matrix.format == 'vst3' && '1' || '0' }}
+          CARGO_PROFILE_DEV_STRIP: symbols
+        run: |
+          cargo build --locked --lib --no-default-features --features ${{ matrix.format }} --package 'rs-[${{ matrix.group }}]*'
+          mkdir test-libraries
+          mv target/debug/librs_*.so test-libraries/
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-libraries-${{ matrix.format }}-${{ strategy.job-index }}
+          path: test-libraries/*.so
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 1
+
+  tests:
+    needs: libraries
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suite: workspace, targets: '[!nr]*' }
+          - { suite: native, targets: 'n*' }
+          - { suite: recovery, targets: 'r*' }
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: ${{ matrix.suite }}
+          cache-workspace-crates: "true"
+      - uses: actions/download-artifact@v8.0.2
+        if: matrix.suite == 'workspace'
+        with:
+          pattern: test-libraries-clap-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/native-tests/clap/debug
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: test-libraries-vst3-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/native-tests/vst3/debug
+      # The long recovery and native suites run concurrently. Complementary
+      # Cargo globs include newly added integration tests exactly once.
+      - name: Test the remaining workspace crates
+        if: matrix.suite == 'workspace'
+        env:
+          RSAIRWINDOWS_TEST_LIBS: ${{ runner.temp }}/native-tests
+        run: |
+          cargo xtask test --prebuilt "$RSAIRWINDOWS_TEST_LIBS" --exclude 'rs-*' --exclude airwindows-host
+          cargo test --locked --all-features -p airwindows-host --lib
+      - name: Run host integration tests
+        env:
+          RSAIRWINDOWS_TEST_LIBS: ${{ runner.temp }}/native-tests
+        run: cargo test --locked --all-features -p airwindows-host --test '${{ matrix.targets }}'
+
+  references:
+    needs: libraries
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - precision: double-and-au
+            flags: ""
+            dir: reference
+          - precision: single
+            flags: --f32
+            dir: reference32
+    env:
+      UPSTREAM: 6d87013e5091dbc907af7d62ab9451c0afb44b6e
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: ${{ matrix.precision }}
+          cache-workspace-crates: "true"
+          # Only cache Cargo outputs here. Never restore another profile's fixtures.
+          cache-targets: "false"
+          cache-directories: |
+            target/debug
+            target/release
+      - name: Identify the reference compiler and math library
+        id: toolchain
+        run: |
+          digest=$( (clang++ --version; ldd --version; rustc -Vv) | sha256sum )
+          echo "digest=${digest%% *}" >> "$GITHUB_OUTPUT"
+      - name: Reuse C++ renders only when all generator inputs match
+        id: fixtures
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            target/${{ matrix.dir }}/*.bin
+            target/${{ matrix.dir }}/*.txt
+          key: cpp-${{ matrix.precision }}-${{ env.UPSTREAM }}-${{ steps.toolchain.outputs.digest }}-${{ hashFiles('validation/*.h', 'validation/*.hpp', 'validation/src/lib.rs', 'validation/src/reference.rs', 'validation/src/corrections*', 'validation/src/corrections/**', 'validation/au-only.txt') }}
+      - uses: actions/checkout@v7.0.1
+        if: steps.fixtures.outputs.cache-hit != 'true'
+        with:
+          ref: ${{ env.UPSTREAM }}
+          path: reference-source
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /plugins/LinuxVST/src/*/*.cpp
+            /plugins/LinuxVST/src/*/*.h
+            /plugins/MacAU/*/*.cpp
+            /plugins/MacAU/*/*.h
+      - name: Render corrected C++ references
+        if: steps.fixtures.outputs.cache-hit != 'true'
+        run: cargo run --locked -p airwindows-validation --bin make-reference -- ${{ matrix.flags }} reference-source
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: test-libraries-vst3-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/native-tests/vst3/debug
+      - name: Compare every upstream effect in this profile
+        env:
+          RSAIRWINDOWS_TEST_LIBS: ${{ runner.temp }}/native-tests
+        run: cargo run --locked --release -p airwindows-validation -- ${{ matrix.flags }}
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+        format: [clap, vst3]
+        include:
+          - os: macos-15
+            format: au
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: ${{ matrix.format }}-${{ github.event_name == 'workflow_dispatch' && 'catalog' || 'selection' }}
+          cache-workspace-crates: "true"
+      - name: Check Mac-only code
+        if: matrix.format == 'au'
+        run: |
+          cargo clippy --locked --all-targets -p airwindows-au -p airwindows-host -p airwindows-package -- -D warnings
+          cargo test --locked -p airwindows-au -p airwindows-package
+      - name: Identify the native build environment
+        id: image
+        shell: bash
+        run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Reuse packages only for identical sources, build tools and platform
+        id: packages
+        uses: actions/cache@v6.1.0
+        with:
+          path: ci-dist
+          key: native-${{ matrix.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ matrix.format }}-${{ github.event_name == 'workflow_dispatch' && 'catalog' || 'selection' }}-${{ hashFiles('.github/workflows/rust.yml', '.cargo/**', 'rust-toolchain.toml', 'Cargo.*', 'dsp/**', 'catalog/**', 'plugins/**', 'packaging/**', 'xtask/**', format('{0}/**', matrix.format), 'INSTALL.txt', 'LICENSE', 'THIRD_PARTY.txt') }}
+      - name: Package and check the catalog or a representative selection
+        shell: bash
+        env:
+          FORMAT: ${{ matrix.format }}
+          CACHED: ${{ steps.packages.outputs.cache-hit }}
+        run: |
+          effects=()
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+            effects=(BitShiftGain ClipOnly3 ClipOnly3Mod ConsoleX2Pre Madoggy PurestGain Slew4 ToTape9Mono)
+          fi
+          if [[ "$CACHED" != true ]]; then
+            cargo xtask package "$FORMAT" --out ci-dist "${effects[@]}"
+          fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            cargo xtask verify "$FORMAT" --out ci-dist "${effects[@]}"
+          else
+            RSAIRWINDOWS_BUNDLES="$GITHUB_WORKSPACE/ci-dist" cargo test --locked -p airwindows-host --test packaged -- --ignored --exact "$FORMAT"
+          fi
+      - name: Upload the platform and format ZIP
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          path: ci-dist/*.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
+  # Preserve the required branch-protection context across matrix changes.
+  verify:
+    if: always()
+    needs: [checks, docs, kernels, libraries, tests, references, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every job scheduled for this event
+        env:
+          BUILD: ${{ needs.build.result }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          [[ "$BUILD" == success ]]
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+            for result in $RESULTS; do [[ "$result" == success ]]; done
+          fi
 
   deploy:
     needs: verify

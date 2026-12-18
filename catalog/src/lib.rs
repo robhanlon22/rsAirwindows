@@ -43,10 +43,26 @@ impl Entry {
         format!("rs-{}", self.module.replace('_', "-"))
     }
 
-    /// Filename of the unbundled Mac library produced by Cargo.
+    /// Filename of the unbundled native library produced by Cargo.
     #[must_use]
     pub fn library_name(self) -> String {
-        format!("librs_{}.dylib", self.module)
+        use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
+        format!("{DLL_PREFIX}rs_{}{DLL_SUFFIX}", self.module)
+    }
+}
+
+/// Binary within a native VST3 installation, relative to the VST3 directory.
+#[must_use]
+pub fn vst3_binary(name: &str) -> std::path::PathBuf {
+    use std::env::consts::ARCH;
+    let contents = std::path::PathBuf::from(format!("{name}.vst3/Contents"));
+    if cfg!(target_os = "macos") {
+        contents.join("MacOS").join(name)
+    } else if cfg!(windows) {
+        let arch = if ARCH == "aarch64" { "arm64" } else { ARCH };
+        contents.join(format!("{arch}-win/{name}.vst3"))
+    } else {
+        contents.join(format!("{ARCH}-linux/{name}.so"))
     }
 }
 

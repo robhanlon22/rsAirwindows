@@ -11,6 +11,8 @@ crate-type = ["rlib"]
 [dependencies]
 airwindows-dsp.workspace = true
 atomic_refcell.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
 objc2-audio-toolbox.workspace = true
 objc2-core-audio-types.workspace = true
 objc2-core-foundation.workspace = true

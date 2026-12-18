@@ -1,13 +1,23 @@
-# Mac VST3 plug-ins
+# VST3 plug-ins
 
-Each effect has its own native binary and bundle in `dist/vst3`. For example,
-`rsPocketVerbs.vst3` contains `Contents/MacOS/rsPocketVerbs` and uses the bundle
-ID `rs.com.airwindows.vst3.PocketVerbs`. Both its processor and controller
-report the name `rsPocketVerbs` and vendor `rsAirwindows`.
+Each effect has its own module under `dist/vst3/`. Both the processor and
+controller report the same effect name and vendor `rsAirwindows`. The module
+layout depends on the OS. For example, inside `rsPocketVerbs.vst3/` the native
+binary on each CI runner is
 
-Run these commands from the workspace root on a Mac to package and test the
-full catalog. The packager signs each bundle ad hoc and verifies the
-signature. The test host loads the binaries directly without installation.
+| Platform | Binary |
+| --- | --- |
+| macOS | `Contents/MacOS/rsPocketVerbs` |
+| Windows x64 | `Contents/x86_64-win/rsPocketVerbs.vst3` |
+| Linux x64 | `Contents/x86_64-linux/rsPocketVerbs.so` |
+
+On macOS the packager sets the bundle ID `rs.com.airwindows.vst3.PocketVerbs`,
+signs the bundle ad hoc and verifies the signature. On Windows the SDK uses
+COM byte order for class IDs. The bytes written to saved state stay the same
+across platforms.
+
+Run these commands from the workspace root to package and test the full
+catalog. The test host loads the binaries directly without installation.
 
 ```sh
 cargo xtask package vst3

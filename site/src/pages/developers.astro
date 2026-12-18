@@ -8,20 +8,20 @@ const source = (path: string) => repo + '/blob/main/' + path;
 const api = url('api/airwindows_dsp/');
 const catalog = url('api/airwindows_catalog/static.CATALOG.html');
 const checks = ['cargo xtask check', 'cargo xtask test'];
-const bundles = [build(['rsPurestGain']), 'cargo xtask verify both rsPurestGain'];
+const bundles = [build(['rsPurestGain']), 'cargo xtask verify all rsPurestGain'];
 ---
 
 <Manual
   title="Developers"
   section="Developers"
-  description="Trace a control through the Rust DSP library, test a plug-in in both Mac formats and compare renders with Airwindows."
+  description="Trace a control through the Rust DSP library, test a plug-in in each native format and compare renders with Airwindows."
 >
   <article class="guide">
     <h1>Developers</h1>
     <p class="lead">
-      The <a href={api}>Rust API reference</a> covers the processing library shared by Audio Units
-      and VST3. To see how a host control changes the sound, follow one gain adjustment through the
-      code.
+      The <a href={api}>Rust API reference</a> covers the processing library shared by CLAP, VST3
+      and Audio Units. To see how a host control changes the sound, follow one gain adjustment
+      through the code.
     </p>
 
     <h2 id="signal-path">Follow the gain control</h2>
@@ -47,12 +47,12 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify both rsPurestGain'
 
     <h2 id="local-checks">Test a change</h2>
     <p>
-      Follow <a href={url('start/')}>Get started</a> to set up your Mac. Each effect is a separate
-      Cargo package. Its{' '}
+      Follow <a href={url('start/')}>Get started</a> to set up your computer. Each effect is a
+      separate Cargo package. Its{' '}
       <a href={api + 'macro.plugin.html'}>
         <code>plugin!</code>
       </a>{' '}
-      declaration connects the kernel and metadata to both host formats and the shared tests. From
+      declaration connects the kernel and metadata to the host adapters and the shared tests. From
       the repository root, check just the PurestGain processor and its shared DSP helpers.
     </p>
     <Copy command="cargo check --locked -p rs-purest-gain --lib" />
@@ -63,17 +63,18 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify both rsPurestGain'
     </p>
     <Copy command={checks.join('\n')} />
     <p>
-      Build just rsPurestGain and load both bundles in the native test hosts. They read directly
-      from <code>dist/</code>, so your installed plug-ins stay untouched.
+      Build just rsPurestGain and load each format in the native test hosts. They read directly from{' '}
+      <code>dist/</code>, so your installed plug-ins stay untouched.
     </p>
     <Copy command={bundles.join('\n')} />
     <p>
       When refactoring, record a VST3 baseline before editing the processor. Rebuild the bundles and
-      compare both processing precisions. The AU processes 32-bit float audio. VST3 supports both
-      32-bit and 64-bit float audio. For audio fixes, add a regression test and compare with the
-      original Airwindows code. The <a href={source('validation/README.md')}>comparison guide</a>{' '}
-      covers both workflows. The <a href={source('VALIDATION.md')}>validation record</a> lists the
-      signals, sample rates, known differences and limits of each comparison.
+      compare both processing precisions. The AU processes 32-bit float audio. CLAP and VST3 support
+      both 32-bit and 64-bit float audio. For audio fixes, add a regression test and compare with
+      the original Airwindows code. The{' '}
+      <a href={source('validation/README.md')}>comparison guide</a> covers both workflows. The{' '}
+      <a href={source('VALIDATION.md')}>validation record</a> lists the signals, sample rates, known
+      differences and limits of each comparison.
     </p>
 
     <h2 id="contributing">Contribute</h2>

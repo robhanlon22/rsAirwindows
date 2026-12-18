@@ -5,7 +5,7 @@ use clap::{CommandFactory, Parser};
 use std::env;
 use std::fs;
 use std::io::{self, Error};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use xtask::Package;
 
@@ -20,12 +20,19 @@ enum Task {
         format: bool,
     },
     /// Run the sync, reference host, workspace and catalog exporter tests.
-    Test,
-    /// Build and sign standalone Mac plug-ins and check their contents.
-    #[command(after_help = "Example: cargo xtask package both rsPurestGain")]
+    Test {
+        /// Use trusted test libraries already built by this run under DIR/<format>/debug.
+        #[arg(long, value_name = "DIR")]
+        prebuilt: Option<PathBuf>,
+        /// Skip a package's unit and integration tests when another job runs them.
+        #[arg(long, value_name = "PACKAGE")]
+        exclude: Vec<String>,
+    },
+    /// Build standalone plug-ins, audit their contents, and sign Mac bundles.
+    #[command(after_help = "Example: cargo xtask package all rsPurestGain")]
     Package(Package),
     /// Compare existing local bundles with each effect’s Rust kernel.
-    #[command(after_help = "Example: cargo xtask verify both rsPurestGain")]
+    #[command(after_help = "Example: cargo xtask verify all rsPurestGain")]
     Verify(Package),
 }
 
@@ -46,7 +53,7 @@ fn dispatch() -> io::Result<()> {
     }
     match Task::parse() {
         Task::Check { format } => check(format),
-        Task::Test => test(),
+        Task::Test { prebuilt, exclude } => test(prebuilt.as_deref(), &exclude),
         Task::Package(_) => package("airwindows-package"),
         Task::Verify(_) => package("verify"),
     }
@@ -84,7 +91,7 @@ fn check(format: bool) -> io::Result<()> {
     ])
 }
 
-fn test() -> io::Result<()> {
+fn reference_tests() -> io::Result<()> {
     run(Command::new("python3").args([
         "-B",
         "-m",
@@ -100,9 +107,24 @@ fn test() -> io::Result<()> {
         "-o",
         "target/host_test",
     ]))?;
-    run(&mut Command::new("target/host_test"))?;
-    let root = env::current_dir()?.join("target/native-tests");
-    for format in ["au", "vst3"] {
+    run(&mut Command::new("target/host_test"))
+}
+
+fn test(prebuilt: Option<&Path>, exclude: &[String]) -> io::Result<()> {
+    if !cfg!(windows) {
+        reference_tests()?;
+    }
+    let root = env::current_dir()?.join(prebuilt.unwrap_or(Path::new("target/native-tests")));
+    for &format in xtask::NATIVE_FORMATS {
+        if prebuilt.is_some() {
+            if !root.join(format).join("debug").is_dir() {
+                return Err(Error::other(format!(
+                    "missing {format} test libraries in {}",
+                    root.display()
+                )));
+            }
+            continue;
+        }
         run(Command::new(env!("CARGO"))
             .args([
                 "build",
@@ -117,17 +139,20 @@ fn test() -> io::Result<()> {
             ])
             .arg(root.join(format)))?;
     }
-    run(Command::new(env!("CARGO"))
-        .args([
-            "test",
-            "--locked",
-            "--workspace",
-            "--all-features",
-            "--tests",
-        ])
-        .env("RSAIRWINDOWS_TEST_LIBS", root))?;
+    let mut tests = Command::new(env!("CARGO"));
+    tests.args([
+        "test",
+        "--locked",
+        "--workspace",
+        "--all-features",
+        "--tests",
+    ]);
+    for package in exclude {
+        tests.arg("--exclude").arg(package);
+    }
+    run(tests.env("RSAIRWINDOWS_TEST_LIBS", root))?;
     // Cargo cannot link cdylib-only plug-ins into doctests. Their unit
-    // tests run in the workspace pass above.
+    // tests run in the workspace pass or independent kernel jobs.
     cargo(&[
         "test",
         "--locked",
@@ -140,9 +165,6 @@ fn test() -> io::Result<()> {
 }
 
 fn package(binary: &str) -> io::Result<()> {
-    if !cfg!(target_os = "macos") {
-        return Err(Error::other("packaging requires macOS"));
-    }
     run(Command::new(env!("CARGO"))
         .args([
             "run",
@@ -183,6 +205,25 @@ mod tests {
     }
 
     #[test]
+    fn separate_test_jobs_can_exclude_package_patterns() {
+        let Task::Test { prebuilt, exclude } = Task::try_parse_from([
+            "xtask",
+            "test",
+            "--prebuilt",
+            "native",
+            "--exclude",
+            "rs-*",
+            "--exclude",
+            "airwindows-host",
+        ])
+        .unwrap() else {
+            panic!("expected test")
+        };
+        assert_eq!(prebuilt.as_deref(), Some(Path::new("native")));
+        assert_eq!(exclude, ["rs-*", "airwindows-host"]);
+    }
+
+    #[test]
     fn invalid_arguments_cannot_start_a_package_build() {
         for args in [
             &["both", "--out"][..],
@@ -205,7 +246,7 @@ mod tests {
             if matches!(task, "package" | "verify") {
                 assert!(
                     err.to_string()
-                        .contains(&format!("cargo xtask {task} both rsPurestGain"))
+                        .contains(&format!("cargo xtask {task} all rsPurestGain"))
                 );
             }
         }

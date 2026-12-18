@@ -402,6 +402,7 @@ fn compare(case: &Case<'_>, expected: &[u8], actual: &[u8], stage: &str) -> io::
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 fn verify_au(desc: &Descriptor) -> io::Result<()> {
     let au = airwindows_host::check_au(&bundle_directory("au"), desc, &RATES)
         .map_err(io::Error::other)?;
@@ -487,6 +488,7 @@ fn verify_vst3(desc: &Descriptor) -> io::Result<()> {
 ///
 /// # Panics
 /// Panics if the local bundle cannot be verified or disagrees with the kernel.
+#[cfg(target_os = "macos")]
 pub fn check_au(desc: &Descriptor) {
     if let Err(error) = verify_au(desc) {
         panic!("{} AU: {error}", desc.name);
@@ -500,6 +502,16 @@ pub fn check_au(desc: &Descriptor) {
 pub fn check_vst3(desc: &Descriptor) {
     if let Err(error) = verify_vst3(desc) {
         panic!("{} VST3: {error}", desc.name);
+    }
+}
+
+/// Compare both CLAP sample formats with the local kernel.
+///
+/// # Panics
+/// Panics on load errors, ABI mismatches or different output.
+pub fn check_clap(desc: &Descriptor) {
+    if let Err(error) = airwindows_host::check_clap(&bundle_directory("clap"), desc, &RATES) {
+        panic!("{} CLAP: {error}", desc.name);
     }
 }
 
@@ -529,6 +541,7 @@ macro_rules! processor_tests {
         }
 
         #[test]
+        #[cfg(target_os = "macos")]
         #[ignore = "requires a locally built, signed AU"]
         fn native_au_matches_kernel() {
             $crate::checks::check_au(&$descriptor);
@@ -540,7 +553,18 @@ macro_rules! processor_tests {
         }
 
         #[test]
-        #[ignore = "requires a locally built, signed VST3"]
+        #[ignore = "requires a locally built CLAP"]
+        fn native_clap_matches_kernel() {
+            $crate::checks::check_clap(&$descriptor);
+            println!(
+                "Verified bundle {} clap {}",
+                env!("CARGO_PKG_NAME"),
+                $descriptor.plugin_name()
+            );
+        }
+
+        #[test]
+        #[ignore = "requires a locally built VST3"]
         fn native_vst3_matches_kernel() {
             $crate::checks::check_vst3(&$descriptor);
             println!(

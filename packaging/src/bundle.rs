@@ -1,11 +1,47 @@
 //! Package one standalone macOS plug-in into a fresh staging directory.
 #![forbid(unsafe_code)]
 
+use crate::{check_directory, conflict, existing};
 use airwindows_dsp::{Metadata, VENDOR};
 use std::fs;
 use std::io::{self, Error, ErrorKind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+pub(super) fn preflight(directory: &Path, format: &str, desc: &Metadata) -> io::Result<PathBuf> {
+    let (extension, namespace) = if format == "au" {
+        ("component", "audiounit")
+    } else {
+        (format, format)
+    };
+    let name = format!("{}.{extension}", desc.plugin_name());
+    let identifier = format!("rs.com.airwindows.{namespace}.{}", desc.name);
+    check_bundle(&directory.join(&name), &identifier)?;
+    Ok(name.into())
+}
+
+fn check_bundle(path: &Path, identifier: &str) -> io::Result<()> {
+    if !check_directory(path)? {
+        return Ok(());
+    }
+    let contents = path.join("Contents");
+    let plist = contents.join("Info.plist");
+    if !check_directory(&contents)? || !existing(&plist)?.is_some_and(|f| f.is_file()) {
+        return Err(conflict(path));
+    }
+    // Recognize only the XML layout produced by bundle::package. A foreign
+    // or unrecognized plist must never authorize replacing an entire folder.
+    let xml = fs::read_to_string(&plist)?;
+    let key = "<key>CFBundleIdentifier</key>";
+    let expected = format!("{key}<string>{identifier}</string>");
+    if xml.contains("<!--")
+        || xml.matches(key).count() != 1
+        || !xml.lines().any(|line| line.trim() == expected)
+    {
+        return Err(conflict(path));
+    }
+    Ok(())
+}
 
 /// Only the staged executable is modified. Keep the original dylib for
 /// symbol inspection and validation.
@@ -26,11 +62,11 @@ pub(super) fn package(
     let executable = desc.plugin_name();
     let (extension, namespace, component) = match format {
         "au" => ("component", "audiounit", au_entry(desc, &executable)?),
-        "vst3" => ("vst3", "vst3", String::new()),
+        "vst3" | "clap" => (format, format, String::new()),
         _ => {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
-                format!("unknown plug-in format {format:?}, expected au or vst3"),
+                format!("unknown plug-in format {format:?}, expected au, vst3 or clap"),
             ));
         }
     };
@@ -131,6 +167,7 @@ fn expected_exports(symbols: &str, format: &str) -> bool {
     names.sort_unstable();
     match format {
         "au" => names == ["_rsAirwindowsFactory"],
+        "clap" => names == ["_clap_entry"],
         "vst3" => names == ["_GetPluginFactory", "_bundleEntry", "_bundleExit"],
         _ => false,
     }
@@ -201,7 +238,9 @@ mod tests {
         let vst = "_bundleEntry\n_bundleExit\n_GetPluginFactory\n";
         assert!(expected_exports(au, "au"));
         assert!(expected_exports(vst, "vst3"));
-        for format in ["au", "vst3"] {
+        assert!(expected_exports("_clap_entry\n", "clap"));
+        for format in ["au", "vst3", "clap"] {
+            assert!(!expected_exports(&format!("{vst}_clap_entry\n"), format));
             assert!(!expected_exports("", format));
             assert!(!expected_exports(&format!("{au}{vst}"), format));
         }

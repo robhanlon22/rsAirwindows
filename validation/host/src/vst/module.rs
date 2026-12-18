@@ -1,8 +1,21 @@
 //! Keep the module mapped until the last COM interface has been released.
-use super::{ComPtr, IPluginFactory, c_void, null};
+use super::{ComPtr, IPluginFactory};
 use libloading::Library;
 use std::io;
 use std::path::Path;
+#[cfg(not(windows))]
+use std::{ffi::c_void, ptr::null};
+
+#[cfg(windows)]
+type Enter = unsafe extern "system" fn() -> bool;
+#[cfg(not(windows))]
+type Enter = unsafe extern "system" fn(*const c_void) -> bool;
+#[cfg(target_os = "macos")]
+const HOOKS: (&[u8], &[u8]) = (b"bundleEntry", b"bundleExit");
+#[cfg(windows)]
+const HOOKS: (&[u8], &[u8]) = (b"InitDll", b"ExitDll");
+#[cfg(target_os = "linux")]
+const HOOKS: (&[u8], &[u8]) = (b"ModuleEntry", b"ModuleExit");
 
 type Exit = unsafe extern "system" fn() -> bool;
 
@@ -15,7 +28,7 @@ impl Entered {
     fn finish(&mut self) -> bool {
         self.exit.take().is_none_or(|exit| {
             // SAFETY: The image owning this function pointer is still mapped.
-            // Take the hook once to pair it with the successful bundleEntry.
+            // Take the hook once to pair it with the successful module initialization.
             unsafe { exit() }
         })
     }
@@ -38,23 +51,26 @@ impl Module {
         let context = |e: libloading::Error| io::Error::other(format!("{}: {e}", path.display()));
         // SAFETY: The test runner loads only trusted, locally built plug-ins.
         let image = unsafe { Library::new(path) }.map_err(context)?;
-        // SAFETY: These are the macOS VST3 entry points exported by the
+        // SAFETY: These are the native VST3 entry points exported by the
         // adapter. The copied pointers remain private to this image's lifetime.
         let (enter, exit, get) = unsafe {
             (
-                *image
-                    .get::<unsafe extern "system" fn(*const c_void) -> bool>(b"bundleEntry")
-                    .map_err(context)?,
-                *image.get::<Exit>(b"bundleExit").map_err(context)?,
+                *image.get::<Enter>(HOOKS.0).map_err(context)?,
+                *image.get::<Exit>(HOOKS.1).map_err(context)?,
                 *image
                     .get::<unsafe extern "system" fn() -> *mut IPluginFactory>(b"GetPluginFactory")
                     .map_err(context)?,
             )
         };
-        // SAFETY: Our adapter never dereferences the optional bundle handle.
-        if !unsafe { enter(null()) } {
+        #[cfg(windows)]
+        // SAFETY: InitDll takes no arguments, and the library is still mapped.
+        let initialized = unsafe { enter() };
+        #[cfg(not(windows))]
+        // SAFETY: Our adapter never dereferences the optional module handle.
+        let initialized = unsafe { enter(null()) };
+        if !initialized {
             return Err(io::Error::other(format!(
-                "{}: bundleEntry failed",
+                "{}: VST3 module entry failed",
                 path.display()
             )));
         }

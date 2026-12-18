@@ -493,6 +493,13 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         "kPlateA" | "kPlateB" | "kPlateC" | "kPlateD" => {
             Some(("const int predelay = 24010;", "const int predelay = 44100;"))
         }
+        // Match the 64-bit long double storage on Apple Silicon. The
+        // corresponding local variables are handled in the generator.
+        "Mastering" => Some((
+            "long double lastSinewL;\n\tlong double lastSinewR;",
+            "double lastSinewL;\n\tdouble lastSinewR;",
+        )),
+        "MasteringMono" => Some(("long double lastSinewL;", "double lastSinewL;")),
         _ if profile.upstream => None,
         "Compresaturator" => Some((
             "int dCount;",

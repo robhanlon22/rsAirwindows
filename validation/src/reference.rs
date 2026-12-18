@@ -564,6 +564,20 @@ fn corrected_header(src: &Path, name: &str, profile: Profile) -> io::Result<Opti
     Ok(Some(header.replacen(marker, replacement, 1)))
 }
 
+// Apple Silicon evaluates long double as binary64. On x86 the extra bits
+// change the final Mastering quantizer decision. Match the original type
+// locally without changing the platform math library's calling convention.
+fn mastering_precision(name: &str, source: &mut String) -> io::Result<()> {
+    let count = match name {
+        "Mastering" => 40,
+        "MasteringMono" => 14,
+        _ => return Ok(()),
+    };
+    check_occurrences(name, source, "long double ", count)?;
+    *source = source.replace("long double ", "double ");
+    Ok(())
+}
+
 fn write_au(
     code: &mut impl Write,
     calls: &mut impl Write,
@@ -571,7 +585,8 @@ fn write_au(
     name: &str,
     profile: Profile,
 ) -> io::Result<()> {
-    if needs_correction(name, profile) {
+    let corrected = needs_correction(name, profile);
+    if corrected || name == "MasteringMono" {
         // Some AU sources use a legacy encoding in copyright comments.
         let path = src.join(name).join(format!("{name}.cpp"));
         let bytes = fs::read(&path).map_err(path_error(&path))?;
@@ -586,7 +601,10 @@ fn write_au(
         let source = String::from_utf8_lossy(&bytes);
         check_occurrences(name, &source, &marker, 1)?;
         let mut source = source.replacen(&marker, &include, 1);
-        correct_au(name, &mut source)?;
+        mastering_precision(name, &mut source)?;
+        if corrected {
+            correct_au(name, &mut source)?;
+        }
         writeln!(code, "{source}")?;
     } else {
         writeln!(code, "#include \"{name}/{name}.cpp\"")?;
@@ -628,9 +646,10 @@ fn write_vst(
         "Ditherbox" | "NotJustAnotherCD" | "StudioTan" | "Righteous4"
     );
     let corrected = needs_correction(name, profile);
-    if clamp_digit || corrected {
+    if clamp_digit || corrected || name == "Mastering" {
         let path = src.join(name).join(format!("{name}Proc.cpp"));
         let mut source = fs::read_to_string(&path).map_err(path_error(&path))?;
+        mastering_precision(name, &mut source)?;
         if clamp_digit {
             clamp_digits(name, &mut source)?;
         }
@@ -721,7 +740,10 @@ fn build_batch(
     }
     for name in names {
         // Headers have global constants and some share preprocessor switches.
-        writeln!(code, "namespace ref_{name} {{")?;
+        writeln!(
+            code,
+            "namespace ref_{name} {{ using reference_random::rand;"
+        )?;
         if is_au {
             write_au(&mut code, &mut calls, src, name, profile)?;
         } else {
@@ -946,6 +968,17 @@ mod tests {
     use super::MakeReference;
     use clap::{Parser, error::ErrorKind};
     use std::io;
+
+    #[test]
+    fn mastering_precision_preserves_the_formula_and_rejects_source_drift() {
+        let mut source = "long double sample = x + y;\n".repeat(14);
+        super::mastering_precision("MasteringMono", &mut source).unwrap();
+        assert_eq!(source, "double sample = x + y;\n".repeat(14));
+        assert!(super::mastering_precision("MasteringMono", &mut source).is_err());
+        let mut other = "long double sample = x;".to_owned();
+        super::mastering_precision("Other", &mut other).unwrap();
+        assert_eq!(other, "long double sample = x;");
+    }
 
     #[test]
     fn cabinet_probe_reopens_only_after_the_overload() {
