@@ -5,21 +5,36 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, convolution::cabinets, filters::sections::AmpUltrasonic, guitar::amp, noise,
+    stages::SilentFrames,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+
+#[test]
+fn preamp_releases_a_single_overload() {
+    airwindows_validation::checks::amps::assert_preamp_decay::<State, _>([0.75, 0.25, 1., 1.]);
+}
+
+#[test]
+fn opening_tone_does_not_recall_the_quiet_channel() {
+    airwindows_validation::checks::amps::assert_filter_release::<State>(
+        [0.75, 0.00035, 1., 1.],
+        [0.75, 1., 1., 1.],
+    );
+}
 
 struct Settings {
     drive: f64,
     eq: f64,
     bleed: f64,
     speaker_eq: f64,
-    taps: [usize; 2],
+    taps: [amp::Reflection; 2],
     output: f64,
 }
 
 #[derive(Debug, Default)]
 struct Channel {
+    silence: SilentFrames,
     input: f64,
     input_low: f64,
     driven_low: f64,
@@ -51,7 +66,7 @@ impl Channel {
 
     fn speaker(&mut self, x: f64, offset: f64, random: f64, settings: &Settings) -> f64 {
         let eq = offset * settings.speaker_eq;
-        let mut out = self.speaker.bleed(x, eq, settings.bleed, settings.taps);
+        let mut out = self.speaker.bleed(x, eq, settings.bleed, &settings.taps);
         out += self.speaker.bass(out, eq);
         amp::randomize(
             &mut self.previous,
@@ -65,7 +80,22 @@ impl Channel {
 impl State {
     fn amplify(&mut self, dry: [f64; 2], random: [f64; 2], settings: &Settings) -> [f64; 2] {
         let mut bias = [amp::Bias::default(); 2];
-        let mut frame = self.ultrasonic.stage(0, dry);
+        for (channel, input) in self.channels.iter_mut().zip(dry) {
+            if let Some(decay) = amp::Decay::after_quiet(
+                &mut channel.silence,
+                input,
+                settings.eq.min(settings.speaker_eq),
+            ) {
+                let keep = decay.feedback(settings.eq);
+                channel.input_low *= keep;
+                channel.driven_low *= keep;
+                channel.middle_low *= keep;
+                channel.middle_tone *= keep;
+                channel.power_tone *= keep;
+                channel.speaker.release(decay, settings.speaker_eq);
+            }
+        }
+        let mut frame = self.ultrasonic.stage(0, amp::preamp_input(dry));
         for ch in 0..2 {
             bias[ch].skew = amp::skew(&mut self.channels[ch].input, frame[ch]);
         }
@@ -119,7 +149,7 @@ impl Kernel<4> for State {
             eq: tone / rate * 22050.0,
             bleed,
             speaker_eq: bleed / rate * 44100.0,
-            taps: [side + 1, side],
+            taps: [side + 1, side].map(amp::Reflection::new),
             output,
         };
 

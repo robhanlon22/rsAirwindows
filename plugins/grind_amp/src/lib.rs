@@ -9,6 +9,11 @@ use airwindows_dsp::{
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
+#[test]
+fn preamp_releases_a_single_overload() {
+    airwindows_validation::checks::amps::assert_preamp_decay::<State, _>([0.5, 0.5, 0.8, 1.]);
+}
+
 struct Settings {
     drive: f64,
     tone_eq: f64,
@@ -72,7 +77,7 @@ impl Channel {
 
 impl State {
     fn amplify(&mut self, dry: [f64; 2], random: [f64; 2], settings: &Settings) -> [f64; 2] {
-        let mut frame = self.ultrasonic.stage(0, dry);
+        let mut frame = self.ultrasonic.stage(0, amp::preamp_input(dry));
         for (x, channel) in frame.iter_mut().zip(&mut self.channels) {
             *x = channel.preamp[0].preamp(*x, 0.92, settings);
         }

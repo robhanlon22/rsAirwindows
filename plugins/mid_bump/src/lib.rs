@@ -40,3 +40,10 @@ impl Kernel<9> for State {
         }
     }
 }
+
+#[test]
+fn changing_the_sample_rate_cannot_restore_old_audio() {
+    airwindows_validation::checks::assert_rate_return::<State, _>([
+        1., 0.5, 0.5, 0., 0.5, 0.5, 0., 0.5, 0.5,
+    ]);
+}

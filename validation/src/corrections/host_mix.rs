@@ -1,6 +1,6 @@
 //! Keep the original reconstruction filters on the effect return.
 //! Add the dry sample only when the host frame is ready.
-use super::{Path, check_occurrences, replace};
+use super::{Path, replace};
 use std::io;
 
 pub(super) enum Mix {
@@ -42,11 +42,19 @@ impl Mix {
                     blend
                 }
                 Self::Cabinet => {
-                    check_occurrences(name, source, &blend, 1)?;
-                    // The cabinet overwrites drySample after the preamp blend.
+                    // The direct path keeps the unattenuated dry sample.
                     let direct =
                         format!("const double direct{channel} = drySample{channel}*outputlevel;");
                     replace(name, source, &dry, 1, &format!("{dry}\n        {direct}"))?;
+                    let send = format!(
+                        r"{{
+                const double sample = drySample{channel};
+                const double level = fabs(sample);
+                const double feed = level <= 2.0 ? sample : copysign(2.5 - 0.25 / (level - 1.5), sample);
+                inputSample{channel} = inputSample{channel} * wet + feed * (1.0 - wet);
+            }}"
+                    );
+                    replace(name, source, &blend, 1, &send)?;
                     let cab = format!("lastCabSample{channel}*randy)");
                     let old = format!("{cab})*wet)+(drySample{channel}*(1.0-wet)))*outputlevel;");
                     replace(name, source, &old, 1, &format!("{cab})))*outputlevel;"))?;

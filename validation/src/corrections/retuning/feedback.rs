@@ -87,6 +87,9 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                     format!("outSample = (inputSampleL * {bank}[fix_a0]) + {bank}[fix_sL1];");
                 check_occurrences(name, source, &marker, 1)?;
                 setup.push_str(&stereo(&bank, i));
+                if !matches!(name, "Dirt" | "Edge") {
+                    bound_history(name, source, &bank, "fix", "inputSample", 64)?;
+                }
             }
         }
         _ => unreachable!(),
@@ -145,23 +148,35 @@ fn crossovers(name: &str, source: &mut String, setup: &mut String) -> io::Result
         } else {
             ["treble", "highmid", "lowmid"][slot / 3]
         };
-        // Match the pre-existing per-channel history bound in the Rust
-        // crossover. The current sample is already available in outSample.
-        for ch in ['L', 'R'] {
-            let marker = format!(
-                "{bank}[biq_s{ch}2] = ({band}{ch} * {bank}[biq_a2]) - (outSample * {bank}[biq_b2]);"
-            );
-            let bound = format!(
-                r"{marker}
+        bound_history(name, source, bank, "biq", band, 16)?;
+    }
+    Ok(())
+}
+
+// The current output is already in outSample. Apply the Rust bound to
+// both delays together before the next input, independently for each side.
+fn bound_history(
+    name: &str,
+    source: &mut String,
+    bank: &str,
+    prefix: &str,
+    signal: &str,
+    limit: u16,
+) -> io::Result<()> {
+    for ch in ['L', 'R'] {
+        let marker = format!(
+            "{bank}[{prefix}_s{ch}2] = ({signal}{ch} * {bank}[{prefix}_a2]) - (outSample * {bank}[{prefix}_b2]);"
+        );
+        let bound = format!(
+            r"{marker}
             {{
-                auto& a = {bank}[biq_s{ch}1];
-                auto& b = {bank}[biq_s{ch}2];
+                auto& a = {bank}[{prefix}_s{ch}1];
+                auto& b = {bank}[{prefix}_s{ch}2];
                 const double peak = fmax(fabs(a), fabs(b));
-                if (peak > 16.) {{ a *= 16./peak; b *= 16./peak; }}
+                if (peak > {limit}.) {{ a *= {limit}./peak; b *= {limit}./peak; }}
             }}"
-            );
-            replace(name, source, &marker, 1, &bound)?;
-        }
+        );
+        replace(name, source, &marker, 1, &bound)?;
     }
     Ok(())
 }

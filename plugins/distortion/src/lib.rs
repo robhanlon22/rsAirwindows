@@ -51,6 +51,13 @@ impl Kernel<4> for State {
         let output = gain(output);
         let shaper = Shaper::new(mode, 1.5);
         let count = ((rate / 25000.0) as usize).min(8);
+        if !left.is_empty() {
+            let tail = (count / 2).saturating_sub(1);
+            for channel in &mut self.channels {
+                channel.before[count..].fill(0.);
+                channel.after[tail..].fill(0.);
+            }
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let shaped = std::array::from_fn(|ch| {
@@ -61,4 +68,9 @@ impl Kernel<4> for State {
                 .output(math::mix(dry, shaped, f64::from(wet)), precision);
         }
     }
+}
+
+#[test]
+fn changing_the_sample_rate_cannot_restore_old_audio() {
+    airwindows_validation::checks::assert_rate_return::<State, _>([0.5, 0.5, 0.5, 1.]);
 }

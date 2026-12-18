@@ -3,12 +3,15 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, clip, math, noise, sag};
+use airwindows_dsp::{
+    Kernel, Precision, clip,
+    convolution::{Tap, consoles},
+    delay::History,
+    math, noise, sag,
+};
 use metadata::MODES;
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
-
-use airwindows_dsp::convolution::{Tap, consoles};
 
 struct Console {
     response: &'static [Tap],
@@ -45,7 +48,6 @@ struct Settings {
     output_gain: f64,
     window: usize,
     delays: [usize; 33],
-    history_length: usize,
 }
 
 impl Settings {
@@ -59,25 +61,14 @@ impl Settings {
             output_gain: gain(console.output_db) * gain(f64::from(output) * 36.0 - 18.0 + 3.3),
             window: (console.window as f64 * scale) as usize,
             delays: std::array::from_fn(|i| ((i + 1) as f64 * scale) as usize),
-            history_length: (34.0 * scale) as usize,
         }
     }
 }
 
+#[derive(Default)]
 struct Channel {
-    history: [f64; 154], // the direct sample plus 34 taps at 4.5x spacing
     envelope: sag::Envelope<44>,
     slow_level: f64,
-}
-
-impl Default for Channel {
-    fn default() -> Self {
-        Self {
-            history: [0.0; 154],
-            envelope: sag::Envelope::default(),
-            slow_level: 0.0,
-        }
-    }
 }
 
 impl Channel {
@@ -96,28 +87,14 @@ impl Channel {
         let level = self.envelope.response(sample, window, 1e-6, 100.);
         level / window as f64 * (2.5 + self.slow_level)
     }
+}
 
-    fn convolve(&mut self, sample: f64, level: f64, settings: &Settings) -> f64 {
-        self.history.copy_within(..settings.history_length, 1);
-        self.history[0] = sample;
-        let mut output = sample;
-        for (&delay, &tap) in settings.delays.iter().zip(settings.console.response) {
-            output += self.history[delay] * tap.gain(level);
-        }
-        output
-    }
-
-    fn process(&mut self, sample: f64, settings: &Settings) -> f64 {
-        let driven = self.drive(sample * settings.input_gain);
-        let level = self.response_level(driven, settings.window);
-        let colored = self.convolve(driven, level, settings);
-        let correction = 1.0 - colored.abs().cos();
-        let shaped = if colored > 0.0 {
-            colored - correction
-        } else {
-            colored + correction
-        };
-        shaped * settings.output_gain
+fn shape(colored: f64) -> f64 {
+    let correction = 1.0 - colored.abs().cos();
+    if colored > 0.0 {
+        colored - correction
+    } else {
+        colored + correction
     }
 }
 
@@ -125,10 +102,38 @@ impl Channel {
 struct State {
     window: usize,
     channels: [Channel; 2],
+    // Tap 33 reaches frame 148 at the maximum scale of 4.5. Write every frame
+    // even at low rates so changing the tap spacing cannot revive old audio.
+    history: History<[f64; 2], 149>,
     noise: noise::Stereo,
 }
 
+impl State {
+    fn convolve(&mut self, input: [f64; 2], settings: &Settings) -> [f64; 2] {
+        let driven =
+            std::array::from_fn(|ch| self.channels[ch].drive(input[ch] * settings.input_gain));
+        let level: [f64; 2] =
+            std::array::from_fn(|ch| self.channels[ch].response_level(driven[ch], settings.window));
+        self.history.push(driven);
+        let mut output = driven;
+        for (&delay, &tap) in settings.delays.iter().zip(settings.console.response) {
+            let delayed = self.history.at(delay);
+            for ch in 0..2 {
+                output[ch] += delayed[ch] * tap.gain(level[ch]);
+            }
+        }
+        output.map(|x| shape(x) * settings.output_gain)
+    }
+}
+
 impl Kernel<4> for State {
+    fn reset(&mut self) {
+        self.window = 0;
+        self.history.reset();
+        self.channels = Default::default();
+        self.noise = Default::default();
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -147,9 +152,14 @@ impl Kernel<4> for State {
         }
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let processed = std::array::from_fn(|i| self.channels[i].process(dry[i], &settings));
+            let processed = self.convolve(dry, &settings);
             let mixed = math::mix(dry, processed, f64::from(wet));
             [*l, *r] = self.noise.output(mixed, precision);
         }
     }
+}
+
+#[test]
+fn changing_the_sample_rate_cannot_restore_old_audio() {
+    airwindows_validation::checks::assert_rate_return::<State, _>([0., 0.5, 0.5, 1.]);
 }

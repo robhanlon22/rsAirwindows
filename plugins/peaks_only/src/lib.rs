@@ -3,56 +3,44 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise};
+use airwindows_dsp::{Kernel, Precision, delay::History, math, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
-    delays: [Allpass; 4],
+    // The longest delay at 192 kHz is 970 frames. Keep a continuous
+    // timeline so a longer delay reads the current stream at its new age.
+    history: History<[[f64; 2]; 4], 1024>,
     noise: noise::Stereo,
-}
-
-struct Allpass {
-    frames: Box<[[f64; 2]]>,
-    cursor: usize,
-}
-
-impl Default for Allpass {
-    fn default() -> Self {
-        Self {
-            frames: vec![[0.0; 2]; 1503].into_boxed_slice(),
-            cursor: 1,
-        }
-    }
 }
 
 fn expand(sample: f64) -> f64 {
     sample.clamp(-1.0, 1.0).asin()
 }
 
-impl Allpass {
-    fn process(&mut self, frame: [f64; 2], limit: usize) -> [f64; 2] {
-        let next = if self.cursor == 0 || self.cursor > limit + 1 {
-            limit
-        } else {
-            self.cursor - 1
-        };
-        let delayed = self.frames[next];
-        let current = std::array::from_fn(|i| expand(frame[i]) - delayed[i] * 0.5);
-        self.frames[self.cursor] = current;
-        self.cursor = next;
-        std::array::from_fn(|i| current[i] * 0.5 + delayed[i])
+impl State {
+    fn allpasses(&mut self, mut frame: [f64; 2], delays: [usize; 4]) -> [f64; 2] {
+        let mut sends = [[0.; 2]; 4];
+        for (stage, delay) in delays.into_iter().enumerate() {
+            // The newest frame is still the previous one. Commit all
+            // four sends together after the last stage has read it.
+            let delayed = self.history.at(delay - 1)[stage];
+            let current = std::array::from_fn(|i| expand(frame[i]) - delayed[i] * 0.5);
+            sends[stage] = current;
+            frame = std::array::from_fn(|i| current[i] * 0.5 + delayed[i]);
+        }
+        self.history.push(sends);
+        frame
     }
 }
+
 impl Kernel<0> for State {
     fn reset(&mut self) {
-        for stage in &mut self.delays {
-            stage.frames.fill([0.0; 2]);
-            stage.cursor = 1;
-        }
+        self.history.reset();
         self.noise = Default::default();
     }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -62,15 +50,17 @@ impl Kernel<0> for State {
         right: &mut [f64],
     ) {
         let scale = math::scale(rate);
-        let limits = [149.0, 179.0, 191.0, 223.0].map(|x| (x * scale) as usize);
+        let delays = [149.0, 179.0, 191.0, 223.0].map(|x| (x * scale) as usize);
         for (l, r) in left.iter_mut().zip(right) {
-            let mut frame = self.noise.input(*l, *r);
-            for (stage, limit) in self.delays.iter_mut().zip(limits) {
-                frame = stage.process(frame, limit);
-            }
+            let frame = self.allpasses(self.noise.input(*l, *r), delays);
             [*l, *r] = self
                 .noise
                 .output(frame.map(|x| expand(x) * 0.63679), precision);
         }
     }
+}
+
+#[test]
+fn changing_the_sample_rate_cannot_restore_old_audio() {
+    airwindows_validation::checks::assert_rate_return::<State, _>([]);
 }

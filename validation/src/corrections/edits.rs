@@ -798,7 +798,30 @@ fn signal_history(name: &str) -> &'static [Edit] {
             return decay;
         };",
     );
+    const SOFT_GATE: Edit = (
+        "if (gate < 1.0)",
+        r"const auto releaseClosedGate = [](double sample, double coefficient) {
+            if (coefficient >= 0.00002) return sample;
+            if (fabs(sample) < 1e-30) return 0.0;
+            const double depth = 1.0 - coefficient / 0.00002;
+            return sample * (1.0 - depth * depth / 128.0);
+        };
+        if (gate < 1.0)",
+    );
+    const SOFT_GATE_LEFT: Edit = (
+        "storedL[0] = storedL[1] + (diffL * gate);",
+        "storedL[0] = releaseClosedGate(storedL[1] + (diffL * gate), gate);",
+    );
     match name {
+        "SoftGateMono" => &[SOFT_GATE, SOFT_GATE_LEFT],
+        "SoftGate" => &[
+            SOFT_GATE,
+            SOFT_GATE_LEFT,
+            (
+                "storedR[0] = storedR[1] + (diffR * gate);",
+                "storedR[0] = releaseClosedGate(storedR[1] + (diffR * gate), gate);",
+            ),
+        ],
         "Distance2" => &[
             QUIET_LEFT,
             QUIET_RIGHT,

@@ -9,12 +9,35 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    b_l: [f64; 11],
-    f_l: [f64; 11],
-    b_r: [f64; 11],
-    f_r: [f64; 11],
-    fp_flip: bool,
+    channels: [Channel; 2],
+    negative: bool,
     noise: noise::Stereo,
+}
+
+// At full Dust the depth reaches 5 + 2 + 1 samples.
+#[derive(Debug, Default)]
+struct Channel {
+    history: [f64; 8],
+}
+
+impl Channel {
+    fn process(&mut self, sample: f64, seed: u32, range: f64, negative: bool) -> f64 {
+        let change = (sample - self.history[0]).abs();
+        self.history.copy_within(..7, 1);
+        self.history[0] = sample;
+
+        let random = f64::from(seed) / noise::UINT_MAX;
+        let depth = random * range + range * 0.4 + 1.0;
+        let grain = random * ((1.0 - change) * range * 0.002);
+        let mut output = if negative { -grain } else { grain };
+        let mut remaining = depth;
+        for &value in &self.history {
+            let gain = remaining.min(1.0);
+            remaining -= gain;
+            output += value * (gain / depth);
+        }
+        output
+    }
 }
 
 impl Kernel<2> for State {
@@ -26,73 +49,49 @@ impl Kernel<2> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_dust, control_dry_wet] = params;
-        let r_range = f64::powf(f64::from(control_dust), 2.0) * 5.0;
-        let wet = f64::from(control_dry_wet);
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*left_sample, *right_sample);
-            let [mut input_sample_l, mut input_sample_r] = dry;
-            self.b_l[10] = self.b_l[9];
-            self.b_l[9] = self.b_l[8];
-            self.b_l[8] = self.b_l[7];
-            self.b_l[7] = self.b_l[6];
-            self.b_l[6] = self.b_l[5];
-            self.b_l[5] = self.b_l[4];
-            self.b_l[4] = self.b_l[3];
-            self.b_l[3] = self.b_l[2];
-            self.b_l[2] = self.b_l[1];
-            self.b_l[1] = self.b_l[0];
-            self.b_l[0] = input_sample_l;
-            self.b_r[10] = self.b_r[9];
-            self.b_r[9] = self.b_r[8];
-            self.b_r[8] = self.b_r[7];
-            self.b_r[7] = self.b_r[6];
-            self.b_r[6] = self.b_r[5];
-            self.b_r[5] = self.b_r[4];
-            self.b_r[4] = self.b_r[3];
-            self.b_r[3] = self.b_r[2];
-            self.b_r[2] = self.b_r[1];
-            self.b_r[1] = self.b_r[0];
-            self.b_r[0] = input_sample_r;
-            input_sample_l = f64::from(self.noise.left) / noise::UINT_MAX;
-            input_sample_r = f64::from(self.noise.right) / noise::UINT_MAX;
-            let r_depth_l: f64 = input_sample_l * r_range + r_range * 0.4 + 1.0;
-            let r_depth_r: f64 = input_sample_r * r_range + r_range * 0.4 + 1.0;
-            input_sample_l *= (1.0 - f64::abs(self.b_l[0] - self.b_l[1])) * r_range * 0.002;
-            input_sample_r *= (1.0 - f64::abs(self.b_r[0] - self.b_r[1])) * r_range * 0.002;
-            if self.fp_flip {
-                input_sample_l = -input_sample_l;
-                input_sample_r = -input_sample_r;
-            }
-            self.fp_flip = !self.fp_flip;
-            let mut gain_l: f64 = r_depth_l;
-            let mut gain_r: f64 = r_depth_r;
-            {
-                let mut count: i32 = 0;
-                while count < 9 {
-                    if gain_l > 1.0 {
-                        self.f_l[count as usize] = 1.0;
-                        gain_l -= 1.0;
-                    } else {
-                        self.f_l[count as usize] = gain_l;
-                        gain_l = 0.0;
-                    }
-                    self.f_l[count as usize] /= r_depth_l;
-                    if gain_r > 1.0 {
-                        self.f_r[count as usize] = 1.0;
-                        gain_r -= 1.0;
-                    } else {
-                        self.f_r[count as usize] = gain_r;
-                        gain_r = 0.0;
-                    }
-                    self.f_r[count as usize] /= r_depth_r;
-                    input_sample_l += self.b_l[count as usize] * self.f_l[count as usize];
-                    input_sample_r += self.b_r[count as usize] * self.f_r[count as usize];
-                    count += 1;
-                }
-            }
-            let mixed = math::mix(dry, [input_sample_l, input_sample_r], wet);
-            [*left_sample, *right_sample] = self.noise.output_decorrelated(mixed, precision);
+        let [dust, wet] = params.map(f64::from);
+        let range = dust.powf(2.0) * 5.0;
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            let [left, right] = &mut self.channels;
+            let processed = [
+                left.process(dry[0], self.noise.left, range, self.negative),
+                right.process(dry[1], self.noise.right, range, self.negative),
+            ];
+            self.negative = !self.negative;
+            [*l, *r] = self
+                .noise
+                .output_decorrelated(math::mix(dry, processed, wet), precision);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Channel;
+
+    #[test]
+    fn maximum_depth_reads_eight_samples_even_after_zero_dust() {
+        let mut channel = Channel::default();
+        for i in 1..=7 {
+            let x = f64::from(i);
+            assert_eq!(channel.process(x, u32::MAX, 0., false), x);
+        }
+        // Unit changes cancel the grain, leaving only the weighted sum.
+        assert_eq!(channel.process(8., u32::MAX, 5., false), 4.5);
+        assert_eq!(channel.process(9., u32::MAX, 5., false), 5.5);
+    }
+
+    #[test]
+    fn fractional_depth_weights_only_the_oldest_sample_partially() {
+        let mut channel = Channel::default();
+        for x in [1., 2., 3.] {
+            channel.process(x, 0, 0., false);
+        }
+        // Zero random contribution and range 3.75 give a depth of 2.5.
+        assert_eq!(
+            channel.process(4., 0, 3.75, false),
+            4. * 0.4 + 3. * 0.4 + 2. * 0.2
+        );
     }
 }

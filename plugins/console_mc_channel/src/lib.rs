@@ -3,32 +3,31 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, bass, console::m, math, noise, ramp};
+use airwindows_dsp::{
+    Kernel, Precision, bass,
+    console::{Average, m},
+    math, noise, ramp,
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct Treble {
-    first: [f64; 2],
-    second: [f64; 2],
-    last: [f64; 2],
+    first: Average,
+    second: Average,
+    last: Average,
 }
 
 impl Treble {
-    fn average(previous: &mut [f64; 2], input: [f64; 2]) -> [f64; 2] {
-        let last = std::mem::replace(previous, input);
-        std::array::from_fn(|i| (input[i] + last[i]) * 0.5)
-    }
-
     fn process(&mut self, input: [f64; 2], scale: f64, settings: &m::Settings) -> [f64; 2] {
         if scale <= 1.1 {
             return settings.treble(input);
         }
-        let mut signal = Self::average(&mut self.first, input);
+        let mut signal = self.first.push(input);
         if scale > 2.1 {
-            signal = Self::average(&mut self.second, signal);
+            signal = self.second.push(signal);
         }
-        Self::average(&mut self.last, settings.treble(signal))
+        self.last.push(settings.treble(signal))
     }
 }
 
@@ -51,6 +50,13 @@ impl Kernel<6> for State {
     ) {
         let settings = self.strip.prepare(sample_rate, params);
         let scale = math::scale(sample_rate);
+        if !left.is_empty() {
+            if scale <= 1.1 {
+                self.treble = Treble::default();
+            } else if scale <= 2.1 {
+                self.treble.second = Average::default();
+            }
+        }
         let trim = 0.0046999 / scale;
         for (l, r, ramp) in ramp::frames(left, right) {
             let input = self.noise.input(*l, *r);
@@ -61,4 +67,9 @@ impl Kernel<6> for State {
             [*l, *r] = self.noise.output(output, precision);
         }
     }
+}
+
+#[test]
+fn changing_the_sample_rate_cannot_restore_old_audio() {
+    airwindows_validation::checks::assert_rate_return::<State, _>([0.5, 0.25, 0., 0.5, 0.5, 0.5]);
 }

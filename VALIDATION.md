@@ -2,6 +2,137 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 AUv2 bundles and 570 VST3 bundles.
 
+## Gain recovery, gates and sample-rate changes
+
+### Alternating gain on a sine
+
+In Pressure5 at 44.1 kHz, set Pressre, Speed, Mewines and Dry/Wet to 1, PawClaw and Output to 0.5. Send 32,768 frames at 1/64, one frame at 1 with Speed at zero, then 65,536 silent frames with Speed back at 1. Turn Pressre down to zero. Feed a 12 kHz sine with peak 0.125 and measure the second tenth of a second.
+
+In the original C++, one detector’s duration jumped from 25.13 to 89,632.57 samples. Each update could reduce it by at most one. One detector recovered during silence while the other was still attenuating alternate samples. That creates a component at half the sample rate minus 12 kHz. The table gives amplitudes from [offline renders](validation/host/tests/recovery/detectors.rs). Pressure4 uses one linked detector. Pressure4Mono runs two per channel. For VariMu, which measures the smaller of two adjacent magnitudes squared, use 0.05 during warm-up and two samples at 4 during the change.
+
+| Processor | Original C++ at 10.05 kHz | Previous VST3 at 10.05 kHz | Updated VST3 at 10.05 kHz | Updated VST3 at 12 kHz |
+| --- | ---: | ---: | ---: | ---: |
+| Pressure4 | <1e−9 | <1e−9 | <1e−9 | 0.12476 |
+| Pressure4Mono | — | 0.06119 | <1e−9 | 0.12476 |
+| Pressure5 | 0.06013 | 0.06013 | <1e−9 | 0.12500 |
+| VariMu | 0.06176 | 0.06176 | <1e−9 | 0.12496 |
+
+Pressure4’s 12 kHz amplitude was previously 0.00238. The original Pressure4Mono edition is AU-only. The VST3 columns use double precision. A second check covers AU and single-precision VST3 at 44.1 and 192 kHz.
+
+The [envelope](dsp/src/linked/pressure.rs) now limits each increase to its initial duration. At a fixed threshold, the upper bound is the larger of the initial duration and the equilibrium for a detector input of 40. Pressure’s maximum makeup brings an input of 2 to that level. BlockParty and PurestSquish use moving thresholds. Applying that second bound to their changing release shortened the decay and moved the output of PurestSquish by up to 0.207 at ordinary levels. Both now use only the growth bound.
+
+Across 1,296 pairs of double-precision VST3 renders of eight processors, the maximum absolute difference was zero during the signal, the following silence and a quieter return. This check used a two-tone signal, gated sine bursts and constant input up to a peak of 2 at three intensities, three speed settings where available, and 44.1 and 192 kHz.
+
+### Opening and closing gates
+
+The [native checks](validation/host/tests/recovery/detectors.rs) compare AU and single-precision VST3 exactly and check the double-precision output separately. The preceding build failed all four detector tests.
+
+- Dynamics2 and Dynamics2Mono at 44.1 kHz with controls 1, 0, 0, 0.5 turned a constant 0.125 into repeating levels of 0.09375, 0.0625, 0.03125 and zero. Both now pass 0.125. With Attack and Release halfway, seven seconds of silence closes the gate to a subsequent input of 0.03125. An input at 0.125 reopens it.
+- In DeNoise, 8,192 silent frames with all controls full could keep an input of 0.125 muted after setting Speed and all band thresholds to zero. The output now reaches 0.125 as each disabled band returns to unity.
+- SoftGate at 44.1 kHz with controls 1, 1, 0 left an offset of 0.00952 after 4,096 frames at 1/64 and 65,536 zeros. The residual fell below 1e−6 in both versions. Repeat with an input floor of 1e−8 and check that a louder signal still opens the gate.
+
+### Direct sample-rate changes
+
+Both Mac adapters already reset on a sample-rate change. A [direct Rust test](validation/src/checks.rs) changes the rate in place and returns to the first rate after 65,536 quiet frames. The previous implementation could revive samples from the earlier rate. An expanded sweep covered six rate pairs, four stimuli and both precisions. The largest absolute value in the following 8,192 frames fell from 1.368 to below 1.3e−7 across 432 cases.
+
+- BussColors4, PeaksOnly, Pop and PodcastDeluxe now write continuously into fixed histories. A rate change selects the new tap ages.
+- Sweeten, Distortion and ConsoleMCChannel retire the averaging stages skipped by the current rate. MidBump and the ConsoleR equalizer keep the preceding input available to the interpolator.
+- Hype and the Console8 input stages select the required sample spacing from eight consecutive frames.
+
+## Speaker reflections on a steady tone
+
+The original speaker alternates two delay lines and writes a second copy of each sample 128 positions away. Its cursor visits 129 positions. As the cursor wraps, each positive tap skips one input sample and repeats another. A steady sine gains sidebands spaced by the sample rate divided by 129.
+
+The [speaker](dsp/src/guitar/amp.rs) now reads two fixed delays per tap. For example, at 44.1 kHz BigAmp’s offset of 31 read a sample 32 frames old on 32 of every 129 frames and a sample 160 frames old on the other 97. It now mixes those two samples in the same proportions on every frame. This preserves the mean impulse response of the delay itself. Just reading the nominal offsets changed the output level of MidAmp by up to 2.70 dB in the sine sweep.
+
+The [direct test](dsp/src/guitar/amp.rs) replays the original two lines with numbered samples and counts the ages at every offset from 0 to 127. A second check shifts the input impulse through all 256 cursor positions. The [C++ comparison](validation/src/corrections/amps.rs) uses an independent 257-slot line.
+
+### Measuring the sidebands
+
+At 44.1 kHz, feed the left channel a sine with period 215 frames and peak 0.125. Leave the right channel silent. Set Gain and Tone halfway, Output and Dry/Wet full. In CrickBass use Drive and Tone halfway. Discard 5,160 frames and measure the next 5,160. The sine completes 24 cycles while the original cursor completes 40. Divide the larger amplitude at bins 16 and 64 by the amplitude at bin 24.
+
+| Processor | Original C++ | Previous 64-bit VST3 | Current 64-bit VST3 |
+| --- | ---: | ---: | ---: |
+| BigAmp | 2.051% | 2.051% | 0.00488% |
+| MidAmp | 0.444% | 0.444% | 0.00050% |
+| FireAmp | 1.429% | 1.429% | 0.00102% |
+| LeadAmp | 2.044% | 2.044% | 0.00094% |
+| CrickBass | 1.601% | 1.601% | <0.00001% |
+
+The [native regression](validation/host/tests/recovery/amps.rs) checks both output channels in AU and VST3 with the sine on both inputs, except in CrickBass where only the left input feeds the bass amp.
+
+Across 2,240 VST3 renders in both precisions at seven rates from 44.1 to 192 kHz, the RMS level changed by less than 0.011 dB. The sideband ratio fell in 1,966 of 2,016 measurements through the affected paths. The 50 exceptions were short measurements of FireAmp and LeadAmp. In 160 additional double-precision comparisons on those two amps, increasing the warm-up to 51,600 frames left 12 exceptions. Increasing the measurement to 51,600 frames as well reduced the ratio in all 160 cases, to below 0.028%.
+
+In 8,400 paired renders of impulses, tones, noise, square waves and decays, all 26,607,616 samples on the fully dry paths and the isolated right input of CrickBass matched the preceding build. For input peaks up to 1 and a previous RMS above 0.00001 the largest RMS difference was 0.046 dB. With default controls, median processing time changed by less than 1.3% in either direction at 44.1 and 192 kHz across four alternating release runs with both precisions and 32- and 512-frame blocks.
+
+## Amplifier overload and cabinet history
+
+### Output after a muted overload
+
+Run these checks offline. Set all four controls to zero in GrindAmp at 44.1 kHz. Send opposite polarities on left and right, then raise Output and Dry/Wet to full on the first zero frame. Measure the absolute peak across both channels over the next 1,024 frames. The original C++ and the previous 64-bit VST3 gave the same peaks to the precision shown.
+
+| Input per channel | Previous peak | Current peak |
+| --- | ---: | ---: |
+| 132 frames at 2 | 3.3010 | 3.3010 |
+| 132 frames at 8 | 34.5006 | 4.5639 |
+| 132 frames at 256 | 29,572.87 | 4.6747 |
+| One impulse at 4,096 | 723,401.42 | 0.4366 |
+
+The [cabinet](dsp/src/guitar/amp.rs) receives a blend of dry and driven samples. Each tap multiplies the stored sample by a gain that depends on its magnitude. With Output full and Dry/Wet fixed at half, 132 frames at 256 left a peak of 3,719.82 on silence. It is now 0.8243. Above a dry magnitude of 2, the feed approaches 2.5 with a continuous slope. The final dry path can still pass the full input level. These peaks describe particular stimuli and do not establish a maximum output.
+
+Across 30,720 VST3 trials on the six amps, the peak during the first 1,024 zero frames stayed below 4.76. Tests covered both precisions at 44.1, 96, 132.3 and 192 kHz. Each used an impulse, a constant, alternating polarity or a nine-sample sine at one of 20 levels up to the largest finite 32-bit float. The [native tests](validation/host/tests/recovery/amps.rs) compare AU with 32-bit VST3 and check 64-bit VST3 separately.
+
+### Tone near zero
+
+Send 255 zero frames followed by one stereo impulse at the largest finite 32-bit float with opposite polarities and Tone at 0.000175. Set the other three controls to full. The table shows peak magnitudes in the final 1,024 of 65,536 zero frames at 44.1 kHz.
+
+| Processor | Original C++ | Previous 64-bit VST3 | Current 64-bit VST3 |
+| --- | ---: | ---: | ---: |
+| BigAmp | 1.0218 | 1.1191 | 6.57e−34 |
+| MidAmp | 0.7609 | 0.8591 | 1.83e−30 |
+| LilAmp | 0.7107 | 0.6901 | 4.58e−35 |
+
+At 44.1 and 192 kHz, 648 combinations of level, processor and Tone gave a peak below 1e−24 in that interval and in the following 4,096 frames with Tone full. Limiting every low-pass input in a trial changed 68,404 samples in 42 of 2,016 comparisons with input peaks up to 2. The final change tapers the preamp input above 8 before the first ultrasonic filter.
+
+### Overload before the first gain stage
+
+Use the same opposite-polarity impulse in the first frame and measure frames 7,168 through 8,191 with zero-based indexing. Set every control to full except in GrindAmp, where Gain and Tone are at 0.5 and Output is at 0.8. CrickBass uses the skew calculation from the bass and combo amps. In GrindAmp and LeadAmp the bass filter stores a sample before the first saturation stage.
+
+| Processor | Rate | Original C++ | Previous 64-bit VST3 | Current 64-bit VST3 |
+| --- | ---: | ---: | ---: | ---: |
+| CrickBass | 44.1 kHz | 0.59664 | 0.50381 | 4.01e−26 |
+| GrindAmp | 192 kHz | 0.85307 | 0.85425 | 1.68e−26 |
+| LeadAmp | 192 kHz | 1.37487 | 1.37518 | 1.16e−16 |
+
+The [direct tests](validation/src/checks/amps.rs) check both precisions before host conversion. Another 3,402 double-precision VST3 trials covered seven processors, three rates, six control combinations and nine levels. Use an impulse, 132 constant frames or 132 frames of alternating polarity, then 65,536 zeros and 2,048 more zeros with all controls full. No sample in the last 1,024 frames before the change or the 2,048 after it exceeded 1e−6 in magnitude.
+
+### Opening a slow filter after a level drop
+
+At 192 kHz, send 65,536 frames at +0.5 on the left and −0.5 on the right, then the same duration at ±1e−20. Keep that floor and move one control to full. Other controls stay at Gain 0.75, Tone 0.75, Output 1 and Dry/Wet 1. The table gives the peak over the next 2,048 frames. The normalized controls are rounded here.
+
+| Processor | Control before the change | Original C++ | Previous 64-bit VST3 | Current 64-bit VST3 |
+| --- | --- | ---: | ---: | ---: |
+| BigAmp | Tone 0.00034830 | 0.28928 | 0.29439 | 8.67e−19 |
+| BigAmp | Output 0.00278639 | 0.20282 | 0.19165 | 5.75e−19 |
+| MidAmp | Tone 0.00034830 | 1.02971 | 1.02830 | 1.70e−19 |
+| LilAmp | Tone 0.00034830 | 0.01303 | 0.01385 | 2.95e−19 |
+| FireAmp | Gain 0.00278639 | 0.23271 | 0.23271 | 1.07e−17 |
+| LeadAmp | Gain 0.00174150 | 0.03611 | 0.03611 | 2.40e−18 |
+
+A first trial damped every filter after 2,048 quiet frames. At full Gain it changed FireAmp’s ordinary decay by up to 0.0181. A second trial changed the slowest filters even with an active input. The [final release](dsp/src/guitar/amp.rs) acts only on a quiet channel and fades out as the input or the base coefficient increases. Across 1,440 paired renders the other channel, the first 2,048 frames after the level drop and both channels at full Gain with Tone at 0.75 and Output full matched the preceding build bit for bit.
+
+The [native regression](validation/host/tests/recovery/amps.rs) subtracts the output for the same low floor without the earlier constant. This separates the amplified floor from a stored signal. Across 880 paired VST3 renders with floors from 1e−20 to 0.002, the residual stayed below 1e−9 for floors through 0.0001. Above 1/1,024 the input keeps the ordinary filter response.
+
+The [corrected C++ model](validation/src/corrections/amps.rs) now includes the existing near-zero release. The [ultrasonic bank](validation/src/corrections/retuning/feedback.rs) also bounds each pair of stored values as Rust does. Without the latter correction, a 1e12 impulse in FireAmp led to a peak error of 0.139 at 192 kHz. The 96 comparison cases across both precisions and all eight processors stayed within the standard 1e−7 tolerance.
+
+### Stereo convolution
+
+The [shared history](dsp/src/convolution.rs) stores each stereo frame twice so the taps always read a contiguous slice, including when the cursor wraps. Each amp spends one additional stereo frame per tap and one cursor to avoid shifting two arrays per cabinet update. Cabs already used that layout. Tap order and per-channel level calculations stay the same.
+
+Two sets of 4,032 VST3 renders straddled the cabinet and preamp thresholds with dry, wet, mixed and moving controls. All 17,882,928 samples outside the changed ranges matched bit for bit, including the fully dry renders. So did 2,110,080 samples in CrickBass at input magnitudes up to 8 and all 18,385,920 samples in 1,120 Cabs renders.
+
+Compared with the build from PR #116, the six stereo amps took 8–19% less processing time at 44.1 kHz and 2–8% less at 192 kHz with the default controls. Cabs and CrickBass measured within 0.5% of that build. These are median changes over four alternating runs of both release builds in both precisions with 32- and 512-frame blocks on this Mac.
+
 ## Desk slew and supply recovery
 
 ### DC on a repeating ramp
@@ -1715,12 +1846,12 @@ The optimized Rust comparison against `67f84392c` found exactly 70 differences i
 
 The [reference harness](validation/README.md) uses deterministic seeds and initialized histories. It builds the original C++ in temporary test hosts with the documented corrections. Peak error is the largest absolute difference in sample value across both channels. An exact effect matched every sample in every tested case.
 
-Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 21,174,607 stereo frames. The single profile covers 3,240 cases and 20,324,988 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
+Both builds passed all 6,642 corrected cases at a tolerance of `1e-7`. The double and AU-only profile covers 3,402 cases and 21,735,534 stereo frames. The single profile covers 3,240 cases and 20,885,915 stereo frames. The [comparison paths](validation/README.md) include native AU outputs for all available float references.
 
 | Build | Double and AU-only, exact out of 567 | Peak error | Single, exact out of 540 | Peak error |
 |---|---:|---:|---:|---:|
-| Debug | 456 | 6.7297e-8 | 382 | 6.7297e-8 |
-| Release | 435 | 6.7297e-8 | 381 | 6.7297e-8 |
+| Debug | 456 | 6.7297e-8 | 376 | 6.7297e-8 |
+| Release | 435 | 6.7297e-8 | 375 | 6.7297e-8 |
 
 The tests cover 44.1 kHz with defaults, 48, 88.2, 132.3 and 192 kHz with fixed non-default controls, and 96 kHz with automation between blocks. The 88.2 kHz case begins with a 512-frame buffer.
 

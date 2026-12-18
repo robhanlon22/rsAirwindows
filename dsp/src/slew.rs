@@ -134,6 +134,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn zero_slew_holds_the_previous_value_until_the_limit_opens() {
+        // The GoldenSlew entry in Airwindopedia describes sample-and-hold
+        // at maximum. EverySlew also holds the signal when Halo is zero.
+        for rate in [44_100., 192_000.] {
+            let closed = threshold(1., crate::math::scale(rate));
+            let open = threshold(0., crate::math::scale(rate));
+            let held = [0.125, -0.125];
+            let mut stage = Stage::default();
+            let curve = Curve::Halo(0.);
+            assert_eq!(stage.predict(held, open, &curve), held);
+            for step in thresholds(1., rate) {
+                assert_eq!(step, closed);
+                for previous in held {
+                    assert_eq!(limit(0., previous, -previous, step), previous);
+                    assert_eq!(sinew(0., previous, step, 0.), previous);
+                }
+                assert_eq!(stage.predict([0.; 2], step, &curve), held);
+            }
+            assert_eq!(stage.predict([0.; 2], open, &curve), [0.; 2]);
+        }
+    }
+
+    #[test]
     fn windows_advance_through_two_full_periods() {
         let mut slots = [0; MAX_DEPTH];
         for position in 0..=10_080 {
