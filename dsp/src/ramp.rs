@@ -161,6 +161,29 @@ impl<const N: usize> Block<N> {
     }
 }
 
+/// A reversible two-millisecond crossfade for binary internal switches.
+/// Start at the loaded setting. A reversal changes direction from the
+/// current weight and cannot restart a full-scale transition.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Switch(Option<f64>);
+
+impl Switch {
+    #[inline]
+    pub fn advance(&mut self, on: bool, rate: f64) -> f64 {
+        let target = f64::from(on);
+        let level = self.0.get_or_insert(target);
+        if *level != target {
+            let step = 500. / rate;
+            *level = if on {
+                (*level + step).min(1.)
+            } else {
+                (*level - step).max(0.)
+            };
+        }
+        *level
+    }
+}
+
 /// One-pole control smoothing in Capacitor, VoiceTrick and Tremolo.
 /// A larger move shortens the time constant. Repeating a target at a
 /// host buffer boundary must leave that time constant alone.

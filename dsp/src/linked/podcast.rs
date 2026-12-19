@@ -34,6 +34,17 @@ impl Stage {
         }
     }
 
+    /// Podcast feeds every detector from the preceding stage. Give all five
+    /// a path back to unity during input silence, independent of their output.
+    /// The Deluxe all-pass network has its own release behavior.
+    pub fn release_quiet(&mut self, quiet: [bool; 2], release: f64) {
+        for (gain, idle) in self.gain.iter_mut().zip(quiet) {
+            if idle && *gain < 1. {
+                *gain += (1. - *gain) * release;
+            }
+        }
+    }
+
     pub fn process(&mut self, frame: [f64; 2], speed: f64, maximum: f64) -> [f64; 2] {
         std::array::from_fn(|i| {
             let output = frame[i] * self.gain[i];

@@ -16,6 +16,7 @@ mod modulation;
 mod nonlinear_space;
 mod precision;
 mod quantization;
+mod recovery;
 mod retuning;
 mod shift;
 mod startup;
@@ -286,6 +287,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     for &(old, new) in edits::for_processor(name) {
         replace(name, source, old, 1, new)?;
     }
+    recovery::apply(name, source)?;
     quantization::apply(name, source)
 }
 
@@ -448,6 +450,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
             || console5_servo(name)
             || desk::applies(name)
             || dynamics::applies(name)
+            || recovery::applies(name)
             || listening::applies(name)
             || modulation::applies(name)
             || host_mix::for_processor(name).is_some()
@@ -501,6 +504,14 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         )),
         "MasteringMono" => Some(("long double lastSinewL;", "double lastSinewL;")),
         _ if profile.upstream => None,
+        "kRockstar" | "kRockstar2" | "kCyberCity" => Some((
+            "double roomNoiseL;",
+            "double roomNoiseL; double roomLevel = 0.;",
+        )),
+        "CrunchCoat" => Some((
+            "double cycle;",
+            "double cycle; double roomFade = -1.; int idleFrames = 0;",
+        )),
         "Compresaturator" => Some((
             "int dCount;",
             "int dCount; int idleL=0,idleR=0,filledL=0,filledR=0,softL=0,softR=0;",

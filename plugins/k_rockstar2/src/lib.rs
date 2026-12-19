@@ -206,6 +206,11 @@ impl Kernel<5> for State {
     }
 }
 
+#[test]
+fn digital_silence_does_not_feed_the_late_network() {
+    airwindows_validation::checks::recovery::assert_quiet_room(&DESCRIPTOR);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -11,6 +11,7 @@ use airwindows_dsp::{
     math,
     oversampling::{Oversampler, drive_latency},
     ramp::Smoother,
+    stages::SilentFrames,
 };
 use metadata::{INPUT, QUALITY};
 
@@ -99,13 +100,23 @@ impl Coupling {
 struct Channel {
     line: Coupling,
     trim: Capacitor,
+    muted: SilentFrames,
     drive: Oversampler,
     insert: Coupling,
 }
 
 impl Channel {
-    fn input(&mut self, x: f64, branch: &TrimBranch, blend: f64) -> f64 {
-        let (original, line) = self.line.split(x);
+    fn input(&mut self, x: f64, branch: &TrimBranch, blend: f64, bleed: f64) -> f64 {
+        // Leave short trim rides and the circuit under signal alone. Once
+        // the digital mute has settled in silence, drain the hidden charge
+        // over 10 ms. Otherwise a later 40 dB boost amplifies the old bias.
+        if self.muted.advance_while(bleed != 1. && x.abs() < 1e-12) > 0 {
+            self.line.bass *= bleed;
+            self.line.capacitor.0 *= bleed;
+            self.trim.0 *= bleed;
+        }
+        // Bound the voltage admitted to the model before the slow capacitors.
+        let (original, line) = self.line.split(x.clamp(-32., 32.));
         let desk = line - branch.depth * self.trim.low(line, branch.coefficient);
         original * (1.0 - blend) + desk * blend
     }
@@ -216,8 +227,13 @@ impl State {
     fn process(&mut self, input: [f64; 2], delay: usize) -> [f64; 2] {
         let (gain, blend, output) = self.automation.advance(delay);
         let branch = TrimBranch::new(self.rate, gain);
+        let bleed = if gain == 0. {
+            1. - 100. / self.rate
+        } else {
+            1.
+        };
         let driven = self.pre.filter_flushed(std::array::from_fn(|i| {
-            self.channels[i].input(input[i], &branch, blend) * gain
+            self.channels[i].input(input[i], &branch, blend, bleed) * gain
         }));
         let shaped = self.post.filter_flushed(std::array::from_fn(|i| {
             self.channels[i]
@@ -245,12 +261,41 @@ impl Kernel<4> for State {
     }
 }
 
+#[test]
+fn a_loud_burst_does_not_suppress_the_next_phrase() {
+    airwindows_validation::checks::recovery::assert_return(&DESCRIPTOR, f64::from(f32::MAX), None);
+}
+
 #[cfg(test)]
 mod tests {
     use super::DESCRIPTOR;
     use std::f64::consts::TAU;
 
     const RATE: f64 = 48_000.0;
+
+    #[test]
+    fn reopening_a_quiet_trim_does_not_amplify_the_previous_phrase() {
+        for stage in 0..4 {
+            for circuit in [0., 1.] {
+                let mut effect = (DESCRIPTOR.create)();
+                let mut params = [1., 1., stage as f32 / 3., circuit];
+                let mut l =
+                    std::array::from_fn::<_, 1024, _>(|i| (TAU * i as f64 / 128.).sin() * 0.25);
+                let mut r = l.map(|x| -x);
+                effect.process(RATE, &params, &mut l, &mut r);
+                params[0] = 0.;
+                for _ in 0..72 {
+                    effect.process(RATE, &params, &mut [0.; 1024], &mut [0.; 1024]);
+                }
+                params[0] = 1.;
+                l.fill(0.);
+                r.fill(0.);
+                effect.process(RATE, &params, &mut l, &mut r);
+                let peak = l.into_iter().chain(r).map(f64::abs).fold(0., f64::max);
+                assert!(peak < 1e-5, "{stage}, circuit {circuit}, peak {peak}");
+            }
+        }
+    }
 
     #[test]
     fn defaults_to_1202_at_four_times_with_unity_gain() {

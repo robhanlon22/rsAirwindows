@@ -111,6 +111,9 @@ impl Channel {
     }
 
     fn high_pass(&mut self, sample: f64, amount: f64) -> f64 {
+        // Protect the slow offset detector and the curvature delay from
+        // out-of-range finite faults. Leave 30 dB above full scale for drive.
+        let sample = sample.clamp(-32., 32.);
         self.low = self.low * (1.0 - amount) + sample * amount;
         // Keep the offset follower a weighted average. A sustained hot
         // input could otherwise drive its feedback coefficient below -1.
@@ -202,6 +205,29 @@ impl Ultrasonic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finite_fault_cannot_charge_the_other_channel_or_hold_the_offset() {
+        for rate in [44100., 96000., 192000.] {
+            let mut struck = Input::default();
+            let mut control = Input::default();
+            for input in [&mut struck, &mut control] {
+                input.prepare(rate, 0.76);
+            }
+            for frame in 0..(rate as usize + 1024) {
+                let hot = if frame < 1024 {
+                    f64::from(f32::MAX)
+                } else {
+                    0.
+                };
+                let output = struck.process([hot, 0.125], Response::Hype);
+                let clean = control.process([0., 0.125], Response::Hype);
+                assert_eq!(output[1], clean[1]);
+                assert!(output[0].abs() < 64.);
+            }
+            assert!(struck.process([0.; 2], Response::Hype)[0].abs() < 0.001);
+        }
+    }
 
     #[test]
     fn bypass_cannot_suspend_an_ultrasonic_tail() {

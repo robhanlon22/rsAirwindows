@@ -2,6 +2,7 @@
 //! introduce a dependency between processor crates.
 pub mod amps;
 pub mod overload;
+pub mod recovery;
 pub mod tape;
 
 use crate::{

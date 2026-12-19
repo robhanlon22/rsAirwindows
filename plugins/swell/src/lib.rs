@@ -44,7 +44,7 @@ impl Kernel<3> for State {
             if self.louder_l {
                 self.swell_l = self.swell_l * (1.0 - speed_on) + speed_on;
             } else {
-                self.swell_l *= 1.0 - speed_off;
+                self.swell_l = noise::flush_tiny(self.swell_l * (1.0 - speed_off));
             }
             input_sample_l *= self.swell_l;
             if f64::abs(input_sample_r) > threshold_on && !self.louder_r {
@@ -56,11 +56,45 @@ impl Kernel<3> for State {
             if self.louder_r {
                 self.swell_r = self.swell_r * (1.0 - speed_on) + speed_on;
             } else {
-                self.swell_r *= 1.0 - speed_off;
+                self.swell_r = noise::flush_tiny(self.swell_r * (1.0 - speed_off));
             }
             input_sample_r *= self.swell_r;
             let mixed = math::mix(dry, [input_sample_l, input_sample_r], wet);
             [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }
     }
+}
+
+#[test]
+fn closed_envelopes_reach_zero_before_reopening() {
+    let mut state = State::default();
+    let controls = [0.9, 0.5, 1.];
+    state.render(
+        Precision::Double,
+        48000.,
+        &controls,
+        &mut [0.8; 1024],
+        &mut [-0.8; 1024],
+    );
+    for _ in 0..256 {
+        state.render(
+            Precision::Double,
+            48000.,
+            &controls,
+            &mut [0.; 1024],
+            &mut [0.; 1024],
+        );
+    }
+    let mut l = [0.125; 1024];
+    let mut r = [-0.125; 1024];
+    state.render(Precision::Double, 48000., &controls, &mut l, &mut r);
+    assert!(l.into_iter().chain(r).all(|x| x == 0.));
+    state.render(
+        Precision::Double,
+        48000.,
+        &controls,
+        &mut [0.8; 1024],
+        &mut [-0.8; 1024],
+    );
+    assert!(state.swell_l > 0.2 && state.swell_r > 0.2);
 }

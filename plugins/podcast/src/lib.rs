@@ -25,11 +25,16 @@ impl Kernel<2> for State {
         let [boost, wet] = params.map(f64::from);
         let maximum = 1.0 + boost.powf(2.0);
         let speeds = podcast::speeds(64.0 / maximum.powf(2.0) * math::scale(sample_rate));
+        let release = 5.0 / sample_rate;
         for (l, r) in left.iter_mut().zip(right) {
+            let quiet = [*l, *r].map(|x| x.abs() < 1e-6);
             let dry = self.noise.input(*l, *r);
             let mut frame = dry;
             for (stage, speed) in self.stages.iter_mut().zip(speeds) {
                 frame = stage.process(frame, speed, maximum);
+                if quiet[0] || quiet[1] {
+                    stage.release_quiet(quiet, release);
+                }
             }
             let mixed = math::mix(dry, frame.map(|x| x / maximum), wet);
             [*l, *r] = self
@@ -37,6 +42,11 @@ impl Kernel<2> for State {
                 .output(mixed.map(|x| x.clamp(-0.999, 0.999)), precision);
         }
     }
+}
+
+#[test]
+fn a_loud_burst_does_not_suppress_the_next_phrase() {
+    airwindows_validation::checks::recovery::assert_return(&DESCRIPTOR, f64::from(f32::MAX), None);
 }
 
 #[cfg(test)]

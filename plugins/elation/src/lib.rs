@@ -60,7 +60,11 @@ impl Compressor {
         if peak > s.threshold {
             *gain = (*gain + *gain + s.threshold / peak) / 3.0;
         } else if *gain < 1.0 {
-            *gain += ((1.0 - *gain) * s.recovery).powf(7.0);
+            // Each bank runs at half rate. Keep the original attack and
+            // faster releases, but decay the gain deficit with at most a
+            // 200 ms time constant even after Drive has been turned down.
+            let deficit = 1.0 - *gain;
+            *gain += (deficit * s.recovery).powf(7.0).max(deficit * s.release);
         }
         output
     }
@@ -71,6 +75,7 @@ struct Settings {
     color: f64,
     threshold: f64,
     recovery: f64,
+    release: f64,
     wet: f64,
     output: f64,
 }
@@ -80,13 +85,14 @@ fn boost(level: f64) -> f64 {
 }
 
 impl Settings {
-    fn new(params: &[f32; 4]) -> Self {
+    fn new(rate: f64, params: &[f32; 4]) -> Self {
         let [wet, personality, drive, output] = params.map(f64::from);
         let color = boost(personality * 3.0).sqrt();
         let drive = drive * 3.0;
         Self {
             threshold: (6.0 - drive) / 6.0,
             recovery: drive / 32.0,
+            release: 10. / rate,
             drive: boost(drive) * (1.0 + 0.226 * color),
             color,
             wet,
@@ -113,12 +119,12 @@ impl Kernel<4> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        sample_rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let settings = Settings::new(params);
+        let settings = Settings::new(sample_rate, params);
         let quiet = self.silence.count_block([left, right]);
         let expired = self
             .color_idle
@@ -138,4 +144,9 @@ impl Kernel<4> for State {
             [*l, *r] = self.noise.output(frame, precision);
         }
     }
+}
+
+#[test]
+fn a_loud_burst_does_not_suppress_the_next_phrase() {
+    airwindows_validation::checks::recovery::assert_return(&DESCRIPTOR, 0.95, Some((2, 1.)));
 }

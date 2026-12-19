@@ -38,6 +38,7 @@ pub struct Rate {
     pub step: f64,
     pub limit: f64,
     trim: f64,
+    release: f64,
 }
 
 impl Rate {
@@ -47,6 +48,7 @@ impl Rate {
         let step = 0.99999999 / period;
         Self {
             step,
+            release: 1. - 8. / (48000. * scale),
             limit: 1.0 - step * (period / (period + 1.0)),
             trim: 1.0,
         }
@@ -57,6 +59,7 @@ impl Rate {
         let step = 1.0 / period;
         Self {
             step,
+            release: 1. - 8. / (44100. * scale),
             limit: 1.0,
             trim: 1.0 - step * (period / (period + 1.0)),
         }
@@ -93,6 +96,7 @@ pub struct Stage<V> {
     late: LateMatrix,
     rate: Accumulator,
     color: Drift,
+    excitation: f64,
     feedback: Drift,
     venue: std::marker::PhantomData<V>,
 }
@@ -121,6 +125,7 @@ impl<V: Venue> Default for Stage<V> {
             late: LateMatrix::new(V::LENGTHS),
             rate: Default::default(),
             color: Default::default(),
+            excitation: 0.,
             feedback: Drift::feedback(),
             venue: std::marker::PhantomData,
         }
@@ -133,6 +138,7 @@ impl<V: Venue> Stage<V> {
         self.late.reset();
         self.rate = Default::default();
         self.color = Default::default();
+        self.excitation = 0.;
         self.feedback = Drift::feedback();
     }
 
@@ -161,8 +167,12 @@ impl<V: Venue> Stage<V> {
             self.feedback
                 .advance(seeds.right, V::FEEDBACK_PERIOD, V::FEEDBACK_STEP, target);
         let residual = array::from_fn(|ch| input[ch] - early[ch]);
-        self.late
-            .process(residual, feedback, V::VOLUME, V::topology(color))
+        self.late.process(
+            residual,
+            feedback,
+            V::VOLUME,
+            V::topology(color * self.excitation),
+        )
     }
 
     pub fn process(
@@ -173,6 +183,12 @@ impl<V: Venue> Stage<V> {
         filter: impl FnOnce(Frame) -> Frame,
     ) -> Frame {
         let rate = &tuning.rate;
+        // Guard noise is never a source of room tone. Preserve the original
+        // color at normal levels, with a 125 ms release into quiet passages.
+        // Only the injection changes. The random walk and tank run freely.
+        let peak = dry[0].abs().max(dry[1].abs());
+        let level = if peak < 1e-6 { 0. } else { (peak * 8.).min(1.) };
+        self.excitation = noise::flush_tiny((self.excitation * rate.release).max(level));
         if let Some(input) = self
             .rate
             .accumulate(dry, rate.step, rate.limit, PhaseReset::Restart)

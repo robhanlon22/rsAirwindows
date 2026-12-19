@@ -102,7 +102,7 @@ impl Cascade {
         }
         // Feedback comes from the encoded signal before output gain.
         self.feedback = frame.map(|x| settle(x * settings.feedback));
-        frame.map(|x| (x * settings.gain).clamp(-1.0, 1.0).asin())
+        frame.map(|x| settle(x * settings.gain).clamp(-1.0, 1.0).asin())
     }
 }
 
@@ -215,8 +215,8 @@ impl Stage {
     }
 
     fn damp(&mut self, frame: Frame) -> Frame {
-        let previous = std::mem::replace(&mut self.previous, frame);
-        array::from_fn(|ch| (frame[ch] + previous[ch]) * 0.5)
+        let previous = std::mem::replace(&mut self.previous, frame.map(settle));
+        array::from_fn(|ch| settle((frame[ch] + previous[ch]) * 0.5))
     }
 }
 
