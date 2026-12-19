@@ -1324,7 +1324,7 @@
     "effects": [
       "X2Buss"
     ],
-    "note": "The double-precision path no longer applies a console decoder to an ordinary stereo mix. Check levels and compression on existing tracks."
+    "note": "X2Buss takes an ordinary stereo mix in both precisions. The original double-precision VST applied an extra console decoder. Use ConsoleX2Buss to decode the sum of ConsoleX2Channel tracks."
   },
   {
     "records": [

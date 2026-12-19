@@ -29,6 +29,9 @@ and original versions side by side in the same session.
 to search by sound or control, compare default settings and save a list
 of effects to build together.
 
+The plug-ins support sample rates from 44.1 to 192 kHz. If you have a ZIP,
+follow the [installation instructions](INSTALL.txt).
+
 ## Try one effect
 
 Install [rustup](https://rustup.rs/), Git and a native linker. Use
@@ -86,10 +89,10 @@ Names are case-sensitive. Both `Slew4` and `rsSlew4` work.
 | All three variants | `cargo xtask package all rsClipOnly3Mod rsMadoggy rsSlew4Mod` |
 | All 570 effects | `cargo xtask package` |
 
-The last two commands select all native formats. On macOS, `both` still
-selects just AU and VST3. Each build creates a ZIP per
-format in `dist/` with the plug-ins, [installation notes](INSTALL.txt) and
-licenses. Use `--out DIR` after the format to choose a different output
+The last two commands select all native formats. On macOS, `both`
+selects AU and VST3 only. Each build creates a ZIP per format in
+`dist/` with the plug-ins, [installation notes](INSTALL.txt) and licenses.
+Use `--out DIR` after the format to choose a different output
 directory. For ideas on what to try, browse Chris Johnson’s
 [effect notes](what.txt) or read the [Airwindopedia](Airwindopedia.txt).
 
@@ -119,15 +122,7 @@ the circuit schematic. It hasn’t been measured against hardware. Stop
 playback before changing **Oversampling** (default **4×**) so your host
 can update delay compensation.
 
-## Session compatibility
-
-**All 570 plug-ins have new IDs.** Earlier rsAirwindows sessions and presets
-will not reconnect automatically. Render any tracks that need the older build
-before replacing it. Original Airwindows plug-ins can stay installed.
-
-Build into an empty directory if you still have old output, for example
-`cargo xtask package all rsPurestGain --out dist-new`. Quit the host,
-replace the old bundles and rescan. See the [upgrade notes](CHANGELOG.md#upgrading-a-session).
+## Controls and rendering
 
 The [manual](https://robhanlon22.github.io/rsAirwindows/) shows the names,
 defaults and units reported by each plug-in. A percentage describes control

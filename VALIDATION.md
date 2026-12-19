@@ -2,15 +2,17 @@
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 plug-ins per format.
 
+See the [fork variant measurements](#fork-variants), [C++ audio comparison](#c-audio-comparison) and [instructions for reproducing the checks](validation/README.md). The measurements below include development builds. Each comparison describes the processors, settings and test signals it covered.
+
 ## Native IDs and control readouts
 
-Compared the standalone Apple Silicon VST3 bundles with [the previous build](https://github.com/robhanlon22/rsAirwindows/commit/f64e05ebeba59646d7c95063b74ad0b915de0908). The [Rust comparator](validation/src/bin/compare-rust.rs) recorded all 570 effects at six rates and both precisions with 64 blocks per case. Both builds reproduced their own output after reset. In a separate check, each recording header had the expected old or new ID. Every other header field, **437,760 latency readings and 221,616,000 stereo frames** matched byte for byte.
+The standalone Apple Silicon VST3 comparison used [this baseline](https://github.com/robhanlon22/rsAirwindows/commit/f64e05ebeba59646d7c95063b74ad0b915de0908). The [Rust comparator](validation/src/bin/compare-rust.rs) recorded all 570 effects at six rates and both precisions with 64 blocks per case. Both builds reproduced their own output after reset. The comparison checked the expected identifier in each recording header. **All 437,760 latency readings and 221,616,000 stereo frames** matched byte for byte, as did the other header fields.
 
 A local sweep tested the [display and parser](dsp/src/display.rs) at 1,025 equally spaced positions per control, including both endpoints. All 2,265,250 formatted values with their units parsed back to the same text, including after conversion to Float32. Continuous controls returned the same Float32 value through the host automation conversions. All menu choices kept their labels.
 
 The [catalog tests](catalog/tests/display.rs) cover distinct full and compact names, menu ordering, host ranges and specific readout boundaries. The rendered manual matched the catalog on all 570 pages, including 2,210 controls and 77 menus.
 
-On the [same revision](https://github.com/robhanlon22/rsAirwindows/commit/d1e52c1d675ec1e63a7eb96a8b5868fe2e7e79b7), `cargo xtask verify all` checked all 1,710 optimized Mac bundles against their Rust processors. After replacing the installed bundles, the Audio Component registry initially retained 14 old subtypes. Updating the modification dates of those 14 components triggered a rescan. All 570 names then resolved to their new subtypes under `rsAw`.
+On the [tested revision](https://github.com/robhanlon22/rsAirwindows/commit/d1e52c1d675ec1e63a7eb96a8b5868fe2e7e79b7), `cargo xtask verify all` checked all 1,710 optimized Mac bundles against their Rust processors. The Audio Component registry resolved all 570 names to their subtypes under `rsAw`.
 
 All 570 installed Audio Units passed Apple’s `auval` checks. The reported control names, endpoints, defaults and 567 menu choice strings matched the catalog. The validator also flagged the absence of the recommended Tail Time property.
 
@@ -392,7 +394,7 @@ The [offline renders](validation/host/tests/recovery/history.rs) compare single-
 
 At maximum Drive, Depth and Inv/Wet, feed 1,024 samples at 0.125 on the left. Keep the right input at −0.125 throughout. Send zeros on the left while repeating 1,024 frames at minimum Depth and one frame at maximum. Leave Depth at maximum and measure the next 1,024 samples. The earlier build could return a peak of 0.997188 after 64 cycles.
 
-An intermediate release passed that long test. At 192 kHz after just six cycles, the first output was below 1e−10 but the following block still peaked at 0.997188. A tiny value in an early stage can grow through the remaining stages. After the first 2,048 quiet frames, [Creature](plugins/creature/src/lib.rs) clears only the skipped stages on that side. After 2, 3, 6 and 64 cycles, double-precision output on the left is zero. A single short change preserves the original tail.
+An intermediate build passed that long test. At 192 kHz after just six cycles, the first output was below 1e−10 but the following block still peaked at 0.997188. A tiny value in an early stage can grow through the remaining stages. After the first 2,048 quiet frames, [Creature](plugins/creature/src/lib.rs) clears only the skipped stages on that side. After 2, 3, 6 and 64 cycles, double-precision output on the left is zero. A single short change preserves the original tail.
 
 ### Filter, slew and delay histories
 
@@ -1149,7 +1151,7 @@ The [level tests](validation/host/tests/native/control_levels.rs) change polarit
 | BrightAmbience2 reopened after 65,536 silent frames at zero Feedbck | Peak 0.595. | Peak below 0.00000016. |
 | Verbity at full Darkness immediately after the first reflection | Held 0.125 on silent input. | Below 0.00000006 at the end of the hold. |
 
-The ButterComp detectors keep the reciprocal-square gain request at or below four. Dynamics3Mono tracks magnitude like the stereo version, so negative signals can change its response in older sessions. BrightAmbience still truncates between banks. It now sums all 657 taps in 64 bits, then softens only the wet contribution above magnitude two. That contribution can still approach four. The delay keeps recording at zero mix.
+The ButterComp detectors keep the reciprocal-square gain request at or below four. Dynamics3Mono tracks magnitude like the stereo version, so both polarities drive the detector equally. BrightAmbience still truncates between banks. It now sums all 657 taps in 64 bits, then softens only the wet contribution above magnitude two. That contribution can still approach four. The delay keeps recording at zero mix.
 
 These are offline signal checks. Leave headroom when monitoring, particularly with sustained material and high wet levels.
 
@@ -1248,7 +1250,7 @@ The [feedback tests](dsp/src/filters/feedback.rs) check that changing the poles 
 
 ## Dattorro, Donut and Suzan
 
-The [silent-channel tests](validation/host/tests/native/silent_filters.rs) alternate short buffers at widely separated settings. The left input switches between 0.00125 and −0.0025, then stops. The right input is silent from the start. The three new tests failed on the previous release.
+The [silent-channel tests](validation/host/tests/native/silent_filters.rs) alternate short buffers at widely separated settings. The left input switches between 0.00125 and −0.0025, then stops. The right input is silent from the start. All three tests failed before the correction.
 
 A separate sweep covered 2,808 schedules per processor at 44.1 and 192 kHz. These counts measure how often the silent channel exceeded 0.001. Donut used neutral envelope modulation.
 
@@ -1319,7 +1321,7 @@ SampleUndelay passed 2,700 checks at nine rates, including 46,560 Hz. Each case 
 
 ## GlitchShifter and TripleSpread
 
-The [pitch tests](validation/host/tests/native/pitch.rs) check centered impulses, retuning into silence, overload and splice timing. All five failed on the preceding release and passed on the corrected one. In a separate sweep, 48 of 48 centered impulses produced a second attack above 0.1 in the previous build. None did after the fix. After 68,000 silent frames at maximum Tighten, widening the window replayed old audio in 96 of 144 trials. The new maximum was 5e-8.
+The [pitch tests](validation/host/tests/native/pitch.rs) check centered impulses, retuning into silence, overload and splice timing. All five failed before the correction and passed afterward. In a separate sweep, 48 of 48 centered impulses produced a second attack above 0.1 in the previous build. None did after the fix. After 68,000 silent frames at maximum Tighten, widening the window replayed old audio in 96 of 144 trials. The new maximum was 5e-8.
 
 On alternating input at 44.1 kHz with feedback off, the former output reached ±4 in 36 of 240 trials at 0.125 and 134 of 240 at 0.9. Maximum levels including the return to silence were 0.149 and 1.068 in the new build. These are measured peaks for the tested signals.
 
@@ -1382,7 +1384,7 @@ The [mode tests](validation/host/tests/native/mode_changes.rs) compare both chan
 
 For Ditherbox I rendered all 625 pairs of menu choices in both precisions at six rates on digital silence. Of 7,500 switches, 24 reached full scale and 24 more exceeded 0.01. The new maximum was 0.00006104, two 16-bit steps. The three Monitoring versions also passed all 10,404 silent switches below 0.0001. Monitoring previously replayed a peak of 0.5666 when I sent audio through Subs, switched modes for a long silence and returned to Subs. The regression checks for peaks below 0.00001 in the first 2,048 frames after returning.
 
-All 984 fixed-setting renders for Ditherbox, the three Monitoring versions, SlewOnly and Silhouette matched the previous release sample for sample. This included ring wraps and resets. StudioTan intentionally changes the error feedback and NJAD timing. Both precisions of all seven processors matched the [corrected C++ hosts](validation/src/corrections/listening.rs) exactly.
+All 984 fixed-setting renders for Ditherbox, the three Monitoring versions, SlewOnly and Silhouette matched the baseline sample for sample. This included ring wraps and resets. StudioTan intentionally changes the error feedback and NJAD timing. Both precisions of all seven processors matched the [corrected C++ hosts](validation/src/corrections/listening.rs) exactly.
 
 ## Host buffer checks
 
@@ -1398,7 +1400,7 @@ I compared all 1,140 signed executables with the previous build on the same Mac.
 
 ## Standalone library migration
 
-The metadata-only catalog produced the same 411,554 bytes of JSON as `c0a54b34e`. Neither the documentation exporter nor the packaging tool depends on a processor crate. Each of the 570 AU libraries and 570 VST3 libraries had only the expected [compiler inputs](macos/src/build.rs) and [exports](macos/src/bundle.rs). Both archives matched the staged binaries.
+The metadata-only catalog produced the same 411,554 bytes of JSON as `c0a54b34e`. Neither the documentation exporter nor the packaging tool depends on a processor crate. Each of the 570 AU libraries and 570 VST3 libraries had only the expected [compiler inputs](packaging/src/build.rs) and [exports](packaging/src/bundle.rs). Both archives matched the staged binaries.
 
 I first checked eight processors spanning fixed and variable latency, mono and stereo, clipping, gain, silence and controls with discrete choices. I then compared all 570 AU and VST3 bundles to the previous Rust implementations. The [schedule](validation/src/schedule.rs) exercised 64 blocks per rate at 44.1, 48, 88.2, 96, 132.3 and 192 kHz, followed by reset and replay. All 10,260 streams matched the previous processors at the host boundary. In the 6,840 VST3 streams, the existing adapter converted 2,025,224 negative zeros and 32,562 subnormals to positive zero. This explained every difference from the raw Rust sample bits. Reported latency matched on every block.
 
@@ -1868,17 +1870,15 @@ The [AU cache tests](au/src/render/tests.rs) count upstream pulls and check retr
 
 ## Host names
 
-The [catalog test](catalog/tests/catalog.rs) checks that each plug-in name is exactly `rs` plus its upstream name, with no collisions across either spelling. The packager and both native test hosts rejected a selection containing both `rsSlew4` and `Slew4`. The [AU host](validation/host/src/au.rs) detected the old component name in the previous Slew4 release. The [VST3 host](validation/host/src/vst.rs) detected the old factory vendor in that release.
-
-For an upgrade test, Ableton Live 12 Suite's plug-in scanner first indexed all 567 previous VST3 bundles under `Airwindows` in a temporary directory and database. After replacing those bundles in place and rescanning the same paths, all 567 were enabled under `rsAirwindows`. Every effect had the expected prefix and the same device ID it had before the upgrade.
+The [catalog test](catalog/tests/catalog.rs) checks that each plug-in name is exactly `rs` plus its upstream name, with no collisions across either spelling. The packager and both native test hosts rejected a selection containing both `rsSlew4` and `Slew4`. The [AU host](validation/host/src/au.rs) checks component names and the [VST3 host](validation/host/src/vst.rs) checks the factory vendor.
 
 ## Parameter ownership
 
-The migration moved 451 controls with explicit units or scales into 201 effect modules. Across the catalog, 2,204 controls include 182 with units and 52 named menus with 340 total entries. The [descriptor tests](dsp/src/descriptor.rs) move a gain and a menu between two unrelated effects, including positions 63 and 64 beyond the old fixed table. The [display tests](catalog/tests/display.rs) cover menu boundaries, decimal edits, invalid indices and the full set of integer SampleUndelay offsets.
+The parameter migration moved 451 controls with explicit units or scales into 201 effect modules. At the time of this test, 2,204 controls included 182 with units and 52 named menus with 340 total entries. The [descriptor tests](dsp/src/descriptor.rs) move a gain and a menu between two unrelated effects, including positions 63 and 64 beyond the old fixed table. The [display tests](catalog/tests/display.rs) cover menu boundaries, decimal edits, invalid indices and the full set of integer SampleUndelay offsets.
 
-A local comparison against the preceding Rust release checked 780,643 displays and menu selections and 922,651 text edits. Only SoftClock3's Triplet control differed. At 0.4 the old display said `0` while the processor played triplets. Typing `0` could also enable triplets after conversion to single precision. The readout now follows the processor's original threshold. With that one correction in a temporary baseline, every probe matched, including the exact normalized values returned by text edits. The regression renders before and after an edit and fails on the previous build.
+A local comparison against the Rust baseline checked 780,643 displays and menu selections and 922,651 text edits. Only SoftClock3's Triplet control differed. At 0.4 the old display said `0` while the processor played triplets. Typing `0` could also enable triplets after conversion to single precision. The readout now follows the processor's original threshold. With that one correction in a temporary baseline, every probe matched, including the exact normalized values returned by text edits. The regression renders before and after an edit and fails on the previous build.
 
-The unmodified previous release and the updated processors produced identical sample bits across 47,808,576 stereo frames in 168,192 blocks. The comparison covered all 567 effects, both precisions, changing control values and resets at 44.1, 48, 96 and 192 kHz. It also checked IDs, control order, names, defaults, channel layouts and latency.
+The processors before and after the parameter migration produced identical sample bits across 47,808,576 stereo frames in 168,192 blocks. The comparison covered all 567 effects, both precisions, changing control values and resets at 44.1, 48, 96 and 192 kHz. It also checked IDs, control order, names, defaults, channel layouts and latency.
 
 ## Three-frame reconstruction
 
@@ -1914,7 +1914,7 @@ The [Mastering regression](validation/host/tests/native/display.rs) checks both 
 
 ## Rust cleanup
 
-A local comparison against the preceding standalone release matched bit for bit across 42,860,664 stereo frames for all 567 effects. The test changed controls between variable-length blocks, reset each instance and used both precisions at 44.1, 48, 96 and 192 kHz. It also checked catalog order, names, IDs, layouts, controls, display strings and latency. A longer comparison of TakeCare, Pear and the ten effects with rewritten gain calculations matched another 27,942,912 stereo frames.
+A local comparison against the standalone baseline matched bit for bit across 42,860,664 stereo frames for all 567 effects. The test changed controls between variable-length blocks, reset each instance and used both precisions at 44.1, 48, 96 and 192 kHz. It also checked catalog order, names, IDs, layouts, controls, display strings and latency. A longer comparison of TakeCare, Pear and the ten effects with rewritten gain calculations matched another 27,942,912 stereo frames.
 
 A separate [BitShiftPan regression](validation/host/tests/native/catalog.rs) exercises a value outside that comparison. At zero volume with pan set to `1e-12`, a right input of 0.5 previously produced 2.0 in the optimized build. The attenuation step count overflowed when combined with the volume setting. The [shared gain calculation](dsp/src/bit_shift.rs) now caps attenuation before the integer conversion. Both channels stay silent.
 
@@ -1968,13 +1968,13 @@ The following stability fixes also cover inputs outside the reference signals.
 
 ## Standalone build checks before the AU graph fixes
 
-At the time of these checks, each generated crate imported the selected processor by path. The release build used full LTO, one code generation unit, optimization level 3 and dead stripping. The packaging tests rejected a missing effect, a different effect, any extra processor or the full registry in the compiler inputs. The [current packager](macos/src/build.rs) builds the checked-in [effect crates](plugins/) directly.
+At the time of these checks, each generated crate imported the selected processor by path. The release build used full LTO, one code generation unit, optimization level 3 and dead stripping. The packaging tests rejected a missing effect, a different effect, any extra processor or the full registry in the compiler inputs. The [current packager](packaging/src/build.rs) builds the checked-in [effect crates](plugins/) directly.
 
 An earlier clean source checkout built Biquad, Noise, PocketVerbs, Reverb, SampleUndelay and Slew4 for both formats, using paths containing spaces. All twelve bundles passed their native tests. A second build selected only Slew4 in each format. Both selection archives contained only that bundle and the accompanying notices.
 
 To exercise mixed spellings in the current source ZIP, extract it to a clean directory and run `cargo xtask package both rsSlew4 PurestGain rsEveryConsole rsSampleUndelay rsSoftClock3 rskCathedral3 rsuLawEncode`. Compare the fourteen bundle manifests with the corresponding full release entries.
 
-The two plug-in ZIPs were unpacked and checked against the staged binaries. All 1,134 signatures verified after extraction. Each arm64 executable had exactly its own install name and only system library dependencies. Each AU exported just the factory. Each VST3 exported the three host entry points. Every AU manifest declared `rsAirwindows: rs<Name>` with its previous type, subtype and manufacturer code. All 1,134 bundle identifiers were unique and unchanged.
+The two plug-in ZIPs were unpacked and checked against the staged binaries. All 1,134 signatures verified after extraction. Each arm64 executable had exactly its own install name and only system library dependencies. Each AU exported just the factory. Each VST3 exported the three host entry points. Every AU manifest declared `rsAirwindows: rs<Name>` with the expected type, subtype and manufacturer code. All 1,134 bundle identifiers were unique.
 
 A `.DS_Store` appeared in the temporary directory during final cleanup, causing packaging to report an error after publishing the ZIPs. The packager now retries that cleanup once if the directory became nonempty. A second full packaging run completed and every archived file matched byte for byte.
 
@@ -1991,6 +1991,6 @@ Both hosts check the text and parsing of every control at its default, both endp
 
 The Core Audio test host loaded each standalone AUv2 bundle and registered its component in its own process. All 567 components passed the render and control tests at 44.1, 48, 96 and 192 kHz. The VST3 test host also passed all 567 processor/controller pairs at those rates in both precisions. Each AU factory rejected the 566 other component subtypes. Each VST3 factory exposed exactly two classes and rejected the other 566 processor IDs and 566 controller IDs. The host tests compare wet output to the Rust processor and check bypass separately. The original C++ comparison is independent.
 
-The fresh scan uses an empty database and a module limit of 1,000. It requires all 567 VST3 effects to be enabled under `rsAirwindows` and compares every prefixed name and processor ID with the previous catalog. The host tests and scanner use the unpacked release ZIPs.
+The fresh scan in Ableton Live 12 Suite used an empty database and a module limit of 1,000. It checked all 567 VST3 effects under `rsAirwindows` against the catalog, including each prefixed name and processor ID. The host tests and scanner used the unpacked ZIPs.
 
 The native AU host registers components only in its own process. See [installed Audio Units](#installed-audio-units) for the separate per-user scan. These checks do not cover a system-wide installation, a Live Set or listening quality. Some long delay tails, timer cycles and possible parameter sequences exceed these tests.
