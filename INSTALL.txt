@@ -29,12 +29,16 @@ Reopen the host and rescan. Search for the effect with its rs prefix,
 for example rsSlew4, under rsAirwindows. To uninstall it, close the host
 and remove that file or bundle. Use sample rates from 44.1 to 192 kHz.
 
-Rendering
----------
+Using the plug-ins
+------------------
 
-Stop the transport before changing rsMadoggy's
-Oversampling. A CLAP host must reactivate the plug-in to apply this change
-and update delay compensation.
+You can use rsAirwindows and the original Airwindows plug-ins side by side.
+rsClipOnly3Mod, rsMadoggy and rsSlew4Mod appear separately from rsClipOnly3,
+rsMackity and rsSlew4.
+
+Stop the transport before changing rsMadoggy's Oversampling. A CLAP host
+must reactivate the plug-in to apply this change and update delay
+compensation.
 
 VST3 reports an infinite tail. Choose an explicit end time for offline
 renders if your host waits for automatic tail detection.

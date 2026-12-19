@@ -16,19 +16,21 @@
 > - 💻 [GitHub](https://github.com/airwindows)
 > - 🎵 [Bandcamp](https://airwindows.bandcamp.com/)
 
-rsAirwindows includes all 567 effects from the [Airwindows Mac catalog](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e)
-and [three variants](#fork-variants). Each effect is a separate plug-in that
-uses your host’s controls.
+rsAirwindows is a Rust port of Chris Johnson’s [Airwindows](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e)
+with **570 audio effects** for macOS, Windows and Linux. It includes the full 567-effect Mac
+catalog, [bug fixes](CHANGELOG.md) and [three fork variants](#fork-variants).
 
-**[Browse all 570 effects](https://robhanlon22.github.io/rsAirwindows/)** to
-search by sound or control, compare defaults and build a selection.
+Build **CLAP** and **VST3** on all three platforms, plus **Audio Units
+(AUv2)** on macOS. Each plug-in contains one processor and uses your host’s
+controls. The `rs` prefix and separate plug-in IDs let you compare the Rust
+and original versions side by side in the same session.
 
-- **CLAP and VST3** on macOS, Windows and Linux
-- **Audio Units (AUv2)** on macOS
-- **Sample rates** from 44.1 to 192 kHz
+[Browse the plug-in directory](https://robhanlon22.github.io/rsAirwindows/)
+to search by sound or control, compare default settings and save a list
+of effects to build together.
 
-If you have a plug-in ZIP, follow the [installation instructions](INSTALL.txt).
-See the [release notes](CHANGELOG.md) for what’s included.
+The plug-ins support sample rates from 44.1 to 192 kHz. If you have a ZIP,
+follow the [installation instructions](INSTALL.txt).
 
 ## Try one effect
 
@@ -87,9 +89,10 @@ Names are case-sensitive. Both `Slew4` and `rsSlew4` work.
 | All three variants | `cargo xtask package all rsClipOnly3Mod rsMadoggy rsSlew4Mod` |
 | All 570 effects | `cargo xtask package` |
 
-The last two commands build all formats for your platform. Each build
-creates a ZIP per format in `dist/` with the plug-ins,
-[installation notes](INSTALL.txt) and licenses. Use `--out DIR` after the format to choose a different output
+The last two commands select all native formats. On macOS, `both`
+selects AU and VST3 only. Each build creates a ZIP per format in
+`dist/` with the plug-ins, [installation notes](INSTALL.txt) and licenses.
+Use `--out DIR` after the format to choose a different output
 directory. For ideas on what to try, browse Chris Johnson’s
 [effect notes](what.txt) or read the [Airwindopedia](Airwindopedia.txt).
 

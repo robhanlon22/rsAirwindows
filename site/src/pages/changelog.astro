@@ -33,10 +33,16 @@ const notes = markdown.parse(readFileSync('../CHANGELOG.md', 'utf8'), { async: f
 <Manual
   title="Changelog"
   section="Changelog"
-  description="Release notes for rsAirwindows, an independent Rust port of Airwindows."
+  description="Release notes for rsAirwindows, including audio corrections, automation, latency and host behavior in CLAP, VST3 and AUv2."
 >
   <article class="guide">
     <h1>Changelog</h1>
+    <p class="lead">
+      Jump to <a href="#audio-safety-and-automation">automation</a>,{' '}
+      <a href="#audio-corrections">audio corrections</a>,{' '}
+      <a href="#one-sample-lookahead">one-sample lookahead</a> or{' '}
+      <a href="#host-behavior">host behavior</a>.
+    </p>
     <Fragment set:html={notes} />
   </article>
 </Manual>

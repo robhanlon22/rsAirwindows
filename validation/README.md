@@ -143,11 +143,11 @@ Keep these signals disconnected from audio hardware. Each processor’s [overloa
 
 `cargo xtask verify both` repeats the sequence at each fixed test rate. It checks the kernel before conversion and compares the bits from the actual AU and VST3 outputs with the expected host samples. An output above full scale is valid. A finite double too large for the float output becomes silence only on that path. The ordinary audio comparison still rejects float overflow. Separate processor tests check for sustained offsets, growth on silence and stale audio where the intended behavior is known.
 
-The [rate-change tests](https://github.com/robhanlon22/rsAirwindows/blob/4c9e19f21ef91e637fead87f7e8b8121b7cbec2a/VALIDATION.md#changing-the-sample-rate-and-the-reverb-clock) separate direct DSP transitions from native host negotiation. Alternate short blocks on the raw kernels, keeping their histories. The signed VST3 verifier instead tries to change setup on an active component and checks that it rejects the request without disturbing the stream. Each C++ comparison still starts a fresh instance at its target rate.
+The [rate-change tests](../VALIDATION.md#changing-the-sample-rate-and-the-reverb-clock) separate direct DSP transitions from native host negotiation. Alternate short blocks on the raw kernels, keeping their histories. The signed VST3 verifier instead tries to change setup on an active component and checks that it rejects the request without disturbing the stream. Each C++ comparison still starts a fresh instance at its target rate.
 
 The [strip regressions](host/tests/recovery/filters.rs) use 1e−5 input on the left and −1e−5 on the right after 1,024 louder frames. Enable one filter every second or third frame, then leave it on. Compare one-frame calls with a 64-frame block. The [compressor test](host/tests/recovery/dynamics.rs) switches Compression on alternate frames. These checks exercise longer control sequences than the six C++ cases.
 
-The [MV and MV2 checks](host/tests/recovery/feedback.rs) count delay updates, including at 192 kHz. Compare 2,047 and 2,048 missed updates, repeated brief activations and an impulse after a silent lead-in. The [other reverb tests](host/tests/recovery/reverb.rs) check the first increase of Distance in kRockstar2, then restore it after the tail has faded. They also switch PocketVerbs to Zarathustra after Tiled, Room or Stretch. The 88.2 kHz PocketVerbs reference now changes Type after a stereo impulse. The [offline measurements](https://github.com/robhanlon22/rsAirwindows/blob/4c9e19f21ef91e637fead87f7e8b8121b7cbec2a/VALIDATION.md#reverb-controls-and-retained-audio) give the full settings.
+The [MV and MV2 checks](host/tests/recovery/feedback.rs) count delay updates, including at 192 kHz. Compare 2,047 and 2,048 missed updates, repeated brief activations and an impulse after a silent lead-in. The [other reverb tests](host/tests/recovery/reverb.rs) check the first increase of Distance in kRockstar2, then restore it after the tail has faded. They also switch PocketVerbs to Zarathustra after Tiled, Room or Stretch. The 88.2 kHz PocketVerbs reference now changes Type after a stereo impulse. The [offline measurements](../VALIDATION.md#reverb-controls-and-retained-audio) give the full settings.
 
 The [variable-depth checks](host/tests/recovery/history.rs) briefly re-enable skipped stages while only one side carries audio. Compare that side with a separate VST3 receiving a signal on both inputs. Inspect the entire block after raising Depth in Creature. Its first sample alone can miss a delayed burst. The [raw checks](src/checks.rs) repeat the short returns before host output conversion.
 
@@ -157,7 +157,7 @@ For DeRez4 and DeRez5, [switch one stage in for a single frame](src/checks.rs) b
 
 The [tape tests](src/checks/tape.rs) drive the raw kernels with a 110 Hz sine before interrupting Bias and Head Bump. Check the whole response after each control returns. The [native tests](host/tests/recovery/history.rs) keep one input active and repeat the sequence at zero drive. For moving averages change the rate directly on the kernel, since AU and VST3 recreate it during a rate change.
 
-For the [output dither checks](https://github.com/robhanlon22/rsAirwindows/blob/4c9e19f21ef91e637fead87f7e8b8121b7cbec2a/VALIDATION.md#output-dither-at-zero), compare the raw exponent and the next random draw as well as the rendered audio. A spurious sample near 5.45e−8 passes the normal 1e−7 tolerance and can still trigger a compressor. Except for the existing PurestGain and PurestFade corrections, the reference retains the original dither at zero. The [chain regression](host/tests/recovery/pop.rs) checks for the smaller error directly.
+For the [output dither checks](../VALIDATION.md#output-dither-at-zero), compare the raw exponent and the next random draw as well as the rendered audio. A spurious sample near 5.45e−8 passes the normal 1e−7 tolerance and can still trigger a compressor. Except for the existing PurestGain and PurestFade corrections, the reference retains the original dither at zero. The [chain regression](host/tests/recovery/pop.rs) checks for the smaller error directly.
 
 ## Auditing behavior changes
 
@@ -174,7 +174,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 
 | Processor | Corrected behavior |
 | --- | --- |
-| [35 effects with three-frame interpolation](https://github.com/robhanlon22/rsAirwindows/blob/4c9e19f21ef91e637fead87f7e8b8121b7cbec2a/VALIDATION.md#three-frame-reconstruction) | Put the one-third point in slot 1 and the two-thirds point in slot 2 on both channels. |
+| [35 effects with three-frame interpolation](../VALIDATION.md#three-frame-reconstruction) | Put the one-third point in slot 1 and the two-thirds point in slot 2 on both channels. |
 | StudioTan | Rescale both stored taps when the word length changes, start each quantizer with zero error, use the preceding sample in all modes and measure error against that sample before shaping. |
 | Ditherbox | Separate Paul’s random draws from the input and envelope. Clear the bass and silhouette filters on entry. |
 | Monitoring, Monitoring2 and Monitoring3 | Use adjacent input samples for Slew. Reset inactive listening paths on entry and preserve the headphone history across Cans levels. |
