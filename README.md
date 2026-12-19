@@ -1,33 +1,23 @@
 # rsAirwindows
 
-> [!IMPORTANT]
-> 🧪 **rsAirwindows is an experimental, independent Rust port.**
->
-> **Chris Johnson is the creative genius behind Airwindows. All credit goes to him.**
-> Everything new and interesting about these plug-ins comes from Chris.
-> This repository is an exercise in porting his work to Rust.
->
-> ❤️ **[Support Chris on Patreon](https://www.patreon.com/airwindows)**
-> to help him keep developing and sharing Airwindows.
->
-> - 🌐 [Official site](https://www.airwindows.com/)
-> - 🎥 [YouTube](https://www.youtube.com/user/airwindows)
-> - 🦋 [Bluesky](https://bsky.app/profile/airwindows.com)
-> - 💻 [GitHub](https://github.com/airwindows)
-> - 🎵 [Bandcamp](https://airwindows.bandcamp.com/)
+rsAirwindows is an independent Rust port of Chris Johnson’s [Airwindows](https://www.airwindows.com/).
+It includes all 567 effects from the [Mac catalog](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e)
+and [three variants](#fork-variants). Each effect is a separate plug-in that
+uses your host’s controls.
 
-rsAirwindows is a Rust port of Chris Johnson’s [Airwindows](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e)
-with **570 audio effects** for macOS, Windows and Linux. It includes the full 567-effect Mac
-catalog, [bug fixes](CHANGELOG.md) and [three fork variants](#fork-variants).
+**[Browse all 570 effects](https://robhanlon22.github.io/rsAirwindows/)** to
+search by sound or control, compare defaults and build a selection.
 
-Build **CLAP** and **VST3** on all three platforms, plus **Audio Units
-(AUv2)** on macOS. Each plug-in contains one processor and uses your host’s
-controls. The `rs` prefix and separate plug-in IDs let you compare the Rust
-and original versions side by side in the same session.
+- **CLAP and VST3** on macOS, Windows and Linux
+- **Audio Units (AUv2)** on macOS
+- **Sample rates** from 44.1 to 192 kHz
 
-[Browse the plug-in directory](https://robhanlon22.github.io/rsAirwindows/)
-to search by sound or control, compare default settings and save a list
-of effects to build together.
+Chris designed the original effects and shares their source code freely.
+[Support Chris on Patreon](https://www.patreon.com/airwindows) or
+[watch his demos](https://www.youtube.com/user/airwindows).
+
+If you have a plug-in ZIP, follow the [installation instructions](INSTALL.txt).
+See the [release notes](CHANGELOG.md) for what’s included.
 
 ## Try one effect
 
@@ -86,10 +76,9 @@ Names are case-sensitive. Both `Slew4` and `rsSlew4` work.
 | All three variants | `cargo xtask package all rsClipOnly3Mod rsMadoggy rsSlew4Mod` |
 | All 570 effects | `cargo xtask package` |
 
-The last two commands select all native formats. On macOS, `both` still
-selects just AU and VST3. Each build creates a ZIP per
-format in `dist/` with the plug-ins, [installation notes](INSTALL.txt) and
-licenses. Use `--out DIR` after the format to choose a different output
+The last two commands build all formats for your platform. Each build
+creates a ZIP per format in `dist/` with the plug-ins,
+[installation notes](INSTALL.txt) and licenses. Use `--out DIR` after the format to choose a different output
 directory. For ideas on what to try, browse Chris Johnson’s
 [effect notes](what.txt) or read the [Airwindopedia](Airwindopedia.txt).
 
@@ -119,15 +108,7 @@ the circuit schematic. It hasn’t been measured against hardware. Stop
 playback before changing **Oversampling** (default **4×**) so your host
 can update delay compensation.
 
-## Session compatibility
-
-**All 570 plug-ins have new IDs.** Earlier rsAirwindows sessions and presets
-will not reconnect automatically. Render any tracks that need the older build
-before replacing it. Original Airwindows plug-ins can stay installed.
-
-Build into an empty directory if you still have old output, for example
-`cargo xtask package all rsPurestGain --out dist-new`. Quit the host,
-replace the old bundles and rescan. See the [upgrade notes](CHANGELOG.md#upgrading-a-session).
+## Controls and rendering
 
 The [manual](https://robhanlon22.github.io/rsAirwindows/) shows the names,
 defaults and units reported by each plug-in. A percentage describes control

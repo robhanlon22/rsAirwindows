@@ -55,8 +55,8 @@ const stages = [
 
     <h2 id="install">Install for your account</h2>
     <p>
-      <a href="#update">Updating an older build?</a> Check the plug-in ID change first. Quit your
-      host. Copy <code>dist/clap/rsPurestGain.clap</code>, <code>dist/vst3/rsPurestGain.vst3</code>
+      Quit your host. Copy <code>dist/clap/rsPurestGain.clap</code>,{' '}
+      <code>dist/vst3/rsPurestGain.vst3</code>
       or <code>dist/au/rsPurestGain.component</code> into the folder for your format. Create the
       folder if needed. If the plug-in is a directory, copy it intact.
     </p>
@@ -174,21 +174,6 @@ const stages = [
       For either setup, render a loop with every Console stage active, then with every stage
       bypassed. Match playback levels and listen to the kick where it overlaps the bass. After the
       comparison, use the plug-in faders to balance your mix.
-    </p>
-
-    <h2 id="update">Update an installation</h2>
-    <p>
-      All 570 effects have new plug-in IDs. Hosts cannot reopen earlier rsAirwindows instances
-      automatically. Render any tracks you need from an old build before replacing it. Original
-      Airwindows plug-ins can stay installed. See the{' '}
-      <a href={url('changelog/#upgrading-a-session')}>upgrade notes</a>.
-    </p>
-    <p>
-      Run <code>git pull --ff-only</code> in your checkout. Build into a fresh directory, for
-      example <code>cargo xtask package all rsPurestGain --out dist-new</code>. The packager refuses
-      to overwrite plug-ins with different IDs. Quit the host and replace the matching bundles.
-      Remove any combined <code>rsAirwindows.component</code> or <code>rsAirwindows.vst3</code>{' '}
-      before rescanning.
     </p>
   </article>
 </Manual>

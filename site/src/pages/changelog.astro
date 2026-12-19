@@ -33,14 +33,10 @@ const notes = markdown.parse(readFileSync('../CHANGELOG.md', 'utf8'), { async: f
 <Manual
   title="Changelog"
   section="Changelog"
-  description="Release notes for rsAirwindows, including session compatibility, changes to the audio processors and fixes for CLAP, VST3 and AUv2 hosts."
+  description="Release notes for rsAirwindows, an independent Rust port of Airwindows."
 >
   <article class="guide">
     <h1>Changelog</h1>
-    <p class="lead">
-      Reopening a project? Start with <a href="#upgrading-a-session">Upgrading a session</a>, then
-      check the <a href="#audio-corrections">audio corrections</a> for the effects you used.
-    </p>
     <Fragment set:html={notes} />
   </article>
 </Manual>

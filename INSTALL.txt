@@ -29,17 +29,10 @@ Reopen the host and rescan. Search for the effect with its rs prefix,
 for example rsSlew4, under rsAirwindows. To uninstall it, close the host
 and remove that file or bundle. Use sample rates from 44.1 to 192 kHz.
 
-Session compatibility
----------------------
+Rendering
+---------
 
-Original Airwindows plug-ins use separate IDs and can stay installed.
-This build assigns new IDs to every rsAirwindows plug-in. Earlier sessions
-and presets will not reconnect automatically. Replace the old rs bundles
-and remove any combined rsAirwindows.component or rsAirwindows.vst3 before
-rescanning. Save or render any work that needs the old versions first.
-
-rsClipOnly3Mod, rsMadoggy and rsSlew4Mod have separate IDs from rsClipOnly3,
-rsMackity and rsSlew4. Stop the transport before changing rsMadoggy's
+Stop the transport before changing rsMadoggy's
 Oversampling. A CLAP host must reactivate the plug-in to apply this change
 and update delay compensation.
 
