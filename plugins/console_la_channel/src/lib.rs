@@ -110,6 +110,7 @@ impl Equalizer {
 
 #[derive(Debug, Default)]
 struct State {
+    block_tail: usize,
     noise: noise::Stereo,
     eq: Equalizer,
     sub: bass::Filter<3>,
@@ -119,6 +120,10 @@ struct State {
 }
 
 impl Kernel<5> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -127,13 +132,14 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [treble, mid, bass, pan, fader] = *params;
         let settings = Settings::new(sample_rate, treble);
         let pan = bit_shift::pan(0, pan);
         self.mid.set(m::shelf(f64::from(mid)));
         self.bass.set(m::shelf(f64::from(bass)));
         self.gain.set(f64::from(fader) * 2.0);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        for (l, r, ramp) in span.frames(left, right) {
             let input = self.noise.input(*l, *r);
             let mid = self.mid.at(ramp);
             let bass = self.bass.at(ramp);

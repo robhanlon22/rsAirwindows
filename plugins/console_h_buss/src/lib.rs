@@ -13,6 +13,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
+    block_tail: usize,
     noise: noise::Stereo,
     silence: airwindows_dsp::stages::StereoSilence,
     cuts: buss::Cuts,
@@ -22,6 +23,10 @@ struct State {
 }
 
 impl Kernel<8> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -30,6 +35,7 @@ impl Kernel<8> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [high, mid, low, threshold, lowpass, highpass, pan, fader] = params.map(f64::from);
         self.cuts.tune_h(highpass, lowpass, sample_rate);
         let (quiet, linked_quiet) = self.silence.count_linked([left, right]);
@@ -40,7 +46,7 @@ impl Kernel<8> for State {
             .prepare(threshold, scale, left.len(), linked_quiet);
         self.output.prepare(pan, fader, scale);
 
-        for (l, r, ramp) in ramp::frames(left, right) {
+        for (l, r, ramp) in span.frames(left, right) {
             let input = self.noise.input(*l, *r);
             let filtered = self.cuts.process_h(buss::Stage::Input, input, ramp);
             let decoded = filtered.map(curve::power_decode);

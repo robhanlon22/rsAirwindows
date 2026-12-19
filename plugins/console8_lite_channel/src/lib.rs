@@ -11,6 +11,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
+    block_tail: usize,
     trim: LinearControl,
     input: console8::Input,
     output: console8::Ultrasonic,
@@ -18,6 +19,10 @@ struct State {
 }
 
 impl Kernel<1> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -26,11 +31,12 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let &[control_fader] = params;
         self.trim.set(f64::from(control_fader) * 2.0);
         self.input.prepare(sample_rate, 2.2469796);
         self.output.prepare(sample_rate, 0.80193774);
-        for (left_sample, right_sample, ramp) in ramp::frames(left, right) {
+        for (left_sample, right_sample, ramp) in span.frames(left, right) {
             let input = self.noise.input(*left_sample, *right_sample);
             let in_trim = self.trim.at(ramp);
             let input = self.input.process(input, console8::Response::Channel);

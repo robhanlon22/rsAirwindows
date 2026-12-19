@@ -18,12 +18,13 @@ pub struct LinearControl {
     previous: f64,
     target: f64,
     initialized: bool,
+    partial: Option<f64>,
 }
 
 impl LinearControl {
     pub fn set(&mut self, target: f64) {
         self.previous = if self.initialized {
-            self.target
+            self.partial.take().unwrap_or(self.target)
         } else {
             target
         };
@@ -31,13 +32,17 @@ impl LinearControl {
         self.initialized = true;
     }
 
-    pub fn at(self, ramp: Ramp) -> f64 {
-        ramp.between(self.previous, self.target)
+    pub fn at(&mut self, ramp: Ramp) -> f64 {
+        let value = ramp.between(self.previous, self.target);
+        if ramp.partial_end {
+            self.partial = Some(value);
+        }
+        value
     }
 
     /// Console faders are linear in the control domain, then shaped
     /// around unity after interpolation.
-    pub fn gain(self, ramp: Ramp) -> f64 {
+    pub fn gain(&mut self, ramp: Ramp) -> f64 {
         let gain = self.at(ramp);
         if gain > 1.0 {
             gain * gain
@@ -62,7 +67,7 @@ impl Pan {
     }
 
     #[inline]
-    pub fn apply(&self, [left, right]: [f64; 2], gain: f64, ramp: Ramp) -> [f64; 2] {
+    pub fn apply(&mut self, [left, right]: [f64; 2], gain: f64, ramp: Ramp) -> [f64; 2] {
         let angle = self.0.at(ramp);
         [
             left * (Self::ANGLE - angle).sin() * gain,

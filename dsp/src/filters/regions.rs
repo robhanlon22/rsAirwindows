@@ -183,10 +183,14 @@ impl RampedRegion {
     }
 
     pub fn tune(&mut self, bands: &Bands) -> [ramp::Block<3>; 5] {
+        self.tune_in(ramp::Span::default(), bands)
+    }
+
+    pub fn tune_in(&mut self, span: ramp::Span, bands: &Bands) -> [ramp::Block<3>; 5] {
         let gains = std::array::from_fn(|i| {
             let band = &bands.0[i];
             self.stages[i].retune(band.tuning);
-            self.levels[i].update(band.levels())
+            self.levels[i].update_in(span, band.levels())
         });
         self.steady = gains
             .iter()

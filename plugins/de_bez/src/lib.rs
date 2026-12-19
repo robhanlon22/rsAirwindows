@@ -86,6 +86,7 @@ impl Channel {
 
 #[derive(Debug)]
 struct State {
+    block_tail: usize,
     channels: [Channel; 2],
     phase: f64,
     controls: ramp::Targets<3>,
@@ -95,6 +96,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            block_tail: 0,
             channels: Default::default(),
             phase: 1.0,
             controls: Default::default(),
@@ -104,6 +106,10 @@ impl Default for State {
 }
 
 impl Kernel<3> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -112,13 +118,14 @@ impl Kernel<3> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [frequency, resolution, mix] = params.map(|v| f64::from(v) * 2.0);
         let clock = Clock::new(frequency);
         // The step ramps over the block. The clock mode and trim switch immediately.
-        let controls = self.controls.update([clock.step, resolution, mix]);
+        let controls = self.controls.update_in(span, [clock.step, resolution, mix]);
         let [_, fixed_resolution, _] = controls.stationary();
         let fixed_quantizer = fixed_resolution.map(quantizer);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        for (l, r, ramp) in span.frames(left, right) {
             let input = self.noise.input(*l, *r);
             let [step, resolution, mix] = controls.at_or_hold(ramp);
             for (channel, x) in self.channels.iter_mut().zip(input) {

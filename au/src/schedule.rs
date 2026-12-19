@@ -92,7 +92,7 @@ mod tests {
         let unit = crate::fixtures::unit(&airwindows_validation::fixtures::STEPPED);
         unit.setup.borrow_mut().max_frames = 8;
         unit.initialize()?;
-        let value = || f32::from_bits(unit.controls.params[0].load(Relaxed));
+        let value = || f32::from_bits(unit.controls.current().params[0].load(Relaxed));
         assert_eq!(crate::set_parameter(&unit, 0, 0, 0, 1.0, 0), 0);
         let first = value();
         assert_eq!(crate::set_parameter(&unit, 0, 0, 0, 2.0, 0), 0);
@@ -123,7 +123,7 @@ mod tests {
         // must fail the alignment check before any event is read.
         let status = unsafe { parameters(&unit, misaligned, 1) };
         assert_eq!(status, au::kAudioUnitErr_InvalidParameter);
-        let value = || f32::from_bits(unit.controls.params[0].load(Relaxed));
+        let value = || f32::from_bits(unit.controls.current().params[0].load(Relaxed));
         for bad in [
             event(8, 0.25),
             event(2, f32::NAN),

@@ -15,7 +15,8 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::new("Invert/Dry/Wet", 1.0).bipolar_percent(),
     ],
 )
-.with_rate_dependent_latency(compensation, 2205);
+.with_rate_dependent_latency(compensation, 2205)
+.with_tail(|rate| (rate / 10.).ceil() as u32 + 101);
 
 // Multiply the integer milliseconds before dividing. Converting via
 // 44.1 kHz can put a whole-frame delay one ulp below the next integer.

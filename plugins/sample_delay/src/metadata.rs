@@ -14,4 +14,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
             .unit("samples"),
         Parameter::new("Invert/Dry/Wet", 1.0).bipolar_percent(),
     ],
-);
+)
+.with_tail(|rate| (rate / 10.).ceil() as u32 + 11);

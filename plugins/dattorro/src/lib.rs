@@ -13,12 +13,17 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
+    block_tail: usize,
     channels: [Filter; 2],
     previous: Option<Tuning>,
     noise: noise::Stereo,
 }
 
 impl Kernel<3> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -27,9 +32,10 @@ impl Kernel<3> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let target = Tuning::new(params.map(f64::from), math::scale(rate), 1.225);
-        let previous = self.previous.replace(target).unwrap_or(target);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        let previous = span.retarget(&mut self.previous, target, Tuning::interpolate);
+        for (l, r, ramp) in span.frames(left, right) {
             let input = self.noise.input(*l, *r);
             let tuning = previous.interpolate(target, ramp);
             let output = std::array::from_fn(|ch| self.channels[ch].process(input[ch], tuning));

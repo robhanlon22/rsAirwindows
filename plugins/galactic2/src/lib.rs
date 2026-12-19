@@ -133,6 +133,7 @@ fn decode(x: f64) -> f64 {
 
 #[derive(Debug)]
 struct State {
+    block_tail: usize,
     delays: Banks<4>,
     tank: Tank,
     interpolation: Interpolator,
@@ -144,6 +145,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            block_tail: 0,
             delays: reverb::delay_banks(DELAYS),
             tank: Tank::default(),
             interpolation: Interpolator::default(),
@@ -155,6 +157,10 @@ impl Default for State {
 }
 
 impl Kernel<4> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn reset(&mut self) {
         reverb::reset_banks(&mut self.delays);
         self.tank = Tank::default();
@@ -172,13 +178,14 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [drive, sustain, darken, wetness] = params.map(f64::from);
         self.interpolation.configure(math::scale(sample_rate));
         let drive = drive.powf(4.0);
         let regen = (1.0 - (1.0 - sustain).powf(4.0)) * 0.063;
         let wet = 1.0 - (1.0 - wetness).powf(4.0);
-        let levels = self.levels.update([drive, wet]);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        let levels = self.levels.update_in(span, [drive, wet]);
+        for (l, r, ramp) in span.frames(left, right) {
             let [gain, mix] = levels.at(ramp);
             let dry = self.noise.input(*l, *r);
             if self.interpolation.advance() {

@@ -144,6 +144,16 @@ fn param_info(unit: &Plugin, index: usize) -> AudioUnitParameterInfo {
     }
 }
 
+fn requires_uninitialized(id: u32) -> bool {
+    matches!(
+        id,
+        au::kAudioUnitProperty_SampleRate
+            | au::kAudioUnitProperty_StreamFormat
+            | au::kAudioUnitProperty_MaximumFramesPerSlice
+            | au::kAudioUnitProperty_ShouldAllocateBuffer
+    )
+}
+
 // Share the exact property contract between all three selectors. In particular
 // an element for ParameterInfo is a parameter ID, not a bus number.
 fn spec(unit: &Plugin, id: u32, scope: u32, elem: u32) -> Result<(u32, bool), i32> {
@@ -197,6 +207,9 @@ fn spec(unit: &Plugin, id: u32, scope: u32, elem: u32) -> Result<(u32, bool), i3
         (au::kAudioUnitProperty_ElementCount, _)
         | (au::kAudioUnitProperty_InPlaceProcessing, GLOBAL) => (size_of::<u32>(), false),
         (au::kAudioUnitProperty_Latency, GLOBAL) => (size_of::<f64>(), false),
+        (au::kAudioUnitProperty_TailTime, GLOBAL) if unit.desc.tail_at(44_100.).is_some() => {
+            (size_of::<f64>(), false)
+        }
         (au::kAudioUnitProperty_SupportedNumChannels, GLOBAL) => {
             (size_of::<AUChannelInfo>(), false)
         }
@@ -226,7 +239,12 @@ pub(super) extern "C" fn info(
             size.write(len);
         }
         if let Some(writable) = writable {
-            writable.write(u8::from(write));
+            let active = requires_uninitialized(id)
+                && !unit
+                    .kernel
+                    .try_borrow()
+                    .is_ok_and(|kernel| kernel.is_none());
+            writable.write(u8::from(write && !active));
         }
         Ok(())
     })
@@ -259,6 +277,7 @@ unsafe fn format_parameter(unit: &Plugin, query: *mut AudioUnitParameterStringFr
     };
     let current = unit
         .controls
+        .current()
         .params
         .get(index)
         .ok_or(au::kAudioUnitErr_InvalidParameter)?;
@@ -386,6 +405,14 @@ pub(super) unsafe extern "C" fn get(
             }
             au::kAudioUnitProperty_ElementCount => write(output, 1u32),
             au::kAudioUnitProperty_Latency => write(output, unit.latency_seconds(setup.rates[1])),
+            au::kAudioUnitProperty_TailTime => {
+                let rate = setup.rates[1];
+                let samples = unit
+                    .desc
+                    .tail_at(rate)
+                    .ok_or(au::kAudioUnitErr_InvalidProperty)?;
+                write(output, f64::from(samples) / rate)
+            }
             au::kAudioUnitProperty_SupportedNumChannels => {
                 let n = unit.channels() as i16;
                 write(
@@ -397,9 +424,10 @@ pub(super) unsafe extern "C" fn get(
                 )
             }
             au::kAudioUnitProperty_MaximumFramesPerSlice => write(output, setup.max_frames),
-            au::kAudioUnitProperty_BypassEffect => {
-                write(output, u32::from(unit.controls.bypass.load(Relaxed)))
-            }
+            au::kAudioUnitProperty_BypassEffect => write(
+                output,
+                u32::from(unit.controls.current().bypass.load(Relaxed)),
+            ),
             au::kAudioUnitProperty_InPlaceProcessing => write(output, 0u32),
             au::kAudioUnitProperty_ShouldAllocateBuffer => {
                 write(output, u32::from(setup.allocate[bus]))
@@ -427,6 +455,46 @@ fn stream_rate(unit: &Plugin, mut format: AudioStreamBasicDescription) -> Result
     supported_rate(format.mSampleRate)
 }
 
+fn read_source(
+    source: AudioUnitConnection,
+    format: &mut AudioStreamBasicDescription,
+    size: &mut u32,
+) -> i32 {
+    // SAFETY: MakeConnection requires a live source through disconnection.
+    // The destination and size slots match the SDK StreamFormat property.
+    unsafe {
+        au::AudioUnitGetProperty(
+            source.sourceAudioUnit,
+            au::kAudioUnitProperty_StreamFormat,
+            OUTPUT,
+            source.sourceOutputNumber,
+            NonNull::from(format).cast(),
+            NonNull::from(size),
+        )
+    }
+}
+
+pub(super) fn source_rate(unit: &Plugin, source: AudioUnitConnection) -> Result<f64, i32> {
+    connection_rate(unit, |format, size| read_source(source, format, size))
+}
+
+fn connection_rate(
+    unit: &Plugin,
+    read_format: impl FnOnce(&mut AudioStreamBasicDescription, &mut u32) -> i32,
+) -> Result<f64, i32> {
+    let mut format = stream(0.0, 0);
+    let expected = size_of_val(&format) as u32;
+    let mut size = expected;
+    let status = read_format(&mut format, &mut size);
+    if status != 0 {
+        return Err(status);
+    }
+    if size != expected {
+        return Err(INVALID);
+    }
+    stream_rate(unit, format)
+}
+
 fn connect(
     unit: &Plugin,
     source: AudioUnitConnection,
@@ -443,19 +511,8 @@ fn connect(
         return Ok(());
     }
 
-    // The upstream unit can call back into us. Query it before borrowing
-    // setup, then publish the validated input format and source together.
-    let mut format = stream(0.0, 0);
-    let expected = size_of_val(&format) as u32;
-    let mut size = expected;
-    let status = read_format(&mut format, &mut size);
-    if status != 0 {
-        return Err(status);
-    }
-    if size != expected {
-        return Err(INVALID);
-    }
-    let rate = stream_rate(unit, format)?;
+    // Validate the upstream format before borrowing setup for publication.
+    let rate = connection_rate(unit, read_format)?;
     let mut setup = unit.setup.try_borrow_mut().map_err(|_| BUSY)?;
     let rate_changed = setup.rates[0] != rate;
     if rate_changed && unit.kernel.try_borrow().map_err(|_| BUSY)?.is_some() {
@@ -466,6 +523,7 @@ fn connect(
     drop(setup);
     if rate_changed {
         changed(unit, au::kAudioUnitProperty_StreamFormat, INPUT, 0);
+        changed(unit, au::kAudioUnitProperty_SampleRate, INPUT, 0);
     }
     Ok(())
 }
@@ -494,6 +552,7 @@ pub(super) unsafe extern "C" fn set(
         let bus = scope.saturating_sub(1) as usize;
         match id {
             au::kAudioUnitProperty_ClassInfo => {
+                let bypass = unit.controls.current().bypass.load(Relaxed);
                 unit.update_setup(|| {
                     // SAFETY: ClassInfo contains one pointer to a live host property list.
                     unsafe {
@@ -501,6 +560,9 @@ pub(super) unsafe extern "C" fn set(
                         state::load(unit, object.as_ref().ok_or(INVALID)?)
                     }
                 })?;
+                if bypass != unit.controls.current().bypass.load(Relaxed) {
+                    changed(unit, au::kAudioUnitProperty_BypassEffect, GLOBAL, 0);
+                }
                 changed(unit, au::kAudioUnitProperty_PresentPreset, GLOBAL, 0);
             }
             au::kAudioUnitProperty_PresentPreset => {
@@ -520,7 +582,9 @@ pub(super) unsafe extern "C" fn set(
             au::kAudioUnitProperty_BypassEffect => {
                 // SAFETY: spec validated the UInt32 input size.
                 let bypass = unsafe { data.cast::<u32>().read_unaligned() };
-                unit.controls.bypass.store(bypass != 0, Relaxed);
+                if !unit.controls.set_bypass(bypass != 0)? {
+                    return Ok(());
+                }
             }
             au::kAudioUnitProperty_SetRenderCallback => {
                 // SAFETY: spec validated the callback layout. The registration
@@ -536,21 +600,10 @@ pub(super) unsafe extern "C" fn set(
                 // retains the source until disconnection.
                 let source = unsafe { data.cast::<AudioUnitConnection>().read_unaligned() };
                 connect(unit, source, |format, size| {
-                    // SAFETY: The host retains the non-null source for this
-                    // query. The output and size slots match StreamFormat.
-                    unsafe {
-                        au::AudioUnitGetProperty(
-                            source.sourceAudioUnit,
-                            au::kAudioUnitProperty_StreamFormat,
-                            OUTPUT,
-                            source.sourceOutputNumber,
-                            NonNull::from(format).cast(),
-                            NonNull::from(size),
-                        )
-                    }
+                    read_source(source, format, size)
                 })?;
             }
-            _ => {
+            _ if requires_uninitialized(id) => {
                 let mut setup = unit.setup.try_borrow_mut().map_err(|_| BUSY)?;
                 if unit.kernel.try_borrow().map_err(|_| BUSY)?.is_some() {
                     return Err(au::kAudioUnitErr_Initialized);
@@ -566,10 +619,29 @@ pub(super) unsafe extern "C" fn set(
                             // SAFETY: spec validated the Float64 input size.
                             supported_rate(unsafe { data.cast::<f64>().read_unaligned() })?
                         };
+                        let old = setup.rates[bus];
+                        if rate == old {
+                            return Ok(());
+                        }
+                        if scope == INPUT && matches!(setup.source(), Source::Connection(_)) {
+                            return Err(au::kAudioUnitErr_FormatNotSupported);
+                        }
+                        let tail_changed = scope == OUTPUT
+                            && unit.desc.tail_at(old).map(|n| f64::from(n) / old)
+                                != unit.desc.tail_at(rate).map(|n| f64::from(n) / rate);
                         let latency_changed = scope == OUTPUT
                             && unit.latency_seconds(setup.rates[bus]) != unit.latency_seconds(rate);
                         setup.rates[bus] = rate;
                         drop(setup);
+                        let related = if id == au::kAudioUnitProperty_StreamFormat {
+                            au::kAudioUnitProperty_SampleRate
+                        } else {
+                            au::kAudioUnitProperty_StreamFormat
+                        };
+                        changed(unit, related, scope, elem);
+                        if tail_changed {
+                            changed(unit, au::kAudioUnitProperty_TailTime, GLOBAL, 0);
+                        }
                         if latency_changed {
                             changed(unit, au::kAudioUnitProperty_Latency, GLOBAL, 0);
                         }
@@ -589,6 +661,7 @@ pub(super) unsafe extern "C" fn set(
                     _ => return Err(au::kAudioUnitErr_InvalidProperty),
                 }
             }
+            _ => return Err(au::kAudioUnitErr_InvalidProperty),
         }
         changed(unit, id, scope, elem);
         Ok(())
@@ -726,7 +799,15 @@ mod tests {
         };
         assert_eq!(patch(1, 48_000.0), Ok(()));
         assert_eq!(unit.setup.borrow().rates, [48_000.0; 2]);
-        assert_eq!(unit.initialize(), Ok(()));
+        assert_eq!(
+            unit.initialize_with(|_, c| {
+                assert_eq!(c, source(1));
+                Ok(44_100.)
+            }),
+            Err(au::kAudioUnitErr_FormatNotSupported)
+        );
+        assert!(unit.kernel.borrow().is_none());
+        assert_eq!(unit.initialize_with(|_, _| Ok(48_000.)), Ok(()));
 
         assert_eq!(patch(2, 48_000.0), Ok(()));
         assert_eq!(patch(3, 96_000.0), Err(au::kAudioUnitErr_Initialized));
@@ -770,5 +851,113 @@ mod tests {
             assert!(matches!(setup.source(), Source::Connection(c) if c == source(1)));
             assert_eq!(setup.rates, [48_000.0, 44_100.0]);
         }
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use crate::fixtures::stereo;
+    use std::cell::Cell;
+
+    #[test]
+    fn setup_writability_tracks_initialization() -> Status {
+        let unit = stereo();
+        for initialized in [false, true, false] {
+            if initialized {
+                unit.initialize()?;
+            } else {
+                assert_eq!(crate::uninitialize(&unit), 0);
+            }
+            for (id, scope) in [
+                (au::kAudioUnitProperty_SampleRate, OUTPUT),
+                (au::kAudioUnitProperty_StreamFormat, INPUT),
+                (au::kAudioUnitProperty_MaximumFramesPerSlice, GLOBAL),
+                (au::kAudioUnitProperty_ShouldAllocateBuffer, OUTPUT),
+                (au::kAudioUnitProperty_BypassEffect, GLOBAL),
+            ] {
+                let mut writable = MaybeUninit::uninit();
+                assert_eq!(info(&unit, id, scope, 0, None, Some(&mut writable)), 0);
+                assert_eq!(
+                    // SAFETY: A successful property info call initializes writable.
+                    unsafe { writable.assume_init() },
+                    u8::from(!initialized || id == au::kAudioUnitProperty_BypassEffect)
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn listeners_can_read_indirect_rate_and_bypass_changes() -> Status {
+        thread_local! {
+            static UNIT: Plugin = stereo();
+            static CALLS: Cell<usize> = const { Cell::new(0) };
+        }
+        extern "C" fn listener(_: *mut c_void, _: AudioUnit, id: u32, scope: u32, elem: u32) {
+            UNIT.with(|unit| {
+                let mut data = MaybeUninit::<AudioStreamBasicDescription>::uninit();
+                let mut size = size_of_val(&data) as u32;
+                // SAFETY: All observed properties fit the storage, and get accepts unaligned bytes.
+                let code =
+                    unsafe { get(unit, id, scope, elem, data.as_mut_ptr().cast(), &mut size) };
+                if code == 0 {
+                    CALLS.set(CALLS.get() + 1);
+                }
+            });
+        }
+        UNIT.with(|unit| {
+            let rate = au::kAudioUnitProperty_SampleRate;
+            let format = au::kAudioUnitProperty_StreamFormat;
+            let bypass = au::kAudioUnitProperty_BypassEffect;
+            for id in [rate, format, bypass] {
+                assert_eq!(
+                    // SAFETY: The callback has static lifetime and ignores its context.
+                    unsafe { listen(unit, id, Some(listener), std::ptr::null_mut()) },
+                    0
+                );
+            }
+            let hz = 48_000f64;
+            let stream = stream(hz, 2);
+            let preset = NonNull::new(state::save(unit)?).unwrap();
+            // SAFETY: ClassInfo transfers a retained property list to the host.
+            let preset = unsafe { CFRetained::from_raw(preset) };
+            let ptr = std::ptr::from_ref(&*preset);
+            unit.controls.set_bypass(true)?;
+            // SAFETY: These are the property-specific SDK values, live until set returns.
+            unsafe {
+                assert_eq!(set(unit, rate, OUTPUT, 0, (&raw const hz).cast(), 8), 0);
+                assert_eq!(CALLS.take(), 2);
+                for expected in [2, 0] {
+                    assert_eq!(
+                        set(
+                            unit,
+                            format,
+                            INPUT,
+                            0,
+                            (&raw const stream).cast(),
+                            size_of_val(&stream) as u32
+                        ),
+                        0
+                    );
+                    assert_eq!(CALLS.take(), expected);
+                }
+                for expected in [1, 0] {
+                    assert_eq!(
+                        set(
+                            unit,
+                            au::kAudioUnitProperty_ClassInfo,
+                            GLOBAL,
+                            0,
+                            (&raw const ptr).cast(),
+                            size_of_val(&ptr) as u32
+                        ),
+                        0
+                    );
+                    assert_eq!(CALLS.take(), expected);
+                }
+            }
+            Ok(())
+        })
     }
 }

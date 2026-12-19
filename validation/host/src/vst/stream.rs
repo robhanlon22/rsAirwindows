@@ -44,10 +44,16 @@ impl Controls {
         Self { queues, changes }
     }
 
-    fn update(&self, controls: &[f32]) {
+    fn update(&self, desc: &Metadata, controls: &[f32]) {
         assert_eq!(controls.len(), self.queues.len());
-        for (queue, &value) in self.queues.iter().zip(controls) {
-            queue.points[0].1.set(f64::from(value));
+        for (id, (queue, &value)) in self.queues.iter().zip(controls).enumerate() {
+            // Reference fixtures specify kernel positions, including the original
+            // Airwindows menu thresholds. Send the same label in VST3 bins.
+            let value = f64::from(value);
+            let normalized = desc
+                .menu_index(id, value)
+                .map_or(value, |choice| choice as f64 / desc.menu_steps(id) as f64);
+            queue.points[0].1.set(normalized);
         }
     }
 }
@@ -252,7 +258,7 @@ impl<'a> Vst3<'a> {
         assert_eq!(right.len(), len);
         assert!(len <= self.capacity, "{}: {len} frames", self.desc.name);
         self.prepare(rate, format);
-        self.controls.update(controls);
+        self.controls.update(self.desc, controls);
         if format == Format::Single {
             for (src, dst) in [&*left, &*right].into_iter().zip(&mut self.narrow) {
                 for (d, &s) in dst.iter_mut().zip(src) {

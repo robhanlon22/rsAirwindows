@@ -96,7 +96,7 @@ pub fn retreat(
     position: &mut f64,
     speed: f64,
     length: usize,
-) -> impl Iterator<Item = usize> + use<> {
+) -> impl ExactSizeIterator<Item = usize> + use<> {
     debug_assert!(speed > 0.0 && speed <= length as f64);
     let wraps = *position < speed;
     let start = *position as usize;

@@ -496,7 +496,7 @@ impl Output {
     }
 
     #[inline]
-    pub fn gain(&self, ramp: Ramp) -> f64 {
+    pub fn gain(&mut self, ramp: Ramp) -> f64 {
         self.fader.gain(ramp)
     }
 }

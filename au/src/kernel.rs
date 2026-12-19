@@ -2,7 +2,11 @@
 #![forbid(unsafe_code)]
 
 use crate::{BUSY, Status};
-use airwindows_dsp::{Descriptor, Effect, bypass::DryDelay};
+use airwindows_dsp::{
+    Descriptor, Effect,
+    bypass::DryDelay,
+    presets::{ActivePreset, PresetSlots, PresetWriter, Revision},
+};
 use atomic_refcell::{AtomicRefCell, AtomicRefMut};
 use objc2_audio_toolbox::{
     kAudioUnitErr_FailedInitialization, kAudioUnitErr_InvalidParameterValue,
@@ -40,8 +44,21 @@ fn order_changes(changes: &mut [Change]) {
 
 #[derive(Debug)]
 pub(super) struct Controls {
-    pending: AtomicRefCell<Vec<Change>>,
+    pending: AtomicRefCell<Pending>,
     render_frames: AtomicU32,
+    banks: PresetSlots<Bank>,
+    writer: AtomicRefCell<PresetWriter>,
+}
+
+#[derive(Debug)]
+struct Pending {
+    active: ActivePreset,
+    changes: Vec<Change>,
+}
+
+#[derive(Debug)]
+pub(super) struct Bank {
+    pub(super) revision: Revision,
     scheduled_at_zero: Box<[AtomicBool]>,
     pub(super) params: Box<[AtomicU32]>,
     pub(super) bypass: AtomicBool,
@@ -80,33 +97,41 @@ impl Controls {
         max_frames.min(self.render_frames.load(Relaxed))
     }
 
-    fn pending(&self) -> Result<AtomicRefMut<'_, Vec<Change>>, i32> {
+    pub(super) fn current(&self) -> &Bank {
+        self.banks.latest()
+    }
+
+    // Only the holder of the queue advances its cursor. Recall publishes
+    // into a separate bank even between input validation and the final pull.
+    fn pending(&self) -> Result<(AtomicRefMut<'_, Pending>, &Bank), i32> {
         let mut pending = self.pending.try_borrow_mut().map_err(|_| BUSY)?;
-        // A cached or failed pull can skip process(). Retire its schedule
-        // on the next successful borrow, preserving direct SetParameter writes.
+        let (bank, replaced) = self.banks.acquire(&mut pending.active);
+        if replaced {
+            pending.changes.clear();
+        }
         if self.render_frames.load(Acquire) == EXPIRED {
-            pending.retain(|change| !change.scheduled);
+            pending.changes.retain(|change| !change.scheduled);
             self.render_frames.store(OUTSIDE_RENDER, Release);
         }
-        Ok(pending)
+        Ok((pending, bank))
     }
 
-    // The host can submit offsets up to the maximum slice size before it
-    // decides how many frames to request. Reject an invalid batch as a unit.
-    fn for_block(&self, frames: usize) -> Result<AtomicRefMut<'_, Vec<Change>>, i32> {
-        let mut pending = self.pending()?;
-        if pending.iter().any(|e| e.offset as usize >= frames) {
-            pending.clear();
+    fn for_block(&self, frames: usize) -> Result<(AtomicRefMut<'_, Pending>, &Bank), i32> {
+        let (mut pending, bank) = self.pending()?;
+        if pending.changes.iter().any(|e| e.offset as usize >= frames) {
+            // Reject this schedule together. Separate SetParameter calls
+            // still belong to the retry when their offsets fit.
+            pending
+                .changes
+                .retain(|e| !e.scheduled && (e.offset as usize) < frames);
             return Err(kAudioUnitErr_InvalidParameterValue);
         }
-        Ok(pending)
+        Ok((pending, bank))
     }
 
-    /// A direct write supersedes earlier pre-render events at frame zero.
-    /// Keep it visible to readers immediately, even on a cached pull.
-    pub(super) fn immediate(&self, id: usize, value: f32) {
-        self.params[id].store(value.to_bits(), Relaxed);
-        self.scheduled_at_zero[id].store(false, Relaxed);
+    pub(super) fn set_bypass(&self, bypass: bool) -> Result<bool, i32> {
+        let (_pending, bank) = self.pending()?;
+        Ok(bank.bypass.swap(bypass, Relaxed) != bypass)
     }
 
     pub(super) fn queue(&self, id: u32, offset: u32, value: f32) -> Status {
@@ -126,7 +151,8 @@ impl Controls {
         changes: impl ExactSizeIterator<Item = (u32, u32, f32)> + Clone,
         scheduled: bool,
     ) -> Status {
-        let mut pending = self.pending()?;
+        let (mut queue, bank) = self.pending()?;
+        let pending = &mut queue.changes;
         // During pre-render even frame zero belongs to this pull. Outside
         // a render the host can read back immediate changes right away.
         let defer = scheduled && self.render_frames.load(Relaxed) != OUTSIDE_RENDER;
@@ -142,58 +168,74 @@ impl Controls {
         if needed > free {
             return Err(BUSY);
         }
-        for (id, offset, value) in changes {
-            if offset == 0 && !defer {
-                self.immediate(id as usize, value);
-            } else {
-                if offset == 0 {
-                    self.scheduled_at_zero[id as usize].store(true, Relaxed);
+        bank.revision.publish(|| {
+            for (id, offset, value) in changes {
+                if offset == 0 && !defer {
+                    bank.params[id as usize].store(value.to_bits(), Relaxed);
+                    bank.scheduled_at_zero[id as usize].store(false, Relaxed);
+                } else {
+                    if offset == 0 {
+                        bank.scheduled_at_zero[id as usize].store(true, Relaxed);
+                    }
+                    // Append in constant time. Inserting each event by offset
+                    // makes a reversed batch move the entire queue repeatedly.
+                    pending.push(Change {
+                        id,
+                        offset,
+                        value,
+                        scheduled,
+                        host_order: 0,
+                    });
                 }
-                // Append in constant time. Inserting each event by offset
-                // makes a reversed batch move the entire queue repeatedly.
-                pending.push(Change {
-                    id,
-                    offset,
-                    value,
-                    scheduled,
-                    host_order: 0,
-                });
             }
-        }
+        });
         Ok(())
     }
 
     pub(super) fn reset(&self) -> Status {
-        self.pending.try_borrow_mut().map_err(|_| BUSY)?.clear();
+        self.pending
+            .try_borrow_mut()
+            .map_err(|_| BUSY)?
+            .changes
+            .clear();
         Ok(())
     }
 
-    /// Keep the render's parameter snapshot from interleaving with a preset.
+    /// The host can recall while an upstream callback is producing audio.
+    /// Publishing cannot contend with either borrow of the event queue.
     pub(super) fn restore(&self, values: impl Iterator<Item = f32>, bypass: bool) -> Status {
-        let mut pending = self.pending.try_borrow_mut().map_err(|_| BUSY)?;
-        pending.clear();
-        for (value, param) in values.zip(&self.params) {
-            param.store(value.to_bits(), Relaxed);
-        }
-        self.bypass.store(bypass, Relaxed);
-        Ok(())
+        let mut writer = self.writer.try_borrow_mut().map_err(|_| BUSY)?;
+        self.banks.publish(&mut writer, |spare| {
+            for (value, param) in values.zip(&spare.params) {
+                param.store(value.to_bits(), Relaxed);
+            }
+            spare.bypass.store(bypass, Relaxed);
+            Ok(())
+        })
     }
 
     pub(super) fn new(desc: &Descriptor) -> Self {
         Self {
-            pending: AtomicRefCell::new(Vec::with_capacity(if desc.params.is_empty() {
-                0
-            } else {
-                MAX_CHANGES
-            })),
+            pending: AtomicRefCell::new(Pending {
+                active: ActivePreset::default(),
+                changes: Vec::with_capacity(if desc.params.is_empty() {
+                    0
+                } else {
+                    MAX_CHANGES
+                }),
+            }),
             render_frames: AtomicU32::new(OUTSIDE_RENDER),
-            scheduled_at_zero: desc.params.iter().map(|_| AtomicBool::new(false)).collect(),
-            params: desc
-                .params
-                .iter()
-                .map(|param| AtomicU32::new(param.default.to_bits()))
-                .collect(),
-            bypass: AtomicBool::new(false),
+            banks: PresetSlots::new(|| Bank {
+                revision: Revision::default(),
+                scheduled_at_zero: desc.params.iter().map(|_| AtomicBool::new(false)).collect(),
+                params: desc
+                    .params
+                    .iter()
+                    .map(|param| AtomicU32::new(param.default.to_bits()))
+                    .collect(),
+                bypass: AtomicBool::new(false),
+            }),
+            writer: AtomicRefCell::default(),
         }
     }
 }
@@ -212,7 +254,17 @@ pub(super) struct Kernel {
 }
 
 impl Kernel {
+    #[cfg(test)]
     pub(super) fn new(desc: &'static Descriptor, frames: usize, rate: f64) -> Self {
+        Self::allocate(desc, frames, rate, [true; 2])
+    }
+
+    pub(super) fn allocate(
+        desc: &'static Descriptor,
+        frames: usize,
+        rate: f64,
+        allocate: [bool; 2],
+    ) -> Self {
         let channel_frames = |ch| if desc.mono && ch == 1 { 0 } else { frames };
         Self {
             desc,
@@ -224,7 +276,15 @@ impl Kernel {
             // DryDelay and the processor boundary take equal-length slices.
             // In a mono AU the second scratch channel stays silent.
             audio: std::array::from_fn(|_| vec![0.0; frames].into_boxed_slice()),
-            input: std::array::from_fn(|ch| vec![0.0; channel_frames(ch)].into_boxed_slice()),
+            // Share this pair between the source pull and AU-owned output.
+            input: std::array::from_fn(|ch| {
+                let count = if allocate.contains(&true) {
+                    channel_frames(ch)
+                } else {
+                    0
+                };
+                vec![0.0; count].into_boxed_slice()
+            }),
             output: std::array::from_fn(|ch| vec![0.0; channel_frames(ch)].into_boxed_slice()),
             last_render: None,
         }
@@ -259,19 +319,19 @@ impl Kernel {
         if frames == 0 {
             return Ok(());
         }
-        let mut pending = controls.for_block(frames)?;
+        let (mut pending, bank) = controls.for_block(frames)?;
         // A rejected pull leaves the last output intact. Invalidate its
         // timestamp only when processing may overwrite that output.
         self.last_render = None;
-        order_changes(&mut pending);
+        order_changes(&mut pending.changes);
         let [a, b] = &mut self.audio;
         let (left, right) = (&mut a[..frames], &mut b[..frames]);
         // Snapshot bypass with the controls. A preset arriving while the
         // processor runs is applied to the next block as a whole.
-        for (param, value) in self.params.iter_mut().zip(&controls.params) {
+        for (param, value) in self.params.iter_mut().zip(&bank.params) {
             *param = f32::from_bits(value.load(Relaxed));
         }
-        let bypass = controls.bypass.load(Relaxed);
+        let bypass = bank.bypass.load(Relaxed);
         // Fixed and rate-dependent delays are final at initialization.
         // Only a setup control can change the delay of a live unit.
         if self.desc.setup_parameter().is_some() {
@@ -297,16 +357,15 @@ impl Kernel {
         // Several effects smooth a change over exactly one process call.
         // A redundant event must not shorten that ramp. Coalesce each offset
         // before splitting, using only the last write to each touched control.
-        for group in pending.chunk_by(|a, b| a.offset == b.offset) {
+        for group in pending.changes.chunk_by(|a, b| a.offset == b.offset) {
             let offset = group[0].offset as usize;
             for change in group {
                 let id = change.id as usize;
-                self.next_params[id] =
-                    if offset == 0 && !controls.scheduled_at_zero[id].load(Relaxed) {
-                        self.params[id]
-                    } else {
-                        change.value
-                    };
+                self.next_params[id] = if offset == 0 && !bank.scheduled_at_zero[id].load(Relaxed) {
+                    self.params[id]
+                } else {
+                    change.value
+                };
             }
             if group
                 .iter()
@@ -315,6 +374,7 @@ impl Kernel {
                 continue;
             }
             if start < offset {
+                self.effect.set_block_tail(frames - offset);
                 self.effect.process_widened_f32(
                     rate,
                     &self.params,
@@ -327,11 +387,17 @@ impl Kernel {
                 let id = change.id as usize;
                 if self.next_params[id] != self.params[id] {
                     self.params[id] = self.next_params[id];
-                    controls.params[id].store(self.params[id].to_bits(), Relaxed);
                 }
             }
         }
-        pending.clear();
+        if !pending.changes.is_empty() {
+            bank.revision.publish(|| {
+                for (param, &value) in bank.params.iter().zip(&self.params) {
+                    param.store(value.to_bits(), Relaxed);
+                }
+            });
+            pending.changes.clear();
+        }
         // All boundaries have been consumed. A host may now submit changes
         // for the next pull while the last DSP segment runs.
         controls.render_frames.store(OUTSIDE_RENDER, Release);
@@ -394,7 +460,7 @@ mod tests {
         let activity = allocation_counter::measure(|| {
             kernel.process(&controls, 48_000.0, 4).unwrap();
             assert_eq!(kernel.output[0][..4], [0.0, 0.25, 0.25, 0.375]);
-            controls.bypass.store(true, Relaxed);
+            controls.current().bypass.store(true, Relaxed);
             kernel.audio[0][..2].copy_from_slice(&[-0.25, 0.5]);
             kernel.process(&controls, 48_000.0, 2).unwrap();
             assert_eq!(kernel.output[0][..2], [1.0, -0.25]);
@@ -417,7 +483,7 @@ mod tests {
         let (controls, mut kernel) = delayed();
         kernel.audio[0][..3].copy_from_slice(&[0.0, -0.25, 0.75]);
         kernel.process(&controls, 48_000.0, 3)?;
-        controls.bypass.store(true, Relaxed);
+        controls.current().bypass.store(true, Relaxed);
         kernel.audio[0].fill(0.0);
         kernel.process(&controls, 48_000.0, 2)?;
         assert_eq!(kernel.output[0][..2], [-0.25, 0.75]);
@@ -432,16 +498,19 @@ mod tests {
     }
 
     #[test]
-    fn preset_restore_excludes_render_and_clears_pending_automation() -> Status {
+    fn preset_restore_does_not_block_a_pull_and_retires_earlier_edits() -> Status {
         let (controls, mut kernel) = delayed();
         controls.queue(0, 1, 0.25)?;
         let values = std::iter::once(0.75).inspect(|_| {
-            assert_eq!(kernel.process(&controls, 48_000.0, 8), Err(BUSY));
+            kernel.check_pull(&controls, 8).unwrap();
+            kernel.process(&controls, 48_000.0, 8).unwrap();
+            assert_eq!(*kernel.params, [0.25]);
+            controls.queue(0, 1, 0.125).unwrap();
         });
         controls.restore(values, true)?;
         kernel.process(&controls, 48_000.0, 8)?;
         assert_eq!(*kernel.params, [0.75]);
-        assert!(controls.bypass.load(Relaxed));
+        assert!(controls.current().bypass.load(Relaxed));
         Ok(())
     }
 
@@ -478,7 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_automation_is_rejected_before_render_and_cleared() -> Status {
+    fn a_rejected_short_pull_keeps_independent_valid_edits() -> Status {
         let (controls, mut kernel) = delayed();
         controls.queue(0, 1, 0.25)?;
         controls.queue(0, 8, 0.75)?;
@@ -487,7 +556,7 @@ mod tests {
             Err(kAudioUnitErr_InvalidParameterValue)
         );
         kernel.process(&controls, 48_000.0, 8)?;
-        assert_eq!(*kernel.params, [0.5]);
+        assert_eq!(*kernel.params, [0.25]);
         controls.queue(0, 2, 0.25)?;
         controls.queue(0, 2, 0.75)?;
         kernel.process(&controls, 48_000.0, 8)?;
@@ -502,7 +571,10 @@ mod tests {
         kernel.process(&controls, 48_000., 8)?;
         controls.schedule([(0, 0, 0.75), (0, 3, 0.25)].into_iter())?;
         drop(scope);
-        assert_eq!(f32::from_bits(controls.params[0].load(Relaxed)), 0.75);
+        assert_eq!(
+            f32::from_bits(controls.current().params[0].load(Relaxed)),
+            0.75
+        );
         let _next = controls.render_scope(8)?;
         kernel.process(&controls, 48_000., 8)?;
         assert_eq!(*kernel.params, [0.25]);
@@ -529,7 +601,10 @@ mod tests {
         // An out-of-render submission can retire the old batch instead.
         drop(controls.render_scope(8)?);
         controls.schedule([(0, 0, 0.375), (0, 2, 0.75)].into_iter())?;
-        assert_eq!(f32::from_bits(controls.params[0].load(Relaxed)), 0.375);
+        assert_eq!(
+            f32::from_bits(controls.current().params[0].load(Relaxed)),
+            0.375
+        );
         let _scope = controls.render_scope(4)?;
         kernel.process(&controls, 48_000., 4)?;
         assert_eq!(*kernel.params, [0.75]);
@@ -539,7 +614,7 @@ mod tests {
     #[test]
     fn only_deferred_changes_consume_capacity() -> Status {
         let (controls, _) = delayed();
-        let value = || f32::from_bits(controls.params[0].load(Relaxed));
+        let value = || f32::from_bits(controls.current().params[0].load(Relaxed));
         controls.schedule(std::iter::repeat_n((0, 1, 0.5), MAX_CHANGES - 1))?;
         let batch = [(0, 0, 0.25), (0, 1, 0.75)];
         assert_eq!(controls.schedule(batch.into_iter()), Ok(()));
@@ -549,7 +624,7 @@ mod tests {
         assert_eq!(value(), 0.5);
         let _render = controls.render_scope(8)?;
         assert_eq!(controls.schedule(std::iter::once(batch[0])), Err(BUSY));
-        assert_eq!(controls.pending()?.len(), MAX_CHANGES);
+        assert_eq!(controls.pending()?.0.changes.len(), MAX_CHANGES);
         Ok(())
     }
 
@@ -561,10 +636,10 @@ mod tests {
             controls.schedule((0..frames).rev().map(|i| (0, i + 1, value)))?;
         }
         assert_eq!(controls.queue(0, 1, 0.5), Err(BUSY));
-        let mut pending = controls.pending()?;
-        order_changes(&mut pending);
-        assert_eq!(pending.len(), MAX_CHANGES);
-        for (i, pair) in pending.chunks_exact(2).enumerate() {
+        let (mut pending, _) = controls.pending()?;
+        order_changes(&mut pending.changes);
+        assert_eq!(pending.changes.len(), MAX_CHANGES);
+        for (i, pair) in pending.changes.chunks_exact(2).enumerate() {
             assert_eq!([pair[0].offset, pair[1].offset], [i as u32 + 1; 2]);
             assert_eq!([pair[0].value, pair[1].value], [0.25, 0.75]);
         }
@@ -620,7 +695,7 @@ mod tests {
         CALLS.set(0);
         let controls = Controls::new(&UNIT);
         let mut kernel = Kernel::new(&UNIT, 8, 96000.);
-        controls.bypass.store(true, Relaxed);
+        controls.current().bypass.store(true, Relaxed);
         for _ in 0..3 {
             kernel.reset();
             kernel.audio[0][..3].copy_from_slice(&[0.75, 0., 0.]);

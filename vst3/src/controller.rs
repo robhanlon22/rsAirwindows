@@ -16,7 +16,11 @@ use vst3::Steinberg::{
 };
 use vst3::{Class, ComRef};
 
-use crate::{setup::Connection, state::State, wide};
+use crate::{
+    setup::Connection,
+    state::{State, choice, from_kernel, to_kernel},
+    wide,
+};
 
 pub(crate) struct Controller {
     state: State,
@@ -38,14 +42,14 @@ impl Controller {
             return change(&self.state);
         };
         // Setup latency is independent of the host sample rate.
-        let previous = self.state.get(index as u32);
+        let previous = self.state.normalized(index as u32);
         let before = self.state.latency(44_100.0);
         let result = change(&self.state);
         if result == kResultOk && self.state.latency(44_100.0) != before {
             // A preset was already loaded by the component. Only a new
             // controller edit needs to reach it before the latency query.
             if edit && !self.connection.publish(self.state.get(index as u32)) {
-                self.state.set(index as u32, f64::from(previous));
+                self.state.set(index as u32, previous);
                 return kResultFalse;
             }
             self.connection.restart();
@@ -84,7 +88,7 @@ impl Controller {
             shortTitle: wide(short_title),
             units: wide(self.state.desc.unit(index)),
             stepCount: step_count,
-            defaultNormalizedValue: f64::from(default),
+            defaultNormalizedValue: from_kernel(self.state.desc, index, f64::from(default)),
             unitId: 0,
             flags,
         })
@@ -99,7 +103,10 @@ impl Controller {
                 _ => None,
             }
         } else {
-            self.state.desc.parse_display(id as usize, text)
+            self.state
+                .desc
+                .parse_display(id as usize, text)
+                .map(|x| from_kernel(self.state.desc, id as usize, x))
         }
     }
 
@@ -110,7 +117,13 @@ impl Controller {
         if id == self.state.bypass_id() {
             return f64::from(value >= 0.5);
         }
-        self.state.desc.params[id as usize].host_value(value)
+        let index = id as usize;
+        let steps = self.state.desc.menu_steps(index);
+        if steps == 0 {
+            self.state.desc.params[index].numeric(value)
+        } else {
+            choice(steps, value) as f64
+        }
     }
 
     fn normalized(&self, id: u32, value: f64) -> f64 {
@@ -121,14 +134,12 @@ impl Controller {
             return f64::from(value >= 0.5);
         }
         let index = id as usize;
-        let plain = if self.state.desc.menu_steps(index) == 0 {
-            value
+        let steps = self.state.desc.menu_steps(index);
+        if steps == 0 {
+            self.state.desc.params[index].normalize_numeric(value)
         } else {
-            value.round()
-        };
-        self.state.desc.params[index]
-            .normalize_host_value(plain)
-            .unwrap_or_default()
+            (value.round() / steps as f64).clamp(0., 1.)
+        }
     }
 }
 
@@ -213,7 +224,12 @@ impl IEditControllerTrait for Controller {
         let text = if id == self.state.bypass_id() {
             wide(if value >= 0.5 { "On" } else { "Off" })
         } else {
-            wide(&self.state.desc.display(id as usize, value))
+            wide(
+                &self
+                    .state
+                    .desc
+                    .display(id as usize, to_kernel(self.state.desc, id as usize, value)),
+            )
         };
         // SAFETY: VST3 provides storage for 128 UTF-16 code units.
         unsafe { out.write(text) };
@@ -252,7 +268,7 @@ impl IEditControllerTrait for Controller {
         self.normalized(id, value)
     }
     unsafe fn getParamNormalized(&self, id: u32) -> f64 {
-        f64::from(self.state.get(id))
+        self.state.normalized(id)
     }
     unsafe fn setParamNormalized(&self, id: u32, value: f64) -> tresult {
         self.update(true, |state| state.set(id, value))
@@ -304,7 +320,7 @@ mod tests {
     }
 
     #[test]
-    fn latency_restart_is_requested_only_when_the_menu_changes() {
+    fn disconnected_setup_edit_is_rejected_without_a_stale_restart() {
         let desc = CATALOG.iter().find(|d| d.name == "Madoggy").unwrap();
         let controller = Controller::new(desc);
         let id = desc.setup_parameter().unwrap() as u32;
@@ -315,13 +331,14 @@ mod tests {
         unsafe {
             controller.setComponentHandler(ptr.as_ptr());
             controller.setParamNormalized(3, 0.0);
-            controller.setParamNormalized(id, 0.66);
-            controller.setParamNormalized(id, 0.0);
-            controller.setParamNormalized(id, 1.0);
+            assert_eq!(controller.setParamNormalized(id, 0.66), kResultOk);
+            assert_eq!(controller.setParamNormalized(id, 0.0), kResultFalse);
+            assert_eq!(controller.setParamNormalized(id, 1.0), kResultFalse);
+            assert_eq!(controller.getParamNormalized(id), 2. / 3.);
             controller.terminate();
             controller.setParamNormalized(id, 0.0);
         }
-        assert_eq!(handler.0.load(std::sync::atomic::Ordering::Relaxed), 2);
+        assert_eq!(handler.0.load(std::sync::atomic::Ordering::Relaxed), 0);
     }
 
     #[test]
@@ -366,6 +383,25 @@ mod tests {
     }
 
     #[test]
+    fn tempo_and_decibels_use_the_units_shown_by_the_host() {
+        let controller = |name| Controller::new(CATALOG.iter().find(|d| d.name == name).unwrap());
+        let clock = controller("SoftClock3");
+        assert_eq!(clock.plain(0, 0.5), 140.);
+        assert!((clock.normalized(0, 140.) - 100.5 / 200.99).abs() < 1e-12);
+        for (edit, expected) in [(140., 140.), (140.2, 140.), (140.8, 141.)] {
+            let x = clock.normalized(0, edit) as f32;
+            assert_eq!(clock.plain(0, f64::from(x)), expected);
+        }
+        let gain = controller("Fracture");
+        let amplitude = 10_f64.powf(-6. / 20.);
+        assert!((gain.plain(2, amplitude) + 6.).abs() < 1e-10);
+        assert!((gain.normalized(2, -6.) - amplitude).abs() < 1e-10);
+        let mute = gain.plain(2, 0.);
+        assert!(mute.is_finite() && mute < -120.);
+        assert_eq!(gain.normalized(2, mute), 0.);
+    }
+
+    #[test]
     fn plain_menu_index_can_select_a_narrow_bin() {
         use airwindows_dsp::{Menu, Parameter};
 
@@ -375,10 +411,10 @@ mod tests {
         const DESC: Metadata =
             Metadata::stereo("Example", &[Parameter::new("Mode", 0.0).menu(MENU)]);
         let controller = Controller::new(&DESC);
-        assert_eq!(controller.plain(0, 0.5), 0.0);
+        assert_eq!(controller.plain(0, 0.5), 1.0);
         let mid = controller.normalized(0, 1.0);
         assert_eq!(controller.plain(0, mid), 1.0);
-        assert_eq!(DESC.display(0, mid), "Mid");
+        assert_eq!(DESC.display(0, to_kernel(&DESC, 0, mid)), "Mid");
     }
 
     #[test]
@@ -389,16 +425,36 @@ mod tests {
                 let steps = desc.menu_steps(i);
                 if steps == 0 {
                     let plain = controller.plain(i as u32, 0.25);
-                    assert!((controller.normalized(i as u32, plain) - 0.25).abs() < 1e-12);
+                    let x = controller.normalized(i as u32, plain);
+                    assert!(
+                        (controller.plain(i as u32, x) - plain).abs() < 1e-7,
+                        "{} {}",
+                        desc.name,
+                        i
+                    );
                     continue;
                 }
                 for index in 0..=steps {
                     let x = controller.normalized(i as u32, index as f64);
-                    assert_eq!(Some(x), desc.menu_value(i, index), "{}", desc.name);
+                    assert_eq!(x, index as f64 / steps as f64);
                     assert_eq!(controller.plain(i as u32, x), index as f64, "{}", desc.name);
-                    let standard = index as f64 / steps as f64;
-                    if desc.menu_index(i, standard) == Some(index) {
-                        assert_eq!(x, standard, "{}", desc.name);
+                    let kernel = to_kernel(desc, i, x);
+                    assert_eq!(desc.menu_index(i, kernel), Some(index));
+                    assert_eq!(
+                        controller.parse(i as u32, &desc.display(i, kernel)),
+                        Some(x)
+                    );
+                    for boundary in [index as f64 / (steps + 1) as f64, x] {
+                        for value in [boundary.next_down(), boundary, boundary.next_up()] {
+                            let expected =
+                                (value * (steps + 1) as f64).floor().clamp(0., steps as f64);
+                            assert_eq!(controller.plain(i as u32, value), expected);
+                            controller.state.set(i as u32, value);
+                            assert_eq!(
+                                desc.menu_index(i, f64::from(controller.state.get(i as u32))),
+                                Some(expected as usize)
+                            );
+                        }
                     }
                 }
             }

@@ -53,11 +53,16 @@ impl Controls {
 
 #[derive(Debug, Default)]
 struct State {
+    block_tail: usize,
     controls: Option<Controls>,
     noise: noise::Stereo,
 }
 
 impl Kernel<5> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -66,6 +71,7 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [drive, fracture, threshold, output, wet] = params.map(f64::from);
         let stages = (fracture * 8.0) as i32;
         let target = Controls {
@@ -74,9 +80,9 @@ impl Kernel<5> for State {
             output,
             wet,
         };
-        let previous = self.controls.replace(target).unwrap_or(target);
-        let constant = left.len() == 1 || previous == target;
-        for (l, r, ramp) in ramp::frames(left, right) {
+        let previous = span.retarget(&mut self.controls, target, Controls::at);
+        let constant = previous == target;
+        for (l, r, ramp) in span.frames(left, right) {
             let controls = if constant {
                 target
             } else {

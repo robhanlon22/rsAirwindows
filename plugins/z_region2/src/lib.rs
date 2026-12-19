@@ -15,6 +15,7 @@ use airwindows_dsp::filters::{
 
 #[derive(Debug, Default)]
 struct State {
+    block_tail: usize,
     silence: StereoSilence,
     region: RampedRegion,
     output: Output,
@@ -23,6 +24,10 @@ struct State {
 }
 
 impl Kernel<5> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -31,12 +36,15 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [input, first, last, poles, mix] = params.map(f64::from);
         let gain = drive::input_gain(input);
-        let controls = self.controls.update([gain, poles, mix]);
-        let gains = self.region.tune(&Bands::new(rate, first, last, poles));
+        let controls = self.controls.update_in(span, [gain, poles, mix]);
+        let gains = self
+            .region
+            .tune_in(span, &Bands::new(rate, first, last, poles));
         self.output.tune(rate);
-        for (l, r, step) in ramp::frames(left, right) {
+        for (l, r, step) in span.frames(left, right) {
             let quiet = self.silence.count_frame([*l, *r]);
             let dry = self.noise.high_gain_input(*l, *r);
             let [trim, depth, wet] = controls.at(step);

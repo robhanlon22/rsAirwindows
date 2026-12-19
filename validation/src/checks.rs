@@ -42,6 +42,56 @@ pub fn check_storage(desc: &Descriptor, measure: impl FnOnce(&mut dyn FnMut())) 
         }
         effect.reset();
     });
+    check_automation_prefix(desc, effect.as_mut(), params);
+}
+
+// An edit at sample four must leave samples zero through three intact.
+// Exercise every automatable control in the plug-in's own test executable.
+fn check_automation_prefix(
+    desc: &Descriptor,
+    effect: &mut dyn airwindows_dsp::Effect,
+    params: &mut [f32],
+) {
+    let setup = desc.setup_parameter();
+    for (i, param) in desc.params.iter().enumerate() {
+        if Some(i) == setup {
+            continue;
+        }
+        let Some(j) = (0..params.len()).find(|&j| j != i && Some(j) != setup) else {
+            return;
+        };
+        let opposite = |x: f32| f32::from(x < 0.5);
+        let mut render = |split: bool| {
+            effect.reset();
+            for (p, d) in params.iter_mut().zip(desc.params) {
+                *p = d.default;
+            }
+            effect.process(48000., params, &mut [0.125; 8], &mut [-0.03; 8]);
+            params[i] = opposite(param.default);
+            let mut left = [0.125; 8];
+            let mut right = [-0.03; 8];
+            if split {
+                effect.set_block_tail(4);
+                effect.process(48000., params, &mut left[..4], &mut right[..4]);
+                params[j] = opposite(params[j]);
+                effect.process(48000., params, &mut left[4..], &mut right[4..]);
+            } else {
+                effect.process(48000., params, &mut left, &mut right);
+            }
+            [left, right]
+        };
+        let whole = render(false);
+        let split = render(true);
+        for (a, b) in whole.iter().zip(split) {
+            for t in 0..4 {
+                assert!(
+                    (a[t] - b[t]).abs() <= 1e-6,
+                    "{} future control {j} changed frame {t} of control {i}",
+                    desc.name
+                );
+            }
+        }
+    }
 }
 
 /// Excite the ConsoleX output high-pass, close the fader, and check

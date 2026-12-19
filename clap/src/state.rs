@@ -21,9 +21,16 @@ fn header(desc: &Metadata) -> [u8; 16] {
 }
 
 fn save(desc: &Metadata, bank: &Bank, mut out: impl Write) -> io::Result<()> {
+    // A host stream can run arbitrary work between successive writes.
+    let mut snapshot = vec![[0; 4]; desc.params.len() + 1];
+    bank.revision.read(|| {
+        for (i, word) in snapshot.iter_mut().enumerate() {
+            *word = bank.get(i).to_le_bytes();
+        }
+    });
     out.write_all(&header(desc))?;
-    for i in 0..=desc.params.len() {
-        out.write_all(&bank.get(i).to_le_bytes())?;
+    for word in snapshot {
+        out.write_all(&word)?;
     }
     Ok(())
 }
@@ -48,8 +55,9 @@ fn load(desc: &Metadata, spare: &Bank, mut input: impl Read) -> io::Result<()> {
             ));
         }
         // A failed read leaves the unpublished scratch bank available to reuse.
-        spare.set(i, x);
+        spare.stage(i, x);
     }
+    spare.commit();
     Ok(())
 }
 
@@ -78,5 +86,67 @@ impl PluginStateImpl for Main<'_> {
             params.rescan(&self.host, ParamRescanFlags::VALUES);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airwindows_validation::fixtures::RAMP;
+
+    #[test]
+    fn a_save_uses_one_complete_set_even_if_the_stream_renders_audio() {
+        let bank = Bank::new(&RAMP);
+        let mut before = Vec::new();
+        save(&RAMP, &bank, &mut before).unwrap();
+        let mut stream = Interleaved {
+            bank: &bank,
+            bytes: Vec::new(),
+        };
+        save(&RAMP, &bank, &mut stream).unwrap();
+        assert_eq!(stream.bytes, before);
+        assert_eq!(bank.get(0), 0.25);
+        assert_eq!(bank.get(1), 0.75);
+        assert_eq!(bank.get(3), 1.);
+    }
+
+    struct Interleaved<'a> {
+        bank: &'a Bank,
+        bytes: Vec<u8>,
+    }
+    impl Write for Interleaved<'_> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.bytes.extend_from_slice(bytes);
+            if self.bytes.len() == 20 {
+                self.bank.stage(0, 0.25);
+                self.bank.stage(1, 0.75);
+                self.bank.stage(3, 1.);
+                self.bank.commit();
+            }
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn canceled_changes_never_reach_the_host_or_state_stream() {
+        let bank = Bank::new(&RAMP);
+        let mut before = Vec::new();
+        save(&RAMP, &bank, &mut before).unwrap();
+        for (id, temporary, final_value) in [(0, 0., 0.5), (3, 1., 0.)] {
+            bank.stage(id, temporary);
+            assert_eq!(bank.get(id), final_value);
+            let mut saved = Vec::new();
+            save(&RAMP, &bank, &mut saved).unwrap();
+            assert_eq!(saved, before);
+            bank.stage(id, final_value);
+        }
+        bank.commit();
+        let mut saved = Vec::new();
+        save(&RAMP, &bank, &mut saved).unwrap();
+        assert_eq!(saved, before);
     }
 }

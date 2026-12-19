@@ -13,6 +13,7 @@ airwindows_dsp::plugin!(mono, State, metadata::METADATA);
 
 #[derive(Debug)]
 struct State {
+    block_tail: usize,
     fader: LinearControl,
     fpd: u32,
 }
@@ -20,6 +21,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            block_tail: 0,
             fader: LinearControl::default(),
             fpd: 123456789,
         }
@@ -27,6 +29,10 @@ impl Default for State {
 }
 
 impl MonoKernel<1> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn render_mono(
         &mut self,
         _precision: Precision,
@@ -34,8 +40,9 @@ impl MonoKernel<1> for State {
         params: &[f32; 1],
         samples: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, samples.len());
         self.fader.set(f64::from(params[0]) * 2.0);
-        for (sample, ramp) in ramp::mono_frames(samples) {
+        for (sample, ramp) in span.mono_frames(samples) {
             let input = noise::denormal(*sample, self.fpd);
             let gain = self.fader.gain(ramp) * 0.763932022500211;
             let mut output = curve::scaled_encode(input * gain);

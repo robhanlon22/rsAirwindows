@@ -107,6 +107,7 @@ impl Split {
 
 #[derive(Debug, Default)]
 struct State {
+    block_tail: usize,
     previous: Option<Settings>,
     split: Split,
     output: drive::OutputStage,
@@ -114,6 +115,10 @@ struct State {
 }
 
 impl Kernel<6> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -122,11 +127,12 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let target = Settings::new(params, math::scale(rate));
-        let previous = self.previous.replace(target).unwrap_or(target);
+        let previous = span.retarget(&mut self.previous, target, Settings::interpolate);
         let fixed_trim = (previous.cutoff == target.cutoff).then(|| target.trim());
         let tuning = self.output.prepare(rate, (15500.0, 0.935), 1.0);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        for (l, r, ramp) in span.frames(left, right) {
             let input = self.noise.high_gain_input(*l, *r);
             let settings = previous.interpolate(target, ramp);
             let trim = fixed_trim.unwrap_or_else(|| settings.trim());

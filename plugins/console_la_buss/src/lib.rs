@@ -11,6 +11,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
+    block_tail: usize,
     noise: noise::Stereo,
     previous: [f64; 2],
     sub: bass::Filter<3>,
@@ -36,6 +37,10 @@ impl State {
 }
 
 impl Kernel<1> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -44,11 +49,12 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let scale = math::scale(sample_rate);
         self.gain.set(f64::from(params[0].sqrt()));
         let threshold = 0.718 / scale;
         let trim = 0.0011 / scale;
-        for (l, r, ramp) in ramp::frames(left, right) {
+        for (l, r, ramp) in span.frames(left, right) {
             let input = self.noise.input(*l, *r);
             let gain = self.gain.at(ramp);
             let input = self.sub.subtract(input, trim);

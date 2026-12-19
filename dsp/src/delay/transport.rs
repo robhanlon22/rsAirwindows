@@ -105,6 +105,9 @@ impl HeadFilter {
 #[derive(Debug)]
 pub struct Track {
     samples: Box<[f64]>,
+    // Retreat always writes 0, LENGTH-1, LENGTH-2, ... even at variable
+    // speed. A count invalidates both tracks without clearing 1.4 MB at stop.
+    written: usize,
     previous: f64,
     position: f64,
     record: HeadFilter,
@@ -115,6 +118,7 @@ impl Default for Track {
     fn default() -> Self {
         Self {
             samples: vec![0.0; LENGTH].into_boxed_slice(),
+            written: 0,
             previous: 0.0,
             position: 0.0,
             record: Default::default(),
@@ -125,7 +129,7 @@ impl Default for Track {
 
 impl Track {
     fn reset(&mut self) {
-        self.samples.fill(0.0);
+        self.written = 0;
         self.previous = 0.0;
         self.position = 0.0;
         self.record = Default::default();
@@ -137,7 +141,9 @@ impl Track {
     pub fn write(&mut self, input: f64, speed: f64, tuning: &Tuning) {
         let next = self.record.filter(input, tuning.record);
         let increment = (next - self.previous) / speed;
-        for slot in retreat(&mut self.position, speed, LENGTH) {
+        let slots = retreat(&mut self.position, speed, LENGTH);
+        self.written = (self.written + slots.len()).min(LENGTH);
+        for slot in slots {
             self.samples[slot] = self.previous;
             self.previous += increment;
         }
@@ -145,10 +151,43 @@ impl Track {
     }
 
     pub fn read(&self, distance: f64) -> f64 {
-        self.samples[behind(self.position, distance, LENGTH) as usize]
+        let slot = behind(self.position, distance, LENGTH) as usize;
+        if self.written != 0 && (slot == 0 || slot > LENGTH - self.written) {
+            self.samples[slot]
+        } else {
+            0.
+        }
     }
 
     fn play(&mut self, input: f64, tuning: &Tuning) -> f64 {
         self.playback.filter(input, tuning.playback)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_hides_old_audio_through_a_full_revolution_and_fractional_crossings() {
+        let mut track = Track::default();
+        let tuning = Tuning::new(0.75, 0.25);
+        for _ in 0..2 {
+            track.samples.fill(f64::NAN);
+            track.reset();
+            assert_eq!(track.read(0.), 0.);
+            assert_eq!(track.read(1.), 0.);
+            for i in 0..200 {
+                let speed = [0.1, 1.25, 3., 2_000.25][i % 4];
+                track.write(0.5, speed, &tuning);
+                for tap in [0., 0.25, 0.99, 1., 64.5, LENGTH as f64 - 1., track.position] {
+                    let slot = behind(track.position, tap, LENGTH) as usize;
+                    let stored = track.samples[slot];
+                    assert_eq!(track.read(tap), if stored.is_nan() { 0. } else { stored });
+                }
+            }
+            assert_eq!(track.written, LENGTH);
+            assert!(track.samples.iter().all(|x| x.is_finite()));
+        }
     }
 }

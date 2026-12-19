@@ -4,6 +4,7 @@
 #[derive(Debug, Clone, Copy)]
 pub struct Ramp {
     remaining: f64,
+    pub(crate) partial_end: bool,
 }
 
 impl Ramp {
@@ -31,25 +32,87 @@ impl Ramp {
     }
 }
 
+/// The portion of a host callback covered by the next render. A control
+/// starts at its last rendered value and reaches the target on the last
+/// sample of the callback, even if a later edit splits the slice again.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Span {
+    tail: usize,
+    total: usize,
+}
+
+impl Span {
+    pub fn take(tail: &mut usize, len: usize) -> Self {
+        Self::new(std::mem::take(tail), len)
+    }
+
+    fn new(tail: usize, len: usize) -> Self {
+        Self {
+            tail,
+            total: len.saturating_add(tail).max(1),
+        }
+    }
+
+    fn step(self, index: usize) -> Ramp {
+        Ramp {
+            remaining: index.saturating_add(self.tail) as f64 / self.total as f64,
+            partial_end: index == 0 && self.tail != 0,
+        }
+    }
+
+    /// The last sample to retain as the starting point for the next segment.
+    pub fn partial_end(self) -> Option<Ramp> {
+        (self.tail != 0).then(|| self.step(0))
+    }
+
+    /// Commit the position actually reached, keeping both endpoints available
+    /// to the rendering loop. A first block starts at the loaded setting.
+    pub fn retarget<T: Copy>(
+        self,
+        previous: &mut Option<T>,
+        target: T,
+        interpolate: impl FnOnce(T, T, Ramp) -> T,
+    ) -> T {
+        let start = previous.unwrap_or(target);
+        *previous = Some(
+            self.partial_end()
+                .map_or(target, |r| interpolate(start, target, r)),
+        );
+        start
+    }
+
+    #[inline]
+    pub fn frames<'a>(
+        self,
+        left: &'a mut [f64],
+        right: &'a mut [f64],
+    ) -> impl Iterator<Item = (&'a mut f64, &'a mut f64, Ramp)> {
+        self.mono_frames(left)
+            .zip(right)
+            .map(|((l, ramp), r)| (l, r, ramp))
+    }
+
+    #[inline]
+    pub fn mono_frames(self, samples: &mut [f64]) -> impl Iterator<Item = (&mut f64, Ramp)> {
+        let len = samples.len();
+        samples
+            .iter_mut()
+            .zip((0..len).rev().map(move |index| self.step(index)))
+    }
+}
+
 #[inline]
 pub fn frames<'a>(
     left: &'a mut [f64],
     right: &'a mut [f64],
 ) -> impl Iterator<Item = (&'a mut f64, &'a mut f64, Ramp)> {
-    mono_frames(left)
-        .zip(right)
-        .map(|((l, ramp), r)| (l, r, ramp))
+    Span::new(0, left.len()).frames(left, right)
 }
 
 /// Interpolate over one channel, taking the first step on its first sample.
 #[inline]
 pub fn mono_frames(samples: &mut [f64]) -> impl Iterator<Item = (&mut f64, Ramp)> {
-    let len = samples.len();
-    samples
-        .iter_mut()
-        .zip((0..len).rev().map(move |index| Ramp {
-            remaining: index as f64 / len as f64,
-        }))
+    Span::new(0, samples.len()).mono_frames(samples)
 }
 
 /// The most recent block targets. The first call supplies both endpoints
@@ -59,7 +122,13 @@ pub struct Targets<const N: usize>(Option<[f64; N]>);
 
 impl<const N: usize> Targets<N> {
     pub fn update(&mut self, target: [f64; N]) -> Block<N> {
-        let start = self.0.replace(target).unwrap_or(target);
+        self.update_in(Span::default(), target)
+    }
+
+    pub fn update_in(&mut self, span: Span, target: [f64; N]) -> Block<N> {
+        let start = span.retarget(&mut self.0, target, |a, b, r| {
+            std::array::from_fn(|i| r.between_or_hold(a[i], b[i]))
+        });
         Block { start, target }
     }
 }
@@ -164,7 +233,26 @@ impl Smoother {
 
 #[cfg(test)]
 mod tests {
-    use super::{Chase, Smoother, Targets, frames, mono_frames};
+    use super::{Chase, Smoother, Span, Targets, frames, mono_frames};
+
+    #[test]
+    fn a_later_edit_does_not_accelerate_an_earlier_ramp() {
+        let mut targets = Targets::default();
+        let _ = targets.update([0., 1.]);
+        let mut values = Vec::new();
+        for (frames, tail, target) in [(3, 5, [1., 1.]), (2, 3, [1., 0.]), (3, 0, [1., 1.])] {
+            let span = Span::new(tail, frames);
+            let block = targets.update_in(span, target);
+            for (_, r) in span.mono_frames(&mut vec![0.; frames]) {
+                values.push(block.at_or_hold(r));
+            }
+        }
+        assert_eq!(values.len(), 8);
+        for (i, [a, b]) in values.iter().copied().enumerate() {
+            assert_eq!(a, (i + 1) as f64 / 8.);
+            assert!((b - [1., 1., 1., 0.8, 0.6, 11. / 15., 13. / 15., 1.][i]).abs() < 1e-12);
+        }
+    }
 
     #[test]
     fn chase_keeps_the_speed_of_the_last_actual_move() {

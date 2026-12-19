@@ -176,6 +176,9 @@ impl RampedSection {
         drive: impl Fn(f64, &mut [f64; 3]),
     ) -> Frame {
         let coefficients = self.coefficients.at(ramp);
+        if ramp.partial_end {
+            self.coefficients.end = coefficients;
+        }
         self.section.retune(coefficients);
         std::array::from_fn(|i| {
             let mut driven = coefficients;

@@ -22,6 +22,7 @@ struct Settings {
 
 #[derive(Debug, Default)]
 struct State {
+    block_tail: usize,
     eq: guitar::Stack<9>,
     channels: [Channel; 2],
     speed: ramp::Targets<1>,
@@ -54,6 +55,10 @@ impl State {
     }
 }
 impl Kernel<10> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn reset(&mut self) {
         self.eq.clear();
         self.channels = Default::default();
@@ -69,6 +74,7 @@ impl Kernel<10> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let scale = math::scale(rate);
         let settings = Settings {
             gains: guitar::voicing(params),
@@ -91,8 +97,8 @@ impl Kernel<10> for State {
         for (channel, silent) in self.channels.iter_mut().zip(quiet) {
             channel.speaker.prepare(low, high, left.len(), silent);
         }
-        let speed = self.speed.update([step]);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        let speed = self.speed.update_in(span, [step]);
+        for (l, r, ramp) in span.frames(left, right) {
             let [step] = speed.at_or_hold(ramp);
             let input = self.noise.high_gain_input(*l, *r);
             let output = self.compress(input, step, &settings);

@@ -102,7 +102,7 @@ fn wet_bypass_cached_and_reset_paths_reuse_storage() -> Status {
         .collect();
     let activity = measure(|| {
         for bypass in [false, true] {
-            unit.controls.bypass.store(bypass, Relaxed);
+            unit.controls.current().bypass.store(bypass, Relaxed);
             assert_eq!(crate::schedule::submit(&unit, &events), 0);
             for _ in 0..2 {
                 assert_eq!(render_at(&unit, 0.0, MAX_CHANGES as u32 + 1), 0);
@@ -267,7 +267,10 @@ fn a_pending_offset_past_a_short_block_does_not_pull_input() -> Status {
     assert_eq!(PULLS.get(), 0);
     assert_eq!(render_at(&unit, 0.0, 8), 0);
     assert_eq!(PULLS.get(), 1);
-    assert_eq!(f32::from_bits(unit.controls.params[0].load(Relaxed)), 0.5);
+    assert_eq!(
+        f32::from_bits(unit.controls.current().params[0].load(Relaxed)),
+        0.5
+    );
     Ok(())
 }
 
@@ -285,21 +288,30 @@ fn rejected_pulls_retire_only_their_own_schedule() -> Status {
     );
     assert_eq!(PULLS.get(), 0);
     assert_eq!(render_at(&unit, 0.0, 4), 0);
-    assert_eq!(f32::from_bits(unit.controls.params[0].load(Relaxed)), 0.25);
+    assert_eq!(
+        f32::from_bits(unit.controls.current().params[0].load(Relaxed)),
+        0.25
+    );
     unit.controls.schedule(std::iter::once((0, 7, 0.75)))?;
     assert_eq!(
         render_bus(&unit, 1, 4.0, 8),
         au::kAudioUnitErr_InvalidElement
     );
     assert_eq!(render_at(&unit, 4.0, 4), 0);
-    assert_eq!(f32::from_bits(unit.controls.params[0].load(Relaxed)), 0.25);
+    assert_eq!(
+        f32::from_bits(unit.controls.current().params[0].load(Relaxed)),
+        0.25
+    );
     unit.controls.queue(0, 1, 0.375)?;
     unit.controls.schedule(std::iter::once((0, 7, 0.75)))?;
     let busy = unit.setup.borrow_mut();
     assert_eq!(render_at(&unit, 8., 8), BUSY);
     drop(busy);
     assert_eq!(render_at(&unit, 16., 4), 0);
-    assert_eq!(f32::from_bits(unit.controls.params[0].load(Relaxed)), 0.375);
+    assert_eq!(
+        f32::from_bits(unit.controls.current().params[0].load(Relaxed)),
+        0.375
+    );
     unit.controls.schedule(std::iter::once((0, 7, 0.75)))?;
     assert_eq!(
         render_at(&unit, 20., u32::MAX),
@@ -349,7 +361,7 @@ fn repeated_pull_keeps_private_audio_and_defers_new_automation() -> Status {
     render(&mut kernel, &mut second, &START)?;
     assert_eq!(samples.as_slice(), expected);
     assert_eq!(PULLS.get(), 2);
-    let gain = || f32::from_bits(unit.controls.params[0].load(Relaxed));
+    let gain = || f32::from_bits(unit.controls.current().params[0].load(Relaxed));
     assert_eq!(gain(), 0.5);
 
     let next = AudioTimeStamp {
@@ -472,7 +484,7 @@ fn scheduled_batch_belongs_only_to_the_notified_render() -> Status {
         *unit.setup.borrow_mut() = config;
         unit.initialize()?;
         let pull = |sample_time, frames| render_at(unit, sample_time, frames);
-        let gain = || f32::from_bits(unit.controls.params[0].load(Relaxed));
+        let gain = || f32::from_bits(unit.controls.current().params[0].load(Relaxed));
         EVENTS.set(Some(0.75));
         assert_eq!(pull(0.0, 8), 0);
         assert_eq!(RESULT.get(), 0);
@@ -543,4 +555,69 @@ fn a_processor_panic_still_pairs_the_pre_and_post_notifications() -> Status {
         assert_eq!(PULLS.get(), 1);
         Ok(())
     })
+}
+
+#[test]
+fn a_callback_requires_input_storage_even_when_the_host_provides_the_output() {
+    for input in [false, true] {
+        for output in [false, true] {
+            let (unit, _, mut config) = setup();
+            config.allocate = [input, output];
+            let mut kernel = Kernel::allocate(unit.desc, 8, 44100., config.allocate);
+            assert_eq!(kernel.input[0].len(), if input || output { 8 } else { 0 });
+            assert_eq!(kernel.output[1].len(), 8);
+            let mut storage = [[0f32; 8]; 2];
+            let mut list = buffers();
+            for (buf, channel) in list.buffers.iter_mut().zip(&mut storage) {
+                buf.mData = channel.as_mut_ptr().cast();
+                buf.mDataByteSize = size_of_val(channel) as u32;
+            }
+            let result = Request {
+                time: NonNull::from(&START),
+                data: NonNull::from(&mut list).cast(),
+                frames: 8,
+                channels: 2,
+            }
+            .run(
+                &unit,
+                &config,
+                &mut kernel,
+                &mut Flags::empty(),
+                Operation::Render(0),
+            );
+            assert_eq!(
+                result,
+                if input {
+                    Ok(())
+                } else {
+                    Err(au::kAudioUnitErr_InvalidPropertyValue)
+                }
+            );
+            assert_eq!(PULLS.get(), u32::from(input));
+        }
+    }
+}
+
+#[test]
+fn a_rejected_short_slice_preserves_valid_direct_changes_only() -> Status {
+    let (unit, _, config) = setup();
+    *unit.setup.borrow_mut() = config;
+    unit.initialize()?;
+    for (offset, value) in [(1, 0.25), (7, 0.75)] {
+        assert_eq!(crate::set_parameter(&unit, 0, 0, 0, value, offset), 0);
+    }
+    unit.controls
+        .schedule([(0, 2, 0.375), (0, 6, 1.)].into_iter())?;
+    assert_eq!(
+        render_at(&unit, 0., 4),
+        au::kAudioUnitErr_InvalidParameterValue
+    );
+    assert_eq!(PULLS.get(), 0);
+    assert_eq!(render_at(&unit, 0., 4), 0);
+    assert_eq!(PULLS.get(), 1);
+    assert_eq!(
+        f32::from_bits(unit.controls.current().params[0].load(Relaxed)),
+        0.25
+    );
+    Ok(())
 }

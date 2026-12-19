@@ -37,9 +37,16 @@ pub(crate) enum Cursor {
         index: i32,
         offset: usize,
         value: f64,
+        // Previous point offset + 1, including zero for the implicit point.
+        origin: usize,
+        start: f64,
+        continuous: bool,
+        lookahead: Option<(usize, f64)>,
     },
     Done,
 }
+
+pub(crate) type Track = (Cursor, Option<(u32, f64)>);
 
 // Retain a failed instance until the host resets or deactivates it so that
 // a failure cannot free its buffers on the render thread.
@@ -55,7 +62,7 @@ pub(crate) struct Engine {
     pub(crate) precision: Precision,
     pub(crate) buses: Option<Buses>,
     params: Box<[f32]>,
-    pub(crate) cursors: Box<[Cursor]>,
+    pub(crate) cursors: Box<[Track]>,
     pub(crate) left: Vec<f64>,
     pub(crate) right: Vec<f64>,
     delay: DryDelay,
@@ -74,7 +81,7 @@ impl Engine {
             precision: Precision::Single,
             buses: None,
             params: vec![0.0; desc.params.len()].into_boxed_slice(),
-            cursors: vec![Cursor::Start; desc.params.len() + 1].into_boxed_slice(),
+            cursors: vec![(Cursor::Start, None); desc.params.len() + 1].into_boxed_slice(),
             left: vec![],
             right: vec![],
             delay: DryDelay::default(),
@@ -154,7 +161,7 @@ impl Engine {
             let value = state.get(id as u32);
             if self.params[id] != value && self.wet_start != at {
                 // Flush once, before overwriting the first changed control.
-                if !self.render_wet(at) {
+                if !self.render_wet(at, frames) {
                     return false;
                 }
                 self.wet_start = at;
@@ -178,10 +185,10 @@ impl Engine {
         } else {
             self.delay.advance(left, right);
         }
-        segment.end < frames || self.render_wet(frames)
+        segment.end < frames || self.render_wet(frames, frames)
     }
 
-    fn render_wet(&mut self, end: usize) -> bool {
+    fn render_wet(&mut self, end: usize, frames: usize) -> bool {
         let Some(active) = &mut self.active else {
             return false;
         };
@@ -194,13 +201,18 @@ impl Engine {
         // Keep DSP history advancing even during bypass.
         // A failed render may have changed both buffers and the effect.
         // Stop it here and require a successful reset before using it again.
-        let result = catch_unwind(AssertUnwindSafe(|| match self.precision {
-            Precision::Single => {
-                active
-                    .effect
-                    .process_widened_f32(self.rate, &self.params, left, right);
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            if end < frames {
+                active.effect.set_block_tail(frames - end);
             }
-            Precision::Double => active.effect.process(self.rate, &self.params, left, right),
+            match self.precision {
+                Precision::Single => {
+                    active
+                        .effect
+                        .process_widened_f32(self.rate, &self.params, left, right);
+                }
+                Precision::Double => active.effect.process(self.rate, &self.params, left, right),
+            }
         }));
         if result.is_err() {
             active.failed = true;

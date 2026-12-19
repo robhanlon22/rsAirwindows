@@ -61,6 +61,7 @@ fn shape(sample: f64, power: f64) -> f64 {
 
 #[derive(Debug, Default)]
 pub struct Filter<R, const SMOOTH: bool> {
+    block_tail: usize,
     previous: Option<Settings>,
     ultrasonic: [Stereo; 2],
     resonant: MovingSection,
@@ -82,6 +83,10 @@ impl<R, const SMOOTH: bool> Filter<R, SMOOTH> {
 }
 
 impl<R: YResponse, const SMOOTH: bool> Kernel<6> for Filter<R, SMOOTH> {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     #[expect(
         clippy::approx_constant,
         reason = "Preserve the original rounded filter resonance"
@@ -94,11 +99,12 @@ impl<R: YResponse, const SMOOTH: bool> Kernel<6> for Filter<R, SMOOTH> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let target = Settings::new::<R>(rate, params);
-        let previous = self.previous.replace(target).unwrap_or(target);
+        let previous = span.retarget(&mut self.previous, target, Settings::interpolate);
         let wet = f64::from(params[5]);
         tune_pair(&mut self.ultrasonic, 20000.0 / rate, 0.7071);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        for (l, r, ramp) in span.frames(left, right) {
             let dry = self.noise.input(*l, *r);
             let settings = if SMOOTH {
                 previous.interpolate(target, ramp)

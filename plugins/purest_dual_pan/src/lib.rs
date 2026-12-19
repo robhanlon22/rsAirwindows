@@ -13,6 +13,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
+    block_tail: usize,
     controls: ramp::Targets<4>,
     noise: noise::Stereo,
 }
@@ -28,6 +29,10 @@ fn pan(sample: f64, volume: f64, position: f64) -> [f64; 2] {
 }
 
 impl Kernel<4> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -36,8 +41,9 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let controls = self.controls.update(params.map(f64::from));
-        for (l, r, step) in ramp::frames(left, right) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
+        let controls = self.controls.update_in(span, params.map(f64::from));
+        for (l, r, step) in span.frames(left, right) {
             let [a, b] = self.noise.input(*l, *r);
             let [vol_l, pan_l, vol_r, pan_r] = controls.at(step);
             let left = pan(a, vol_l, pan_l);

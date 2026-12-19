@@ -9,12 +9,17 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
+    block_tail: usize,
     lowpass: IsolatorBank,
     gains: Option<[f64; 2]>,
     noise: noise::Stereo,
 }
 
 impl Kernel<4> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -23,6 +28,7 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [frequency, resonance, high, low] = params.map(f64::from);
         let cutoff = (frequency.powf(2.0 * math::scale(sample_rate).sqrt()) * 0.4999).max(0.0005);
         let resonance = resonance.powf(2.0);
@@ -30,10 +36,12 @@ impl Kernel<4> for State {
         let next_high = high * (1.0 - resonance);
         let next_low = low * (1.0 - resonance);
         let target = [next_high, next_low];
-        let [start_high, start_low] = self.gains.replace(target).unwrap_or(target);
+        let [start_high, start_low] = span.retarget(&mut self.gains, target, |a, b, r| {
+            std::array::from_fn(|i| r.between_or_hold(a[i], b[i]))
+        });
         let bypass = frequency == 1.0 && next_high <= 0.0 && next_low >= 1.0;
 
-        for (l, r, ramp) in ramp::frames(left, right) {
+        for (l, r, ramp) in span.frames(left, right) {
             let dry = self.noise.input(*l, *r);
             // The crossover keeps tracking the input even at full bypass.
             let filtered = self.lowpass.filter(dry, ramp);

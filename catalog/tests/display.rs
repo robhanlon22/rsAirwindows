@@ -246,3 +246,51 @@ fn readouts_match_the_signal_path() {
         assert_eq!(d.display(i, parsed), value, "{name}");
     }
 }
+
+#[test]
+fn edits_round_trip_at_adjacent_processor_positions_and_keep_stored_clap_ranges() {
+    let prime = lookup("PrimeFIR");
+    for x in [0.5_f32.next_down(), 0.5, 0.5_f32.next_up()] {
+        let text = prime.display(2, f64::from(x));
+        assert_eq!(prime.parse_display(2, &text).unwrap() as f32, x);
+    }
+    let fracture = lookup("Fracture");
+    assert_eq!(fracture.display(1, 0.), "1");
+    assert_eq!(fracture.unit(1), "π");
+    assert_eq!(fracture.parse_display(1, "1 π"), Some(0.));
+    assert_eq!(fracture.display(1, 1.), "3.999");
+    let colors = lookup("BussColors4");
+    for index in [1, 2] {
+        let p = &colors.params[index];
+        assert_eq!(p.host_value(0.), -18.);
+        assert_eq!(p.host_value(1.), 18.);
+        assert_eq!(colors.display(index, 1.), "25.7143");
+        assert_eq!(p.normalize_host_value(9.), Some(0.75));
+        assert!((p.plain(0.75) - 90. / 7.).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn routing_and_delay_tail_bounds_follow_the_rate() {
+    for rate in [44100., 48000., 88200., 96000., 176400., 192000.] {
+        for name in [
+            "BitDualPan",
+            "BitShiftPan",
+            "BitShiftGain",
+            "Flipity",
+            "LeftoMono",
+            "RightoMono",
+        ] {
+            assert_eq!(lookup(name).tail_at(rate), Some(0), "{name}");
+        }
+        assert_eq!(
+            lookup("SampleDelay").tail_at(rate),
+            Some(rate as u32 / 10 + 11)
+        );
+        assert_eq!(
+            lookup("SampleUndelay").tail_at(rate),
+            Some(rate as u32 / 10 + 101)
+        );
+        assert_eq!(lookup("SoftClock3").tail_at(rate), None);
+    }
+}

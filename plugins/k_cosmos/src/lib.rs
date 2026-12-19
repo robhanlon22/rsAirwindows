@@ -179,6 +179,7 @@ impl Room {
 
 #[derive(Debug, Default)]
 struct State {
+    block_tail: usize,
     room: Room,
     clock: Accumulator,
     previous: Frame,
@@ -187,6 +188,10 @@ struct State {
 }
 
 impl Kernel<6> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn reset(&mut self) {
         self.room.reset();
         self.clock = Accumulator::default();
@@ -203,6 +208,7 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let &[regen, derez, tone, early, predelay, wet] = params;
         let scale = math::scale(rate);
         let stepped = f64::from(derez) > 0.9999;
@@ -219,7 +225,7 @@ impl Kernel<6> for State {
             desired / (2.0 / scale.powf(0.5 - remainder))
         }
         .clamp(0.0005, 1.0);
-        let previous = self.step.replace(target).unwrap_or(target);
+        let previous = span.retarget(&mut self.step, target, |a, b, r| r.between_or_hold(a, b));
         let block = Block {
             predelay: Predelay::length(predelay, &Clock::legacy(target)),
             filter: Filter::new(tone),
@@ -229,7 +235,7 @@ impl Kernel<6> for State {
         };
         let wet = f64::from(wet);
         let start = self.room.predelay.begin_block(left.len());
-        for (i, (l, r, ramp)) in ramp::frames(left, right).enumerate() {
+        for (i, (l, r, ramp)) in span.frames(left, right).enumerate() {
             let dry = self.noise.input(*l, *r);
             let step = ramp.between_or_hold(previous, target);
             let pair = [dry[0] + self.previous[0], dry[1] + self.previous[1]];

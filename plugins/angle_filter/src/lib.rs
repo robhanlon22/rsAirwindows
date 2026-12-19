@@ -11,6 +11,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
+    block_tail: usize,
     depth: StereoDepth<32>,
     controls: ramp::Targets<3>,
     poles: [[Pole; 2]; 32],
@@ -18,6 +19,10 @@ struct State {
 }
 
 impl Kernel<4> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -26,16 +31,17 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [frequency, hardness, resonance, poles] = params.map(f64::from);
         let cutoff = frequency.powf(math::scale(rate) + 2.0);
         let controls = self
             .controls
-            .update([cutoff, hardness, (cutoff + resonance).min(1.0)]);
+            .update_in(span, [cutoff, hardness, (cutoff + resonance).min(1.0)]);
         let count = (poles * 32.0).ceil() as usize;
         let stages = self
             .depth
             .active(&mut self.poles, count, [left, right], Pole::attenuate);
-        for (l, r, step) in ramp::frames(left, right) {
+        for (l, r, step) in span.frames(left, right) {
             let mut frame = self.noise.input(*l, *r);
             let [base, hardness, resonance] = controls.at(step);
             // Keep modulation within the range of a full-scale input.

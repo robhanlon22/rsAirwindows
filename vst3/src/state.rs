@@ -5,7 +5,7 @@ mod presets;
 pub(crate) use presets::{ActivePreset, Presets};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use airwindows_dsp::Metadata;
+use airwindows_dsp::{Metadata, presets::Revision};
 use vst3::ComRef;
 use vst3::Steinberg::{
     IBStream, IBStreamTrait, TUID, kInvalidArgument, kResultFalse, kResultOk, tresult,
@@ -18,10 +18,31 @@ const MAGIC: &[u8; 4] = b"rsV1";
 const COUNT_OFFSET: usize = MAGIC.len() + size_of::<TUID>();
 const HEADER_LEN: usize = COUNT_OFFSET + size_of::<u32>();
 
-// Keep ownership and the Float32 value in one atomic word. A queued echo
-// of an earlier edit must not race a newer UI message and undo compensation.
-// Only the low 32 bits belong to the saved state format.
-const AWAITING_ECHO: u64 = 1 << 32;
+// Keep the previous queue endpoint at host precision for the implicit point
+// at -1. Valid values are nonnegative, so the sign bit can tag pending setup
+// messages without racing the queue. Session files still store kernel f32s.
+const AWAITING_ECHO: u64 = 1 << 63;
+
+// VST3 divides [0,1] into equal-width bins. The kernel's selector (including
+// old presets) can use different thresholds and even narrow, uneven bins.
+pub(crate) fn choice(steps: usize, value: f64) -> usize {
+    ((value * (steps + 1) as f64) as usize).min(steps)
+}
+
+pub(crate) fn from_kernel(desc: &Metadata, index: usize, value: f64) -> f64 {
+    desc.menu_index(index, value)
+        .map_or(value, |i| i as f64 / desc.menu_steps(index) as f64)
+}
+
+pub(crate) fn to_kernel(desc: &Metadata, index: usize, value: f64) -> f64 {
+    let steps = desc.menu_steps(index);
+    if steps == 0 {
+        value
+    } else {
+        desc.menu_value(index, choice(steps, value))
+            .unwrap_or_default()
+    }
+}
 
 /// One normalized value per parameter followed by bypass. The host may
 /// request a snapshot concurrently with processing, so neither path borrows
@@ -29,6 +50,7 @@ const AWAITING_ECHO: u64 = 1 << 32;
 pub(crate) struct State {
     pub(crate) desc: &'static Metadata,
     values: Box<[AtomicU64]>,
+    pub(crate) revision: Revision,
 }
 
 impl State {
@@ -36,10 +58,15 @@ impl State {
         let values = desc
             .params
             .iter()
-            .map(|p| AtomicU64::new(u64::from(p.default.to_bits())))
+            .enumerate()
+            .map(|(i, p)| AtomicU64::new(from_kernel(desc, i, f64::from(p.default)).to_bits()))
             .chain(std::iter::once(AtomicU64::new(0)))
             .collect();
-        Self { desc, values }
+        Self {
+            desc,
+            values,
+            revision: Revision::default(),
+        }
     }
 
     pub(crate) fn latency(&self, rate: f64) -> u32 {
@@ -54,10 +81,27 @@ impl State {
         self.desc.params.len() as u32
     }
 
+    pub(crate) fn normalized(&self, id: u32) -> f64 {
+        self.values.get(id as usize).map_or(0., |v| {
+            f64::from_bits(v.load(Ordering::Relaxed) & !AWAITING_ECHO)
+        })
+    }
+
     pub(crate) fn get(&self, id: u32) -> f32 {
-        self.values
-            .get(id as usize)
-            .map_or(0.0, |v| f32::from_bits(v.load(Ordering::Relaxed) as u32))
+        to_kernel(self.desc, id as usize, self.normalized(id)) as f32
+    }
+
+    fn canonical(&self, id: u32, value: f64) -> f64 {
+        let steps = if id == self.bypass_id() {
+            1
+        } else {
+            self.desc.menu_steps(id as usize)
+        };
+        if steps == 0 {
+            value.clamp(0., 1.).abs()
+        } else {
+            choice(steps, value) as f64 / steps as f64
+        }
     }
 
     pub(crate) fn set(&self, id: u32, value: f64) -> tresult {
@@ -67,12 +111,7 @@ impl State {
         if !value.is_finite() {
             return kInvalidArgument;
         }
-        let normalized = if id == self.bypass_id() {
-            f32::from(value >= 0.5)
-        } else {
-            value.clamp(0.0, 1.0) as f32
-        };
-        slot.store(u64::from(normalized.to_bits()), Ordering::Relaxed);
+        slot.store(self.canonical(id, value).to_bits(), Ordering::Relaxed);
         kResultOk
     }
 
@@ -83,7 +122,7 @@ impl State {
         if !(0.0..=1.0).contains(&value) {
             return kInvalidArgument;
         }
-        let bits = u64::from((value as f32).to_bits());
+        let bits = from_kernel(self.desc, index, value).to_bits();
         self.values[index].store(AWAITING_ECHO | bits, Ordering::Relaxed);
         kResultOk
     }
@@ -100,21 +139,11 @@ impl State {
     pub(crate) fn queue_setup(&self, index: usize, value: f64) {
         let slot = &self.values[index];
         let current = slot.load(Ordering::Relaxed);
-        let incoming = value.clamp(0.0, 1.0) as f32;
-        if current & AWAITING_ECHO != 0 {
-            let selected = f32::from_bits(current as u32);
-            if self.desc.menu_index(index, f64::from(selected))
-                != self.desc.menu_index(index, f64::from(incoming))
-            {
-                return;
-            }
+        let incoming = self.canonical(index as u32, value).to_bits();
+        if current & AWAITING_ECHO != 0 && current & !AWAITING_ECHO != incoming {
+            return;
         }
-        let _ = slot.compare_exchange(
-            current,
-            u64::from(incoming.to_bits()),
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-        );
+        let _ = slot.compare_exchange(current, incoming, Ordering::Relaxed, Ordering::Relaxed);
     }
 
     fn chunk_len(&self) -> usize {
@@ -133,9 +162,12 @@ impl State {
     fn encode(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(self.chunk_len());
         bytes.extend_from_slice(&self.header());
-        for value in &self.values {
-            bytes.extend_from_slice(&(value.load(Ordering::Relaxed) as u32).to_le_bytes());
-        }
+        self.revision.read(|| {
+            bytes.truncate(HEADER_LEN);
+            for i in 0..self.len() {
+                bytes.extend_from_slice(&self.get(i as u32).to_le_bytes());
+            }
+        });
         bytes
     }
 
@@ -153,9 +185,11 @@ impl State {
         if values.clone().any(|v| !(0.0..=1.0).contains(&v)) {
             return kResultFalse;
         }
-        for (id, value) in values.enumerate() {
-            self.set(id as u32, f64::from(value));
-        }
+        self.revision.publish(|| {
+            for (id, value) in values.enumerate() {
+                self.set(id as u32, from_kernel(self.desc, id, f64::from(value)));
+            }
+        });
         kResultOk
     }
 
@@ -227,6 +261,30 @@ fn transfer(
 mod tests {
     use super::*;
     use airwindows_catalog::CATALOG;
+
+    #[test]
+    fn old_chunks_preserve_the_selected_label_even_between_host_bins() {
+        for desc in CATALOG {
+            let state = State::new(desc);
+            for id in 0..desc.params.len() {
+                let Some(menu) = desc.menu(id) else {
+                    continue;
+                };
+                for j in 0..=menu.labels.len() {
+                    let raw = j as f32 / menu.labels.len() as f32;
+                    let mut chunk = state.encode();
+                    let offset = HEADER_LEN + id * 4;
+                    chunk[offset..offset + 4].copy_from_slice(&raw.to_le_bytes());
+                    assert_eq!(state.restore(&chunk), kResultOk);
+                    assert_eq!(menu.index(state.get(id as u32)), menu.index(raw));
+                    assert_eq!(
+                        state.normalized(id as u32),
+                        menu.index(raw) as f64 / (menu.labels.len() - 1) as f64
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn madoggy_restores_circuit_and_compensation_together() {

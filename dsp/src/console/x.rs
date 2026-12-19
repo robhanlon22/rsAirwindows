@@ -176,7 +176,7 @@ struct Faders {
 }
 
 impl Faders {
-    fn apply(&self, frame: [f64; 2], ramp: Ramp, trim: f64) -> [f64; 2] {
+    fn apply(&mut self, frame: [f64; 2], ramp: Ramp, trim: f64) -> [f64; 2] {
         self.pan.apply(frame, self.output.gain(ramp) * trim, ramp)
     }
 }

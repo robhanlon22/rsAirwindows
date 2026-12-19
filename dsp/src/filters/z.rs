@@ -44,6 +44,7 @@ impl Settings {
 
 #[derive(Debug, Default)]
 pub struct Filter<R> {
+    block_tail: usize,
     stages: [MovingSection; 4],
     depth: stages::DampedDepth<4, 2>,
     silence: stages::StereoSilence,
@@ -119,6 +120,10 @@ impl Output {
 }
 
 impl<R: Tuning> Kernel<4> for Filter<R> {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -127,15 +132,16 @@ impl<R: Tuning> Kernel<4> for Filter<R> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let control = f64::from(params[1]);
         let frequency = R::frequency(control, rate);
         let target = Settings::new::<R>(frequency, params);
-        let previous = self.previous.replace(target).unwrap_or(target);
+        let previous = span.retarget(&mut self.previous, target, Settings::interpolate);
         let clip = R::clip_factor(control);
         let trim = 0.1 + 3.712 * frequency;
         self.output.tune(rate);
         let monitor = self.silence.needs_scan([left, right]);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        for (l, r, ramp) in span.frames(left, right) {
             let quiet = if monitor {
                 self.silence.count_frame([*l, *r])
             } else {

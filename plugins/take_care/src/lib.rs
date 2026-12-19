@@ -191,6 +191,7 @@ impl Modulation {
 
 #[derive(Default)]
 struct State {
+    block_tail: usize,
     diffuser: Diffuser,
     modulation: Modulation,
     sampler: Resampler,
@@ -214,6 +215,10 @@ fn decode(clip: &mut Lookahead, input: f64) -> f64 {
 }
 
 impl Kernel<8> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn reset(&mut self) {
         self.diffuser.reset();
         self.modulation = Default::default();
@@ -231,18 +236,22 @@ impl Kernel<8> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let speed = f64::from(speed).powf(5.0) * 0.1;
         let random = f64::from(random).powf(3.0) * 0.99;
         let depth = f64::from(depth).powf(2.0) * 0.5;
         let regen = f64::from(regen) * 0.0625;
         let target = (f64::from(buffer).powf(3.0) * 32510.0 + 256.0) as u32;
         let mut clock = Clock::new(rate, Some(math::scale(sample_rate)));
-        let levels = self.levels.update([
-            clock.step,
-            f64::from(gain),
-            1.0 - (1.0 - f64::from(wet)).powf(2.0),
-        ]);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        let levels = self.levels.update_in(
+            span,
+            [
+                clock.step,
+                f64::from(gain),
+                1.0 - (1.0 - f64::from(wet)).powf(2.0),
+            ],
+        );
+        for (l, r, ramp) in span.frames(left, right) {
             let dry = self.noise.input(*l, *r);
             // The clock mode and interpolation trim belong to the block.
             // Only the rate itself follows the per-sample ramp.

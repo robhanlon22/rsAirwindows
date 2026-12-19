@@ -9,6 +9,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
+    block_tail: usize,
     controls: ramp::Targets<2>,
     position: f64,
     channels: [Channel; 2],
@@ -64,6 +65,10 @@ fn quantize_mu_law(input: f64, step: f64) -> f64 {
 }
 
 impl Kernel<3> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -72,12 +77,13 @@ impl Kernel<3> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [speed, bits, wet] = params.map(f64::from);
         let floor = 0.08 / math::scale(sample_rate);
         let frequency = (1.0 - speed).powf(3.0) * (0.6180339887498949 - floor) + floor;
         let resolution = (bits * 0.6180339887498949).powf(3.0) + MIN_STEP;
-        let controls = self.controls.update([frequency, resolution]);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        let controls = self.controls.update_in(span, [frequency, resolution]);
+        for (l, r, ramp) in span.frames(left, right) {
             let input = [*l, *r].map(noise::flush_tiny);
             let [frequency, resolution] = controls.at_or_hold(ramp);
             self.position += frequency;

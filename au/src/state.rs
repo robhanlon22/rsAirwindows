@@ -8,12 +8,16 @@ type Preset = CFDictionary<CFString, CFType>;
 
 pub(super) fn save(unit: &Plugin) -> Result<*mut Preset, i32> {
     let name = unit.preset_name.try_borrow().map_err(|_| BUSY)?;
-    let mut data = Vec::with_capacity(5 + unit.controls.params.len() * 4);
+    let bank = unit.controls.current();
+    let mut data = Vec::with_capacity(5 + bank.params.len() * 4);
     data.extend_from_slice(b"rs01");
-    data.push(u8::from(unit.controls.bypass.load(Relaxed)));
-    for value in &unit.controls.params {
-        data.extend(value.load(Relaxed).to_le_bytes());
-    }
+    bank.revision.read(|| {
+        data.truncate(4);
+        data.push(u8::from(bank.bypass.load(Relaxed)));
+        for value in &bank.params {
+            data.extend(value.load(Relaxed).to_le_bytes());
+        }
+    });
     let dict = Preset::from_slices(
         &[
             &CFString::from_str("version"),
@@ -81,7 +85,7 @@ fn decode(unit: &Plugin, dict: &Preset) -> Option<(String, Vec<u8>)> {
     };
     let props = dict.get(&CFString::from_str("data"))?;
     let data = props.downcast_ref::<CFData>()?;
-    if usize::try_from(data.length()).ok()? != 5 + unit.controls.params.len() * 4 {
+    if usize::try_from(data.length()).ok()? != 5 + unit.controls.current().params.len() * 4 {
         return None;
     }
     let data = data.to_vec();

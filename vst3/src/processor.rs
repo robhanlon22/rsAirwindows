@@ -22,7 +22,7 @@ use vst3::{Class, ComRef};
 
 use crate::{
     Role,
-    engine::{Buses, Cursor, Engine},
+    engine::{Buses, Cursor, Engine, Track},
     state::{Presets, State},
     wide,
 };
@@ -316,7 +316,7 @@ impl IAudioProcessorTrait for Processor {
         // SAFETY: The host lends at most one queue per parameter.
         let count = changes.map_or(0, |c| unsafe { c.getParameterCount() }.max(0) as usize);
         let count = count.min(engine.cursors.len());
-        engine.cursors[..count].fill(Cursor::Start);
+        engine.cursors[..count].fill((Cursor::Start, None));
         let mut queues = Queues {
             changes,
             last: None,
@@ -341,9 +341,9 @@ impl IAudioProcessorTrait for Processor {
         kResultOk
     }
 
-    // No per-effect finite tail guarantee, e.g. generators and feedback FX.
     unsafe fn getTailSamples(&self) -> u32 {
-        kInfiniteTail
+        let rate = f64::from_bits(self.sample_rate.load(Ordering::Relaxed));
+        self.desc.tail_at(rate).unwrap_or(kInfiniteTail)
     }
 }
 
@@ -376,12 +376,12 @@ impl<'call> Queues<'call> {
 
     /// Apply all points at this sample and find the next boundary. Each queue
     /// cursor advances monotonically, including duplicate sample offsets.
-    fn advance(&mut self, state: &State, cursors: &mut [Cursor], at: usize, n: usize) -> usize {
+    fn advance(&mut self, state: &State, cursors: &mut [Track], at: usize, n: usize) -> usize {
         let mut next = n;
-        for (index, cursor) in cursors.iter_mut().enumerate() {
-            *cursor = advance_queue(
+        for (index, track) in cursors.iter_mut().enumerate() {
+            *track = read_queue(
                 state,
-                *cursor,
+                track.0,
                 at,
                 n,
                 || self.get(index),
@@ -398,17 +398,66 @@ impl<'call> Queues<'call> {
                     (status == kResultOk).then_some((offset, value))
                 },
             );
-            if let Cursor::Pending { offset, .. } = *cursor {
-                next = next.min(offset);
+            if let Cursor::Pending {
+                offset,
+                start,
+                value,
+                continuous,
+                ..
+            } = track.0
+            {
+                next = next.min(if continuous && start != value {
+                    at + 1
+                } else {
+                    offset
+                });
             }
+        }
+        // Do all host calls before publishing. A state save from getPoint
+        // must see the last complete set and must never wait for itself.
+        if cursors.iter().any(|t| t.1.is_some()) {
+            state.revision.publish(|| {
+                for &(_, update) in cursors.iter() {
+                    apply(state, update);
+                }
+            });
         }
         next
     }
 }
 
-// Some effects smooth controls over the block or retune one delay per block.
-// Invalid automation must not split their render into additional blocks.
-fn advance_queue<Q>(
+fn apply(state: &State, update: Option<(u32, f64)>) {
+    if let Some((id, value)) = update {
+        if state.desc.setup_parameter() == Some(id as usize) {
+            state.queue_setup(id as usize, value);
+        } else {
+            state.set(id, value);
+        }
+    }
+}
+
+fn interpolate(cursor: Cursor, at: usize) -> Track {
+    let Cursor::Pending {
+        id,
+        start,
+        origin,
+        value,
+        offset,
+        continuous: true,
+        ..
+    } = cursor
+    else {
+        return (cursor, None);
+    };
+    let fraction = (at + 1 - origin) as f64 / (offset + 1 - origin) as f64;
+    (cursor, Some((id, start + (value - start) * fraction)))
+}
+
+// Consume every point at most once. Keep one extra continuous endpoint
+// to resolve duplicate offsets *before* interpolating toward the winner.
+// Discrete queues use sample-and-hold, including bypass. A setup change
+// applies to the entire callback, even when sent as a last-sample point.
+fn read_queue<Q>(
     state: &State,
     cursor: Cursor,
     at: usize,
@@ -416,66 +465,91 @@ fn advance_queue<Q>(
     borrow: impl FnOnce() -> Option<Q>,
     metadata: impl FnOnce(&Q) -> (u32, i32),
     mut point: impl FnMut(&Q, i32) -> Option<(i32, f64)>,
-) -> Cursor {
-    // A queue's identity and length are stable within one process call.
-    // Keep the value in host precision until it is time to apply it.
-    let (queue, id, points, first) = match cursor {
+) -> Track {
+    let (queue, id, points, first, mut current, mut future) = match cursor {
         Cursor::Start => {
             let Some(queue) = borrow() else {
-                return Cursor::Done;
+                return (Cursor::Done, None);
             };
             let (id, points) = metadata(&queue);
             if id as usize >= state.len() {
-                return Cursor::Done;
+                return (Cursor::Done, None);
             }
-            (queue, id, points, 0)
+            (Some(queue), id, points, 0, None, None)
         }
+        Cursor::Pending { offset, .. } if at < offset => return interpolate(cursor, at),
         Cursor::Pending {
             id,
             points,
             index,
             offset,
             value,
-        } if offset <= at => {
-            state.set(id, value);
-            if index + 1 == points {
-                return Cursor::Done;
+            lookahead,
+            ..
+        } => {
+            if index + 1 == points && lookahead.is_none() {
+                return (Cursor::Done, Some((id, value)));
             }
-            let Some(queue) = borrow() else {
-                return Cursor::Done;
-            };
-            (queue, id, points, index + 1)
+            (
+                borrow(),
+                id,
+                points,
+                index + 1,
+                Some((offset, value)),
+                lookahead,
+            )
         }
-        _ => return cursor,
+        Cursor::Done => return (Cursor::Done, None),
     };
-    // Some hosts deliver setup changes as a last-sample point. Apply
-    // the final valid choice to the whole block, never split the audio.
     let setup = state.desc.setup_parameter() == Some(id as usize);
-    let mut choice = None;
-    for index in first..points {
-        let Some((offset, value)) = point(&queue, index) else {
-            continue;
-        };
-        if value.is_finite() && (n == 0 || (0..n).contains(&(offset as usize))) {
-            if setup {
-                choice = Some(value);
-            } else if n > 0 && offset as usize > at {
-                return Cursor::Pending {
-                    id,
-                    points,
-                    index,
-                    offset: offset as usize,
-                    value,
-                };
+    let continuous = id != state.bypass_id() && state.desc.menu_steps(id as usize) == 0;
+    let mut last = first - 1;
+    let mut lookahead = None;
+    if let Some(queue) = queue {
+        for index in first..points {
+            last = index;
+            let Some((offset, value)) = point(&queue, index) else {
+                continue;
+            };
+            let offset = offset as usize;
+            if !value.is_finite() || (n > 0 && offset >= n) {
+                continue;
+            }
+            let value = value.clamp(0., 1.);
+            if setup || n == 0 || offset <= at {
+                current = Some((offset, value));
+            } else if future.is_some_and(|(end, _)| offset > end) {
+                lookahead = Some((offset, value));
+                break;
             } else {
-                state.set(id, value);
+                future = Some((offset, value));
+                if !continuous {
+                    break;
+                }
             }
         }
     }
-    if let Some(value) = choice {
-        state.queue_setup(id as usize, value);
+    let update = current.map(|(_, value)| (id, value));
+    let Some((offset, value)) = future else {
+        return (Cursor::Done, update);
+    };
+    let (origin, start) = current.map_or_else(|| (0, state.normalized(id)), |(i, v)| (i + 1, v));
+    let next = Cursor::Pending {
+        id,
+        points,
+        index: last,
+        offset,
+        value,
+        start,
+        origin,
+        continuous,
+        lookahead,
+    };
+    if current.is_none() {
+        interpolate(next, at)
+    } else {
+        (next, update)
     }
-    Cursor::Done
 }
 
 #[cfg(test)]
@@ -660,6 +734,20 @@ mod tests {
         }
     }
 
+    fn advance_queue<Q>(
+        state: &State,
+        cursor: Cursor,
+        at: usize,
+        n: usize,
+        borrow: impl FnOnce() -> Option<Q>,
+        metadata: impl FnOnce(&Q) -> (u32, i32),
+        point: impl FnMut(&Q, i32) -> Option<(i32, f64)>,
+    ) -> Cursor {
+        let (next, update) = read_queue(state, cursor, at, n, borrow, metadata, point);
+        apply(state, update);
+        next
+    }
+
     fn scan(
         state: &State,
         id: u32,
@@ -678,6 +766,44 @@ mod tests {
             |()| (id, count),
             |(), i| read(i),
         )
+    }
+
+    #[test]
+    fn continuous_queues_use_the_implicit_endpoint_and_the_last_duplicate() {
+        let desc = CATALOG.iter().find(|d| d.name == "EveryTrim").unwrap();
+        let state = State::new(desc);
+        let points = [
+            (2, 0.5),
+            (2, 0.875),
+            (3, 0.875),
+            (4, 0.125),
+            (5, f64::NAN),
+            (7, 0.5),
+        ];
+        let expected = [0.625, 0.75, 0.875, 0.875, 0.125, 0.25, 0.375, 0.5];
+        let mut cursor = Cursor::Start;
+        let mut reads = [0; 6];
+        let activity = allocation_counter::measure(|| {
+            for (at, x) in expected.into_iter().enumerate() {
+                cursor = scan(&state, 4, cursor, 6, at, 8, |i| {
+                    reads[i as usize] += 1;
+                    Some(points[i as usize])
+                });
+                assert_eq!(state.normalized(4), x);
+            }
+        });
+        assert_eq!(activity.count_total, 0);
+        assert_eq!(reads, [1; 6]);
+        assert!(matches!(cursor, Cursor::Done));
+        // Preserve more precision than the f32 value used in the DSP.
+        let initial = 0.5_f64.next_up().next_up();
+        state.set(4, initial);
+        scan(&state, 4, Cursor::Start, 1, 0, 2, |_| Some((1, 0.5)));
+        assert_eq!(state.normalized(4), 0.5_f64.next_up());
+        scan(&state, 4, Cursor::Start, 6, 0, 0, |i| {
+            Some(points[i as usize])
+        });
+        assert_eq!(state.normalized(4), 0.5);
     }
 
     #[test]
