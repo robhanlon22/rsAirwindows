@@ -1,7 +1,22 @@
 # rsAirwindows
 
-rsAirwindows is an independent Rust port of Chris Johnson’s [Airwindows](https://www.airwindows.com/).
-It includes all 567 effects from the [Mac catalog](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e)
+> [!IMPORTANT]
+> 🧪 **rsAirwindows is an experimental, independent Rust port.**
+>
+> **Chris Johnson is the creative genius behind Airwindows. All credit goes to him.**
+> Everything new and interesting about these plug-ins comes from Chris.
+> This repository is an exercise in porting his work to Rust.
+>
+> ❤️ **[Support Chris on Patreon](https://www.patreon.com/airwindows)**
+> to help him keep developing and sharing Airwindows.
+>
+> - 🌐 [Official site](https://www.airwindows.com/)
+> - 🎥 [YouTube](https://www.youtube.com/user/airwindows)
+> - 🦋 [Bluesky](https://bsky.app/profile/airwindows.com)
+> - 💻 [GitHub](https://github.com/airwindows)
+> - 🎵 [Bandcamp](https://airwindows.bandcamp.com/)
+
+rsAirwindows includes all 567 effects from the [Airwindows Mac catalog](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e)
 and [three variants](#fork-variants). Each effect is a separate plug-in that
 uses your host’s controls.
 
@@ -11,10 +26,6 @@ search by sound or control, compare defaults and build a selection.
 - **CLAP and VST3** on macOS, Windows and Linux
 - **Audio Units (AUv2)** on macOS
 - **Sample rates** from 44.1 to 192 kHz
-
-Chris designed the original effects and shares their source code freely.
-[Support Chris on Patreon](https://www.patreon.com/airwindows) or
-[watch his demos](https://www.youtube.com/user/airwindows).
 
 If you have a plug-in ZIP, follow the [installation instructions](INSTALL.txt).
 See the [release notes](CHANGELOG.md) for what’s included.
