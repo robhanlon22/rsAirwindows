@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 752 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 754 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
 Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122) and [PR #123](https://github.com/robhanlon22/rsAirwindows/pull/123). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
 | Upstream (U) | 455 | The failure mechanism appears in the inherited algorithm or implementation. |
-| Port (P) | 98 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
+| Port (P) | 100 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 156 | Intermediate revisions introduced 128 processor errors, 10 API errors, 3 host errors and 15 tooling errors. |
 | Intentional (I) | 43 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **709 defect families**. The 254 port findings span 149 processor changes, 24 shared API issues, 46 host integration issues and 35 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **711 defect families**. The 256 port findings span 150 processor changes, 24 shared API issues, 47 host integration issues and 35 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## Processing costs and verification in 0.3.0
 
@@ -20,13 +20,17 @@ The audit attributes **709 defect families**. The 254 port findings span 149 pro
 
 | ID and regression | Area | Reproduction and change |
 | --- | --- | --- |
-| [P094](https://github.com/robhanlon22/rsAirwindows/blob/91c476b83df3b6df3ff2c2e841a2f94c62ecfda6/dsp/src/resample/parallel.rs#L1458) | Activation | At 48 kHz, the first Acceleration instance in 0.2.0 kept over 1 MiB of tables for multiple ratios. Activate with only the required phases, filter directions and delay range. At the design rate omit the table. Generate the few phases at integer ratios directly. Uncommon rates and the reference constructor use one continuous window. The last instance releases the shared coefficients. |
+| [P094](https://github.com/robhanlon22/rsAirwindows/blob/fc9bc3624fa91c4d6f0aeccabd760cea9a1dacfd/dsp/src/resample/parallel.rs#L1505) | Activation | At 48 kHz, the first Acceleration instance in 0.2.0 kept over 1 MiB of tables for multiple ratios. Activate with only the required phases, filter directions and delay range. At the design rate omit the table. Generate the few phases at integer ratios directly. Uncommon rates and the reference constructor use one continuous window. The last instance releases the shared coefficients. |
 | [P095](https://github.com/robhanlon22/rsAirwindows/blob/59b0b1145bcfa588985cb56c9a7f9d261b87907e/dsp/src/ramp/continuous.rs#L431) | Repeated setup | At 48 kHz one edit per 32-frame block keeps smoothing active. Two design ticks can use identical controls in one host frame. Repeating the setup was costly on the consoles, equalizers and amplifiers. Group equal controls only where the first edit, ramp endpoints, detector states and noise draws stay in order. For moving console filters, take adjacent outputs from one history walk while preserving each sum. |
 | [P096](https://github.com/robhanlon22/rsAirwindows/blob/91c476b83df3b6df3ff2c2e841a2f94c62ecfda6/plugins/ad_clip8/src/lib.rs#L445) | Clipper histories | Sweep gain at 48 kHz with 32-frame blocks, then change clipping modes. The added phase banks repeated ADClip7 enhancement reads and duplicated host settings across ADClip8 and ADClip9 phases. Share adjacent reads and keep the incoming frame and gain until its matching output. Each clipper phase still has its own lookahead state. |
 | [P097](https://github.com/robhanlon22/rsAirwindows/blob/59b0b1145bcfa588985cb56c9a7f9d261b87907e/dsp/src/stages.rs#L1302) | Optimized tests | Running the optimized DSP tests on Apple Silicon could compare two evaluations of the same decay power differing by four ulps. Verify the release tick and channel exactly, with an eight-ulp tolerance for the gain alone. No processor arithmetic changed. |
 | [P098](https://github.com/robhanlon22/rsAirwindows/blob/91c476b83df3b6df3ff2c2e841a2f94c62ecfda6/plugins/to_tape9_mono/src/lib.rs#L89) | Tape transport | Run a mono tape effect on a stereo track and sweep Flutter. The port ran two identical conversion and transport schedules. Use one schedule for the pair. Keep audio, release and nonlinear state independent. Test with different signals on the two tracks through a history wrap. |
-| [D155](https://github.com/robhanlon22/rsAirwindows/blob/9df12144855e6f9d7d65b369ed35018d9917e809/packaging/src/bundle.rs#L239) | Release metadata | The draft advanced the workspace to 0.3.0 while INSTALL.txt still named 0.2.0. The package test caught this before merge. Update the heading and keep the bundle, adapter and installation versions in agreement. |
+| [P099](https://github.com/robhanlon22/rsAirwindows/blob/fc9bc3624fa91c4d6f0aeccabd760cea9a1dacfd/clap/src/tests.rs#L107) | Bypass memory | Activate with a 2,048-frame maximum. The port reserved another 32 KiB per instance to hold dry stereo audio, even with bypass off. Copy both inputs before writing either output. Use the host outputs for delayed dry samples, then overwrite the wet frames according to the bypass events. Test unequal channels and changes across block boundaries. |
+| [P100](https://github.com/robhanlon22/rsAirwindows/blob/fc9bc3624fa91c4d6f0aeccabd760cea9a1dacfd/dsp/src/sinc/automation.rs#L536) | Moving filter | Sweep the filter controls every 32 frames at 48 kHz. The port repeatedly fetched overlapping samples during coefficient transitions and advanced two unused ramps. Read four adjacent outputs together, keeping the per-frame tap weights and addition order. Use the single-frame path when the active tap set can change. Only the wet mix needs a separate ramp. |
+| [D155](https://github.com/robhanlon22/rsAirwindows/blob/9df12144855e6f9d7d65b369ed35018d9917e809/packaging/src/bundle.rs#L239) | Release metadata | The draft advanced the workspace to 0.3.0 while INSTALL.txt still named 0.2.0. After the heading changed, inspecting the packaged AU, CLAP and VST3 manifests exposed the previous Mac build number 2. Advance it to 3 and check both version fields alongside the Audio Component version and installation guide. |
 | [D156](https://github.com/robhanlon22/rsAirwindows/blob/91c476b83df3b6df3ff2c2e841a2f94c62ecfda6/dsp/src/console/m.rs#L260) | Master endpoint | At 96 kHz, moving the master to negative zero in a draft optimization changed the sign of zero on eight samples. The original interpolation includes both terms at the endpoint. Keep that calculation and compare the output bits. The change was caught before publication. |
+
+At 48 and 96 kHz, converters running at twice the host rate can share [four midpoint reads](https://github.com/robhanlon22/rsAirwindows/blob/fc9bc3624fa91c4d6f0aeccabd760cea9a1dacfd/dsp/src/resample/parallel.rs#L1847). Integer phases still add positive zero so the sign agrees with the original dot product. The shorter 64-frame return histories cover the 44.1 kHz filters, including their longer driven windows. Paths that need more history retain it.
 
 The [original stereo tape deck](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ToTape7/ToTape7.h#L78) reserved a 1,000-frame flutter ring. The port retained that capacity. With the supported 192 kHz limit, the [oldest interpolation neighbor](https://github.com/robhanlon22/rsAirwindows/blob/91c476b83df3b6df3ff2c2e841a2f94c62ecfda6/dsp/src/tape/transport.rs#L359) has age 436 even in a direct kernel. ToTape7 through ToTape9 and their mono versions use 512 slots per track. Standalone Flutter keeps its full range.
 

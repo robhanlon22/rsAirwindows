@@ -3,6 +3,7 @@
 ## 0.3.0 (unreleased)
 
 - Plug-ins prepare their conversion filters and delay buffers for the project sample rate when the host activates them. This reduces the memory used by the first instance and by additional instances.
+- CLAP uses less memory for bypass. With a maximum block size of 2,048 frames, each instance saves 32 KiB.
 - Reduced the CPU cost of sample-rate conversion, fast automation and long delay lines. The design rates, parameter mappings and reported delays from 0.2.0 are unchanged.
 
 ## 0.2.0
