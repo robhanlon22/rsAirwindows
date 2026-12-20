@@ -14,6 +14,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // The Mac reference uses Park-Miller. MatrixVerb and Reverb draw their
@@ -830,6 +831,29 @@ std::string referenceHeader(const char *name, bool upstream) {
     return std::string("AWREF1 ") + mode + (upstream ? " upstream " : " corrected ") + name + "\n";
 }
 
+// Replay the original driven filter on the sample grid for which
+// its nonlinear feedback was calibrated. Keep the entire dry history.
+struct DrivenClock : ParallelCorrection<4> {
+    using ParallelCorrection::ParallelCorrection;
+    template<class T, class S> void sample(T &fx, S **src, S **dst) {
+        double l = *src[0], r = *src[1];
+        Settings p{};
+        for (int j=0; j<4; ++j) p[j] = fx.getParameter(j);
+        if (capture(l,r,{l*(1.-p[3]),r*(1.-p[3])},p)) {
+            for(int j=0;j<3;++j) fx.setParameter(j, float(controls[j]));
+            fx.setParameter(3, 1.f);
+            double a, b;
+            double *x[2] = {&l,&r}, *y[2] = {&a,&b};
+            fx.processDoubleReplacing(x,y,1);
+            wet.push_back({a*controls[3],b*controls[3]});
+        }
+        double dl,dr;
+        output(l,r,dl,dr);
+        *dst[0] = S(l+dl);
+        *dst[1] = S(r+dr);
+    }
+};
+
 template <class T, uint32_t count, bool single = false>
 void render(const char *name, const char *signal, bool upstream, uint64_t mask = 0) {
     std::fprintf(stderr, "%s\n", name);
@@ -859,6 +883,14 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
     reference_random::reset(); // Make TapeDust independent of constructor calls.
     plugin->sampleRate = rate;
     if (upstream) mask = 0;
+    const std::string_view effect(name);
+    const bool design = !upstream && rate > 44100 &&
+        (effect=="XLowpass" || effect=="XBandpass" || effect=="XHighpass");
+    const bool driven = mask && (effect=="XLowpass" || effect=="XBandpass" ||
+        effect=="XHighpass" || effect=="XNotch" || effect=="ZLowpass" ||
+        effect=="ZBandpass" || effect=="ZHighpass" || effect=="ZNotch");
+    DrivenClock clock(rate);
+    if (design) plugin->sampleRate=44100;
     std::array<GainRamp, count> ramps{};
     std::array<float, count> targets{};
     for (uint32_t b = 0; b < blocks; b++) {
@@ -887,6 +919,19 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
             if constexpr (count > 0) {
                 if (mask) {
                     using Sample = std::remove_pointer_t<std::remove_pointer_t<decltype(src)>>;
+                    if constexpr (count==5) {
+                        if ((effect=="XRegion" || effect=="ZRegion") &&
+                            (ramps[3].first.target==0. || targets[3]==0.)) {
+                            for (int j : {2,3}) ramps[j].follow(targets[j], 0);
+                        }
+                    }
+                    if constexpr (count==4) {
+                        if (driven && ramps[1].first.target - targets[1] > 1./16.) {
+                            const double ceiling = double(targets[1]) + 1./16.;
+                            for(auto *r : {&ramps[1].first, &ramps[1].second})
+                                if (r->current > ceiling) r->follow(ceiling, 0);
+                        }
+                    }
                     for (uint32_t i = 0; i < frames; ++i) {
                         for (uint32_t j = 0; j < count; ++j) {
                             if (mask & (uint64_t(1) << j))
@@ -894,6 +939,12 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
                         }
                         Sample *a[] = {src[0] + i, src[1] + i};
                         Sample *b[] = {dst[0] + i, dst[1] + i};
+                        if constexpr (count==4 && !isAudioUnit<T>) {
+                            if (design) {
+                                clock.sample(*plugin,a,b);
+                                continue;
+                            }
+                        }
                         run(a, b, 1);
                     }
                     for (uint32_t j = 0; j < count; ++j)

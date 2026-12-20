@@ -10,6 +10,23 @@ use crate::{Kernel, Precision, clip, math, noise, stages};
 use history::{History, Levels};
 use std::marker::PhantomData;
 
+pub type Smoothed<T> = crate::ramp::Continuous<T, 4, 0b1111, Cutoff>;
+
+#[derive(Debug, Default)]
+pub struct Cutoff;
+
+impl crate::ramp::Retarget<4> for Cutoff {
+    fn retarget(gains: &mut crate::ramp::Gains<4>, old: &[f32; 4], new: &[f32; 4]) {
+        // A full-range cut after an impulse must not spend two milliseconds
+        // in the high-drive region. Keep at most 1/16 travel above a large
+        // downward edit. Ordinary sweeps keep both ramps uninterrupted.
+        if old[1] - new[1] > 0.0625 {
+            let top = f64::from(new[1]) + 0.0625;
+            gains.remap(1, |v| v.min(top));
+        }
+    }
+}
+
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Shape {
@@ -76,8 +93,21 @@ pub trait XTuning: Default + Send {
     fn tune(rate: f64, freq: f32, nuke: f32) -> (f64, Shape);
 }
 
+// At higher host rates a design tick can span two callbacks. Reuse
+// the trigonometry and state projection until tuning or depth changes.
+#[derive(Debug)]
+struct XSetup {
+    controls: (f64, f32, f32),
+    shape: Shape,
+    mixes: [f64; 4],
+    count: usize,
+    coeff: Coefficients,
+    radius: f64,
+}
+
 #[derive(Debug, Default)]
 pub struct XFilter<R> {
+    setup: Option<XSetup>,
     stages: [Direct; 5],
     depth: stages::Depth<5>,
     silence: Silence,
@@ -97,16 +127,39 @@ impl<R: XTuning> Kernel<4> for XFilter<R> {
     ) {
         let &[gain, freq, nuke, wet] = params;
         let gain = (f64::from(gain) + 0.5).powf(4.0);
-        let (frequency, shape) = R::tune(rate, freq, nuke);
-        let mixes = math::stage_mix::<4>(f64::from(nuke));
-        let coeff = self.history.prepare(
-            Tuning::new(R::MODE, frequency, super::REGION_Q),
-            Levels::x(&shape),
-            &mut self.stages,
-            &mixes,
-        );
-        let count = 1 + stages::count(&mixes);
-        let radius = coeff.pole_radius();
+        let controls = (rate, freq, nuke);
+        if self.setup.as_ref().is_some_and(|s| s.controls != controls) {
+            self.setup = None;
+        }
+        let setup = self.setup.get_or_insert_with(|| {
+            // Gain, drive and the minimum cutoff are calibrated in cycles
+            // per 44.1 kHz sample. Only the filter sees the host interval.
+            let (design, shape) = R::tune(44100., freq, nuke);
+            let frequency = design / math::scale(rate);
+            let mixes = math::stage_mix::<4>(f64::from(nuke));
+            let coeff = self.history.prepare(
+                Tuning::new(R::MODE, frequency, super::REGION_Q),
+                Levels::x(&shape),
+                &mut self.stages,
+                &mixes,
+            );
+            XSetup {
+                controls,
+                shape,
+                mixes,
+                count: 1 + stages::count(&mixes),
+                coeff,
+                radius: coeff.pole_radius(),
+            }
+        });
+        let XSetup {
+            ref shape,
+            mixes,
+            count,
+            coeff,
+            radius,
+            ..
+        } = *setup;
         let (stages, idle) = self.depth.split(&mut self.stages, count, left.len());
         for (l, r) in left.iter_mut().zip(right) {
             let raw = [*l, *r];
@@ -239,8 +292,9 @@ impl<R: ZTuning> Kernel<4> for ZFilter<R> {
     ) {
         let [input, freq, output, poles] = params.map(f64::from);
         let gain = input_gain(input);
-        let (frequency, clip) = R::cutoff_and_clip(rate, freq);
-        let trim = 0.1 + 3.712 * frequency;
+        let (design, clip) = R::cutoff_and_clip(44100., freq);
+        let frequency = design / math::scale(rate);
+        let trim = 0.1 + 3.712 * design;
         let [wet, b, c, d] = math::stage_mix(poles.powf(2.0));
         let additional = [b, c, d];
         let coeff = self.history.prepare(

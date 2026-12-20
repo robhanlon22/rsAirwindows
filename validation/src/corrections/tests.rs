@@ -1080,7 +1080,9 @@ fn both_z_highpass_guards_change_but_only_double_has_duplicate_trim() {
     use std::fmt::Write as _;
     let name = "ZHighpass";
     let mut common = String::from(
-        "while (--sampleFrames >= 0) {\ninputSampleL = fpdL * 1.18e-17;\ninputSampleR = fpdR * 1.18e-17;\n",
+        "biquadA[0] = ((pow(B,4)*9500.0)/getSampleRate())+0.00076;\n\
+        double trim = 0.1+(3.712*biquadA[0]);\n\
+        while (--sampleFrames >= 0) {\ninputSampleL = fpdL * 1.18e-17;\ninputSampleR = fpdR * 1.18e-17;\n",
     );
     for bank in 'A'..='D' {
         let f = format!("biquad{bank}");

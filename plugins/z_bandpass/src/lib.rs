@@ -3,7 +3,11 @@
 
 mod metadata;
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 4, 0b1101>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::filters::drive::Smoothed<State>,
+    metadata::METADATA
+);
 
 use airwindows_dsp::filters::{
     classic::Mode,

@@ -2,6 +2,7 @@
 //! The first sample takes one step and the last reaches the target.
 mod continuous;
 pub use continuous::Continuous;
+pub(crate) use continuous::Retarget;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Ramp {
@@ -399,6 +400,19 @@ pub struct Gains<const N: usize> {
 }
 
 impl<const N: usize> Gains<N> {
+    /// Project both halves of a live ramp into the new working range.
+    pub(crate) fn remap(&mut self, index: usize, change: impl Fn(f64) -> f64) {
+        for stage in [&mut self.first, &mut self.second] {
+            let control = &mut stage.0[index];
+            if let Some(value) = control.current() {
+                let next = change(value);
+                if next != value {
+                    control.follow(next, 0);
+                }
+            }
+        }
+    }
+
     fn moving(&self, mask: u64) -> bool {
         (0..N).any(|i| {
             mask & (1 << i) != 0 && (self.first.0[i].moving() || self.second.0[i].moving())

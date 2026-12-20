@@ -74,10 +74,11 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "DubCenter"
         | "DubSub"
         | "FathomFive" => u64::MAX,
-        "Distortion" | "XHighpass" | "XLowpass" | "XBandpass" | "ZLowpass" | "ZHighpass"
-        | "ZNotch" | "ZBandpass" | "BitGlitter" => 0b1101,
+        "XHighpass" | "XLowpass" | "XBandpass" | "XNotch" | "ZLowpass" | "ZHighpass" | "ZNotch"
+        | "ZBandpass" | "SmoothEQ2" | "BezEQ3" | "BezEQ4" => 0b1111,
+        "Distortion" | "BitGlitter" => 0b1101,
+        "XRegion" | "ZRegion" => 0b11111,
         "SmoothEQ" => 0b111,
-        "SmoothEQ2" | "BezEQ3" | "BezEQ4" => 0b1111,
         "BezEQ" => 0b10101,
         "EQ" => 0b10000000,
         "CStrip" => 0b100000000000,
@@ -110,5 +111,5 @@ fn continuous_control_selection_excludes_menus() {
             }
         }
     }
-    assert_eq!(selected, 393);
+    assert_eq!(selected, 414);
 }

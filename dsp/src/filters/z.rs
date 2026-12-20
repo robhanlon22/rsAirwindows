@@ -121,10 +121,11 @@ impl<R: Tuning> Kernel<4> for Filter<R> {
         // keeps trim and clipping in step with the resonant sections,
         // including when an edit arrives at the end of a callback.
         let control = f64::from(params[1]);
-        let frequency = R::frequency(control, rate);
+        let design = R::frequency(control, 44100.);
+        let frequency = design / math::scale(rate);
         let settings = Settings::new::<R>(frequency, params);
         let clip = R::clip_factor(control);
-        let trim = 0.1 + 3.712 * frequency;
+        let trim = 0.1 + 3.712 * design;
         self.output.tune(rate);
         let monitor = self.silence.needs_scan([left, right]);
         for (l, r) in left.iter_mut().zip(right) {

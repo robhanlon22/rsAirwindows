@@ -784,3 +784,25 @@ fn coat_changes_follow_the_old_return_until_it_is_silent() {
         }
     }
 }
+
+#[test]
+fn driven_cutoff_sweeps_smooth_steps_between_submitted_values() {
+    for (name, limit) in [
+        ("XLowpass", 0.012),
+        ("XHighpass", 0.007),
+        ("XBandpass", 0.012),
+        ("XNotch", 0.008),
+        ("XRegion", 0.013),
+        ("ZRegion", 0.032),
+        ("ZHighpass", 0.01),
+        ("ZLowpass", 0.058),
+        ("ZNotch", 0.032),
+        ("ZBandpass", 0.011),
+    ] {
+        let controls: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+        repeated_sweep(name, &[1], &controls, limit, 48000.);
+        if matches!(name, "XRegion" | "ZRegion") {
+            repeated_sweep(name, &[2, 3], &controls, 0.011, 48000.);
+        }
+    }
+}

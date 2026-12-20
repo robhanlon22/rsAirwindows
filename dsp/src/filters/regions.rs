@@ -5,6 +5,22 @@ use super::{
 };
 use crate::{Precision, clip, math, noise, ramp, stages};
 
+pub type Smoothed<T> = ramp::Continuous<T, 5, 0b11111, Depth>;
+
+#[derive(Debug, Default)]
+pub struct Depth;
+
+impl ramp::Retarget<5> for Depth {
+    fn retarget(gains: &mut ramp::Gains<5>, old: &[f32; 5], new: &[f32; 5]) {
+        // When only the first section is active the other four must
+        // not advance or inherit edits from the dormant range.
+        if old[3] == 0. || new[3] == 0. {
+            gains.remap(2, |_| f64::from(new[2]));
+            gains.remap(3, |_| f64::from(new[3]));
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Band {
     warped: f64,
@@ -52,8 +68,8 @@ impl Bands {
         let [a, b, c, d] = math::stage_mix(poles);
         let levels = [1.0, a, b, c, d];
         Self(std::array::from_fn(|i| {
-            let frequency = (points[i].powf(3.0) * 20000.0 / rate).max(9e-05);
-            let warped = (std::f64::consts::PI * frequency).tan();
+            let frequency = (points[i].powf(3.0) * 20000.0 / 44100.).max(9e-05);
+            let warped = (std::f64::consts::PI * (frequency / math::scale(rate))).tan();
             let tuning = Coefficients::from_warped::<Bandpass>(warped, super::REGION_Q);
             Band {
                 warped,

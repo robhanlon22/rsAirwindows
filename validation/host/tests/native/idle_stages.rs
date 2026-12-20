@@ -811,14 +811,17 @@ fn quiet_returns(
             l[..n].iter().map(|x| x.abs()).fold(0., f64::max)
         };
         block(active, 0.125, prime);
-        for pulse in 1..=64 {
+        // Compare the late return after the same duration, including
+        // the 3.969 Hz Region filter at its minimum cutoff.
+        let pulses = (64. * rate / 44100.).ceil() as usize;
+        for pulse in 1..=pulses {
             block(bypass, 0., 1);
             block(bypass, 0., 1023);
-            let peak = block(active, 0., if pulse == 64 { 1024 } else { 1 });
+            let peak = block(active, 0., if pulse == pulses { 1024 } else { 1 });
             if pulse == 3 {
                 // Check the remaining tail just beyond the silence threshold.
                 assert!(third.contains(&peak), "{name} third return {peak}");
-            } else if pulse == 64 {
+            } else if pulse == pulses {
                 assert!(peak < 1e-5, "{name} replayed {peak}");
             }
         }
@@ -875,7 +878,9 @@ fn brief_pole_changes_release_the_idle_z_sections() {
     }
     let region = [0.1, 0., 0., 1., 1.];
     pulsed_filter("ZRegion2", 44_100., &region, 3, 0.02..0.03);
-    pulsed_filter("ZRegion2", 192_000., &region, 3, 0.06..0.09);
+    // The first band now stays at 3.969 Hz here too. At 192 kHz
+    // the third return is just over 16 ms into that slower decay.
+    pulsed_filter("ZRegion2", 192_000., &region, 3, 0.0154..0.0155);
 }
 
 #[test]

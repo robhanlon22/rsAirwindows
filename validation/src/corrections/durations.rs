@@ -121,6 +121,56 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             )
         }
         "Dattorro" | "Suzan" | "Donut" => state_variable(name, source),
+        "XNotch" => replace(
+            name,
+            source,
+            "if (biquadA[0] < 0.0003) biquadA[0] = 0.0003;",
+            1,
+            "biquadA[0] = fmax(biquadA[0], 0.0003*44100./getSampleRate());",
+        ),
+        "ZLowpass" | "ZHighpass" | "ZNotch" | "ZBandpass" | "ZLowpass2" | "ZHighpass2"
+        | "ZNotch2" | "ZBandpass2" => {
+            let freq = if name.ends_with('2') { "biq_freq" } else { "0" };
+            let bank = format!("biquadA[{freq}]");
+            let (order, range, floor) = match name.trim_end_matches('2') {
+                "ZLowpass" => (3, 18930, "0.00162"),
+                "ZHighpass" => (4, 9500, "0.00076"),
+                "ZNotch" => (3, 4700, "0.0009963"),
+                _ => (4, 14300, "0.00079"),
+            };
+            replace(
+                name,
+                source,
+                &format!("{bank} = ((pow(B,{order})*{range}.0)/getSampleRate())+{floor};"),
+                1,
+                &format!(
+                    "const double design = pow(B,{order})*{range}.0/44100.+{floor};\n{bank} = design / ((1./44100.) * getSampleRate());"
+                ),
+            )?;
+            replace(name, source, &format!("3.712*{bank}"), 1, "3.712*design")
+        }
+        "XRegion" | "ZRegion" | "ZRegion2" => {
+            replace(
+                name,
+                source,
+                "*20000.0)/getSampleRate();",
+                5,
+                "*20000.0)/44100.;",
+            )?;
+            let freq = if name.ends_with('2') { "biq_freq" } else { "0" };
+            for suffix in ["", "A", "B", "C", "D"] {
+                let bank = format!("biquad{suffix}[{freq}]");
+                let factor = format!("0.75+({bank}*D*37.0);");
+                replace(
+                    name,
+                    source,
+                    &factor,
+                    1,
+                    &format!("{factor}\n{bank} /= ((1./44100.) * getSampleRate());"),
+                )?;
+            }
+            Ok(())
+        }
         _ => Ok(()),
     }
 }

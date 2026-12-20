@@ -978,3 +978,60 @@ fn a_short_kick_hits_the_threshold_on_the_same_design_sample() {
         }
     }
 }
+
+#[test]
+fn driven_filter_cutoffs_and_levels_stay_calibrated() {
+    for (name, gain, tolerance) in [
+        ("XLowpass", -3.5703, 0.002),
+        ("XBandpass", 11.6874, 0.002),
+        ("XHighpass", 0.7663, 0.002),
+        ("XNotch", 12.2244, 0.2),
+        ("XRegion", 7.5509, 0.12),
+        ("ZRegion", 7.8438, 0.68),
+        ("ZRegion2", 7.8438, 0.68),
+        ("ZLowpass", 27.2610, 0.1),
+        ("ZLowpass2", 27.2610, 0.1),
+        ("ZHighpass", 21.5407, 0.87),
+        ("ZHighpass2", 22.8377, 0.43),
+        ("ZNotch", 25.1972, 0.31),
+        ("ZNotch2", 25.1972, 0.31),
+        ("ZBandpass", 23.5577, 0.55),
+        ("ZBandpass2", 24.4121, 0.55),
+    ] {
+        check_response(name, &rate_controls(name), gain, tolerance);
+    }
+    // Default XHighpass rejects the audible band below its 20 kHz
+    // corner. Moving the host Nyquist point used to add 22 dB here.
+    check_response("XHighpass", &[0.5, 1., 0., 1.], -40.189, 0.002);
+}
+
+#[test]
+fn nonlinear_x_filters_align_unmodified_dry_audio_with_the_feedback_path() {
+    for name in ["XLowpass", "XHighpass", "XBandpass"] {
+        let d = find(name);
+        let mut fx = load(d);
+        for rate in RATES.into_iter().chain([44101, 88199, 132299]) {
+            let delay = if rate == 44100 {
+                0
+            } else {
+                2 * (24 * rate).div_ceil(44100)
+            };
+            assert_eq!(d.latency_at(rate as f64) as usize, delay);
+            for process in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                let mut l = vec![0.; delay + 384];
+                let mut r = l.clone();
+                l[31] = 0.5;
+                r[63] = -0.25;
+                for (x, y) in l.chunks_mut(31).zip(r.chunks_mut(31)) {
+                    process(&mut fx, rate as f64, &[0.5, 0.75, 0.6, 0.], x, y);
+                }
+                assert_eq!(fx.latency() as usize, delay);
+                for (data, pos, level) in [(&l, 31, 0.5), (&r, 63, -0.25)] {
+                    assert!((data[delay + pos] - level).abs() < 1e-6, "{name} at {rate}");
+                    assert_eq!(data.iter().filter(|s| s.abs() > 1e-5).count(), 1);
+                }
+            }
+        }
+    }
+}

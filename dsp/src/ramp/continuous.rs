@@ -9,7 +9,8 @@ use std::ops::Range;
 /// mask when every parameter is continuous. Leave setup controls, mode
 /// selectors, delay addresses and internal ramps out of the selection.
 #[derive(Debug, Default)]
-pub struct Continuous<T, const N: usize, const MASK: u64 = { u64::MAX }> {
+pub struct Continuous<T, const N: usize, const MASK: u64 = { u64::MAX }, R = ()> {
+    rule: std::marker::PhantomData<R>,
     kernel: T,
     motion: Motion<N>,
 }
@@ -22,9 +23,16 @@ struct Motion<const N: usize> {
     tail: usize,
 }
 
+/// Optional state adjustment on a discrete edit. The ordinary ramp
+/// compiles to a no-op here. No callback or rule object is stored.
+pub(crate) trait Retarget<const N: usize>: Default + Send {
+    fn retarget(_gains: &mut Gains<N>, _old: &[f32; N], _new: &[f32; N]) {}
+}
+impl<const N: usize> Retarget<N> for () {}
+
 impl<const N: usize> Motion<N> {
     #[inline]
-    fn render<const MASK: u64>(
+    fn render<const MASK: u64, R: Retarget<N>>(
         &mut self,
         params: &[f32; N],
         rate: f64,
@@ -42,6 +50,7 @@ impl<const N: usize> Motion<N> {
         let tail = std::mem::take(&mut self.tail);
         if let Some(old) = self.target {
             if (0..N).any(|i| MASK & (1 << i) != 0 && params[i] != old[i]) {
+                R::retarget(&mut self.gains, &old, params);
                 self.moving = true;
                 self.target = Some(*params);
             }
@@ -70,7 +79,9 @@ impl<const N: usize> Motion<N> {
     }
 }
 
-impl<T: Kernel<N>, const N: usize, const MASK: u64> Kernel<N> for Continuous<T, N, MASK> {
+impl<T: Kernel<N>, const N: usize, const MASK: u64, R: Retarget<N>> Kernel<N>
+    for Continuous<T, N, MASK, R>
+{
     fn reset(&mut self) {
         self.motion = Motion::default();
         self.kernel.reset();
@@ -87,7 +98,7 @@ impl<T: Kernel<N>, const N: usize, const MASK: u64> Kernel<N> for Continuous<T, 
         right: &mut [f64],
     ) {
         self.motion
-            .render::<MASK>(params, rate, left.len(), |values, range, tail| {
+            .render::<MASK, R>(params, rate, left.len(), |values, range, tail| {
                 self.kernel.set_block_tail(tail);
                 self.kernel.render(
                     precision,
@@ -116,7 +127,7 @@ impl<T: MonoKernel<N>, const N: usize, const MASK: u64> MonoKernel<N> for Contin
         samples: &mut [f64],
     ) {
         self.motion
-            .render::<MASK>(params, rate, samples.len(), |values, range, tail| {
+            .render::<MASK, ()>(params, rate, samples.len(), |values, range, tail| {
                 self.kernel.set_block_tail(tail);
                 self.kernel
                     .render_mono(precision, rate, values, &mut samples[range]);
@@ -133,14 +144,14 @@ mod tests {
     fn a_setting_loads_at_once_and_only_selected_controls_move() {
         let mut m = Motion::<3>::default();
         let first = [0.25, 1., 0.5];
-        m.render::<5>(&first, 48000., 256, |p, r, tail| {
+        m.render::<5, ()>(&first, 48000., 256, |p, r, tail| {
             assert_eq!(*p, first);
             assert_eq!((r, tail), (0..256, 0));
         });
         let mut previous = first;
         for i in 0..96 {
             let mode = (i % 2) as f32;
-            m.render::<5>(&[1., mode, 0.], 48000., 1, |p, _, _| {
+            m.render::<5, ()>(&[1., mode, 0.], 48000., 1, |p, _, _| {
                 assert_eq!(p[1], mode);
                 assert!(p[0] >= previous[0] && p[2] <= previous[2]);
                 if i == 0 {
@@ -162,7 +173,7 @@ mod tests {
                 for i in (0..len).step_by(stride) {
                     let n = stride.min(len - i);
                     m.tail = len - i - n;
-                    m.render::<1>(&[x], rate, n, |p, r, tail| {
+                    m.render::<1, ()>(&[x], rate, n, |p, r, tail| {
                         assert_eq!(tail, len - i - r.end);
                         out.extend(r.map(|_| p[0]));
                     });
