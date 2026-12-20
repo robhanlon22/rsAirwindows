@@ -3,6 +3,13 @@
 //! and the unmodified reference retain the original callback timing.
 pub(super) fn control_mask(name: &str) -> u64 {
     match name {
+        "ConsoleHChannel" => (1 << 26) - 2 - (1 << 18),
+        "ConsoleHPre" => (1 << 25) - 2 - (1 << 18),
+        "ConsoleHBuss" => (1 << 8) - 1 - (1 << 3),
+        "ConsoleX2Channel" => (1 << 18) - 2 - (1 << 10),
+        "ConsoleX2Pre" => (1 << 17) - 2 - (1 << 10),
+        "ConsoleX2Buss" => (1 << 11) - 1 - (1 << 8),
+        "ConsoleXChannel" | "ConsoleXPre" | "ConsoleXBuss" => (1 << 37) - 1 - (3 << 6) - (3 << 14),
         "Fracture"
         | "BassDrive"
         | "ZOutputStage"
@@ -77,6 +84,12 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "ToTape6"
         | "Flutter"
         | "Flutter2"
+        | "BigAmp"
+        | "MidAmp"
+        | "LilAmp"
+        | "FireAmp"
+        | "LeadAmp"
+        | "GrindAmp"
         | "FathomFive" => u64::MAX,
         "ToTape7" | "ToTape7Mono" => 0b1100111111,
         "ToTape8" | "ToTape8Mono" | "ToTape9" | "ToTape9Mono" => 0b100111111,
@@ -94,7 +107,6 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "StoneFireComp" => 0b10001000,
         "Point" => 0b1,
         "Isolator" => 0b110,
-        "BigAmp" | "MidAmp" | "LilAmp" | "FireAmp" | "LeadAmp" | "GrindAmp" => 0b11,
         "Texturize" => 0b100,
         "TexturizeMS" => 0b100100,
         "AutoPan" => 0b1100,
@@ -119,5 +131,5 @@ fn continuous_control_selection_excludes_menus() {
             }
         }
     }
-    assert_eq!(selected, 485);
+    assert_eq!(selected, 691);
 }

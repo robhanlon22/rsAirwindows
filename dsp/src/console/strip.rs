@@ -33,7 +33,7 @@ impl LinearControl {
     }
 
     pub fn at(&mut self, ramp: Ramp) -> f64 {
-        let value = ramp.between(self.previous, self.target);
+        let value = ramp.between_or_hold(self.previous, self.target);
         if ramp.partial_end {
             self.partial = Some(value);
         }

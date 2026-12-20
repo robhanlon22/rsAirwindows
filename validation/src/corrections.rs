@@ -430,7 +430,27 @@ fn limit_servo(name: &str, source: &mut String) -> io::Result<()> {
 // A full-level first block can reach the existing post-EQ headroom guard.
 // Both bus decoding and channel encoding write the same derivative history.
 fn limit_console_correction(name: &str, source: &mut String) -> io::Result<()> {
-    let channels = if name == "ConsoleRMono" { "L" } else { "LR" };
+    // A host block is not a physical detector window. Measure the input
+    // before decoding on every tick, including the reference-rate path.
+    let mono = name == "ConsoleRMono";
+    let channels = if mono { "L" } else { "LR" };
+    let peak = if mono {
+        "fabs(inputSampleL)"
+    } else {
+        "fmax(fabs(inputSampleL),fabs(inputSampleR))"
+    };
+    let marker = if mono {
+        "inputSampleL = fpdL * 1.18e-17;"
+    } else {
+        "inputSampleR = fpdR * 1.18e-17;"
+    };
+    replace(
+        name,
+        source,
+        marker,
+        1,
+        &format!("{marker} highestSample={peak};"),
+    )?;
     for channel in channels.chars() {
         let history = format!("bip[bip_dv{channel}A]");
         let delta = format!("dry{channel} - inputSample{channel}");

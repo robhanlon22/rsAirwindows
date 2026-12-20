@@ -11,7 +11,7 @@ use crate::{
         limits::THREE,
     },
     ramp,
-    tape::{AverageWindow, Averages},
+    tape::Dark,
 };
 
 #[derive(Debug, Default)]
@@ -252,12 +252,12 @@ impl IndependentCompressor {
 struct Slew {
     previous: f64,
     slew: f64,
-    averages: Averages,
+    averages: Dark,
 }
 
 impl Slew {
-    fn darken(&mut self, input: f64, window: AverageWindow, weight: f64) -> f64 {
-        let dark = self.averages.process(input, window);
+    fn darken(&mut self, input: f64, weight: f64) -> f64 {
+        let dark = self.averages.process(input);
         self.slew += (self.previous - input).abs();
         self.previous = input;
         let blend = (self.slew * self.slew * weight).min(1.0);
@@ -271,7 +271,6 @@ pub struct Output {
     pan: Pan,
     fader: LinearControl,
     channels: [Slew; 2],
-    window: AverageWindow,
     weight: f64,
 }
 
@@ -281,7 +280,6 @@ impl Default for Output {
             pan: Pan::default(),
             fader: LinearControl::default(),
             channels: Default::default(),
-            window: AverageWindow::default(),
             weight: 0.0,
         }
     }
@@ -291,16 +289,14 @@ impl Output {
     pub fn prepare(&mut self, pan: f64, fader: f64, scale: f64) {
         self.pan.set(pan);
         self.fader.set(fader * 2.0);
-        self.window = AverageWindow::new(scale);
         self.weight = 0.0635 - scale * 0.0018436;
     }
 
     #[inline]
     pub fn process(&mut self, frame: [f64; 2], ramp: ramp::Ramp) -> [f64; 2] {
         let frame = self.pan.apply(frame, self.fader.gain(ramp) * 2.0, ramp);
-        let window = self.window;
         std::array::from_fn(|ch| {
-            let darkened = self.channels[ch].darken(frame[ch], window, self.weight);
+            let darkened = self.channels[ch].darken(frame[ch], self.weight);
             purest::saturate(darkened)
         })
     }

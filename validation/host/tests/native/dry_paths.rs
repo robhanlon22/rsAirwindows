@@ -43,6 +43,13 @@ fn switching_to_dry_preserves_every_host_frame() {
                     );
                 }
                 settings[mix] = 0.;
+                // The amp now smooths both the send into the cabinet and
+                // the final mix. Let the last return leave the conversion
+                // filter, then check the aligned dry path including Nyquist.
+                let delay = d.latency_at(rate) as usize;
+                if name.ends_with("Amp") {
+                    process(&mut p, rate, &settings, &mut [0.; 512], &mut [0.; 512]);
+                }
                 let mut left: [f64; 512] =
                     std::array::from_fn(|i| if i % 2 == 0 { 0.125 } else { -0.125 });
                 let mut right: [f64; 512] =
@@ -59,8 +66,19 @@ fn switching_to_dry_preserves_every_host_frame() {
                     settings[mix] = 0.;
                     transition = (rate * 0.002) as usize;
                 }
-                for ((input, output), held) in dry.into_iter().zip([left, right]).zip([a, b]) {
-                    for (i, (x, y)) in input.into_iter().zip(output).enumerate() {
+                let mut last_l = vec![0.; delay];
+                let mut last_r = vec![0.; delay];
+                if delay > 0 {
+                    process(&mut p, rate, &settings, &mut last_l, &mut last_r);
+                }
+                for (((input, output), tail), held) in dry
+                    .into_iter()
+                    .zip([left, right])
+                    .zip([last_l, last_r])
+                    .zip([a, b])
+                {
+                    let aligned = output.into_iter().chain(tail).skip(delay);
+                    for (i, (x, y)) in input.into_iter().zip(aligned).enumerate() {
                         let wet = if i < transition {
                             1. - (i + 1) as f64 / transition as f64
                         } else {

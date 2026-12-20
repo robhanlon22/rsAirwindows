@@ -1,39 +1,116 @@
 //! Clock a nonlinear kernel on its design grid while keeping the
 //! unmodified part of the input at full host bandwidth.
-use super::{Parallel, WetClock};
-use crate::{Kernel, Precision};
+use super::parallel::{Bridge, HOST};
+use crate::{Kernel, MonoKernel, Precision};
 
-pub type Wet<T, const N: usize, const MIX: usize> = Calibrated<T, N, Linear<MIX>>;
+pub type Wet<T, const N: usize, const MIX: usize, const HZ: usize = 44100> =
+    Calibrated<T, N, Linear<MIX>, HZ>;
+
+/// The kernel produces a pure wet return. Both mix gains are applied
+/// on the host grid, after the reconstruction filter.
+pub type Return<
+    T,
+    const N: usize,
+    const MIX: usize,
+    const CENTER: bool = false,
+    const HZ: usize = 44100,
+> = Calibrated<T, N, Linear<MIX, CENTER>, HZ, Blend<MIX, CENTER>>;
+
+/// The entire signal passes through a coupled network with no dry term.
+pub type Serial<T, const N: usize, const HZ: usize> = Calibrated<T, N, (), HZ>;
+
+impl<const N: usize> Direct<N> for () {
+    fn direct(_: [f64; 2], _: &[f32; N]) -> [f64; 2] {
+        [0.; 2]
+    }
+}
 
 /// The part of the output that can bypass both conversion filters.
 /// A more complex mix can also include subtracted or mid/side audio.
 pub trait Direct<const N: usize>: Default + Send {
+    /// Apply an input-domain limit before a rejected sample can enter
+    /// either the interpolation window or the full-band dry history.
+    fn admit(input: [f64; 2]) -> [f64; 2] {
+        input
+    }
+    /// Bound an overload before it spreads into neighboring samples.
+    /// This limit never touches the separate dry signal.
+    fn send(input: [f64; 2]) -> [f64; 2] {
+        input
+    }
     fn direct(input: [f64; 2], controls: &[f32; N]) -> [f64; 2];
 }
 
 #[derive(Debug, Default)]
-pub struct Linear<const MIX: usize>;
-impl<const N: usize, const MIX: usize> Direct<N> for Linear<MIX> {
+pub struct Linear<const MIX: usize, const CENTER: bool = false>;
+impl<const N: usize, const MIX: usize, const CENTER: bool> Direct<N> for Linear<MIX, CENTER> {
     fn direct(input: [f64; 2], controls: &[f32; N]) -> [f64; 2] {
         const {
             assert!(MIX < N);
         }
-        input.map(|v| v * (1. - f64::from(controls[MIX])))
+        let dry = 1. - f64::from(controls[MIX]);
+        let gain = if CENTER { (2. * dry).min(1.) } else { dry };
+        input.map(|v| v * gain)
+    }
+}
+
+/// For a separate wet return, delay the host mix alongside the dry
+/// samples. The last wet sample cannot ring into a fully dry frame.
+/// With `UNITY_CENTER` both dry and wet reach unity at the midpoint.
+/// The angle, fader or pre-cabinet send inside the kernel still sees
+/// the controls at the center of its input window.
+#[derive(Debug)]
+pub struct Blend<const MIX: usize, const UNITY_CENTER: bool = false>([f32; HOST]);
+impl<const MIX: usize, const UNITY_CENTER: bool> Default for Blend<MIX, UNITY_CENTER> {
+    fn default() -> Self {
+        Self([0.; HOST])
+    }
+}
+
+trait PostLevel<const N: usize>: Default + Send {
+    const SEPARATE: bool;
+    fn level(&mut self, p: &[f32; N], indices: (usize, usize)) -> f64;
+}
+impl<const N: usize> PostLevel<N> for () {
+    const SEPARATE: bool = false;
+    fn level(&mut self, _: &[f32; N], _: (usize, usize)) -> f64 {
+        1.
+    }
+}
+impl<const N: usize, const MIX: usize, const UNITY_CENTER: bool> PostLevel<N>
+    for Blend<MIX, UNITY_CENTER>
+{
+    const SEPARATE: bool = true;
+    fn level(&mut self, p: &[f32; N], (write, read): (usize, usize)) -> f64 {
+        const {
+            assert!(MIX < N);
+        }
+        self.0[write] = p[MIX];
+        let value = f64::from(self.0[read]);
+        if UNITY_CENTER {
+            (2. * value).min(1.)
+        } else {
+            value
+        }
     }
 }
 
 /// Only kernels with independent sample updates can use this path.
 #[derive(Debug, Default)]
-pub struct Calibrated<T, const N: usize, R = T> {
+pub struct Calibrated<T, const N: usize, R = T, const HZ: usize = 44100, P = ()> {
     wet: T,
-    converter: Parallel<[f32; N]>,
+    post: P,
+    converter: Bridge<[f32; N], HZ>,
     routing: std::marker::PhantomData<R>,
 }
 
-impl<T: Kernel<N>, const N: usize, R: Direct<N>> Kernel<N> for Calibrated<T, N, R> {
+impl<T: Kernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: PostLevel<N>> Kernel<N>
+    for Calibrated<T, N, R, HZ, P>
+{
     fn reset(&mut self) {
         self.wet.reset();
-        self.converter = Parallel::default();
+        self.converter = Bridge::default();
+        self.post = P::default();
     }
 
     fn render(
@@ -45,29 +122,180 @@ impl<T: Kernel<N>, const N: usize, R: Direct<N>> Kernel<N> for Calibrated<T, N, 
         right: &mut [f64],
     ) {
         self.converter.start_at_zero(rate);
-        if rate == WetClock::BASE {
+        if !P::SEPARATE && rate == HZ as f64 {
             self.wet.render(precision, rate, params, left, right);
             return;
         }
-        for (l, r) in left.iter_mut().zip(right) {
-            let raw = [*l, *r];
-            if let Some((frame, controls)) =
-                self.converter.capture(raw, R::direct(raw, params), *params)
-            {
-                let [mut a, mut b] = frame;
-                let direct = R::direct(frame, &controls);
-                self.wet.render(
-                    Precision::Double,
-                    WetClock::BASE,
-                    &controls,
-                    std::slice::from_mut(&mut a),
-                    std::slice::from_mut(&mut b),
-                );
-                self.converter.push([a - direct[0], b - direct[1]]);
+        convert::<N, R, HZ, P>(
+            &mut self.post,
+            &mut self.converter,
+            params,
+            left,
+            right,
+            |controls, a, b| {
+                self.wet
+                    .render(Precision::Double, HZ as f64, controls, a, b);
+            },
+        );
+    }
+}
+
+impl<T: MonoKernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: PostLevel<N>> MonoKernel<N>
+    for Calibrated<T, N, R, HZ, P>
+{
+    fn reset(&mut self) {
+        self.wet.reset();
+        self.converter = Bridge::default();
+        self.post = P::default();
+    }
+    fn render_mono(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; N],
+        samples: &mut [f64],
+    ) {
+        self.converter.start_at_zero(rate);
+        if !P::SEPARATE && rate == HZ as f64 {
+            self.wet.render_mono(precision, rate, params, samples);
+            return;
+        }
+        for left in samples.chunks_mut(BLOCK) {
+            let mut empty = [0.; BLOCK];
+            convert::<N, R, HZ, P>(
+                &mut self.post,
+                &mut self.converter,
+                params,
+                left,
+                &mut empty[..left.len()],
+                |controls, a, _| {
+                    self.wet
+                        .render_mono(Precision::Double, HZ as f64, controls, a);
+                },
+            );
+        }
+    }
+}
+
+// Group consecutive ticks that have identical controls. This avoids
+// rebuilding an entire EQ per sample under a held preset. Reconstruct in
+// order, using only the ticks that had arrived by each host frame.
+const BLOCK: usize = 32;
+const TICKS: usize = (BLOCK * 96000).div_ceil(44100);
+
+fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: PostLevel<N>>(
+    post: &mut P,
+    converter: &mut Bridge<[f32; N], HZ>,
+    params: &[f32; N],
+    left: &mut [f64],
+    right: &mut [f64],
+    mut render: impl FnMut(&[f32; N], &mut [f64], &mut [f64]),
+) {
+    for (left, right) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
+        let mut a = [0.; TICKS];
+        let mut b = [0.; TICKS];
+        let mut subtract = [[0.; 2]; TICKS];
+        let mut phase = [0.; BLOCK];
+        let mut gain = [1.; BLOCK];
+        let mut end = [0; BLOCK];
+        let mut count = 0;
+        let mut start = 0;
+        let mut run = *params;
+        for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+            let raw = R::admit([*l, *r]);
+            let mut tick = converter.capture(R::send(raw), R::direct(raw, params), *params);
+            while let Some((frame, controls)) = tick {
+                if run != controls {
+                    if start < count {
+                        render(&run, &mut a[start..count], &mut b[start..count]);
+                    }
+                    start = count;
+                    run = controls;
+                }
+                [a[count], b[count]] = frame;
+                if !P::SEPARATE {
+                    subtract[count] = R::direct(frame, &controls);
+                }
+                count += 1;
+                tick = converter.next();
             }
-            let (wet, direct) = self.converter.frame();
-            *l = direct[0] + wet[0];
-            *r = direct[1] + wet[1];
+            [*l, *r] = converter.direct();
+            gain[i] = post.level(params, converter.indices());
+            phase[i] = converter.phase();
+            end[i] = count;
+        }
+        if start < count {
+            render(&run, &mut a[start..count], &mut b[start..count]);
+        }
+        let mut pushed = 0;
+        for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
+            while pushed < end[i] {
+                let [dl, dr] = subtract[pushed];
+                converter.push([a[pushed] - dl, b[pushed] - dr]);
+                pushed += 1;
+            }
+            let [x, y] = converter.reconstruct(phase[i]);
+            *l += x * gain[i];
+            *r += y * gain[i];
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resample::latency;
+
+    #[derive(Default)]
+    struct Nonlinear;
+
+    impl Kernel<4> for Nonlinear {
+        fn render(
+            &mut self,
+            _: Precision,
+            rate: f64,
+            params: &[f32; 4],
+            left: &mut [f64],
+            right: &mut [f64],
+        ) {
+            assert_eq!(rate, 96000.);
+            for x in left.iter_mut().chain(right) {
+                *x = (*x * f64::from(params[0])).tanh() + 0.1;
+            }
+        }
+    }
+
+    #[test]
+    fn a_post_mix_switch_has_no_wet_spill_and_is_independent_of_callback_size() {
+        let input: [f64; 512] = std::array::from_fn(|i| (i as f64 * 1.87).sin());
+        for rate in [44100., 48000., 88200., 96000., 96001., 176400., 192000.] {
+            let render = |chunk| {
+                let mut path = Return::<Nonlinear, 4, 3, false, 96000>::default();
+                let mut left = input;
+                let mut right = input.map(|x| -x);
+                for (range, drive, mix) in [
+                    (0..137, 0.5, 1.),
+                    (137..199, 0.7, 0.),
+                    (199..251, 0.1, 1.),
+                    (251..512, 0.9, 0.),
+                ] {
+                    for (a, b) in left[range.clone()]
+                        .chunks_mut(chunk)
+                        .zip(right[range].chunks_mut(chunk))
+                    {
+                        path.render(Precision::Double, rate, &[drive, 0., 0., mix], a, b);
+                    }
+                }
+                (left, right)
+            };
+            let (left, right) = render(1);
+            assert_eq!((left, right), render(111));
+            let delay = latency::<96000>(rate) as usize;
+            assert!((left[delay + 100] - input[100]).abs() > 0.1);
+            for i in (137..199).chain(251..512 - delay) {
+                assert_eq!(left[delay + i], input[i]);
+                assert_eq!(right[delay + i], -input[i]);
+            }
         }
     }
 }

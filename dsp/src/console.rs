@@ -15,6 +15,12 @@ pub mod x;
 pub mod x2;
 pub mod x3;
 
+/// H, X and X2 have feedback spanning multiple sections. Ramp edits
+/// before sampling those controls on the common 96 kHz grid, leaving
+/// discrete trims and detector thresholds on their own clocks.
+pub type Strip<T, const N: usize, const MASK: u64> =
+    crate::ramp::Continuous<crate::resample::Serial<T, N, 96000>, N, MASK>;
+
 /// The clean and oversampled driver share Mackity's input law and curve.
 pub fn mackity_gain(drive: f64) -> f64 {
     let gain = drive * 10.0;

@@ -1,14 +1,10 @@
 //! Use full recorded histories as an independent check of the bounded
 //! fractional taps. The C++ fixtures retain each original tap expression.
-use super::{blocks, check_occurrences, replace, source_changed, unique_offset};
+use super::{blocks, check_occurrences, replace, unique_offset};
 use std::io;
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     let drive = match name {
-        "BigAmp" | "FireAmp" | "MidAmp" | "LilAmp" | "LeadAmp" | "GrindAmp" | "CrickBass" => {
-            front_end(name, source)?;
-            ""
-        }
         "Cabs" => return cabinet(source),
         "BussColors4" => {
             replace(
@@ -44,92 +40,6 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         )?;
     }
     Ok(())
-}
-
-fn front_end(name: &str, source: &mut String) -> io::Result<()> {
-    let bass = name == "CrickBass";
-    let rates = match name {
-        "CrickBass" => 6,
-        "MidAmp" => 2,
-        _ => 3,
-    };
-    replace(name, source, "getSampleRate()", rates, "44100.0")?;
-    let start = if bass {
-        unique_offset(name, source, "if (fabs(inputSampleR)<1.18e-23)")?
-    } else {
-        unique_offset(
-            name,
-            source,
-            "const double directR = drySampleR*outputlevel;",
-        )?
-    };
-    let start = start
-        + source[start..]
-            .find(';')
-            .ok_or_else(|| source_changed(name, "amplifier input"))?
-        + 1;
-    let end = unique_offset(
-        name,
-        source,
-        if bass { "cycle++;" } else { "if (wet !=1.0) {" },
-    )?;
-    if start >= end {
-        return Err(source_changed(name, "amplifier stages"));
-    }
-    let mut core = source[start..end].to_owned();
-    if !bass {
-        replace(name, &mut core, "double randy =", 1, "randy =")?;
-        for ch in ['L', 'R'] {
-            core = core.replace(
-                &format!("ampLoss(drySample{ch},"),
-                &format!("ampLoss(inputSample{ch},"),
-            );
-        }
-    }
-    source.replace_range(
-        start..end,
-        &format!(
-            "static WetClock preamp; double randy=0.;
-        if(preamp.tick(inputSampleL,inputSampleR,getSampleRate())) {{
-        {core}
-            preamp.push(inputSampleL,inputSampleR);
-        }}
-        preamp.smooth(inputSampleL,inputSampleR);
-        "
-        ),
-    );
-    for ch in ['L', 'R'] {
-        for stage in ['A', 'B'] {
-            let state = format!("smoothCab{stage}{ch}");
-            let marker = format!("(inputSample{ch} + {state})/3.0");
-            replace(
-                name,
-                source,
-                &marker,
-                1,
-                &format!(
-                    "(inputSample{ch}+cab{stage}{ch}.push(inputSample{ch},(1./44100.)*getSampleRate()))/3.0"
-                ),
-            )?;
-        }
-        if !bass {
-            let x = format!("lastCabSample{ch}*randy");
-            replace(
-                name,
-                source,
-                &x,
-                1,
-                &format!("smear{ch}.push(inputSample{ch},(1./44100.)*getSampleRate())*randy"),
-            )?;
-        }
-    }
-    replace(
-        name,
-        source,
-        "cycle++;",
-        1,
-        "static TimedHistory cabAL,cabAR,cabBL,cabBR,smearL,smearR; cycle++;",
-    )
 }
 
 fn cabinet(source: &mut String) -> io::Result<()> {

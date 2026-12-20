@@ -1,4 +1,4 @@
-//! ConsoleR channel and bus processing. All channels share the block peak,
+//! ConsoleR channel and bus processing. All channels share the input peak,
 //! compressor envelope and control clock but keep separate filter histories.
 use super::strip::{Correction, RetroBass, Transfer, interpolate};
 use super::{
@@ -43,7 +43,6 @@ impl ControlHistory {
 #[derive(Debug)]
 pub struct Block<const N: usize> {
     mode: f64,
-    peak: f64,
     smoothing: Timing,
     compression: Response,
     highpass: f64,
@@ -56,7 +55,7 @@ pub struct Block<const N: usize> {
 }
 
 impl<const N: usize> Block<N> {
-    pub fn new(rate: f64, params: &[f32; 16], gain: [f64; N], peak: f64) -> Self {
+    pub fn new(rate: f64, params: &[f32; 16], gain: [f64; N]) -> Self {
         let [
             mode,
             smooth,
@@ -74,7 +73,6 @@ impl<const N: usize> Block<N> {
         let eq = mid_bump::tune(scale, eq);
         Self {
             mode,
-            peak,
             smoothing: Timing::smoothing(scale, smooth),
             compression: Response::new(scale, attack, release),
             highpass: (highpass * 0.5).powf(2.0) / scale,
@@ -221,7 +219,7 @@ impl<const N: usize> Processor<N> {
         let compressed = self.compressor.process_block_peak(
             filtered,
             &block.compression,
-            block.peak,
+            crate::math::peak(frame),
             drive,
             threshold,
             ratio,

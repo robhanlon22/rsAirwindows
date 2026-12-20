@@ -5,10 +5,14 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, clip, convolution::cabinets, filters::sections::AmpUltrasonic, guitar::amp,
-    noise,
+    math, noise, resample::Smoothed,
 };
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 2>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Serial<State, 2, 96000>, 2>,
+    metadata::METADATA
+);
 
 #[test]
 fn preamp_releases_a_single_overload() {
@@ -17,12 +21,12 @@ fn preamp_releases_a_single_overload() {
 
 #[derive(Debug, Default)]
 struct State {
-    clock: airwindows_dsp::resample::WetClock,
     bass: amp::Bass,
     combo: amp::Combo,
     ultrasonic: AmpUltrasonic,
     bass_cab: amp::Cabinet<{ cabinets::BASS_AMP.len() }>,
     combo_cab: amp::Cabinet<{ cabinets::SMALL_COMBO.len() }>,
+    interpolation: Smoothed,
     clip: clip::ClipOnly2,
     noise: noise::Stereo,
 }
@@ -57,8 +61,15 @@ impl State {
     }
 
     fn cabinets(&mut self, [bass, combo]: [f64; 2]) -> f64 {
-        let bass = self.bass_cab.color([bass], cabinets::BASS_AMP)[0];
-        let combo = self.combo_cab.color([combo], cabinets::SMALL_COMBO)[0];
+        if self.interpolation.advance() {
+            self.interpolation.push([
+                self.bass_cab.color(bass, cabinets::BASS_AMP),
+                self.combo_cab.color(combo, cabinets::SMALL_COMBO),
+            ]);
+        }
+        // Only the bass cabinet goes through the extra averaging stages.
+        let combo = self.interpolation.unfiltered()[1];
+        let bass = self.interpolation.frame()[0];
         self.clip.process(bass * 0.5 + combo * 0.5)
     }
 }
@@ -67,12 +78,11 @@ impl Kernel<2> for State {
     fn render(
         &mut self,
         precision: Precision,
-        host_rate: f64,
+        rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let rate = airwindows_dsp::resample::WetClock::BASE;
         let [drive, tone] = params.map(f64::from);
         let drive = (drive + 0.5).powf(2.0);
         let high = tone * 0.6 + 0.2;
@@ -94,15 +104,10 @@ impl Kernel<2> for State {
             skew_level: high.powf(2.0),
         };
         self.ultrasonic.tune(amp::cutoff(high, rate));
-        self.bass_cab.configure(host_rate);
-        self.combo_cab.configure(host_rate);
+        self.interpolation.configure(math::scale(rate));
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.high_gain_input(*l, *r);
-            if let Some(sample) = self.clock.input(dry, host_rate) {
-                let wet = self.amplify(sample, &bass, &combo);
-                self.clock.push(wet);
-            }
-            let driven = self.clock.smooth();
+            let driven = self.amplify(dry, &bass, &combo);
             let mono = self.cabinets(driven);
             [*l, *r] = self.noise.output([mono; 2], precision);
         }

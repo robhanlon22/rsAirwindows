@@ -154,6 +154,7 @@ pub struct Block {
     fire: pop::Settings,
     stone: pop::Settings,
     top_db: Drive,
+    rate: f64,
 }
 
 #[derive(Debug, Default)]
@@ -178,7 +179,6 @@ pub struct Mixer {
     faders: Faders,
     top_db: [Discontinuity; 2],
     level: crate::ramp::Control,
-    band: crate::propagation::Band,
 }
 
 impl Mixer {
@@ -259,7 +259,10 @@ impl Mixer {
                 [sg_threshold, sg_ratio, sg_sustain, sg_release],
                 scale,
             ),
-            top_db: Drive::top(top_db, rate),
+            // Retain the high-rate gain, not a second expansion of the
+            // head delay, inside the 96 kHz console.
+            top_db: Drive::new(Drive::top(top_db, rate).gain * scale, 1.),
+            rate,
         }
     }
 
@@ -307,8 +310,8 @@ impl Mixer {
     #[inline(always)]
     fn finish(&mut self, mix: [f64; 2], ramp: Ramp, block: &Block, trim: f64) -> [f64; 2] {
         let frame = self.faders.apply(mix, ramp, trim);
-        let drive = block.top_db.follow(&mut self.level);
-        let frame = self.band.process(frame, drive);
+        let mut drive = block.top_db;
+        drive.gain = self.level.at_rate(drive.gain, block.rate);
         std::array::from_fn(|i| self.top_db[i].limited(frame[i], drive))
     }
 

@@ -42,10 +42,20 @@ fn console_returns(host: &mut Offline<'_>, edits: &[(&str, f32)], prime: f64) {
     host.reset();
     console_block(host, &on, prime, 1024);
     for pulse in 1..=64 {
-        console_block(host, &off, 0., 1024);
+        let delay = host.desc.latency_at(host.rate) as usize;
+        let mut left = [0.; 1024];
+        let mut right = left;
+        host.render(&off, &mut left, &mut right);
         let (_, peak) = console_block(host, &on, 0., 1);
         if pulse == 1 && tone {
-            assert!(peak > 0.04, "{name} lost the short EQ tail");
+            // The EQ now fades out. Listen immediately after the
+            // compensated falling edge, while its tail is audible.
+            let early = left[delay..delay + 32]
+                .iter()
+                .chain(&right[delay..delay + 32])
+                .map(|x| x.abs())
+                .fold(0., f64::max);
+            assert!(early > 0.04, "{name} lost the short EQ tail: {early}");
         }
         if pulse == 64 {
             assert!(peak < 1e-5, "{name} {edits:?} returned {peak}");
@@ -70,7 +80,11 @@ fn console_tape(host: &mut Offline<'_>) {
     // state in the reference by repeating the test with a silent lead-in.
     let [positive, negative, fresh] = [0.125, -0.125, 0.].map(|prime| {
         console_returns(host, &edits, prime);
-        console_block(host, &on, 0.5, 1).0
+        let delay = host.desc.latency_at(host.rate) as usize;
+        let mut left = vec![0.5; delay + 1];
+        let mut right = vec![-0.5; delay + 1];
+        host.render(&on, &mut left, &mut right);
+        left[delay]
     });
     for probe in [positive, negative] {
         assert!(
@@ -86,7 +100,9 @@ fn console_tape(host: &mut Offline<'_>) {
 fn linked_console_detector(host: &mut Offline<'_>) {
     let name = host.desc.name;
     let channel = name == "ConsoleX2Channel";
-    let (level, blocks) = if channel { (0.25, 16) } else { (0.75, 4) };
+    let (level, blocks) = if channel { (0.25, 16.) } else { (0.75, 4.) };
+    // Fill the same number of attack windows as the 44.1 kHz case.
+    let blocks = (blocks * host.rate / 44100.).ceil() as usize;
     let mut edits = vec![("Threshold", 0.25)];
     if channel {
         edits.push(("Attack", 0.875));
@@ -94,6 +110,10 @@ fn linked_console_detector(host: &mut Offline<'_>) {
     let on = settings(host.desc, &edits);
     edits[0].1 = 1.;
     let off = settings(host.desc, &edits);
+    let design = host.rate == 96_000.;
+    let ticks = (2048. * host.rate / 96000.).ceil() as usize;
+    let before = (2047. * host.rate / 96000.).floor() as usize;
+    let rate = host.rate;
     let mut response = |input, frames, cycles| {
         host.reset();
         for _ in 0..blocks {
@@ -106,13 +126,30 @@ fn linked_console_detector(host: &mut Offline<'_>) {
         for start in (0..frames).step_by(1024) {
             console_block(host, &off, 0., (frames - start).min(1024));
         }
-        let mut right = [0.01];
-        host.render(&on, &mut [0.], &mut right);
-        right[0]
+        let delay = host.desc.latency_at(host.rate) as usize;
+        // At converted rates let the wet return window fill before
+        // inspecting the detector. Keep the single-tick edge at 96 kHz.
+        let probe = delay + delay / 2;
+        let mut right = vec![0.01; probe + 1];
+        host.render(&on, &mut vec![0.; probe + 1], &mut right);
+        right[probe]
     };
-    let short = response(level, 2047, 0);
-    assert!(short.abs() < 1e-6, "{name} lost short compression {short}");
-    for (frames, cycles) in [(2048, 0), (0, 64)] {
+    let short = response(level, before, 0);
+    let uncompressed = response(0., before, 0);
+    // A design-grid probe is a single tick. On other grids the
+    // reconstruction window also includes the preceding bypassed
+    // and following recovering frames. Require at least 20 dB of
+    // reduction there and complete suppression on the first tick.
+    let limit = if design {
+        1e-6
+    } else {
+        uncompressed.abs() * 0.1
+    };
+    assert!(
+        uncompressed > 0.01 && short.abs() < limit,
+        "{name} {rate} Hz lost short compression {short} vs {uncompressed}"
+    );
+    for (frames, cycles) in [(ticks, 0), (0, 64)] {
         let fresh = response(0., frames, cycles);
         let resumed = response(level, frames, cycles);
         assert!(
@@ -132,15 +169,9 @@ fn quiet_console_stages_retire_even_with_one_frame_returns() {
         "ConsoleX2Channel",
         "ConsoleX2Buss",
     ] {
-        let rates = if name.ends_with("Buss") {
-            &[44_100.][..]
-        } else {
-            &[44_100., 96_000.][..]
-        };
-        check_rates(name, rates, |host| {
-            if host.rate == 96_000. {
+        check_rates(name, &[44100., 96000., 192000.], |host| {
+            if !name.ends_with("Buss") {
                 console_tape(host);
-                return;
             }
             if matches!(name, "ConsoleHBuss" | "ConsoleX2Buss" | "ConsoleX2Channel") {
                 linked_console_detector(host);

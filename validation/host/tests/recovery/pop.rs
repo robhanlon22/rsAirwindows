@@ -212,11 +212,22 @@ fn quiet_detector(host: &mut Offline<'_>, settings: &mut [f32], detector: Detect
             host.render(settings, &mut [input; 1024], &mut [input; 1024]);
         }
         settings[threshold] = 0.5;
-        let mut left = [0.03125; 32];
-        let mut right = left;
+        let delay = host.desc.latency_at(host.rate) as usize;
+        // Raise the readout threshold before the interpolation window
+        // can encounter the loud probe. Its pre-ring can open the gate.
+        if delay > 0 {
+            host.render(
+                settings,
+                &mut [0.; 128][..delay / 2],
+                &mut [0.; 128][..delay / 2],
+            );
+        }
+        let mut left = vec![0.03125; delay + 32];
+        let mut right = left.clone();
         host.render(settings, &mut left, &mut right);
         left.into_iter()
-            .chain(right)
+            .skip(delay)
+            .chain(right.into_iter().skip(delay))
             .map(f64::abs)
             .fold(0., f64::max)
     };

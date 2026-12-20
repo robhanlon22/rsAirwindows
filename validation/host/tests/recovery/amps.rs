@@ -1,4 +1,4 @@
-use super::{Offline, amplitude, check_formats};
+use super::{Offline, amplitude, check_rates};
 
 fn peak(left: &[f64], right: &[f64]) -> f64 {
     left.iter().chain(right).map(|x| x.abs()).fold(0., f64::max)
@@ -6,13 +6,16 @@ fn peak(left: &[f64], right: &[f64]) -> f64 {
 
 fn check_cabinet(host: &mut Offline<'_>) {
     let name = host.desc.name;
-    let cycle = (host.rate / 44_100.) as usize;
+    let cycle = (host.rate / 48_000.).ceil() as usize;
+    let delay = host.desc.latency_at(host.rate) as usize;
     let mut left = [0.; 1024];
     let mut right = left;
-    for (frames, level, output, wet, limit) in [
-        (cycle, 4096., 0., 0., 0.5),
-        (132, 256., 0., 0., 5.),
-        (132, 256., 1., 0.5, 1.),
+    for (frames, level, output, wet, bounds) in [
+        // A two-ms opening ramp attenuates the residual of a short
+        // impulse. Require a real, bounded return on the wet branch.
+        (cycle, 4096., 0., 0., 0.001..0.5),
+        (132, 256., 0., 0., 0.001..5.),
+        (132, 256., 1., 0.5, 0.1..1.),
     ] {
         host.reset();
         // Align the single impulse with a cabinet update at either rate.
@@ -35,9 +38,9 @@ fn check_cabinet(host: &mut Offline<'_>) {
         right.fill(0.);
         let mix = if wet == 0. { 1. } else { wet };
         host.render(&[0., 0., 1., mix], &mut left, &mut right);
-        let returned = peak(&left, &right);
+        let returned = peak(&left[delay..], &right[delay..]);
         assert!(
-            (0.1..limit).contains(&returned),
+            bounds.contains(&returned),
             "{name} at {} Hz, {frames} frames at {level} with mix {wet}, return {returned}",
             host.rate
         );
@@ -48,8 +51,14 @@ fn check_cabinet(host: &mut Offline<'_>) {
     left.fill(256.);
     right.fill(-256.);
     host.render(&[1., 1., 0.5, 0.], &mut left, &mut right);
-    assert!(left.iter().all(|x| (*x - 128.).abs() < 0.0001));
-    assert!(right.iter().all(|x| (*x + 128.).abs() < 0.0001));
+    assert!(
+        left[..delay]
+            .iter()
+            .chain(&right[..delay])
+            .all(|x| x.abs() < 1e-7)
+    );
+    assert!(left[delay..].iter().all(|x| (*x - 128.).abs() < 0.0001));
+    assert!(right[delay..].iter().all(|x| (*x + 128.).abs() < 0.0001));
 }
 
 fn check_preamp(host: &mut Offline<'_>, controls: &[f32]) {
@@ -176,7 +185,7 @@ fn check_speaker(host: &mut Offline<'_>, controls: &[f32], windows: usize) {
 #[test]
 fn skew_amps_release_the_cabinet_tone_and_speaker_filters() {
     for name in ["BigAmp", "MidAmp", "LilAmp"] {
-        check_formats(name, |host| {
+        check_rates(name, &[44100., 96000., 192000.], |host| {
             check_cabinet(host);
             check_tone(host);
             if name != "LilAmp" {
@@ -195,7 +204,7 @@ fn skew_amps_release_the_cabinet_tone_and_speaker_filters() {
 #[test]
 fn valve_amps_release_the_cabinet_gain_and_speaker_filters() {
     for (name, gain) in [("FireAmp", 0.003), ("LeadAmp", 0.002)] {
-        check_formats(name, |host| {
+        check_rates(name, &[44100., 96000., 192000.], |host| {
             check_cabinet(host);
             check_speaker(host, &[0.5, 0.5, 1., 1.], 1);
             if host.rate == 192_000. {
@@ -214,7 +223,7 @@ fn valve_amps_release_the_cabinet_gain_and_speaker_filters() {
 
 #[test]
 fn grind_amp_releases_the_preamp_and_cabinet_after_overload() {
-    check_formats("GrindAmp", |host| {
+    check_rates("GrindAmp", &[44100., 96000., 192000.], |host| {
         check_cabinet(host);
         check_preamp(host, &[0.5, 0.5, 0.8, 1.]);
     });
@@ -222,7 +231,7 @@ fn grind_amp_releases_the_preamp_and_cabinet_after_overload() {
 
 #[test]
 fn crick_bass_releases_the_preamp_after_overload() {
-    check_formats("CrickBass", |host| {
+    check_rates("CrickBass", &[44100., 96000., 192000.], |host| {
         check_preamp(host, &[1.; 2]);
         check_speaker(host, &[0.5; 2], 1);
     });

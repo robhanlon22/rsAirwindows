@@ -12,7 +12,7 @@ use airwindows_dsp::{
     noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Serial<State, 18, 48000>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
@@ -31,11 +31,7 @@ impl Kernel<18> for State {
     ) {
         let [controls @ .., pan, fader] = params;
         let gains = console::purest::pan(f64::from(*fader).powf(2.0), *pan);
-        let peak = left
-            .iter()
-            .chain(right.iter())
-            .fold(0.0_f64, |peak, x| peak.max(x.abs()));
-        let block = Block::new(sample_rate, controls, gains, peak);
+        let block = Block::new(sample_rate, controls, gains);
         for (l, r) in left.iter_mut().zip(right) {
             let frame = self.noise.input(*l, *r);
             let output = self.strip.process(frame, &block);

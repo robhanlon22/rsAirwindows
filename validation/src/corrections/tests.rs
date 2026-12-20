@@ -521,14 +521,20 @@ fn control_startup_requires_every_history_in_each_method() {
 fn console_correction_checks_both_sides_of_the_mode_switch() {
     let left = "bip[bip_dvLA] = dryL - inputSampleL;";
     let right = "bip[bip_dvRA] = dryR - inputSampleR;";
-    let mut mono = left.repeat(2);
+    let mut mono = format!("inputSampleL = fpdL * 1.18e-17;{left}{left}");
     limit_console_correction("ConsoleRMono", &mut mono).expect("mono encode and decode");
     assert_eq!(mono.matches("std::clamp").count(), 2);
 
-    let mut stereo = format!("{left}{right}").repeat(2);
+    assert!(mono.contains("highestSample=fabs(inputSampleL)"));
+    let input = "inputSampleR = fpdR * 1.18e-17;";
+    let mut stereo = format!("{input}{left}{right}{left}{right}");
     limit_console_correction("ConsoleR", &mut stereo).expect("stereo encode and decode");
     assert_eq!(stereo.matches("std::clamp").count(), 4);
-    let mut missing = format!("{left}{right}{left}");
+    assert!(stereo.contains("highestSample=fmax(fabs(inputSampleL),fabs(inputSampleR))"));
+    let mut missing = format!("{input}{left}{right}{left}");
+    assert!(
+        limit_console_correction("ConsoleR", &mut format!("{left}{right}{left}{right}")).is_err()
+    );
     assert!(limit_console_correction("ConsoleR", &mut missing).is_err());
 }
 

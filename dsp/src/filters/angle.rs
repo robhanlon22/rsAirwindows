@@ -17,8 +17,11 @@ pub struct Tuning {
 impl Tuning {
     #[inline]
     pub fn new(frequency: f64, resonance: f64, rate: f64) -> Self {
-        let f = frequency;
-        let warp = (44100. - rate) / (44100. + rate);
+        Self::with_warp(frequency, resonance, (44100. - rate) / (44100. + rate))
+    }
+
+    #[inline]
+    fn with_warp(f: f64, resonance: f64, warp: f64) -> Self {
         let a = 1. - f;
         let b = 1. - f * f;
         let feedback = f * resonance;
@@ -38,7 +41,7 @@ impl Tuning {
         let correction = slope.map(|s| s * feedback);
         let prediction = |i: usize| warp * step[i] + correction[i];
         Self {
-            frequency,
+            frequency: f,
             resonance,
             warp,
             slope: [(1. + warp) * slope[0], (1. + warp) * slope[1] - warp],
@@ -61,6 +64,14 @@ impl Tuning {
         pole.angle = dot(self.slope);
         pole.position += dot(self.position);
         predicted
+    }
+
+    #[inline]
+    // Near zero the double-rate exponent pushes even the 1% control
+    // below 1 Hz. Release trapped offsets up to a coefficient of 0.001.
+    fn console_cut(self, pole: &mut Pole, input: f64) -> f64 {
+        pole.release_near_dc(self.frequency * 0.02);
+        self.apply(pole, input)
     }
 
     #[inline]
@@ -115,9 +126,10 @@ impl Pole {
     }
 }
 
-/// Reference-rate cutoff controls for Cabs2 and the console strips.
-pub fn cutoffs(lowpass: f64, highpass: f64, _scale: f64) -> [f64; 2] {
-    [lowpass.max(0.002), highpass.powf(3.)]
+/// Console strips run at their design rate. Both exponents refer to
+/// the original 44.1 kHz normalization in the parameter mapping.
+pub(crate) fn cutoffs(lowpass: f64, highpass: f64, scale: f64) -> [f64; 2] {
+    [lowpass.max(0.002).powf(scale), highpass.powf(scale + 2.)]
 }
 
 #[derive(Debug)]
@@ -137,7 +149,15 @@ impl<const N: usize> Default for Cut<N> {
 
 impl<const N: usize> Cut<N> {
     #[inline]
-    fn process(&mut self, dry: [f64; 2], target: f64, highpass: bool, rate: f64) -> [f64; 2] {
+    fn process(
+        &mut self,
+        dry: [f64; 2],
+        target: f64,
+        highpass: bool,
+        rate: f64,
+        warp: f64,
+        console: bool,
+    ) -> [f64; 2] {
         let active = if highpass { target > 0. } else { target < 1. };
         let audible = self.cutoff.audible();
         let Some(([frequency], wet)) = self.cutoff.advance(active.then_some([target]), rate) else {
@@ -146,12 +166,17 @@ impl<const N: usize> Cut<N> {
             }
             return dry;
         };
-        let tuning = Tuning::new(frequency, 1., rate);
+        let tuning = Tuning::with_warp(frequency, 1., warp);
         let mut low = dry;
         let mut residual = dry;
         for [left, right] in &mut self.poles {
-            low[0] = tuning.cut(left, low[0]);
-            low[1] = tuning.cut(right, low[1]);
+            if console {
+                low[0] = tuning.console_cut(left, low[0]);
+                low[1] = tuning.console_cut(right, low[1]);
+            } else {
+                low[0] = tuning.cut(left, low[0]);
+                low[1] = tuning.cut(right, low[1]);
+            }
             if highpass {
                 residual[0] -= low[0] * (1. / N as f64);
                 residual[1] -= low[1] * (1. / N as f64);
@@ -175,8 +200,29 @@ impl StereoCuts {
 
     #[inline]
     pub fn process_at(&mut self, frame: [f64; 2], [low, high]: [f64; 2], rate: f64) -> [f64; 2] {
-        let frame = self.high.process(frame, high, true, rate);
-        self.low.process(frame, low, false, rate)
+        self.tuned(
+            frame,
+            [low, high],
+            rate,
+            (44100. - rate) / (44100. + rate),
+            false,
+        )
+    }
+
+    pub(crate) fn console(&mut self, frame: [f64; 2], cutoffs: [f64; 2], rate: f64) -> [f64; 2] {
+        self.tuned(frame, cutoffs, rate, 0., true)
+    }
+
+    fn tuned(
+        &mut self,
+        frame: [f64; 2],
+        [low, high]: [f64; 2],
+        rate: f64,
+        warp: f64,
+        console: bool,
+    ) -> [f64; 2] {
+        let frame = self.high.process(frame, high, true, rate, warp, console);
+        self.low.process(frame, low, false, rate, warp, console)
     }
 }
 
@@ -216,35 +262,29 @@ impl VariableCut {
     }
 
     #[inline]
-    pub(crate) fn highpass(
-        &mut self,
-        mut sample: f64,
-        frequency: f64,
-        weight: f64,
-        rate: f64,
-    ) -> f64 {
+    pub(crate) fn highpass(&mut self, mut sample: f64, frequency: f64, weight: f64) -> f64 {
         if frequency <= 0.0 {
             self.bypass();
             return sample;
         }
         let mut low = sample;
-        let tuning = Tuning::new(frequency, 1., rate);
+        let tuning = Tuning::with_warp(frequency, 1., 0.);
         for pole in self.stages() {
-            low = tuning.cut(pole, low);
+            low = tuning.console_cut(pole, low);
             sample -= low * weight;
         }
         sample
     }
 
     #[inline]
-    pub(crate) fn lowpass(&mut self, mut sample: f64, frequency: f64, rate: f64) -> f64 {
+    pub(crate) fn lowpass(&mut self, mut sample: f64, frequency: f64) -> f64 {
         if frequency >= 1.0 {
             self.bypass();
             return sample;
         }
-        let tuning = Tuning::new(frequency, 1., rate);
+        let tuning = Tuning::with_warp(frequency, 1., 0.);
         for pole in self.stages() {
-            sample = tuning.cut(pole, sample);
+            sample = tuning.console_cut(pole, sample);
         }
         sample
     }
@@ -422,10 +462,10 @@ mod tests {
         for idle in [1, 2047, 2048] {
             let mut filter = VariableCut::default();
             filter.prepare(2, 1, 0);
-            filter.lowpass(0.25, 0.5, 44100.);
+            filter.lowpass(0.25, 0.5);
             filter.prepare(1, idle, 0);
             for _ in 0..idle {
-                filter.lowpass(0., 0.5, 44100.);
+                filter.lowpass(0., 0.5);
             }
             filter.prepare(2, 1, 0);
             let stage = &filter.stages()[1];

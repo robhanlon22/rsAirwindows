@@ -886,24 +886,24 @@ fn rate_controls(name: &str) -> Vec<f32> {
 
 #[test]
 fn amplifier_and_modulation_clocks_keep_the_design_response() {
-    // Gains for the same five tones at 44.1 kHz. The nonlinear amps
-    // also have a signal-dependent contribution from the speaker.
+    // Full-wet guitar measurements use the 96 kHz preamp with the
+    // original two-frame cabinet cadence. Other entries use 44.1 kHz.
     for (name, gain, limit) in [
         ("Apicolypse", 8.7024, 0.01),
-        ("BigAmp", 7.413, 0.06),
+        ("BigAmp", 7.688518, 0.005),
         ("BussColors4", 16.7114, 0.01),
         ("Cabs", -10.115, 0.02),
         ("Calibre", 8.0072, 0.01),
         ("Cider", 8.6795, 0.02),
-        ("CrickBass", 10.3249, 0.025),
+        ("CrickBass", 10.637096, 0.005),
         ("Crystal", 9.2865, 0.01),
         ("Elation", 5.9991, 0.24),
-        ("FireAmp", 6.8527, 0.06),
-        ("GrindAmp", 7.6482, 0.06),
-        ("LeadAmp", 2.9756, 0.08),
-        ("LilAmp", 2.7928, 0.01),
+        ("FireAmp", 2.500684, 0.005),
+        ("GrindAmp", 6.880409, 0.005),
+        ("LeadAmp", 0.420072, 0.005),
+        ("LilAmp", 2.915562, 0.005),
         ("Luxor", 8.3787, 0.01),
-        ("MidAmp", 2.1436, 0.27),
+        ("MidAmp", -0.06473, 0.005),
         ("Neverland", 8.9842, 0.01),
         ("Precious", 8.8361, 0.02),
         ("StereoChorus", -0.3689, 0.05),
@@ -1267,5 +1267,28 @@ fn sparse_filters_and_alignment_offsets_keep_their_physical_ages() {
         ("Golem", -2.725, 0.008),
     ] {
         check_response(name, &rate_controls(name), gain, limit);
+    }
+}
+
+#[test]
+fn console_strips_and_tape_keep_their_design_levels() {
+    for (name, gain, tolerance) in [
+        ("ConsoleR", 15.835435, 0.07),
+        ("ConsoleRMono", 19.170182, 0.07),
+        ("MidBump", 9.115357, 0.002),
+        ("ConsoleHBuss", -25.044003, 0.004),
+        ("ConsoleHChannel", 3.433694, 0.004),
+        ("ConsoleHPre", 6.056652, 0.004),
+        ("ConsoleX2Buss", 2.105533, 0.004),
+        ("ConsoleX2Channel", 8.290418, 0.004),
+        ("ConsoleX2Pre", 11.317172, 0.004),
+        ("ConsoleXBuss", -92.823654, 0.008),
+        ("ConsoleXChannel", -4.956609, 0.004),
+        ("ConsoleXPre", -4.722856, 0.004),
+        ("ConsoleX3", 0.076653, 0.02),
+        ("ConsoleX3Mono", 4.372337, 0.02),
+        ("TapeHack2", 9.884234, 0.03),
+    ] {
+        check_response(name, &rate_controls(name), gain, tolerance);
     }
 }

@@ -8,7 +8,11 @@ use airwindows_dsp::{
     stages::SilentFrames,
 };
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 4, 0b0011>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<amp::Amplifier<State>, 4>,
+    metadata::METADATA
+);
 
 #[test]
 fn opening_gain_does_not_recall_the_quiet_channel() {
@@ -95,7 +99,6 @@ fn triode(input: f64) -> f64 {
 
 #[derive(Debug, Default)]
 struct State {
-    clock: airwindows_dsp::resample::WetClock,
     channels: [Channel; 2],
     ultrasonic: AmpUltrasonic,
     tone: amp::Tone,
@@ -114,7 +117,6 @@ impl Kernel<4> for State {
         }
         self.ultrasonic = Default::default();
         self.tone = Default::default();
-        self.clock = Default::default();
         self.cabinets = Default::default();
         self.noise = Default::default();
     }
@@ -122,12 +124,11 @@ impl Kernel<4> for State {
     fn render(
         &mut self,
         precision: Precision,
-        host_rate: f64,
+        rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let rate = airwindows_dsp::resample::WetClock::BASE;
         let [gain, tone, output, wet] = params.map(f64::from);
 
         let trim = gain / 16.0;
@@ -150,16 +151,12 @@ impl Kernel<4> for State {
             wet,
         };
         self.ultrasonic.tune(amp::cutoff(tone, rate));
-        self.cabinets.configure(host_rate);
+        self.cabinets.configure(rate);
         for (l, r) in left.iter_mut().zip(right) {
+            settings.tone_eq = self.tone.lowpass(tone, rate);
             let dry = self.noise.high_gain_input(*l, *r);
             let random = amp::fractions(&self.noise);
-            if let Some(sample) = self.clock.input(dry, host_rate) {
-                settings.tone_eq = self.tone.lowpass(tone, rate);
-                let wet = self.amplify(sample, random, &settings);
-                self.clock.push(wet);
-            }
-            let driven = self.clock.smooth();
+            let driven = self.amplify(dry, random, &settings);
             let frame = self.cabinets.process(dry, driven, random, &mix);
             [*l, *r] = self.noise.output(frame, precision);
         }

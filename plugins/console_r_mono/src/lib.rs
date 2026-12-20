@@ -9,7 +9,7 @@ use airwindows_dsp::{
     noise,
 };
 
-airwindows_dsp::plugin!(mono, State, metadata::METADATA);
+airwindows_dsp::plugin!(mono, airwindows_dsp::resample::Serial<State, 17, 48000>, metadata::METADATA);
 
 #[derive(Debug)]
 struct State {
@@ -35,8 +35,7 @@ impl MonoKernel<17> for State {
         samples: &mut [f64],
     ) {
         let [controls @ .., fader] = params;
-        let peak = samples.iter().fold(0.0_f64, |peak, x| peak.max(x.abs()));
-        let block = Block::new(sample_rate, controls, [f64::from(*fader).powf(2.0)], peak);
+        let block = Block::new(sample_rate, controls, [f64::from(*fader).powf(2.0)]);
         for sample in samples {
             let x = noise::denormal(*sample, self.seed);
             let [mut output] = self.strip.process([x], &block);

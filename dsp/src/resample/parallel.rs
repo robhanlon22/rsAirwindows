@@ -1,21 +1,33 @@
 //! Band-limited conversion for a correction that mixes with the original.
 //! A different delay in the dry path could turn a boost into a notch.
+#[cfg(test)]
 use super::WetClock;
 use std::{f64::consts::PI, sync::OnceLock};
 
 type Frame = [f64; 2];
 const RADIUS: usize = 24;
 const PHASES: usize = 1024;
-const HOST: usize = 256;
-const WET: usize = 64;
+pub(super) const HOST: usize = 256;
+// The largest return window spans 2 × 24 × 96/44.1 design frames.
+const WET: usize = 128;
 
 /// Each half waits for the full window. At 192 kHz that is 105 host
 /// frames per side. At the original rate there is no conversion or delay.
 pub fn parallel_latency(rate: f64) -> u32 {
-    if rate <= WetClock::BASE {
+    latency::<44100>(rate)
+}
+
+/// Sum of the two group delays in host frames. For an interpolating
+/// input both filters have a radius of 24 *host* frames. At higher
+/// host rates it is 24 *design* frames, rounded up on the host grid.
+pub fn latency<const HZ: usize>(rate: f64) -> u32 {
+    const {
+        assert!(matches!(HZ, 44100 | 48000 | 96000));
+    }
+    if rate == HZ as f64 {
         return 0;
     }
-    let half = (RADIUS as f64 * rate / WetClock::BASE).ceil() as usize;
+    let half = (RADIUS as f64 * rate / rate.min(HZ as f64)).ceil() as usize;
     (2 * half.min(HOST / 2 - 2)) as u32
 }
 
@@ -40,16 +52,18 @@ fn window() -> &'static [f64] {
     })
 }
 
+pub type Parallel<T> = Bridge<T, 44100>;
+
 #[derive(Debug)]
-pub struct Parallel<T> {
-    source: Analysis,
+pub struct Bridge<T, const HZ: usize> {
+    source: Analysis<HOST, HZ>,
     dry: [Frame; HOST],
     settings: [Option<T>; HOST / 2],
     wet: Synthesis,
     initial: Option<T>,
 }
 
-impl<T: Copy> Default for Parallel<T> {
+impl<T: Copy, const HZ: usize> Default for Bridge<T, HZ> {
     fn default() -> Self {
         Self {
             source: Analysis::default(),
@@ -64,7 +78,7 @@ impl<T: Copy> Default for Parallel<T> {
 // The dry, wet and control histories only belong to the parallel path.
 // Detector-only processors reuse the input clock and coefficient tables.
 #[derive(Debug)]
-struct Analysis<const N: usize = HOST> {
+struct Analysis<const N: usize = HOST, const HZ: usize = 44100> {
     kernel: &'static [f64],
     tables: &'static [Bank],
     table: Option<&'static Bank>,
@@ -76,11 +90,11 @@ struct Analysis<const N: usize = HOST> {
     phase: f64,
 }
 
-impl<const N: usize> Default for Analysis<N> {
+impl<const N: usize, const HZ: usize> Default for Analysis<N, HZ> {
     fn default() -> Self {
         Self {
             kernel: window(),
-            tables: Bank::shared(),
+            tables: Bank::shared::<HZ>(),
             table: None,
             input: [[0.; 2]; N],
             host: 0,
@@ -114,46 +128,70 @@ struct Bank {
 }
 
 impl Bank {
-    fn shared() -> &'static [Self] {
-        static BANKS: OnceLock<Vec<Bank>> = OnceLock::new();
-        BANKS.get_or_init(|| {
+    fn shared<const HZ: usize>() -> &'static [Self] {
+        // A static in a generic function is shared across all instantiations.
+        // Keep a separate cache for each design grid.
+        static LEGACY: OnceLock<Vec<Bank>> = OnceLock::new();
+        static STUDIO: OnceLock<Vec<Bank>> = OnceLock::new();
+        static DOUBLE: OnceLock<Vec<Bank>> = OnceLock::new();
+        let banks = match HZ {
+            44100 => &LEGACY,
+            48000 => &STUDIO,
+            96000 => &DOUBLE,
+            _ => unreachable!(),
+        };
+        banks.get_or_init(|| {
             let kernel = window();
-            [
-                (48_000, 300),
-                (88_200, 44_100),
-                (96_000, 300),
-                (132_300, 44_100),
-                (176_400, 44_100),
-                (192_000, 300),
-            ]
-            .map(|(rate, unit)| {
-                let rate = f64::from(rate);
-                let delay = parallel_latency(rate) as usize / 2;
-                let spacing = WetClock::BASE / rate;
-                let center = delay as f64 * spacing;
-                let down = (0..44_100 / unit)
-                    .flat_map(|row| {
-                        let start = center + (row * unit) as f64 / rate;
-                        (0..2 * delay + 2)
-                            .map(move |i| coefficient(kernel, i as f64 * spacing - start))
-                    })
-                    .collect();
-                let up = (0..rate as usize / unit)
-                    .flat_map(|row| {
-                        let start = (delay as f64 * WetClock::BASE - (row * unit) as f64) / rate;
-                        (0..2 * RADIUS + 2).map(move |i| coefficient(kernel, i as f64 - start))
-                    })
-                    .collect();
-                Self {
-                    rate,
-                    unit,
-                    down,
-                    up,
-                }
-            })
-            .into()
+            [44100usize, 48000, 88200, 96000, 132300, 176400, 192000]
+                .into_iter()
+                .filter(|&rate| rate != HZ)
+                .map(|host| {
+                    let (mut unit, mut remainder) = (host, HZ);
+                    while remainder != 0 {
+                        (unit, remainder) = (remainder, unit % remainder);
+                    }
+                    let rate = host as f64;
+                    let delay = latency::<HZ>(rate) as usize / 2;
+                    let down = (0..HZ / unit)
+                        .flat_map(|row| {
+                            let (count, step, start) =
+                                analysis_window::<HZ>(delay, rate, (row * unit) as f64);
+                            (0..count).map(move |i| coefficient(kernel, i as f64 * step - start))
+                        })
+                        .collect();
+                    let up = (0..host / unit)
+                        .flat_map(|row| {
+                            let (count, step, start) =
+                                synthesis_window::<HZ>(delay, rate, (row * unit) as f64);
+                            (0..count).map(move |i| coefficient(kernel, i as f64 * step - start))
+                        })
+                        .collect();
+                    Self {
+                        rate,
+                        unit,
+                        down,
+                        up,
+                    }
+                })
+                .collect()
         })
     }
+}
+
+// Both windows measure distance in samples of the slower clock. Phase
+// is the residual after an integer-Hz tick, including for 147:320.
+fn analysis_window<const HZ: usize>(half: usize, host: f64, phase: f64) -> (usize, f64, f64) {
+    let slower = host.min(HZ as f64);
+    let step = slower / host;
+    let center = half as f64 * step + phase / host * (slower / HZ as f64);
+    (2 * half + 2, step, center)
+}
+
+fn synthesis_window<const HZ: usize>(half: usize, host: f64, phase: f64) -> (usize, f64, f64) {
+    let step = host.min(HZ as f64) / HZ as f64;
+    let center = (half as f64 * HZ as f64 - phase) / host * step;
+    let taps = (2. * RADIUS as f64 / step).ceil() as usize + 2;
+    (taps, step, center)
 }
 
 #[inline]
@@ -173,15 +211,15 @@ fn interpolate<const N: usize>(
     sum.map(|v| v / weight)
 }
 
-impl<const N: usize> Analysis<N> {
+impl<const N: usize, const HZ: usize> Analysis<N, HZ> {
     fn configure(&mut self, rate: f64) {
         if self.rate != 0. {
             self.input.fill([0.; 2]);
         }
         self.rate = rate;
         self.table = self.tables.iter().find(|bank| bank.rate == rate);
-        self.delay = parallel_latency(rate) as usize / 2;
-        self.phase = rate - WetClock::BASE;
+        self.delay = latency::<HZ>(rate) as usize / 2;
+        self.phase = rate - HZ as f64;
     }
 
     #[inline]
@@ -190,7 +228,12 @@ impl<const N: usize> Analysis<N> {
             self.wait -= 1;
             return false;
         }
-        self.phase += WetClock::BASE;
+        self.phase += HZ as f64;
+        self.next_tick()
+    }
+
+    #[inline]
+    fn next_tick(&mut self) -> bool {
         if self.phase < self.rate {
             return false;
         }
@@ -199,7 +242,7 @@ impl<const N: usize> Analysis<N> {
     }
 }
 
-impl Analysis {
+impl<const HZ: usize> Analysis<HOST, HZ> {
     #[inline]
     fn record(&mut self, input: Frame) {
         self.host = (self.host + 1) & (HOST - 1);
@@ -212,7 +255,7 @@ impl Analysis {
     }
 
     fn downsample(&self) -> Frame {
-        let taps = self.delay * 2 + 2;
+        let (taps, spacing, center) = analysis_window::<HZ>(self.delay, self.rate, self.phase);
         if let Some(table) = self.table {
             let start = self.phase as usize / table.unit * taps;
             interpolate(
@@ -221,8 +264,6 @@ impl Analysis {
                 table.down[start..start + taps].iter().copied(),
             )
         } else {
-            let spacing = WetClock::BASE / self.rate;
-            let center = self.delay as f64 * spacing + self.phase / self.rate;
             interpolate(
                 &self.input,
                 self.host,
@@ -268,7 +309,7 @@ impl Detector {
     }
 }
 
-impl<T: Copy> Parallel<T> {
+impl<T: Copy, const HZ: usize> Bridge<T, HZ> {
     pub fn configure(&mut self, rate: f64) {
         if self.source.rate == rate {
             return;
@@ -302,12 +343,25 @@ impl<T: Copy> Parallel<T> {
         self.source.record(input);
         self.dry[self.source.host] = dry;
         self.settings[self.source.host & (HOST / 2 - 1)] = Some(controls);
-        let initial = *self.initial.get_or_insert(controls);
+        self.initial.get_or_insert(controls);
         let sample = self.source.sample()?;
+        Some((sample, self.parameters()))
+    }
+
+    /// A host frame can cover several design instants at lower rates.
+    #[inline]
+    pub(super) fn next(&mut self) -> Option<(Frame, T)> {
+        if self.source.wait > 0 || !self.source.next_tick() {
+            return None;
+        }
+        Some((self.source.downsample(), self.parameters()))
+    }
+
+    fn parameters(&self) -> T {
         let age = self.source.delay + usize::from(self.source.phase > 0.);
-        let params =
-            self.settings[self.source.host.wrapping_sub(age) & (HOST / 2 - 1)].unwrap_or(initial);
-        Some((sample, params))
+        self.settings[self.source.host.wrapping_sub(age) & (HOST / 2 - 1)]
+            .or(self.initial)
+            .expect("capture records the initial controls")
     }
 
     #[inline]
@@ -332,8 +386,27 @@ impl<T: Copy> Parallel<T> {
     /// Return the aligned wet and dry pair on each host frame.
     #[inline]
     pub fn frame(&self) -> (Frame, Frame) {
-        let dry = self.dry[self.source.host.wrapping_sub(self.source.delay * 2) & (HOST - 1)];
-        (self.wet.frame(&self.source), dry)
+        (self.wet.frame(&self.source), self.direct())
+    }
+
+    pub(super) fn indices(&self) -> (usize, usize) {
+        let write = self.source.host;
+        (
+            write,
+            write.wrapping_sub(2 * self.source.delay) & (HOST - 1),
+        )
+    }
+
+    pub(super) fn direct(&self) -> Frame {
+        self.dry[self.indices().1]
+    }
+
+    pub(super) fn phase(&self) -> f64 {
+        self.source.phase
+    }
+
+    pub(super) fn reconstruct(&self, phase: f64) -> Frame {
+        self.wet.at(&self.source, phase)
     }
 }
 
@@ -360,23 +433,28 @@ impl Synthesis {
     }
 
     #[inline]
-    fn frame<const N: usize>(&self, clock: &Analysis<N>) -> Frame {
+    fn frame<const N: usize, const HZ: usize>(&self, clock: &Analysis<N, HZ>) -> Frame {
+        self.at(clock, clock.phase)
+    }
+
+    #[inline]
+    fn at<const N: usize, const HZ: usize>(&self, clock: &Analysis<N, HZ>, phase: f64) -> Frame {
         if clock.delay == 0 {
-            self.frames[self.tick]
-        } else if let Some(table) = clock.table {
-            let taps = 2 * RADIUS + 2;
-            let start = clock.phase as usize / table.unit * taps;
+            return self.frames[self.tick];
+        }
+        let (taps, step, center) = synthesis_window::<HZ>(clock.delay, clock.rate, phase);
+        if let Some(table) = clock.table {
+            let start = phase as usize / table.unit * taps;
             interpolate(
                 &self.frames,
                 self.tick,
                 table.up[start..start + taps].iter().copied(),
             )
         } else {
-            let center = (clock.delay as f64 * WetClock::BASE - clock.phase) / clock.rate;
             interpolate(
                 &self.frames,
                 self.tick,
-                (0..2 * RADIUS + 2).map(|i| coefficient(clock.kernel, i as f64 - center)),
+                (0..taps).map(|i| coefficient(clock.kernel, i as f64 * step - center)),
             )
         }
     }
@@ -437,6 +515,40 @@ mod tests {
                 }
             }
             assert_eq!(ticks, 4410);
+        }
+    }
+
+    #[test]
+    fn design_clocks_select_every_tick_and_hold_edits_until_their_frame() {
+        fn check<const HZ: usize>(host: usize) {
+            let rate = host as f64;
+            let mut cached = Bridge::<usize, HZ>::default();
+            let mut direct = Bridge::<usize, HZ>::default();
+            cached.start_at_zero(rate);
+            direct.start_at_zero(rate);
+            direct.source.table = None;
+            let delay = cached.source.delay;
+            let mut ticks = 0;
+            for i in 0..4096 {
+                let x = [(i as f64 * 0.7).sin(), (i as f64 * 1.3).cos()];
+                let mut step = cached.capture(x, x, i);
+                assert_eq!(step, direct.capture(x, x, i));
+                while let Some((sample, frame)) = step {
+                    assert_eq!(frame, ticks * host / HZ, "host {host} tick {ticks}");
+                    assert_eq!(i, delay + (ticks * host).div_ceil(HZ));
+                    cached.push(sample);
+                    direct.push(sample);
+                    ticks += 1;
+                    step = cached.next();
+                    assert_eq!(step, direct.next());
+                }
+                assert_eq!(cached.frame(), direct.frame());
+            }
+            assert_eq!(ticks, (4095 - delay) * HZ / host + 1);
+        }
+        for host in [44100, 48000, 88200, 96000, 96001, 132300, 176400, 192000] {
+            check::<48000>(host);
+            check::<96000>(host);
         }
     }
 

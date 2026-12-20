@@ -240,7 +240,47 @@ impl SplitBand {
     }
 }
 
-/// TapeHack2 and ToTape9 darken fast transients both before and after the nonlinear curve.
+/// At the 96 kHz setting TapeHack2 and both console families cascade a
+/// four-frame average and a two-frame average. Advance both on each tick.
+#[derive(Debug, Default)]
+pub(crate) struct Dark {
+    history: [f64; 4],
+    index: usize,
+    last: f64,
+}
+
+impl Dark {
+    #[inline]
+    pub(crate) fn process(&mut self, x: f64) -> f64 {
+        self.history[self.index] = x;
+        self.index = (self.index + 1) & 3;
+        let dark = self.history.iter().sum::<f64>() * 0.25;
+        (dark + std::mem::replace(&mut self.last, dark)) * 0.5
+    }
+}
+
+/// Slew-weighted averages surrounding a memoryless or moving-head stage.
+#[derive(Debug, Default)]
+pub struct TapeHack {
+    before: Dark,
+    after: Dark,
+    previous: f64,
+}
+
+impl TapeHack {
+    #[inline]
+    pub fn process(&mut self, input: f64, scale: f64, head: impl FnOnce(f64) -> f64) -> f64 {
+        let dark = self.before.process(input);
+        let slew = ((self.previous - input).abs() * 0.12 * scale).min(1.);
+        self.previous = dark;
+        // The original extrapolates past the average on fast transients.
+        let mix = 1. - (1. - slew - slew);
+        let saturated = crate::clip::soft_saturate(head(input * (1. - mix) + dark * mix));
+        saturated * (1. - mix) + self.after.process(saturated) * mix
+    }
+}
+
+/// ToTape9 darkens fast transients before and after the nonlinear curve.
 #[derive(Debug, Default)]
 pub struct Saturation {
     hysteresis: f64,

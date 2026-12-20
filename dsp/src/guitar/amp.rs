@@ -8,13 +8,28 @@
 use std::mem;
 
 use crate::{
-    convolution::Tap,
-    delay::TapHistory,
+    convolution::{History, StereoHistory, Tap},
     math, noise,
-    tape::{AverageWindow, Averages},
+    resample::Smoothed,
 };
 
 pub use crate::clip::SINE_LIMIT as LIMIT;
+
+/// The gain stages and their alternating states run at 96 kHz. At that
+/// setting the original cabinet updates every other sample (48 kHz).
+/// Keep the final dry contribution at the host bandwidth.
+pub type Amplifier<T> = crate::resample::Calibrated<T, 4, Output, 96000, crate::resample::Blend<3>>;
+
+#[derive(Debug, Default)]
+pub struct Output;
+impl crate::resample::Direct<4> for Output {
+    fn send(input: [f64; 2]) -> [f64; 2] {
+        preamp_input(input)
+    }
+    fn direct(input: [f64; 2], p: &[f32; 4]) -> [f64; 2] {
+        input.map(|x| x * f64::from(p[2]) * (1. - f64::from(p[3])))
+    }
+}
 
 /// Tone at zero closes the power stage while the preamp keeps running.
 /// Limit an upward sweep to full travel in 8 ms. The first control and
@@ -39,48 +54,31 @@ pub fn fractions(noise: &noise::Stereo) -> [f64; 2] {
     [noise.left, noise.right].map(|seed| f64::from(seed) / noise::UINT_MAX)
 }
 
-#[derive(Debug)]
-pub struct Cabinet<const N: usize, const C: usize = 1> {
-    history: TapHistory<N, C>,
-    before: [Averages; C],
-    after: [Averages; C],
-    window: AverageWindow,
+#[derive(Debug, Default)]
+pub struct Cabinet<const N: usize> {
+    history: History<N>,
+    before: f64,
+    after: f64,
 }
 
-impl<const N: usize, const C: usize> Default for Cabinet<N, C> {
-    fn default() -> Self {
-        Self {
-            history: TapHistory::default(),
-            before: std::array::from_fn(|_| Averages::default()),
-            after: std::array::from_fn(|_| Averages::default()),
-            window: AverageWindow::default(),
-        }
+impl<const N: usize> Cabinet<N> {
+    pub fn color(&mut self, input: f64, response: &[Tap]) -> f64 {
+        let driven = (input + mem::replace(&mut self.before, input)) / 3.0;
+        let colored = self.history.color(driven, 1.0, response);
+        (colored + mem::replace(&mut self.after, colored)) / 3.0 / 4.0
     }
 }
 
-impl<const N: usize, const C: usize> Cabinet<N, C> {
-    pub fn configure(&mut self, rate: f64) {
-        let scale = math::scale(rate);
-        self.history.prepare(scale);
-        self.window = AverageWindow::new(scale);
-    }
-
-    pub fn color(&mut self, input: [f64; C], response: &[Tap]) -> [f64; C] {
-        let driven =
-            std::array::from_fn(|i| (input[i] + self.before[i].delay(input[i], self.window)) / 3.);
-        let colored = self.history.color(driven, 1., response);
-        std::array::from_fn(|i| {
-            (colored[i] + self.after[i].delay(colored[i], self.window)) / 3. / 4.
-        })
-    }
-}
-
-/// The stereo amps blend dry audio before the cabinet and again at
-/// the output. Both paths advance on every host sample.
+/// The stereo amps blend the input before the cabinet and again at
+/// the output. Only the cabinet return needs rate conversion. Sampling
+/// the final dry path at the cabinet rate would skip host frames.
 #[derive(Debug, Default)]
 pub struct Cabinets<const N: usize> {
-    cabinet: Cabinet<N, 2>,
-    previous: [Averages; 2],
+    history: StereoHistory<N>,
+    before: [f64; 2],
+    after: [f64; 2],
+    previous: [f64; 2],
+    interpolation: Smoothed,
 }
 
 #[derive(Debug)]
@@ -112,8 +110,17 @@ fn cabinet_send(sample: f64) -> f64 {
 }
 
 impl<const N: usize> Cabinets<N> {
+    #[inline]
+    fn color(&mut self, input: [f64; 2], response: &[Tap]) -> [f64; 2] {
+        let prior = mem::replace(&mut self.before, input);
+        let frame = std::array::from_fn(|ch| (input[ch] + prior[ch]) / 3.);
+        let result = self.history.color(frame, response);
+        let previous = mem::replace(&mut self.after, result);
+        std::array::from_fn(|ch| (result[ch] + previous[ch]) / 3. / 4.)
+    }
+
     pub fn configure(&mut self, rate: f64) {
-        self.cabinet.configure(rate);
+        self.interpolation.configure(math::scale(rate));
     }
 
     pub fn process(
@@ -123,20 +130,23 @@ impl<const N: usize> Cabinets<N> {
         random: [f64; 2],
         mix: &Mix,
     ) -> [f64; 2] {
-        let input = if mix.wet == 1. {
-            driven
-        } else {
-            math::mix(dry.map(cabinet_send), driven, mix.wet)
-        };
-        let pair = self.cabinet.color(input, mix.response);
-        let frame = std::array::from_fn(|ch| {
-            let colored = pair[ch];
-            let weight = random[ch] * mix.variation[ch];
-            let last = self.previous[ch].delay(colored, self.cabinet.window);
-            (colored * (1.0 - weight) + last * weight) * mix.output
-        });
-        let direct = dry.map(|sample| sample * mix.output);
-        math::mix(direct, frame, mix.wet)
+        if self.interpolation.advance() {
+            let input = if mix.wet == 1. {
+                driven
+            } else {
+                math::mix(dry.map(cabinet_send), driven, mix.wet)
+            };
+            let pair = self.color(input, mix.response);
+            let frame = std::array::from_fn(|ch| {
+                let colored = pair[ch];
+                let weight = random[ch] * mix.variation[ch];
+                let blended = colored * (1.0 - weight) + self.previous[ch] * weight;
+                self.previous[ch] = colored;
+                blended * mix.output
+            });
+            self.interpolation.push(frame);
+        }
+        self.interpolation.frame()
     }
 }
 

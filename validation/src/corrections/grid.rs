@@ -22,17 +22,7 @@ const DRAWS: &[&str] = &[
     "BuildATPDF",
     "Ditherbox",
 ];
-const TAPE: &[&str] = &[
-    "ConsoleHBuss",
-    "ConsoleHChannel",
-    "ConsoleHPre",
-    "ConsoleX2Buss",
-    "ConsoleX2Channel",
-    "ConsoleX2Pre",
-    "ToTape9",
-    "ToTape9Mono",
-    "TapeHack2",
-];
+const TAPE: &[&str] = &["ToTape9", "ToTape9Mono"];
 
 pub(super) fn applies(name: &str) -> bool {
     DRAWS.contains(&name)

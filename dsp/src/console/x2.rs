@@ -8,37 +8,26 @@ use crate::{
     propagation::{Discontinuity, Drive},
     ramp::{Controls, Ramp},
     stages::{DampedIdle, Resume, release_gain},
-    tape::{AverageWindow, Averages},
+    tape::TapeHack,
 };
 
 #[derive(Debug, Default)]
 struct TapeChannel {
-    before: Averages,
-    after: Averages,
-    last: Averages,
+    contour: TapeHack,
     delay: Box<Discontinuity<256>>,
 }
 
 impl TapeChannel {
     fn reset(&mut self) {
-        self.before = Averages::default();
-        self.after = Averages::default();
-        self.last = Averages::default();
+        self.contour = TapeHack::default();
         self.delay.reset();
     }
 
-    #[inline(always)]
-    fn process(&mut self, input: f64, window: AverageWindow, drive: Drive) -> f64 {
-        let dark = self.before.process(input, window);
-        let slew = ((self.last.delay(dark, window) - input).abs() * 0.12).min(1.0);
-        // The original expression can exceed unity and intentionally
-        // blends past the moving average on large transients.
-        let wet = 1.0 - (1.0 - slew - slew);
-        let mixed = input * (1.0 - wet) + dark * wet;
-        let delayed = self.delay.process_scaled(mixed * drive.gain, drive) / drive.gain;
-        let saturated = clip::soft_saturate(delayed);
-        let smoothed = self.after.process(saturated, window);
-        saturated * (1.0 - wet) + smoothed * wet
+    #[inline]
+    fn process(&mut self, input: f64, scale: f64, drive: Drive) -> f64 {
+        self.contour.process(input, scale, |mixed| {
+            self.delay.process_scaled(mixed * drive.gain, drive) / drive.gain
+        })
     }
 }
 
@@ -56,7 +45,6 @@ pub struct TapeSettings {
     wet: f64,
     drive: Drive,
     scale: f64,
-    window: AverageWindow,
 }
 
 impl TapeSettings {
@@ -71,9 +59,8 @@ impl TapeSettings {
         Self {
             trim: (more * 2.0 + 1.0) * gain,
             wet: if more == 0. { 0. } else { 1. },
-            drive: Drive::new((more * 0.42).powf(3.).max(1e-05), scale),
+            drive: Drive::new(((more * 0.42).powf(3.) * scale).max(1e-05), 1.),
             scale,
-            window: AverageWindow::new(scale),
         }
     }
 }
@@ -81,14 +68,12 @@ impl TapeSettings {
 #[derive(Debug, Default)]
 pub struct Tape {
     controls: Controls<3>,
-    band: crate::propagation::Band,
     channels: [TapeChannel; 2],
 }
 
 impl Tape {
     pub fn reset(&mut self) {
         self.controls = Controls::default();
-        self.band = Default::default();
         for channel in &mut self.channels {
             channel.reset();
         }
@@ -105,9 +90,8 @@ impl Tape {
         let mut drive = settings.drive;
         drive.gain = gain;
         let frame = input.map(|x| x * trim);
-        let band = self.band.process(frame, drive);
         let tape =
-            std::array::from_fn(|i| self.channels[i].process(band[i], settings.window, drive));
+            std::array::from_fn(|i| self.channels[i].process(frame[i], settings.scale, drive));
         crate::math::mix(frame, tape, wet)
     }
 }
@@ -458,7 +442,7 @@ impl Output {
 
     #[inline]
     pub fn filter(&mut self, frame: [f64; 2], ramp: Ramp) -> [f64; 2] {
-        self.cuts.process_at(
+        self.cuts.console(
             frame,
             [self.low_freq.at(ramp), self.high_freq.at(ramp)],
             self.rate,
@@ -487,27 +471,35 @@ mod tests {
 
     #[test]
     fn switching_to_the_lowest_cutoff_does_not_pump_silent_eq_stages() {
-        let mut eq = Equalizer::default();
-        let mut tape = Tape::default();
-        let settings = TapeSettings::new(1.0, 1.0, 1.0);
-        let mut noise = crate::noise::Stereo::default();
-        eq.prepare([1.0; 8], 44100.0, 1, [0; 2]);
-        for i in 0..256 {
-            let sample = (f64::from(i) * 0.37).sin();
-            let input = tape.process(noise.input(sample, -sample), &settings);
-            eq.process(input);
-            noise.advance();
-        }
-        // Muted bands keep updating histories that become audible when
-        // the bands reopen. Bound their energy when moving the cutoff.
-        eq.prepare([0.0; 8], 44100.0, 1, [0; 2]);
-        for _ in 0..256 {
-            eq.process(noise.input(0.0, 0.0));
-            noise.advance();
-        }
-        for crossover in [&eq.mid, &eq.low] {
-            for channel in &crossover.sections[2].channels {
-                assert!(channel.z1.abs() < 4.0 && channel.z2.abs() < 4.0);
+        for rate in [44100., 96000.] {
+            let mut eq = Equalizer::default();
+            let mut tape = Tape::default();
+            // The four-then-two tape cascade and its drive are calibrated together.
+            let settings = TapeSettings::new(1.0, 1.0, 96000. / 44100.);
+            let mut noise = crate::noise::Stereo::default();
+            eq.prepare([1.0; 8], rate, 1, [0; 2]);
+            for i in 0..256 {
+                let sample = (f64::from(i) * 0.37).sin();
+                let input = tape.process(noise.input(sample, -sample), &settings);
+                eq.process(input);
+                noise.advance();
+            }
+            // Muted bands keep updating histories that become audible when
+            // the bands reopen. Bound their energy when moving the cutoff.
+            eq.prepare([0.0; 8], rate, 1, [0; 2]);
+            for _ in 0..256 {
+                eq.process(noise.input(0.0, 0.0));
+                noise.advance();
+            }
+            for crossover in [&eq.mid, &eq.low] {
+                for channel in &crossover.sections[2].channels {
+                    assert!(
+                        channel.z1.abs() < 4.0 && channel.z2.abs() < 4.0,
+                        "z1={} z2={}",
+                        channel.z1,
+                        channel.z2
+                    );
+                }
             }
         }
     }

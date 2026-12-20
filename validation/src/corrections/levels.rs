@@ -79,10 +79,17 @@ impl Delays {
             gain,
             stages,
         } = self;
-        let target = definition
-            .replace(" * overallscale", "")
-            .replace("*overallscale", "")
-            .replace(gain, "headTarget");
+        // Console instances now run the coupled system on its own grid.
+        let console = name.starts_with("Console");
+        let target = if console {
+            definition.replace(gain, "headTarget")
+        } else {
+            definition
+                .replace(" * overallscale", "")
+                .replace("*overallscale", "")
+                .replace(gain, "headTarget")
+        };
+        let spacing = if console { "1." } else { "overallscale" };
         replace(name, source, definition, 1, &target)?;
         let mut setup = format!(
             "static ControlRamp levelControl;
@@ -123,9 +130,6 @@ impl Delays {
                 blocks(name, source, "if (!tapehackOff) {", 1, |_, body| {
                     Ok(format!(
                         "{{double dryTapeL=inputSampleL,dryTapeR=inputSampleR;
-                    static TapeBand tapeBandL,tapeBandR;
-                    inputSampleL=tapeBandL.apply(inputSampleL,overallscale);
-                    inputSampleR=tapeBandR.apply(inputSampleR,overallscale);
                     {body}
                     inputSampleL=inputSampleL*tapeMix+dryTapeL*(1.-tapeMix);
                     inputSampleR=inputSampleR*tapeMix+dryTapeR*(1.-tapeMix);}}"
@@ -133,7 +137,7 @@ impl Delays {
                 })?;
             }
         }
-        if (gain == "topdB" && name != "Distance3") || name == "Discontapeity" {
+        if name == "Discontinuity" || name == "Discontapeity" {
             let marker = format!("inputSampleL *= {gain};");
             replace(
                 name,
@@ -170,7 +174,7 @@ impl Delays {
                 }
                 check_occurrences(name, &source[i..j], &format!("{prefix}Pos{ch} *= 0.5;"), 1)?;
                 source.replace_range(i..j,&format!(
-                    "static MovingHead head{stage}{ch}; {x}=head{stage}{ch}.sample({x},{gain},dscBuf,overallscale);"
+                    "static MovingHead head{stage}{ch}; {x}=head{stage}{ch}.sample({x},{gain},dscBuf,{spacing});"
                 ));
             }
         }

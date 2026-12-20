@@ -7,6 +7,9 @@ use super::{
 use std::io;
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
+    if name.starts_with("Console") {
+        return Ok(());
+    }
     let mut paths = Vec::new();
     match cuts::filter(name) {
         Some(Filter::Fixed | Filter::Variable) => {
@@ -18,14 +21,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 1,
                 ",3.0); //the highpass",
             )?;
-            if name.starts_with("ConsoleX3") {
-                paths.extend([
-                    ("H", "lowSample", "bezier[bezierHFreq]"),
-                    ("L", "inputSample", "bezier[bezierLFreq]"),
-                ]);
-            } else {
-                paths.extend([("H", "lowSample", "hFreq"), ("L", "inputSample", "lFreq")]);
-            }
+            paths.extend([("H", "lowSample", "hFreq"), ("L", "inputSample", "lFreq")]);
         }
         Some(Filter::Angle) => {
             replace(name, source, "pow(A,overallscale+2.0)", 1, "pow(A,3.0)")?;

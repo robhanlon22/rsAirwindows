@@ -126,7 +126,12 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             format!("{}Freq", band.to_ascii_lowercase())
         };
         let marker = format!("iir{band}AngleL[count] = (");
-        discharge(name, source, &marker, &frequency, states)?;
+        let amount = if name.starts_with("Console") {
+            format!("({frequency}*0.02)")
+        } else {
+            frequency
+        };
+        discharge(name, source, &marker, &amount, states)?;
     }
     Ok(())
 }
