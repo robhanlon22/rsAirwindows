@@ -6392,5 +6392,54 @@
       "Monitoring3"
     ],
     "note": "Slew monitoring stays equally loud for the same rising or falling signal at higher project rates."
+  },
+  {
+    "records": [
+      "U239"
+    ],
+    "effects": [
+      "XLowpass",
+      "XHighpass",
+      "XBandpass"
+    ],
+    "note": "The grit and filtering stay close to the 44.1 kHz sound. Above that rate the wet signal is limited to the original bandwidth and the host compensates for about 1.1 ms of latency."
+  },
+  {
+    "records": [
+      "U240"
+    ],
+    "effects": [
+      "XNotch",
+      "XRegion",
+      "ZRegion",
+      "ZRegion2",
+      "ZLowpass",
+      "ZLowpass2",
+      "ZHighpass",
+      "ZHighpass2",
+      "ZBandpass",
+      "ZBandpass2",
+      "ZNotch",
+      "ZNotch2"
+    ],
+    "note": "Changing the project rate preserves the lowest cutoff and no longer changes gain just because the filter runs more often."
+  },
+  {
+    "records": [
+      "U241"
+    ],
+    "effects": [
+      "XLowpass",
+      "XHighpass",
+      "XBandpass",
+      "XNotch",
+      "ZLowpass",
+      "ZHighpass",
+      "ZBandpass",
+      "ZNotch",
+      "XRegion",
+      "ZRegion"
+    ],
+    "note": "Small cutoff steps blend together during a sweep. Closing the filter quickly still damps the previous note."
   }
 ]
