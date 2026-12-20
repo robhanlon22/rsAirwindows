@@ -438,6 +438,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Galactic2 | Crossfade each of the twenty stereo averages in two milliseconds, with zero slope at the endpoints. Keep every previous input current even while bypassed. |
 | Galactic2 | Ramp the dry and wet balance and input gain in host time and regeneration in tank time. Initialize all three at the loaded settings. |
 | Air2, Energy2 | Band-limit both conversions around the 44.1 kHz resonators. Select controls at the input window center. Delay the original audio by twice the conversion half-window before summing and report that integer delay to the host. |
+| Air2, Energy2 | Advance all eleven bands even at zero gain. Ramp their levels over 88 design ticks and smooth the blend on the host clock. This replaces the old 2,048-tick hold for these two effects. |
+| Air2 | Run the single and alternating Air pairs together. Crossfade their contributions over 2 ms before the Silk curve, reversing smoothly on a quick return. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 

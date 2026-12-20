@@ -295,13 +295,6 @@ pub struct Updates {
 }
 
 impl Updates {
-    /// One committed tick of a resonator, independent of host frame count.
-    pub const TICK: Self = Self {
-        frames: 1,
-        first: 0,
-        period: 1,
-    };
-
     /// True if the current block will reach at least one DSP update.
     pub fn has_tick(self) -> bool {
         self.first < self.frames

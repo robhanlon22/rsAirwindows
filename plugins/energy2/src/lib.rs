@@ -4,8 +4,9 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, noise, resample,
-    stages::{DampedIdle, StereoSilence},
+    Kernel, Precision, noise,
+    ramp::{self, Controls},
+    resample,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -22,9 +23,6 @@ struct Hiss {
 
 impl Hiss {
     fn add(&mut self, previous: Frame, input: Frame, intensity: f64, correction: &mut Frame) {
-        if intensity == 0. {
-            return;
-        }
         let [odd, even] = &mut self.phases;
         for ch in 0..2 {
             let delta = previous[ch] - input[ch];
@@ -45,9 +43,8 @@ impl Hiss {
     }
 }
 
-/// Each active band transfers the difference from N-1 samples ago between
-/// neighboring phases. Short pauses retain the phase accumulators.
-/// Input history always advances, even when all bands are bypassed.
+/// Each band transfers the difference from N-1 samples ago between
+/// neighboring phases. Even at zero gain the cells decay normally.
 #[derive(Debug)]
 struct Band<const N: usize> {
     phases: [Frame; N],
@@ -65,9 +62,6 @@ impl<const N: usize> Default for Band<N> {
 
 impl<const N: usize> Band<N> {
     fn add(&mut self, history: &[Frame; 8], input: Frame, intensity: f64, correction: &mut Frame) {
-        if intensity == 0. {
-            return;
-        }
         let previous = (self.next + N - 1) % N;
         for ch in 0..2 {
             let delta = history[N - 2][ch] - input[ch];
@@ -86,7 +80,6 @@ impl<const N: usize> Band<N> {
 #[derive(Debug, Default)]
 struct Bands {
     history: [Frame; 8],
-    idle: [DampedIdle; 8],
     hiss: Hiss,
     glitter: Band<3>,
     rat: Band<4>,
@@ -98,28 +91,6 @@ struct Bands {
 }
 
 impl Bands {
-    fn prepare(&mut self, updates: resample::Updates, levels: &[f64; 8], quiet: [usize; 2]) {
-        // Clear stale band samples without resetting the odd/even
-        // selection or phase counters.
-        let phases: [&mut [Frame]; 8] = [
-            &mut self.hiss.phases,
-            &mut self.glitter.phases,
-            &mut self.rat.phases,
-            &mut self.fizz.phases,
-            &mut self.scrape.phases,
-            &mut self.chug.phases,
-            &mut self.yowr.phases,
-            &mut self.snarl.phases,
-        ];
-        for ((idle, cells), &level) in self.idle.iter_mut().zip(phases).zip(levels) {
-            idle.on_updates(updates, level != 0., quiet, |ch, gain| {
-                for frame in cells.iter_mut() {
-                    frame[ch] = noise::flush_tiny(frame[ch] * gain);
-                }
-            });
-        }
-    }
-
     fn correction(&mut self, input: Frame, levels: &[f64; 8]) -> Frame {
         let mut sum = [0.0; 2];
         let history = &self.history;
@@ -139,7 +110,8 @@ impl Bands {
 
 #[derive(Debug, Default)]
 struct State {
-    silence: StereoSilence,
+    gains: Controls<8>,
+    mix: ramp::Control,
     bands: Bands,
     converter: resample::Parallel<([f64; 8], f64)>,
     noise: noise::Stereo,
@@ -160,18 +132,15 @@ impl Kernel<9> for State {
             let amount = -(f64::from(x) * 2.0 - 1.0).powf(3.0);
             if amount.abs() <= 0.0001 { 0. } else { amount }
         });
-        let mix = f64::from(mix) * 2.0 - 1.0;
+        let balance = f64::from(mix) * 2.0 - 1.0;
         for (l, r) in left.iter_mut().zip(right) {
+            let mix = self.mix.at_rate(balance, rate);
             let dry = self.noise.input(*l, *r);
             if let Some((raw, (gains, mix))) =
                 self.converter
                     .capture([*l, *r].map(noise::flush_tiny), dry, (levels, mix))
             {
-                self.bands.prepare(
-                    resample::Updates::TICK,
-                    &gains,
-                    self.silence.count_frame(raw),
-                );
+                let gains = self.gains.follow(gains, resample::WetClock::BASE);
                 let input = self.noise.input(raw[0], raw[1]);
                 let correction = self.bands.correction(input, &gains);
                 self.converter.push(correction.map(|x| x * mix));
@@ -188,15 +157,19 @@ mod tests {
     use super::Bands;
 
     #[test]
-    fn inactive_bands_freeze_but_history_continues() {
+    fn muted_bands_keep_up_with_the_live_input() {
         let mut bands = Bands::default();
+        let mut held = Bands::default();
         let mut levels = [0.; 8];
         levels[1] = 1.;
-        assert_eq!(bands.correction([1., -1.], &levels), [-1., 1.]);
-        for _ in 0..9 {
-            assert_eq!(bands.correction([0.25, 0.5], &[0.; 8]), [0., 0.]);
+        for i in 0..45 {
+            let input = [0.125 * f64::from(i), -0.25];
+            assert_eq!(bands.correction(input, &[0.; 8]), [0.; 2]);
+            held.correction(input, &levels);
         }
-        assert_eq!(bands.glitter.next, 1);
-        assert_eq!(bands.correction([0., 0.], &levels), [0.25, 0.5]);
+        assert_eq!(
+            bands.correction([0.; 2], &levels),
+            held.correction([0.; 2], &levels)
+        );
     }
 }

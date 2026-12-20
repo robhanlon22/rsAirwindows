@@ -559,6 +559,24 @@ fn room_and_internal_rate_sweeps_cannot_cut_a_later_lap() {
 }
 
 fn room_sweep(name: &str, parameters: &[usize], controls: &[f32], limit: f64) {
+    repeated_sweep(name, parameters, controls, limit, 48000.);
+}
+
+#[test]
+fn hiss_turns_do_not_switch_air_discontinuously() {
+    for hz in [44100., 48000.] {
+        repeated_sweep("Air2", &[0, 2, 4], &[0.8, 0.5, 0.85, 0., 1.], 0.009, hz);
+        repeated_sweep(
+            "Energy2",
+            &[0, 2, 8],
+            &[0.8, 0.5, 0.85, 0.5, 0.5, 0.5, 0.5, 0.5, 1.],
+            0.009,
+            hz,
+        );
+    }
+}
+
+fn repeated_sweep(name: &str, parameters: &[usize], controls: &[f32], limit: f64, hz: f64) {
     let mut fx = load(find(name));
     let lead = 48000;
     for process in [Vst3::process, Vst3::process_f32] {
@@ -574,7 +592,7 @@ fn room_sweep(name: &str, parameters: &[usize], controls: &[f32], limit: f64) {
                     .chunks_mut(512)
                     .zip(right[..lead].chunks_mut(512))
                 {
-                    process(&mut fx, 48000., &p, l, r);
+                    process(&mut fx, hz, &p, l, r);
                 }
                 for i in (0..40960).step_by(stride) {
                     let k = i % 2048;
@@ -582,7 +600,7 @@ fn room_sweep(name: &str, parameters: &[usize], controls: &[f32], limit: f64) {
                     let j = lead + i;
                     process(
                         &mut fx,
-                        48000.,
+                        hz,
                         &p,
                         &mut left[j..j + stride],
                         &mut right[j..j + stride],

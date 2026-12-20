@@ -264,9 +264,10 @@ fn short_band_visits_release_only_the_quiet_channel() {
                 block(&on, 0.25, frame - at(tick));
                 for pulse in 1..=8 {
                     tick += 1025;
+                    let mut release = 0_f64;
                     while frame < at(tick) {
                         let n = (at(tick) - frame).min(1024);
-                        block(&off, 0., n);
+                        release = release.max(block(&off, 0., n));
                         frame += n;
                     }
                     let mut peak = 0_f64;
@@ -278,11 +279,12 @@ fn short_band_visits_release_only_the_quiet_channel() {
                     peak = peak.max(block(&off, 0., flush));
                     frame += flush;
                     if slot == 0 && pulse == 1 {
-                        assert!(peak > 0.08, "{name} lost Hiss tail at {rate}");
+                        assert!(release > 0.08, "{name} lost Hiss tail at {rate}");
                     }
-                    if pulse == 8 {
-                        assert!(peak < 1e-5, "{name} band {slot} at {rate} returned {peak}");
-                    }
+                    assert!(
+                        peak < 1e-5,
+                        "{name} band {slot} at {rate} returned {peak} on visit {pulse}"
+                    );
                 }
                 let end = block(&on, 0., 1024);
                 assert!(end < 1e-5, "{name} band {slot} at {rate} left {end}");

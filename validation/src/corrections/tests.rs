@@ -343,6 +343,12 @@ fn check_each_precision_even_when_protecting_unmodified_references() {
 fn third_points_are_reordered_once_per_channel_and_method() {
     let method = "overallscale *= getSampleRate();
         cycle++;
+        if (fabs(hiIntensity) > 0.0001) {}
+        if (fabs(tripletIntensity) > 0.0001) {}
+        if (fabs(airIntensity) > 0.0001) {
+            if (flop) {a = a + airFactorAL; b = b + airFactorAR;}
+            else {a = a + airFactorBL; b = b + airFactorBR;}
+        }
         if (drymix < 1.0) {drySampleL *= drymix; drySampleR *= drymix;}
         inputSampleL += drySampleL;
         lastRefL[2] = (lastRefL[0]+lastRefL[0]+inputSampleL)/3;
@@ -360,10 +366,18 @@ fn third_points_are_reordered_once_per_channel_and_method() {
         assert_eq!(source.matches(&second).count(), 2);
     }
 
-    let incomplete = method.replace("lastRefR[1] =", "lastRefR[2] =");
-    let mut changed = paths("Air2", &incomplete, method);
-    assert!(apply_corrections("Air2", &mut changed).is_err());
-    assert_eq!(changed, paths("Air2", &incomplete, method));
+    for marker in [
+        "lastRefR[1] =",
+        " + airFactorAL",
+        "fabs(hiIntensity)",
+        "fabs(tripletIntensity)",
+        "fabs(airIntensity)",
+    ] {
+        let incomplete = method.replace(marker, "missing");
+        let mut changed = paths("Air2", &incomplete, method);
+        assert!(apply_corrections("Air2", &mut changed).is_err());
+        assert_eq!(changed, paths("Air2", &incomplete, method));
+    }
 }
 
 fn room_delay_markers() -> String {

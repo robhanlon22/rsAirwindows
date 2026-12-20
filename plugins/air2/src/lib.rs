@@ -6,21 +6,21 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     air::{Pair, Triplet},
-    clip, noise, resample,
-    stages::{DampedIdle, StereoSilence},
+    clip, noise,
+    ramp::{Controls, Switch},
+    resample::{Parallel, WetClock},
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    silence: StereoSilence,
     noise: noise::Stereo,
-    converter: resample::Parallel<Settings>,
+    converter: Parallel<Settings>,
     channels: [Channel; 2],
-    hiss_idle: DampedIdle,
-    glitter_idle: DampedIdle,
-    air_idle: [DampedIdle; 2],
+    mix: Controls<2>,
+    bands: Controls<4>,
+    alternate: Switch,
 }
 
 #[derive(Debug, Default)]
@@ -28,6 +28,7 @@ struct Channel {
     hiss: Pair,
     glitter: Triplet,
     air: [Pair; 2],
+    solo: Pair,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -46,6 +47,10 @@ impl Band {
         } else {
             0.
         };
+        Self::at(intensity)
+    }
+
+    fn at(intensity: f64) -> Self {
         Self {
             intensity,
             damping: 1.5 + (intensity * 0.5).abs(),
@@ -90,53 +95,21 @@ impl Settings {
 }
 
 impl Channel {
-    fn correction(&mut self, input: f64, settings: &Settings) -> f64 {
+    fn correction(&mut self, input: f64, settings: &Settings, alternate: f64) -> f64 {
         let Settings {
             hiss, glitter, air, ..
         } = settings;
-        let mut sum = 0.0;
-        if hiss.enabled() {
-            sum += self.hiss.process(input, hiss.intensity, hiss.damping);
-        }
-        if glitter.enabled() {
-            sum += self
-                .glitter
-                .process(input, glitter.intensity, glitter.damping);
-        }
-        // Bypassing Hiss also holds the bank used by the Air band.
-        if air.enabled() {
-            sum += self.air[self.hiss.bank()].process(input, air.intensity, air.damping);
-        }
-        settings.shape(sum)
-    }
-}
+        let mut sum = self.hiss.process(input, hiss.intensity, hiss.damping);
+        sum += self
+            .glitter
+            .process(input, glitter.intensity, glitter.damping);
 
-impl State {
-    fn prepare_bands(&mut self, settings: &Settings, quiet: [usize; 2]) {
-        let updates = resample::Updates::TICK;
-        let hiss = settings.hiss.enabled();
-        self.hiss_idle.on_updates(updates, hiss, quiet, |ch, gain| {
-            self.channels[ch].hiss.decay(gain);
-        });
-        self.glitter_idle
-            .on_updates(updates, settings.glitter.enabled(), quiet, |ch, gain| {
-                self.channels[ch].glitter.decay(gain);
-            });
-
-        // Hiss changes phase before Air runs. Both channels use that
-        // same phase. With Hiss bypassed only one Air bank advances.
-        let first = self.channels[0].hiss.bank() ^ usize::from(hiss);
-        let air = settings.air.enabled();
-        for (bank, idle) in self.air_idle.iter_mut().enumerate() {
-            let (ticks, enabled) = if hiss {
-                (updates.alternating(bank != first), air)
-            } else {
-                (updates, air && bank == first)
-            };
-            idle.on_updates(ticks, enabled, quiet, |ch, gain| {
-                self.channels[ch].air[bank].decay(gain);
-            });
-        }
+        // The original switches Air between a full-rate pair and two
+        // alternating pairs as Hiss passes through its dead band. Keep
+        // both responses current, including through rapid reversals.
+        let solo = self.solo.process(input, air.intensity, air.damping);
+        let split = self.air[self.hiss.bank()].process(input, air.intensity, air.damping);
+        settings.shape(sum + (solo * (1. - alternate) + split * alternate))
     }
 }
 
@@ -150,18 +123,35 @@ impl Kernel<5> for State {
         right: &mut [f64],
     ) {
         self.converter.configure(sample_rate);
-        let settings = Settings::new(params);
+        let mut settings = Settings::new(params);
+        let target = [settings.wet, settings.dry];
         for (l, r) in left.iter_mut().zip(right) {
+            [settings.wet, settings.dry] = self.mix.follow(target, sample_rate);
             let dry = self.noise.input(*l, *r).map(|x| x * settings.dry);
-            if let Some((raw, control)) =
+            if let Some((raw, mut control)) =
                 self.converter
                     .capture([*l, *r].map(noise::flush_tiny), dry, settings)
             {
-                let quiet = self.silence.count_frame(raw);
-                self.prepare_bands(&control, quiet);
+                let alternate = self
+                    .alternate
+                    .advance(control.hiss.enabled(), WetClock::BASE);
+                let [hi, mid, lo, silk] = self.bands.follow(
+                    [
+                        control.hiss.intensity,
+                        control.glitter.intensity,
+                        control.air.intensity,
+                        control.silk,
+                    ],
+                    WetClock::BASE,
+                );
+                control.hiss = Band::at(hi);
+                control.glitter = Band::at(mid);
+                control.air = Band::at(lo);
+                control.silk = silk;
                 let input = self.noise.input(raw[0], raw[1]);
-                let correction =
-                    std::array::from_fn(|ch| self.channels[ch].correction(input[ch], &control));
+                let correction = std::array::from_fn(|ch| {
+                    self.channels[ch].correction(input[ch], &control, alternate)
+                });
                 self.converter.push(correction);
             }
             let (wet, dry) = self.converter.frame();
@@ -175,19 +165,16 @@ impl Kernel<5> for State {
 mod tests {
     use super::*;
     #[test]
-    fn air_follows_hiss_clock_only_when_it_ticks() {
+    fn both_air_paths_stay_current_when_hiss_is_flat() {
         let mut channel = Channel::default();
-        let mut params = [0.5, 0.5, 0.9, 0.2, 1.0];
-        channel.correction(0.5, &Settings::new(&params));
-        assert_eq!(channel.air[0].bank(), 1);
-        assert_eq!(channel.air[1].bank(), 0);
-        params[0] = 1.0;
-        channel.correction(0.5, &Settings::new(&params));
+        let control = Settings::new(&[0.5, 0.5, 0.9, 0.2, 1.]);
+        channel.correction(0.5, &control, 0.);
+        assert_eq!(channel.solo.bank(), 1);
+        assert_eq!(channel.air[0].bank(), 0);
+        assert_eq!(channel.air[1].bank(), 1);
+        channel.correction(0.5, &control, 0.);
+        assert_eq!(channel.solo.bank(), 0);
         assert_eq!(channel.air[0].bank(), 1);
         assert_eq!(channel.air[1].bank(), 1);
-        params[0] = 0.5;
-        channel.correction(0.5, &Settings::new(&params));
-        assert_eq!(channel.air[0].bank(), 1);
-        assert_eq!(channel.air[1].bank(), 0);
     }
 }
