@@ -565,7 +565,7 @@ mod tests {
                 let mut expected = Vec::new();
                 for _ in 0..len {
                     scalar.render::<{ u64::MAX }>(&params, rate, 1, |p, _, _| {
-                        expected.push(p.map(f32::to_bits))
+                        expected.push(p.map(f32::to_bits));
                     });
                 }
                 native.tail = 17;

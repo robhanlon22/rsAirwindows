@@ -1,18 +1,34 @@
 # Fix provenance
 
-[Browse the 754 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 763 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
-Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122) and [PR #123](https://github.com/robhanlon22/rsAirwindows/pull/123). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
+Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122), [PR #123](https://github.com/robhanlon22/rsAirwindows/pull/123) and [PR #124](https://github.com/robhanlon22/rsAirwindows/pull/124). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
 | Upstream (U) | 455 | The failure mechanism appears in the inherited algorithm or implementation. |
-| Port (P) | 100 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
+| Port (P) | 109 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 156 | Intermediate revisions introduced 128 processor errors, 10 API errors, 3 host errors and 15 tooling errors. |
 | Intentional (I) | 43 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **711 defect families**. The 256 port findings span 150 processor changes, 24 shared API issues, 47 host integration issues and 35 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **720 defect families**. The 265 port findings span 155 processor changes, 28 shared API issues, 47 host integration issues and 35 build or validation issues. The upstream and fork counts cover different kinds of work.
+
+## Processing costs and verification in 0.4.0
+
+[PR #124](https://github.com/robhanlon22/rsAirwindows/pull/124) tracks remaining costs measured against [0.3.0](https://github.com/robhanlon22/rsAirwindows/tree/f6529f95010f6c2f177a2a5e6fd19eba96912d43). These records describe work introduced by the port's conversion, smoothing and recovery paths. The original sound and timing issues retain their previous attributions. See the [design rates](design-rates.csv) for the calibration of each effect.
+
+| ID and regression | Area | Reproduction and change |
+| --- | --- | --- |
+| [P101](https://github.com/robhanlon22/rsAirwindows/blob/3b1abdde143ff61b939400ee405aed483ee3fa82/dsp/tables/src/lib.rs#L165) | Cross-module copies | Open Acceleration and Air together at 48 kHz. Each binary retained the same large phase arrays even with only one host rate. Intern complete, byte-identical arrays during activation. Each owner retains an immutable Foundation copy. Check simultaneous acquisition, signed zero, release order and last drop. |
+| [P102](https://github.com/robhanlon22/rsAirwindows/blob/b667f72e1286bcc0bad46f65c9c8638ee02eb8c0/dsp/src/resample/parallel.rs#L1989) | Conversion schedule | Render 32-frame blocks at 48 or 96 kHz and split the next block after one frame. The converter repeatedly forecast individual ticks and walked overlapping history. Batch the reads where the live ring covers the whole input window. Preserve the last partial group, interpolation phases, per-frame controls and lookahead. |
+| [P103](https://github.com/robhanlon22/rsAirwindows/blob/b667f72e1286bcc0bad46f65c9c8638ee02eb8c0/dsp/src/resample/wet.rs#L1066) | Doubled clocks | Sweep the inputs of a 96 kHz console every 32 frames at 48 kHz. The general clock repeated its dispatch for adjacent ticks. Read integral and midpoint samples in pairs. Preserve the first and last half pairs, held controls, dry path and output ceiling. |
+| [P104](https://github.com/robhanlon22/rsAirwindows/blob/b667f72e1286bcc0bad46f65c9c8638ee02eb8c0/dsp/src/ramp/continuous.rs#L558) | Native ramps | Move multiple continuous controls through a 32-frame callback at the design rate. The port walked the active-control mask for each sample even on dense ramps. Generate the same values in bounded groups. Keep precision, signed zero, individual end times and block tails. |
+| [P105](https://github.com/robhanlon22/rsAirwindows/blob/b667f72e1286bcc0bad46f65c9c8638ee02eb8c0/dsp/src/console/x2.rs#L716) | Console output filters | Sweep frequency and fader together at 48 kHz. Short edits broke the grouped traversal of the output cuts. Collect the targets at the original tick boundaries before processing adjacent outputs together. Test bypass, interrupted ramps, clocks and noise advancement. |
+| [P106](https://github.com/robhanlon22/rsAirwindows/blob/b667f72e1286bcc0bad46f65c9c8638ee02eb8c0/dsp/src/filters/feedback.rs#L142) | Console retuning | Automate just a fader or one EQ band, then sweep several controls simultaneously. Repeated cutoff and feedback calculations included unchanged bands and the preceding filter poles. Reuse valid values, finish partial ramps and keep the previous pole coordinates current even on tiny edits. Traverse matching stereo crossover stages together without combining detector state. |
+| [P107](https://github.com/robhanlon22/rsAirwindows/blob/b667f72e1286bcc0bad46f65c9c8638ee02eb8c0/dsp/src/delay/window.rs#L975) | Short FIR filters | Continuously sweep the filter length at 48 kHz. The kernel rebuilt the projection of each reference tap onto the same host grid at every edit. Reuse the fixed sample positions across edits while accumulating the new weights in order. Include the final partial tap and verify wrapped histories. |
+| [P108](https://github.com/robhanlon22/rsAirwindows/blob/b667f72e1286bcc0bad46f65c9c8638ee02eb8c0/dsp/src/linked.rs#L315) | Timing during edits | Move one control per callback at 48 kHz. Repeated one-frame calls rebuilt time intervals and fractional tap positions even when only gain changed. Share rate-dependent setup within the curve. Keep detector updates, tap readings, channel linkage and signal precision on their original samples. |
+| [P109](https://github.com/robhanlon22/rsAirwindows/blob/b667f72e1286bcc0bad46f65c9c8638ee02eb8c0/dsp/src/distance.rs#L400) | Distance stages | Sweep distance across successive depth boundaries. Each channel walked the same live and dormant stages separately. Process the two values for each pole together while preserving independent histories, retirement and the float rounding of stored feedback. |
 
 ## Processing costs and verification in 0.3.0
 
