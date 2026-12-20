@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 387 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 390 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
 Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 215 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Upstream (U) | 218 | The failure mechanism appears in the inherited algorithm or implementation. |
 | Port (P) | 86 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 66 | Intermediate revisions introduced 53 processor errors, 3 API errors, 3 host errors and 7 tooling errors. |
 | Intentional (I) | 20 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **367 defect families**. The 152 port findings span 64 processor changes, 16 shared API issues, 46 host integration issues and 26 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **370 defect families**. The 152 port findings span 64 processor changes, 16 shared API issues, 46 host integration issues and 26 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## Audio and host changes in 0.2.0
 
@@ -123,6 +123,10 @@ An inherited algorithm and a new host trigger can both contribute to a failure. 
 | RATE-20 | [U213](https://github.com/robhanlon22/rsAirwindows/blob/735c8792ec130a0fdc524ed909878744036da53d/validation/host/tests/native/rates.rs#L611) | Doublelay, StereoDoubler | The voice widths and unison interpolation depended on an integer rate divider. At 88,199 Hz a 125 ms tap arrived in 68.03 ms. A transient between ticks could disappear. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Doublelay/DoublelayProc.cpp) |
 | POP-18 | [U193](https://github.com/robhanlon22/rsAirwindows/blob/735c8792ec130a0fdc524ed909878744036da53d/validation/host/tests/native/sweep_steps.rs#L421) | Doublelay | Repositioning a tap exchanged unrelated audio instantly. The largest step reached 0.22075 during repeated right-delay edits. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Doublelay/DoublelayProc.cpp) |
 | POP-18 | [U215](https://github.com/robhanlon22/rsAirwindows/blob/735c8792ec130a0fdc524ed909878744036da53d/validation/host/tests/native/dry_paths.rs#L82) | Doublelay, StereoDoubler | A stepped mix edit changed the full output gain on the next frame, including when a delayed voice was still pending. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Doublelay/DoublelayProc.cpp) |
+| RATE-21 | [U216](https://github.com/robhanlon22/rsAirwindows/blob/b200d3f1ca99e2066cf6f68c1dd2195e85fab588/validation/host/tests/native/rates.rs#L647) | TapeDelay2, PitchDelay | The divider nearly halved both delays at 88,199 Hz. At 88,200 Hz the heads could skip an impulse between updates entirely. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/TapeDelay2/TapeDelay2Proc.cpp) |
+| POP-19 | [U193](https://github.com/robhanlon22/rsAirwindows/blob/b200d3f1ca99e2066cf6f68c1dd2195e85fab588/validation/host/tests/native/sweep_steps.rs#L421) | PitchDelay | Changing Pitch or Time could move both playback positions at once. Repeated pitch edits every 32 frames produced a 0.21292 step. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/PitchDelay/PitchDelayProc.cpp) |
+| POP-19 | [U217](https://github.com/robhanlon22/rsAirwindows/blob/b200d3f1ca99e2066cf6f68c1dd2195e85fab588/validation/host/tests/native/sweep_steps.rs#L421) | TapeDelay2, PitchDelay | A one-step change in frequency or resonance could put the recording and playback filters on a new response within one sample. TapeDelay2 produced a 0.07161 step during a repeated frequency sweep. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/TapeDelay2/TapeDelay2Proc.cpp) |
+| POP-19 | [U218](https://github.com/robhanlon22/rsAirwindows/blob/b200d3f1ca99e2066cf6f68c1dd2195e85fab588/validation/host/tests/native/delay_history.rs#L972) | TapeDelay2, PitchDelay | A Time edit changed tape speed in one tick, up to a factor of 26. Feedback, flutter or pitch rate and mix could also jump immediately. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/TapeDelay2/TapeDelay2Proc.cpp) |
 
 ### Regressions caught during development of 0.2.0
 
@@ -161,7 +165,7 @@ Each ID groups one mechanism across effects. For example, twelve reverbs advance
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 215 upstream findings, 191 map to a C++ correction. The other 24 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 218 upstream findings, 194 map to a C++ correction. The other 24 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 

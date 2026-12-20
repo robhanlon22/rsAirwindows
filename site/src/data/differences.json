@@ -5898,5 +5898,44 @@
       "StereoDoubler"
     ],
     "note": "Dry/Wet changes take two milliseconds. The echo continues to run while you listen to the dry sound."
+  },
+  {
+    "records": [
+      "U216"
+    ],
+    "effects": [
+      "TapeDelay2",
+      "PitchDelay"
+    ],
+    "note": "The echo keeps its length in seconds and catches transients between tape updates."
+  },
+  {
+    "records": [
+      "U193"
+    ],
+    "effects": [
+      "PitchDelay"
+    ],
+    "note": "Pitch changes blend the old and new read positions. The moving heads keep their phase."
+  },
+  {
+    "records": [
+      "U217"
+    ],
+    "effects": [
+      "TapeDelay2",
+      "PitchDelay"
+    ],
+    "note": "Frequency and resonance edits bring both filters to the new setting together."
+  },
+  {
+    "records": [
+      "U218"
+    ],
+    "effects": [
+      "TapeDelay2",
+      "PitchDelay"
+    ],
+    "note": "The start of a speed change follows the recorded waveform. Large moves still bend the pitch."
   }
 ]
