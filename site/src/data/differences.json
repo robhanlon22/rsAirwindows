@@ -5222,6 +5222,27 @@
     "note": "In the 1202 circuit, muting Input Trim lets charge drain on silence. A large input spike also has less effect on the next phrase."
   },
   {
+    "records": [],
+    "effects": [
+      "Madoggy"
+    ],
+    "note": "The high-frequency drive and mute recovery now follow the original circuit timing through the oversampling options."
+  },
+  {
+    "records": [],
+    "effects": [
+      "ClipOnly3Mod"
+    ],
+    "note": "Moving Ceiling uses the same time interval for attack and release at every rate. The host compensates the rounded-up delay of one 44.1 kHz period."
+  },
+  {
+    "records": [],
+    "effects": [
+      "Slew4Mod"
+    ],
+    "note": "The anti-alias filter retains fixed cutoff frequencies and the host compensates the filter and lookahead delays together."
+  },
+  {
     "records": [
       "U061"
     ],
@@ -7709,5 +7730,244 @@
       "BeziCompMono"
     ],
     "note": "Compare peaks at maximum speed and confirm dry alignment across callback boundaries."
+  },
+  {
+    "records": [
+      "U310"
+    ],
+    "effects": [
+      "Distance",
+      "Distance2",
+      "Distance3"
+    ],
+    "note": "Ride distance and dry/wet on a sharp vocal. Verify the space around an isolated hit and the absence of a click at an edit."
+  },
+  {
+    "records": [
+      "U310"
+    ],
+    "effects": [
+      "AtmosphereBuss",
+      "AtmosphereChannel"
+    ],
+    "note": "Compare the attack of consonants and the reaction to a fader move."
+  },
+  {
+    "records": [
+      "U311"
+    ],
+    "effects": [
+      "Air",
+      "Energy"
+    ],
+    "note": "Compare cymbal level on a wide stereo bed including dry-only and inverted settings."
+  },
+  {
+    "records": [
+      "U312"
+    ],
+    "effects": [
+      "Air3",
+      "Air4"
+    ],
+    "note": "Raise Air on a bright source and compare the upper-mid balance, then close the Air4 slew limit."
+  },
+  {
+    "records": [
+      "U313"
+    ],
+    "effects": [
+      "Stonefire"
+    ],
+    "note": "Use the flat preset and check summed bands. Ride Fire and Stone across a sustained bass note."
+  },
+  {
+    "records": [
+      "U313"
+    ],
+    "effects": [
+      "StoneFireComp"
+    ],
+    "note": "Check release after a one-sided transient in each band at opposite range extremes."
+  },
+  {
+    "records": [
+      "U314"
+    ],
+    "effects": [
+      "Channel4",
+      "Channel5",
+      "Channel6",
+      "Channel7",
+      "Channel8",
+      "Channel9",
+      "ChannelX"
+    ],
+    "note": "Switch desk models over a snare, compare high-frequency drive and check the return from bypass after short and long silence."
+  },
+  {
+    "records": [
+      "U315"
+    ],
+    "effects": [
+      "X2Buss"
+    ],
+    "note": "Automate Bass, Low Mid and threshold against an ordinary stereo mix including 96 kHz. Check image and level at neutral controls."
+  },
+  {
+    "records": [
+      "U316"
+    ],
+    "effects": [
+      "SideDull",
+      "Sidepass",
+      "StereoFX"
+    ],
+    "note": "Sweep from mono to wide with a bass loop, then reopen the cutoff after silence."
+  },
+  {
+    "records": [
+      "U317"
+    ],
+    "effects": [
+      "GuitarConditioner"
+    ],
+    "note": "Check the onset of plucked notes. A high harmonic can fold to 1.11 kHz on the 44.1 kHz render."
+  },
+  {
+    "records": [
+      "U317"
+    ],
+    "effects": [
+      "DubPlate"
+    ],
+    "note": "Check the center weight of a kick and edge of a stereo transient."
+  },
+  {
+    "records": [
+      "U318"
+    ],
+    "effects": [
+      "DubPlate2"
+    ],
+    "note": "Sweep both shelves while holding a low-pitched sine. Check a separate hit during a sudden bass boost."
+  },
+  {
+    "records": [
+      "U319"
+    ],
+    "effects": [
+      "FromTape"
+    ],
+    "note": "Sweep Output and Softer on a sustained mix. Restore both filters after a quiet passage."
+  },
+  {
+    "records": [
+      "U207"
+    ],
+    "effects": [
+      "MV",
+      "MV2"
+    ],
+    "note": "Listen to the bloom after the first 2088 design ticks, including a Depth change on the attack."
+  },
+  {
+    "records": [
+      "U212"
+    ],
+    "effects": [
+      "VerbThic",
+      "VerbTiny"
+    ],
+    "note": "Listen to the size and cutoff as DeRez moves. VerbTiny stays at the single-precision level in both paths."
+  },
+  {
+    "records": [
+      "U207"
+    ],
+    "effects": [
+      "kPlateA",
+      "kPlateB",
+      "kPlateC",
+      "kPlateD",
+      "kCathedral",
+      "kCathedral2"
+    ],
+    "note": "The reverb return and direct audio respond together without blurring the attack or changing the first reflection."
+  },
+  {
+    "records": [
+      "U207"
+    ],
+    "effects": [
+      "kAlienSpaceship",
+      "kStation",
+      "kGuitarHall2",
+      "kCathedral4",
+      "kCathedral5",
+      "kBeyond",
+      "kWoodRoom",
+      "kCathedral3",
+      "kGuitarHall",
+      "kPlate140",
+      "kPlate240",
+      "CreamCoat",
+      "CloudCoat",
+      "ClearCoat",
+      "VerbSixes",
+      "kCosmos",
+      "TakeCare"
+    ],
+    "note": "Compare the first reflection and high decay at each internal clock setting. A host-rate change preserves the selected room timing."
+  },
+  {
+    "records": [
+      "U207"
+    ],
+    "effects": [
+      "Infinity",
+      "Infinity2",
+      "MatrixVerb",
+      "Reverb",
+      "NonlinearSpace"
+    ],
+    "note": "Check that existing reflections survive closing a send and that damping stays consistent."
+  },
+  {
+    "records": [
+      "U207"
+    ],
+    "effects": [
+      "Cans",
+      "CansAW",
+      "Echojam",
+      "WoodenBox",
+      "WoodenChest",
+      "Galactic2"
+    ],
+    "note": "The seat and resonance stay in place. A quiet Galactic2 setting starts at the intended level."
+  },
+  {
+    "records": [
+      "U216"
+    ],
+    "effects": [
+      "PitchDelay",
+      "TapeDelay2"
+    ],
+    "note": "Compare the high end of the repeat and the delay during a pitch bend."
+  },
+  {
+    "records": [
+      "U234"
+    ],
+    "effects": [
+      "Compresaturator",
+      "Distance",
+      "DubPlate2",
+      "FromTape",
+      "X2Buss"
+    ],
+    "note": "Move the controls quickly over a steady low note. Listen past the initial edit for a delayed pop."
   }
 ]
