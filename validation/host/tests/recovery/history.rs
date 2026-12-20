@@ -244,7 +244,8 @@ fn short_band_visits_release_only_the_quiet_channel() {
     for (name, bands) in [("Air2", 3), ("Energy2", 8)] {
         check_rates(name, &[44_100., 96_000., 132_300., 192_000.], |host| {
             let rate = host.rate;
-            let period = airwindows_dsp::math::scale(rate).floor() as usize;
+            let latency = host.desc.latency_at(rate) as usize;
+            let at = |tick: usize| tick * rate as usize / 44100 - latency / 2;
             let off: Vec<_> = host.desc.params.iter().map(|p| p.default).collect();
             let mut reference = Vst3::with_capacity(host.desc, 1024).expect("reference VST3");
             for slot in 0..bands {
@@ -255,16 +256,27 @@ fn short_band_visits_release_only_the_quiet_channel() {
                 let mut block = |controls: &[f32], x: f64, n: usize| {
                     quiet_side(host, &mut reference, controls, x, n)
                 };
-                block(&on, 0.25, period);
+                // Drive the last active tick and leave exactly 1,024
+                // disabled network updates between single-tick visits.
+                let mut tick = 128;
+                let mut frame = at(tick + 1);
+                block(&on, 0., at(tick));
+                block(&on, 0.25, frame - at(tick));
                 for pulse in 1..=8 {
-                    block(&off, 0., 1024 / period * period);
-                    // Reach one DSP tick in single-frame calls. The
-                    // interpolation can finish after bypass.
-                    let mut peak = 0f64;
-                    for _ in 0..period {
-                        peak = peak.max(block(&on, 0., 1));
+                    tick += 1025;
+                    while frame < at(tick) {
+                        let n = (at(tick) - frame).min(1024);
+                        block(&off, 0., n);
+                        frame += n;
                     }
-                    peak = peak.max(block(&off, 0., period * 2));
+                    let mut peak = 0_f64;
+                    while frame < at(tick + 1) {
+                        peak = peak.max(block(&on, 0., 1));
+                        frame += 1;
+                    }
+                    let flush = 2 * latency + 8;
+                    peak = peak.max(block(&off, 0., flush));
+                    frame += flush;
                     if slot == 0 && pulse == 1 {
                         assert!(peak > 0.08, "{name} lost Hiss tail at {rate}");
                     }

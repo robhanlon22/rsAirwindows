@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     air::{Pair, Triplet},
-    clip, math, noise, resample,
+    clip, noise, resample,
     stages::{DampedIdle, StereoSilence},
 };
 
@@ -16,7 +16,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct State {
     silence: StereoSilence,
     noise: noise::Stereo,
-    interpolation: resample::Smoothed,
+    converter: resample::Parallel<Settings>,
     channels: [Channel; 2],
     hiss_idle: DampedIdle,
     glitter_idle: DampedIdle,
@@ -30,7 +30,7 @@ struct Channel {
     air: [Pair; 2],
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 struct Band {
     intensity: f64,
     damping: f64,
@@ -56,7 +56,7 @@ impl Band {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 struct Settings {
     hiss: Band,
     glitter: Band,
@@ -112,8 +112,8 @@ impl Channel {
 }
 
 impl State {
-    fn prepare_bands(&mut self, settings: &Settings, frames: usize, quiet: [usize; 2]) {
-        let updates = self.interpolation.updates(frames);
+    fn prepare_bands(&mut self, settings: &Settings, quiet: [usize; 2]) {
+        let updates = resample::Updates::TICK;
         let hiss = settings.hiss.enabled();
         self.hiss_idle.on_updates(updates, hiss, quiet, |ch, gain| {
             self.channels[ch].hiss.decay(gain);
@@ -149,19 +149,23 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.interpolation.configure(math::scale(sample_rate));
+        self.converter.configure(sample_rate);
         let settings = Settings::new(params);
-        let quiet = self.silence.count_block([left, right]);
-        self.prepare_bands(&settings, left.len(), quiet);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
-            if self.interpolation.advance() {
+            let dry = self.noise.input(*l, *r).map(|x| x * settings.dry);
+            if let Some((raw, control)) =
+                self.converter
+                    .capture([*l, *r].map(noise::flush_tiny), dry, settings)
+            {
+                let quiet = self.silence.count_frame(raw);
+                self.prepare_bands(&control, quiet);
+                let input = self.noise.input(raw[0], raw[1]);
                 let correction =
-                    std::array::from_fn(|ch| self.channels[ch].correction(input[ch], &settings));
-                self.interpolation.push(correction);
+                    std::array::from_fn(|ch| self.channels[ch].correction(input[ch], &control));
+                self.converter.push(correction);
             }
-            let wet = self.interpolation.frame();
-            let output = std::array::from_fn(|ch| wet[ch] + input[ch] * settings.dry);
+            let (wet, dry) = self.converter.frame();
+            let output = std::array::from_fn(|ch| wet[ch] + dry[ch]);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

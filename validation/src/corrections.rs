@@ -343,8 +343,68 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     if name == "PitchNasty" {
         shift::grain(source)?;
     }
+    if matches!(name, "Air2" | "Energy2") {
+        parallel_correction(name, source)?;
+    }
     rooms::apply(name, source)?;
     quantization::apply(name, source)
+}
+
+// Process only the correction on the 44.1 kHz design clock. Delay
+// both the control values at capture and the unfiltered direct path.
+fn parallel_correction(name: &str, source: &mut String) -> io::Result<()> {
+    replace(
+        name,
+        source,
+        "overallscale *= getSampleRate();",
+        1,
+        "overallscale = 1.;",
+    )?;
+    let (targets, direct) = if name == "Air2" {
+        replace(
+            name,
+            source,
+            "if (drymix < 1.0) {drySampleL *= drymix; drySampleR *= drymix;}",
+            1,
+            "",
+        )?;
+        (
+            "hiIntensity,tripletIntensity,airIntensity,hiQ,tripletQ,airQ,intensity,mix",
+            "drySampleL*drymix,drySampleR*drymix",
+        )
+    } else {
+        (
+            "duoIntensity,tripletIntensity,quadIntensity,quintIntensity,sextIntensity,septIntensity,octIntensity,nintIntensity,mix",
+            "drySampleL,drySampleR",
+        )
+    };
+    let count = targets.split(',').count();
+    replace(
+        name,
+        source,
+        "cycle++;",
+        1,
+        &format!(
+            "static ParallelCorrection<{count}> converter(getSampleRate());
+        inputSampleL=fabs(*in1)<1.18e-23?0.:*in1;
+        inputSampleR=fabs(*in2)<1.18e-23?0.:*in2;
+        if(converter.capture(inputSampleL,inputSampleR,{{{direct}}},{{{targets}}})){{
+            auto [{targets}] = converter.controls;
+            if(fabs(inputSampleL)<1.18e-23) inputSampleL = fpdL * 1.18e-17;
+            if(fabs(inputSampleR)<1.18e-23) inputSampleR = fpdR * 1.18e-17;
+            cycle++;"
+        ),
+    )?;
+    replace(
+        name,
+        source,
+        "inputSampleL += drySampleL;",
+        1,
+        "converter.wet.push_back({inputSampleL,inputSampleR});
+         }
+         converter.output(inputSampleL,inputSampleR,drySampleL,drySampleR);
+         inputSampleL += drySampleL;",
+    )
 }
 
 // The AU and single-precision VST accept a normal mix. The double

@@ -671,3 +671,61 @@ fn tape_heads_keep_their_delay_in_seconds_and_accept_off_tick_impulses() {
         check_response(name, &params(1.), gain, 0.36);
     }
 }
+
+#[test]
+fn parallel_resonators_preserve_treble_and_dry_phase() {
+    for (name, slot, gain) in [
+        ("Air2", 0, 8.32),
+        ("Air2", 1, 0.95),
+        ("Energy2", 0, 5.66),
+        ("Energy2", 1, 0.89),
+    ] {
+        let d = find(name);
+        let mut fx = load(d);
+        for rate in RATES
+            .into_iter()
+            .chain([88199, 95999, 132299, 132300, 176399, 191999])
+        {
+            let hz = rate as f64;
+            let direct = if rate == 44100 {
+                0
+            } else {
+                2 * (24 * rate).div_ceil(44100)
+            };
+            for render in [Vst3::process, Vst3::process_f32] {
+                let mut controls: Vec<_> = d.params.iter().map(|p| p.default).collect();
+                if name == "Air2" {
+                    controls[4] = 0.75;
+                }
+                fx.reset();
+                let mut l = vec![0.; direct + 300];
+                let mut r = l.clone();
+                l[58] = 0.5;
+                r[135] = -0.25;
+                for (x, y) in l.chunks_mut(61).zip(r.chunks_mut(61)) {
+                    render(&mut fx, hz, &controls, x, y);
+                }
+                assert_eq!(fx.latency() as usize, direct);
+                for (x, i, level) in [(&l, 58, 0.5), (&r, 135, -0.25)] {
+                    assert!((x[direct + i] - level).abs() < 1e-6, "{name} dry at {hz}");
+                    assert_eq!(x.iter().filter(|s| s.abs() > 1e-5).count(), 1);
+                }
+                controls[slot] = 0.85;
+                fx.reset();
+                let mut l: Vec<_> = (0..rate / 10 + 1024)
+                    .map(|i| 0.07 * (TAU * 18170. * i as f64 / hz).sin())
+                    .collect();
+                let mut r = l.clone();
+                let reference = level(&l[1024..]);
+                for (x, y) in l.chunks_mut(257).zip(r.chunks_mut(257)) {
+                    render(&mut fx, hz, &controls, x, y);
+                }
+                let db = level(&l[1024..]) - reference;
+                assert!(
+                    (db - gain).abs() < 0.03,
+                    "{name} band {slot} at {hz} gain {db}"
+                );
+            }
+        }
+    }
+}

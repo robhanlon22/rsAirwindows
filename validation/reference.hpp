@@ -294,6 +294,71 @@ struct CaptureInterval {
     }
 };
 
+// Absolute frame numbers and complete histories form a reference for
+// the bounded rings and sample-rate-specific filter tables in the plug-ins.
+template<int N>
+struct ParallelCorrection {
+    using Frame = std::array<double,2>;
+    using Settings = std::array<double,N>;
+    std::vector<Frame> input, wet, dry;
+    std::vector<Settings> settings;
+    Settings controls{};
+    double rate, phase = 0.;
+    int half;
+
+    explicit ParallelCorrection(double r) : rate(r), half(r <= 44100. ? 0 : int(ceil(24.*r/44100.))) {}
+    static double weight(double x) {
+        static const auto table = [] {
+            std::vector<double> a(24*1024+1);
+            a[0]=1.;
+            for(int i=1;i<24*1024;++i) {
+                const double t=M_PI*i/1024.;
+                a[i]=sin(t)/t*(0.42+0.5*cos(t/24.)+0.08*cos(t/12.));
+            }
+            return a;
+        }();
+        double index=fabs(x)*1024.;
+        if(index>=24*1024) return 0.;
+        int lo=int(index);
+        return table[lo]+(table[lo+1]-table[lo])*(index-lo);
+    }
+    static Frame at(const std::vector<Frame> &v,int count,double step,double center) {
+        Frame value{};
+        double total=0.;
+        for(int i=0;i<count;++i) {
+            double w=weight(i*step-center);
+            if(i<int(v.size())) {
+                const auto &s=v[v.size()-1-i];
+                value[0]+=s[0]*w;
+                value[1]+=s[1]*w;
+            }
+            total+=w;
+        }
+        return {value[0]/total,value[1]/total};
+    }
+    bool capture(double &l,double &r,Frame direct,Settings current) {
+        const int n=int(input.size());
+        input.push_back({l,r});
+        settings.push_back(current);
+        dry.push_back(direct);
+        phase = n*44100.-wet.size()*rate;
+        if(half && phase<0.) return false;
+        controls=settings[std::max(0,n-half-int(phase>0.))];
+        if(half) {
+            auto in=at(input,2*half+2,44100./rate,half*(44100./rate)+phase/rate);
+            l=in[0]; r=in[1];
+        }
+        return true;
+    }
+    void output(double &l,double &r,double &dl,double &dr) {
+        const int n=int(dry.size())-1;
+        phase=n*44100.-(int(wet.size())-1)*rate;
+        Frame direct=n>=2*half ? dry[n-2*half] : Frame{};
+        auto result=half ? at(wet,50,1.,(half*44100.-phase)/rate) : wet.back();
+        l=result[0]; r=result[1]; dl=direct[0]; dr=direct[1];
+    }
+};
+
 // Split the integral of a host frame across the two adjacent room periods.
 // A dry frame never goes through this sampler.
 struct WetClock {

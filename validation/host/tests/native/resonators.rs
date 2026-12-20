@@ -11,43 +11,63 @@ fn resonators_expire_only_after_the_full_idle_interval() {
         let mut p = load_small(desc);
         for slot in 0..bands {
             for process in [Vst3::process, Vst3::process_f32] {
-                for (rate, period, gap) in [
-                    (44_100., 1, 2047),
-                    (44_100., 1, 2048),
-                    (96_000., 2, 2048),
-                    (132_300., 3, 2048),
+                for (hz, gap) in [
+                    (44_100usize, 2047usize),
+                    (44_100, 2048),
+                    (96_000, 2047),
+                    (96_000, 2048),
+                    (132_300, 2048),
+                    (192_000, 2048),
                 ] {
+                    let rate = hz as f64;
+                    let latency = desc.latency_at(rate) as usize;
+                    // The control at the center of the window applies
+                    // to the design tick. Intervening edits must not
+                    // keep a dormant band alive.
+                    let at = |tick: usize| tick * hz / 44100 - latency / 2;
+                    let last = 128;
                     p.reset();
                     let mut render = |setting: f32, l: &mut [f64], r: &mut [f64]| {
                         params[slot] = setting;
                         process(&mut p, rate, &params, l, r);
                     };
                     let mut left = [0.; 1024];
-                    let mut right = [0.; 1024];
-                    left[period - 1] = 0.5;
-                    right[period - 1] = -0.5;
-                    render(1., &mut left[..period], &mut right[..period]);
-                    if period == 2 {
-                        // Enabling the band between DSP ticks must not
-                        // reset its age. Only alternate frames get sampled.
-                        for i in 0..gap {
-                            render(if i % 2 == 0 { 1. } else { 0.5 }, &mut [0.], &mut [0.]);
+                    let mut right = left;
+                    left[at(last)] = 0.5;
+                    right[at(last)] = -0.5;
+                    let start = at(last + 1);
+                    render(1., &mut left[..start], &mut right[..start]);
+                    let end = at(last + gap + 1);
+                    if hz == 96000 {
+                        let mut tick = last + 1;
+                        for i in start..end {
+                            let on = i != at(tick);
+                            if !on {
+                                tick += 1;
+                            }
+                            render(if on { 1. } else { 0.5 }, &mut [0.], &mut [0.]);
                         }
                     } else {
-                        for frames in [1024, gap - 1024] {
-                            left.fill(0.);
-                            right.fill(0.);
-                            render(0.5, &mut left[..frames], &mut right[..frames]);
+                        let mut gap_frames = end - start;
+                        while gap_frames > 0 {
+                            let block = gap_frames.min(1024);
+                            render(0.5, &mut [0.; 1024][..block], &mut [0.; 1024][..block]);
+                            gap_frames -= block;
                         }
                     }
-                    let mut left = [0.; 32];
-                    let mut right = [0.; 32];
+                    // Observe the complete converter response. At 192 kHz
+                    // the first 32 frames alone would miss the whole tail.
+                    let mut left = vec![0.; 2 * latency + 32];
+                    let mut right = left.clone();
                     render(1., &mut left, &mut right);
                     for lane in [left, right] {
                         assert!(lane.iter().all(|x| x.is_finite()));
                         let peak = lane.into_iter().map(f64::abs).fold(0., f64::max);
                         if gap == 2047 {
-                            assert!(peak > 1e-4, "{name} band {slot} lost its tail");
+                            assert!(
+                                peak > 1e-4,
+                                "{name} band {slot} lost its tail at {rate}, peak {peak}"
+                            );
                         } else {
                             assert!(peak < 1e-5, "{name} band {slot} at {rate} replayed {peak}");
                         }

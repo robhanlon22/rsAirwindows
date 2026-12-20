@@ -341,7 +341,11 @@ fn check_each_precision_even_when_protecting_unmodified_references() {
 
 #[test]
 fn third_points_are_reordered_once_per_channel_and_method() {
-    let method = "lastRefL[2] = (lastRefL[0]+lastRefL[0]+inputSampleL)/3;
+    let method = "overallscale *= getSampleRate();
+        cycle++;
+        if (drymix < 1.0) {drySampleL *= drymix; drySampleR *= drymix;}
+        inputSampleL += drySampleL;
+        lastRefL[2] = (lastRefL[0]+lastRefL[0]+inputSampleL)/3;
         lastRefL[1] = (lastRefL[0]+inputSampleL+inputSampleL)/3;
         lastRefR[2] = (lastRefR[0]+lastRefR[0]+inputSampleR)/3;
         lastRefR[1] = (lastRefR[0]+inputSampleR+inputSampleR)/3;";

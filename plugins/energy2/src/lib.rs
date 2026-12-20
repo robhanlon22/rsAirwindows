@@ -4,7 +4,7 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, math, noise, resample,
+    Kernel, Precision, noise, resample,
     stages::{DampedIdle, StereoSilence},
 };
 
@@ -141,7 +141,7 @@ impl Bands {
 struct State {
     silence: StereoSilence,
     bands: Bands,
-    interpolation: resample::Smoothed,
+    converter: resample::Parallel<([f64; 8], f64)>,
     noise: noise::Stereo,
 }
 
@@ -154,24 +154,30 @@ impl Kernel<9> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.interpolation.configure(math::scale(rate));
+        self.converter.configure(rate);
         let [bands @ .., mix] = *params;
         let levels = bands.map(|x| {
             let amount = -(f64::from(x) * 2.0 - 1.0).powf(3.0);
             if amount.abs() <= 0.0001 { 0. } else { amount }
         });
-        let quiet = self.silence.count_block([left, right]);
-        self.bands
-            .prepare(self.interpolation.updates(left.len()), &levels, quiet);
         let mix = f64::from(mix) * 2.0 - 1.0;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if self.interpolation.advance() {
-                let correction = self.bands.correction(dry, &levels);
-                self.interpolation.push(correction.map(|x| x * mix));
+            if let Some((raw, (gains, mix))) =
+                self.converter
+                    .capture([*l, *r].map(noise::flush_tiny), dry, (levels, mix))
+            {
+                self.bands.prepare(
+                    resample::Updates::TICK,
+                    &gains,
+                    self.silence.count_frame(raw),
+                );
+                let input = self.noise.input(raw[0], raw[1]);
+                let correction = self.bands.correction(input, &gains);
+                self.converter.push(correction.map(|x| x * mix));
             }
-            let [left, right] = self.interpolation.frame();
-            let output = [left + dry[0], right + dry[1]];
+            let (wet, dry) = self.converter.frame();
+            let output = std::array::from_fn(|ch| wet[ch] + dry[ch]);
             [*l, *r] = self.noise.output(output, precision);
         }
     }
