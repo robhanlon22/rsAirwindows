@@ -31,33 +31,48 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     }
     let deluxe = name.ends_with("Deluxe");
     let marker = "double inputSampleL = *in1;";
-    let mut settings = String::from(
+    let duration = match name {
+        "PointyDeluxe" => 0.008,
+        "PunchyDeluxe" => 0.004,
+        _ => 0.002,
+    };
+    let mut settings = format!(
         "const double stageRate = getSampleRate();
-         const int stageTime = int(stageRate * 0.002);\n",
+         const int stageTime = int(stageRate * {duration});\n",
     );
     let targets: &[&str] = match name {
         "AngleEQ" => &["highVol", "midVol", "lowVol", "wet", "dry"],
         "ChimeyGuitar" | "ChimeyGuitar2" => &["output"],
+        "PointyDeluxe" => &["drive"],
         _ if deluxe => &["drive", "pad"],
         _ => &["drive", "output"],
     };
     for target in targets {
         writeln!(
             &mut settings,
-            "static ControlRamp ramp{target};
+            "static GainRamp ramp{target};
              double target{target} = {target};
-             double {target} = ramp{target}.follow(target{target},stageTime);"
+             double {target} = ramp{target}.level(target{target},stageTime);"
         )
         .expect("write to string");
+    }
+    if name == "PointyDeluxe" {
+        settings.push_str(
+            "static GainRamp rampPad;
+             const double targetPad = pad;
+             const double shaped = sqrt(sqrt(targetPad));
+             const double level = rampPad.level(shaped,stageTime);
+             double pad = level == shaped ? targetPad : (level*level)*(level*level);\n",
+        );
     }
     if name != "AngleEQ" {
         let bands = if deluxe { 13 } else { 10 };
         writeln!(
             &mut settings,
-            "static ControlRamp bandRamps[{bands}];
+            "static GainRamp bandRamps[{bands}];
              const double *bandGains = angG;
              double angG[{bands}];
-             for (int i=0; i<{bands}; ++i) angG[i] = bandRamps[i].follow(bandGains[i],stageTime);"
+             for (int i=0; i<{bands}; ++i) angG[i] = bandRamps[i].level(bandGains[i],stageTime);"
         )
         .expect("write to string");
         if name == "ChimeyGuitar2" {
@@ -101,6 +116,23 @@ fn guitar(name: &str, source: &mut String, deluxe: bool) -> io::Result<()> {
             "const double requestedDepth=floorDepth({depth}); const int poles=int(ceil(requestedDepth));"
         ),
     )?;
+    let tap = match name {
+        "ChimeyGuitar" => "sin(v)",
+        "ChimeyGuitar2" => "sin(fmin(fmax(v,-M_PI_2),M_PI_2))",
+        _ => "v",
+    };
+    if tap != "v" {
+        for ch in ['L', 'R'] {
+            let sample = format!("inputSample{ch}");
+            let shaped = tap.replace('v', &sample);
+            replace(name, source, &format!("{sample} = {shaped};"), 1, "")?;
+        }
+    }
+    let depth = if deluxe {
+        "floorDepth(drive * 11.)"
+    } else {
+        "requestedDepth"
+    };
     let header = "for (int x = 0; x < poles; x++) {";
     blocks(
         name,
@@ -109,8 +141,9 @@ fn guitar(name: &str, source: &mut String, deluxe: bool) -> io::Result<()> {
         if deluxe { 1 } else { 2 },
         |i, body| {
             let sides = if deluxe { "LR" } else { ["L", "R"][i] };
-            let mut code = String::from(
-                "{ static StageFade<20> taps; taps.select(requestedDepth,stageRate);\n",
+            let mut code = format!(
+                "{{ static StageFade<20> taps; taps.select({depth},stageRate);
+                 auto shapeTap=[](double v) {{ return {tap}; }};\n",
             );
             for ch in sides.chars() {
                 check_occurrences(
@@ -121,7 +154,7 @@ fn guitar(name: &str, source: &mut String, deluxe: bool) -> io::Result<()> {
                 )?;
                 writeln!(
                     &mut code,
-                    "double result{ch} = inputSample{ch}*taps.tap(0);"
+                    "double result{ch} = shapeTap(inputSample{ch})*taps.tap(0);"
                 )
                 .expect("write to string");
                 if name == "ChimeyGuitar2" {
@@ -153,8 +186,11 @@ fn guitar(name: &str, source: &mut String, deluxe: bool) -> io::Result<()> {
                 .expect("write to string");
             }
             for ch in sides.chars() {
-                writeln!(&mut code, "result{ch} += inputSample{ch}*taps.tap(x+1);")
-                    .expect("write to string");
+                writeln!(
+                    &mut code,
+                    "result{ch} += shapeTap(inputSample{ch})*taps.tap(x+1);"
+                )
+                .expect("write to string");
             }
             code.push_str("}\n");
             for ch in sides.chars() {

@@ -8,9 +8,10 @@ use airwindows_dsp::{Kernel, Precision, noise};
 airwindows_dsp::plugin!(
     stereo,
     airwindows_dsp::ramp::Continuous<
-        airwindows_dsp::resample::Switched<State, 8, 3, 44100, true, State>,
+        airwindows_dsp::resample::Tapered<State, 8, 3, 44100, true, State>,
         8,
-        0b10110111,
+        0b10111111,
+        airwindows_dsp::ramp::Reversible<0b10001000>,
     >,
     metadata::METADATA
 );

@@ -1559,7 +1559,8 @@ fn levels(name: &str) -> &'static [Edit] {
              "const double lastGain = gainchase, lastFade = gainBchase;
               chasespeed *= 0.9999;"),
             ("outputgain = gainchase * gainBchase;",
-             "if (targetgain == 1. && targetBgain == 1.
+             "gainchase = fmin(gainchase,lastGain*pow(10.,.005*(44100./getSampleRate())));
+              if (targetgain == 1. && targetBgain == 1.
                   && lastGain == gainchase && lastFade == gainBchase) {
                   gainchase = 1.; gainBchase = 1.;
               }

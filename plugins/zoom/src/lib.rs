@@ -14,7 +14,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Default)]
 struct State {
     depth: airwindows_dsp::stages::Selection<5>,
-    amount: airwindows_dsp::ramp::Control,
+    amount: airwindows_dsp::ramp::Level,
     noise: noise::Stereo,
 }
 
@@ -60,7 +60,9 @@ impl Kernel<1> for State {
         let depth = airwindows_dsp::stages::ceiling_depth(target.abs() * 4. + 1.);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let amount = self.amount.at_rate(target, rate);
+            // The signed control is raised to the eighth power at
+            // full depth. Round both ends of a polarity reversal.
+            let amount = self.amount.follow(target, 2. * rate);
             let end = self.depth.fractional(depth, rate);
             let output = if self.depth.weight(end) == 1. {
                 shape(input, amount, end)

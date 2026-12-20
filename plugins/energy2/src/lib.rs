@@ -3,11 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, Precision, noise,
-    ramp::{self, Controls},
-    resample,
-};
+use airwindows_dsp::{Kernel, Precision, noise, ramp, resample};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -110,8 +106,8 @@ impl Bands {
 
 #[derive(Debug, Default)]
 struct State {
-    gains: Controls<8>,
-    mix: ramp::Control,
+    gains: ramp::Levels<8>,
+    mix: ramp::Level,
     bands: Bands,
     converter: resample::Parallel<([f64; 8], f64)>,
     noise: noise::Stereo,
@@ -134,7 +130,7 @@ impl Kernel<9> for State {
         });
         let balance = f64::from(mix) * 2.0 - 1.0;
         for (l, r) in left.iter_mut().zip(right) {
-            let mix = self.mix.at_rate(balance, rate);
+            let mix = self.mix.follow(balance, rate);
             let dry = self.noise.input(*l, *r);
             if let Some((raw, (gains, mix))) =
                 self.converter

@@ -54,7 +54,8 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
 // Each reference process runs one case and constructs one instance.
 // Keep the 65536-tick design window. C++ scans the recording directly.
 const READER: &str = r"
-        static ControlRamp bend[2],motion[2],echo;
+        static ControlRamp motion[2],echo;
+        static GainRamp bend[2];
         const double fb=echo.follow(returnGain,88);
         struct Cursor {
             int width=0, available=0, since=-1, prior[3]={};
@@ -68,6 +69,7 @@ const READER: &str = r"
         gcount = (gcount+1)%length;
         auto crossed = [](int a, int b){ return a<0 ? b>=0 : a>0 && b<=0; };
         for (int side=0; side<2; ++side) {
+            bend[side].retrace(speeds[side]);
             const double delta = bend[side].follow(speeds[side],88);
             const double travel=std::min(1.,fabs(speeds[side])*65536.);
             const double amount=motion[side].follow(travel*travel*(3.-2.*travel),88);
@@ -156,6 +158,20 @@ pub(super) fn grain(source: &mut String) -> io::Result<()> {
         source,
         "double drySampleL = inputSampleL;",
         &["speed", "feedback", "trim", "wet"],
+    )?;
+    replace(
+        NAME,
+        source,
+        "static ControlRamp rampspeed;",
+        1,
+        "static GainRamp rampspeed;",
+    )?;
+    replace(
+        NAME,
+        source,
+        "double speed = rampspeed.follow(",
+        1,
+        "rampspeed.retrace(targetspeed); double speed = rampspeed.follow(",
     )?;
     replace(
         NAME,

@@ -8,9 +8,10 @@ use airwindows_dsp::{Kernel, Precision, clip, noise};
 airwindows_dsp::plugin!(
     stereo,
     airwindows_dsp::ramp::Continuous<
-        airwindows_dsp::resample::Switched<State, 10, 5, 44100, true, State>,
+        airwindows_dsp::resample::Tapered<State, 10, 5, 44100, true, State>,
         10,
-        0b1000011111,
+        0b1011011111,
+        airwindows_dsp::ramp::AfterQuiet<0b11000000, 0b1011000000>,
     >,
     metadata::METADATA
 );
@@ -89,7 +90,9 @@ impl Kernel<10> for State {
         let lp = f64::from(low_cap).powf(2.0);
         let hp = f64::from(high_cap).powf(2.0);
         let gain = f64::from(output) * 3.0;
-        let filtering = lp < 1. || hp > 0.;
+        let mix =
+            airwindows_dsp::ramp::engagement((1. - f64::from(low_cap)).max(f64::from(high_cap)));
+        let filtering = mix > 0.;
         let tracking = filtering || self.cutoff.audible();
         let (input_quiet, quiet) = if tracking {
             (self.silence.count_block([left, right]), [0; 2])
@@ -122,9 +125,7 @@ impl Kernel<10> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let mut source = [*l, *r];
             let mut frame = self.noise.input(*l, *r);
-            if let Some(([low, high], wet)) =
-                self.cutoff.advance(filtering.then_some([lp, hp]), rate)
-            {
+            if let Some(([low, high], wet)) = self.cutoff.engage([lp, hp], mix, rate) {
                 let filtered = self.filters.process_at(frame, [low; 2], [high; 2], rate);
                 frame = airwindows_dsp::math::mix(frame, filtered, wet);
                 // An exact filter null silences a live source. A ringing

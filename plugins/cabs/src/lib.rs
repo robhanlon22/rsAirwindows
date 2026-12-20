@@ -62,7 +62,7 @@ impl Slew {
 struct Settings {
     intensity: f64,
     dynamics: f64,
-    window: usize,
+    window: f64,
     slew: Slew,
     output_slew: Slew,
     trim: f64,
@@ -91,7 +91,7 @@ impl Settings {
         Self {
             intensity: intensity.powf(4.0),
             dynamics: 5.0 * intensity.powf(2.0) * loudness.powf(2.0),
-            window: 4 + (size * 5.0) as usize,
+            window: 4. + airwindows_dsp::stages::floor_depth(size * 5.),
             slew,
             trim: output_slew.fall.sqrt(),
             output_slew,
@@ -127,12 +127,14 @@ impl Channel {
         let midpoint = self.midpoint(input);
         let direct = settings.slew.limit(input, &mut self.pre[0]);
         let offset = settings.slew.limit(midpoint, &mut self.pre[1]) - direct;
-        let level = self.envelope.response(direct, settings.window, 0.0001, 13.);
+        let level = self
+            .envelope
+            .response_at(direct, settings.window, 0.0001, 13.);
         Drive {
             midpoint,
             direct,
             offset,
-            level: level / settings.window as f64 * settings.dynamics,
+            level: level / settings.window * settings.dynamics,
         }
     }
 
@@ -189,7 +191,9 @@ struct State {
     previous: Option<([f64; 5], Settings)>,
     clock: resample::Parallel<[f32; 6]>,
     mode: ramp::Crossfade<usize>,
-    levels: ramp::Controls<4>,
+    levels: ramp::Levels<4>,
+    size: ramp::Level,
+    quiet: usize,
     noise: noise::Stereo,
 }
 
@@ -214,6 +218,18 @@ impl Kernel<6> for State {
             let sample = self.noise.high_gain_input(*l, *r);
             if let Some((input, controls)) = self.clock.capture(sample, [0.; 2], *params) {
                 let [_, intense, loud, size, axis, output] = controls.map(f64::from);
+                // After the last cabinet tap has cleared, use the
+                // requested detector window on the first new attack.
+                // An unrelated gain edit must not restart this ramp.
+                if self.quiet >= MAX_TAPS {
+                    self.size = Default::default();
+                }
+                self.quiet = if input[0].abs().max(input[1].abs()) < 1e-8 {
+                    self.quiet.saturating_add(1)
+                } else {
+                    0
+                };
+                let size = self.size.follow(size, resample::WetClock::BASE);
                 let [intense, loud, axis, output] = self
                     .levels
                     .follow([intense, loud, axis, output], resample::WetClock::BASE);
@@ -226,11 +242,12 @@ impl Kernel<6> for State {
                     self.previous = Some((targets, Settings::new(targets)));
                 }
                 let (_, settings) = self.previous.as_ref().expect("initialized cabinet");
-                if self.window != settings.window {
+                let window = settings.window as usize;
+                if self.window != window {
                     for channel in &mut self.channels {
-                        channel.envelope.resize(self.window, settings.window);
+                        channel.envelope.resize(self.window, window);
                     }
-                    self.window = settings.window;
+                    self.window = window;
                 }
                 let drive: [Drive; 2] =
                     std::array::from_fn(|i| self.channels[i].drive(input[i], settings));

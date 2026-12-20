@@ -93,12 +93,22 @@ fn strip(name: &str, source: &mut String, bank: &str, coefficients: &[&str]) -> 
     let mut after = String::new();
     let capacitor = bank == "Capacitor";
     let mut setup = String::new();
-    let mut idle = String::new();
+    let distance = match bank {
+        "Highpass" => "G",
+        "Lowpass" => "1.-D",
+        _ => "fmax(1.-F,G)",
+    };
+    let mut idle = format!("const double target{bank}=consoleEngagement({distance});\n");
     for &coef in coefficients {
         writeln!(
             before,
             "static ControlRamp {coef}Ramp;
-             if (engage{bank}) {coef}Ramp.follow({coef},int(getSampleRate()*0.002));
+             if (target{bank}>0.) {{
+                const double old={coef}Ramp.current;
+                const double next=target{bank}<priorMix{bank}
+                     ? old + ({coef}-old)*(target{bank}/priorMix{bank}) : {coef};
+                {coef}Ramp.follow(next,int(getSampleRate()*0.002));
+             }}
              if (mix{bank} == 0.) {coef}Ramp.loaded=false;"
         )
         .expect("write to string");
@@ -134,7 +144,7 @@ fn strip(name: &str, source: &mut String, bank: &str, coefficients: &[&str]) -> 
         writeln!(
             idle,
             "static StripIdle idle{bank}{ch};
-             idle{bank}{ch}.advance(engage{bank},inputSample{ch},{{{}}});",
+             idle{bank}{ch}.advance(target{bank}>0.,inputSample{ch},{{{}}});",
             states.join(",")
         )
         .expect("write to string");
@@ -157,7 +167,8 @@ fn strip(name: &str, source: &mut String, bank: &str, coefficients: &[&str]) -> 
     blocks(name, source, &header, 1, |_, body| {
         Ok(format!(
             "static BypassFade fade{bank};
-         double mix{bank}=fade{bank}.follow(engage{bank},getSampleRate());
+         const double priorMix{bank}=fade{bank}.value;
+         double mix{bank}=fade{bank}.follow(target{bank},getSampleRate());
          {before}
          if (mix{bank}>0.) {{ {setup} {body} {after} }}"
         ))

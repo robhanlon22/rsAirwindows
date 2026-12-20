@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    delay::{DelayGrid, History},
+    delay::{DelayGrid, History, TapBank},
     math, noise, ramp,
 };
 
@@ -18,6 +18,13 @@ const MIDDLE_C: f64 = 261.6;
 const END: usize = (44_100. / MIDDLE_C * 8.) as usize;
 // Include the next design tap and the filter support at its far edge.
 const CAPACITY: usize = ((END + 1) * 192000).div_ceil(44100) + 3;
+
+#[derive(Clone, Default)]
+struct Grain {
+    phase: f64,
+    head: TapBank<1, 2>,
+    overlap: TapBank<1, 2>,
+}
 
 #[derive(Default)]
 struct Tape {
@@ -33,23 +40,25 @@ impl Tape {
         self.valid = (self.valid + 1).min(stored).min(CAPACITY);
     }
 
-    fn read(&self, delay: f64, grid: &DelayGrid) -> Frame {
-        let index = delay as usize;
-        let sample = |i| {
-            grid.tap(i).stereo(|age| {
-                if age < self.valid {
-                    self.line.at(age)
-                } else {
-                    [0.; 2]
-                }
-            })
+    fn read(&self, delay: f64, grid: &DelayGrid, taps: &mut TapBank<1, 2>) -> Frame {
+        let at = |age| {
+            if age < self.valid {
+                self.line.at(age)
+            } else {
+                [0.; 2]
+            }
         };
-        math::mix(sample(index), sample(index + 1), delay.fract())
+        let index = delay as usize;
+        if let Some([a, b]) = grid.exact_pair(index) {
+            return math::mix(at(a), at(b), delay.fract());
+        }
+        let [a, b] = taps.sequence(grid, index);
+        math::mix(a.stereo(at), b.stereo(at), delay.fract())
     }
 
     fn splice(
         &self,
-        phase: &mut f64,
+        grain: &mut Grain,
         period: f64,
         speed: f64,
         grid: &DelayGrid,
@@ -63,30 +72,36 @@ impl Tape {
         } else {
             rate * period
         };
-        *phase += (1. - speed) / advance;
-        *phase -= phase.floor();
-        let delay = *phase * width - 1.;
+        grain.phase += (1. - speed) / advance;
+        grain.phase -= grain.phase.floor();
+        let delay = grain.phase * width - 1.;
         let overlap = (44100. * 0.0015_f64).min(width * 0.4);
-        let read = |age: f64| self.read(age.min(END as f64), grid);
+        let read = |age: f64, taps: &mut TapBank<1, 2>| self.read(age.min(END as f64), grid, taps);
         if delay <= 0. {
-            return read(delay + width);
+            return read(delay + width, &mut grain.overlap);
         }
         if delay >= overlap {
-            return read(delay);
+            return read(delay, &mut grain.head);
         }
         // Both taps travel at the requested pitch. Ease from the previous
         // grain as the new head clears the write position in either direction.
         let x = delay / overlap;
-        math::mix(read(delay + width), read(delay), x * x * (3. - 2. * x))
+        math::mix(
+            read(delay + width, &mut grain.overlap),
+            read(delay, &mut grain.head),
+            x * x * (3. - 2. * x),
+        )
     }
 }
 
 #[derive(Default)]
 struct State {
+    grid: DelayGrid,
     tape: Tape,
     grind: ramp::Crossfade<f64>,
-    phases: [f64; 2],
-    controls: ramp::Controls<4>,
+    grains: [Grain; 2],
+    speed: ramp::Level,
+    controls: ramp::Controls<3>,
     feedback: Frame,
     loop_delay: airwindows_dsp::pitch::FeedbackDelay,
     noise: noise::Stereo,
@@ -97,7 +112,8 @@ impl Kernel<6> for State {
         self.tape.line.reset();
         self.tape.valid = 0;
         self.grind = Default::default();
-        self.phases = [0.; 2];
+        self.grains = Default::default();
+        self.speed = Default::default();
         self.controls = Default::default();
         self.feedback = [0.0; 2];
         self.loop_delay = Default::default();
@@ -119,11 +135,12 @@ impl Kernel<6> for State {
         let speed = 2.0f64.powf(note / 12.0) * 2.0f64.powf(bend / 12.0);
         let semitones = f64::from((grind * 72.0) as i32 - 36);
         let period = (1. / MIDDLE_C) / 2.0f64.powf(semitones / 12.0);
-        let grid = DelayGrid::new(rate);
-        let targets = [speed, f64::from(feedback), f64::from(trim), f64::from(wet)];
+        let grid = self.grid.retune(rate);
+        let targets = [f64::from(feedback), f64::from(trim), f64::from(wet)];
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let [speed, feedback, trim, wet] = self.controls.follow(targets, rate);
+            let speed = self.speed.follow(speed, rate);
+            let [feedback, trim, wet] = self.controls.follow(targets, rate);
             // A later feedback edit can recirculate any retained sample.
             // Keep the dry noise guard out of the recording at all times.
             let source = [*l, *r].map(noise::flush_tiny);
@@ -135,8 +152,8 @@ impl Kernel<6> for State {
             self.tape.record(frame, rate);
             self.feedback = self
                 .grind
-                .render_with(period, rate, &mut self.phases, |seconds, phase| {
-                    self.tape.splice(phase, seconds, speed, &grid, rate)
+                .render_with(period, rate, &mut self.grains, |seconds, grain| {
+                    self.tape.splice(grain, seconds, speed, grid, rate)
                 })
                 .map(noise::flush_tiny);
             let pitched = self.feedback.map(|x| x * trim);
@@ -152,15 +169,15 @@ mod tests {
     #[test]
     fn the_longest_grain_fits_at_every_supported_rate() {
         let mut tape = Tape::default();
-        let mut phase = 0.;
+        let mut grain = Grain::default();
         for rate in [192_000., 44_100., 48_000., 69_999., 70_000., 192_000.] {
             let grid = DelayGrid::new(rate);
             let width = 8. / MIDDLE_C;
             for i in 0..CAPACITY * 2 {
                 tape.record([0.5, -0.5], rate);
                 for span in [width, width / 64.] {
-                    let sample = tape.splice(&mut phase, span, 4., &grid, rate);
-                    assert!((0.0..1.0).contains(&phase));
+                    let sample = tape.splice(&mut grain, span, 4., &grid, rate);
+                    assert!((0.0..1.0).contains(&grain.phase));
                     // A short, causal interpolation window may ring at
                     // the first step. It must preserve the plateau exactly.
                     assert!((-0.15..=0.65).contains(&sample[0]));
@@ -184,18 +201,22 @@ mod tests {
         tape.record([0.5, -0.5], 192000.);
         let grid = DelayGrid::new(44100.);
         let age = tape.valid as f64;
-        assert_eq!(tape.read(age - 1., &grid), [0.5, -0.5]);
-        assert_eq!(tape.read(age - 0.25, &grid), [0.125, -0.125]);
-        assert_eq!(tape.read(age, &grid), [0.; 2]);
+        let mut taps = TapBank::default();
+        assert_eq!(tape.read(age - 1., &grid, &mut taps), [0.5, -0.5]);
+        assert_eq!(tape.read(age - 0.25, &grid, &mut taps), [0.125, -0.125]);
+        assert_eq!(tape.read(age, &grid, &mut taps), [0.; 2]);
         // At the overlap midpoint only the newer grain is populated.
-        let mut phase = (1. + 44100. * 0.0015 * 0.5) / 200.;
+        let mut grain = Grain {
+            phase: (1. + 44100. * 0.0015 * 0.5) / 200.,
+            ..Default::default()
+        };
         assert_eq!(
-            tape.splice(&mut phase, 200. / 44100., 1., &grid, 44100.),
+            tape.splice(&mut grain, 200. / 44100., 1., &grid, 44100.),
             [0.5, -0.5]
         );
         tape.valid = 150;
         assert!(
-            (tape.splice(&mut phase, 200. / 44100., 1., &grid, 44100.)[0] - 0.25).abs() < 1e-12
+            (tape.splice(&mut grain, 200. / 44100., 1., &grid, 44100.)[0] - 0.25).abs() < 1e-12
         );
     }
 

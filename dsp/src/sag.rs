@@ -5,7 +5,7 @@ use crate::delay::History;
 /// The power supply and cabinet processors add the newest magnitude, remove
 /// the one a window ago, then discharge by a fixed amount. Read the retiring
 /// value before overwriting its slot so the full window is usable.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Envelope<const N: usize> {
     levels: [f64; N],
     cursor: usize,
@@ -64,6 +64,29 @@ impl<const N: usize> Envelope<N> {
     pub fn response(&mut self, sample: f64, window: usize, leak: f64, limit: f64) -> f64 {
         self.value = self.demand(sample.abs(), window, leak).clamp(0., limit);
         self.value
+    }
+
+    /// Interpolate the two adjacent window means while retaining one
+    /// leaky detector. As for [Self::response], call [Self::resize] when
+    /// the integer part changes. Store the charge relative to that lower
+    /// window so the next change in fraction cannot accumulate an offset.
+    pub fn response_at(&mut self, sample: f64, window: f64, leak: f64, limit: f64) -> f64 {
+        let window = window.clamp(1., N as f64);
+        let length = window as usize;
+        let mix = window - length as f64;
+        if mix == 0. {
+            return self.response(sample, length, leak, limit);
+        }
+        let mut sum = sample.abs();
+        for age in 1..length {
+            sum += self.levels[(self.cursor + age) % N];
+        }
+        let oldest = self.levels[(self.cursor + length) % N];
+        let adjustment = mix * (oldest - sum / length as f64) / (length + 1) as f64;
+        let demand = self.demand(sample.abs(), length, leak);
+        let value = (demand + adjustment).clamp(0., limit);
+        self.value = value - adjustment;
+        value
     }
 
     /// A bypassed stage draws no current. Retire the old sample on
@@ -316,6 +339,38 @@ mod tests {
             expected = (expected + (mean - prior_mean) - 1e-4).clamp(0., 0.4);
             prior_mean = mean;
             assert!((level - expected).abs() < 1e-12, "frame {i}");
+        }
+    }
+
+    #[test]
+    fn a_fractional_window_retains_its_discharge_through_an_integer() {
+        let mut envelope = Envelope::<10>::default();
+        let mut history = [0.; 10];
+        let mut previous = 0;
+        let (mut expected, mut last_mean) = (0., 0.);
+        for i in 0..512 {
+            let width = [4., 4.75, 5., 8.5, 8.75, 9., 4.25, 4.][i % 8];
+            let length = width as usize;
+            if length != previous {
+                envelope.resize(previous, length);
+                previous = length;
+            }
+            let sample = if i % 71 < 50 {
+                ((i * 13) % 31) as f64 / 32.
+            } else {
+                0.
+            };
+            history.rotate_right(1);
+            history[0] = sample;
+            let mean = |n: usize| history[..n].iter().sum::<f64>() / n as f64;
+            let now = mean(length) + (mean(length + 1) - mean(length)) * (width - length as f64);
+            expected = (expected + (now - last_mean) - 1e-4).clamp(0., 0.4);
+            last_mean = now;
+            let got = envelope.response_at(sample, width, 1e-4, 0.4);
+            assert!(
+                (got - expected).abs() < 1e-12,
+                "at frame {i}: {got} versus {expected}"
+            );
         }
     }
 

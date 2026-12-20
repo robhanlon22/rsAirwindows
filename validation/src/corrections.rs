@@ -5,6 +5,7 @@ mod angle;
 mod automation;
 mod bass_rates;
 mod cabinets;
+mod capture;
 mod channel_rates;
 mod chase;
 mod clip_rates;
@@ -352,6 +353,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
         replace(name, source, old, 1, new)?;
     }
     automation::apply(name, source)?;
+    capture::apply(name, source)?;
     stages::apply(name, source)?;
     angle::apply(name, source)?;
     grid::apply(name, source)?;
@@ -562,6 +564,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
             || durations::applies(name)
             || desk::applies(name)
             || automation::applies(name)
+            || capture::applies(name)
             || stages::applies(name)
             || cut_fades::applies(name)
             || poles::applies(name)

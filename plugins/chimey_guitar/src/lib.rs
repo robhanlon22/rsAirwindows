@@ -7,7 +7,7 @@ use airwindows_dsp::{Kernel, Precision, bezi, guitar, math, noise, ramp};
 
 airwindows_dsp::plugin!(
     stereo,
-    ramp::Continuous<guitar::Voiced<State>, 10, 0b0100000000>,
+    ramp::Retraced<guitar::Voiced<State>, 10, 0b0100000000>,
     metadata::METADATA
 );
 
@@ -27,8 +27,8 @@ struct Settings {
 
 #[derive(Debug, Default)]
 struct State {
-    bands: airwindows_dsp::ramp::Controls<10>,
-    levels: airwindows_dsp::ramp::Controls<1>,
+    bands: ramp::Levels<10>,
+    level: ramp::Level,
     selection: airwindows_dsp::stages::Selection<20>,
     eq: guitar::Stack<9>,
     channels: [Channel; 2],
@@ -42,9 +42,9 @@ impl State {
         // Each band detector follows every stage on its channel. Carry
         // the total across stages and start over on each new frame.
         let gains = self.bands.follow(settings.gains, settings.rate);
-        let [output] = self.levels.follow([settings.output], settings.rate);
+        let output = self.level.follow(settings.output, settings.rate);
         let mut levels = [0.0; 2];
-        let frame = self.selection.process_fractional(
+        let frame = self.selection.process_fractional_mapped(
             settings.depth,
             settings.rate,
             frame,
@@ -62,14 +62,15 @@ impl State {
                     },
                 )
             },
+            |_, frame| frame.map(f64::sin),
         );
-        std::array::from_fn(|ch| self.channels[ch].speaker.process(frame[ch].sin()) * output)
+        std::array::from_fn(|ch| self.channels[ch].speaker.process(frame[ch]) * output)
     }
 }
 impl Kernel<10> for State {
     fn reset(&mut self) {
         self.bands = Default::default();
-        self.levels = Default::default();
+        self.level = Default::default();
         self.selection = Default::default();
         self.eq.clear();
         self.channels = Default::default();

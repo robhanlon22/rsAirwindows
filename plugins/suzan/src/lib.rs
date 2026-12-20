@@ -10,8 +10,14 @@ use airwindows_dsp::{
 };
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect =
-    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Serial<State, 3, 44100>, 3, 0b111>;
+// The coupled stages amplify near Nyquist together. Keep the
+// reversal short enough to leave the strongest resonance on fast LFOs.
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Serial<State, 3, 44100>,
+    3,
+    7,
+    airwindows_dsp::ramp::Reversible<7, 625>,
+>;
 
 #[derive(Debug, Default)]
 struct Channel {

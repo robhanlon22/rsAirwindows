@@ -1,8 +1,8 @@
 //! Parameter ramps over a host block or a specified number of samples.
 //! The first sample takes one step and the last reaches the target.
 mod continuous;
-pub use continuous::{AfterQuiet, Continuous, Reversible};
-pub(crate) use continuous::{Level, Retarget};
+pub(crate) use continuous::Retarget;
+pub use continuous::{AfterQuiet, Continuous, Level, Levels, Reversible};
 
 /// Both ramps turn back together after the first isolated reversal.
 /// Only use where the remaining excursion would change a live detector,
@@ -322,6 +322,20 @@ impl<T: PartialEq + Copy> Crossfade<T> {
         requested: T,
         rate: f64,
         states: &mut [S; 2],
+        process: impl FnMut(T, &mut S) -> [f64; 2],
+    ) -> [f64; 2] {
+        self.render_shaped(requested, rate, states, std::convert::identity, process)
+    }
+
+    /// A symmetric curve keeps both endpoints continuous when the fade reverses.
+    /// Only the changed path evaluates the curve.
+    #[inline]
+    pub fn render_shaped<S: Clone>(
+        &mut self,
+        requested: T,
+        rate: f64,
+        states: &mut [S; 2],
+        curve: impl FnOnce(f64) -> f64,
         mut process: impl FnMut(T, &mut S) -> [f64; 2],
     ) -> [f64; 2] {
         let (a, b, mix) = self.prepare(requested, rate, states);
@@ -329,7 +343,7 @@ impl<T: PartialEq + Copy> Crossfade<T> {
         if a == b {
             first
         } else {
-            crate::math::mix(first, process(b, &mut states[1]), mix)
+            crate::math::mix(first, process(b, &mut states[1]), curve(mix))
         }
     }
 
@@ -472,19 +486,21 @@ impl<const N: usize> Gains<N> {
         }
     }
 
-    fn moving(&self, mask: u64) -> bool {
-        (0..N).any(|i| {
-            mask & (1 << i) != 0 && (self.first.0[i].moving() || self.second.0[i].moving())
-        })
+    #[inline]
+    fn moving(&self, index: usize) -> bool {
+        self.first.0[index].moving() || self.second.0[index].moving()
+    }
+
+    #[inline]
+    fn step(&mut self, index: usize, target: f64, frames: usize) -> f64 {
+        let intermediate = self.first.0[index].follow(target, frames);
+        self.second.0[index].follow(intermediate, frames)
     }
 
     #[inline]
     pub fn follow(&mut self, targets: [f64; N], rate: f64) -> [f64; N] {
         let frames = (rate * 0.001) as usize;
-        std::array::from_fn(|i| {
-            let intermediate = self.first.0[i].follow(targets[i], frames);
-            self.second.0[i].follow(intermediate, frames)
-        })
+        std::array::from_fn(|i| self.step(i, targets[i], frames))
     }
 }
 
@@ -505,6 +521,26 @@ impl<const N: usize> Switched<N> {
     #[inline]
     pub fn advance(&mut self, target: Option<[f64; N]>, rate: f64) -> Option<([f64; N], f64)> {
         self.weighted(target, f64::from(target.is_some()), rate)
+    }
+
+    /// Blend in a whole filter near its open endpoint. For an edit
+    /// toward bypass, scale the requested cutoff movement by how much
+    /// of the path will remain. The old cutoff holds at exact bypass,
+    /// and the next representable setting keeps the same outgoing tail.
+    #[inline]
+    pub fn engage(&mut self, target: [f64; N], mix: f64, rate: f64) -> Option<([f64; N], f64)> {
+        let prior = self.fade.0.unwrap_or(0.);
+        let controls = if mix == 0. {
+            None
+        } else if mix < prior {
+            Some(std::array::from_fn(|i| {
+                let x = self.controls.0[i].current().unwrap_or(target[i]);
+                x + (target[i] - x) * (mix / prior)
+            }))
+        } else {
+            Some(target)
+        };
+        self.weighted(controls, mix, rate)
     }
 
     #[inline]

@@ -77,6 +77,7 @@ impl Feedback {
 
 #[derive(Debug, Default)]
 struct State {
+    timing: Timing,
     emphasis: emphasis::Filter,
     voices: [Voice; 2],
     delay: Delay,
@@ -110,20 +111,19 @@ impl Kernel<5> for State {
         // unison voice supplies the last sample of the echo.
         let range = 44099.;
         let taps = [left_time, right_time].map(|t| (t * range) as usize);
-        let timing = Timing::new(rate);
-        let tone = emphasis::Tuning::new(rate);
+        let timing = self.timing.retune(rate);
         let [speed_l, speed_r] = speeds(detune);
         let dc_cut = std::f64::consts::TAU * 5.0 / rate;
         let wet = f64::from(wet);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let [a, b] = self.emphasis.process(dry, &tone);
+            let [a, b] = self.emphasis.process(dry, &timing.emphasis);
             let [fl, fr] = self.feedback.returns(dc_cut, f64::from(feedback), rate);
             let input = [a + fl, b + fr];
             let [a, b] = self.delay.process(input, taps, &timing.grid, rate);
             self.feedback.previous = [
-                self.voices[0].at_rate(a, speed_l, &timing),
-                self.voices[1].at_rate(b, speed_r, &timing),
+                self.voices[0].at_rate(a, speed_l, timing),
+                self.voices[1].at_rate(b, speed_r, timing),
             ];
             let frame = math::mix(dry, self.feedback.previous, self.mix.at_rate(wet, rate));
             [*l, *r] = self.noise.output(frame, precision);

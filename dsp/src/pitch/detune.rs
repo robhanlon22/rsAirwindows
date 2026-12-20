@@ -11,15 +11,30 @@ const HEADS: usize = 8;
 #[derive(Debug)]
 pub struct Timing {
     pub grid: DelayGrid,
+    pub emphasis: crate::delay::emphasis::Tuning,
     scale: f64,
     window: usize,
 }
 
+impl Default for Timing {
+    fn default() -> Self {
+        Self::new(crate::delay::ALIGNMENT_HZ)
+    }
+}
+
 impl Timing {
+    pub fn retune(&mut self, rate: f64) -> &Self {
+        if self.grid.rate() != rate {
+            *self = Self::new(rate);
+        }
+        self
+    }
+
     pub fn new(rate: f64) -> Self {
         let scale = crate::math::scale(rate);
         Self {
             grid: DelayGrid::new(rate),
+            emphasis: crate::delay::emphasis::Tuning::new(rate),
             scale,
             window: (WINDOW as f64 * scale).round() as usize,
         }

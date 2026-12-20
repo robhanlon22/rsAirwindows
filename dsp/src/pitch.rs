@@ -248,7 +248,8 @@ pub struct Shifter {
     heads: [[Cursor; 2]; 2],
     width: ramp::Crossfade<usize>,
     emphasis: Emphasis,
-    pitch: ramp::Controls<5>,
+    speed: ramp::Levels<2>,
+    pitch: ramp::Controls<3>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -267,6 +268,7 @@ impl Shifter {
         self.width = Default::default();
         self.emphasis = Emphasis::default();
         self.pitch = Default::default();
+        self.speed = Default::default();
     }
 
     pub fn render(
@@ -291,10 +293,12 @@ impl Shifter {
         });
         let bias = f64::from(tuning.tightness).powf(3.0);
         for (l, r) in left.iter_mut().zip(right) {
-            let [a, b, feedback, l_motion, r_motion] = self.pitch.follow(
-                [left_speed, right_speed, tuning.feedback, l_motion, r_motion],
-                44100.,
-            );
+            // Smooth the actual playback ratios after applying stepped notes.
+            // A brief edit should not leave a long offset in the read head.
+            let speeds = self.speed.follow([left_speed, right_speed], 44100.);
+            let [feedback, l_motion, r_motion] = self
+                .pitch
+                .follow([tuning.feedback, l_motion, r_motion], 44100.);
             let dry = self.noise.input(*l, *r);
             let input = self.emphasis.process(dry);
             for (channel, x) in self.channels.iter_mut().zip(input) {
@@ -307,7 +311,7 @@ impl Shifter {
                         self.channels[ch].shift(
                             &mut heads[ch],
                             size,
-                            [a, b][ch],
+                            speeds[ch],
                             bias,
                             [l_motion, r_motion][ch],
                         )

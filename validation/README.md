@@ -774,6 +774,28 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | MV, MV2, Disintegrate | Ease the allpass returns and writes together. For Disintegrate, difference eased cumulative levels to preserve unity and retrace short drive and filter edits. |
 | DeRez4, DeRez5 | Fork the capture, phase and filter state at departure. Run the outgoing state only while audible. Retain the paused history if bypass completes and retire it after the existing quiet interval. |
 | NonlinearSpace | Ease the comb and diffuser read weights over the existing transition duration, retaining the calibrated room clock. |
+| Apicolypse, Calibre, Elation, Cider, Crystal, Luxor, Neverland, Precious | Retrace the first reversal of each physical preamp gain separately on the input and the aligned output. Keep the original personality and steady drive curves. |
+| BussColors4 | Keep common input, level and tap history. Copy the short detector history once, run both three-to-eight-frame windows and ease the model blend at both ends. Retrace physical trim changes. |
+| PurestGain, PurestFade | Limit steep rises to 0.1 dB per 44.1 kHz interval in physical time. Keep the original pole, independent fade, exact unity and immediate initial setting. |
+| BitGlitter | Fork both capture clocks, held levels and output memory at an interval change. Blend the two live returns while sharing the original input midpoint. Retrace gain changes. |
+| ElectroHat | Crossfade running clocks and both filter histories by the complete integer pattern, including preset brightness. Keep live brightness separate and preserve the signed wrapping period. |
+| Distortion | Blend the two selected curves before the shared averaging history. Retrace gain edits and keep the direct signal aligned. |
+| OneCornerClip | Ease a wrong-side target toward its own threshold within the last MIDI step. Discharge a nearly frozen zero corner, taper rearming within a 14-bit step and retrace isolated gain reversals. |
+| MultiBandDistortion | Retrace both stages independently while retaining the four-millisecond response. Drain the four inactive crossover histories in the comparator. Full gain can still exceed full scale by design. |
+| AngleEQ, PointyGuitar, PunchyGuitar, PointyDeluxe, PointyDeluxe2, PunchyDeluxe, Zoom | Retrace gains independently, drive the stage count from audible drive and preserve the requested stage retirement. Use 4 ms for Zoom and PunchyDeluxe, 8 ms with a fourth-root pad trajectory on PointyDeluxe. Keep the stationary pad exact. |
+| ChimeyGuitar, ChimeyGuitar2 | Apply each model’s original sine or clamped sine to each selected tap before blending. Retrace Speed and the individual physical gains. |
+| CStrip, CStrip2, EQ | Taper engagement by normalized distance to the boundary, including the direct tape-offset path. Keep the last cutoff on the way to bypass. Retrace detector and output edits, permitting fresh attacks over a quiet floor. |
+| Cabs | Join adjacent means over the final 1/32 of each step with the original leaky charge. Retrace Size and physical gains. After all 87 cabinet taps have cleared, load the requested window for the next attack. |
+| YBandpass, YHighpass, YLowpass, YNotch | Retrace normalized frequency, resonance and wet level before calculating each stable filter. Follow the physical exponent and gain separately. |
+| Capacitor, Energy2, ToneSlant | Retrace Capacitor before its own chase and Energy2 after mapping each gain. Ease ToneSlant from rest, retaining linear progress for repeated movements. Leave the other FIR users unchanged. |
+| RingModulator, RingModulatorMono | Retrace the isolated reversal on the normalized controls before the carrier update. Preserve the physical frequency and onset. |
+| Dattorro, Suzan | Retrace the first reversal. Keep 1 ms per stage in Dattorro and use 625 µs in Suzan to avoid increasing overshoot under alternating Nyquist input. |
+| Vibrato | Run two phase trajectories on the same recording during the two-millisecond fade. Share the FM advance, preserve the original phase on reversal and retrace FM and mix controls. |
+| GlitchShifter, TripleSpread, PitchNasty | Retrace the physical playback ratios after semitone selection. Keep the stepped notes, fine adjustment and original feedback and overlap. |
+| DeRez5 | Retrace the mapped increment and turn offset. Clear their control history on full bypass and retire the clock phase with the inactive channel after 2,048 quiet ticks. |
+| ConsoleHChannel, ConsoleHBuss, ConsoleHPre, ConsoleX2Channel, ConsoleX2Buss, ConsoleX2Pre | At the top of the threshold range project toward bypass using the first incoming level as well as preceding silence. Keep the ordinary ramp on live audio. |
+| Aura | Load both controls directly after a quiet gap. Taper continuously into the live glide using both preceding frames. |
+| Beam, Dark | Apply the requested loss after two frames at or below eight 16-bit codes, joining the ordinary ramp by seventeen codes. Preserve the live opposite channel. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 

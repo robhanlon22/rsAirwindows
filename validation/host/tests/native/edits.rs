@@ -187,3 +187,33 @@ fn changing_word_length_with_loss_engaged_limits_the_first_step() {
         }
     }
 }
+
+#[test]
+fn short_excursions_keep_the_live_preamp_and_capture_histories() {
+    for (name, index) in [
+        ("Apicolypse", 2),
+        ("Calibre", 2),
+        ("Cider", 2),
+        ("Crystal", 2),
+        ("Elation", 2),
+        ("Luxor", 2),
+        ("Neverland", 2),
+        ("Precious", 2),
+        ("BussColors4", 0),
+        ("BussColors4", 1),
+        ("BitGlitter", 1),
+        ("Distortion", 1),
+        ("ElectroHat", 0),
+        ("ElectroHat", 1),
+    ] {
+        for rate in [44_100., 48_000., 96_000.] {
+            for (from, split) in [(0., false), (0., true), (1., false), (1., true)] {
+                let [first, aligned, peak] = pulse(name, index, rate, from, split);
+                assert!(
+                    peak < 0.004 && first.max(aligned) < 0.003,
+                    "{name} {index} {rate} {from} {split}: {first} {aligned} {peak}"
+                );
+            }
+        }
+    }
+}

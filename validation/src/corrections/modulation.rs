@@ -340,20 +340,35 @@ fn vibrato(name: &str, source: &mut String) -> io::Result<()> {
     for marker in ["pL[count+2] *", "pR[count+2] *", "sweepB += speedB;"] {
         check_occurrences(name, old, marker, 1)?;
     }
-    source.replace_range(start..end,"static TapFade depthFade;
+    source.replace_range(
+        start..end,
+        r"static TapFade depthFade;
         static TimedHistory motionL,motionR;
-        depthFade.select(depth,0.,getSampleRate());
+        static double phase[2]={sweep,sweep};
+        depthFade.select(depth,speed,getSampleRate());
+        if(depthFade.start)phase[depthFade.b]=phase[depthFade.a];
+        const double step=speedB/motionScale;
+        const double fm=speedB*depthB*(sin(step/2)/sin(speedB/2))*sin(sweepB+(step-speedB)/2);
+        auto offset=[&](int i) {
+            double d=depthFade.x[i];
+            double x=d+d*sin(phase[i]);
+            phase[i]+=depthFade.y[i]/motionScale+fm;
+            if(phase[i]>tupi)phase[i]-=tupi;
+            if(phase[i]<0.)phase[i]+=tupi;
+            return x;
+        };
+        const double a=offset(depthFade.a);
+        const double b=depthFade.a==depthFade.b?a:offset(depthFade.b);
         auto readVibrato = [&](TimedHistory &history, double x) {
             history.data.push_back(x);
-            return depthFade.blend([&](double d) {
-                return history.curved(d+d*sin(sweep),motionScale)*0.5;
-            });
+            double wet=history.curved(a,motionScale)*0.5;
+            if(depthFade.a==depthFade.b)return wet;
+            return wet*(1.-depthFade.mix)+history.curved(b,motionScale)*0.5*depthFade.mix;
         };
         inputSampleL=readVibrato(motionL,inputSampleL);
         inputSampleR=readVibrato(motionR,inputSampleR);
-        const double step=speedB/motionScale;
-        sweep += speed/motionScale + speedB*depthB*(sin(step/2)/sin(speedB/2))*sin(sweepB+(step-speedB)/2);
-        sweepB += step; ");
+        sweepB += step; ",
+    );
     Ok(())
 }
 

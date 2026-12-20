@@ -8,7 +8,7 @@ use airwindows_dsp::{
     quantize::{Dark32, Quantized, SlopeWindow},
 };
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 3, 0b100>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 3, 0b100,airwindows_dsp::ramp::AfterQuiet<0b100,0,false,8>>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State(Quantized<Dark32>);

@@ -18,6 +18,14 @@ pub mod x3;
 /// H, X and X2 have feedback spanning multiple sections. Ramp edits
 /// before sampling those controls on the common 96 kHz grid, leaving
 /// discrete trims on a separate gain ramp.
+pub type LinkedStrip<T, const N: usize, const MASK: u64, const THRESHOLD: u64, R = ()> =
+    crate::ramp::Continuous<
+        crate::resample::Calibrated<T, N, R, 96000>,
+        N,
+        MASK,
+        crate::ramp::AfterQuiet<THRESHOLD, MASK, true>,
+    >;
+
 pub type Strip<T, const N: usize, const MASK: u64, R = ()> =
     crate::ramp::Retraced<crate::resample::Calibrated<T, N, R, 96000>, N, MASK>;
 
@@ -107,6 +115,11 @@ impl<const MINIMUM: u16> Default for Chase<MINIMUM> {
 }
 
 impl Chase {
+    pub(crate) fn advance_bounded(&mut self, max_ratio: f64) {
+        let ceiling = self.current * max_ratio;
+        self.current = self.advance().min(ceiling);
+    }
+
     pub(crate) fn value(&self) -> f64 {
         self.current
     }

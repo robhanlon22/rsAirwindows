@@ -18,13 +18,14 @@ struct State {
     filters: Stereo<AdaptiveClock>,
     silence: StereoSilence,
     running: Timing,
+    timing: Option<airwindows_dsp::ramp::Levels<2>>,
     controls: airwindows_dsp::ramp::Controls<2>,
     direct: airwindows_dsp::ramp::Control,
     noise: noise::Stereo,
 }
 
-/// Parameters held for a block. The input direction and the time
-/// between turns still belong to the individual channel.
+/// Shared capture settings. Each channel measures its own direction
+/// and duration between turns.
 #[derive(Default, Clone, Copy)]
 struct Timing {
     increment: f64,
@@ -34,9 +35,7 @@ struct Timing {
 }
 
 impl Timing {
-    fn new(derez: f32, trim: f32, square: f32) -> Self {
-        let rate = 1.0 - f64::from(derez).powf(3.);
-        let trim = (1.0 - f64::from(trim)) * 16.0;
+    fn new(rate: f64, trim: f64, width: f64) -> Self {
         let max_period = if rate < 0.999999 {
             (1.0 / (1.0 - rate)).trunc()
         } else {
@@ -46,7 +45,7 @@ impl Timing {
             increment: rate + trim,
             after_turn: trim + 1.0,
             max_period,
-            width: 1.0 - f64::from(square).powf(3.0),
+            width,
         }
     }
 }
@@ -75,6 +74,15 @@ impl Default for AdaptiveClock {
 }
 
 impl AdaptiveClock {
+    // A fresh one-tick capture cannot use fractional progress from
+    // the expired interval. The turn detector still follows the input.
+    fn restart(&mut self, points: &mut Interpolator) {
+        *points = Interpolator::default();
+        self.step = 1.;
+        self.last_interval = (0., 0.);
+        self.held = Signal::default();
+    }
+
     #[inline]
     fn reduce(
         &mut self,
@@ -132,25 +140,41 @@ impl Kernel<6> for State {
         let &[derez, trim, square, bright, bass, output] = params;
         let tone = Tone::new(bright, bass);
         let output = f64::from(output);
-        let mut timing = Timing::new(derez, trim, square);
-        let targets = [output, timing.width];
+        let rate = 1.0 - f64::from(derez).powf(3.);
+        let trim = (1.0 - f64::from(trim)) * 16.0;
+        let targets = [output, 1.0 - f64::from(square).powf(3.)];
         let direct = <Self as airwindows_dsp::resample::Balance<6>>::gains(params)[1];
-        let active = timing.increment > 0.;
-        if active {
-            self.running = timing;
+        let active = rate + trim > 0.;
+        if !active {
+            // The bypass already fades out the running clock. A fresh
+            // capture must start at the requested interval, even after
+            // a shorter pause than the lifetime of the previous sample.
+            self.timing = None;
         }
-        self.filters.prepare(&tone, active, left.len());
+        self.filters
+            .prepare_with(&tone, active, left.len(), AdaptiveClock::restart);
         self.silence.visit(left, right, |l, r, quiet| {
             let [output, width] = self.controls.follow(targets, sample_rate);
-            timing.width = width;
-            self.running.width = width;
+            if active {
+                let [rate, trim] = self
+                    .timing
+                    .get_or_insert_default()
+                    .follow([rate, trim], sample_rate);
+                self.running = Timing::new(rate, trim, width);
+            } else {
+                self.running.width = width;
+            }
             let raw = [*l, *r];
             let dry = self.noise.input(*l, *r);
             let dry_gain = self.direct.at_rate(direct, sample_rate);
             let processed =
                 self.filters
                     .process(raw, quiet, dry, &tone, |ch, points, clock, sample, mix| {
-                        let current = if mix > 0. { &self.running } else { &timing };
+                        let current = if mix > 0. {
+                            &self.running
+                        } else {
+                            &Timing::new(0., 0., width)
+                        };
                         sample.mix(clock.reduce(points, raw[ch], sample, current), mix)
                     });
             let delta = std::array::from_fn(|ch| processed[ch] * output - dry[ch] * dry_gain);
@@ -165,4 +189,21 @@ fn repeated_short_gaps_release_bassis_and_the_sample_clock() {
     for on in [[1., 1., 0., 1., 0.5, 1.], [0.25, 0., 0., 1., 0., 1.]] {
         airwindows_validation::checks::assert_sparse_release::<Effect, _>(on, flat);
     }
+}
+
+#[test]
+fn a_fresh_interval_keeps_the_direction_detector() {
+    let mut points = Interpolator::default();
+    assert!(!points.advance(Signal::default(), 0.25));
+    let mut clock = AdaptiveClock {
+        step: 0.25,
+        duration: 7.,
+        last: 0.5,
+        rising: true,
+        ..Default::default()
+    };
+    clock.restart(&mut points);
+    assert_eq!(clock.step, 1.);
+    assert!(!points.advance(Signal::default(), 0.75));
+    assert_eq!((clock.duration, clock.last, clock.rising), (7., 0.5, true));
 }

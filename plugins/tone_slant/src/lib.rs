@@ -9,7 +9,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
-    filter: airwindows_dsp::delay::Window<512>,
+    filter: airwindows_dsp::delay::Window<512, true>,
     noise: noise::Stereo,
 }
 

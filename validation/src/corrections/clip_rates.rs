@@ -21,6 +21,28 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
         "PeaksOnly" => allpasses(name, source),
         "OneCornerClip" => {
+            for side in ["pos", "neg"] {
+                for ch in ["L", "R"] {
+                    replace(
+                        name,
+                        source,
+                        &format!(
+                            "inputSample{ch} = (lastSample{ch} * voicing) + ({side}Threshold * inverseHardness);"
+                        ),
+                        1,
+                        &format!(
+                            "inputSample{ch} = roundCorner(lastSample{ch},{side}Threshold,{side}Target{ch});"
+                        ),
+                    )?;
+                    replace(
+                        name,
+                        source,
+                        &format!("{side}Target{ch} = inputSample{ch};"),
+                        1,
+                        "",
+                    )?;
+                }
+            }
             replace(
                 name,
                 source,
@@ -139,8 +161,30 @@ fn timed(name: &str, source: &mut String, mono: bool, begin: &str, end: &str) ->
     };
     let current = name == "OneCornerClip";
     let retarget = if name == "OneCornerClip" {
-        "if (posThreshold != prevPos) prevPos = posTargetL = posTargetR = posThreshold;
-         if (negThreshold != prevNeg) prevNeg = negTargetL = negTargetR = negThreshold;"
+        "auto rearm=[](double x,double previous,double &target){
+            if (x==previous) return;
+            if (target==previous) {target=x;return;}
+            const double t=fmin(1.,fabs(x-previous)*16383.);
+            const double mix=t*t*(3.-2.*t);
+            target=target*(1.-mix)+x*mix;
+        };
+        rearm(posThreshold,prevPos,posTargetL); rearm(posThreshold,prevPos,posTargetR);
+        rearm(negThreshold,prevNeg,negTargetL); rearm(negThreshold,prevNeg,negTargetR);
+        prevPos=posThreshold; prevNeg=negThreshold;
+        auto roundCorner=[&](double previous,double threshold,double &target){
+            const double drive=fmax(inverseHardness,fabs(threshold));
+            if (drive<1./50000.) {
+                const double depth=1.-drive/(1./50000.);
+                previous=fabs(previous)<1e-30 ? 0. : previous*(1.-depth*depth/128.);
+            }
+            const double result=previous*voicing+threshold*inverseHardness;
+            target=result;
+            if (previous*threshold<=0. && threshold!=0.) {
+                const double keep=consoleEngagement(inverseHardness);
+                if (keep<1.) target=threshold+(result-threshold)*keep;
+            }
+            return result;
+        };"
     } else {
         ""
     };

@@ -18,7 +18,13 @@ impl airwindows_dsp::resample::Direct<9> for State {
     }
 }
 type Clocked = airwindows_dsp::resample::Calibrated<State, 9>;
-airwindows_dsp::plugin!(stereo, airwindows_dsp::distortion::Smoothed<Clocked, 9>, metadata::METADATA);
+type Smoothed = airwindows_dsp::ramp::Continuous<
+    Clocked,
+    9,
+    { u64::MAX },
+    airwindows_dsp::ramp::Reversible<{ u64::MAX }, 2000>,
+>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 #[derive(Default)]
 struct State {

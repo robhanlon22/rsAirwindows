@@ -9,7 +9,7 @@ use airwindows_dsp::{
     math, noise, ramp,
 };
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::console::Strip<State, 25, { (1 << 25) - 2 },airwindows_dsp::console::Preamp>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::console::LinkedStrip<State, 25, { (1 << 25) - 2 }, { 1 << 18 },airwindows_dsp::console::Preamp>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {

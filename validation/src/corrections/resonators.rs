@@ -3,6 +3,14 @@
 use super::{blocks, check_occurrences, replace};
 use std::{fmt::Write, io};
 
+fn gain_ramp(name: &str) -> (&'static str, &'static str) {
+    if name == "Energy2" {
+        ("GainRamp", "level")
+    } else {
+        ("ControlRamp", "follow")
+    }
+}
+
 fn bands(name: &str, source: &mut String) -> io::Result<String> {
     let mut controls = String::new();
     let names: &[&str] = if name == "Air2" {
@@ -36,6 +44,7 @@ fn bands(name: &str, source: &mut String) -> io::Result<String> {
             "duo", "triplet", "quad", "quint", "sext", "sept", "oct", "nint",
         ]
     };
+    let (ramp, follow) = gain_ramp(name);
     for &band in names {
         let x = format!("{band}Intensity");
         if band != "air" {
@@ -43,8 +52,8 @@ fn bands(name: &str, source: &mut String) -> io::Result<String> {
         }
         write!(
             controls,
-            "static ControlRamp gain{band};
-            {x}=gain{band}.follow(fabs({x})>0.0001?{x}:0.,88);"
+            "static {ramp} gain{band};
+            {x}=gain{band}.{follow}(fabs({x})>0.0001?{x}:0.,88);"
         )
         .expect("write to string");
         if name == "Air2" {
@@ -83,6 +92,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         )
     };
     let gains = bands(name, source)?;
+    let (ramp, follow) = gain_ramp(name);
     let dry = if name == "Air2" {
         "static ControlRamp directGain; double dryTarget=drymix;
          double drymix=directGain.follow(dryTarget,int(getSampleRate()*0.002));"
@@ -97,8 +107,8 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         1,
         &format!(
             "static ParallelCorrection<{count}> converter(getSampleRate());
-        static ControlRamp blend; double mixTarget=mix;
-        double mix=blend.follow(mixTarget,int(getSampleRate()*0.002));
+        static {ramp} blend; double mixTarget=mix;
+        double mix=blend.{follow}(mixTarget,int(getSampleRate()*0.002));
         {dry}
         inputSampleL=fabs(*in1)<1.18e-23?0.:*in1;
         inputSampleR=fabs(*in2)<1.18e-23?0.:*in2;

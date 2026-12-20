@@ -15,6 +15,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
+    grid: DelayGrid,
     delay: History<[f64; 2], 3072>,
     balance: Control,
     position: Crossfade<(f64, bool)>,
@@ -47,7 +48,7 @@ impl Kernel<3> for State {
             _ => 0.0,
         };
         let offset = (f64::from(offset) * 2.0 - 1.0).powf(5.0) * range;
-        let grid = DelayGrid::new(rate);
+        let grid = self.grid.retune(rate);
         for (l, r) in left.iter_mut().zip(right) {
             // Both sides of a polarity or position fade need access to
             // both unweighted microphones, including before the edit.
@@ -61,11 +62,10 @@ impl Kernel<3> for State {
                 |(offset, invert), bank| {
                     let delayed = usize::from(offset < 0.);
                     let distance = offset.abs();
-                    let [near, far] = bank.sequence(&grid, distance as usize);
                     let fraction = distance.fract();
                     let at = |age| self.delay.at(age)[delayed];
                     let mut pair = microphones;
-                    pair[delayed] = near.read(at) * (1. - fraction) + far.read(at) * fraction;
+                    pair[delayed] = bank.linear(grid, distance as usize, fraction, at);
                     let left = if invert { -pair[0] } else { pair[0] };
                     [left * (1. - right_gain) + pair[1] * right_gain; 2]
                 },

@@ -63,10 +63,10 @@ pub trait Direct<const N: usize>: Default + Send {
     fn finish(output: [f64; 2]) -> [f64; 2] {
         output
     }
-    /// An additional insert (for instance a nonzero tape offset)
-    /// can disable the switched bypass even when the filter is open.
-    fn bypass(_controls: &[f32; N]) -> bool {
-        true
+    /// Normalized distance from bypass for an additional insert, such
+    /// as CStrip's tape offset when its filter is open.
+    fn bypass_distance(_controls: &[f32; N]) -> f64 {
+        0.
     }
     fn direct(input: [f64; 2], controls: &[f32; N]) -> [f64; 2];
 }
@@ -149,8 +149,14 @@ pub type Switched<
 
 /// Keep the host and design paths complementary when an open
 /// filter uses ramp::engagement to blend into its dry endpoint.
-pub type Tapered<T, const N: usize, const SLOT: usize, const HZ: usize> =
-    Calibrated<T, N, super::Unity, HZ, Bypass<SLOT, false, true>>;
+pub type Tapered<
+    T,
+    const N: usize,
+    const SLOT: usize,
+    const HZ: usize,
+    const INVERT: bool = false,
+    R = super::Unity,
+> = Calibrated<T, N, R, HZ, Bypass<SLOT, INVERT, true>>;
 
 #[derive(Debug, Default)]
 pub struct Bypass<const SLOT: usize, const INVERT: bool, const TAPER: bool> {
@@ -176,19 +182,13 @@ impl<const SLOT: usize, const INVERT: bool, const TAPER: bool, const N: usize> R
             &mut self.host
         };
         let endpoint = if INVERT { 1. } else { 0. };
+        let distance = (f64::from(controls[SLOT]) - endpoint)
+            .abs()
+            .max(R::bypass_distance(controls));
         let gain = if TAPER {
-            let distance = (f64::from(controls[SLOT]) - endpoint).abs();
-            let target = if R::bypass(controls) {
-                1. - crate::ramp::engagement(distance)
-            } else {
-                0.
-            };
-            fade.toward(target, rate)
+            fade.toward(1. - crate::ramp::engagement(distance), rate)
         } else {
-            fade.advance(
-                f64::from(controls[SLOT]) == endpoint && R::bypass(controls),
-                rate,
-            )
+            fade.advance(distance == 0., rate)
         };
         if gain == 0. {
             return [0.; 2];

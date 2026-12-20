@@ -218,7 +218,12 @@ fn adaptive(source: &mut String) -> io::Result<()> {
         static BypassFade gate;
         static double lastL=0.,lastR=0.,heldL=0.,heldR=0.,rateBefore=0.,trimBefore=0.;
         bool active=applyDerez+trimDerez>0.;
-        if(active) {{ rateBefore=applyDerez; trimBefore=trimDerez; }}
+        static GainRamp interval,offset;
+        if(active) {{
+            interval.retrace(applyDerez); offset.retrace(trimDerez);
+            rateBefore=interval.follow(applyDerez,88);
+            trimBefore=offset.follow(trimDerez,88);
+        }} else {{ interval=GainRamp{{}}; offset=GainRamp{{}}; }}
         double mix=gate.follow(active,getSampleRate());
         pause(active,mix,pointAL,pointBL,pointAR,pointBR,pointCycleL,pointCycleR,
               heldL,heldR,shiftL,shiftR,sDerezL,sDerezR,goingUpL,goingUpR,

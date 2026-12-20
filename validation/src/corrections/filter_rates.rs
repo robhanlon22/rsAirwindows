@@ -7,9 +7,9 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         return fractional_wrap(name, source);
     }
     if matches!(name, "YBandpass" | "YLowpass" | "YHighpass" | "YNotch") {
-        // Preserve interpolation in coefficient space without using the
-        // host callback size as its duration. The wet kernel runs at 44.1.
-        for (id, endpoint) in ["a0", "a1", "a2", "b1", "b2"].into_iter().enumerate() {
+        // Cutoff and resonance now arrive smoothed together. Do not
+        // interpolate the resulting denominator coefficients independently.
+        for endpoint in ["a0", "a1", "a2", "b1", "b2"] {
             if endpoint == "a1" && name == "YBandpass" {
                 continue;
             }
@@ -21,17 +21,13 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 slot("A"),
                 slot("B")
             );
-            let new = format!(
-                "static ControlRamp coeff{id}; {} = coeff{id}.follow({},88);",
-                slot(""),
-                slot("B")
-            );
+            let new = format!("{} = {};", slot(""), slot("B"));
             replace(name, source, &old, 1, &new)?;
         }
         for gain in ["powFactor", "inTrim", "outTrim"] {
             let old = format!("double {gain} = ({gain}A*temp)+({gain}B*(1.0-temp));");
             let new = format!(
-                "static ControlRamp {gain}Ramp; double {gain} = {gain}Ramp.follow({gain}B,88);"
+                "static GainRamp {gain}Ramp; double {gain} = {gain}Ramp.level({gain}B,88);"
             );
             replace(name, source, &old, 1, &new)?;
         }

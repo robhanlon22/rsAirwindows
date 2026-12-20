@@ -13,6 +13,7 @@ airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State,2,0b10>, 
 // floor(3.85 * 80.2 + 41) + 14 design frames, under 1600 at 192 kHz.
 #[derive(Debug)]
 struct State {
+    grid: airwindows_dsp::delay::DelayGrid,
     history: Recording<[f64; 2], 1600>,
     motion: Interval,
     taps: Crossfade<[usize; 2]>,
@@ -23,6 +24,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            grid: Default::default(),
             history: Default::default(),
             motion: Default::default(),
             taps: Default::default(),
@@ -51,7 +53,7 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let [voicing, wet] = params.map(f64::from);
-        let grid = airwindows_dsp::delay::DelayGrid::new(rate);
+        let grid = self.grid.retune(rate);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             self.history.push(dry);
@@ -68,7 +70,7 @@ impl Kernel<2> for State {
                 &mut self.banks,
                 |[a, b], bank| {
                     let [near, far] =
-                        bank.tune(&grid, [a, b], || [[a, a + 1, a + 2], [b, b + 7, b + 14]]);
+                        bank.tune(grid, [a, b], || [[a, a + 1, a + 2], [b, b + 7, b + 14]]);
                     let read = |row: &[airwindows_dsp::delay::DelayTap; 3]| {
                         std::array::from_fn::<_, 3, _>(|i| row[i].stereo(|j| self.history.at(j)))
                     };

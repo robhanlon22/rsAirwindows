@@ -49,7 +49,6 @@ struct Settings {
     model: usize,
     input_gain: f64,
     output_gain: f64,
-    window: usize,
 }
 
 impl Settings {
@@ -61,14 +60,12 @@ impl Settings {
             model,
             input_gain: gain(console.input_db) * gain(f64::from(input) * 36.0 - 18.0),
             output_gain: gain(console.output_db) * gain(f64::from(output) * 36.0 - 18.0 + 3.3),
-            window: console.window,
         }
     }
 }
 
 #[derive(Default)]
 struct Channel {
-    envelope: sag::Envelope<44>,
     slow_level: f64,
 }
 
@@ -78,10 +75,30 @@ impl Channel {
         self.slow_level = (self.slow_level * 0.999 + magnitude).min(1.5);
         saturate(sample)
     }
+}
 
-    fn response_level(&mut self, sample: f64, window: usize) -> f64 {
-        let level = self.envelope.response(sample, window, 1e-6, 100.);
-        level / window as f64 * (2.5 + self.slow_level)
+// At the 44.1 kHz design clock each console observes 3 to 8 samples.
+// Fork only the detector, since both models share the same driven input
+// and convolution history. Changing the old model's divisor at the start
+// of a fade would jump its gain before the new response is audible.
+#[derive(Default, Clone)]
+struct Detector {
+    window: usize,
+    envelopes: [sag::Envelope<8>; 2],
+}
+
+impl Detector {
+    fn levels(&mut self, samples: [f64; 2], channels: &[Channel; 2], window: usize) -> [f64; 2] {
+        if self.window != window {
+            for env in &mut self.envelopes {
+                env.resize(self.window, window);
+            }
+            self.window = window;
+        }
+        std::array::from_fn(|ch| {
+            let value = self.envelopes[ch].response(samples[ch], window, 1e-6, 100.);
+            value / window as f64 * (2.5 + channels[ch].slow_level)
+        })
     }
 }
 
@@ -106,7 +123,7 @@ fn shape(colored: f64) -> f64 {
 
 #[derive(Default)]
 struct Trim {
-    gains: ramp::Gains<3>,
+    gains: ramp::Levels<3>,
     quiet: usize,
     target: Option<([f32; 3], Settings)>,
 }
@@ -156,7 +173,7 @@ impl Transfer for Trim {
 struct State {
     trim: Trim,
     colors: ramp::Crossfade<usize>,
-    window: usize,
+    detectors: [Detector; 2],
     channels: [Channel; 2],
     history: StereoHistory<33>,
     noise: noise::Stereo,
@@ -175,22 +192,19 @@ impl Kernel<4> for State {
             if fresh {
                 self.colors = Default::default();
             }
-            if self.window != s.window {
-                for channel in &mut self.channels {
-                    channel.envelope.resize(self.window, s.window);
-                }
-                self.window = s.window;
-            }
             let dry = self.noise.input(*l, *r);
             let driven = std::array::from_fn(|ch| self.channels[ch].drive(dry[ch] * s.input_gain));
-            let level =
-                std::array::from_fn(|ch| self.channels[ch].response_level(driven[ch], s.window));
-            // Both responses read the same ordered history. Record the
-            // driven frame and advance each sag envelope only once.
-            let colored = self.colors.render(s.model, rate, |model| {
-                self.history
-                    .colored(driven, level, CONSOLES[model].response)
-            });
+            let colored = self.colors.render_shaped(
+                s.model,
+                rate,
+                &mut self.detectors,
+                math::smoothstep,
+                |model, detector| {
+                    let console = &CONSOLES[model];
+                    let level = detector.levels(driven, &self.channels, console.window);
+                    self.history.colored(driven, level, console.response)
+                },
+            );
             self.history.record(driven);
             let output = colored.map(|x| shape(x) * s.output_gain);
             [*l, *r] = self.noise.output(math::mix(dry, output, wet), precision);

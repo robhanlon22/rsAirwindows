@@ -5,12 +5,16 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, guitar, math, noise};
 
-airwindows_dsp::plugin!(stereo, guitar::Voiced<State>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Retraced<guitar::Voiced<State>, 10, 0b0100000000>,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct State {
-    bands: airwindows_dsp::ramp::Controls<10>,
-    trim: airwindows_dsp::ramp::Control,
+    bands: airwindows_dsp::ramp::Levels<10>,
+    trim: airwindows_dsp::ramp::Level,
     threshold: airwindows_dsp::ramp::Control,
     selection: airwindows_dsp::stages::Selection<20>,
     noise: noise::Stereo,
@@ -106,7 +110,7 @@ impl Kernel<10> for State {
         }
         for (l, r) in left.iter_mut().zip(right) {
             let gains = self.bands.follow(gains, rate);
-            let trim = self.trim.at_rate(trim, rate);
+            let trim = self.trim.follow(trim, rate);
             // The shared detector is idle at zero depth. Render the
             // outgoing tap from a copy so the fade cannot erase the
             // stored gain or change the original retirement deadline.
@@ -121,29 +125,33 @@ impl Kernel<10> for State {
                 )
             };
             let frame = self.noise.high_gain_input(*l, *r);
-            let frame =
-                self.selection
-                    .process_fractional(depth, rate, frame, |stage, frame, weight| {
-                        let mut frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
-                        for (ch, x) in frame.iter_mut().enumerate() {
-                            let detector = &mut compressor[ch];
-                            let previous = *detector;
-                            *x = detector.process(*x, threshold, speed);
-                            if weight < 1. {
-                                detector.gain =
-                                    previous.gain + (detector.gain - previous.gain) * weight;
-                                detector.speed =
-                                    previous.speed + (detector.speed - previous.speed) * weight;
-                            }
+            let frame = self.selection.process_fractional_mapped(
+                depth,
+                rate,
+                frame,
+                |stage, frame, weight| {
+                    let mut frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
+                    for (ch, x) in frame.iter_mut().enumerate() {
+                        let detector = &mut compressor[ch];
+                        let previous = *detector;
+                        *x = detector.process(*x, threshold, speed);
+                        if weight < 1. {
+                            detector.gain =
+                                previous.gain + (detector.gain - previous.gain) * weight;
+                            detector.speed =
+                                previous.speed + (detector.speed - previous.speed) * weight;
                         }
-                        frame
-                    });
-            let output = std::array::from_fn(|ch| {
-                let sample = frame[ch]
-                    .clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2)
-                    .sin();
-                self.speaker[ch].process(sample) * trim
-            });
+                    }
+                    frame
+                },
+                |_, frame| {
+                    frame.map(|x| {
+                        x.clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2)
+                            .sin()
+                    })
+                },
+            );
+            let output = std::array::from_fn(|ch| self.speaker[ch].process(frame[ch]) * trim);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

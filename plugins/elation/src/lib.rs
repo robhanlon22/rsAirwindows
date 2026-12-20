@@ -21,7 +21,7 @@ struct State {
     bank: usize,
     noise: noise::Stereo,
     color: Personality,
-    levels: ramp::Controls<5>,
+    levels: ramp::Levels<5>,
 }
 
 #[derive(Debug, Default)]
@@ -108,7 +108,7 @@ impl Settings {
 }
 
 #[derive(Default)]
-struct Blend(ramp::Controls<2>);
+struct Blend(ramp::Levels<2>);
 impl Transfer for Blend {
     fn sample(&mut self, input: [f64; 2], params: &[f32; 4], rate: f64) -> [f64; 2] {
         let [wet, gain] = self

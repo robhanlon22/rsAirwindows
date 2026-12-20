@@ -19,7 +19,7 @@ struct Motion<const N: usize, R = ()> {
     rule: R,
     target: Option<[f32; N]>,
     gains: Gains<N>,
-    moving: bool,
+    moving: u64,
     tail: usize,
 }
 
@@ -40,12 +40,14 @@ impl<const N: usize> Retarget<N> for () {}
 /// before the ordinary two ramps return. Retrace just the first reversal
 /// at the outgoing slew or slower. A continuing LFO still gets the full
 /// smoothing window so either starting polarity converges to the same mean.
+/// MICROS is the duration of each of the two ramps in microseconds.
 #[derive(Debug, Default)]
-pub struct Reversible<const BITS: u64> {
+pub struct Reversible<const BITS: u64, const MICROS: u16 = 1000> {
     armed: u64,
 }
 
-impl<const N: usize, const BITS: u64> Retarget<N> for Reversible<BITS> {
+impl<const N: usize, const BITS: u64, const MICROS: u16> Retarget<N> for Reversible<BITS, MICROS> {
+    const DURATION_SCALE: f64 = MICROS as f64 / 1000.;
     fn retarget(&mut self, gains: &mut Gains<N>, old: &[f32; N], new: &[f32; N]) {
         for i in 0..N {
             if old[i] != new[i] {
@@ -55,13 +57,13 @@ impl<const N: usize, const BITS: u64> Retarget<N> for Reversible<BITS> {
     }
 }
 
-impl<const BITS: u64> Reversible<BITS> {
+impl<const BITS: u64, const MICROS: u16> Reversible<BITS, MICROS> {
     fn edit<const N: usize>(&mut self, gains: &mut Gains<N>, index: usize, target: f64) {
         let bit = 1 << index;
         if bit & BITS == 0 {
             return;
         }
-        if !gains.moving(bit) {
+        if !gains.moving(index) {
             self.armed |= bit;
         } else if self.armed & bit != 0 {
             self.armed &= !bit;
@@ -70,22 +72,38 @@ impl<const BITS: u64> Reversible<BITS> {
     }
 }
 
-/// For a level computed from selectors, ramp the physical gain rather
-/// than interpolating between the selector indices.
+/// Physical gains derived from a selector or a nonlinear combination
+/// of controls. Retrace each moving gain independently so a brief edit
+/// on one band cannot hurry another band's pending transition.
 #[derive(Debug, Default)]
-pub(crate) struct Level {
-    motion: Reversible<1>,
-    gains: Gains<1>,
+pub struct Levels<const N: usize> {
+    motion: Reversible<{ u64::MAX }>,
+    gains: Gains<N>,
 }
 
-impl Level {
-    pub(crate) fn follow(&mut self, target: f64, rate: f64) -> f64 {
-        if let Some(ref old) = self.gains.first.0[0].0
-            && old.target != target
-        {
-            self.motion.edit(&mut self.gains, 0, target);
+impl<const N: usize> Levels<N> {
+    #[inline]
+    pub fn follow(&mut self, targets: [f64; N], rate: f64) -> [f64; N] {
+        const { assert!(N > 0 && N <= 64) }
+        for (index, &target) in targets.iter().enumerate() {
+            if let Some(ref old) = self.gains.first.0[index].0
+                && old.target != target
+            {
+                self.motion.edit(&mut self.gains, index, target);
+            }
         }
-        self.gains.follow([target], rate)[0]
+        self.gains.follow(targets, rate)
+    }
+}
+
+/// A single physical gain. See [Levels].
+#[derive(Debug, Default)]
+pub struct Level(Levels<1>);
+
+impl Level {
+    #[inline]
+    pub fn follow(&mut self, target: f64, rate: f64) -> f64 {
+        self.0.follow([target], rate)[0]
     }
 }
 
@@ -93,19 +111,34 @@ impl Level {
 /// clamp or wet level. Project only these controls, and taper the treatment
 /// away continuously by -90 dBFS. On live input keep the ordinary glide.
 #[derive(Debug, Default)]
-pub struct AfterQuiet<const BITS: u64, const REVERSIBLE: u64 = 0> {
+pub struct AfterQuiet<
+    const BITS: u64,
+    const REVERSIBLE: u64 = 0,
+    const BYPASS_AT_ONE: bool = false,
+    const FLOOR_CODES: u16 = 0,
+> {
     recent: [f64; 2],
     previous: f64,
+    first: f64,
     motion: Reversible<REVERSIBLE>,
 }
 
-impl<const N: usize, const BITS: u64, const REVERSIBLE: u64> Retarget<N>
-    for AfterQuiet<BITS, REVERSIBLE>
+impl<
+    const N: usize,
+    const BITS: u64,
+    const REVERSIBLE: u64,
+    const BYPASS_AT_ONE: bool,
+    const FLOOR_CODES: u16,
+> Retarget<N> for AfterQuiet<BITS, REVERSIBLE, BYPASS_AT_ONE, FLOOR_CODES>
 {
     fn observe(&mut self, left: &[f64], right: &[f64]) {
-        // Use only earlier frames. One zero crossing cannot bypass
-        // interpolation and the new callback's length has no influence.
+        // Two earlier frames distinguish silence from a zero crossing.
+        // Only bypass-at-one also needs the first incoming frame.
+        // In either case the new callback's length has no influence.
         self.previous = crate::math::peak(self.recent);
+        if BYPASS_AT_ONE && !left.is_empty() {
+            self.first = crate::math::peak([left[0], right[0]]);
+        }
         let count = left.len().min(2);
         self.recent.copy_within(count.., 0);
         for i in 0..count {
@@ -116,13 +149,23 @@ impl<const N: usize, const BITS: u64, const REVERSIBLE: u64> Retarget<N>
 
     fn retarget(&mut self, gains: &mut Gains<N>, old: &[f32; N], new: &[f32; N]) {
         self.motion.retarget(gains, old, new);
-        if self.previous < 1. / 32768. {
-            let live = crate::math::smoothstep(self.previous * 32768.);
-            for i in 0..N {
-                if (1 << i) & BITS != 0 && old[i] != new[i] {
-                    let target = f64::from(new[i]);
-                    gains.remap(i, |value| target + (value - target) * live);
-                }
+        for i in 0..N {
+            if (1 << i) & BITS == 0 || old[i] == new[i] {
+                continue;
+            }
+            let target = f64::from(new[i]);
+            let floor = f64::from(FLOOR_CODES);
+            let mut live = crate::math::smoothstep((self.previous * 32768. - floor) / (floor + 1.));
+            // A compressor disabled as its input stops must start aging
+            // on the first quiet tick. Only project toward bypass near
+            // the top of the threshold range.
+            if BYPASS_AT_ONE {
+                let bypass = crate::math::smoothstep(1. - (1. - target) * 127.);
+                let active = crate::math::smoothstep(self.first * 32768.);
+                live *= 1. - (1. - active) * bypass;
+            }
+            if live < 1. {
+                gains.remap(i, |value| target + (value - target) * live);
             }
         }
     }
@@ -173,29 +216,43 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
         let rate = rate * R::DURATION_SCALE;
         let tail = std::mem::take(&mut self.tail);
         if let Some(old) = self.target {
-            if (0..N).any(|i| (MASK | R::WATCH) & (1 << i) != 0 && params[i] != old[i]) {
+            let mut changed = 0;
+            for i in 0..N {
+                let bit = 1 << i;
+                if (MASK | R::WATCH) & bit != 0 && params[i] != old[i] {
+                    changed |= bit;
+                }
+            }
+            if changed != 0 {
                 self.rule.retarget(&mut self.gains, &old, params);
-                self.moving = true;
+                // Discrete selectors can project other controls. Otherwise
+                // keep advancing only the changed or already moving ones.
+                self.moving |= if changed & R::WATCH != 0 {
+                    MASK & (u64::MAX >> (64 - N))
+                } else {
+                    changed & MASK
+                };
                 self.target = Some(*params);
             }
         } else {
             self.gains.follow(params.map(f64::from), rate);
             self.target = Some(*params);
         }
+        let frames = (rate * 0.001) as usize;
+        let mut p = *params;
         let mut i = 0;
-        while self.moving && i < len {
-            let values = self.gains.follow(params.map(f64::from), rate);
-            let p = std::array::from_fn(|j| {
-                if MASK & (1 << j) != 0 {
-                    values[j] as f32
-                } else {
-                    params[j]
+        while self.moving != 0 && i < len {
+            let mut pending = self.moving;
+            while pending != 0 {
+                let j = pending.trailing_zeros() as usize;
+                pending &= pending - 1;
+                p[j] = self.gains.step(j, f64::from(params[j]), frames) as f32;
+                if !self.gains.moving(j) {
+                    self.moving &= !(1 << j);
                 }
-            });
+            }
             process(&p, i..i + 1, tail.saturating_add(len - i - 1));
             i += 1;
-            // Follow both stages through a live rate change or a reversal.
-            self.moving = self.gains.moving(MASK);
         }
         if i < len {
             process(params, i..len, tail);
@@ -316,7 +373,40 @@ mod tests {
             });
         }
         assert_eq!(previous, [1., 1., 0.]);
-        assert!(!m.moving);
+        assert_eq!(m.moving, 0);
+    }
+
+    #[test]
+    fn a_selector_can_restart_a_settled_control_while_another_keeps_moving() {
+        #[derive(Default)]
+        struct Mode;
+        impl super::Retarget<64> for Mode {
+            const WATCH: u64 = 1;
+            fn retarget(&mut self, gains: &mut super::Gains<64>, old: &[f32; 64], new: &[f32; 64]) {
+                if old[0] != new[0] {
+                    gains.remap(63, |_| 1.);
+                }
+            }
+        }
+
+        const MASK: u64 = 1 << 63 | 2;
+        let mut m = Motion::<64, Mode>::default();
+        let mut p = [0.; 64];
+        m.render::<MASK>(&p, 48000., 1, |_, _, _| {});
+        p[1] = 1.;
+        m.render::<MASK>(&p, 48000., 32, |_, _, _| {});
+        p[0] = 1.;
+        m.render::<MASK>(&p, 48000., 1, |x, _, _| {
+            assert_eq!(x[0], 1.);
+            assert!(x[1] > 0.1 && x[1] < 1.);
+            assert!(x[63] > 0.99);
+        });
+        m.render::<MASK>(&p, 48000., 100, |x, range, _| {
+            if range.end == 100 {
+                assert_eq!(*x, p);
+            }
+        });
+        assert_eq!(m.moving, 0);
     }
 
     #[test]

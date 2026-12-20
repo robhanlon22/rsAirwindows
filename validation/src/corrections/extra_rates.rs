@@ -10,6 +10,7 @@ pub(super) fn applies(name: &str) -> bool {
             | "Srsly3"
             | "NCSeventeen"
             | "Focus"
+            | "Distortion"
             | "SmoothEQ3"
             | "Elliptical"
             | "Hermepass"
@@ -60,9 +61,14 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             }
         }
     }
-    if name == "Focus" {
+    if matches!(name, "Focus" | "Distortion") {
         let first = unique_offset(name, source, "switch (mode)")?;
-        let end = unique_offset(name, source, "if (output != 1.0)")?;
+        let after = if name == "Focus" {
+            "if (output != 1.0)"
+        } else {
+            "for (int x = 1; x < (stages/2); x++)"
+        };
+        let end = unique_offset(name, source, after)?;
         let shape = &source[first..end];
         source.replace_range(
             first..end,

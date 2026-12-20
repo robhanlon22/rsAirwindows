@@ -17,6 +17,7 @@ type Echoes = Recording<[f64; 2], 142_240>;
 
 #[derive(Debug, Default)]
 struct State {
+    grid: DelayGrid,
     history: Echoes,
     span: Crossfade<f64>,
     taps: [TapBank<4, 3>; 2],
@@ -69,7 +70,7 @@ impl Kernel<5> for State {
     ) {
         let [time, a, b, c, d] = params.map(f64::from);
         let span = metadata::span(time);
-        let grid = DelayGrid::new(rate);
+        let grid = self.grid.retune(rate);
         let gain = 1.0 / (1.0 + a + b + c + d);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
@@ -77,7 +78,7 @@ impl Kernel<5> for State {
             let wet = self
                 .span
                 .render_with(span, rate, &mut self.taps, |s, bank| {
-                    echoes(&self.history, s, &grid, bank, [a, b, c, d])
+                    echoes(&self.history, s, grid, bank, [a, b, c, d])
                 });
             let frame = std::array::from_fn(|i| dry[i] * gain + wet[i]);
             [*l, *r] = self.noise.output(frame, precision);

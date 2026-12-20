@@ -266,8 +266,10 @@ impl Equalizer {
 #[derive(Debug)]
 pub struct Cuts {
     rate: f64,
-    high: Option<f64>,
-    low: Option<f64>,
+    high: f64,
+    low: f64,
+    high_mix: f64,
+    low_mix: f64,
     pub output: f64,
 }
 
@@ -277,8 +279,12 @@ impl Cuts {
         let low = treble_khz(lowpass);
         Self {
             rate,
-            high: (high > 30.01).then_some(high / 44100.),
-            low: (low < 15.99).then_some((low * 0.0188 + 0.7).min(1.0)),
+            high: high / 44100.,
+            low: (low * 0.0188 + 0.7).min(1.0),
+            // A hard decision at 30.01 Hz or 15.99 kHz can leave the
+            // previous cutoff audible on just one side of a tiny edit.
+            high_mix: crate::ramp::engagement(f64::from(highpass)),
+            low_mix: crate::ramp::engagement(1. - f64::from(lowpass)),
             output: 10.0_f64.powf((f64::from(output) * 36.0 - 18.0) / 20.0),
         }
     }
@@ -299,10 +305,10 @@ pub struct Filters {
 impl Filters {
     /// Account for a closed gate after it has processed the block.
     pub fn record_quiet(&mut self, cuts: &Cuts, tone: &Tone, quiet: [usize; 2]) {
-        if cuts.high.is_none() {
+        if cuts.high_mix == 0. {
             self.high_idle.record_quiet(quiet);
         }
-        if cuts.low.is_none() {
+        if cuts.low_mix == 0. {
             self.low_idle.record_quiet(quiet);
         }
         if !tone.active() {
@@ -320,8 +326,8 @@ impl Filters {
         frames: usize,
         quiet: [usize; 2],
     ) -> &mut [Channel; 2] {
-        let high = self.high_idle.advance(cuts.high.is_some(), frames, quiet);
-        let low = self.low_idle.advance(cuts.low.is_some(), frames, quiet);
+        let high = self.high_idle.advance(cuts.high_mix > 0., frames, quiet);
+        let low = self.low_idle.advance(cuts.low_mix > 0., frames, quiet);
         let eq = self.eq_idle.advance(tone.active(), frames, quiet);
         for (ch, state) in self.channels.iter_mut().enumerate() {
             if let Some(gain) = high.gain(ch) {
@@ -347,13 +353,13 @@ impl Filters {
         }
         let first = bank ^ 1;
         self.high_banks
-            .advance(cuts.high.is_some(), first, frames, |i, live| {
+            .advance(cuts.high_mix > 0., first, frames, |i, live| {
                 for ch in &mut self.channels {
                     ch.highpass[i] = ch.highpass[live];
                 }
             });
         self.low_banks
-            .advance(cuts.low.is_some(), first, frames, |i, live| {
+            .advance(cuts.low_mix > 0., first, frames, |i, live| {
                 for ch in &mut self.channels {
                     ch.lowpass[i] = ch.lowpass[live];
                 }
@@ -393,7 +399,9 @@ pub struct Channel {
 impl Channel {
     pub fn highpass(&mut self, mut sample: f64, bank: usize, cuts: &Cuts) -> f64 {
         let dry = sample;
-        if let Some(([amount], wet)) = self.high_control.advance(cuts.high.map(|x| [x]), cuts.rate)
+        if let Some(([amount], wet)) =
+            self.high_control
+                .engage([cuts.high], cuts.high_mix, cuts.rate)
         {
             let filter = math::Lowpass::new(amount, cuts.rate);
             for stage in self.highpass[bank].iter_mut().chain(&mut self.high_tail) {
@@ -406,7 +414,8 @@ impl Channel {
 
     pub fn lowpass(&mut self, mut sample: f64, bank: usize, cuts: &Cuts) -> f64 {
         let dry = sample;
-        if let Some(([amount], wet)) = self.low_control.advance(cuts.low.map(|x| [x]), cuts.rate) {
+        if let Some(([amount], wet)) = self.low_control.engage([cuts.low], cuts.low_mix, cuts.rate)
+        {
             let filter = math::Lowpass::new(amount, cuts.rate);
             for stage in &mut self.lowpass[bank] {
                 sample = filter.process(stage, sample);

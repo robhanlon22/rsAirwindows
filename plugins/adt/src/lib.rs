@@ -9,6 +9,7 @@ airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 6, 0b110
 
 #[derive(Debug, Default)]
 struct State {
+    grid: airwindows_dsp::delay::DelayGrid,
     // The last curved read uses design tap 4793 at up to 192 kHz.
     line: modulation::ModulatedDelay<20_872>,
     heads: [Crossfade<f64>; 2],
@@ -58,7 +59,7 @@ impl Kernel<6> for State {
         let output = output * 2.0;
         let targets = [a, b].map(metadata::delay);
         let scale = math::scale(rate);
-        let grid = airwindows_dsp::delay::DelayGrid::new(rate);
+        let grid = self.grid.retune(rate);
         let step = 1. - 0.999_f64.powf(1. / scale);
         for (l, r) in left.iter_mut().zip(right) {
             // Headroom divides before recording and multiplies after playback.
@@ -75,11 +76,11 @@ impl Kernel<6> for State {
             {
                 let (from, to, mix) = head.glide(target, rate, |x, y| approach(x, y, step));
                 if level != 0. {
-                    let first = self.line.tap_on(from, &grid, old);
+                    let first = self.line.tap_on(from, grid, old);
                     let tap = if from == to {
                         first
                     } else {
-                        math::mix(first, self.line.tap_on(to, &grid, new), mix)
+                        math::mix(first, self.line.tap_on(to, grid, new), mix)
                     };
                     for ch in 0..2 {
                         sum[ch] += tap[ch] * level;

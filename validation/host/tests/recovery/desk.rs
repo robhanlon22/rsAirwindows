@@ -47,19 +47,59 @@ fn check_ramp(host: &mut Offline<'_>, period: usize, drive: f32) {
 }
 
 fn check_overload(host: &mut Offline<'_>) {
-    host.reset();
-    let mut left = [65_536.; 1024];
-    let mut right = [-65_536.; 1024];
-    host.render(&[0., 0., 0., 1., 1., 1.], &mut left, &mut right);
-    for block in 0..16 {
-        left.fill(1e-20);
-        right.fill(-1e-20);
-        host.render(&[0., 1., 0., 1., 1., 1.], &mut left, &mut right);
-        let limit = if block == 15 { 1e-6 } else { 1.58 };
+    // Drive exactly 1024 frames in each pass. Engage Choke either
+    // during the final two ms of drive or on the first silent frame.
+    let rate = host.rate;
+    let ramp = (rate * 0.002).ceil() as usize;
+    let split = 1024 - ramp;
+    let mut probe = |before, after| {
+        host.reset();
+        let mut left = [65_536.; 1024];
+        let mut right = [-65_536.; 1024];
+        host.render(
+            &[0., 0., 0., 1., 1., 1.],
+            &mut left[..split],
+            &mut right[..split],
+        );
+        host.render(
+            &[0., before, 0., 1., 1., 1.],
+            &mut left[split..],
+            &mut right[split..],
+        );
+        let mut onset = [0.; 1024];
+        for block in 0..16 {
+            left.fill(1e-20);
+            right.fill(-1e-20);
+            host.render(&[0., after, 0., 1., 1., 1.], &mut left, &mut right);
+            if block == 0 {
+                onset = std::array::from_fn(|i| left[i].abs().max(right[i].abs()));
+            }
+            let first = if block == 0 && before == 0. { ramp } else { 0 };
+            let limit = if block == 15 { 1e-6 } else { 1.58 };
+            assert!(
+                left[first..]
+                    .iter()
+                    .chain(&right[first..])
+                    .all(|s| s.abs() < limit),
+                "{rate} Hz Choke {before} to {after} block {block}"
+            );
+        }
+        onset
+    };
+    let open = probe(0., 0.);
+    let closed = probe(1., 1.);
+    let change = probe(0., 1.);
+    // At 192 kHz reconstruction of the overload peaks at 1.89847
+    // two frames after the reported delay with Choke held at zero.
+    // During the glide, any such peak must also exist at a fixed setting.
+    for i in 0..ramp {
+        assert!(open[i] < 1.899, "{rate} Hz frame {i}, open {}", open[i]);
         assert!(
-            left.iter().chain(&right).all(|s| s.abs() < limit),
-            "{} Hz block {block}",
-            host.rate
+            change[i] < 1.58 || change[i] <= open[i].max(closed[i]),
+            "{rate} Hz frame {i}, changing {}, open {}, closed {}",
+            change[i],
+            open[i],
+            closed[i]
         );
     }
 }

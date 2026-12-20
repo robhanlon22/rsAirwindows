@@ -705,7 +705,7 @@ fn tone_slant(name: &str, source: &mut String) -> io::Result<()> {
         source,
         "bL[0] = accumulatorSampleL = drySampleL = inputSampleL;",
         "inputSampleR += (correctionSampleR * applySlant);",
-        "static ShortFir<100> tilt;
+        "static ShortFir<100,true> tilt;
         tilt.render(inputSampleL,inputSampleR,getSampleRate(),overallscale,applySlant,
             int(ceil(overallscale)), [&](int i) {
                 return i ? -2.*f[i]*applySlant : 1.+(1.-2.*f[0])*applySlant;

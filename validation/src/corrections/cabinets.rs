@@ -1,6 +1,6 @@
 //! Use full recorded histories as an independent check of the bounded
 //! fractional taps. The C++ fixtures retain each original tap expression.
-use super::{blocks, check_occurrences, unique_offset};
+use super::{blocks, check_occurrences, replace, unique_offset};
 use std::io;
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
@@ -14,6 +14,42 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
 
 fn cabinet(source: &mut String) -> io::Result<()> {
     let name = "Cabs";
+    replace(
+        name,
+        source,
+        "int offsetA = 4+((int)(D*5.0));",
+        1,
+        "double span=4.+floorDepth(D*5.); int offsetA=int(span);
+        auto adjust=[&](const double* start){
+            double sum=0.;
+            for(int j=0;j<offsetA;++j) sum+=start[j];
+            return (span-offsetA)*(start[offsetA]-sum/offsetA)/(offsetA+1);
+        };",
+    )?;
+    for ch in ["L", "R"] {
+        let marker = format!("control{ch} -= 0.0001;");
+        replace(
+            name,
+            source,
+            &marker,
+            1,
+            &format!(
+                "{marker}
+            const double delta{ch}=adjust(d{ch}+gcount); control{ch}+=delta{ch};"
+            ),
+        )?;
+        let marker = format!("double applyconv{ch} = (control{ch} / offsetA) * dynamicconv;");
+        replace(
+            name,
+            source,
+            &marker,
+            1,
+            &format!(
+                "double applyconv{ch} = (control{ch}/span)*dynamicconv;
+            control{ch}-=delta{ch};"
+            ),
+        )?;
+    }
     let a = unique_offset(name, source, "int speaker =")?;
     let b = unique_offset(name, source, "while (--sampleFrames")?;
     let setup = source.drain(a..b).collect::<String>();
@@ -26,9 +62,12 @@ fn cabinet(source: &mut String) -> io::Result<()> {
             "static ParallelCorrection<6> converter(getSampleRate());
         if(converter.capture(inputSampleL,inputSampleR,{{0.,0.}},{{A,B,C,D,E,F}})){{
             auto [A,B,C,D,E,F]=converter.controls;
-            static ControlRamp intensity,loud,axis,outputGain;
-            B=intensity.follow(B,88); C=loud.follow(C,88);
-            E=axis.follow(E,88); F=outputGain.follow(F,88);
+            static GainRamp intensity,loud,size,axis,outputGain;
+            static int quiet=0;
+            if (quiet>=87) size=GainRamp{{}};
+            quiet=fmax(fabs(inputSampleL),fabs(inputSampleR))<1.e-8 ? std::min(quiet+1,87) : 0;
+            B=intensity.level(B,88); C=loud.level(C,88); D=size.level(D,88);
+            E=axis.level(E,88); F=outputGain.level(F,88);
             {setup}
         "
         ),

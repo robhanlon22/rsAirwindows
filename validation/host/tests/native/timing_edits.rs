@@ -184,3 +184,64 @@ fn clock_edits_cannot_create_audio_during_silence() {
         }
     }
 }
+
+#[test]
+fn one_tick_cannot_leave_a_pitch_excursion_or_detune_a_filter() {
+    for (name, id, old, alternate) in [
+        ("RingModulator", 0, 1., true),
+        ("RingModulator", 1, 1., true),
+        ("RingModulatorMono", 0, 1., true),
+        ("Vibrato", 0, 1., true),
+        ("Vibrato", 2, 1., true),
+        ("Vibrato", 3, 1., true),
+        ("Dattorro", 0, 1., true),
+        ("Suzan", 0, 1., false),
+        ("GlitchShifter", 0, 1., true),
+        ("GlitchShifter", 1, 0., true),
+        ("PitchNasty", 0, 0., true),
+        ("PitchNasty", 1, 1., true),
+        ("TripleSpread", 0, 0., true),
+        ("DeRez5", 0, 0., true),
+        ("DeRez5", 1, 1., true),
+    ] {
+        check(name, id, alternate, [old, 1. - old], 0.004, 0.006);
+    }
+}
+
+#[test]
+fn a_reversed_speed_edit_leaves_the_original_vibrato_head_in_phase() {
+    // With Speed at zero the old head reads about 8000 design ticks
+    // back. Advancing it once at maximum speed skips most of the line.
+    let mut fx = load_small(find("Vibrato"));
+    for process in [Vst3::process, Vst3::process_f32] {
+        for rate in [44100., 48000., 96000.] {
+            let warm = (rate * 0.2) as usize;
+            let mut render = |speed| {
+                fx.reset();
+                let mut left: Vec<_> = (0..warm + 512)
+                    .map(|i| 0.25 * (TAU * 131. * i as f64 / rate).sin())
+                    .collect();
+                let mut right = left.clone();
+                for (span, value) in [
+                    (0..warm, 0.),
+                    (warm..warm + 1, speed),
+                    (warm + 1..warm + 512, 0.),
+                ] {
+                    for (l, r) in left[span.clone()]
+                        .chunks_mut(257)
+                        .zip(right[span].chunks_mut(257))
+                    {
+                        process(&mut fx, rate, &[value, 1., 0., 0., 1.], l, r);
+                    }
+                }
+                left
+            };
+            let steady = render(0.);
+            let pulse = render(1.);
+            assert!((steady[warm] - pulse[warm]).abs() < 0.006);
+            for i in warm + 1..warm + 512 {
+                assert_eq!(steady[i], pulse[i], "Vibrato at {rate} Hz, frame {i}");
+            }
+        }
+    }
+}

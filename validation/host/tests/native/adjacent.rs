@@ -129,6 +129,17 @@ fn the_restoration_monitor_and_window_have_no_hidden_switch() {
 }
 
 #[test]
+fn one_corner_clip_keeps_the_live_corner_through_tiny_edits() {
+    for split in [false, true] {
+        for index in [1, 2] {
+            neighbor_response("OneCornerClip", index, 0., f32::MIN_POSITIVE, split);
+            neighbor_response("OneCornerClip", index, 0.25, 0.25_f32.next_up(), split);
+        }
+        neighbor_response("OneCornerClip", 3, 1., 1_f32.next_down(), split);
+    }
+}
+
+#[test]
 fn one_frame_extreme_edits_do_not_kick_the_detector_or_gate() {
     // Use the same signal and processor history for both runs. A return
     // on the next frame can leave a much larger late error than the onset.
@@ -146,6 +157,8 @@ fn one_frame_extreme_edits_do_not_kick_the_detector_or_gate() {
         ("Gatelope", 0, true),
         ("Hypersoft", 0, false),
         ("Logical4", 3, false),
+        ("MultiBandDistortion", 8, true),
+        ("OneCornerClip", 0, false),
         ("Point", 1, false),
         ("PowerSag", 1, true),
         ("PowerSag2", 0, true),

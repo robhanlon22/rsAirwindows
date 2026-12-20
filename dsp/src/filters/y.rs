@@ -1,12 +1,14 @@
 //! Y filters compress the signal before the resonant section and expand
-//! it afterward. The original Y series interpolates coefficients. The
-//! YNot filters instead follow the normalized control positions directly.
+//! it afterward. Both families glide the frequency and resonance controls
+//! together before computing a stable pair of poles. The Y series still
+//! interpolates gain and exponent after their curves. The YNot series
+//! smooths all six normalized controls before their curves.
 use super::{Coefficients, MovingSection, Response, tune_pair};
 use crate::{Kernel, Precision, biquad::Stereo, math, noise, ramp};
 
 /// The fixed pair of 20 kHz filters, compander and resonant feedback are
 /// one network. A host-rate dry path avoids filtering the parallel signal.
-pub type Smoothed<R> = ramp::Continuous<crate::resample::Wet<Filter<R, 8>, 6, 5>, 6, 0b100000>;
+pub type Smoothed<R> = ramp::Retraced<crate::resample::Wet<Filter<R, 3>, 6, 5>, 6, 0b100110>;
 pub type Immediate<R> = ramp::Continuous<crate::resample::Wet<Filter<R, 0>, 6, 5>, 6>;
 
 trait YResponse: Response {
@@ -43,7 +45,7 @@ impl Settings {
         }
     }
 
-    fn smooth(self, controls: &mut [ramp::Control], rate: f64) -> Self {
+    fn smooth(self, controls: &mut [ramp::Level], rate: f64) -> Self {
         if controls.is_empty() {
             return self;
         }
@@ -54,11 +56,9 @@ impl Settings {
             &mut settings.power,
         ]
         .into_iter()
-        .chain(&mut settings.coefficients.feedforward)
-        .chain(&mut settings.coefficients.feedback)
         .zip(controls)
         {
-            *param = state.at_rate(*param, rate);
+            *param = state.follow(*param, rate);
         }
         settings
     }
@@ -78,7 +78,7 @@ fn shape(sample: f64, power: f64) -> f64 {
 
 #[derive(Debug)]
 pub struct Filter<R, const N: usize> {
-    controls: [ramp::Control; N],
+    controls: [ramp::Level; N],
     ultrasonic: [Stereo; 2],
     resonant: MovingSection,
     noise: noise::Stereo,
@@ -88,10 +88,10 @@ pub struct Filter<R, const N: usize> {
 impl<R, const N: usize> Default for Filter<R, N> {
     fn default() -> Self {
         const {
-            assert!(N == 8 || N == 0);
+            assert!(N == 3 || N == 0);
         }
         Self {
-            controls: std::array::from_fn(|_| ramp::Control::default()),
+            controls: std::array::from_fn(|_| ramp::Level::default()),
             ultrasonic: Default::default(),
             resonant: Default::default(),
             noise: Default::default(),

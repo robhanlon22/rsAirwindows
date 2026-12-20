@@ -8,7 +8,7 @@ use airwindows_dsp::{
     ring::{Carrier, Mix},
 };
 
-airwindows_dsp::plugin!(stereo, ramp::Continuous<State, 4>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, ramp::Retraced<State, 4>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {

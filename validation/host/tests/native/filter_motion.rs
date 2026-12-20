@@ -106,3 +106,83 @@ fn changing_the_response_does_not_excite_a_resonant_cascade() {
         }
     }
 }
+
+#[test]
+fn brief_band_edits_cannot_unmute_an_overdriven_stack() {
+    for (name, index, from, split) in [
+        ("PointyDeluxe", 9, 0., true),
+        ("PointyDeluxe", 8, 1., true),
+        ("PunchyDeluxe", 6, 1., false),
+        ("PointyDeluxe2", 6, 0., true),
+        ("ChimeyGuitar", 0, 0., false),
+        ("ChimeyGuitar2", 0, 0., false),
+        ("ChimeyGuitar2", 8, 0., false),
+        ("PunchyGuitar", 9, 0., true),
+        ("PointyGuitar", 9, 0., true),
+        ("AngleEQ", 7, 0., true),
+        ("Zoom", 0, 0., true),
+        ("Zoom", 0, 1., true),
+    ] {
+        for rate in [44_100., 48_000., 96_000.] {
+            let [onset, delayed, peak] = pulse(name, index, rate, from, split);
+            assert!(
+                onset.max(delayed) < 0.007 && peak < 0.022,
+                "{name} {index} at {rate} Hz: {onset}, {delayed}, {peak}"
+            );
+        }
+    }
+}
+
+#[test]
+fn one_frame_filter_and_detector_edits_follow_the_audible_path() {
+    for (name, index, from, split) in [
+        ("Cabs", 3, 0., true),
+        ("Capacitor", 1, 0., false),
+        ("CStrip", 7, 0., false),
+        ("CStrip", 8, 1., true),
+        ("CStrip", 11, 1., true),
+        ("CStrip2", 6, 0., false),
+        ("CStrip2", 7, 1., true),
+        ("EQ", 3, 0., true),
+        ("Energy2", 6, 0., false),
+        ("ToneSlant", 1, 0., false),
+        ("YBandpass", 3, 0., false),
+        ("YHighpass", 1, 0., false),
+        ("YLowpass", 3, 0., false),
+        ("YNotch", 2, 1., true),
+    ] {
+        for rate in [44_100., 48_000., 96_000.] {
+            let [onset, delayed, peak] = pulse(name, index, rate, from, split);
+            let limit = match name {
+                "CStrip" | "EQ" => 0.008,
+                "ToneSlant" | "Energy2" | "Capacitor" => 0.0006,
+                _ => 0.005,
+            };
+            assert!(
+                onset.max(delayed) < limit && peak < 0.04,
+                "{name} {index} at {rate} Hz: {onset}, {delayed}, {peak}"
+            );
+        }
+    }
+}
+
+#[test]
+fn strip_cutoff_limits_and_cabinet_windows_join_their_neighbours() {
+    use super::adjacent::neighbor_response;
+    for split in [false, true] {
+        for name in ["EQ", "CStrip"] {
+            // The old bypass decisions were at 30.01 Hz and 15.99 kHz.
+            let high = (0.01f32 / 1570.).sqrt();
+            let low = (14.99f32 / 15.).sqrt();
+            neighbor_response(name, 6, high, high.next_up(), split);
+            neighbor_response(name, 3, low, low.next_down(), split);
+            neighbor_response(name, 3, 1., 1f32.next_down(), split);
+        }
+        neighbor_response("CStrip", 10, 0., f32::MIN_POSITIVE, split);
+        neighbor_response("CStrip2", 5, 1., 1f32.next_down(), split);
+        for i in 1..=5 {
+            let edge = i as f32 / 5.;
+            neighbor_response("Cabs", 3, edge, edge.next_down(), split);
+        }
+    }
+}

@@ -10,21 +10,21 @@ airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
 type Effect =
     airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Return<State, 5, 4>, 5, 0b11100>;
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Pattern {
     moduli: [i32; 6],
     period: i32,
     electro: bool,
-    brighten: f64,
+    preset_brightness: Option<f64>,
 }
 
 impl Pattern {
-    fn new(mode: f32, trim: f32, brightness: f32) -> Self {
-        let (voice, trim, brighten) = match MODES.index(mode) {
-            3 => (1, 0.411, 0.87),
-            4 => (2, 0.111, 1.0),
-            5 => (2, 0.299, 0.359),
-            index => (index + 1, f64::from(trim), f64::from(brightness)),
+    fn new(mode: f32, trim: f32) -> Self {
+        let (voice, trim, preset_brightness) = match MODES.index(mode) {
+            3 => (1, 0.411, Some(0.87)),
+            4 => (2, 0.111, Some(1.0)),
+            5 => (2, 0.299, Some(0.359)),
+            index => (index + 1, f64::from(trim), None),
         };
         let increment = trim * 0.98 + 0.01 + (voice + 1) as f64;
         let mut power = 1.0;
@@ -38,12 +38,12 @@ impl Pattern {
             moduli,
             period,
             electro: voice == 2,
-            brighten,
+            preset_brightness,
         }
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Clock {
     tick: i32,
     previous: i32,
@@ -77,7 +77,7 @@ impl Clock {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Channel {
     unfiltered: f64,
     previous: f64,
@@ -98,33 +98,74 @@ impl Channel {
     }
 }
 
+#[derive(Debug, Default, Clone)]
+struct Voice {
+    clock: Clock,
+    channels: [Channel; 2],
+}
+
 #[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
-    clock: Clock,
-    channels: [Channel; 2],
+    pattern: airwindows_dsp::ramp::Crossfade<Pattern>,
+    voices: [Voice; 2],
 }
 
 impl Kernel<5> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        sample_rate: f64,
         params: &[f32; 5],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let [mode, trim, brightness, output, _] = *params;
-        let pattern = Pattern::new(mode, trim, brightness);
+        let pattern = Pattern::new(mode, trim);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = [*l, *r];
-            let (pulse, reverse) = self.clock.advance(&pattern);
-            let frame = std::array::from_fn(|ch| {
-                let driven = dry[ch].abs() * f64::from(output);
-                let excited = self.channels[ch].excite(driven, pulse, reverse, pattern.brighten);
-                self.channels[ch].smooth(excited)
-            });
+            // Trim changes integer moduli. Interpolating it directly
+            // would play a succession of unrelated patterns.
+            let frame =
+                self.pattern
+                    .render_with(pattern, sample_rate, &mut self.voices, |p, voice| {
+                        let (pulse, reverse) = voice.clock.advance(&p);
+                        let bright = p.preset_brightness.unwrap_or(f64::from(brightness));
+                        std::array::from_fn(|ch| {
+                            let driven = dry[ch].abs() * f64::from(output);
+                            let channel = &mut voice.channels[ch];
+                            let excited = channel.excite(driven, pulse, reverse, bright);
+                            channel.smooth(excited)
+                        })
+                    });
             [*l, *r] = self.noise.output(frame, precision);
+        }
+    }
+}
+
+#[test]
+fn every_pattern_has_a_valid_signed_clock_period() {
+    // Each modulus is monotone in positive f32 Trim. Visit the first
+    // float of every distinct tuple, including the fixed presets.
+    let mut clock = Clock::default();
+    for mode in [0., 0.2, 0.4, 0.6, 0.8, 1.] {
+        let end = 1_f32.to_bits() + 1;
+        let mut bits = 0;
+        while bits < end {
+            let pattern = Pattern::new(mode, f32::from_bits(bits));
+            assert!(!matches!(pattern.period, 0 | -1), "{pattern:?}");
+            assert!(pattern.moduli.iter().all(|&m| m >= 2));
+            clock.advance(&pattern);
+            let mut hi = end;
+            bits += 1;
+            while bits < hi {
+                let mid = bits + (hi - bits) / 2;
+                if Pattern::new(mode, f32::from_bits(mid)) == pattern {
+                    bits = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
         }
     }
 }

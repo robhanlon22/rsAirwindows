@@ -9,8 +9,8 @@ airwindows_dsp::plugin!(stereo, guitar::Voiced<State>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
-    bands: airwindows_dsp::ramp::Controls<13>,
-    levels: airwindows_dsp::ramp::Controls<2>,
+    bands: airwindows_dsp::ramp::Levels<13>,
+    levels: airwindows_dsp::ramp::Levels<2>,
     selection: airwindows_dsp::stages::Selection<16>,
     noise: noise::Stereo,
     eq: guitar::Stack<12, 16>,
@@ -41,16 +41,20 @@ impl Kernel<10> for State {
         let frequency = 0.92 / scale + scale * 0.01;
         let tuning = 0.618 + scale * 0.0055;
         let guitar::Deluxe { gains, drive, pad } = guitar::Deluxe::from_bands(params);
-        let depth = airwindows_dsp::stages::floor_depth(drive * 11.0);
-        let poles = depth.ceil() as usize;
+        // Retire idle stages on the original requested-depth schedule.
+        let poles = airwindows_dsp::stages::floor_depth(drive * 11.0).ceil() as usize;
         self.eq.prepare(poles, left, right, |stage| {
             for channel in &mut self.stages {
                 channel[stage] = Default::default();
             }
         });
+        // Each band and the strongest band's drive can compound
+        // through fifteen stages. Give these gains a four-ms turn.
+        let motion_rate = 2. * rate;
         for (l, r) in left.iter_mut().zip(right) {
-            let gains = self.bands.follow(gains, rate);
-            let [drive, pad] = self.levels.follow([drive, pad], rate);
+            let gains = self.bands.follow(gains, motion_rate);
+            let [drive, pad] = self.levels.follow([drive, pad], motion_rate);
+            let depth = airwindows_dsp::stages::floor_depth(drive * 11.0);
             let frame = self.noise.high_gain_input(*l, *r);
             let frame = self
                 .selection

@@ -10,8 +10,7 @@ use airwindows_dsp::{
 };
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect =
-    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Serial<State, 3, 44100>, 3, 0b111>;
+type Effect = airwindows_dsp::ramp::Retraced<airwindows_dsp::resample::Serial<State, 3, 44100>, 3>;
 
 #[derive(Debug, Default)]
 struct State {

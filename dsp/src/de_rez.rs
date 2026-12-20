@@ -580,6 +580,18 @@ impl<T: Default + Copy> Stereo<T> {
     /// Only disabled stages release samples. A slow active clock can
     /// legitimately hold one capture for much longer than the bypass.
     pub fn prepare(&mut self, tone: &Tone, reducing: bool, frames: usize) {
+        self.prepare_with(tone, reducing, frames, |clock, _| *clock = T::default());
+    }
+
+    /// Adaptive intervals can expire independently of a detector
+    /// that keeps following the input during bypass.
+    pub fn prepare_with(
+        &mut self,
+        tone: &Tone,
+        reducing: bool,
+        frames: usize,
+        restart: impl Fn(&mut T, &mut Interpolator),
+    ) {
         self.reducing = reducing;
         let reset = self.pre.prepare(tone, frames);
         self.post.prepare(tone, frames);
@@ -589,7 +601,7 @@ impl<T: Default + Copy> Stereo<T> {
         let capture = self.reducer_idle.advance(reducing, frames, [0; 2]);
         for (ch, (points, clock)) in self.channels.iter_mut().enumerate() {
             if points.resume(&capture, ch) {
-                *clock = T::default();
+                restart(clock, points);
             }
         }
     }

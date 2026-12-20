@@ -10,14 +10,8 @@ use airwindows_dsp::{
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-fn delay_tap(params: &[f32; 4], rate: f64) -> Tap {
-    // Keep both controls fractional until the tap floors their sum.
-    let [coarse, fine, fraction, mix] = params.map(f64::from);
-    let samples = coarse * 4410. + fine * 10.0;
-    Tap::aligned(samples, fraction, mix * 2.0 - 1.0, rate)
-}
-
 struct State {
+    tap: Tap,
     left: Line,
     right: Line,
 }
@@ -25,6 +19,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            tap: Tap::default(),
             left: Line::new(123456789),
             right: Line::new(987654321),
         }
@@ -45,10 +40,13 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let tap = delay_tap(params, rate);
+        // Keep both controls fractional until the tap floors their sum.
+        let [coarse, fine, fraction, mix] = params.map(f64::from);
+        let samples = coarse * 4410. + fine * 10.0;
+        self.tap.tune(samples, fraction, mix * 2.0 - 1.0, rate, 0);
         for (l, r) in left.iter_mut().zip(right) {
-            *l = self.left.process_at(*l, &tap, rate, precision);
-            *r = self.right.process_at(*r, &tap, rate, precision);
+            *l = self.left.process_at(*l, &self.tap, rate, precision);
+            *r = self.right.process_at(*r, &self.tap, rate, precision);
         }
     }
 }

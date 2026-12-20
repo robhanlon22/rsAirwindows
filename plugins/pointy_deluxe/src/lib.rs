@@ -9,8 +9,8 @@ airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Lookahead<State, 10, (
 
 #[derive(Debug, Default)]
 struct State {
-    bands: airwindows_dsp::ramp::Controls<13>,
-    levels: airwindows_dsp::ramp::Controls<2>,
+    bands: airwindows_dsp::ramp::Levels<13>,
+    levels: airwindows_dsp::ramp::Levels<2>,
     selection: airwindows_dsp::stages::Selection<16>,
     eq: guitar::Stack<12, 16>,
     clip: [clip::ClipOnly2; 2],
@@ -43,14 +43,22 @@ impl Kernel<10> for State {
     ) {
         let scale = math::scale(rate);
         let guitar::Deluxe { gains, drive, pad } = guitar::Deluxe::from_bands(params);
-        let depth = airwindows_dsp::stages::floor_depth(drive * 11.0);
-        let poles = depth.ceil() as usize;
+        // Retire idle stages on the original requested-depth schedule.
+        let poles = airwindows_dsp::stages::floor_depth(drive * 11.0).ceil() as usize;
         let frequency = 0.92 / scale + scale * 0.01;
         let tuning = 0.618 + scale * 0.0055;
         self.eq.prepare(poles, left, right, |_| {});
+        // The cubic subtraction is bounded, but the cascade is not.
+        // Ease the mute in fourth-root gain space so the first few
+        // steps cannot drive ClipOnly2 to its limit. At rest use the
+        // exact pad from the controls, without a root round trip.
+        let shaped = pad.sqrt().sqrt();
+        let motion_rate = 4. * rate;
         for (l, r) in left.iter_mut().zip(right) {
-            let gains = self.bands.follow(gains, rate);
-            let [drive, pad] = self.levels.follow([drive, pad], rate);
+            let gains = self.bands.follow(gains, motion_rate);
+            let [drive, level] = self.levels.follow([drive, shaped], motion_rate);
+            let pad = if level == shaped { pad } else { level.powi(4) };
+            let depth = airwindows_dsp::stages::floor_depth(drive * 11.0);
             let frame = self.noise.high_gain_input(*l, *r);
             let frame = self
                 .selection

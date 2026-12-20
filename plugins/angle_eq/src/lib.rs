@@ -9,7 +9,7 @@ airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::RampedSplit<State,8>, 
 
 #[derive(Default)]
 struct State {
-    gains: airwindows_dsp::ramp::Controls<5>,
+    gains: airwindows_dsp::ramp::Levels<5>,
     channels: [Channel; 2],
     noise: noise::Stereo,
 }

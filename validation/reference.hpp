@@ -135,6 +135,31 @@ template<typename T> struct SettingBlend {
 
 using SettingFade = SettingBlend<int>;
 
+// The two copies share their source sample. A third setting waits
+// until one voice is free, and a reversal preserves the original clock.
+template<class Key,class State> struct CapturePair {
+    SettingFade choice;
+    Key keys[2]{};
+    State voices[2]{};
+    template<class Run>
+    std::array<double,2> render(const Key& key,double rate,Run run) {
+        if(choice.a<0) keys[0]=key;
+        int current=choice.a<0 ? 0 : choice.a;
+        choice.follow(keys[current]==key ? current : 1-current,rate);
+        if(choice.start) {
+            keys[choice.b]=key;
+            voices[choice.b]=voices[choice.a];
+        }
+        auto result=run(keys[choice.a],voices[choice.a]);
+        if(choice.a!=choice.b) {
+            auto next=run(keys[choice.b],voices[choice.b]);
+            for(int i=0;i<2;++i)
+                result[i]=result[i]*(1.-choice.mix)+next[i]*choice.mix;
+        }
+        return result;
+    }
+};
+
 // Select one of two complete sets of delay heads. Advance a pitch
 // oscillator once for a shared sweep or once per independent voice.
 struct TapFade : SettingFade {
@@ -208,6 +233,10 @@ struct GainRamp {
         second.target=target;
         second.left=int(frames);
         second.increment=(target-second.current)/frames;
+    }
+    double level(double x,int duration) {
+        retrace(x);
+        return follow(x,duration);
     }
     double follow(double x,int duration) {
         return second.follow(first.follow(x,duration/2),duration/2);
@@ -1070,13 +1099,13 @@ struct MciHistory : TimedHistory {
 
 // Use the original impulse response, including its direct term. Only
 // the interval between taps and the transition to a new response change.
-template<int N>
+template<int N,bool Ease=false>
 struct ShortFir {
     MciHistory left, right;
     double weights[N]{}, targets[N]{};
     double a = 0., b = 0.;
     bool loaded = false;
-    int remaining = 0;
+    int remaining = 0, ease = 0;
 
     template<class Coefficient>
     void render(double &l, double &r, double rate, double x, double y,
@@ -1084,7 +1113,9 @@ struct ShortFir {
         if (!loaded || x != a || y != b) {
             for (int i = 0; i < N; ++i)
                 targets[i] = i < count ? coefficient(i) : 0.;
-            remaining = loaded ? std::max(1, int(rate*0.002)) : 1;
+            const int frames=loaded ? std::max(1,int(rate*0.002)) : 1;
+            ease=Ease && !remaining ? frames : 0;
+            remaining=frames;
             loaded = true;
             a = x;
             b = y;
@@ -1092,9 +1123,17 @@ struct ShortFir {
         left.data.push_back(l);
         right.data.push_back(r);
         l = r = 0.;
+        double step=remaining>1 ? 1./remaining : 0.;
+        if(remaining>1 && ease) {
+            auto blend=[&](double k){double t=k/ease;return t*t*(3.-2.*t);};
+            step=1.-blend(remaining-1)/blend(remaining);
+        }
         for (int i = 0; i < N; ++i) {
             if (remaining == 1) weights[i] = targets[i];
-            if (remaining > 1) weights[i] += (targets[i]-weights[i])/remaining;
+            if (remaining > 1) {
+                if constexpr (Ease) weights[i] += (targets[i]-weights[i])*step;
+                else weights[i] += (targets[i]-weights[i])/remaining;
+            }
             if (!weights[i]) continue;
             auto sample = [&](const MciHistory &history){
                 if constexpr (N==64)
@@ -1960,6 +1999,7 @@ struct DesignClock : ParallelCorrection<37> {
 
     SettingFade selectCarrier[2];
     ControlRamp directLevels[2][2];
+    GainRamp preampLevels[2][2];
     Frame smoothed(double l,double r,double wet,double dry,double clockRate) {
         auto &ramps=directLevels[clockRate==hz];
         const int n=int(clockRate*.002);
@@ -1976,7 +2016,7 @@ struct DesignClock : ParallelCorrection<37> {
     // stored convolution or previous-sample feedback a second time.
     Frame characterDirect(double l,double r,const Settings &p,double clockRate) {
         const int length=int(clockRate*.002);
-        auto &ramps=directLevels[clockRate==hz];
+        auto &ramps=preampLevels[clockRate==hz];
         double color=p[1]*(effect=="Crystal" ? 1.:3.);
         if(effect=="Neverland") color*=.788;
         if(color>1.) color*=color;
@@ -1990,8 +2030,8 @@ struct DesignClock : ParallelCorrection<37> {
                 effect=="Precious" ? -.2095 : .1935;
             gain*=1.+color*correction;
         }
-        gain=ramps[0].follow(gain,length);
-        const double trim=ramps[1].follow(p[3],length);
+        gain=ramps[0].level(gain,length);
+        const double trim=ramps[1].level(p[3],length);
         const double threshold=p[0],hardness=threshold<1. ? 1./(1.-threshold):1e21;
         const double breakup=(1.-threshold/2.)*3.14159265358979;
         auto shape=[&](double x) {
@@ -2018,9 +2058,9 @@ struct DesignClock : ParallelCorrection<37> {
             model=n;
             quiet=fmax(fabs(l),fabs(r))<1.e-8 ? std::min(192,quiet+1):0;
             const int length=int(rate*.002);
-            double g=gain.follow(pow(10.,inDb[n]/14.)*pow(10.,(p[1]*36.-18.)/14.),length);
-            double trim=output.follow(pow(10.,outDb[n]/14.)*pow(10.,(p[2]*36.-18.+3.3)/14.),length);
-            double mix=wet.follow(p[3],length);
+            double g=gain.level(pow(10.,inDb[n]/14.)*pow(10.,(p[1]*36.-18.)/14.),length);
+            double trim=output.level(pow(10.,outDb[n]/14.)*pow(10.,(p[2]*36.-18.+3.3)/14.),length);
+            double mix=wet.level(p[3],length);
             auto shape=[&](double x) {
                 double angle=fabs(x*g);
                 double limited=copysign(angle>1.57079633 ? 1.:sin(angle),x);
@@ -2181,9 +2221,9 @@ struct DesignClock : ParallelCorrection<37> {
         if (character(effect)) return characterDirect(l,r,p,clockRate);
         if (effect=="BussColors4") return consoleTrim[clockRate==hz].direct(l,r,p,clockRate);
         if (effect=="Elation") {
-            auto &gains=directLevels[clockRate==hz];
-            double dry=1.-gains[0].follow(p[0],int(clockRate*.002));
-            double trim=gains[1].follow(p[3],int(clockRate*.002));
+            auto &gains=preampLevels[clockRate==hz];
+            double dry=1.-gains[0].level(p[0],int(clockRate*.002));
+            double trim=gains[1].level(p[3],int(clockRate*.002));
             return {l*dry*trim,r*dry*trim};
         }
         if (effect=="LRConvolve3") {
@@ -2258,12 +2298,12 @@ struct DesignClock : ParallelCorrection<37> {
         }
         if (effect=="EQ" || effect=="CStrip") {
             const bool channel=effect=="CStrip";
-            const bool open=p[3]==1. && (!channel || p[10]==0.);
-            const double gain=fade.follow(open,clockRate)*pow(10.,(p[channel?11:7]*36.-18.)/20.);
+            const double distance=fmax(1.-p[3],channel ? p[10] : 0.);
+            const double gain=fade.follow(1.-consoleEngagement(distance),clockRate)*pow(10.,(p[channel?11:7]*36.-18.)/20.);
             return {l*gain,r*gain};
         }
         if (effect=="CStrip2") {
-            const double dry=fade.follow(p[5]==1.,clockRate);
+            const double dry=fade.follow(1.-consoleEngagement(1.-p[5]),clockRate);
             const double gain=p[9]*3., hp=pow(1.-p[6]*p[6],3.);
             const auto drive=[&](double input) {
                 const double raw=input*hp*gain, limited=fmax(-1.,fmin(1.,raw));
@@ -2787,15 +2827,27 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
     if (design && DesignClock::region(effect)) mask=1u<<4;
     const bool classic=effect=="Biquad" || effect=="BiquadStereo" || effect=="BiquadDouble" ||
         effect=="BiquadTriple" || effect=="BiquadOneHalf";
-    const double duration=(effect=="BiquadOneHalf" || effect=="BiquadNonLin") ? .004 :
+    const double duration=effect=="Suzan" ? .000625 :
+        (effect=="BiquadOneHalf" || effect=="BiquadNonLin") ? .004 :
         (effect=="Loud"||effect=="MultiBandDistortion")?0.002:0.001;
-    const bool paired=effect=="ConsoleHChannel" || effect=="ConsoleHBuss" || effect=="ConsoleHPre" ||
+    const bool paired=effect=="OneCornerClip" || effect=="MultiBandDistortion" ||
+        effect=="ConsoleHChannel" || effect=="ConsoleHBuss" || effect=="ConsoleHPre" ||
         effect=="ConsoleXChannel" || effect=="ConsoleXBuss" || effect=="ConsoleXPre" ||
         effect=="ConsoleX2Channel" || effect=="ConsoleX2Buss" || effect=="ConsoleX2Pre" ||
-        effect=="Exciter" || effect=="BassAmp";
-    const uint64_t quiet = effect=="Desk4" ? 8 : effect=="PowerSag" ||
+        effect=="Exciter" || effect=="BassAmp" || effect=="Distortion" || effect=="BitGlitter";
+    const bool slopeQuantizer=effect=="Dark" || effect=="Beam";
+    const bool bypassAtOne=effect=="ConsoleHChannel" || effect=="ConsoleHBuss" || effect=="ConsoleHPre" ||
+        effect=="ConsoleX2Channel" || effect=="ConsoleX2Buss" || effect=="ConsoleX2Pre";
+    const uint64_t quiet = effect=="CStrip" ? 384 : effect=="CStrip2" ? 192 :
+        slopeQuantizer ? mask : effect=="Aura" ? 3 : effect=="ConsoleHBuss" ? 8 :
+        effect=="ConsoleX2Buss" ? 256 : effect=="ConsoleHChannel" || effect=="ConsoleHPre" ? (1u<<18) :
+        effect=="ConsoleX2Channel" || effect=="ConsoleX2Pre" ? 1024 : effect=="Desk4" ? 8 : effect=="PowerSag" ||
         effect=="BrassRider" || effect=="Compresaturator" ? 2 : 0;
-    const uint64_t reversible=classic || effect=="BiquadNonLin" ? 30 : effect=="Biquad2" ? 2 :
+    const uint64_t reversible=effect=="CStrip" ? 2432 : effect=="CStrip2" ? 704 :
+        effect=="EQ" ? 136 : effect=="Capacitor" ? 7 :
+        effect=="RingModulator" || effect=="RingModulatorMono" ||
+        effect=="Vibrato" || effect=="Suzan" || effect=="Dattorro" ? mask :
+        classic || effect=="BiquadNonLin" ? 30 : effect=="Biquad2" ? 2 :
         effect=="BeziComp" || effect=="BeziCompMono" ? 2 :
         effect=="Dynamics3" || effect=="Dynamics3Mono" || effect=="PowerSag" || effect=="BlockParty" ? 1 :
         effect=="Desk4" || effect=="EverySlew" ? 4 : effect=="ADClip7" ? 5 :
@@ -2806,7 +2858,10 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
         effect=="CrunchCoat" || effect=="TapeDelay" ? 4 :
         effect=="Melt" ? 3 : effect=="PocketVerbs" || effect=="CloudCoat" ? 2 :
         paired ? mask : effect=="Baxandall" ? 4 : effect=="Baxandall3" || effect=="Stonefire" || effect=="DubPlate2" ? 1 :
-        effect=="SmoothEQ" ? 7 : effect=="SmoothEQ2" ? 15 : 0;
+        effect=="SmoothEQ" ? 7 : effect=="SmoothEQ2" ? 15 :
+        effect=="PointyDeluxe2" ? 1023 :
+        effect=="YBandpass" || effect=="YHighpass" || effect=="YLowpass" || effect=="YNotch" ? 38 :
+        effect=="ChimeyGuitar" || effect=="ChimeyGuitar2" ? 256 : 0;
     const bool driven = mask && (effect=="Holt" || effect=="Holt2" || effect=="XLowpass" || effect=="XBandpass" ||
         effect=="XHighpass" || effect=="XNotch" || effect=="ZLowpass" ||
         effect=="ZBandpass" || effect=="ZHighpass" || effect=="ZNotch");
@@ -2909,12 +2964,20 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
                         }
                     }
                     if (mask && quiet) {
-                        const double signal=fmax(recentInput[1],recentInput[2])*32768.;
+                        const double prior=fmax(recentInput[1],recentInput[2])*32768.;
+                        const double codeFloor=slopeQuantizer ? 8. : effect=="CStrip" ? 64. : 0.;
+                        const auto ease=[](double value) { const auto x=std::clamp(value,0.,1.); return x*x*(3.-2.*x); };
+                        const double held=ease((prior-codeFloor)/(codeFloor+1.));
                         for(uint32_t j=0;j<count;++j) if (quiet&(uint64_t(1)<<j)) {
                             const double target=targets[j];
                             auto &control=ramps[j];
-                            if (signal<1. && control.first.loaded && control.first.target!=target) {
-                                const double live=signal*signal*(3.-2.*signal);
+                            double live=held;
+                            if(bypassAtOne && frames) {
+                                const double activity=ease(fmax(fabs(src[0][0]),fabs(src[1][0]))*32768.);
+                                live*=1.-(1.-activity)*ease(1.-(1.-target)*127.);
+                            }
+                            if(reversible & (uint64_t(1)<<j)) control.retrace(target);
+                            if (live<1. && control.first.loaded && control.first.target!=target) {
                                 for(auto *r : {&control.first,&control.second}) {
                                     const double value=target+(r->current-target)*live;
                                     if (value!=r->current) r->follow(value,0);
@@ -2933,7 +2996,7 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
                         }
                         for (uint32_t j = 0; j < count; ++j) {
                             if (mask & (uint64_t(1) << j)) {
-                                if(reversible & (uint64_t(1)<<j)) ramps[j].retrace(current[j]);
+                                if((reversible & ~quiet) & (uint64_t(1)<<j)) ramps[j].retrace(current[j]);
                                 current[j]=float(ramps[j].follow(current[j], 2 * int(rate * duration)));
                                 if constexpr (count>0) if (!design) plugin->setParameter(j,current[j]);
                             }

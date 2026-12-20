@@ -28,6 +28,28 @@ pub fn pole_rate(amount: f64, scale: f64) -> f64 {
     }
 }
 
+/// Reuse an exact calibrated coefficient while unrelated controls move.
+/// The cache key includes the host scale so a rate change takes effect
+/// on the first new frame.
+#[derive(Debug, Default, Clone, Copy)]
+struct Pole {
+    amount: f64,
+    scale: f64,
+    value: f64,
+}
+
+impl Pole {
+    #[inline]
+    fn at(&mut self, amount: f64, scale: f64) -> f64 {
+        if self.amount != amount || self.scale != scale {
+            self.amount = amount;
+            self.scale = scale;
+            self.value = pole_rate(amount, scale);
+        }
+        self.value
+    }
+}
+
 /// A detector tap can look back up to 106 frames at 192 kHz.
 /// Keep sidechain automation aligned to the frame being analysed.
 /// The direct signal, makeup and wet mix stay on the host timeline.

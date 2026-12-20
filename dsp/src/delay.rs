@@ -30,7 +30,7 @@ pub fn alignment_tail(rate: f64, fine: u32) -> u32 {
     end as u32 + DelayGrid::support(rate) as u32
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Tap {
     position: usize,
     grid: DelayGrid,
@@ -47,31 +47,24 @@ impl Tap {
     /// Keep whole-sample edits and fractional blends on the original
     /// grid. Project both read heads onto the host timeline separately.
     pub fn aligned(samples: f64, fraction: f64, wet: f64, rate: f64) -> Self {
-        let offset = (samples as usize).min(4510);
-        Self {
-            position: offset,
-            grid: DelayGrid::new(rate),
-            fraction,
-            wet,
-            dry_delay: 0,
-        }
+        let mut tap = Self::default();
+        tap.tune(samples, fraction, wet, rate, 0);
+        tap
+    }
+
+    /// An address edit changes the read position, not the host
+    /// frequency basis. Preserve that basis between short callbacks.
+    pub fn tune(&mut self, samples: f64, fraction: f64, wet: f64, rate: f64, dry_delay: u32) {
+        self.position = (samples as usize).min(4510);
+        self.grid.retune(rate);
+        self.fraction = fraction;
+        self.wet = wet;
+        self.dry_delay = (dry_delay as usize).min(CAPACITY - 1);
     }
 
     /// Read the two neighboring design samples at their physical ages.
     pub fn read(&self, at: impl Fn(usize) -> f64 + Copy) -> f64 {
-        self.read_tuned(&mut TapBank::default(), self.position, at, self.fraction)
-    }
-
-    #[inline]
-    fn read_tuned(
-        &self,
-        bank: &mut TapBank<1, 2>,
-        index: usize,
-        at: impl Fn(usize) -> f64 + Copy,
-        fraction: f64,
-    ) -> f64 {
-        let [near, far] = bank.sequence(&self.grid, index);
-        near.read(at) * (1. - fraction) + far.read(at) * fraction
+        TapBank::default().linear(&self.grid, self.position, self.fraction, at)
     }
 
     /// Delay the unprocessed signal by the latency reported to the
@@ -128,10 +121,9 @@ impl Line {
         let [fraction, wet] = self.controls.follow([tap.fraction, tap.wet], rate);
         let (a, b, mix) = self.taps.advance(tap.position, rate);
         let at = |i| self.history.at(i);
-        let mut delayed = tap.read_tuned(&mut self.banks[0], a, at, fraction);
+        let mut delayed = self.banks[0].linear(&tap.grid, a, fraction, at);
         if a != b {
-            delayed =
-                delayed * (1. - mix) + tap.read_tuned(&mut self.banks[1], b, at, fraction) * mix;
+            delayed = delayed * (1. - mix) + self.banks[1].linear(&tap.grid, b, fraction, at) * mix;
         }
         let mut output = delayed * wet + self.history.at(tap.dry_delay) * (1. - wet.abs());
         noise::xorshift(&mut self.seed);

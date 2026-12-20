@@ -347,26 +347,60 @@ fn colors(name: &str, source: &mut String) -> io::Result<()> {
             &format!("{declaration} if (fresh) ramp{gain}=GainRamp{{}};"),
         )?;
     }
-    replace(
-        name,
-        source,
-        "//The convolutions!",
-        1,
-        "static SettingFade color; if(fresh) color=SettingFade{}; color.follow(console,getSampleRate());",
-    )?;
+    // Process both window lengths on the original mirrored input.
+    // The second evaluation stores the same current sample, and neither
+    // branch advances gcount until both detector values are available.
+    let a = unique_offset(name, source, "const bool resized = offsetA")?;
+    let b = unique_offset(name, source, "gcount--;")?;
+    let envelope = source
+        .get(a..b)
+        .ok_or_else(|| source_changed(name, "sag window"))?;
+    source.replace_range(
+        a..b,
+        &format!(
+            r"
+        static SettingFade color;
+        if(fresh) color=SettingFade{{}};
+        color.follow(console,getSampleRate());
+        static int secondWindow=0;
+        static double nextL=0.,nextR=0.;
+        if (color.start) {{
+            nextL=controlL; nextR=controlR; secondWindow=previousWindow;
+        }} else if(color.promote) {{
+            controlL=nextL; controlR=nextR; previousWindow=secondWindow;
+        }}
+        auto update=[&](int model,double&controlL,double&controlR,int&previousWindow){{
+            constexpr int window[]={{0,4,3,5,8,5,7,7,6}};
+            const int offsetA=window[model];
+            double applyconvL,applyconvR;
+            {envelope}
+            return std::array<double,2>{{applyconvL,applyconvR}};
+        }};
+        auto current=update(color.a,controlL,controlR,previousWindow);
+        const double blend=color.mix*color.mix*(3.-2.*color.mix);
+        auto incoming=current;
+        if (color.a!=color.b) incoming=update(color.b,nextL,nextR,secondWindow);
+    "
+        ),
+    );
     super::blocks(name, source, "switch (console)\n\t\t{", 2, |index, body| {
+        let gain = if index == 0 {
+            "applyconvL"
+        } else {
+            "applyconvR"
+        };
         let x = if index == 0 {
             "inputSampleL"
         } else {
             "inputSampleR"
         };
         Ok(format!(
-            "{{ auto response = [&](int console,double {x}) {{
+            "{{ auto response = [&](int console,double {x},double {gain}) {{
                 switch (console) {{ {body} }}
                 return {x};
             }};
-            double first=response(color.a,{x});
-            {x} = color.a==color.b ? first : first*(1.-color.mix)+response(color.b,{x})*color.mix;
+            double first=response(color.a,{x},current[{index}]);
+            {x} = color.a==color.b ? first : first*(1.-blend)+response(color.b,{x},incoming[{index}])*blend;
         }}"
         ))
     })
@@ -681,12 +715,26 @@ pub(super) fn smooth(
     } else {
         "ControlRamp"
     };
+    let preamp = matches!(
+        name,
+        "Apicolypse"
+            | "Calibre"
+            | "Elation"
+            | "Cider"
+            | "Crystal"
+            | "Luxor"
+            | "Neverland"
+            | "Precious"
+    );
     for x in targets {
+        let trim = (preamp && *x != "sqdrive") || name == "BussColors4";
+        let ramp = if trim { "GainRamp" } else { ramp };
+        let follow = if trim { "level" } else { "follow" };
         writeln!(
             setup,
             "static {ramp} ramp{x};
              const double target{x} = {x};
-             double {x} = ramp{x}.follow(target{x},int(getSampleRate()*0.002));"
+             double {x} = ramp{x}.{follow}(target{x},int(getSampleRate()*0.002));"
         )
         .expect("write to string");
     }
@@ -716,7 +764,18 @@ fn distortion(name: &str, source: &mut String) -> io::Result<()> {
                 1,
                 "",
             )?;
-            smooth(name, source, frame, &["zoom"])?;
+            replace(
+                name,
+                source,
+                frame,
+                1,
+                &format!(
+                    "static GainRamp amount;
+                     const double targetZoom = zoom;
+                     double zoom = amount.level(targetZoom, int(getSampleRate()*0.004));
+                     {frame}"
+                ),
+            )?;
             (
                 "for (int count = 0; count < zoomStages; count++) {",
                 dither,

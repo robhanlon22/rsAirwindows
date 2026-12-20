@@ -49,6 +49,7 @@ impl Channel {
 }
 #[derive(Debug, Default)]
 pub struct Classic {
+    speed: super::Pole,
     channels: [Channel; 2],
     lane: usize,
 }
@@ -75,7 +76,7 @@ impl Dynamics<4> for Classic {
     ) -> Settings {
         Settings {
             drive: f64::from(drive).powf(5.0) * 35.0 + 1.0,
-            speed: crate::linked::pole_rate(
+            speed: self.speed.at(
                 f64::from(speed).powf(4.0) * 0.01 + 0.0005,
                 crate::math::scale(rate),
             ),

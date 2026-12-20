@@ -167,6 +167,7 @@ pub type AudioTap = Kernel<7>;
 /// future audio. Direct and integer taps skip reconstruction entirely.
 #[derive(Debug)]
 pub struct DelayGrid {
+    rate: f64,
     short: AudioGrid,
     wide: Option<(Grid<11>, Grid<25>)>,
     lag: usize,
@@ -199,10 +200,37 @@ impl DelayGrid {
         let wide = (rate < Self::WIDE_BELOW && scale.fract() != 0.)
             .then(|| (Grid::new(rate), Grid::new(rate)));
         Self {
+            rate,
             short,
             wide,
             lag: 0,
         }
+    }
+
+    /// A control sweep can divide the callback into one-frame renders.
+    /// Only a host-rate change requires rebuilding the frequency basis.
+    #[inline]
+    pub fn retune(&mut self, rate: f64) -> &Self {
+        if self.rate != rate {
+            *self = Self::new(rate).with_lag(self.lag);
+        }
+        self
+    }
+
+    /// Frequency basis for any other rate-dependent parts of this head.
+    pub fn rate(&self) -> f64 {
+        self.rate
+    }
+
+    /// Whole multiples of the design rate need no filter. Both samples
+    /// are already present, spaced by the number of host frames per tick.
+    #[inline]
+    pub fn exact_pair(&self, index: usize) -> Option<[usize; 2]> {
+        (self.short.scale.fract() == 0.).then(|| {
+            let step = self.short.scale as usize;
+            let start = index * step + self.lag;
+            [start, start + step]
+        })
     }
 
     pub(super) fn with_lag(mut self, lag: usize) -> Self {
@@ -257,11 +285,17 @@ impl DelayTap {
         }
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Tuning<P> {
+    Parameter(P),
+    Sequence(usize),
+}
+
 /// Cache the two endpoint kernels of a crossfaded delay bank. Only
 /// recompute when a new endpoint is accepted, even during a sweep.
 #[derive(Debug, Clone)]
 pub struct TapBank<const N: usize, const K: usize, Key = f64> {
-    key: Option<(f64, usize, Key)>,
+    key: Option<(f64, usize, Tuning<Key>)>,
     taps: [[DelayTap; K]; N],
 }
 
@@ -281,7 +315,7 @@ impl<const N: usize, const K: usize, Key: Copy + PartialEq> TapBank<N, K, Key> {
         param: Key,
         ages: impl FnOnce() -> [[usize; K]; N],
     ) -> &[[DelayTap; K]; N] {
-        let key = Some((grid.short.scale, grid.lag, param));
+        let key = Some((grid.rate, grid.lag, Tuning::Parameter(param)));
         if self.key != key {
             self.taps = ages().map(|row| row.map(|i| grid.tap(i)));
             self.key = key;
@@ -294,7 +328,49 @@ impl<const K: usize> TapBank<1, K> {
     /// Reuse the integer part of the trajectory until the next crossing.
     #[inline]
     pub fn sequence(&mut self, grid: &DelayGrid, start: usize) -> &[DelayTap; K] {
-        &self.tune(grid, start as f64, || [std::array::from_fn(|i| start + i)])[0]
+        let taps = &mut self.taps[0];
+        let previous = match self.key {
+            Some((rate, lag, Tuning::Sequence(old))) if rate == grid.rate && lag == grid.lag => {
+                Some(old)
+            }
+            _ => None,
+        };
+        // When the head moves one tick, only the leading edge of
+        // the interpolation window needs a new kernel.
+        match previous {
+            Some(old) if start == old => return taps,
+            Some(old) if K > 1 && old + 1 == start => {
+                taps.copy_within(1.., 0);
+                taps[K - 1] = grid.tap(start + (K - 1));
+            }
+            Some(old) if K > 1 && start + 1 == old => {
+                taps.copy_within(..K - 1, 1);
+                taps[0] = grid.tap(start);
+            }
+            _ => *taps = std::array::from_fn(|i| grid.tap(start + i)),
+        }
+        self.key = Some((grid.rate, grid.lag, Tuning::Sequence(start)));
+        taps
+    }
+}
+
+impl TapBank<1, 2> {
+    /// Stationary endpoints move only at the start of a crossfade.
+    #[inline]
+    pub fn linear(
+        &mut self,
+        grid: &DelayGrid,
+        index: usize,
+        fraction: f64,
+        at: impl Fn(usize) -> f64 + Copy,
+    ) -> f64 {
+        let [a, b] = if let Some(indices) = grid.exact_pair(index) {
+            indices.map(at)
+        } else {
+            let [a, b] = &self.tune(grid, index as f64, || [[index, index + 1]])[0];
+            [a.read(at), b.read(at)]
+        };
+        a * (1. - fraction) + b * fraction
     }
 }
 
@@ -507,15 +583,18 @@ impl<const N: usize> Fir<N, 1> {
 }
 
 #[derive(Debug)]
-pub struct Window<const N: usize> {
+/// Ramped FIR bank. EASE rounds the endpoints of isolated edits while
+/// the default keeps the MCI midrange bank's linear transition.
+pub struct Window<const N: usize, const EASE: bool = false> {
     history: Fir<N>,
     current: Weights<N>,
     target: Weights<N>,
     key: Option<[f64; 3]>,
     remaining: usize,
+    ease: usize,
 }
 
-impl<const N: usize> Default for Window<N> {
+impl<const N: usize, const EASE: bool> Default for Window<N, EASE> {
     fn default() -> Self {
         Self {
             history: Fir::default(),
@@ -523,11 +602,12 @@ impl<const N: usize> Default for Window<N> {
             target: Weights::default(),
             key: None,
             remaining: 0,
+            ease: 0,
         }
     }
 }
 
-impl<const N: usize> Window<N> {
+impl<const N: usize, const EASE: bool> Window<N, EASE> {
     pub fn tune(
         &mut self,
         rate: f64,
@@ -545,7 +625,16 @@ impl<const N: usize> Window<N> {
             self.current.clone_from(&self.target);
         } else {
             self.current.length = self.current.length.max(self.target.length);
-            self.remaining = ((rate * 0.002) as usize).max(1);
+            // Ease an isolated edit at both ends. A moving control
+            // must keep travelling instead of restarting a slow attack
+            // on every frame.
+            let frames = ((rate * 0.002) as usize).max(1);
+            self.ease = if EASE && self.remaining == 0 {
+                frames
+            } else {
+                0
+            };
+            self.remaining = frames;
         }
     }
 
@@ -555,7 +644,16 @@ impl<const N: usize> Window<N> {
             self.current.clone_from(&self.target);
             self.remaining = 0;
         } else if self.remaining > 1 {
-            let step = 1. / self.remaining as f64;
+            let left = self.remaining as f64;
+            let step = if EASE && self.ease > 0 {
+                let span = self.ease as f64;
+                // Ratios of remaining weights allow an in-place glide
+                // without keeping another complete FIR around.
+                1. - crate::math::smoothstep((left - 1.) / span)
+                    / crate::math::smoothstep(left / span)
+            } else {
+                left.recip()
+            };
             for (v, &target) in self.current.values[..self.current.length]
                 .iter_mut()
                 .zip(&self.target.values)
@@ -598,6 +696,38 @@ impl MidPeak {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn moving_heads_reuse_only_their_own_adjacent_taps() {
+        let mut bank = TapBank::<1, 4>::default();
+        let mut grid = DelayGrid::default();
+        let mut heads = TapBank::<1, 2>::default();
+        for (rate, lag) in [
+            (44100., 0),
+            (48000., 0),
+            (48000., 2),
+            (88200., 2),
+            (69999., 2),
+            (70000., 2),
+            (192000., 0),
+        ] {
+            grid = grid.with_lag(lag);
+            let grid = grid.retune(rate);
+            for start in [7, 8, 9, 8, 7, 2, 1, 0, 1, 7, 6] {
+                assert_eq!(
+                    bank.sequence(grid, start),
+                    &std::array::from_fn(|i| grid.tap(start + i))
+                );
+                let at = |age: usize| (age * age) as f64;
+                assert_eq!(
+                    heads.linear(grid, start, 0.25, at),
+                    grid.tap(start).read(at) * 0.75 + grid.tap(start + 1).read(at) * 0.25
+                );
+            }
+            assert_eq!(bank.tune(grid, 6., || [[1; 4]])[0], [grid.tap(1); 4]);
+            assert_eq!(bank.sequence(grid, 6)[0], grid.tap(6));
+        }
+    }
+
     #[test]
     fn native_delay_reads_preserve_dc_and_group_delay_up_to_the_last_tap() {
         let mut bank = TapBank::<1, 2>::default();

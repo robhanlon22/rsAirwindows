@@ -12,7 +12,7 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "Meltdown" | "TapeDustFix" | "ConsoleMCBuss" | "ConsoleMDBuss" | "SoftGate"
         | "SoftGateMono" => 0b1,
         "ConsoleMCChannel" | "ConsoleMDChannel" => 0b101001,
-        "CStrip2" => 0b1000011111,
+        "CStrip2" => 0b1011011111,
         "ConsoleHChannel" => (1 << 26) - 2,
         "ConsoleHPre" => (1 << 25) - 2,
         "ConsoleHBuss"
@@ -192,7 +192,8 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "Slew4"
         | "Desk4"
         | "FromTape"
-        | "Distance2" => u64::MAX,
+        | "Distance2"
+        | "Capacitor" => u64::MAX,
         "ConsoleX2Channel" => (1 << 18) - 2,
         "ConsoleX2Pre" => (1 << 17) - 2,
         "ConsoleXChannel" | "ConsoleXPre" | "ConsoleXBuss" => (1 << 37) - 1,
@@ -222,7 +223,7 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "Biquad2" => 0b10,
         "BezEQ2" | "BezEQ" => 0b10101,
         "ConsoleX3" | "ConsoleX3Mono" => 0b10100011100011110000,
-        "ResEQ" | "ChimeyGuitar" => 0b100000000,
+        "ResEQ" | "ChimeyGuitar" | "ChimeyGuitar2" => 0b100000000,
         "ToTape7" | "ToTape7Mono" => 0b1101111111,
         "ToTape8" | "ToTape8Mono" | "ToTape9" | "ToTape9Mono" => 0b101111111,
         "XHighpass" | "XLowpass" | "XBandpass" | "XNotch" | "ZLowpass" | "ZHighpass" | "ZNotch"
@@ -232,8 +233,8 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "Srsly" | "XRegion" | "ZRegion" | "Cojones" => 0b11111,
         "Hull2" | "AngleFilter" | "Isolator" | "DeRez3" | "DeBez" | "Pockey" | "AverMatrix"
         | "Dattorro" | "Suzan" | "Smooth" | "ADClip7" | "TapeDelay" => 0b111,
-        "EQ" => 0b10110111,
-        "CStrip" => 0b100000110111,
+        "EQ" => 0b10111111,
+        "CStrip" => 0b100110110111,
         "BiquadOneHalf" | "Density" | "Density2" | "BiquadPlus" | "Verbity2" | "CrunchCoat"
         | "Biquad" | "BiquadDouble" | "BiquadTriple" | "BiquadStereo" => 0b1110,
         "kRockstar" | "Chamber2" | "Verbity" | "BrightAmbience2" | "BrightAmbience3"
@@ -249,8 +250,8 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "Focus" => 0b11011,
         "TexturizeMS" => 0b100100,
         "AutoPan" => 0b1100,
-        "YBandpass" | "YHighpass" | "YLowpass" | "YNotch" | "OrbitKick" | "OrbitKickMono"
-        | "Ultralight" | "TapeDelay2" | "Galactic3" => 0b100000,
+        "YBandpass" | "YHighpass" | "YLowpass" | "YNotch" => 0b100110,
+        "OrbitKick" | "OrbitKickMono" | "Ultralight" | "TapeDelay2" | "Galactic3" => 0b100000,
         "Ultralight2" | "kRockstar2" | "Chamber" | "kChamberAR" | "Galactic" => 0b10000,
         "PurestEcho" | "BiquadNonLin" => 0b11110,
         "ElectroHat" | "Vibrato" | "Fracture2" => 0b11100,
@@ -278,5 +279,5 @@ fn continuous_control_selection_excludes_menus() {
             }
         }
     }
-    assert_eq!(selected, 1316);
+    assert_eq!(selected, 1333);
 }

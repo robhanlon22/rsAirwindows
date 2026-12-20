@@ -3,7 +3,19 @@
 
 mod metadata;
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 12, 0b100000110111>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        State,
+        12,
+        0b100110110111,
+        // A closed strip still receives the noise floor. Restore the
+        // detector on the first attack below -54 dBFS and join the
+        // ordinary glide continuously over the next six decibels.
+        airwindows_dsp::ramp::AfterQuiet<0b110000000, 0b100110000000, false, 64>,
+    >,
+    metadata::METADATA
+);
 
 use airwindows_dsp::{
     Kernel, Precision,
@@ -20,7 +32,7 @@ struct State {
     gate: [ZeroCrossing; 2],
     gate_idle: DampedIdle,
     silence: StereoSilence,
-    core: airwindows_dsp::resample::Switched<Signal, 12, 3, 44100, true, Signal>,
+    core: airwindows_dsp::resample::Tapered<Signal, 12, 3, 44100, true, Signal>,
 }
 
 impl Kernel<12> for State {
@@ -79,8 +91,8 @@ struct Signal {
 }
 
 impl airwindows_dsp::resample::Direct<12> for Signal {
-    fn bypass(params: &[f32; 12]) -> bool {
-        params[10] == 0.
+    fn bypass_distance(params: &[f32; 12]) -> f64 {
+        f64::from(params[10])
     }
     fn direct(input: [f64; 2], params: &[f32; 12]) -> [f64; 2] {
         let gain = 10f64.powf((f64::from(params[11]) * 36. - 18.) / 20.);

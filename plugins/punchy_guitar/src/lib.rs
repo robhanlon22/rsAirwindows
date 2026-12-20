@@ -9,8 +9,8 @@ airwindows_dsp::plugin!(stereo, guitar::Gated<State>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
-    bands: airwindows_dsp::ramp::Controls<10>,
-    levels: airwindows_dsp::ramp::Controls<2>,
+    bands: airwindows_dsp::ramp::Levels<10>,
+    levels: airwindows_dsp::ramp::Levels<2>,
     selection: airwindows_dsp::stages::Selection<16>,
     noise: noise::Stereo,
     eq: guitar::Stack<9, 16>,

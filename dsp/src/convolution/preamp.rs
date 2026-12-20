@@ -66,13 +66,13 @@ pub struct Core<M> {
     history: StereoHistory<33>,
     previous: [f64; 2],
     noise: noise::Stereo,
-    levels: ramp::Controls<2>,
+    levels: ramp::Levels<2>,
     color: Personality,
     model: std::marker::PhantomData<M>,
 }
 
 #[derive(Debug, Default)]
-pub struct Saturator<M>(ramp::Controls<2>, std::marker::PhantomData<M>);
+pub struct Saturator<M>(ramp::Levels<2>, std::marker::PhantomData<M>);
 
 impl<M: Model> Transfer for Saturator<M> {
     fn sample(&mut self, input: [f64; 2], params: &[f32; 4], rate: f64) -> [f64; 2] {

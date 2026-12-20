@@ -7,6 +7,7 @@ pub(super) enum Filter {
     Bass,
     Angle,
     Clip,
+    Crossover,
     Fixed,
     Variable,
     Guitar,
@@ -17,6 +18,7 @@ pub(super) fn filter(name: &str) -> Option<Filter> {
     match name {
         "AngleFilter" => Some(Filter::Angle),
         "ADClip7" => Some(Filter::Clip),
+        "MultiBandDistortion" => Some(Filter::Crossover),
         "DeEss" | "DeBess" => Some(Filter::DeEsser),
         "ConsoleR" | "ConsoleRMono" => Some(Filter::Bass),
         "Cabs2" | "ConsoleX2Pre" | "ConsoleX2Channel" | "ConsoleHChannel" | "ConsoleHPre" => {
@@ -39,6 +41,16 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         return discharge(name, source, "rbSampleL = (rbSampleL *", amount, states);
     }
 
+    if matches!(kind, Filter::Crossover) {
+        let states = ["iirSampleAL", "iirSampleAR", "iirSampleBL", "iirSampleBR"];
+        return discharge(
+            name,
+            source,
+            "tempLL = iirSampleAL =",
+            "iirAmount",
+            states.into_iter().map(String::from),
+        );
+    }
     if matches!(kind, Filter::Clip) {
         let states = ["iirLowsAL", "iirLowsAR", "iirLowsBL", "iirLowsBR"];
         return discharge(

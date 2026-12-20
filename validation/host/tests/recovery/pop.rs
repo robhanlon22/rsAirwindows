@@ -230,14 +230,15 @@ fn quiet_detector(host: &mut Offline<'_>, settings: &mut [f32], detector: Detect
             host.render(settings, &mut [input; 1024], &mut [input; 1024]);
         }
         settings[threshold] = 0.5;
-        // Raise the readout threshold before the interpolation window
-        // can encounter the loud probe. Its pre-ring can open the gate.
-        if lag > 0 {
-            host.render(
-                settings,
-                &mut [0.; 128][..lag / 2],
-                &mut [0.; 128][..lag / 2],
-            );
+        // Let the gate threshold glide above the probe before its
+        // interpolation window arrives. Otherwise the probe itself (or
+        // its pre-ring) can open the gate even after complete silence.
+        let mut guard = lag / 2;
+        if matches!(detector, Gate(_)) {
+            guard += (host.rate * 0.002).ceil() as usize;
+        }
+        if guard > 0 {
+            host.render(settings, &mut [0.; 1024][..guard], &mut [0.; 1024][..guard]);
         }
         let mut left = vec![0.03125; lag + 32];
         let mut right = left.clone();

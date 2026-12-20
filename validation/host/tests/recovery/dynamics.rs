@@ -483,11 +483,20 @@ fn compresaturator_releases_only_after_the_last_detector_tap() {
                 );
                 let mut settings = normal;
                 settings[1] = clamp;
-                host.render(
-                    &settings,
-                    &mut [input; 1024][..gap],
-                    &mut [0.25; 1024][..gap],
-                );
+                let mut left = [input; 1024];
+                let mut right = [0.25; 1024];
+                if clamp < 1. {
+                    // Keep the same 149/150-tick gap. While Clamp glides
+                    // down, silence the measured channel so the ramp
+                    // cannot add taps. Exercise the live signal with
+                    // Clamp down, then give its attack detector two quiet
+                    // frames so the probe reads the full stored reduction.
+                    let ramp = (host.rate * 0.002).ceil() as usize;
+                    left[..ramp].fill(0.);
+                    left[gap - 2..gap].fill(0.);
+                    right[gap - 2..gap].fill(0.);
+                }
+                host.render(&settings, &mut left[..gap], &mut right[..gap]);
                 let mut left = [0.125; 1024];
                 let mut right = [0.25; 1024];
                 host.render(&normal, &mut left, &mut right);

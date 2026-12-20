@@ -30,8 +30,8 @@ fn chase(current: f64, target: f64, speed: f64) -> f64 {
 }
 
 impl Gain {
-    fn advance(&mut self, fade: f64, fade_speed: f64) {
-        self.gain.advance();
+    fn advance(&mut self, fade: f64, fade_speed: f64, max_ratio: f64) {
+        self.gain.advance_bounded(max_ratio);
         self.fade = chase(self.fade, fade, fade_speed);
     }
 
@@ -88,18 +88,22 @@ impl Gain {
             }
             return;
         }
-        // Keep the two chases independent during ordinary automation.
+        // A single -40 to +40 dB edit can multiply the first sample
+        // several times despite the slow linear gain chase. Limit only
+        // steep rises to 0.1 dB per 44.1 kHz tick. Keep the original
+        // pole and the independent fade for ordinary movements.
+        let max_ratio = 10_f64.powf(0.005 * (44_100. / rate));
         // Only a return to unity or a fade to zero needs endpoint checks.
         if !unity && fade > 0. {
             for (l, r) in frames {
-                self.advance(fade, fade_speed);
+                self.advance(fade, fade_speed, max_ratio);
                 self.scale(precision, l, r);
             }
             return;
         }
         for (l, r) in frames {
             let previous = (self.gain.value(), self.fade);
-            self.advance(fade, fade_speed);
+            self.advance(fade, fade_speed, max_ratio);
             // Finish a return to unity when rounding stalls both ramps.
             if unity && previous == (self.gain.value(), self.fade) {
                 self.gain.snap();

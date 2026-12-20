@@ -193,8 +193,22 @@ impl<const N: usize> Selection<N> {
         input: [f64; 2],
         stage: impl FnMut(usize, [f64; 2], f64) -> [f64; 2],
     ) -> [f64; 2] {
+        self.process_fractional_mapped(depth, rate, input, stage, |_, frame| frame)
+    }
+
+    /// A high-gain cascade may overload before the final waveshaper.
+    /// Apply that bounded output law to each selected tap before mixing.
+    #[inline]
+    pub fn process_fractional_mapped(
+        &mut self,
+        depth: f64,
+        rate: f64,
+        input: [f64; 2],
+        stage: impl FnMut(usize, [f64; 2], f64) -> [f64; 2],
+        map: impl Fn(usize, [f64; 2]) -> [f64; 2],
+    ) -> [f64; 2] {
         self.fractional(depth, rate);
-        self.taps(input, stage, |_, frame| frame, std::convert::identity)
+        self.taps(input, stage, map, std::convert::identity)
     }
 
     #[inline]

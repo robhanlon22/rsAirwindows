@@ -262,3 +262,30 @@ fn voltage_moves_continuously_and_settles_on_the_exact_offset() {
         assert_eq!(l[1023], 1.);
     }
 }
+
+#[test]
+fn an_eighty_db_rise_cannot_multiply_the_first_sample() {
+    for name in ["PurestGain", "PurestFade"] {
+        let mut p = load_small(find(name));
+        for rate in [44_100., 48_000., 96_000., 192_000.] {
+            p.reset();
+            let mut last = [0.25];
+            p.process(rate, &[0., 1.], &mut last, &mut [0.]);
+            let start = last[0];
+            let mut signal = vec![0.25; (rate / 100.) as usize];
+            for block in signal.chunks_mut(127) {
+                p.process(rate, &[1., 1.], block, &mut [0.; 127][..block.len()]);
+            }
+            for &sample in &signal {
+                let db = 20. * (sample / last[0]).log10();
+                assert!(
+                    db > 0. && db <= 0.1 * 44_100. / rate + 1e-10,
+                    "{name} {rate} {db}"
+                );
+                last[0] = sample;
+            }
+            let rise = 20. * (last[0] / start).log10();
+            assert!((rise - 44.1).abs() < 1e-8, "{name} {rate} {rise}");
+        }
+    }
+}
