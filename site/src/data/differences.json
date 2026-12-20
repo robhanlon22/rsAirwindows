@@ -6610,5 +6610,76 @@
       "Flutter2"
     ],
     "note": "Quick changes of tape speed, depth and level have a short transition."
+  },
+  {
+    "records": [
+      "U253"
+    ],
+    "effects": [
+      "PrimeFIR",
+      "Silken"
+    ],
+    "note": "The filter shape and center stay in place when the project rate changes. Silken keeps a fixed dry offset at each rate."
+  },
+  {
+    "records": [
+      "I021"
+    ],
+    "effects": [
+      "SampleDelay",
+      "SampleUndelay",
+      "Golem"
+    ],
+    "note": "Fine and fractional delay edits now show milliseconds. At higher rates an existing offset lasts as long as it did at 44.1 kHz. Golem keeps both microphone histories live."
+  },
+  {
+    "records": [
+      "U254"
+    ],
+    "effects": [
+      "ResEQ2",
+      "ConsoleMCChannel",
+      "ConsoleMDChannel",
+      "ConsoleMCBuss"
+    ],
+    "note": "The peak, treble and bass follow the 96 kHz MCI sound even in 44.1 and 48 kHz sessions. The MCI channels add no latency."
+  },
+  {
+    "records": [
+      "I022"
+    ],
+    "effects": [
+      "Biquad",
+      "BiquadDouble",
+      "BiquadTriple",
+      "BiquadStereo",
+      "BiquadOneHalf",
+      "BiquadNonLin"
+    ],
+    "note": "Frequency now reads in Hz and keeps the 44.1 kHz tuning. Above that rate hosts compensate about 1.1 ms. OneHalf also keeps the second resonance at the same pitch."
+  },
+  {
+    "records": [
+      "U234"
+    ],
+    "effects": [
+      "BiquadNonLin"
+    ],
+    "note": "Rapid changes of frequency, drive and mix move through intermediate values."
+  },
+  {
+    "records": [
+      "I023"
+    ],
+    "effects": [
+      "NodeDither",
+      "TapeDither",
+      "PaulDither",
+      "PaulWide",
+      "BuildATPDF",
+      "DoublePaul",
+      "Ditherbox"
+    ],
+    "note": "The dither taps keep their average spacing in time. Node displays milliseconds. Dither still lands directly on the selected word length."
   }
 ]
