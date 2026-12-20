@@ -9,12 +9,17 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
+    bands: airwindows_dsp::ramp::Controls<10>,
+    trim: airwindows_dsp::ramp::Control,
+    threshold: airwindows_dsp::ramp::Control,
+    selection: airwindows_dsp::stages::Selection<20>,
     noise: noise::Stereo,
     eq: guitar::Stack<9>,
     speaker: [guitar::Speaker; 2],
     compressor: [Compressor; 2],
 }
 
+#[derive(Clone, Copy)]
 struct Compressor {
     gain: f64,
     speed: f64,
@@ -60,6 +65,10 @@ impl Compressor {
 
 impl Kernel<10> for State {
     fn reset(&mut self) {
+        self.bands = Default::default();
+        self.trim = Default::default();
+        self.threshold = Default::default();
+        self.selection = Default::default();
         self.eq.clear();
         self.noise = Default::default();
         self.speaker = Default::default();
@@ -88,19 +97,36 @@ impl Kernel<10> for State {
         let quiet = self.eq.prepare(poles, left, right, |stage| {
             if stage == 0 {
                 self.compressor = Default::default();
+                self.threshold = Default::default();
             }
         });
         for (speaker, silent) in self.speaker.iter_mut().zip(quiet) {
-            speaker.prepare(low, high, left.len(), silent);
+            speaker.prepare_at(low, high, left.len(), silent, rate);
         }
         for (l, r) in left.iter_mut().zip(right) {
-            let mut frame = self.noise.high_gain_input(*l, *r);
-            for stage in 0..poles {
-                frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
+            let gains = self.bands.follow(gains, rate);
+            let trim = self.trim.at_rate(trim, rate);
+            // The shared detector is idle at zero depth. Render the
+            // outgoing tap from a copy so the fade cannot erase the
+            // stored gain or change the original retirement deadline.
+            let mut outgoing;
+            let (compressor, threshold) = if poles == 0 {
+                outgoing = self.compressor;
+                (&mut outgoing, self.threshold.current().unwrap_or(threshold))
+            } else {
+                (
+                    &mut self.compressor,
+                    self.threshold.at_rate(threshold, rate),
+                )
+            };
+            let frame = self.noise.high_gain_input(*l, *r);
+            let frame = self.selection.process(poles, rate, frame, |stage, frame| {
+                let mut frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
                 for (ch, x) in frame.iter_mut().enumerate() {
-                    *x = self.compressor[ch].process(*x, threshold, speed);
+                    *x = compressor[ch].process(*x, threshold, speed);
                 }
-            }
+                frame
+            });
             let output = std::array::from_fn(|ch| {
                 let sample = frame[ch]
                     .clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2)

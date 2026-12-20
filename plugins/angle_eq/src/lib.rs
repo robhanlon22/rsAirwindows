@@ -9,6 +9,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
+    gains: airwindows_dsp::ramp::Controls<5>,
     channels: [Channel; 2],
     noise: noise::Stereo,
 }
@@ -22,12 +23,12 @@ struct Channel {
     low: Bank,
 }
 impl Channel {
-    fn prepare(&mut self, input: &[f64], [hi, upper, lower, lo]: [f64; 4]) {
+    fn prepare(&mut self, input: &[f64], [hi, upper, lower, lo]: [f64; 4], rate: f64) {
         let quiet = self.silence.count_block(input);
-        self.high.prepare(hi, input.len(), quiet);
-        self.mid_high.prepare(upper, input.len(), quiet);
-        self.mid_low.prepare(lower, input.len(), quiet);
-        self.low.prepare(lo, input.len(), quiet);
+        self.high.prepare_at(hi, input.len(), quiet, rate);
+        self.mid_high.prepare_at(upper, input.len(), quiet, rate);
+        self.mid_low.prepare_at(lower, input.len(), quiet, rate);
+        self.low.prepare_at(lo, input.len(), quiet, rate);
     }
 
     fn equalize(&mut self, input: f64, gains: [f64; 3]) -> f64 {
@@ -55,12 +56,14 @@ impl Kernel<8> for State {
             lower.powf(scale + 3.0),
             lo.powf(scale + 3.0),
         ];
-        self.channels[0].prepare(left, cutoffs);
-        self.channels[1].prepare(right, cutoffs);
-        let gains = [high, mid, low].map(|x| (x * 2.0).powf(2.0));
+        self.channels[0].prepare(left, cutoffs, rate);
+        self.channels[1].prepare(right, cutoffs, rate);
+        let [high, mid, low] = [high, mid, low].map(|x| (x * 2.0).powf(2.0));
         let wet = mix * 2.0 - 1.0;
         let dry = (2.0 - mix * 2.0).min(1.0);
         for (l, r) in left.iter_mut().zip(right) {
+            let [high, mid, low, wet, dry] = self.gains.follow([high, mid, low, wet, dry], rate);
+            let gains = [high, mid, low];
             let input = self.noise.input(*l, *r);
             let frame = std::array::from_fn(|i| {
                 input[i] * dry + self.channels[i].equalize(input[i], gains) * wet

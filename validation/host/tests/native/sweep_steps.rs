@@ -1,0 +1,89 @@
+//! Isolate a single automation edit from the effect's own waveform.
+//! The two renders have identical history and differ by one Float32
+//! step for one event. Compare both sides, including delayed output.
+use super::{find, load};
+use airwindows_host::Vst3;
+
+const WARM: usize = 8192;
+
+fn input(i: usize) -> [f64; 2] {
+    let phase = [(i % 480) as f64 / 480., (i % 320) as f64 / 320. + 0.19];
+    phase.map(|p| 0.25 * (std::f64::consts::TAU * p).sin())
+}
+
+fn adjacent(name: &str, id: usize, stride: usize, frame: usize, lower: f32, limit: f64) {
+    let d = find(name);
+    let lag = usize::from(name == "PointyDeluxe");
+    let event = frame / stride * stride;
+    let mut controls: Vec<_> = d.params.iter().map(|p| p.default).collect();
+    let mut fx = load(d);
+    for process in [Vst3::process, Vst3::process_f32] {
+        let mut render = |value| {
+            fx.reset();
+            let len = WARM + event + stride + lag;
+            let (mut l, mut r): (Vec<_>, Vec<_>) =
+                (0..len).map(|i| <(f64, f64)>::from(input(i))).unzip();
+            controls[id] = 0.;
+            process(&mut fx, 48000., &controls, &mut l[..WARM], &mut r[..WARM]);
+            for i in (0..=event).step_by(stride) {
+                let j = i % 2048;
+                controls[id] = if i == event {
+                    value
+                } else {
+                    j.min(2048 - j) as f32 / 1024.
+                };
+                let start = WARM + i;
+                process(
+                    &mut fx,
+                    48000.,
+                    &controls,
+                    &mut l[start..start + stride],
+                    &mut r[start..start + stride],
+                );
+            }
+            if lag > 0 {
+                let j = (event + stride) % 2048;
+                controls[id] = j.min(2048 - j) as f32 / 1024.;
+                process(
+                    &mut fx,
+                    48000.,
+                    &controls,
+                    &mut l[len - lag..],
+                    &mut r[len - lag..],
+                );
+            }
+            [l[WARM + frame + lag], r[WARM + frame + lag]]
+        };
+        let a = render(lower);
+        let b = render(lower.next_up());
+        for (x, y) in a.into_iter().zip(b) {
+            assert!(
+                (x - y).abs() < limit,
+                "{name} {} at {frame} (stride {stride}, {lower:?}): {x} versus {y}",
+                d.params[id].name
+            );
+        }
+    }
+}
+
+#[test]
+fn adding_an_angle_or_guitar_stage_keeps_the_previous_tap_audible() {
+    for (name, id, frame, lower) in [
+        ("ChimeyGuitar", 6, 2165, 0.113631465),
+        ("ChimeyGuitar2", 6, 2200, 0.14800829),
+        ("PointyGuitar", 6, 2200, 0.14800829),
+        ("PunchyGuitar", 6, 2302, 0.24750118),
+        ("AngleEQ", 4, 2200, 0.14800829),
+        ("AngleEQ", 3, 2049, 1.7196315e-16),
+    ] {
+        adjacent(name, id, 1, frame, lower, 0.025);
+    }
+    adjacent("ChimeyGuitar", 0, 32, 2818, 0.7416198, 0.025);
+    adjacent("ChimeyGuitar2", 7, 32, 2498, 0.42840233, 0.025);
+    // PointyDeluxe's final clipper delays the edited frame by one.
+    for name in ["PointyDeluxe", "PunchyDeluxe"] {
+        for id in 0..10 {
+            adjacent(name, id, 1, 2878, 0.80991733, 0.01);
+        }
+    }
+}

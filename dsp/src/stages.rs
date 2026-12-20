@@ -1,5 +1,117 @@
 //! Track idle time for cascades with a variable number of active stages.
 
+/// Crossfade complete cascade outputs, never the input of a downstream
+/// pole. Level i is the fraction routed through at least i + 1 stages.
+/// These fractions remain ordered even when the request reverses, so the
+/// differences between neighbors are nonnegative and sum to unity.
+#[derive(Debug)]
+pub struct Selection<const N: usize> {
+    through: [f64; N],
+    full: usize,
+    end: usize,
+    loaded: bool,
+}
+
+impl<const N: usize> Default for Selection<N> {
+    fn default() -> Self {
+        Self {
+            through: [0.; N],
+            full: 0,
+            end: 0,
+            loaded: false,
+        }
+    }
+}
+
+impl<const N: usize> Selection<N> {
+    /// Advance once per sample and render through the last audible stage.
+    #[inline]
+    pub fn advance(&mut self, requested: usize, rate: f64) -> usize {
+        let requested = requested.min(N);
+        if !self.loaded {
+            self.loaded = true;
+            self.through[..requested].fill(1.);
+            self.full = requested;
+            self.end = requested;
+        } else if requested != self.full || requested != self.end {
+            self.full = self.full.min(requested);
+            self.end = self.end.max(requested);
+            let step = 500. / rate;
+            for level in &mut self.through[self.full..requested] {
+                *level = (*level + step).min(1.);
+            }
+            for level in &mut self.through[requested..self.end] {
+                *level = (*level - step).max(0.);
+            }
+            while self.full < requested && self.through[self.full] == 1. {
+                self.full += 1;
+            }
+            while self.end > requested && self.through[self.end - 1] == 0. {
+                self.end -= 1;
+            }
+        }
+        self.end
+    }
+
+    pub(crate) fn settled(&self) -> bool {
+        self.full == self.end
+    }
+
+    pub(crate) fn total(&self) -> f64 {
+        self.full as f64 + self.through[self.full..self.end].iter().sum::<f64>()
+    }
+
+    /// Fraction to subtract when forming a weighted high-pass residual.
+    #[inline]
+    pub fn through(&self, stage: usize) -> f64 {
+        self.through[stage]
+    }
+
+    /// Output weight after exactly `count` stages, including the dry tap.
+    #[inline]
+    pub fn weight(&self, count: usize) -> f64 {
+        let before = if count == 0 {
+            1.
+        } else {
+            self.through[count - 1]
+        };
+        let next = if count == self.end {
+            0.
+        } else {
+            self.through[count]
+        };
+        before - next
+    }
+
+    /// A nonlinear cascade must run all the way through each audible tap
+    /// before mixing. The first call loads the requested depth directly.
+    #[inline]
+    pub fn process(
+        &mut self,
+        requested: usize,
+        rate: f64,
+        mut input: [f64; 2],
+        mut stage: impl FnMut(usize, [f64; 2]) -> [f64; 2],
+    ) -> [f64; 2] {
+        let end = self.advance(requested, rate);
+        for i in 0..self.full {
+            input = stage(i, input);
+        }
+        if self.full == end {
+            return input;
+        }
+        let mut output = input.map(|x| x * self.weight(self.full));
+        for i in self.full..end {
+            input = stage(i, input);
+            let weight = self.weight(i + 1);
+            for ch in 0..2 {
+                output[ch] += input[ch] * weight;
+            }
+        }
+        output
+    }
+}
+
 /// Retire a bypassed stage after this many consecutive idle frames.
 pub const HISTORY_FRAMES: usize = 2048;
 
@@ -561,6 +673,32 @@ impl<const N: usize> StereoDepth<N> {
 #[cfg(test)]
 mod tests {
     use super::{Depth, HISTORY_FRAMES, Idle, SilentFrames};
+
+    #[test]
+    fn depth_changes_mix_complete_taps_and_keep_unit_weight_on_reversal() {
+        for rate in [44_100., 48_000., 96_000., 192_000.] {
+            let mut taps = super::Selection::<5>::default();
+            let process = |_: usize, [l, r]: [f64; 2]| [l * l, -r];
+            assert_eq!(taps.process(1, rate, [0.5; 2], process), [0.25, -0.5]);
+            let step = 500. / rate;
+            let [l, r] = taps.process(4, rate, [0.5; 2], process);
+            assert_eq!(l, 0.25 * (1. - step) + (1. / 65536.) * step);
+            assert_eq!(r, -0.5 * (1. - step) + 0.5 * step);
+            for request in [5, 0, 3, 2, 4, 1, 0, 5] {
+                for _ in 0..37 {
+                    let end = taps.advance(request, rate);
+                    let weights = (0..=end).map(|i| taps.weight(i));
+                    assert!(weights.clone().all(|w| (0. ..=1.).contains(&w)));
+                    assert!((weights.sum::<f64>() - 1.).abs() < 1e-15);
+                }
+            }
+            for _ in 0..=(rate * 0.002) as usize {
+                taps.advance(0, rate);
+            }
+            assert_eq!(taps.process(0, rate, [0.5; 2], process), [0.5; 2]);
+            assert!(taps.settled());
+        }
+    }
 
     #[test]
     fn a_linked_detector_requires_overlapping_quiet_frames() {

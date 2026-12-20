@@ -9,6 +9,9 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
+    bands: airwindows_dsp::ramp::Controls<13>,
+    levels: airwindows_dsp::ramp::Controls<2>,
+    selection: airwindows_dsp::stages::Selection<16>,
     eq: guitar::Stack<12, 16>,
     clip: [clip::ClipOnly2; 2],
     noise: noise::Stereo,
@@ -22,6 +25,9 @@ fn saturate(sample: f64) -> f64 {
 
 impl Kernel<10> for State {
     fn reset(&mut self) {
+        self.bands = Default::default();
+        self.levels = Default::default();
+        self.selection = Default::default();
         self.eq.clear();
         self.clip = Default::default();
         self.noise = Default::default();
@@ -42,11 +48,13 @@ impl Kernel<10> for State {
         let tuning = 0.618 + scale * 0.0055;
         self.eq.prepare(poles, left, right, |_| {});
         for (l, r) in left.iter_mut().zip(right) {
-            let mut frame = self.noise.high_gain_input(*l, *r);
-            for stage in 0..poles {
-                frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
-                frame = frame.map(|x| saturate(x * drive));
-            }
+            let gains = self.bands.follow(gains, rate);
+            let [drive, pad] = self.levels.follow([drive, pad], rate);
+            let frame = self.noise.high_gain_input(*l, *r);
+            let frame = self.selection.process(poles, rate, frame, |stage, frame| {
+                let frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
+                frame.map(|x| saturate(x * drive))
+            });
             let output = std::array::from_fn(|ch| self.clip[ch].process(frame[ch] * pad));
             [*l, *r] = self.noise.output(output, precision);
         }

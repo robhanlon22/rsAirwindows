@@ -20,6 +20,7 @@ mod quantization;
 mod recovery;
 mod retuning;
 mod shift;
+mod stages;
 mod startup;
 #[cfg(test)]
 mod tests;
@@ -283,6 +284,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
         replace(name, source, old, 1, new)?;
     }
     automation::apply(name, source)?;
+    stages::apply(name, source)?;
     recovery::apply(name, source)?;
     quantization::apply(name, source)
 }
@@ -428,6 +430,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
             || console5_servo(name)
             || desk::applies(name)
             || automation::applies(name)
+            || stages::applies(name)
             || dynamics::applies(name)
             || recovery::applies(name)
             || listening::applies(name)

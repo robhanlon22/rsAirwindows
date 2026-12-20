@@ -164,27 +164,40 @@ impl VariableCut {
 pub struct Bank {
     poles: [Pole; 35],
     depth: DampedDepth<35, 1>,
+    selection: crate::stages::Selection<35>,
+    rate: f64,
     frequency: f64,
+    sweep: crate::ramp::Control,
     weight: f64,
+    normalization: crate::ramp::Control,
 }
 
 impl Default for Bank {
     fn default() -> Self {
         Self {
             poles: [Pole::default(); 35],
+            selection: Default::default(),
+            rate: 44100.,
             frequency: 0.,
+            sweep: Default::default(),
             weight: 0.,
+            normalization: Default::default(),
             depth: DampedDepth::default(),
         }
     }
 }
 
 impl Bank {
-    /// Cutoffs stay fixed throughout a render block. The fractional depth
+    /// Load the cutoff target for this block. The fractional depth
     /// sets the mix even when the cascade needs one more whole pole.
     /// Pass the channel's [`crate::stages::SilentFrames::count_block`]
     /// result as `quiet`, shared by banks processing that same input.
     pub fn prepare(&mut self, frequency: f64, frames: usize, quiet: usize) {
+        self.prepare_at(frequency, frames, quiet, 44100.);
+    }
+
+    pub fn prepare_at(&mut self, frequency: f64, frames: usize, quiet: usize, rate: f64) {
+        self.rate = rate;
         let depth = 3.0 + frequency * 32.0;
         self.frequency = frequency;
         self.weight = 1.0 / depth;
@@ -199,37 +212,36 @@ impl Bank {
     /// Call [`Self::prepare`] once before processing a block.
     #[inline]
     pub fn split(&mut self, mut sample: f64) -> (f64, f64) {
-        let frequency = self.frequency;
+        let frequency = self.sweep.at_rate(self.frequency, self.rate);
         let mut high = sample;
-        let poles = &mut self.poles[..self.depth.active_count()];
-        if 1.0 - frequency == 1.0 {
-            // At a closed cutoff both position and angle would hold forever.
-            for pole in poles {
-                sample = pole.release();
-                high -= sample * self.weight;
-            }
-            return (high, sample);
+        let requested = self.depth.active_count();
+        let count = self.selection.advance(requested, self.rate);
+        // Keep the residual normalized even on a jump from 3 to 35
+        // poles, or a reversal with several partly audible taps.
+        let strength = requested as f64 * self.weight;
+        let level = self.normalization.at_rate(strength, self.rate);
+        let weight = if level == strength && self.selection.settled() {
+            self.weight
+        } else {
+            level / self.selection.total().max(1.)
+        };
+        let mut low = 0.;
+        for (i, pole) in self.poles[..count].iter_mut().enumerate() {
+            sample = if 1. - frequency == 1. {
+                pole.release()
+            } else if sample == 0. && pole.position.abs() < 1.18e-37 && pole.angle.abs() < 1.18e-37
+            {
+                // A closed guitar gate sends exact zeros. Retire each pole
+                // before recursive updates enter the subnormal range.
+                *pole = Pole::default();
+                0.
+            } else {
+                pole.cut(sample, frequency)
+            };
+            high -= sample * weight * self.selection.through(i);
+            low += sample * self.selection.weight(i + 1);
         }
-        if frequency < math::NEAR_DC {
-            // Each pole releases only its own previous state. This can
-            // happen before the cascade, outside the normal signal path.
-            for pole in poles.iter_mut() {
-                pole.release_near_dc(frequency);
-            }
-        }
-        for pole in poles {
-            sample =
-                if sample == 0.0 && pole.position.abs() < 1.18e-37 && pole.angle.abs() < 1.18e-37 {
-                    // A closed guitar gate sends exact zeros. Stop each pole's
-                    // tail before its recursive updates can enter subnormal range.
-                    *pole = Pole::default();
-                    0.0
-                } else {
-                    pole.filter(sample, frequency)
-                };
-            high -= sample * self.weight;
-        }
-        (high, sample)
+        (high, low)
     }
 }
 

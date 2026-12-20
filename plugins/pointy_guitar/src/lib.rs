@@ -9,6 +9,9 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
+    bands: airwindows_dsp::ramp::Controls<10>,
+    levels: airwindows_dsp::ramp::Controls<2>,
+    selection: airwindows_dsp::stages::Selection<16>,
     noise: noise::Stereo,
     eq: guitar::Stack<9, 16>,
     speaker: [guitar::Speaker; 2],
@@ -24,6 +27,9 @@ fn saturate(sample: f64) -> f64 {
 
 impl Kernel<10> for State {
     fn reset(&mut self) {
+        self.bands = Default::default();
+        self.levels = Default::default();
+        self.selection = Default::default();
         self.eq.clear();
         self.noise = Default::default();
         self.speaker = Default::default();
@@ -50,17 +56,19 @@ impl Kernel<10> for State {
         let tuning = 0.618033988749894;
         let quiet = self.eq.prepare(poles, left, right, |_| {});
         for (speaker, silent) in self.speaker.iter_mut().zip(quiet) {
-            speaker.prepare(low, high, left.len(), silent);
+            speaker.prepare_at(low, high, left.len(), silent, rate);
         }
         for (l, r) in left.iter_mut().zip(right) {
-            let mut frame = self.noise.high_gain_input(*l, *r);
+            let gains = self.bands.follow(gains, rate);
+            let [drive, trim] = self.levels.follow([drive, trim], rate);
+            let frame = self.noise.high_gain_input(*l, *r);
             for (gate, x) in self.gate.iter_mut().zip(frame) {
                 gate.track(x, threshold);
             }
-            for stage in 0..poles {
-                frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
-                frame = frame.map(|x| saturate(x * drive));
-            }
+            let frame = self.selection.process(poles, rate, frame, |stage, frame| {
+                let frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
+                frame.map(|x| saturate(x * drive))
+            });
             let output = std::array::from_fn(|ch| {
                 let sample = self.gate[ch].apply(frame[ch]);
                 self.speaker[ch].process(sample) * trim

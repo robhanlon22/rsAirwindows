@@ -38,6 +38,7 @@ mod retuning;
 mod silent_filters;
 mod startup;
 mod subsonic;
+mod sweep_steps;
 mod tape_decay;
 
 fn find(name: &str) -> &'static Metadata {

@@ -288,6 +288,18 @@ impl<T: PartialEq + Copy> Crossfade<T> {
 pub struct Control(Option<Smoother>);
 
 impl Control {
+    /// Last rendered value, or `None` before the first sample.
+    pub fn current(&self) -> Option<f64> {
+        self.0.as_ref().map(|ramp| ramp.current)
+    }
+
+    /// Smooth an automated coefficient over two milliseconds, independent
+    /// of the host buffer size and the spacing between control events.
+    #[inline]
+    pub fn at_rate(&mut self, value: f64, rate: f64) -> f64 {
+        self.follow(value, (rate * 0.002) as usize)
+    }
+
     #[inline]
     pub fn follow(&mut self, value: f64, frames: usize) -> f64 {
         let smoother = self.0.get_or_insert(Smoother {
@@ -297,6 +309,24 @@ impl Control {
         });
         smoother.set(value, frames);
         smoother.advance()
+    }
+}
+
+/// Independent coefficient ramps. An edit to one knob must not restart
+/// the other controls' transitions.
+#[derive(Debug)]
+pub struct Controls<const N: usize>([Control; N]);
+
+impl<const N: usize> Default for Controls<N> {
+    fn default() -> Self {
+        Self(std::array::from_fn(|_| Control::default()))
+    }
+}
+
+impl<const N: usize> Controls<N> {
+    #[inline]
+    pub fn follow(&mut self, targets: [f64; N], rate: f64) -> [f64; N] {
+        std::array::from_fn(|i| self.0[i].at_rate(targets[i], rate))
     }
 }
 

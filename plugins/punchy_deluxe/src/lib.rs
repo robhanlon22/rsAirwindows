@@ -9,6 +9,9 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
+    bands: airwindows_dsp::ramp::Controls<13>,
+    levels: airwindows_dsp::ramp::Controls<2>,
+    selection: airwindows_dsp::stages::Selection<16>,
     noise: noise::Stereo,
     eq: guitar::Stack<12, 16>,
     stages: [[purest::Compensation; 16]; 2],
@@ -17,6 +20,9 @@ struct State {
 
 impl Kernel<10> for State {
     fn reset(&mut self) {
+        self.bands = Default::default();
+        self.levels = Default::default();
+        self.selection = Default::default();
         self.eq.clear();
         self.noise = Default::default();
         self.stages = Default::default();
@@ -42,14 +48,17 @@ impl Kernel<10> for State {
             }
         });
         for (l, r) in left.iter_mut().zip(right) {
-            let mut frame = self.noise.high_gain_input(*l, *r);
-            for stage in 0..poles {
-                frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
+            let gains = self.bands.follow(gains, rate);
+            let [drive, pad] = self.levels.follow([drive, pad], rate);
+            let frame = self.noise.high_gain_input(*l, *r);
+            let frame = self.selection.process(poles, rate, frame, |stage, frame| {
+                let mut frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
                 for (ch, x) in frame.iter_mut().enumerate() {
                     let driven = *x * drive;
                     *x = self.stages[ch][stage].apply(driven, purest::channel(driven));
                 }
-            }
+                frame
+            });
             let output = std::array::from_fn(|ch| {
                 let x = frame[ch] * pad;
                 self.finish[ch].apply(x, purest::channel(x))

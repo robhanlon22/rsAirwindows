@@ -194,8 +194,12 @@ pub struct Speaker {
 impl Speaker {
     /// Use the silent-frame count returned for this channel by [`Stack::prepare`].
     pub fn prepare(&mut self, low: f64, high: f64, frames: usize, quiet: usize) {
-        self.low.prepare(low, frames, quiet);
-        self.high.prepare(high, frames, quiet);
+        self.prepare_at(low, high, frames, quiet, 44100.);
+    }
+
+    pub fn prepare_at(&mut self, low: f64, high: f64, frames: usize, quiet: usize, rate: f64) {
+        self.low.prepare_at(low, frames, quiet, rate);
+        self.high.prepare_at(high, frames, quiet, rate);
     }
 
     #[inline]

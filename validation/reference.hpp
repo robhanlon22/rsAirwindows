@@ -82,6 +82,36 @@ struct ControlRamp {
     }
 };
 
+// Weights of the original cascade outputs. A pole can fade in while
+// other poles are still fading out from an earlier depth change.
+template<int N> struct StageFade {
+    bool loaded = false;
+    double through[N] = {};
+    int end = 0;
+    ControlRamp cutoff, normalization;
+    void select(int count, double rate) {
+        end = 0;
+        for (int i = 0; i < N; ++i) {
+            if (!loaded) through[i] = double(i<count);
+            else through[i] = fmin(1.,fmax(0.,through[i]+(i<count ? 500. : -500.)/rate));
+            if (through[i]) end = i+1;
+        }
+        loaded = true;
+    }
+    double tap(int n) const {
+        return (n ? through[n-1] : 1.) - (n < N ? through[n] : 0.);
+    }
+    double residual(double depth, int length) {
+        const int count = int(ceil(depth));
+        const double target = count * (1./depth);
+        const double gain = normalization.follow(target,length);
+        if (gain == target && end == count && through[end-1] == 1.) return 1./depth;
+        double total = 0.;
+        for (double x: through) total += x;
+        return gain / fmax(1.,total);
+    }
+};
+
 // The two complementary bands in BezEQ2 read different positions in
 // their own histories. Share the read position between stereo channels.
 struct AlignedBand {
