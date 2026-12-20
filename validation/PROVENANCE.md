@@ -1,18 +1,51 @@
 # Fix provenance
 
-[Browse the 325 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 343 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
-Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and runs through [PR #120](https://github.com/robhanlon22/rsAirwindows/pull/120). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
+Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 178 | The failure mechanism appears in the inherited algorithm or implementation. |
-| Port (P) | 65 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
+| Upstream (U) | 182 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Port (P) | 79 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 63 | Intermediate revisions introduced fifty-one processor errors, one empty-block error, two control conversion errors, three host errors and six tooling errors. |
 | Intentional (I) | 19 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **306 defect families**. The 128 port findings span 55 processor changes, 14 shared API issues, 34 host integration issues and 25 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **324 defect families**. The 142 port findings span 55 processor changes, 16 shared API issues, 46 host integration issues and 25 build or validation issues. The upstream and fork counts cover different kinds of work.
+
+## Audio and host changes in 0.2.0
+
+The December audit covered 570 processors. Its case numbers identify reproductions. The stable ledger IDs group causes across those cases. Follow an ID to the implementation or regression at the tested revision. **Original** links to representative source in the pinned tree. The [CSV](provenance.csv) lists additional effects and links. This section tracks the draft as changes land.
+
+An inherited algorithm and a new host trigger can both contribute to a failure. For example, PurestDualPan’s C++ ramp depends on the call length. The Rust adapters split that ramp at an unrelated later edit. The two causes have separate records. For AU properties the original often delegates to Apple’s framework. The finding covers the Rust callback or property implementation, without inferring how the framework behaved.
+
+### Host automation, state and reporting
+
+| Audit | Ledger | Failure mechanism and evidence |
+| --- | --- | --- |
+| AU-01, CLAP-01, VST-03 | [P066](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/dsp/src/presets.rs#L131) | A save could read controls from different publication times. A stream callback could even process the next block halfway through a CLAP save. Copy a complete snapshot before writing to the host. |
+| AU-02 | [P011](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/au/src/properties.rs#L789) | A connected source could change rate before initialization. Recheck the live bus rate before accepting a setup. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/MacAU/SampleDelay/SampleDelay.cpp) |
+| AU-03 | [P023](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/au/src/render/tests.rs#L561) | A callback could receive no writable input storage. Check the input storage before dispatch even when the host has supplied output buffers. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/MacAU/SampleDelay/SampleDelay.cpp) |
+| AU-07 | [P067](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/au/src/kernel.rs#L501) | Preset recall borrowed the pending queue between preflight and consumption. Publish a new generation and retire older edits without competing with the render for the queue. |
+| AU-04 | [P068](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/au/src/properties.rs#L892) | Restoring bypass or changing the rate through an equivalent property skipped the other affected property listeners. Publish first, then notify each observer. |
+| AU-05 | [P069](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/au/src/properties.rs#L864) | Property info advertised writable setup fields after initialization while the setters rejected writes. Use the same lifecycle condition in both paths. |
+| AU-06 | [P070](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/au/src/kernel.rs#L550) | An out-of-range direct edit on a short pull also discarded valid independent edits. Preserve those edits for the retry and retire the invalid offset. |
+| AU-08 | [U179](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/catalog/tests/display.rs#L274) | The original AU declared a zero-second tail even with a delayed impulse at frame 4,811 at 48 kHz. The native bounds account for the longest delay. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/MacAU/SampleDelay/SampleDelay.h) |
+| AU-08, VST-08 | [P071](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/catalog/tests/display.rs#L274) | The AU omitted TailTime and VST3 reported an infinite tail even on direct routing. Publish known bounds, including no tail for stateless routing. |
+| VST-01 | [P072](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/vst3/src/processor.rs#L772) | Holding the previous point until the next offset turned a linear VST3 segment into a step. Interpolate from the implicit start and keep the final point at duplicate offsets. |
+| VST-02, CLAP-03 | [U180](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/dsp/src/ramp.rs#L239) | The original ramps divide by the current call length. With identical history, frame 3 on the left was 0.05759015 in an eight-frame render and zero in four frames. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/PurestDualPan/PurestDualPanProc.cpp) |
+| VST-02, CLAP-03 | [P073](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/dsp/src/ramp.rs#L239) | VST3 and CLAP split an earlier ramp for an unrelated future event. Supply the remaining host span so a right-channel edit cannot accelerate the left ramp. |
+| VST-04 | [P074](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/vst3/src/controller.rs#L323) | With the controller disconnected, changing oversampling could request a restart before the component knew its new latency. Reject the unsynchronized edit. Madoggy is a fork addition. |
+| VST-05 | [P075](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/vst3/src/controller.rs#L386) | The VST3 numeric conversion exposed normalized positions for calibrated values. For instance SoftClock3 showed 140 BPM and returned 0.5. Map in both directions using the displayed units. |
+| VST-06, VST-07 | [P003](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/vst3/src/state.rs#L266) | The VST3 step grid disagreed with inherited truncating selectors and six off-grid defaults. Translate between grids and preserve the selected label in earlier state chunks. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/CansAW/CansAWProc.cpp) |
+| VST-W1 | [P076](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/dsp/src/delay/transport.rs#L172) | Stopping many instances cleared every sample in the tape histories on the processing thread. Invalidate old positions in constant time and mask unwritten taps through the next lap. |
+| CLAP-02 | [P025](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/clap/src/state.rs#L135) | Even after removing redundant splits, a canceled same-frame value could reach a save before cancellation. Resolve the final value at each offset before publication. |
+| CLAP-04 | [U181](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/catalog/tests/display.rs#L251) | Linux VST rounded a continuous fold control to three numbers while the processor used the full value. The indexed Mac AU follows a different control law. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Fracture/Fracture.cpp) |
+| CLAP-04, CLAP-05 | [P077](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/catalog/tests/display.rs#L251) | Inverting a rounded label could select a different fold amount, tap, timing or algorithm. Retain enough digits to select the same processor value, including near the PrimeFIR mode boundary. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/PrimeFIR/PrimeFIRProc.cpp) |
+| CLAP-06 | [P078](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/clap/src/tests.rs#L165) | A short output buffer could turn both bypass labels into the same text. A successful short label must identify a unique value and parse back to it. |
+| NUM-02 | [P079](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/dsp/src/processor.rs#L288) | The public single-precision path retained subnormal output that the native adapters flushed. Apply the same normal-or-zero rule after narrowing. BitShiftGain exposed the discrepancy. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/BitShiftGain/BitShiftGainProc.cpp) |
+| GAIN-01 | [U182](https://github.com/robhanlon22/rsAirwindows/blob/edb12613accd581f59ed5ec7b0184b645b4ba7c3/plugins/buss_colors4/src/metadata.rs) | The original ±18 dB trim display described a ±180/7 dB curve. Correct both readouts and preserve stored CLAP positions and the existing gain law. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/BussColors4/BussColors4.cpp) |
 
 ## Native IDs and controls
 
@@ -38,12 +71,12 @@ Two Linux reference issues add D061 and D062. The original two Linux runs ([Floa
 
 Each ID groups one mechanism across effects. For example, twelve reverbs advanced the same right-channel delay twice. That counts once. Using the wrong accumulator on the right channel is a separate defect, even in a reverb affected by both. The effects column gives examples where a family is large.
 
-- **PR and Commits** identify the change or the surrounding work. Multiple entries follow the same order. Changes awaiting a merge link to the tested revision below or in Audit. A squash can hide the failing intermediate version. For the initial port, see the [development notes](https://github.com/robhanlon22/rsAirwindows/blob/f9be3b76c67ad523f55744498fae40e87ee0fefb/CHANGELOG.md).
+- **PR and Commits** identify the change or the surrounding work. For PR #122 the commits are grouped together in implementation order. The linked headers and tests identify the change before the squash. Changes awaiting a merge link to the tested revision below or in Audit. A squash can hide the failing intermediate version. For the initial port, see the [development notes](https://github.com/robhanlon22/rsAirwindows/blob/f9be3b76c67ad523f55744498fae40e87ee0fefb/CHANGELOG.md).
 - **Corrections and Audit** pair one-based row numbers with permanent links to the C++ correction table at the cited revision. Count from the first processor after the header. Rows can move between revisions. A row may cover multiple defects and several rows may describe one defect.
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 178 upstream findings, 157 map to a C++ correction. The other 21 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 182 upstream findings, 157 map to a C++ correction. The other 25 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 
