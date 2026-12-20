@@ -1078,7 +1078,7 @@ fn subdivision(name: &str, source: &mut String) -> io::Result<()> {
             "double wet = (wetA == wetB ? wetB : (wetA*temp)+(wetB*(1.0-temp)));",
             "if (out != 1.0) {",
         ),
-        "VerbSixes" => on_clock(name, source, "inputSampleR = fpdR * 1.18e-17;", "//begin "),
+        "VerbSixes" => on_clock(name, source, "inputSampleR = fpdR * 1.18e-37;", "//begin "),
         _ => {
             let (controls, end) = if matches!(name, "kGuitarHall" | "kCathedral3") {
                 (&["wet", "dry"][..], "if (wet < 1.0) {")

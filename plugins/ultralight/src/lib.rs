@@ -71,7 +71,7 @@ impl Kernel<7> for State {
 
         for (l, r) in left.iter_mut().zip(right) {
             let admitted = [*l, *r].map(noise::float_history_sample);
-            let input = self.noise.input(admitted[0], admitted[1]);
+            let input = self.noise.high_gain_input(admitted[0], admitted[1]);
             if let Some(down) = self.clock.accumulate(input, step) {
                 let delayed = self.predelay.push(down, length);
                 let sum = self.room.process(delayed, decay, furnished);

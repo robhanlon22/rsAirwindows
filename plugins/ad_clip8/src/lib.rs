@@ -325,7 +325,7 @@ impl Kernel<3> for State {
         let boost = 10.0_f64.powf(f64::from(boost) * 18.0 / 20.0);
         let mode = MODES.index(mode);
         for (l, r) in left.iter_mut().zip(right) {
-            let samples = self.noise.input(*l, *r);
+            let samples = self.noise.high_gain_input(*l, *r);
             let (a, b, mix) = self.mode.advance(mode, sample_rate);
             if self.current.replace(a).is_some_and(|last| last != a) {
                 self.primary ^= 1;

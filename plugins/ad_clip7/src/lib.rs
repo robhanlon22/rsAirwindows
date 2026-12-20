@@ -242,7 +242,7 @@ impl Kernel<4> for State {
         let spacing = self.clock.phases();
         let mut frames = [[0.; 2]; STEPS];
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             settings.mode = self.fade.advance(mode, sample_rate);
             let mut out = [0.; 2];
             for input in self.clock.samples(dry, &mut frames) {

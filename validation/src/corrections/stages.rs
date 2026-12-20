@@ -16,6 +16,8 @@ pub(super) fn applies(name: &str) -> bool {
             | "PunchyGuitar"
             | "PointyDeluxe"
             | "PunchyDeluxe"
+            | "PointyDeluxe2"
+            | "PunchyDeluxe2"
     )
 }
 
@@ -24,6 +26,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "ConsoleX3" | "ConsoleX3Mono" => return console_depth(name, source),
         "AngleFilter" | "Creature" => return variable_depth(name, source),
         "SubTight" => return sub_tight(source),
+        "PointyDeluxe2" | "PunchyDeluxe2" => return fixed_guitar(name, source),
         _ => {}
     }
     if !applies(name) {
@@ -419,6 +422,39 @@ fn variable_depth(name: &str, source: &mut String) -> io::Result<()> {
             ))
         },
     )
+}
+
+// At neutral gain all fourteen bands can sum to silence while individual
+// slow poles retain an excitation. Discharge their position and slope
+// together on the 44.1 kHz design clock.
+fn fixed_guitar(name: &str, source: &mut String) -> io::Result<()> {
+    let stages = if name == "PointyDeluxe2" { 14 } else { 9 };
+    let marker = "double inputSampleR = *in2;";
+    let mut discharge = String::from(marker);
+    for ch in ['L', 'R'] {
+        writeln!(
+            &mut discharge,
+            "
+            static int quiet{ch} = 0;
+            quiet{ch} = fabs(inputSample{ch}) < 1.18e-23 ? std::min(quiet{ch}+1,3585) : 0;
+            if (quiet{ch} > 2048 && quiet{ch} <= 3584) {{
+                const int age = quiet{ch} - 2048;
+                const double gain = age == 1536 ? 0. : 1. - std::min(age,64)/2048.;
+                for (int x = 0; x < {stages}; ++x) {{
+                    for (int y = 0; y < 14; ++y) {{
+                        auto decay = [gain](double v) {{
+                            v *= gain;
+                            return fabs(v) < 1.18e-23 ? 0. : v;
+                        }};
+                        angA{ch}[x][y] = decay(angA{ch}[x][y]);
+                        angS{ch}[x][y] = decay(angS{ch}[x][y]);
+                    }}
+                }}
+            }}"
+        )
+        .expect("write to string");
+    }
+    replace(name, source, marker, 1, &discharge)
 }
 
 fn sub_tight(source: &mut String) -> io::Result<()> {

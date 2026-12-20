@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise, ramp};
+use airwindows_dsp::{Kernel, Precision, math, noise, ramp};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -30,13 +30,22 @@ impl Kernel<2> for State {
             let blend = self.dither.at_rate(f64::from(control_dither), rate);
             // A fractional offset changes the rounding grid and inserts
             // a tone of its own. Round on both grids with the same draw.
-            [*l, *r] = self.mode.render(exponent, rate, |bits| {
+            let (a, b, mix) = self.mode.advance(exponent, rate);
+            let rounded = |bits: u8| {
                 let offset = (1_u64 << bits) as f64 - 1.;
                 [
                     round_at_offset(*l, offset, blend, self.noise.left),
                     round_at_offset(*r, offset, blend, self.noise.right),
                 ]
-            });
+            };
+            let first = rounded(a);
+            [*l, *r] = if a == b {
+                first
+            } else {
+                // The largest grid can emit 513. Give the blend a
+                // fourth-order start and end even at this extreme.
+                math::mix(first, rounded(b), math::smoothstep(math::smoothstep(mix)))
+            };
         }
     }
 }

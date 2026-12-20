@@ -12,7 +12,7 @@ airwindows_dsp::plugin!(
         filters::menu::Split<State, 4>,
         4,
         0b1110,
-        filters::classic::ResponseChange,
+        filters::classic::ResponseChange<1, State>,
     >,
     metadata::METADATA
 );

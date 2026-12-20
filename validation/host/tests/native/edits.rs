@@ -172,15 +172,14 @@ fn changing_word_length_with_loss_engaged_limits_the_first_step() {
     ] {
         for rate in [44100., 48000., 96000.] {
             for from in [0., 1.] {
-                // Dark/Beam restart slope history on a new scale. At
-                // maximum loss a single quantization step is 1/8 FS.
-                let [first, aligned, _] = pulse(name, 0, rate, from, true);
-                let limit = match name {
-                    "Beam" | "Dark" | "NotJustAnotherDither" => 0.126,
-                    _ => 0.002,
-                };
+                let [first, aligned, peak] = pulse(name, 0, rate, from, true);
+                if matches!(name, "Beam" | "Dark" | "NotJustAnotherDither") {
+                    // Restoring the previous resolution on the next
+                    // sample must also restore its live slope or bins.
+                    assert!(peak < 0.0002, "{name} at {rate} Hz: {peak}");
+                }
                 assert!(
-                    first.max(aligned) < limit,
+                    first.max(aligned) < 0.002,
                     "{name} at {rate} Hz: {first} {aligned}"
                 );
             }
@@ -213,6 +212,35 @@ fn short_excursions_keep_the_live_preamp_and_capture_histories() {
                     peak < 0.004 && first.max(aligned) < 0.003,
                     "{name} {index} {rate} {from} {split}: {first} {aligned} {peak}"
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_single_offset_edit_cannot_expose_the_coarsest_float_grid() {
+    for rate in [44_100., 48_000., 96_000.] {
+        for from in [0., 1.] {
+            let [_, _, peak] = pulse("DitherFloat", 0, rate, from, true);
+            assert!(peak < 0.0003, "{rate} {from}: {peak}");
+        }
+    }
+}
+
+#[test]
+fn a_crossover_pulse_can_return_to_the_previous_capture_clock() {
+    for (name, indices, limit) in [
+        ("BezEQ", &[1, 3][..], 0.0001),
+        ("BezEQ2", &[1, 3], 0.003),
+        ("BezEQ3", &[4, 5, 6, 7], 0.0001),
+        ("BezEQ4", &[4, 5, 6, 7], 0.0001),
+    ] {
+        for &index in indices {
+            for rate in [44_100., 48_000., 96_000.] {
+                for from in [0., 1.] {
+                    let [_, _, peak] = pulse(name, index, rate, from, true);
+                    assert!(peak < limit, "{name} {index} {rate} {from}: {peak}");
+                }
             }
         }
     }

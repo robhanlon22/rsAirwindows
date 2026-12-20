@@ -90,7 +90,7 @@ impl Kernel<7> for State {
         let random = 0.04 + 0.11 / ips.sqrt();
         for (l, r) in left.iter_mut().zip(right) {
             let [input_gain, output_gain, depth, noise] = self.controls.follow(targets, rate);
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let delayed = self.flutter.read(input, depth, scale, self.noise.left);
             let driven = self.oxide.process(delayed, input_gain, &response);
             let blur =

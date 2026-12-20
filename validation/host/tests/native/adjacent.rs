@@ -237,3 +237,17 @@ fn one_frame_extreme_edits_do_not_kick_the_detector_or_gate() {
         }
     }
 }
+
+#[test]
+fn reducer_bypass_matches_the_quiet_end_of_the_live_clock() {
+    for rate in [44_100., 48_000., 96_000.] {
+        for split in [false, true] {
+            for (name, slot) in [("DeRez4", 0), ("DeRez4", 2), ("DeRez5", 4)] {
+                neighbor_at(name, slot, 0., f32::MIN_POSITIVE, split, rate);
+            }
+            for slot in [0, 1] {
+                neighbor_at("DeRez5", slot, 1., 1_f32.next_down(), split, rate);
+            }
+        }
+    }
+}

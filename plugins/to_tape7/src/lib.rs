@@ -54,7 +54,7 @@ impl Kernel<10> for State {
         let split = tape::Split::new(enc_freq, recording.bump, scale);
 
         for (left, right) in left.iter_mut().zip(right) {
-            let [l, r] = self.deck.noise.input(*left, *right);
+            let [l, r] = self.deck.noise.high_gain_input(*left, *right);
             let encoded = [
                 eq.encode(l, &mut self.left.encoder),
                 eq.encode(r, &mut self.right.encoder),

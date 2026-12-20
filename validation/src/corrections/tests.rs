@@ -249,12 +249,15 @@ fn compressor_edits_require_ordered_markers() {
 #[test]
 fn gain_and_word_size_corrections_touch_only_the_affected_method() {
     let single = "double drySampleL = inputSampleL;\nif (inputgain != 1.0)";
-    let mut source = paths("Tape", single, single);
+    let method =
+        format!("inputSampleL = fpdL * 1.18e-17;\ninputSampleR = fpdR * 1.18e-17;\n{single}");
+    let mut source = paths("Tape", &method, &method);
     apply_corrections("Tape", &mut source).expect("both Tape methods are present");
     let (_, updated, original) = vst_methods("Tape", &source).expect("distinct methods");
     assert!(updated.contains("if (inputgain < 1.0)"));
     assert!(updated.contains("if (inputgain > 1.0)"));
     assert!(original.contains(single));
+    assert_eq!(source.matches("1.18e-37;").count(), 4);
 
     let original = "iirAmount += fabs(tight);";
     let mut single = original.to_owned();
@@ -633,10 +636,11 @@ fn mono_tape_keeps_the_drive_before_emphasis() {
         "iir{phase}L = (iir{phase}L * (1.0 - iir{phase}Freq)) + (inputSampleL * iir{phase}Freq);"
     )).join("\n");
     let original = format!(
-        "{emphasis}\n{windows}\nfabs(lastDarkL-inputSampleL)*0.12*overallscale\n{head}\n{drive}\n//begin Left\n\t\t{drive}"
+        "inputSampleL = fpdL * 1.18e-17;\n{emphasis}\n{windows}\nfabs(lastDarkL-inputSampleL)*0.12*overallscale\n{head}\n{drive}\n//begin Left\n\t\t{drive}"
     );
     let mut corrected = original.clone();
     correct_au("ToTape9Mono", &mut corrected).expect("duplicate gain");
+    assert!(corrected.contains("inputSampleL = fpdL * 1.18e-37;"));
     assert!(corrected.ends_with(&format!("{drive}\n//begin Left")));
     assert_eq!(corrected.matches("moveHead(hdb").count(), 2);
     assert!(!corrected.contains("hdb_sR"));
@@ -874,6 +878,21 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
             .map(|&(marker, _)| marker)
             .collect::<Vec<_>>()
             .join("\n");
+        if name == "BezEQ2" {
+            method.insert_str(0, "bezA[bez_cycle] += derezA; double midR = CBAR;\nbezB[bez_cycle] += derezB; double bassR = CBAR;\n");
+            for marker in [
+                "bezA[bez_cycle]",
+                "bezB[bez_cycle]",
+                "double midR",
+                "double bassR",
+            ] {
+                let partial = method.replacen(marker, "missing", 1);
+                let mut broken = paths(name, &method, &partial);
+                let original = broken.clone();
+                assert!(apply_corrections(name, &mut broken).is_err());
+                assert_eq!(broken, original);
+            }
+        }
         if name == "ADClip8" {
             method.insert_str(0, "double overshootL = 0.0;");
         }

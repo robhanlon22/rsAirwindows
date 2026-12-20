@@ -41,7 +41,7 @@ impl Kernel<7> for State {
             pad += 0.005;
         }
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*left_sample, *right_sample);
+            let dry = self.noise.high_gain_input(*left_sample, *right_sample);
             let processed = std::array::from_fn(|ch| {
                 let mut x = dry[ch];
                 x += tape::log_highs(x, &mut self.encoders[ch], enc_freq) * encode;

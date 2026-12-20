@@ -17,7 +17,7 @@ pub const SINE_LIMIT: f64 = 1.57079633;
 
 /// Track four successive differences of the signal removed by a nonlinear
 /// stage. The higher orders compensate the shaped signal at sharp edges.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Compensation {
     differences: [f64; 4],
 }

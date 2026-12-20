@@ -61,7 +61,7 @@ impl Kernel<3> for State {
     ) {
         let tuning = Tuning::design(params.map(f64::from), 1.22);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let output = std::array::from_fn(|ch| self.channels[ch].process(input[ch], tuning));
             [*l, *r] = self.noise.output(output, precision);
         }

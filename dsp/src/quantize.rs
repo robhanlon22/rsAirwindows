@@ -112,11 +112,13 @@ pub trait Rounding: Default + Send {
 /// Stereo word-length reducers that choose codes without random dither.
 #[derive(Debug, Default)]
 pub struct Quantized<R> {
-    resolution: Resolution,
-    channels: [R; 2],
+    resolution: crate::ramp::Switch,
+    // Codes, slopes and histogram errors belong to their own grid.
+    // Only a word change under intentional loss needs both histories.
+    channels: [Option<[R; 2]>; 2],
 }
 
-impl<R> Quantized<R> {
+impl<R: Default> Quantized<R> {
     #[inline]
     pub fn process(
         &mut self,
@@ -124,9 +126,10 @@ impl<R> Quantized<R> {
         right: &mut [f64],
         round: impl Fn(&mut R, f64) -> f64,
     ) {
+        let [a, b] = self.channels[0].get_or_insert_with(Default::default);
         for (l, r) in left.iter_mut().zip(right) {
-            *l = round(&mut self.channels[0], noise::flush_tiny(*l));
-            *r = round(&mut self.channels[1], noise::flush_tiny(*r));
+            *l = round(a, noise::flush_tiny(*l));
+            *r = round(b, noise::flush_tiny(*r));
         }
     }
 
@@ -139,13 +142,38 @@ impl<R> Quantized<R> {
         [word, loss]: [f32; 2],
         round: impl Fn(&mut R, f64, Scale) -> f64,
     ) {
-        let mut steps = self.resolution.steps(word, loss, rate);
+        let high = noise::RESOLUTIONS.index(word) == 1;
+        let factor = (1. - f64::from(loss)).powf(6.);
+        let scales = [CD, HD].map(|steps| Scale::from_steps(steps * factor));
+        if loss == 0. {
+            // A mastering word length must take effect on the first
+            // sample. Never mix fractional codes into a clean export.
+            self.resolution = Default::default();
+        }
         for (l, r) in left.iter_mut().zip(right) {
-            let scale = steps();
+            let mix = self.resolution.advance(high, rate);
             let a = noise::flush_tiny(*l);
             let b = noise::flush_tiny(*r);
-            *l = round(&mut self.channels[0], a, scale);
-            *r = round(&mut self.channels[1], b, scale);
+            let render = |bank: &mut Option<[R; 2]>, scale| {
+                let [left, right] = bank.get_or_insert_with(Default::default);
+                [round(left, a, scale), round(right, b, scale)]
+            };
+            let [cd, hd] = &mut self.channels;
+            [*l, *r] = if mix == 0. {
+                *hd = None;
+                render(cd, scales[0])
+            } else if mix == 1. {
+                *cd = None;
+                render(hd, scales[1])
+            } else {
+                // Interpolating the divisor itself would wipe Dark's
+                // slope on every sample, including the first reversal.
+                crate::math::mix(
+                    render(cd, scales[0]),
+                    render(hd, scales[1]),
+                    crate::math::smoothstep(mix),
+                )
+            };
         }
     }
 }

@@ -127,7 +127,7 @@ impl Kernel<2> for State {
             path.tune(scale);
         }
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let dry = if gain < 1.0 {
                 input.map(|x| x * gain)
             } else {

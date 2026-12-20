@@ -145,7 +145,7 @@ impl Kernel<8> for State {
         let distance = f64::from(1.0 - distance).powf(scale + 1.0) as f32;
         for (l, r) in left.iter_mut().zip(right) {
             let admitted = [*l, *r].map(noise::float_history_sample);
-            let dry = self.noise.input(admitted[0], admitted[1]);
+            let dry = self.noise.high_gain_input(admitted[0], admitted[1]);
             if let Some(input) = self.clock.accumulate(dry, step) {
                 let mono = (input[0] + input[1]) * 0.5;
                 let [input] = self.pre.process([mono], lengths, bypass_pre);

@@ -9,13 +9,17 @@ use metadata::MODES;
 type Clocked = channel::Clocked<State, 2>;
 airwindows_dsp::plugin!(stereo,airwindows_dsp::ramp::Continuous<Clocked,2,0b10>,metadata::METADATA);
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct State {
     noise: noise::Stereo,
     bank: usize,
     bass: [[f64; 2]; 2],
     previous: [f64; 2],
     error: [[f64; 2]; 2],
+}
+
+impl airwindows_dsp::filters::menu::Select for State {
+    const MODES: airwindows_dsp::Menu = MODES;
 }
 
 impl Kernel<2> for State {

@@ -51,7 +51,8 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     }
     // The selected loss control runs the reference one sample at a
     // time. Leave both endpoints and the unaltered word lengths exact.
-    if custom_resolution(name) {
+    let separate = matches!(name, "Dark" | "Beam" | "NotJustAnotherDither");
+    if custom_resolution(name) && !separate {
         replace(
             name,
             source,
@@ -64,10 +65,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 scaleFactor=float(32768.*exp2(bits)*pow(1.0-derez,6));
             }",
         )?;
-        if !matches!(
-            name,
-            "Dark" | "Beam" | "NotJustAnotherDither" | "RawGlitters" | "RawTimbers"
-        ) {
+        if !matches!(name, "RawGlitters" | "RawTimbers") {
             return Ok(());
         }
     }
@@ -200,6 +198,78 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             )?;
         }
     }
+    if separate {
+        word_histories(name, source)?;
+    }
+    Ok(())
+}
+
+// Use the original scale and rounding code for each resolution. There
+// is no random dither in these three processors. Only run the second
+// bank while intentionally degrading the word length during a switch.
+fn word_histories(name: &str, source: &mut String) -> io::Result<()> {
+    let begin = unique_offset(name, source, "float scaleFactor;")?;
+    let open = unique_offset(name, source, "while (--sampleFrames >= 0)")?;
+    let tick = unique_offset(name, source, "double inputSampleL = *in1;")?;
+    let output = unique_offset(name, source, "*out1 = inputSampleL;")?;
+    let close = "*out2 = inputSampleR;";
+    let end = unique_offset(name, source, close)? + close.len();
+    let mut scale = source
+        .get(begin..open)
+        .ok_or_else(|| super::source_changed(name, "word scale"))?
+        .to_owned();
+    let loss = if name == "Beam" {
+        "float derez = C;"
+    } else {
+        "float derez = B;"
+    };
+    replace(name, &mut scale, loss, 1, "")?;
+    let (fields, bind) = if name == "NotJustAnotherDither" {
+        replace(name, &mut scale, "static Draws njL,njR;", 1, "")?;
+        (
+            "double left[13]={1000,301,176,125,97,79,67,58,51,46,1000};
+          double right[13]={1000,301,176,125,97,79,67,58,51,46,1000};
+          double a=0.,b=0.; Draws l,r;",
+            "auto& [bynL,bynR,noiseShapingL,noiseShapingR,njL,njR]=bank;",
+        )
+    } else {
+        (
+            "float left[100]{},right[100]{},scale=0.f; unsigned a=0,b=0;",
+            "auto& [lastSampleL,lastSampleR,previousScale,idleL,idleR]=bank;",
+        )
+    };
+    let original = source
+        .get(tick..output)
+        .ok_or_else(|| super::source_changed(name, "word rounding"))?;
+    source.replace_range(
+        begin..end,
+        &format!(
+            r"struct Codes {{ {fields} }};
+        static Codes cd,hd;
+        static BypassFade word;
+        {loss}
+        if(derez==0.) word.value=highres;
+        while (--sampleFrames >= 0) {{
+            double mix=word.follow(highres,getSampleRate());
+            auto l=fpdL,r=fpdR;
+            auto roundGrid=[&](bool highres,Codes& bank){{
+                fpdL=l; fpdR=r;
+                {bind}
+                {scale}
+                {original}
+                return std::array<double,2>{{inputSampleL,inputSampleR}};
+            }};
+            std::array<double,2> result;
+            if (mix==0.) {{ hd=Codes{{}}; result=roundGrid(false,cd); }}
+            else if (mix==1.) {{ cd=Codes{{}}; result=roundGrid(true,hd); }}
+            else {{
+                const auto a=roundGrid(false,cd), b=roundGrid(true,hd);
+                const double x=mix*mix*(3.-2.*mix);
+                for(int i=0;i<2;++i) result[i]=a[i]*(1.-x)+b[i]*x;
+            }}
+            *out1=result[0]; *out2=result[1];"
+        ),
+    );
     Ok(())
 }
 

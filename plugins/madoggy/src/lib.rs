@@ -110,6 +110,7 @@ struct Channel {
     line: Coupling,
     trim: Capacitor,
     muted: SilentFrames,
+    quiet: SilentFrames,
     drive: Oversampler,
     insert: Coupling,
 }
@@ -119,10 +120,27 @@ impl Channel {
         // Leave short trim rides and the circuit under signal alone. Once
         // the digital mute has settled in silence, drain the hidden charge
         // over 10 ms. Otherwise a later 40 dB boost amplifies the old bias.
-        if self.muted.advance_at(bleed != 1. && x.abs() < 1e-12, hold) > 0 {
+        let age = self
+            .quiet
+            .advance_at(x.abs() < airwindows_dsp::noise::DENORMAL_THRESHOLD, hold);
+        let desk_bleed = if self.muted.advance_at(bleed != 1. && x.abs() < 1e-12, hold) > 0 {
             self.line.bass *= bleed;
-            self.line.capacitor.0 *= bleed;
-            self.trim.0 *= bleed;
+            bleed
+        } else if age > 0 {
+            // The line input and 470 µF trim also carry voltage when
+            // Mackity is selected. Retire the hidden desk path after the
+            // normal quiet hold. In 1202 mode allow two more line RCs,
+            // then ease in the discharge over the following time constant.
+            let dt = hold.step() / 44_100.;
+            let cycles = age as f64 * dt / (LINE * 22e-6);
+            let amount = 1. - blend * (1. - math::smoothstep(cycles - 2.));
+            1. - amount * 100. * dt
+        } else {
+            1.
+        };
+        if desk_bleed != 1. {
+            self.line.capacitor.0 *= desk_bleed;
+            self.trim.0 *= desk_bleed;
         }
         // Bound the voltage admitted to the model before the slow capacitors.
         let (original, line) = self.line.split(x.clamp(-32., 32.));
@@ -302,6 +320,38 @@ mod tests {
                 effect.process(RATE, &params, &mut l, &mut r);
                 let peak = l.into_iter().chain(r).map(f64::abs).fold(0., f64::max);
                 assert!(peak < 1e-5, "{stage}, circuit {circuit}, peak {peak}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_late_boost_cannot_recover_charge_from_a_silent_input() {
+        for rate in [44_100., 192_000.] {
+            for circuit in [0., 1.] {
+                let mut effect = (DESCRIPTOR.create)();
+                let mut p = [0.1, 1., 2. / 3., circuit];
+                let n = (0.025 * rate) as usize;
+                let mut l: Vec<_> = (0..n)
+                    .map(|i| 0.25 * (TAU * i as f64 * 97. / rate).sin())
+                    .collect();
+                let mut r = l.clone();
+                effect.process(rate, &p, &mut l, &mut r);
+                // Leave the trim open and keep the right input live.
+                let live: [f64; 256] =
+                    std::array::from_fn(|i| if i % 32 < 16 { 0.01 } else { -0.01 });
+                for _ in 0..(rate * 2.) as usize / 256 {
+                    let mut other = live;
+                    effect.process(rate, &p, &mut [0.; 256], &mut other);
+                }
+                p[0] = 1.;
+                p[3] = 1.;
+                for _ in 0..n.div_ceil(256) {
+                    let mut quiet = [0.; 256];
+                    let mut other = live;
+                    effect.process(rate, &p, &mut quiet, &mut other);
+                    assert!(quiet.iter().all(|v| v.abs() < 1e-7), "{rate}, {circuit}");
+                    assert!(other.iter().any(|v| v.abs() > 0.001));
+                }
             }
         }
     }

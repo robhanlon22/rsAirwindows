@@ -24,6 +24,34 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         super::dynamics_rates::chase(name, source, 44100)?;
         return purest_drive(name, source);
     }
+    if matches!(name, "C5RawChannel" | "C5RawBuss") {
+        let role = if name == "C5RawBuss" {
+            "Buss"
+        } else {
+            "Channel"
+        };
+        for ch in ['L', 'R'] {
+            let stored = format!("lastFX{role}{ch}");
+            let marker = format!("if ({stored} < -1.0) {stored} = -1.0;");
+            replace(
+                name,
+                source,
+                &marker,
+                1,
+                &format!(
+                    r"{marker}
+                if (fabs(lastSample{role}{ch}) >= 0x1p-15) quiet{ch} = 0;
+                else if (quiet{ch} < 2048) ++quiet{ch};
+                else {{
+                    const double direct=-lastSample{role}{ch};
+                    {stored}=direct+({stored}-direct)*(127./128.);
+                    if(fabs({stored})<1.18e-23){stored}=0.;
+                }}"
+                ),
+            )?;
+        }
+        return Ok(());
+    }
     if name == "ShortBuss" {
         return short_buss(name, source);
     }

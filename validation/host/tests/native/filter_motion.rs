@@ -186,3 +186,109 @@ fn strip_cutoff_limits_and_cabinet_windows_join_their_neighbours() {
         }
     }
 }
+
+/// Equal band gains cancel the residuals without clearing the hidden poles.
+/// Tilting the EQ later used to expose a full-scale transient in silence.
+#[test]
+fn deluxe_tilt_cannot_revive_a_silent_channel() {
+    use super::{find, load};
+    use airwindows_host::{MAX_FRAMES, Vst3};
+
+    for name in ["PointyDeluxe2", "PunchyDeluxe2"] {
+        let mut fx = load(find(name));
+        for rate in [44_100., 48_000., 96_000., 192_000.] {
+            for process in [Vst3::process, Vst3::process_f32] {
+                for (side, gap) in [(0, 0.22), (1, 0.1)] {
+                    fx.reset();
+                    let burst = (rate * 1024. / 44_100.) as usize;
+                    let warm = burst + (rate * gap) as usize;
+                    let mut lanes = [vec![0.125; warm + burst], vec![0.125; warm + burst]];
+                    lanes[side][..burst].fill(0.25);
+                    lanes[side][burst..].fill(0.);
+                    let [left, right] = &mut lanes;
+                    let mut tilt = [1.; 10];
+                    tilt[0] = 0.;
+                    for (p, span) in [([0.5; 10], 0..warm), (tilt, warm..warm + burst)] {
+                        for (l, r) in left[span.clone()]
+                            .chunks_mut(MAX_FRAMES)
+                            .zip(right[span].chunks_mut(MAX_FRAMES))
+                        {
+                            process(&mut fx, rate, &p, l, r);
+                        }
+                    }
+                    assert!(lanes[1 - side][warm..].iter().any(|v| v.abs() > 0.01));
+                    for sample in &lanes[side][warm - 128..] {
+                        assert!(
+                            sample.abs() < 1e-6,
+                            "{name} at {rate} Hz, lane {side}: {sample}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A coincident zero crossing must not splice a new frequency or Q
+/// directly into the stored history. Measure through converter latency.
+#[test]
+fn a_one_frame_filter_edit_at_note_off_keeps_the_tail() {
+    use super::{find, load};
+    use airwindows_host::{MAX_FRAMES, Vst3};
+    use std::f64::consts::TAU;
+    for name in [
+        "Biquad",
+        "BiquadDouble",
+        "BiquadTriple",
+        "BiquadStereo",
+        "BiquadOneHalf",
+    ] {
+        let d = find(name);
+        let mut fx = load(d);
+        let p: Vec<_> = d.params.iter().map(|v| v.default).collect();
+        for process in [Vst3::process, Vst3::process_f32] {
+            for rate in [44_100., 48_000., 96_000., 192_000.] {
+                let lag = d.latency_at(rate) as usize;
+                let warm = 2 * lag + (rate * 0.019) as usize;
+                let mut render = |slot: usize, value: f32| {
+                    fx.reset();
+                    let (mut l, mut r): (Vec<_>, Vec<_>) = (0..warm)
+                        .map(|j| {
+                            let w = TAU * (j as f64 - warm as f64) / rate;
+                            (
+                                0.22 * (137. * w).sin()
+                                    + 0.18 * (1597. * w).cos()
+                                    + 0.13 * (4171. * w).cos(),
+                                -0.28 * (619. * w).cos() + 0.11 * (10347. * w).sin(),
+                            )
+                        })
+                        .unzip();
+                    for (x, y) in l.chunks_mut(MAX_FRAMES).zip(r.chunks_mut(MAX_FRAMES)) {
+                        process(&mut fx, rate, &p, x, y);
+                    }
+                    let mut edit = p.clone();
+                    edit[slot] = value;
+                    let mut x = vec![0.; lag + 1024];
+                    let mut y = x.clone();
+                    process(&mut fx, rate, &edit, &mut x[..1], &mut y[..1]);
+                    for (a, b) in x[1..].chunks_mut(31).zip(y[1..].chunks_mut(31)) {
+                        process(&mut fx, rate, &p, a, b);
+                    }
+                    x.extend(y);
+                    x
+                };
+                let held = render(1, p[1]);
+                for slot in [1, 2] {
+                    for to in [0., 1.] {
+                        for (i, (x, y)) in held.iter().zip(render(slot, to)).enumerate() {
+                            assert!(
+                                (x - y).abs() < 0.004,
+                                "{name} at {rate} Hz, slot {slot} to {to}, sample {i}: {x} vs {y}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

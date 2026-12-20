@@ -209,6 +209,13 @@ impl Switch {
         self.toward(f64::from(on), rate)
     }
 
+    /// Keep the outgoing clock running until its contribution has
+    /// fallen to the requested level.
+    #[inline]
+    pub(crate) fn fading_out(&self, target: f64) -> bool {
+        self.0.is_some_and(|level| target < level)
+    }
+
     /// Limit a partial engagement to the same slope as a full switch.
     #[inline]
     pub fn toward(&mut self, target: f64, rate: f64) -> f64 {

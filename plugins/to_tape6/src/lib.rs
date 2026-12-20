@@ -144,7 +144,7 @@ impl Kernel<6> for State {
         };
         let motion = tape::LinkedSettings::new(flutter, 1.);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let input = self
                 .transport
                 .process(dry.map(|x| x * trim), self.noise.left, &motion);

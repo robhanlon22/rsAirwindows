@@ -665,9 +665,13 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         | "ToTape5"
         | "XBandpass"
         | "RingModulator" => &[QUIET_LEFT, QUIET_RIGHT],
-        "Dynamics3Mono" | "ConsoleX3Mono" => &[(
+        "Dynamics3Mono" | "ConsoleX3Mono" | "ToTape7Mono" | "ToTape8Mono" => &[(
             "inputSampleL = fpd * 1.18e-17;",
             "inputSampleL = fpd * 1.18e-37;",
+        )],
+        "ToTape9Mono" => &[(
+            "inputSampleL = fpdL * 1.18e-17;",
+            "inputSampleL = fpdL * 1.18e-37;",
         )],
         "Pop3Mono" => &[(
             "inputSample = fpd * 1.18e-17;",
@@ -733,6 +737,46 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         | "ZLowpass2"
         | "ZNotch2"
         | "LRConvolve3"
+        | "Dubly"
+        | "Dubly2"
+        | "Dubly3"
+        | "IronOxide5"
+        | "IronOxideClassic"
+        | "IronOxideClassic2"
+        | "ToTape6"
+        | "ToTape7"
+        | "ToTape8"
+        | "ToTape9"
+        | "ADClip7"
+        | "ADClip8"
+        | "Fracture2"
+        | "Tape"
+        | "FromTape"
+        | "Dattorro"
+        | "Donut"
+        | "Suzan"
+        | "VerbSixes"
+        | "kBeyond"
+        | "kCathedral4"
+        | "kAlienSpaceship"
+        | "kStation"
+        | "kCathedral5"
+        | "kGuitarHall2"
+        | "VerbSevens"
+        | "VerbThic"
+        | "VerbTiny"
+        | "ClearCoat"
+        | "CloudCoat"
+        | "kCosmos"
+        | "kCyberCity"
+        | "kRockstar"
+        | "kRockstar2"
+        | "kWoodRoom"
+        | "Ultralight"
+        | "Ultralight2"
+        | "Ultralight3"
+        | "Infinity"
+        | "Infinity2"
         | "BigAmp"
         | "FireAmp"
         | "GrindAmp"
@@ -1049,7 +1093,7 @@ fn quantization(name: &str) -> &'static [Edit] {
               static MenuFade fade;
               double mix=amount.follow(blend,int(getSampleRate()*.002));
               auto beforeL=fpdL, beforeR=fpdR;
-              auto output=fade.render(floatOffset,getSampleRate(),[&](int bits) {
+              auto output=fade.render<true>(floatOffset,getSampleRate(),[&](int bits) {
                   fpdL=beforeL; fpdR=beforeR;
                   const double offset=bits==floatOffset?gain:std::ldexp(1.,bits);
                   const double gain=offset, blend=mix;

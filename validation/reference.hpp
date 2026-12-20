@@ -137,7 +137,7 @@ using SettingFade = SettingBlend<int>;
 
 // The two copies share their source sample. A third setting waits
 // until one voice is free, and a reversal preserves the original clock.
-template<class Key,class State> struct CapturePair {
+template<class Key,class State,bool Ease=false> struct CapturePair {
     SettingFade choice;
     Key keys[2]{};
     State voices[2]{};
@@ -153,8 +153,10 @@ template<class Key,class State> struct CapturePair {
         auto result=run(keys[choice.a],voices[choice.a]);
         if(choice.a!=choice.b) {
             auto next=run(keys[choice.b],voices[choice.b]);
+            const double x=choice.mix;
+            const double weight=Ease ? x*x*(3.-2.*x) : x;
             for(int i=0;i<2;++i)
-                result[i]=result[i]*(1.-choice.mix)+next[i]*choice.mix;
+                result[i]=result[i]*(1.-weight)+next[i]*weight;
         }
         return result;
     }
@@ -478,10 +480,17 @@ struct MenuFade {
     Frame blend(Frame x,Frame y) const {
         return {x[0]*(1.-mix)+y[0]*mix, x[1]*(1.-mix)+y[1]*mix};
     }
-    template<class F> Frame render(int request,double rate,F run) {
+    template<bool soften=false,class F> Frame render(int request,double rate,F run) {
         advance(request,rate);
         auto a=run(from);
-        return from==to ? a : blend(a,run(to));
+        if(from==to) return a;
+        if constexpr(soften) {
+            auto ease=[](double x){ return x*x*(3.-2.*x); };
+            auto b=run(to);
+            const double weight=ease(ease(mix));
+            return {a[0]*(1.-weight)+b[0]*weight,a[1]*(1.-weight)+b[1]*weight};
+        }
+        return blend(a,run(to));
     }
 };
 
@@ -1864,8 +1873,9 @@ struct DesignClock : ParallelCorrection<37> {
     bool tankStarted{};
     ControlRamp liveHost, liveDesign;
     Frame openReduction(double l,double r,const Settings &p,ControlRamp &gain,double hz){
-        bool dry=p[0]==1. && p[1]==1. && 4.*(1.-p[3]*p[3])<=1. && p[4]==0.;
-        double g=gain.follow(dry?p[5]:0.,int(0.002*hz));
+        const double capture=consoleEngagement(1.-fmin(p[0],p[1]));
+        const double through=4.*(1.-p[3]*p[3])<=1. ? 1.-consoleEngagement(p[4]) : 0.;
+        double g=gain.follow((1.-capture)*through*p[5],int(0.002*hz));
         return {l*g,r*g};
     }
     ControlRamp roomWet,roomDry;
@@ -2827,10 +2837,13 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
     if (design && DesignClock::region(effect)) mask=1u<<4;
     const bool classic=effect=="Biquad" || effect=="BiquadStereo" || effect=="BiquadDouble" ||
         effect=="BiquadTriple" || effect=="BiquadOneHalf";
+    const bool stacked=effect=="BiquadDouble" || effect=="BiquadTriple";
+    int classicMode=-1;
     const double duration=effect=="Suzan" ? .000625 :
-        (effect=="BiquadOneHalf" || effect=="BiquadNonLin") ? .004 :
+        (stacked || effect=="BiquadOneHalf" || effect=="BiquadNonLin" || effect=="Donut") ? .004 :
         (effect=="Loud"||effect=="MultiBandDistortion")?0.002:0.001;
-    const bool paired=effect=="OneCornerClip" || effect=="MultiBandDistortion" ||
+    const bool paired=effect=="BezEQ" || effect=="BezEQ2" || effect=="BezEQ3" || effect=="BezEQ4" ||
+        effect=="OneCornerClip" || effect=="MultiBandDistortion" ||
         effect=="ConsoleHChannel" || effect=="ConsoleHBuss" || effect=="ConsoleHPre" ||
         effect=="ConsoleXChannel" || effect=="ConsoleXBuss" || effect=="ConsoleXPre" ||
         effect=="ConsoleX2Channel" || effect=="ConsoleX2Buss" || effect=="ConsoleX2Pre" ||
@@ -2846,7 +2859,7 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
     const uint64_t reversible=effect=="CStrip" ? 2432 : effect=="CStrip2" ? 704 :
         effect=="EQ" ? 136 : effect=="Capacitor" ? 7 :
         effect=="RingModulator" || effect=="RingModulatorMono" ||
-        effect=="Vibrato" || effect=="Suzan" || effect=="Dattorro" ? mask :
+        effect=="Vibrato" || effect=="Suzan" || effect=="Dattorro" || effect=="Donut" ? mask :
         classic || effect=="BiquadNonLin" ? 30 : effect=="Biquad2" ? 2 :
         effect=="BeziComp" || effect=="BeziCompMono" ? 2 :
         effect=="Dynamics3" || effect=="Dynamics3Mono" || effect=="PowerSag" || effect=="BlockParty" ? 1 :
@@ -2922,16 +2935,30 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
                     if constexpr (count==5) {
                         if (!design && DesignClock::region(effect)) clock.regionEndpoint(targets);
                     }
+                    uint64_t classicProjected=0;
                     if constexpr (count==4) {
                         if (classic && frames) {
+                            const int mode=effect=="BiquadStereo" ? int(std::round(float(1.+3.*targets[0]))) :
+                                int(ceil(3.999*targets[0]+0.00001));
+                            const bool changed=classicMode!=mode;
+                            classicMode=mode;
                             const double x=fmax(fabs(src[0][0]),fabs(src[1][0]))*32768.;
                             if(x<1.) for(int j : {1,2}) {
                                 const double t=targets[j],live=x*x*(3.-2.*x);
                                 auto &r=ramps[j];
-                                if(r.first.loaded && r.first.target!=t) {
-                                    r.retrace(t);
-                                    for(auto *stage : {&r.first,&r.second})
-                                        if(stage->current!=t) stage->follow(t+(stage->current-t)*live,0);
+                                if(!r.first.loaded || r.first.target==t) continue;
+                                if(!changed && !(stacked && mode==2 && j==2 && t>r.first.target)) continue;
+                                r.retrace(t);
+                                classicProjected|=1u<<j;
+                                for(auto *stage : {&r.first,&r.second}) {
+                                    const double v=stage->current;
+                                    double next=t+(v-t)*live;
+                                    if(!changed) {
+                                        const double response=.01+29.99*v*v*v;
+                                        const double step=fmin(t,cbrt(.99/29.99))-v;
+                                        next=v+std::clamp(step,0.,v*response/32.)*(1.-live);
+                                    }
+                                    if(v!=next) stage->follow(next,0);
                                 }
                             }
                         }
@@ -2996,11 +3023,12 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
                         }
                         for (uint32_t j = 0; j < count; ++j) {
                             if (mask & (uint64_t(1) << j)) {
-                                if((reversible & ~quiet) & (uint64_t(1)<<j)) ramps[j].retrace(current[j]);
+                                if((reversible & ~quiet & ~classicProjected) & (uint64_t(1)<<j)) ramps[j].retrace(current[j]);
                                 current[j]=float(ramps[j].follow(current[j], 2 * int(rate * duration)));
                                 if constexpr (count>0) if (!design) plugin->setParameter(j,current[j]);
                             }
                         }
+                        classicProjected=0;
                         Sample *a[] = {src[0] + i, src[1] + i};
                         Sample *b[] = {dst[0] + i, dst[1] + i};
                         if constexpr (count==1) {

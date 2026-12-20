@@ -93,6 +93,33 @@ impl<const N: usize, const STAGES: usize> Stack<N, STAGES> {
         self.skipped.fill([0; 2]);
     }
 
+    /// The fixed Deluxe2 banks can cancel completely at neutral settings
+    /// while their slowest residual poles still hold signal. Preserve the
+    /// first 2048 design frames, then discharge both pole coordinates per
+    /// silent channel. Ramp in the damping over 64 frames for audible
+    /// tails. A faster release than the bypassed banks is needed because
+    /// these histories keep driving up to 14 active nonlinear stages.
+    /// Both models run on their 44.1 kHz design grid. Call instead of
+    /// [`Self::prepare`] on fixed-depth banks.
+    #[inline]
+    pub fn discharge(&mut self, input: [f64; 2]) {
+        for (ch, x) in input.into_iter().enumerate() {
+            let age = self.silence[ch].advance(x);
+            if (1..=1536).contains(&age) {
+                let gain = if age == 1536 {
+                    0.
+                } else {
+                    1. - age.min(64) as f64 / 2048.
+                };
+                for stage in &mut self.stages {
+                    for band in stage {
+                        band[ch].attenuate(gain);
+                    }
+                }
+            }
+        }
+    }
+
     /// Models with variable depth call this once per block,
     /// including blocks with zero stages. Retire any associated shaper state
     /// at the same time as the band histories. Return the silent frames
@@ -344,6 +371,26 @@ mod tests {
         assert_ne!(unchanged, 0.);
         assert_eq!(live, unchanged);
         assert!(quiet.abs() < live.abs() * 1e-8);
+    }
+
+    #[test]
+    fn fixed_stack_preserves_the_attack_and_live_lane_during_discharge() {
+        let mut stack = Stack::<1, 1>::default();
+        let mut comparison = Pole::default();
+        for frame in 0..=3584 {
+            let input = if frame == 0 { 0.25 } else { 0. };
+            stack.discharge([input, 0.25]);
+            let [quiet, live] = stack.equalize(0, [input; 2], &[0., 1.], 0.0005, 1.);
+            let unchanged = comparison.filter(input, 0.0005);
+            assert_eq!(live, unchanged);
+            if frame <= crate::stages::HISTORY_FRAMES {
+                assert_eq!(quiet, unchanged);
+            }
+            if frame == 3584 {
+                assert_ne!(live, 0.);
+                assert_eq!(quiet, 0.);
+            }
+        }
     }
 
     #[test]

@@ -34,7 +34,7 @@ impl Interpolator {
     ) {
         let [left, right] = buffers;
         for (l, r) in left.iter_mut().zip(right) {
-            let frame = self.noise.input(*l, *r);
+            let frame = self.noise.high_gain_input(*l, *r);
             // History ages on the grid where the delay lengths were measured.
             self.frames = self.frames.wrapping_add(1);
             if let Some(input) = self.sampler.accumulate(frame, rate) {

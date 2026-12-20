@@ -81,7 +81,7 @@ impl Kernel<3> for State {
         let response = tape::OxideResponse::new(ips, ips, scale);
         for (l, r) in left.iter_mut().zip(right) {
             let [input, output] = self.controls.follow([input, output], sample_rate);
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let bank = &mut self.banks[self.active];
             let mut frame = bank.highpass(dry, &response);
             if filtered {

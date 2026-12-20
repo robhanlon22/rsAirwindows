@@ -7,7 +7,7 @@ use airwindows_dsp::{Kernel, Precision, math};
 
 airwindows_dsp::plugin!(
     stereo,
-    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Calibrated<State, 8>, 8, 0b00001111>,
+    airwindows_dsp::ramp::Retraced<airwindows_dsp::resample::Calibrated<State, 8>, 8, 0b00001111>,
     metadata::METADATA
 );
 

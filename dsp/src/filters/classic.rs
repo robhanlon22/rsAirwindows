@@ -7,8 +7,12 @@ use crate::{Kernel, Precision, biquad, noise};
 /// relative to Nyquist. Keep them together. In high-pass and notch modes
 /// only the correction is bandwidth limited. The through signal remains
 /// at the host rate. Interleaving reflects the response at 11.025 kHz.
-pub type Classic<T, const MIRROR: bool = false> =
-    crate::ramp::Continuous<super::menu::Split<T, 4, Through<MIRROR>>, 4, 0b1110, ResponseChange>;
+pub type Classic<T, const MIRROR: bool = false, R = ResponseChange> =
+    crate::ramp::Continuous<super::menu::Split<T, 4, Through<MIRROR>>, 4, 0b1110, R>;
+
+/// More time per step in a resonant cascade limits the combined change
+/// of gain across all sections near their shared center frequency.
+pub type Cascaded<const N: usize> = Classic<Cascade<N>, false, ResponseChange<4, Cascade<N>, true>>;
 
 pub type HalfRate = crate::ramp::Continuous<
     super::menu::Split<Interleaved, 4, Through<true>>,
@@ -24,16 +28,22 @@ impl super::menu::Select for Interleaved {
     const MODES: crate::Menu = biquad::FILTER_TYPES;
 }
 
-/// Preserve the original transfer of a quiet tail. Sweeping the new
-/// response through intermediate frequencies first can drain its tail
-/// or drive a cascade at the old resonance during a Q rise. On live
-/// audio, including fast menu reversals, start at the audible response.
+/// Only a switch to a different response needs the quiet tail transferred
+/// at its final tuning. A zero crossing on a cutoff or Q edit alone must
+/// not skip the glide. Use the same menu boundaries as the audio path.
 #[derive(Debug, Default)]
-pub struct ResponseChange<const LENGTH: u32 = 1> {
+pub struct ResponseChange<const LENGTH: u32 = 1, T = Cascade<1>, const CASCADED: bool = false> {
+    selector: std::marker::PhantomData<T>,
     motion: crate::ramp::Reversible<{ u64::MAX }>,
     live: f64,
 }
-impl<const N: usize, const LENGTH: u32> crate::ramp::Retarget<N> for ResponseChange<LENGTH> {
+impl<
+    const N: usize,
+    const LENGTH: u32,
+    T: super::menu::Select + Default + Send,
+    const CASCADED: bool,
+> crate::ramp::Retarget<N> for ResponseChange<LENGTH, T, CASCADED>
+{
     const WATCH: u64 = 1;
     // Close to Nyquist one normalized cutoff step can move the
     // prewarped frequency by almost an octave. Allow more steps in
@@ -47,11 +57,25 @@ impl<const N: usize, const LENGTH: u32> crate::ramp::Retarget<N> for ResponseCha
     fn retarget(&mut self, gains: &mut crate::ramp::Gains<N>, old: &[f32; N], new: &[f32; N]) {
         self.motion.retarget(gains, old, new);
         if N == 4 && self.live < 1. {
-            for index in [1, 2] {
-                if old[index] != new[index] {
-                    let end = f64::from(new[index]);
-                    gains.remap(index, |v| end + (v - end) * self.live);
+            if T::MODES.index(old[0]) != T::MODES.index(new[0]) {
+                for index in [1, 2] {
+                    if old[index] != new[index] {
+                        let end = f64::from(new[index]);
+                        gains.remap(index, |v| end + (v - end) * self.live);
+                    }
                 }
+            } else if CASCADED && new[2] > old[2] && T::MODES.index(new[0]) == 1 {
+                // A high-pass tail starts with the direct path missing.
+                // Ease its stored charge into the Q increase, but never
+                // project into a resonant boost. Bound the advance to
+                // 1/32 of the current knob position, weighted by the
+                // old center gain Q. Strongly damped poles need less.
+                let q = f64::from(new[2]);
+                let unity = (0.99_f64 / 29.99).cbrt();
+                gains.remap(2, |v| {
+                    let response = 0.01 + 29.99 * v * v * v;
+                    v + (q.min(unity) - v).clamp(0., v * response / 32.) * (1. - self.live)
+                });
             }
         }
     }

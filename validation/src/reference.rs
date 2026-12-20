@@ -609,7 +609,8 @@ fn filter_adapter(name: &str, ty: String, count: &str, profile: Profile) -> Stri
         "Biquad" | "BiquadDouble" | "BiquadTriple" | "BiquadOneHalf" | "BiquadStereo"
         | "Biquad2" => 4,
         "BiquadNonLin" => 2,
-        "Channel9" | "UltrasonX" => 5,
+        "Channel4" | "Channel5" | "Channel6" | "Channel7" | "Channel8" => 3,
+        "Channel9" | "ChannelX" | "UltrasonX" => 5,
         "HypersonX" => 7,
         _ => return ty,
     };

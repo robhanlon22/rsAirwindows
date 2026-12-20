@@ -10,10 +10,13 @@ use airwindows_dsp::{
 };
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+// At maximum base frequency, a one-frame edit can retune the
+// alternating tail near Nyquist. Retrace it before the next cycle.
 type Effect = airwindows_dsp::ramp::Continuous<
     airwindows_dsp::resample::Serial<State, 7, 44100>,
     7,
-    0b1111111,
+    127,
+    airwindows_dsp::ramp::Reversible<127, 4000>,
 >;
 
 const MAX_FREQUENCY: f64 = 1.225;
@@ -83,7 +86,7 @@ impl Kernel<7> for State {
         };
         let tuning = Tuning::design([frequency, resonance, output], MAX_FREQUENCY);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let output = std::array::from_fn(|ch| {
                 self.channels[ch].detect(input[ch], &motion);
                 self.channels[ch].process(input[ch], tuning, &motion)

@@ -37,7 +37,7 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         for (l, r) in left.iter_mut().zip(right) {
-            let sample = self.noise.input(*l, *r);
+            let sample = self.noise.high_gain_input(*l, *r);
             let (change, level) = self.room.select(preset, sample_rate);
             if change {
                 self.feedback = Lines::default();

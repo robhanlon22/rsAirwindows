@@ -6,6 +6,7 @@ use std::io;
 
 pub(super) fn apply(name: &str, source: &mut String, suffix: &str) -> io::Result<()> {
     let bass = format!("bassis{suffix}");
+    let bass_knob = if name == "DeRez4" { "C" } else { "E" };
     let bright = format!("bright{suffix}");
     replace(name, source, "*4.0*overallscale;", 1, "*4.0;")?;
     replace(name, source, "= 0.99999999/span;", 2, "= 1./span;")?;
@@ -26,8 +27,10 @@ pub(super) fn apply(name: &str, source: &mut String, suffix: &str) -> io::Result
         static ControlRamp tone;
         const double speed={bass};
         static BypassFade selectBass;
-        const double mixBass=selectBass.follow(speed>0.,44100.);
-        const double {bass}=speed>0. ? tone.follow(speed,88) : mixBass>0. ? tone.current : 0.;
+        const double targetBass=consoleEngagement({bass_knob});
+        const bool retuneBass=targetBass>0. && targetBass>=selectBass.value;
+        const double mixBass=selectBass.follow(targetBass,44100.);
+        const double {bass}=retuneBass ? tone.follow(speed,88) : mixBass>0. ? tone.current : 0.;
         const double bassisTrim=1./(1.+{bass});
         static double pausedBass[bez_total][2];
         static bool savedBass=false;
@@ -159,8 +162,9 @@ fn capture(source: &mut String) -> io::Result<()> {
         r"static BypassFade gate;
         static double previousSpeed=0.;
         const double requested=Sderez;
-        const double open=gate.follow(requested>0.,44100.);
-        const double Sderez=requested>0. ? requested : previousSpeed;
+        const double target=consoleEngagement(A);
+        const double Sderez=target>0. && target>=gate.value ? requested : previousSpeed;
+        const double open=gate.follow(target,44100.);
         const double targetStrim=1./(1.+Sderez);",
     )?;
     replace(
@@ -217,14 +221,15 @@ fn adaptive(source: &mut String) -> io::Result<()> {
             r"
         static BypassFade gate;
         static double lastL=0.,lastR=0.,heldL=0.,heldR=0.,rateBefore=0.,trimBefore=0.;
-        bool active=applyDerez+trimDerez>0.;
+        const double targetMix=consoleEngagement(1.-fmin(A,B));
+        const bool active=targetMix>0.;
         static GainRamp interval,offset;
-        if(active) {{
+        if(active && targetMix>=gate.value) {{
             interval.retrace(applyDerez); offset.retrace(trimDerez);
             rateBefore=interval.follow(applyDerez,88);
             trimBefore=offset.follow(trimDerez,88);
-        }} else {{ interval=GainRamp{{}}; offset=GainRamp{{}}; }}
-        double mix=gate.follow(active,getSampleRate());
+        }} else if(!active) {{ interval=GainRamp{{}}; offset=GainRamp{{}}; }}
+        double mix=gate.follow(targetMix,getSampleRate());
         pause(active,mix,pointAL,pointBL,pointAR,pointBR,pointCycleL,pointCycleR,
               heldL,heldR,shiftL,shiftR,sDerezL,sDerezR,goingUpL,goingUpR,
               lastSampleL,lastSampleR,directionCountL,directionCountR);

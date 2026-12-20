@@ -33,7 +33,7 @@ impl Kernel<2> for State {
         let gain: f64 = outly_amount + 1.0;
         let iir_amount: f64 = 0.4275 / overallscale;
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*left_sample, *right_sample);
+            let dry = self.noise.high_gain_input(*left_sample, *right_sample);
             let [mut input_sample_l, mut input_sample_r] = dry;
             self.iir_sample_al =
                 self.iir_sample_al * (1.0 - iir_amount) + input_sample_l * iir_amount;

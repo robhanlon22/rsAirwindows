@@ -55,6 +55,7 @@ impl Kernel<10> for State {
         let guitar::Deluxe { gains, drive, pad } =
             guitar::Deluxe::tilted(params, f64::from(params[0]) + 0.5);
         for (l, r) in left.iter_mut().zip(right) {
+            self.eq.discharge([*l, *r]);
             let mut frame = self.noise.high_gain_input(*l, *r);
             for stage in 0..STAGES {
                 for (ch, x) in frame.iter_mut().enumerate() {

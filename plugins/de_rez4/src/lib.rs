@@ -35,12 +35,16 @@ impl Kernel<4> for State {
         let tone = Tone::new(bright, bass);
         let output = f64::from(output);
         let clock = Clock::new(f64::from(down_rez).powf(3.));
-        self.filters.prepare(&tone, clock.step > 0., left.len());
+        let amount = airwindows_dsp::ramp::engagement(f64::from(down_rez));
+        self.filters
+            .prepare_with(&tone, amount, left.len(), |held, _| {
+                *held = Signal::default();
+            });
         self.silence.visit(left, right, |l, r, quiet| {
-            let speed = if clock.step == 0. {
-                self.previous
-            } else {
+            let speed = if self.filters.retune() {
                 clock.step
+            } else {
+                self.previous
             };
             let [output, trim] = self
                 .controls
@@ -64,8 +68,8 @@ impl Kernel<4> for State {
                     grain
                 })
                 .map(|x| x * output);
-            if clock.step > 0. {
-                self.previous = clock.step;
+            if amount > 0. {
+                self.previous = speed;
             }
             [*l, *r] = self.noise.output_decorrelated(processed, precision);
         });

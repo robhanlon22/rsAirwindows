@@ -52,6 +52,9 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     if name == "GuitarConditioner" {
         guitar(name, source)?;
     }
+    if matches!(name, "Channel8" | "Channel9" | "ChannelX") {
+        settle_slew(name, source)?;
+    }
     if name == "ChannelX" {
         for ch in ['L', 'R'] {
             for bank in ['A', 'B'] {
@@ -285,6 +288,47 @@ fn guitar(name: &str, source: &mut String) -> io::Result<()> {
                 );
             }
         }
+    }
+    Ok(())
+}
+
+// The slew peak belongs to each independently fading menu voice.
+fn settle_slew(name: &str, source: &mut String) -> io::Result<()> {
+    for ch in ['L', 'R'] {
+        let sample = |tap| {
+            if name == "ChannelX" {
+                format!("lastSample{ch}{tap}")
+            } else {
+                format!("lastSample{tap}{ch}")
+            }
+        };
+        let raw = sample('A');
+        let prior = sample('B');
+        let threshold = if name == "ChannelX" {
+            "threshold"
+        } else {
+            "localthreshold"
+        };
+        let marker = format!("{raw} = ({raw}*0.381966011250105)");
+        replace(
+            name,
+            source,
+            &marker,
+            1,
+            &format!(
+                r"{{
+            double& peak=slewPeak{ch};
+            peak=std::max(fabs({raw}), peak*0.875 < 1.18e-23 ? 0. : peak*0.875);
+            const double bound={threshold};
+            if(inputSample{ch}!={raw} && peak<bound*0.125) {{
+                const double t=peak*8./bound;
+                const double direct={prior}+std::clamp({raw}-{prior},-bound,bound);
+                inputSample{ch}=direct+(inputSample{ch}-direct)*(t*t*(3.-2.*t));
+            }}
+        }}
+        {marker}"
+            ),
+        )?;
     }
     Ok(())
 }

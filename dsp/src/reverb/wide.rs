@@ -125,7 +125,7 @@ impl<P: Profile> Kernel<5> for Room<P> {
         for (l, r) in left.iter_mut().zip(right) {
             let [replace, step, frequency, width] = self.controls.follow(targets, sample_rate);
             let regen = 0.03125 + replace * 0.03125;
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let send = dry.map(|x| x * (1.0 - replace));
             if let Some(input) = self.room.integrate(send, step, sample_rate) {
                 let response = self.widen(input, regen, width);

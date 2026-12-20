@@ -17,7 +17,7 @@ use metadata::MODES;
 type Clocked = channel::Clocked<State, 3>;
 airwindows_dsp::plugin!(stereo,airwindows_dsp::ramp::Continuous<Clocked,3,0b110>,metadata::METADATA);
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct State {
     noise: noise::Stereo,
     bank: usize,
@@ -42,6 +42,10 @@ fn polynomial_drive(drive: &channel::Drive, dry: f64) -> f64 {
     let x = x * 1.2533141373155;
     let spiral = purest::sine_series(x * x.abs()) / if x == 0.0 { 1.0 } else { x.abs() };
     drive.blend(dry, spiral, thick)
+}
+
+impl airwindows_dsp::filters::menu::Select for State {
+    const MODES: airwindows_dsp::Menu = MODES;
 }
 
 impl Kernel<3> for State {

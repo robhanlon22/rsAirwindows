@@ -680,6 +680,14 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             "double feedbackA;",
             "double feedbackA; double previousScale = 0.;",
         )),
+        "Channel8" | "Channel9" | "ChannelX" => Some((
+            "uint32_t fpdL;",
+            "uint32_t fpdL; double slewPeakL = 0., slewPeakR = 0.;",
+        )),
+        "C5RawChannel" | "C5RawBuss" => Some((
+            "uint32_t fpdL;",
+            "uint32_t fpdL; unsigned quietL = 0, quietR = 0;",
+        )),
         "Console5Channel" | "Console5Buss" | "Console5DarkCh" => Some((
             "double iirCorrectL;",
             "double iirCorrectL; unsigned quietL = 0, quietR = 0;",

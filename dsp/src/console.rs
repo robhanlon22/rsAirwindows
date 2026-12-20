@@ -253,6 +253,7 @@ impl Average {
 pub struct Difference {
     previous: f64,
     feedback: f64,
+    silence: crate::stages::SilentFrames,
 }
 
 /// The Console5 servo is absent from both C5Raw processors.
@@ -260,7 +261,6 @@ pub struct Difference {
 struct ServoChannel {
     delta: Difference,
     correction: f64,
-    silence: crate::stages::SilentFrames,
 }
 
 const CORRECTION_GAIN: f64 = 5e-7;
@@ -283,7 +283,22 @@ impl Difference {
     pub fn raw(&mut self, input: f64, centering: f64, transfer: fn(f64) -> f64) -> f64 {
         let output = self.integrate(input, transfer);
         self.feedback = (output * centering).clamp(-1.0, 1.0);
+        self.release(input.abs() < 1. / 32768., -input);
         output
+    }
+
+    // With centering off, asymmetric slope shaping can leave a constant
+    // offset. Preserve live DC and the ordinary tail on each channel.
+    #[inline]
+    fn release(&mut self, quiet: bool, direct: f64) -> bool {
+        if self.silence.advance_while(quiet) == 0 {
+            return false;
+        }
+        // Both raw processors invert the input. Drain only the excess
+        // over that low-level signal, even below the dither guard.
+        let decay = (self.feedback - direct) * crate::stages::Hold::ORIGINAL.retention();
+        self.feedback = crate::noise::flush_tiny(direct + decay);
+        true
     }
 }
 
@@ -302,7 +317,7 @@ impl Servo {
         let quiet = input.map(|x| x.abs() < f64::from(f32::EPSILON));
         if quiet == [false, false] {
             for channel in channels {
-                channel.silence = Default::default();
+                channel.delta.silence = Default::default();
             }
         } else {
             for ch in 0..2 {
@@ -339,10 +354,9 @@ impl ServoChannel {
     #[inline]
     fn release(&mut self, quiet: bool) {
         // Decay both memories after the ordinary tail, keeping the audio.
-        if self.silence.advance_while(quiet) > 0 {
+        if self.delta.release(quiet, 0.) {
             let retain = crate::stages::Hold::ORIGINAL.retention();
             self.correction = crate::noise::flush_tiny(self.correction * retain);
-            self.delta.feedback = crate::noise::flush_tiny(self.delta.feedback * retain);
         }
     }
 }

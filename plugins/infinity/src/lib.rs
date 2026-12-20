@@ -55,7 +55,7 @@ impl State {
         target: f64,
     ) {
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let wet = self.mix.at_rate(target, rate);
             let input = self.network.filter(dry).map(|x| x * wet * 0.5);
             // Infinity feeds its first group in reverse allpass order.

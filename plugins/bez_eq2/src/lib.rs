@@ -8,7 +8,7 @@ use airwindows_dsp::{
     resample::Parallel,
 };
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 5, 0b10101>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Retraced<State, 5, 0b10101>, metadata::METADATA);
 
 // Each crossover delays by strictly less than half a period.
 const MAX_PERIOD: usize = 4096;

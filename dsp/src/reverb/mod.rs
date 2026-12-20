@@ -711,7 +711,7 @@ impl<R: Room> crate::Kernel<6> for Reverb<R> {
         let early_gain = f64::from(early);
         self.early.set_position(position);
         for (l, r) in left.iter_mut().zip(right) {
-            let frame = self.noise.input(*l, *r);
+            let frame = self.noise.high_gain_input(*l, *r);
             if let Some(input) = self.room.accumulate(frame, &room_clock) {
                 let output = self.reflections(
                     input,

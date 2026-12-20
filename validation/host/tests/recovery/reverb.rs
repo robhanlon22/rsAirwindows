@@ -6,9 +6,11 @@ fn infinity_damping_edits_do_not_amplify_silence() {
         check_rates(name, &[44_100.], |host| {
             let second = name == "Infinity2";
             let blocks = if second { 16_384 } else { 87_382 };
-            for impulse_amplitude in [0., 1e-6] {
+            for impulse_amplitude in [0., 1e-6, -1e-6] {
                 host.reset();
                 let mut peak = 0_f64;
+                let mut position = 0;
+                let mut quiet = 0_f64;
                 for i in 0..blocks {
                     let mut left = [0.; 3];
                     if i == 0 {
@@ -22,16 +24,33 @@ fn infinity_damping_edits_do_not_amplify_silence() {
                         &[1., damping, 0., 1.]
                     };
                     host.render(params, &mut left, &mut right);
-                    for x in left.into_iter().chain(right) {
-                        peak = peak.max(x.abs());
+                    for (j, x) in left.into_iter().enumerate() {
+                        if x.abs() > peak {
+                            position = 3 * i + j;
+                            peak = x.abs();
+                        }
+                        quiet = quiet.max(right[j].abs());
                     }
                 }
                 assert!(
                     peak < 1e-6,
                     "{name} grew to {peak} after {impulse_amplitude}"
                 );
-                if impulse_amplitude != 0. {
-                    assert!(peak > 5e-8);
+                assert!(quiet < 1e-18, "{name} excited the silent lane: {quiet}");
+                if impulse_amplitude == 0. {
+                    assert!(peak < 1e-18, "{name} generated {peak} from silence");
+                } else {
+                    // The former positive denormal guard raised the
+                    // Infinity return above 5e-8. With a 1e-21 floor
+                    // (above the guard threshold) the impulse alone
+                    // gives these peaks on both host precision paths.
+                    let (at, expected) = if second {
+                        (164, 1.057933e-7)
+                    } else {
+                        (1103, 4.296022e-8)
+                    };
+                    assert_eq!(position, at, "{name}");
+                    assert!((peak - expected).abs() < 1e-12, "{name} returned {peak}");
                 }
             }
             if second {

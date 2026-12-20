@@ -26,7 +26,10 @@ impl crate::resample::Direct<3> for Through {
         Self::scaled(input, p[2])
     }
 }
-pub type Clocked<T, const N: usize> = crate::resample::Calibrated<T, N, Through>;
+/// Fade complete model histories on the design clock. The broadband
+/// through path of these desks is independent of the model selection.
+pub type Clocked<T, const N: usize> =
+    crate::resample::Calibrated<crate::filters::menu::Crossfade<T>, N, Through>;
 
 /// Console5 integrates the negative input difference. The C5Raw
 /// control sets centering alone, leaving the through level unchanged.
@@ -170,13 +173,27 @@ impl Bass {
 }
 
 #[derive(Debug, Default, Clone)]
-pub struct Slew([f64; 3]);
+pub struct Slew {
+    history: [f64; 3],
+    peak: f64,
+}
 impl Slew {
     pub fn limit(&mut self, x: f64, threshold: f64) -> f64 {
-        let [a, b, c] = self.0;
+        let [a, b, c] = self.history;
         let delta = (b - c) * 0.381966011250105 - (a - b) * 0.6180339887498949 + (x - a);
-        let y = constrain(x, a, delta, threshold);
-        self.0 = [x * 0.381966011250105 + y * 0.6180339887498949, a, b];
+        let mut y = constrain(x, a, delta, threshold);
+        // An alternating ±0.382T history can sustain ±0.618T forever
+        // at zero input. Below T/8, the peak follower proves all four
+        // recent inputs were below T/4 (0.875³ > 1/2). The three
+        // absolute weights sum to two, so these inputs alone cannot
+        // trigger the limiter. Ease out only that residual feedback.
+        self.peak = x.abs().max(crate::noise::flush_tiny(self.peak * 0.875));
+        if y != x && self.peak < threshold * 0.125 {
+            let live = crate::math::smoothstep(self.peak * 8. / threshold);
+            let direct = limit(x, a, threshold);
+            y = direct + (y - direct) * live;
+        }
+        self.history = [x * 0.381966011250105 + y * 0.6180339887498949, a, b];
         y
     }
 }

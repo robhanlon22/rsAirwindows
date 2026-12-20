@@ -93,7 +93,7 @@ impl Kernel<0> for State {
     ) {
         let rate = Rate::rockstar(1.0);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let frame = dry;
             if let Some(input) =
                 self.sampler

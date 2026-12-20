@@ -12,7 +12,11 @@ use airwindows_dsp::{
 use metadata::{Bandwidth, MAX_RADIUS};
 use std::f64::consts::PI;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// A change of window depth can affect the delayed signal even when
+// the new input is silent. Retrace isolated edits on a four ms ramp.
+type Smoothed =
+    airwindows_dsp::ramp::Continuous<State, 1, 1, airwindows_dsp::ramp::Reversible<1, 2000>>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 const MAX_TAPS: usize = 2 * MAX_RADIUS + 1;
 // The largest supported host rate needs nine lookahead frames.

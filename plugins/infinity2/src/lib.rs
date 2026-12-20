@@ -41,7 +41,7 @@ impl Kernel<6> for State {
             left.len(),
         );
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let input = self.network.filter(dry);
             // The raw mix takes the original input before the low-pass filter.
             let [a, b, c, d] = self

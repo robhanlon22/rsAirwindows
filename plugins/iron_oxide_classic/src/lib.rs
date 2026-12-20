@@ -32,7 +32,7 @@ impl Kernel<3> for State {
         let response = tape::OxideResponse::new(ips, ips, scale);
         for (l, r) in left.iter_mut().zip(right) {
             let [input_gain, output_gain] = self.controls.follow([input_gain, output_gain], rate);
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let output = self
                 .oxide
                 .process(input, input_gain, &response)

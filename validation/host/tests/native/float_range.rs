@@ -150,8 +150,10 @@ fn dither_float_blends_rounded_grids_without_sweeping_the_offset() {
                 for (a, b) in l.iter().zip(r) {
                     mix = (mix + if bits == 1. { 500. } else { -500. } / rate).clamp(0., 1.);
                     // At exponent 32, both inputs round to 2^32, leaving 1 after subtraction.
-                    assert!((a - (0.25 + 0.75 * mix)).abs() < 1e-7);
-                    assert!((b - (-0.125 + 1.125 * mix)).abs() < 1e-7);
+                    let ease = |x: f64| 3. * x * x - 2. * x * x * x;
+                    let weight = ease(ease(mix));
+                    assert!((a - (0.25 + 0.75 * weight)).abs() < 1e-7);
+                    assert!((b - (-0.125 + 1.125 * weight)).abs() < 1e-7);
                 }
             }
         }

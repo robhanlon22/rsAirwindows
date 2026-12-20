@@ -113,7 +113,7 @@ impl Kernel<6> for State {
         let level = f64::from(early).powf(2.0);
         self.early.set_position(position);
         for (l, r) in left.iter_mut().zip(right) {
-            let frame = self.noise.input(*l, *r);
+            let frame = self.noise.high_gain_input(*l, *r);
             if let Some(input) = self.room.accumulate(frame, &rate) {
                 let response = self.reflect(input, regen, level, filter, rate.ticks_per_second());
                 self.room.sampler.push(response);

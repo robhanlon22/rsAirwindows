@@ -224,7 +224,7 @@ impl Kernel<6> for State {
             regen_max: (1.0 - (1.0 - f64::from(regen)).powf(3.0)) * 0.000321,
         };
         for (l, r) in left.iter_mut().zip(right) {
-            let sample = self.noise.input(*l, *r);
+            let sample = self.noise.high_gain_input(*l, *r);
             let at = self.room.predelay.begin_block(1);
             let step = self.step.at_rate(target, rate);
             let pair = [sample[0] + self.previous[0], sample[1] + self.previous[1]];

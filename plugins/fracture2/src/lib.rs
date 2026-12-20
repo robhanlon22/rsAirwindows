@@ -66,7 +66,7 @@ impl Kernel<5> for State {
             wet,
         };
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             // At high orders even adjacent f32 drive values can differ by
             // millions of folds. Blend the two complete waves, not their phases.
             let (a, b, weight) = self.drive.advance(controls.density, rate);

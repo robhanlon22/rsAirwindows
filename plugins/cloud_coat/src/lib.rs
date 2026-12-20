@@ -61,7 +61,7 @@ impl Kernel<3> for State {
         let sustain = depth * 0.086;
         let trim = 1.1 - depth;
         for (l, r) in left.iter_mut().zip(right) {
-            let sample = self.noise.input(*l, *r);
+            let sample = self.noise.high_gain_input(*l, *r);
             let (change, level) = self.room.select(preset, sample_rate);
             if change {
                 self.feedback = Lines::default();

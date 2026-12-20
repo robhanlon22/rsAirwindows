@@ -693,3 +693,105 @@ fn slew_sonic_keeps_the_clipped_third_without_reclipping_the_fundamental() {
         }
     }
 }
+
+#[test]
+fn a_two_sample_input_cannot_leave_a_slew_cycle_or_a_raw_console_offset() {
+    for (name, controls, attack) in [
+        ("Channel8", &[0., 0., 1.][..], [1. / 32., -0.25]),
+        ("Channel9", &[0., 0., 1.], [1. / 32., -0.25]),
+        ("ChannelX", &[0., 0., 1.], [1. / 32., -0.25]),
+        ("ChannelX", &[1., 0., 1.], [0.96875, 0.]),
+        ("C5RawChannel", &[0.], [0.25, 0.5]),
+        ("C5RawBuss", &[0.], [0.25, 0.5]),
+    ] {
+        let raw = name.starts_with("C5Raw");
+        for rate in RATES {
+            for single in [false, true] {
+                // C5Raw inverts the signal. Drain the offset even over
+                // a quiet floor, retaining that floor and the live side.
+                let floor = if raw && single { 3e-6 } else { 0. };
+                let mut l = vec![floor; rate / 5];
+                let mut r = vec![0.125; l.len()];
+                l[..2].copy_from_slice(&attack);
+                render_in_blocks(
+                    find(name),
+                    controls,
+                    single,
+                    rate as f64,
+                    256,
+                    &mut l,
+                    &mut r,
+                );
+                if raw && rate == 44100 {
+                    assert!(l[2048].abs() > 0.01, "{name} cut short the hold");
+                    assert!((r[r.len() - 1] + 0.125).abs() < 1e-7);
+                }
+                assert!(
+                    l[l.len() - 256..].iter().all(|v| (v + floor).abs() < 2e-7),
+                    "{name} {rate} Hz, single {single}, last pair {:?}",
+                    &l[l.len() - 2..]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_single_edit_on_the_first_silent_frame_cannot_replay_the_attack() {
+    for (name, index, value) in [
+        ("Channel4", 0, 1.),
+        ("Channel5", 0, 1.),
+        ("Channel6", 0, 1.),
+        ("Channel7", 0, 1.),
+        ("Channel8", 0, 1.),
+        ("ChannelX", 0, 1.),
+        ("Slew4Mod", 0, 1.),
+        ("Donut", 2, 0.),
+        ("Donut", 4, 1.),
+    ] {
+        let d = find(name);
+        let p: Vec<_> = d.params.iter().map(|param| param.default).collect();
+        let mut edit = p.clone();
+        edit[index] = value;
+        let mut fx = load(d);
+        for rate in [44100., 48000., 96000., 192000.] {
+            let lag = d.latency_at(rate) as usize;
+            let warm = 2 * lag + (rate * 0.019) as usize;
+            let len = 2 * lag + (rate * 0.008) as usize;
+            for process in [Vst3::process, Vst3::process_f32] {
+                let [baseline, changed] = [&p, &edit].map(|first| {
+                    fx.reset();
+                    let (mut l, mut r): (Vec<_>, Vec<_>) = (0..warm)
+                        .map(|i| {
+                            let w = TAU * (i as f64 - warm as f64) / rate;
+                            (
+                                0.22 * (137. * w).sin()
+                                    + 0.18 * (1597. * w).cos()
+                                    + 0.13 * (4171. * w).cos(),
+                                -0.28 * (619. * w).cos() + 0.11 * (10347. * w).sin(),
+                            )
+                        })
+                        .unzip();
+                    for (a, b) in l.chunks_mut(1024).zip(r.chunks_mut(1024)) {
+                        process(&mut fx, rate, &p, a, b);
+                    }
+                    let (mut l, mut r) = (vec![0.; len], vec![0.; len]);
+                    process(&mut fx, rate, first, &mut l[..1], &mut r[..1]);
+                    process(&mut fx, rate, &p, &mut l[1..], &mut r[1..]);
+                    [l, r]
+                });
+                for (a, b) in baseline.into_iter().zip(changed) {
+                    let mut previous = 0.;
+                    for (x, y) in a.into_iter().zip(b) {
+                        let difference = x - y;
+                        assert!(
+                            (difference - previous).abs() < 0.006,
+                            "{name} control {index}, {rate} Hz, {previous} to {difference}"
+                        );
+                        previous = difference;
+                    }
+                }
+            }
+        }
+    }
+}

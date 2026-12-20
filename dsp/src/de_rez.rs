@@ -295,10 +295,16 @@ impl Clock {
 pub struct Tone {
     bright: usize,
     bass: Clock,
+    bass_level: f64,
 }
 impl Tone {
-    pub fn bypassed(&self) -> bool {
-        self.bright == 0 && self.bass.step == 0.
+    /// Aligned native contribution before capture and output gain.
+    pub fn direct(&self) -> f64 {
+        if self.bright == 0 {
+            1. - self.bass_level
+        } else {
+            0.
+        }
     }
 
     pub fn new(bright: f32, bass: f32) -> Self {
@@ -306,8 +312,13 @@ impl Tone {
         // The highest active brightness is a one-frame period. Keep
         // tracking it across the bypass so a return never plays old audio.
         let bright = if period > 1. { period as usize } else { 0 };
+        let bass_level = crate::ramp::engagement(f64::from(bass));
         let bass = Clock::new(f64::from(bass).powf(4.0) * 0.25);
-        Self { bright, bass }
+        Self {
+            bright,
+            bass,
+            bass_level,
+        }
     }
 }
 
@@ -573,14 +584,16 @@ pub struct Stereo<T> {
     paused: Pause<[(Interpolator, T); 2]>,
     capture: Switch,
     reducer_idle: DampedIdle,
-    reducing: bool,
+    target: f64,
 }
 
 impl<T: Default + Copy> Stereo<T> {
     /// Only disabled stages release samples. A slow active clock can
     /// legitimately hold one capture for much longer than the bypass.
     pub fn prepare(&mut self, tone: &Tone, reducing: bool, frames: usize) {
-        self.prepare_with(tone, reducing, frames, |clock, _| *clock = T::default());
+        self.prepare_with(tone, f64::from(reducing), frames, |clock, _| {
+            *clock = T::default();
+        });
     }
 
     /// Adaptive intervals can expire independently of a detector
@@ -588,22 +601,28 @@ impl<T: Default + Copy> Stereo<T> {
     pub fn prepare_with(
         &mut self,
         tone: &Tone,
-        reducing: bool,
+        target: f64,
         frames: usize,
         restart: impl Fn(&mut T, &mut Interpolator),
     ) {
-        self.reducing = reducing;
+        self.target = target;
         let reset = self.pre.prepare(tone, frames);
         self.post.prepare(tone, frames);
         if reset {
             self.bass = Phase::default();
         }
-        let capture = self.reducer_idle.advance(reducing, frames, [0; 2]);
+        let capture = self.reducer_idle.advance(target > 0., frames, [0; 2]);
         for (ch, (points, clock)) in self.channels.iter_mut().enumerate() {
             if points.resume(&capture, ch) {
                 restart(clock, points);
             }
         }
+    }
+
+    /// At exact bypass keep the old speed throughout the fade. A
+    /// nearby setting also holds it until the quiet path can retune.
+    pub fn retune(&self) -> bool {
+        self.target > 0. && !self.capture.fading_out(self.target)
     }
 
     /// Process one frame. Observe the raw input before the denormal
@@ -622,14 +641,15 @@ impl<T: Default + Copy> Stereo<T> {
             .bright_mix
             .prepare(tone.bright, 44100., &mut self.bright);
         let bass_active = tone.bass.step > 0.;
-        let bass_mix = self.bass_mix.advance(bass_active, 44100.);
+        let retune = bass_active && !self.bass_mix.fading_out(tone.bass_level);
+        let bass_mix = self.bass_mix.toward(tone.bass_level, 44100.);
         self.bass_pause
             .update(bass_active, bass_mix, &mut self.bass);
         let frame = ToneFrame {
             bright: self.bright[0].tick(a),
             other: (a != b).then(|| (self.bright[1].tick(b), mix)),
             bass: (bass_mix > 0.).then(|| {
-                let step = if bass_active {
+                let step = if retune {
                     self.bass_speed.at_rate(tone.bass.step, 44100.)
                 } else {
                     self.bass_speed.current().unwrap_or_default()
@@ -643,9 +663,10 @@ impl<T: Default + Copy> Stereo<T> {
         let filtered = self
             .pre
             .process::<true>(input, &mut self.bright, &frame, quiet);
-        let mix = self.capture.advance(self.reducing, 44100.);
-        self.paused.update(self.reducing, mix, &mut self.channels);
-        if !self.reducing {
+        let mix = self.capture.toward(self.target, 44100.);
+        self.paused
+            .update(self.target > 0., mix, &mut self.channels);
+        if self.target == 0. {
             skipped(&mut self.reducer_idle, quiet, filtered);
         }
         let reduced = array::from_fn(|ch| {

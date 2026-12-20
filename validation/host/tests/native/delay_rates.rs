@@ -901,3 +901,105 @@ fn native_delay_heads_hold_upper_treble_level_and_phase() {
         }
     }
 }
+
+fn check_silent_input(name: &str, params: &[f32], rate: f64, blocks: usize) {
+    use airwindows_dsp::noise::DENORMAL_THRESHOLD;
+    use airwindows_host::Vst3;
+
+    let mut fx = super::load_small(find(name));
+    for process in [Vst3::process, Vst3::process_f32] {
+        fx.reset();
+        for i in 0..blocks {
+            let mut left = [0.; 1024];
+            let mut right = left;
+            process(&mut fx, rate, params, &mut left, &mut right);
+            // A silent insert must not excite the next insert in a chain,
+            // even at the input threshold for denormal protection.
+            for x in left.into_iter().chain(right) {
+                assert!(
+                    x.abs() < DENORMAL_THRESHOLD,
+                    "{name} {rate} Hz block {i}: {x}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn clipping_and_preemphasis_do_not_promote_the_silence_guard() {
+    for (name, controls) in [
+        ("ADClip7", &[1., 0., 1., 0.][..]),
+        ("ADClip8", &[1.; 3]),
+        ("Fracture2", &[1.; 5]),
+        ("Dattorro", &[1., 0., 1.]),
+        ("Suzan", &[1., 0., 1.]),
+        ("Donut", &[0.5, 0.5, 1., 0.5, 0., 0.5, 1.]),
+        ("Dubly", &[1., 1.]),
+        ("Dubly2", &[1., 0., 1., 1., 0., 0., 1.]),
+        ("Dubly3", &[1.; 4]),
+        ("IronOxide5", &[1.; 7]),
+        ("IronOxideClassic", &[1., 0., 1.]),
+        ("IronOxideClassic2", &[1., 0., 1.]),
+        ("Tape", &[1., 1.]),
+        ("FromTape", &[1., 0., 1., 1., 1.]),
+        ("ToTape6", &[1., 0., 1., 0., 1., 1.]),
+    ] {
+        for rate in [44100., 192000.] {
+            check_silent_input(name, controls, rate, 16);
+        }
+    }
+    for name in [
+        "ToTape7",
+        "ToTape7Mono",
+        "ToTape8",
+        "ToTape8Mono",
+        "ToTape9",
+        "ToTape9Mono",
+    ] {
+        // Neutral and minimum bias exercise different hold paths.
+        for bias in [0., 0.5] {
+            let controls = [1., 0., 1., 0., 1., bias, 1., 0., 1., 0.];
+            for rate in [44100., 192000.] {
+                check_silent_input(name, &controls[..find(name).params.len()], rate, 16);
+            }
+        }
+    }
+}
+
+#[test]
+fn long_feedback_does_not_build_room_tone_from_silence() {
+    for name in [
+        "VerbSixes",
+        "VerbSevens",
+        "VerbThic",
+        "VerbTiny",
+        "ClearCoat",
+        "CloudCoat",
+        "kAlienSpaceship",
+        "kBeyond",
+        "kCathedral4",
+        "kCathedral5",
+        "kGuitarHall2",
+        "kStation",
+        "kCosmos",
+        "kCyberCity",
+        "kRockstar",
+        "kRockstar2",
+        "kWoodRoom",
+        "Ultralight",
+        "Ultralight2",
+        "Ultralight3",
+        "Infinity",
+        "Infinity2",
+    ] {
+        let params: Vec<_> = find(name)
+            .params
+            .iter()
+            .map(|p| match p.name {
+                "Regen" | "Feedback" | "Decay" | "Sustain" | "Length" | "Wet" | "Liveness" => 1.,
+                _ => p.default,
+            })
+            .collect();
+        check_silent_input(name, &params, 44100., 48);
+    }
+}

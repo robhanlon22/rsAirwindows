@@ -118,13 +118,17 @@ impl AdaptiveClock {
     }
 }
 
+fn capture_level(interval: f32, trim: f32) -> f64 {
+    airwindows_dsp::ramp::engagement(1. - f64::from(interval.min(trim)))
+}
+
 // At the neutral preset all sections are bypassed. Subtract only the
 // unprocessed contribution on the design grid, returning it at native
 // bandwidth in a latency-aligned path with the same two-ms gain law.
 impl airwindows_dsp::resample::Balance<6> for State {
     fn gains(&[interval, trim, _, bright, bass, output]: &[f32; 6]) -> [f64; 2] {
-        let direct = interval == 1. && trim == 1. && Tone::new(bright, bass).bypassed();
-        [1., if direct { f64::from(output) } else { 0. }]
+        let direct = (1. - capture_level(interval, trim)) * Tone::new(bright, bass).direct();
+        [1., direct * f64::from(output)]
     }
 }
 
@@ -140,22 +144,22 @@ impl Kernel<6> for State {
         let &[derez, trim, square, bright, bass, output] = params;
         let tone = Tone::new(bright, bass);
         let output = f64::from(output);
+        let amount = capture_level(derez, trim);
         let rate = 1.0 - f64::from(derez).powf(3.);
         let trim = (1.0 - f64::from(trim)) * 16.0;
         let targets = [output, 1.0 - f64::from(square).powf(3.)];
         let direct = <Self as airwindows_dsp::resample::Balance<6>>::gains(params)[1];
-        let active = rate + trim > 0.;
-        if !active {
+        if amount == 0. {
             // The bypass already fades out the running clock. A fresh
             // capture must start at the requested interval, even after
             // a shorter pause than the lifetime of the previous sample.
             self.timing = None;
         }
         self.filters
-            .prepare_with(&tone, active, left.len(), AdaptiveClock::restart);
+            .prepare_with(&tone, amount, left.len(), AdaptiveClock::restart);
         self.silence.visit(left, right, |l, r, quiet| {
             let [output, width] = self.controls.follow(targets, sample_rate);
-            if active {
+            if self.filters.retune() {
                 let [rate, trim] = self
                     .timing
                     .get_or_insert_default()

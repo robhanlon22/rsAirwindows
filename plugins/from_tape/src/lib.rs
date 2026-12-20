@@ -42,7 +42,7 @@ impl Kernel<5> for State {
         let amount = 0.004 * (1.0 - weight) / scale;
         let cutoff = (1.0 - softer) / scale;
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let spread = f64::from(self.noise.left) / noise::UINT_MAX * softer;
             let roll = tone::Roll::new(self.bank, spread, cutoff);
             let frame = std::array::from_fn(|i| {
