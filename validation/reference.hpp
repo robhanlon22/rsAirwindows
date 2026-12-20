@@ -27,6 +27,40 @@ namespace reference_random {
     }
 }
 
+// Reversible 2 ms transitions. Render the initially loaded setting
+// immediately, even for the first sample of a non-default preset.
+struct BypassFade {
+    double value = -1.;
+    double follow(bool on, double rate) {
+        if (value < 0.) value = on ? 1. : 0.;
+        value = on ? fmin(1.,value+500./rate) : fmax(0.,value-500./rate);
+        return value;
+    }
+};
+struct SettingFade {
+    int a = -1, b = -1;
+    double mix = 0.;
+    bool start, promote;
+    void follow(int request, double rate) {
+        start = promote = false;
+        if (a == -1) a = b = request;
+        if (a == b) {
+            if (request == a) return;
+            b = request;
+            start = true;
+        }
+        mix += (request == a ? -500. : 500.) / rate;
+        if (mix >= 1. || mix <= 0.) {
+            if (mix >= 1.) {
+                promote = true;
+                a = b;
+            }
+            b = a;
+            mix = 0.;
+        }
+    }
+};
+
 // A moving target starts its next ramp at the last rendered value.
 struct ControlRamp {
     double current = 0., target = 0., increment = 0.;

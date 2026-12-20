@@ -1,6 +1,9 @@
 //! Shared sample clocks, interpolation and quantization for the DeRez family.
 
-use crate::stages::{DampedIdle, Resume};
+use crate::{
+    ramp::{Crossfade, Switch},
+    stages::{DampedIdle, Resume},
+};
 use std::array;
 
 /// The two capture modes use the same scale. The biased mode adds
@@ -179,21 +182,28 @@ impl Clock {
 
 #[derive(Debug)]
 pub struct Tone {
-    bright: Option<Clock>,
+    bright: usize,
+    rate: f64,
     bass: Clock,
 }
 impl Tone {
     pub fn new(bright: f32, bass: f32, scale: f64) -> Self {
         let period = (1.0 - f64::from(bright).powf(2.0)) * 4.0 * scale;
-        let bright = (period > 1.0).then(|| Clock::from_period(period.trunc()));
+        // The highest active brightness is a one-frame period. Keep
+        // tracking it across the bypass so a return never plays old audio.
+        let bright = if period > 1. { period as usize } else { 0 };
         let bass = Clock::new(f64::from(bass).powf(4.0) * 0.25 / scale);
-        Self { bright, bass }
+        Self {
+            bright,
+            bass,
+            rate: scale * 44100.,
+        }
     }
 }
 
 // Each tone control advances one phase for all four copies of its
 // filter. Only the accumulated samples differ between passes and sides.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Phase(f64);
 
 struct Tick {
@@ -236,7 +246,7 @@ impl Signal {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Quadratic {
     sum: f64,
     a: f64,
@@ -290,11 +300,50 @@ impl Quadratic {
     }
 }
 
+#[derive(Debug, Default, Clone)]
+struct Bright {
+    phase: Phase,
+    pre: [Quadratic; 2],
+    post: [Quadratic; 2],
+}
+
+impl Bright {
+    fn tick(&mut self, period: usize) -> (Tick, bool) {
+        (
+            self.phase
+                .advance(&Clock::from_period(period.max(1) as f64)),
+            period > 0,
+        )
+    }
+
+    fn process<const PRE: bool>(
+        &mut self,
+        input: [Signal; 2],
+        (tick, enabled): &(Tick, bool),
+    ) -> [Signal; 2] {
+        let filters = if PRE { &mut self.pre } else { &mut self.post };
+        array::from_fn(|ch| {
+            let mut source = input[ch];
+            if PRE {
+                source.sample *= 0.5;
+            }
+            let (a, b, live) = filters[ch].filter::<true>(source, tick);
+            if *enabled {
+                Signal {
+                    sample: (a + b) / tick.clock.trim,
+                    live,
+                }
+            } else {
+                input[ch]
+            }
+        })
+    }
+}
+
 #[derive(Debug, Default)]
 struct Filters {
-    bright: [Quadratic; 2],
     bass: [Quadratic; 2],
-    bright_idle: DampedIdle,
+    correction: [Signal; 2],
     bass_idle: DampedIdle,
 }
 
@@ -307,51 +356,69 @@ fn skipped(idle: &mut DampedIdle, quiet: [bool; 2], input: [Signal; 2]) {
     }
 }
 
+struct ToneFrame {
+    bright: (Tick, bool),
+    other: Option<((Tick, bool), f64)>,
+    bass: Option<Tick>,
+    bass_mix: f64,
+}
+
 impl Filters {
-    fn prepare(&mut self, tone: &Tone, frames: usize) -> [bool; 2] {
-        let bright = self
-            .bright_idle
-            .advance(tone.bright.is_some(), frames, [0; 2]);
+    fn prepare(&mut self, tone: &Tone, frames: usize) -> bool {
         let bass = self.bass_idle.advance(tone.bass.step > 0., frames, [0; 2]);
         for ch in 0..2 {
-            self.bright[ch].resume(&bright, ch);
             self.bass[ch].resume(&bass, ch);
         }
-        [bright == Resume::Reset, bass == Resume::Reset]
+        bass == Resume::Reset
     }
 
-    // Only the first Bright filter halves its input. Tracking the
-    // output of Bassis matters only before the reducer.
+    // The first Bright filter halves its input. The unfiltered part
+    // must retain the original level even during a partial bypass.
     #[inline(always)]
     fn process<const PRE: bool>(
         &mut self,
-        mut frame: [Signal; 2],
-        bright: Option<&Tick>,
-        bass: Option<&Tick>,
+        input: [Signal; 2],
+        bright: &mut [Bright; 2],
+        tone: &ToneFrame,
         quiet: [bool; 2],
     ) -> [Signal; 2] {
-        if let Some(bright) = bright {
-            for (x, filter) in frame.iter_mut().zip(&mut self.bright) {
-                if PRE {
-                    x.sample *= 0.5;
-                }
-                let (a, b, live) = filter.filter::<true>(*x, bright);
-                *x = Signal {
-                    sample: (a + b) / bright.clock.trim,
-                    live,
-                };
+        let mut frame = bright[0].process::<PRE>(input, &tone.bright);
+        if let Some((second, mix)) = &tone.other {
+            let other = bright[1].process::<PRE>(input, second);
+            for (a, b) in frame.iter_mut().zip(other) {
+                a.sample += (b.sample - a.sample) * mix;
+                a.live |= b.live;
             }
-        } else {
-            skipped(&mut self.bright_idle, quiet, frame);
         }
-        if let Some(bass) = bass {
-            for (x, filter) in frame.iter_mut().zip(&mut self.bass) {
+        if let Some(bass) = &tone.bass {
+            for ((x, filter), correction) in frame
+                .iter_mut()
+                .zip(&mut self.bass)
+                .zip(&mut self.correction)
+            {
                 let (a, b, live) = filter.filter::<PRE>(*x, bass);
-                x.sample = (x.sample - a * 0.5 - b * 0.5) / bass.clock.trim;
+                let wet = (x.sample - a * 0.5 - b * 0.5) / bass.clock.trim;
+                *correction = Signal {
+                    sample: wet - x.sample,
+                    live: live || x.live,
+                };
+                x.sample = if tone.bass_mix == 1. {
+                    wet
+                } else {
+                    x.sample + correction.sample * tone.bass_mix
+                };
                 x.live |= live;
             }
         } else {
+            // A stopped clock retains its phase. Fade its most recent
+            // subtraction rather than resampling or deleting the estimate.
             skipped(&mut self.bass_idle, quiet, frame);
+            if tone.bass_mix > 0. {
+                for (x, correction) in frame.iter_mut().zip(self.correction) {
+                    x.sample += correction.sample * tone.bass_mix;
+                    x.live |= correction.live;
+                }
+            }
         }
         frame
     }
@@ -361,7 +428,9 @@ impl Filters {
 /// The middle stage can take a different path on each side.
 #[derive(Debug, Default)]
 pub struct Stereo {
-    bright: Phase,
+    bright: [Bright; 2],
+    bright_mix: Crossfade<usize>,
+    bass_mix: Switch,
     bass: Phase,
     pre: Filters,
     post: Filters,
@@ -376,14 +445,9 @@ impl Stereo {
     /// Return which channels need a fresh capture interval.
     pub fn prepare(&mut self, tone: &Tone, reducing: bool, frames: usize) -> [bool; 2] {
         self.reducing = reducing;
-        // Both passes bypass together. Only partial releases depend
-        // on the signal reaching each filter.
-        let [bright, bass] = self.pre.prepare(tone, frames);
+        let reset = self.pre.prepare(tone, frames);
         self.post.prepare(tone, frames);
-        if bright {
-            self.bright = Phase::default();
-        }
-        if bass {
+        if reset {
             self.bass = Phase::default();
         }
         let capture = self.reducer_idle.advance(reducing, frames, [0; 2]);
@@ -402,18 +466,25 @@ impl Stereo {
         tone: &Tone,
         mut reduce: impl FnMut(usize, &mut Interpolator, Signal) -> Signal,
     ) -> [f64; 2] {
-        let bright = tone.bright.as_ref().map(|c| self.bright.advance(c));
-        let bass = (tone.bass.step > 0.).then(|| self.bass.advance(&tone.bass));
+        let (a, b, mix) = self
+            .bright_mix
+            .prepare(tone.bright, tone.rate, &mut self.bright);
+        let frame = ToneFrame {
+            bright: self.bright[0].tick(a),
+            other: (a != b).then(|| (self.bright[1].tick(b), mix)),
+            bass: (tone.bass.step > 0.).then(|| self.bass.advance(&tone.bass)),
+            bass_mix: self.bass_mix.advance(tone.bass.step > 0., tone.rate),
+        };
         let input = array::from_fn(|ch| Signal::live_input(input[ch], raw[ch]));
         let filtered = self
             .pre
-            .process::<true>(input, bright.as_ref(), bass.as_ref(), quiet);
+            .process::<true>(input, &mut self.bright, &frame, quiet);
         if !self.reducing {
             skipped(&mut self.reducer_idle, quiet, filtered);
         }
         let reduced = array::from_fn(|ch| reduce(ch, &mut self.points[ch], filtered[ch]));
         self.post
-            .process::<false>(reduced, bright.as_ref(), bass.as_ref(), quiet)
+            .process::<false>(reduced, &mut self.bright, &frame, quiet)
             .map(|x| x.sample)
     }
 }
@@ -482,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn the_two_passes_release_independently_but_advance_on_one_clock() {
+    fn the_two_passes_track_their_own_input_on_one_clock_even_in_bypass() {
         let mut filters = Stereo::default();
         let on = Tone::new(0., 0., 1.);
         let off = Tone::new(1., 0., 1.);
@@ -495,19 +566,18 @@ mod tests {
             }
         };
         render(&mut filters, &on, 9, false);
-        let phase = filters.bright.0;
-        let previous = filters.pre.bright[0].a;
+        let phase = filters.bright[0].phase.0;
+        let previous = filters.bright[0].pre[0].a;
         assert!(previous > 0. && phase > 0.);
-        render(&mut filters, &off, 2047, true);
-        filters.prepare(&on, true, 1);
-        assert!(filters.pre.bright[0].a < previous);
-        assert_eq!(filters.post.bright[0].a, previous * 2.);
-        assert_eq!(filters.bright.0, phase);
-        render(&mut filters, &off, 2048, true);
-        filters.prepare(&on, true, 1);
-        assert_eq!(filters.bright.0, 0.);
-        assert_eq!(filters.post.bright[0].a, 0.);
-        assert_eq!(filters.post.bright[0].live, 0);
+        for gap in [128, 2047, 2048] {
+            render(&mut filters, &off, gap, true);
+            filters.prepare(&on, true, 1);
+            assert_eq!(filters.bright[0].pre[0].a, 0.);
+            assert_eq!(filters.bright[0].pre[0].live, 0);
+            assert!(filters.bright[0].post[0].a > 0.2);
+            assert_ne!(filters.bright[0].post[0].live, 0);
+            assert_eq!(filters.bright[0].phase.0, 0.);
+        }
     }
 
     #[test]

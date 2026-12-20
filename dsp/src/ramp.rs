@@ -239,6 +239,27 @@ impl<T> Default for Crossfade<T> {
 }
 
 impl<T: PartialEq + Copy> Crossfade<T> {
+    /// Fork a running filter at the start of a fade. If the second
+    /// setting wins, promote its live state before processing this frame.
+    #[inline]
+    pub fn prepare<S: Clone>(
+        &mut self,
+        requested: T,
+        rate: f64,
+        states: &mut [S; 2],
+    ) -> (T, T, f64) {
+        let previous = self.endpoints;
+        let (a, b, mix) = self.advance(requested, rate);
+        if let Some((old, other)) = previous {
+            if a != old {
+                states.swap(0, 1);
+            } else if a != b && b != other {
+                states[1] = states[0].clone();
+            }
+        }
+        (a, b, mix)
+    }
+
     #[inline]
     pub fn advance(&mut self, requested: T, rate: f64) -> (T, T, f64) {
         let (a, b) = self.endpoints.get_or_insert((requested, requested));

@@ -34,8 +34,21 @@ fn reactivating_one_section_does_not_restore_stale_audio() {
                     for lane in [left, right] {
                         assert!(lane.iter().all(|x| x.is_finite()));
                         let peak = lane.into_iter().map(f64::abs).fold(0., f64::max);
-                        if gap == 2047 {
-                            assert!(peak > 0.1, "{name} slot {slot} lost the tail");
+                        if gap == 2047 && slot != bright {
+                            // The slow clocks retain their last capture. The
+                            // period-one brightness filter tracks silence.
+                            // DeRez4 and the bass filters open over 2 ms.
+                            // The first retained sample has at least 1/89
+                            // of its original weight at this rate.
+                            let weight = if name == "DeRez5" && slot == 0 {
+                                1.
+                            } else {
+                                1. / 89.
+                            };
+                            assert!(
+                                peak > 0.1 * weight,
+                                "{name} slot {slot} lost the tail: {peak}"
+                            );
                         } else {
                             assert!(peak < 1e-6, "{name} slot {slot} replayed {peak}");
                         }
@@ -102,5 +115,57 @@ fn derez5_resumes_with_a_fresh_capture_interval() {
         );
         assert!(left[0].abs() < 1e-6 && right[0].abs() < 1e-6);
         assert!((left[1] - 0.25).abs() < 1e-6 && (right[1] + 0.25).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn brightness_tracks_polarity_and_bass_can_touch_zero_for_one_frame() {
+    for name in ["DeRez4", "DeRez5"] {
+        let d = find(name);
+        let mut p = load_small(d);
+        let defaults: Vec<_> = d.params.iter().map(|c| c.default).collect();
+        let bright = defaults.len() - 3;
+        let bass = bright + 1;
+        for render in [Vst3::process, Vst3::process_f32] {
+            for slot in [bright, bass] {
+                p.reset();
+                let mut params = defaults.clone();
+                let active = if slot == bright { 898. / 1024. } else { 0.5 };
+                params[slot] = active;
+                let mut last = 0.;
+                for _ in 0..8 {
+                    let mut left = [0.25; 1024];
+                    render(&mut p, 48000., &params, &mut left, &mut [-0.25; 1024]);
+                    last = left[1023];
+                }
+                let (frames, x) = if slot == bright {
+                    (251, -0.25)
+                } else {
+                    (1, 0.25)
+                };
+                params[slot] = if slot == bright { 899. / 1024. } else { 0. };
+                let mut left = [x; 251];
+                render(
+                    &mut p,
+                    48000.,
+                    &params,
+                    &mut left[..frames],
+                    &mut [-x; 251][..frames],
+                );
+                if slot == bass {
+                    assert!((left[0] - last).abs() < 0.005);
+                }
+                params[slot] = active;
+                let mut returned = [x; 16];
+                render(&mut p, 48000., &params, &mut returned, &mut [-x; 16]);
+                assert!(
+                    (returned[0] - left[frames - 1]).abs() < 0.005,
+                    "{name} slot {slot}"
+                );
+                if slot == bright {
+                    assert!(returned.iter().all(|&v| v < -0.2));
+                }
+            }
+        }
     }
 }

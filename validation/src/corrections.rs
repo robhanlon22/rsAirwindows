@@ -1,6 +1,7 @@
 //! Validate and apply the fork's corrections to generated comparison hosts.
 //! The original checkout is always read-only.
 mod amps;
+mod automation;
 mod chase;
 mod crush;
 mod cuts;
@@ -287,6 +288,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     for &(old, new) in edits::for_processor(name) {
         replace(name, source, old, 1, new)?;
     }
+    automation::apply(name, source)?;
     recovery::apply(name, source)?;
     quantization::apply(name, source)
 }
@@ -449,6 +451,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
         && (matches!(name, "DubSub" | "DubCenter" | "BassKit")
             || console5_servo(name)
             || desk::applies(name)
+            || automation::applies(name)
             || dynamics::applies(name)
             || recovery::applies(name)
             || listening::applies(name)

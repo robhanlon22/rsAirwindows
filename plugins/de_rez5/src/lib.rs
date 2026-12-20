@@ -141,13 +141,9 @@ impl Kernel<6> for State {
 }
 
 #[test]
-fn repeated_short_gaps_release_bright_bassis_and_the_sample_clock() {
+fn repeated_short_gaps_release_bassis_and_the_sample_clock() {
     let flat = [1., 1., 0., 1., 0., 1.];
-    for on in [
-        [1., 1., 0., 0., 0., 1.],
-        [1., 1., 0., 1., 0.5, 1.],
-        [0.25, 0., 0., 1., 0., 1.],
-    ] {
+    for on in [[1., 1., 0., 1., 0.5, 1.], [0.25, 0., 0., 1., 0., 1.]] {
         airwindows_validation::checks::assert_sparse_release::<State, _>(on, flat);
     }
 }
