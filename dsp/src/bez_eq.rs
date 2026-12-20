@@ -131,7 +131,7 @@ impl Equalizer {
             } else {
                 levels
             };
-            let mut frame = self.noise.input(*l, *r);
+            let mut frame = self.noise.high_gain_input(*l, *r);
             for pass in &mut self.passes {
                 let mut sum = [0.0; 2];
                 for i in 0..3 {

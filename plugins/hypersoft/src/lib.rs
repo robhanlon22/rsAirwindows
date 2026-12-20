@@ -62,7 +62,7 @@ impl Kernel<4> for State {
         let stages = airwindows_dsp::stages::floor_depth(depth * 12.0 + 2.);
         let brightness = (1.0 - bright) * 0.15;
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let shaped =
                 self.depth
                     .render_with(stages, rate, &mut self.previous, |count, previous| {

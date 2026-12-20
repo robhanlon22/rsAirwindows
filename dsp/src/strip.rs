@@ -554,7 +554,7 @@ impl Compressor {
         // strip's filters can still be ringing after the source stops.
         // Start the hold only when both the source and detector are quiet.
         // Allow both the guard sample and its high-pass reference.
-        let guard = crate::noise::denormal(0., u32::MAX);
+        let guard = crate::noise::high_gain_denormal(0., u32::MAX);
         let observed = if input.abs() > 2.0 * guard {
             input
         } else {

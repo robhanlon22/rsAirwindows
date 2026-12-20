@@ -152,7 +152,7 @@ impl Kernel<12> for Signal {
             // denormal protection *after* that decision would excite
             // the treble bands even while the input is muted.
             let input = if gate == 0. {
-                self.noise.input(*l, *r)
+                self.noise.high_gain_input(*l, *r)
             } else {
                 source
             };

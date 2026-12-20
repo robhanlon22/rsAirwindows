@@ -102,7 +102,7 @@ impl Kernel<2> for State {
         let target = squish::threshold(pound);
         let voicing = 0.6180339887498949;
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let frame =
                 std::array::from_fn(|i| self.channels[i].process(dry[i], target, voicing, scale));
             let mixed = math::mix(dry, frame, f64::from(wet));

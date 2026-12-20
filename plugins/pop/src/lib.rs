@@ -111,7 +111,7 @@ impl Kernel<3> for State {
             wet,
         };
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let delayed = self.delay.push(dry);
             let frame = std::array::from_fn(|i| {
                 self.channels[i].process(dry[i], delayed[i], self.lane, &settings) * output

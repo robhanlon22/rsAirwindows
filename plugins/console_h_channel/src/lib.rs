@@ -68,7 +68,7 @@ impl Kernel<26> for State {
         self.output.prepare(lowpass, highpass, fader, scale);
         self.pan.set(pan);
         for (l, r, ramp) in span.frames(left, right) {
-            let input = self.tape.process(self.noise.input(*l, *r), &tape);
+            let input = self.tape.process(self.noise.high_gain_input(*l, *r), &tape);
             let frame = self.eq.process(input, [*l, *r], &dynamics);
             // ConsoleH keeps the detector running on the tape signal even at bypass.
             let peak = input[0].abs().max(input[1].abs());

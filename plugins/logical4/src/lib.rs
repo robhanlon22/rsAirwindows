@@ -215,7 +215,7 @@ impl Kernel<5> for State {
             }
         }
         self.silence.visit(left, right, |l, r, past_hold| {
-            let mut frame = self.noise.input(*l, *r);
+            let mut frame = self.noise.high_gain_input(*l, *r);
             // Conversion can overshoot the Float32 rails on extreme inputs.
             let dry =
                 frame.map(|v| f64::from(v.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32));

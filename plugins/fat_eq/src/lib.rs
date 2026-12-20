@@ -123,7 +123,7 @@ impl Kernel<5> for State {
         });
         let frequencies = frequencies(sample_rate, [0.85, 4.1, 7.1]);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let frame = std::array::from_fn(|i| {
                 self.channels[i].process(input[i], frequencies, levels, out)
             });

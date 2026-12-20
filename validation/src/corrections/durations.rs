@@ -97,7 +97,23 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 &format!("}}\n {reset}\n {finish}"),
             )
         }
-        "OrbitKick" | "OrbitKickMono" => replace(name, source, "0.001/overallscale", 1, "0.001"),
+        "OrbitKick" | "OrbitKickMono" => {
+            replace(name, source, "0.001/overallscale", 1, "0.001")?;
+            replace(
+                name,
+                source,
+                "// trigger threshold",
+                1,
+                "threshold = fmax(threshold, std::nextafter(1.18e-23, 0.));",
+            )?;
+            replace(
+                name,
+                source,
+                "speed /= (drop+(speed*zone*start));",
+                1,
+                "speed /= (drop+(speed*zone*start)); if(speed < std::numeric_limits<double>::min()) speed=0.;",
+            )
+        }
         "SlewOnly" | "Ditherbox" | "Monitoring" | "Monitoring2" | "Monitoring3" => {
             // Preserve the whole design interval. Merely scaling a one-frame
             // difference matches a ramp but shifts the treble response.

@@ -37,7 +37,7 @@ impl Kernel<18> for State {
         let gains = console::purest::pan(f64::from(*fader).powf(2.0), *pan);
         let block = Block::new(sample_rate, controls, gains);
         for (l, r) in left.iter_mut().zip(right) {
-            let frame = self.noise.input(*l, *r);
+            let frame = self.noise.high_gain_input(*l, *r);
             let output = self.strip.process(frame, &block);
             [*l, *r] = self.noise.output_decorrelated(output, precision);
         }

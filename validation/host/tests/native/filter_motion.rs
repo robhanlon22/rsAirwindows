@@ -292,3 +292,73 @@ fn a_one_frame_filter_edit_at_note_off_keeps_the_tail() {
         }
     }
 }
+
+#[test]
+fn hull_means_and_open_crossovers_meet_at_their_limits() {
+    use super::adjacent::neighbor_at;
+    for rate in [44_100., 96_000., 192_000.] {
+        for count in [1., 2., 4., 9., 250., 2000.] {
+            let edge = (count / 2000_f64).cbrt() as f32;
+            neighbor_at("Hull", 0, edge, edge.next_down(), true, rate);
+            if edge < 1. {
+                neighbor_at("Hull", 0, edge, edge.next_up(), true, rate);
+            }
+        }
+        for name in ["Isolator", "Isolator2"] {
+            let low = if name == "Isolator" { 2 } else { 3 };
+            for idx in 0..=low {
+                let (a, b) = if idx == 0 || idx == low {
+                    (1., 1f32.next_down())
+                } else {
+                    (0., f32::MIN_POSITIVE)
+                };
+                neighbor_at(name, idx, a, b, false, rate);
+            }
+        }
+    }
+}
+
+#[test]
+fn moving_mid_peak_taps_do_not_switch_at_quarter_pi() {
+    use super::adjacent::neighbor_at;
+    for (name, sweep, base) in [
+        ("ResEQ2", 0, 0.15),
+        ("ConsoleMCChannel", 1, 0.16),
+        ("ConsoleMDChannel", 1, 0.16),
+    ] {
+        for rate in [44_100., 96_000., 192_000.] {
+            for tap in [1., 2., 8.] {
+                let edge = ((std::f64::consts::FRAC_PI_4 / tap).cbrt() - base) as f32;
+                neighbor_at(name, sweep, edge, edge.next_down(), true, rate);
+                neighbor_at(name, sweep, edge, edge.next_up(), true, rate);
+            }
+            neighbor_at(name, sweep + 1, 1., 1f32.next_down(), true, rate);
+        }
+    }
+}
+
+#[test]
+fn neighboring_sparse_windows_and_centers_share_the_same_limit() {
+    use super::adjacent::neighbor_at;
+    for rate in [44_100., 48_000., 192_000.] {
+        // All three configurations exercise an audible return, including
+        // Silken's later dry alignment and both PrimeFIR tap families.
+        for (name, width, length, split) in [
+            ("Silken", 2, 146., true),
+            ("PrimeFIR", 1, 128., false),
+            ("PrimeFIR", 1, 222., true),
+        ] {
+            for edge in [0.0625_f32, 0.25, 0.5, 1.] {
+                neighbor_at(name, width, edge, edge.next_down(), split, rate);
+            }
+            for tap in [1., 16., 47., 64.] {
+                let edge =
+                    ((2_f64 * tap / length).asin() / std::f64::consts::FRAC_PI_2).sqrt() as f32;
+                neighbor_at(name, width - 1, edge, edge.next_down(), split, rate);
+                if edge < 1. {
+                    neighbor_at(name, width - 1, edge, edge.next_up(), split, rate);
+                }
+            }
+        }
+    }
+}

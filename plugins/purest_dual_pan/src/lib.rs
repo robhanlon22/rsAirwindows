@@ -37,7 +37,7 @@ impl Kernel<4> for State {
     ) {
         let [vol_l, pan_l, vol_r, pan_r] = params.map(f64::from);
         for (l, r) in left.iter_mut().zip(right) {
-            let [a, b] = self.noise.input(*l, *r);
+            let [a, b] = self.noise.high_gain_input(*l, *r);
             let left = pan(a, vol_l, pan_l);
             let right = pan(b, vol_r, pan_r);
             let output = std::array::from_fn(|ch| left[ch] + right[ch]);

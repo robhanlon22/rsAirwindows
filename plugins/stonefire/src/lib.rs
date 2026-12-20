@@ -53,7 +53,7 @@ impl Kernel<4> for State {
         let [mid, bass] = [fire, stone].map(|level| gain(level * 2., 2.));
         let range = 1. - range.powf(2.);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let frame = std::array::from_fn(|i| {
                 let ground = self.air[i].ground(input[i], &tuning);
                 let low = self.bass[i].process(ground, range) * 0.777;

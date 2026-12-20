@@ -130,7 +130,7 @@ impl Kernel<2> for State {
         ];
         let warp = bass::warp(math::scale(rate));
         self.silence.visit(left, right, |l, r, quiet| {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             // Each path owns its trim, polarity and gain-adjusted history.
             // A reversal reuses both live filters without rescaling either.
             let (a, b, mix) = self.selection.prepare(stages, rate, &mut self.paths);

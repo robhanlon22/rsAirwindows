@@ -170,7 +170,7 @@ pub struct DelayGrid {
     rate: f64,
     short: AudioGrid,
     wide: Option<(Grid<11>, Grid<25>)>,
-    lag: usize,
+    pub(super) lag: f64,
 }
 
 impl Default for DelayGrid {
@@ -203,7 +203,7 @@ impl DelayGrid {
             rate,
             short,
             wide,
-            lag: 0,
+            lag: 0.,
         }
     }
 
@@ -212,7 +212,10 @@ impl DelayGrid {
     #[inline]
     pub fn retune(&mut self, rate: f64) -> &Self {
         if self.rate != rate {
-            *self = Self::new(rate).with_lag(self.lag);
+            *self = Self {
+                lag: self.lag,
+                ..Self::new(rate)
+            };
         }
         self
     }
@@ -228,17 +231,17 @@ impl DelayGrid {
     pub fn exact_pair(&self, index: usize) -> Option<[usize; 2]> {
         (self.short.scale.fract() == 0.).then(|| {
             let step = self.short.scale as usize;
-            let start = index * step + self.lag;
+            let start = index * step + self.lag as usize;
             [start, start + step]
         })
     }
 
     pub(super) fn with_lag(mut self, lag: usize) -> Self {
-        self.lag = lag;
+        self.lag = lag as f64;
         self
     }
     pub fn tap(&self, age: usize) -> DelayTap {
-        let frames = age as f64 * self.short.scale + self.lag as f64;
+        let frames = age as f64 * self.short.scale + self.lag;
         if frames.fract() != 0.
             && let Some((near, wide)) = &self.wide
         {
@@ -295,7 +298,7 @@ enum Tuning<P> {
 /// recompute when a new endpoint is accepted, even during a sweep.
 #[derive(Debug, Clone)]
 pub struct TapBank<const N: usize, const K: usize, Key = f64> {
-    key: Option<(f64, usize, Tuning<Key>)>,
+    key: Option<(f64, f64, Tuning<Key>)>,
     taps: [[DelayTap; K]; N],
 }
 
@@ -671,21 +674,32 @@ impl<const N: usize, const EASE: bool> Window<N, EASE> {
 pub type MidPeak = Window<256>;
 impl MidPeak {
     pub fn peak(&mut self, rate: f64, frequency: f64, amount: f64) {
-        let length = (amount * 63. + 1.) as usize;
+        // Introduce the last pair over the final 1/32 of a tap.
+        let length = 1. + crate::stages::floor_depth(amount * 63.);
+        let count = length.ceil() as usize;
         let mut paired = 0.;
-        self.tune(rate, 96000., [frequency, amount], length * 2 - 1, |age| {
+        self.tune(rate, 96000., [frequency, amount], count * 2 - 1, |age| {
             if age == 0 {
                 return (1.5 - amount).min(1.);
             }
             if age % 2 == 1 {
                 let i = age.div_ceil(2);
                 let phase = i as f64 * frequency;
+                // At π/4 the upstream coefficient switches from
+                // sin(π)=0 to cos(π/4). Join the two branches over
+                // the last 1/127 of the approach to this phase.
                 let wave = if phase < FRAC_PI_4 {
-                    (phase * 4.).sin()
+                    let sine = (phase * 4.).sin();
+                    let to_cos = 1. - crate::ramp::engagement(1. - phase / FRAC_PI_4);
+                    if to_cos > 0. {
+                        sine + (phase.cos() - sine) * to_cos
+                    } else {
+                        sine
+                    }
                 } else {
                     phase.cos()
                 };
-                let window = ((length - i) as f64 / length as f64 * FRAC_PI_2).sin();
+                let window = ((length - i as f64) / length * FRAC_PI_2).sin();
                 paired = wave * frequency * window * amount * 0.5;
             }
             paired

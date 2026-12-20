@@ -22,12 +22,59 @@ use crate::{noise, ramp};
 // The fine and fractional controls retain the duration of one frame
 // on the original 44.1 kHz calibration, even at 192 kHz.
 pub const ALIGNMENT_HZ: f64 = 44_100.;
-const CAPACITY: usize = (4511usize * 192000).div_ceil(44100) + 3;
+// The longest compensated read at 192 kHz needs three frames of
+// support on either side. Hosts below 70 kHz use twelve but read
+// fewer than 7200 frames back, including both sides.
+const CAPACITY: usize = (4511usize * 192000).div_ceil(44100) + 6;
 
 /// Include the far support of a fractional tap in the reported tail.
 pub fn alignment_tail(rate: f64, fine: u32) -> u32 {
-    let end = f64::from(4410 + fine + 1) * rate / ALIGNMENT_HZ;
+    alignment_end(rate, fine, 0.)
+}
+
+fn alignment_end(rate: f64, fine: u32, shift: f64) -> u32 {
+    let end = f64::from(4410 + fine + 1) * rate / ALIGNMENT_HZ + shift;
     end as u32 + DelayGrid::support(rate) as u32
+}
+
+/// SampleUndelay can advance by 50 ms. At integral host durations the
+/// most advanced tap is the current input. Otherwise center the fractional
+/// fit on recorded data and add the same offset to both wet read heads.
+struct Advance {
+    rate: f64,
+    latency: u32,
+    shift: f64,
+}
+
+impl Advance {
+    fn new(rate: f64) -> Self {
+        let exact = rate / 20.;
+        let nearest = exact.round();
+        // A host converting between clocks may represent an integral
+        // duration a few ulps off. Snap the projection as well as the PDC.
+        if (exact - nearest).abs() <= 4. * f64::EPSILON * exact {
+            return Self {
+                rate: nearest * 20.,
+                latency: nearest as u32,
+                shift: 0.,
+            };
+        }
+        let latency = exact.ceil() as u32 + DelayGrid::support(rate) as u32;
+        Self {
+            rate,
+            latency,
+            shift: f64::from(latency) - exact,
+        }
+    }
+}
+
+pub fn advance_latency(rate: f64) -> u32 {
+    Advance::new(rate).latency
+}
+
+pub fn advance_tail(rate: f64) -> u32 {
+    let advance = Advance::new(rate);
+    alignment_end(advance.rate, 100, advance.shift)
 }
 
 #[derive(Debug, Default)]
@@ -57,9 +104,17 @@ impl Tap {
     pub fn tune(&mut self, samples: f64, fraction: f64, wet: f64, rate: f64, dry_delay: u32) {
         self.position = (samples as usize).min(4510);
         self.grid.retune(rate);
+        self.grid.lag = 0.;
         self.fraction = fraction;
         self.wet = wet;
         self.dry_delay = (dry_delay as usize).min(CAPACITY - 1);
+    }
+
+    /// Place the 2205-tick zero setting at the exact host compensation.
+    pub fn tune_advance(&mut self, samples: f64, fraction: f64, wet: f64, rate: f64) {
+        let advance = Advance::new(rate);
+        self.tune(samples, fraction, wet, advance.rate, advance.latency);
+        self.grid.lag = advance.shift;
     }
 
     /// Read the two neighboring design samples at their physical ages.

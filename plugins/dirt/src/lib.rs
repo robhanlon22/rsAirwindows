@@ -40,7 +40,7 @@ impl Kernel<5> for State {
         let amount = highpass.powf(3.0) * 0.5 / math::scale(rate);
         self.filters.retune(cutoff);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let dry = [*l, *r];
             let frame: [f64; 2] = std::array::from_fn(|i| {
                 if self.bass[i].abs() < 1.18e-33 {

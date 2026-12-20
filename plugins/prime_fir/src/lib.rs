@@ -28,7 +28,7 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let &[freq, width, spacing] = params;
-        let length = (f64::from(width) * 256.0) as usize;
+        let length = f64::from(width) * 256.0;
         self.filter
             .tune_prime(length, freq, spacing >= 0.5, sample_rate);
         for (l, r) in left.iter_mut().zip(right) {

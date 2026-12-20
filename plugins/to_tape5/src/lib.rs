@@ -51,10 +51,9 @@ impl Flutter {
         let write = self.write;
         self.history[write] = frame;
         self.write = (write + 1) % self.history.len();
-        if motion.depth == 0.0 {
-            return frame;
-        }
-        let offset = (1.0 + self.sweep.sin()) * motion.depth;
+        // The oscillator keeps running at zero, just as at an arbitrarily
+        // small depth. Only the interpolation is bypassed.
+        let phase = self.sweep;
         self.speed = self.target * 0.005 + self.speed * 0.995;
         self.sweep += self.speed * 0.005;
         self.sweep += self.sweep * motion.acceleration;
@@ -62,6 +61,10 @@ impl Flutter {
             self.sweep = 0.0;
             self.target = 0.02 + random * 0.98;
         }
+        if motion.depth == 0. {
+            return frame;
+        }
+        let offset = (1.0 + phase.sin()) * motion.depth;
         let tap =
             |age: usize| self.history[(write + self.history.len() - age) % self.history.len()];
         let age = offset.floor() as usize;

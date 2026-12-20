@@ -951,16 +951,18 @@ fn intermittent_strip_filters_release_stale_audio() {
         for label in ["Bass", "Treble", "Mid", cuts[0], cuts[1]] {
             let mut active = bypass.clone();
             active[index(label)] = if cuts.contains(&label) { 0.1 } else { 1. };
-            // The third cut pulse is now the first frame of a 2 ms
-            // fade. At 44.1 kHz the independent C++ pulses measure
-            // 4.05e-7, 4.19e-7, or just the input noise floor.
+            // Third pulse after 1024-frame gaps, checked against both
+            // corrected C++ methods. Observe the band itself, independent
+            // of the old input guard (which used to exceed the bass tail).
             let third = match (name, label) {
-                ("CStrip2", "Lowpass") | ("CStrip" | "EQ", "Highpass") => 3.9e-7..4.4e-7,
-                // The third tone pulse now only starts the ramp. The
-                // skipped bank release puts this tick at the denormal
-                // noise floor. A live bass tail is still measurable.
-                (_, "Bass") => 4.6e-8..5.1e-8,
-                _ => 0.0..6e-8,
+                ("CStrip2", "Lowpass") => 4.02e-7..4.06e-7,
+                ("CStrip" | "EQ", "Highpass") => 4.17e-7..4.23e-7,
+                ("CStrip2", "Highpass") => 4.9e-10..5.0e-10,
+                ("CStrip2", "Bass" | "Mid") => 3.32e-8..3.36e-8,
+                (_, "Bass" | "Mid") => 3.24e-8..3.28e-8,
+                ("CStrip2", "Treble") => 5.3e-13..5.4e-13,
+                (_, "Treble") => 3.4e-11..3.5e-11,
+                _ => 0.0..1e-23,
             };
             quiet_returns(name, 44_100., &active, &bypass, 1024, third);
         }

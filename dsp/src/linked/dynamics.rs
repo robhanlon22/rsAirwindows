@@ -235,6 +235,8 @@ pub struct Drive {
     output: f64,
 }
 impl Dynamics<4> for Dynamics4 {
+    const HIGH_GAIN: bool = true;
+
     type Settings = Drive;
     const DECORRELATE: bool = true;
     fn prepare<const N: usize>(

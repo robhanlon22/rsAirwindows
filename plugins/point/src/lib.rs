@@ -114,7 +114,7 @@ impl Kernel<3> for State {
         let f = lag - whole as f64;
         let transparent = settings.amount == 0. && settings.trim == 1.0;
         for (l, r) in left.iter_mut().zip(right) {
-            let [x, y] = self.noise.input(*l, *r);
+            let [x, y] = self.noise.high_gain_input(*l, *r);
             let mut pair = self.history.at(whole);
             if f > 0. {
                 for (v, other) in pair.iter_mut().zip(self.history.at(whole + 1)) {

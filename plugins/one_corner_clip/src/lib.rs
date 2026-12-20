@@ -111,7 +111,7 @@ impl Kernel<5> for State {
         self.channels.prepare(sample_rate);
         let wet = f64::from(mix);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let [a, b, engaged] = self.channels.process_frame(|channels| {
                 for channel in &mut *channels {
                     channel.positive.set_threshold(f64::from(positive));

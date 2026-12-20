@@ -39,7 +39,7 @@ impl Kernel<3> for State {
     ) {
         let &[silken, control, window] = params;
         let wet = f64::from(silken);
-        let length = (f64::from(window * window) * 256.0 + 2.0) as usize;
+        let length = f64::from(window * window) * 256.0 + 2.0;
         self.filter.tune_silken(length, control, sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
             let (sum, aligned) = self.filter.process([*l, *r]);

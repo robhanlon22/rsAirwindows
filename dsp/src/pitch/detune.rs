@@ -150,6 +150,7 @@ struct Cursors {
     read: [f64; HEADS],
     splice: Splice,
     previous_lap: Option<f64>,
+    travel: f64,
 }
 
 impl Default for Cursors {
@@ -171,6 +172,7 @@ impl Default for Cursors {
             ],
             splice: Splice::default(),
             previous_lap: None,
+            travel: 0.,
         }
     }
 }
@@ -187,6 +189,7 @@ fn tap(
     timing: &Timing,
     write: usize,
     position: f64,
+    travel: f64,
     previous_lap: &mut Option<f64>,
 ) -> f64 {
     // Positions just below 1 share their first slot with WIDTH.
@@ -213,14 +216,15 @@ fn tap(
 
     // A triplet at the writer would combine this pass and the last.
     // Only crossfade when an already running head changes sides.
-    // Do not select a complete old lap because of a rounding residue
-    // at unison. Resolve one control ULP of travel per design window.
-    let travel = if age == 0 {
-        (fraction * WIDTH as f64 / f64::from(f32::EPSILON)).min(1.)
+    // Opposite bends can cancel to within a few millionths of a
+    // sample. Resolve one sample per full lap of relative travel,
+    // retaining the much finer resolution of a fresh one-way bend.
+    let t = if age == 0 {
+        (fraction * WIDTH as f64 / travel.max(f64::from(f32::EPSILON))).min(1.)
     } else {
         0.
     };
-    let target = travel * travel * (3. - 2. * travel);
+    let target = t * t * (3. - 2. * t);
     let mix = previous_lap.get_or_insert(target);
     let step = FADE_STEP / timing.scale;
     *mix += (target - *mix).clamp(-step, step);
@@ -256,17 +260,17 @@ impl Voice {
     pub fn at_rate(&mut self, input: f64, speed: f64, timing: &Timing) -> f64 {
         // Advance both positions on a common integer grid. Their
         // difference is the actual delay, in 44.1 kHz samples.
-        let speed = if self.cursors.write == 0 {
-            speed
-        } else {
-            1. + (speed - 1.) / timing.scale
-        };
+        // The first interval has the same duration as every other one.
+        // Otherwise equal opposite bends leave a rate-dependent offset.
+        let speed = 1. + (speed - 1.) / timing.scale;
         let Cursors {
             write,
             read,
             splice,
             previous_lap,
+            travel,
         } = &mut self.cursors;
+        *travel = (*travel + (speed - 1.).abs()).min(WIDTH as f64);
         splice.arm(*write, read, speed);
         *write = *write % WIDTH + 1;
         self.history.push(input);
@@ -279,6 +283,7 @@ impl Voice {
             timing,
             *write,
             read[splice.active],
+            *travel,
             previous_lap,
         );
         // Candidate heads are always clear of the writer throughout a splice.
@@ -289,6 +294,7 @@ impl Voice {
                 timing,
                 *write,
                 read[i],
+                *travel,
                 &mut None,
             )
         })
@@ -378,6 +384,7 @@ mod tests {
                     &timing,
                     write,
                     position,
+                    1.,
                     &mut mix,
                 )
             };

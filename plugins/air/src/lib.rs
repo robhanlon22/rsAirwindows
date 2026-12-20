@@ -62,7 +62,7 @@ impl Kernel<6> for State {
         ];
         let damping = 2.1 - q;
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let processed =
                 std::array::from_fn(|i| self.channels[i].process(input[i], levels, damping) * pad);
             let output = math::mix(input, processed, wet);

@@ -40,11 +40,10 @@ impl Kernel<3> for State {
         self.clip_r.prepare(sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
             let [dry_l, dry_r] = self.noise.input(*l, *r);
-            let peak = dry_l.abs().max(dry_r.abs());
-            let gain = self.envelope.gain(peak, &settings);
+            let compressed = self.envelope.frame([dry_l, dry_r], &settings);
             let frame = [
-                self.clip_l.process(settings.apply(dry_l, gain)),
-                self.clip_r.process(settings.apply(dry_r, gain)),
+                self.clip_l.process(compressed[0]),
+                self.clip_r.process(compressed[1]),
             ];
             [*l, *r] = self.noise.output(frame, precision);
         }

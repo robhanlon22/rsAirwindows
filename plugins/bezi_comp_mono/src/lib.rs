@@ -41,8 +41,8 @@ impl MonoKernel<3> for State {
         self.clip.prepare(sample_rate);
         for sample in samples {
             let dry = noise::denormal(*sample, self.seed);
-            let gain = self.envelope.gain(dry.abs(), &settings);
-            let mut output = self.clip.process(settings.apply(dry, gain));
+            let [compressed] = self.envelope.frame([dry], &settings);
+            let mut output = self.clip.process(compressed);
 
             // BeziCompMono applies float dither in both precision modes.
             noise::xorshift(&mut self.seed);

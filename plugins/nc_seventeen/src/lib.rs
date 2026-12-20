@@ -97,7 +97,7 @@ impl Kernel<2> for State {
         let output = f64::from(control_output);
         let filter = math::Lowpass::new(0.1, sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let processed = std::array::from_fn(|i| {
                 (self.channels[i].process(dry[i] * gain, self.lane, &bands, filter) * output)
                     .clamp(-0.95, 0.95)

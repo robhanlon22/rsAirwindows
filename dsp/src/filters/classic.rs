@@ -215,7 +215,11 @@ impl<const N: usize> Cascade<N> {
         }
         self.history.retune(settings.tuning, &mut self.stages);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = if N > 1 {
+                self.noise.high_gain_input(*l, *r)
+            } else {
+                self.noise.input(*l, *r)
+            };
             let mut signal = dry.map(f64::sin);
             if N > 1 && self.opening < 44 {
                 // The outgoing copy is still audible. An abrupt input

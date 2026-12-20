@@ -130,7 +130,7 @@ impl<R: YResponse, const N: usize> Kernel<6> for Filter<R, N> {
         let wet = f64::from(params[5]);
         tune_pair(&mut self.ultrasonic, 20000.0 / rate, 0.7071);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let settings = target.smooth(&mut self.controls, rate);
             let processed = self.process(dry, settings);
             [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);

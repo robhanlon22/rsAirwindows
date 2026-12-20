@@ -9,8 +9,7 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "LRConvolve3" | "Apicolypse" | "Calibre" | "Cider" | "Crystal" | "Luxor"
         | "Neverland" | "Precious" | "FastDistance2" | "TapeFat" | "Silhouette"
         | "VoiceOfTheStarship" | "PurestConsole4" | "PurestConsole4Mono" | "PurestWarm3"
-        | "Meltdown" | "TapeDustFix" | "ConsoleMCBuss" | "ConsoleMDBuss" | "SoftGate"
-        | "SoftGateMono" => 0b1,
+        | "Meltdown" | "ConsoleMCBuss" | "ConsoleMDBuss" | "SoftGate" | "SoftGateMono" => 0b1,
         "ConsoleMCChannel" | "ConsoleMDChannel" => 0b101001,
         "CStrip2" => 0b1011011111,
         "ConsoleHChannel" => (1 << 26) - 2,
@@ -193,6 +192,7 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "Desk4"
         | "FromTape"
         | "Distance2"
+        | "TapeDustFix"
         | "Capacitor" => u64::MAX,
         "ConsoleX2Channel" => (1 << 18) - 2,
         "ConsoleX2Pre" => (1 << 17) - 2,
@@ -279,5 +279,5 @@ fn continuous_control_selection_excludes_menus() {
             }
         }
     }
-    assert_eq!(selected, 1333);
+    assert_eq!(selected, 1334);
 }

@@ -66,7 +66,7 @@ impl Kernel<3> for State {
         let [drive, output, wet] = params.map(f64::from);
         let drive = drive * 3.0 + 1.0;
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let processed =
                 std::array::from_fn(|ch| self.channels[ch].process(dry[ch], rate, drive) * output);
             [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);

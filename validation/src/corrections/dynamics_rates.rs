@@ -430,61 +430,46 @@ fn content_hide(name: &str, source: &mut String) -> io::Result<()> {
 fn swell(name: &str, source: &mut String) -> io::Result<()> {
     replace(name, source, ")/overallscale;", 2, ");")?;
     let start = "if (fabs(inputSampleL) > thresholdOn";
-    replace(name,source,start,1,&format!("static AnalysisClock detector;
-      static double prevL=0.,prevR=0.;
-      static std::vector<std::array<double,4>> rates;
-      rates.push_back({{thresholdOn,thresholdOff,speedOn,speedOff}});
+    replace(name,source,start,1,&format!("static AlignedDetector<3> detector;
+      static std::vector<std::array<double,5>> rates;
+      rates.push_back({{thresholdOn,thresholdOff,speedOn,speedOff,wet}});
       if (detector.tick(inputSampleL,inputSampleR,getSampleRate())){{
           const int lag=getSampleRate()==44100.?0:int(ceil(24.*getSampleRate()/44100.))+(detector.mix>0.);
-          const auto [thresholdOn,thresholdOff,speedOn,speedOff]=rates.at(rates.size()-1-lag);
-          prevL=swellL; prevR=swellR; {start}"))?;
+          const auto [thresholdOn,thresholdOff,speedOn,speedOff,wet]=rates.at(rates.size()-1-lag);
+          {start}"))?;
     replace(name, source, "inputSampleL *= swellL;", 1, "")?;
     replace(
         name,
         source,
         "inputSampleR *= swellR;",
         1,
-        "}
-       inputSampleL=drySampleL*(prevL+(swellL-prevL)*detector.mix);
-       inputSampleR=drySampleR*(prevR+(swellR-prevR)*detector.mix);",
+        "detector.record({swellL,swellR,wet});
+       }
+       const auto [leftGain,rightGain,wet]=detector.aligned(drySampleL,drySampleR,getSampleRate());
+       inputSampleL=drySampleL*leftGain;
+       inputSampleR=drySampleR*rightGain;",
     )
 }
 
 fn soft_gate(name: &str, source: &mut String) -> io::Result<()> {
     let mono = name.ends_with("Mono");
-    let rate = if mono {
-        "GetSampleRate()"
+    let (rate, index, left, right) = if mono {
+        (
+            "GetSampleRate()",
+            "static const auto* first=this;const int channel=(this!=first); double paired=0.;",
+            "inputSample",
+            "paired",
+        )
     } else {
-        "getSampleRate()"
+        (
+            "getSampleRate()",
+            "constexpr int channel=0;",
+            "inputSampleL",
+            "inputSampleR",
+        )
     };
-    replace(
-        name,
-        source,
-        "recovery /= overallscale;",
-        1,
-        "if(overallscale!=1.) recovery=-expm1(log1p(-recovery)/overallscale);",
-    )?;
-    let index = if mono {
-        "static const auto* gateKernel=this;const int channel=(this!=gateKernel);"
-    } else {
-        "constexpr int channel=0;"
-    };
+    replace(name, source, "recovery /= overallscale;", 1, "")?;
     for side in if mono { "L" } else { "LR" }.chars() {
-        let diff = format!("diff{side} = stored{side}[0] - stored{side}[1];");
-        let decl = if side == 'L' { index } else { "" };
-        replace(
-            name,
-            source,
-            &diff,
-            1,
-            &format!(
-                "{decl}
-            static TimedHistory delayed{side}[2];
-            static double state{side}[2]={{}};
-            diff{side}=stored{side}[0]-delayed{side}[channel].push(stored{side}[1],overallscale-1.);
-            if (gate>=1.) state{side}[channel]=stored{side}[1];"
-            ),
-        )?;
         let update = format!(
             "stored{side}[0] = releaseClosedGate(stored{side}[1] + (diff{side} * gate), gate);"
         );
@@ -494,18 +479,71 @@ fn soft_gate(name: &str, source: &mut String) -> io::Result<()> {
             &update,
             1,
             &format!(
-                "if (overallscale==1. && gate>=.00002){{ {update} }}
-           else {{
-               double &state=state{side}[channel];
-               if (overallscale==1.) state=stored{side}[1];
-               double x=stored{side}[0];
-               PoleDelay pole(state,x,gate,{rate});
-               state=stored{side}[0]=state*(1.-gate)+x*gate;
-           }}"
+                "if(gate>=.00002) {{ {update} }}
+            else {{
+                double state=stored{side}[1];
+                PoleDelay pole(state,stored{side}[0],gate,44100.);
+                stored{side}[0]=state*(1.-gate)+stored{side}[0]*gate;
+            }}"
             ),
         )?;
     }
-    Ok(())
+    let start = "storedL[1] = storedL[0];";
+    replace(
+        name,
+        source,
+        start,
+        1,
+        &format!(
+            r"
+        {index}
+        static AlignedDetector<1,true> gates[2];
+        auto& detector=gates[channel];
+        detector.settings.push_back({{threshold,recovery,baseline}});
+        if(detector.tick({left},{right},{rate})) {{
+            const auto [threshold,recovery,baseline]=detector.at({rate});
+            const double invrec=1.-recovery;
+            {start}"
+        ),
+    )?;
+    let mut host = String::new();
+    for (i, x) in [left, right]
+        .iter()
+        .take(if mono { 1 } else { 2 })
+        .enumerate()
+    {
+        write!(
+            host,
+            r"
+            {{
+                double& memory=state[channel][{i}];
+                if(level>=1.) memory={x};
+                else {{
+                    PoleDelay pole(memory,{x},level,{rate});
+                    memory=memory*(1.-level)+{x}*level;
+                    {x}={x}*level+memory*(1.-level);
+                }}
+            }}"
+        )
+        .expect("writing a string cannot fail");
+    }
+    let output = "if (gate < 1)";
+    replace(
+        name,
+        source,
+        output,
+        1,
+        &format!(
+            r"
+            detector.record({{fmin(1.,gate)}});
+        }}
+        if({rate}!=44100.) {{
+            const auto [level]=detector.aligned({left},{right},{rate});
+            static double state[2][2]={{}};
+            {host}
+        }} else {output}"
+        ),
+    )
 }
 
 fn bite(source: &mut String) -> io::Result<()> {
@@ -684,21 +722,13 @@ fn slew4(source: &mut String) -> io::Result<()> {
 
 fn bezi(name: &str, source: &mut String) -> io::Result<()> {
     let mono = name == "BeziCompMono";
-    let rate = if mono {
-        "GetSampleRate()"
-    } else {
-        "getSampleRate()"
-    };
-    let (peak, channel) = if mono {
+    let (rate, channel) = if mono {
         (
-            "fabs(inputSampleL)",
-            "static const auto* first=this; const int ch=this!=first;",
+            "GetSampleRate()",
+            "static const auto* first=this; const int ch=this!=first; double inputSampleR=0.;",
         )
     } else {
-        (
-            "fmax(fabs(inputSampleL),fabs(inputSampleR))",
-            "constexpr int ch=0;",
-        )
+        ("getSampleRate()", "constexpr int ch=0;")
     };
     replace(
         name,
@@ -707,52 +737,45 @@ fn bezi(name: &str, source: &mut String) -> io::Result<()> {
         1,
         "); if (bezRez > 1.0)",
     )?;
-    let start = unique_offset(name, source, "bezComp[bez_cycle] += bezRez;")?;
-    let end = unique_offset(
-        name,
-        source,
-        "inputSampleL *= 1.0-(fmin(CBAL*bezCThresh,1.0));",
-    )?;
-    let mut body = source[start..end].to_string();
-    replace(name, &mut body, peak, 1, "value")?;
-    let gain = "1.0-(fmin(CBAL*bezCThresh,1.0))";
-    source.replace_range(
-        start..end,
-        &format!(
-            "double linkedGain;
-        {{
-            {channel}
-            static double countdown[2]={{}}, prior[2]={{}}, held[2]={{}};
-            auto step=[&](double* bezComp,double value) {{
-                {body}
-                return {gain};
-            }};
-            const double current={peak};
-            const double hz={rate};
-            if(countdown[ch]<=0.) {{
-                const double sample=current+(prior[ch]-current)*(-countdown[ch]/44100.);
-                held[ch]=step(bezComp,sample);
-                countdown[ch]+=hz;
+    let start = unique_offset(name, source, "double drySampleL = inputSampleL;")?;
+    let end = unique_offset(name, source, "//begin ClipOnly2 stereo")?;
+    let body = &source[start..end];
+    let projection = format!(
+        r"
+        {channel}
+        using Bank=ParallelCorrection<4>;
+        static Bank pair[2]={{Bank({rate}),Bank({rate})}};
+        Bank& bank=pair[ch];
+        bank.origin=bank.half;
+        static std::vector<Bank::Frame> audio[2];
+        static std::vector<double> levels[2];
+        if(bank.capture(inputSampleL,inputSampleR,{{inputSampleL,inputSampleR}},
+                        {{bezCThresh,bezMakeUp,bezRez,wet}})) {{
+            const auto [bezCThresh,bezMakeUp,bezRez,wet]=bank.controls;
+            audio[ch].push_back({{inputSampleL,inputSampleR}});
+            {body}
+            bank.wet.push_back({{inputSampleL,inputSampleR}});
+            double level=(1.-fmin(CBAL*bezCThresh,1.))*bezMakeUp;
+            if(wet<1.) level=level*wet+(1.-wet);
+            levels[ch].push_back(level);
+        }}
+        double dl,dr;
+        bank.output(inputSampleL,inputSampleR,dl,dr);
+        if(bank.half) {{
+            double age=(bank.half*44100.-bank.phase)/{rate};
+            int tick=int(levels[ch].size())-1-int(age);
+            if(!levels[ch].empty()) {{
+                tick=std::max(0,tick);
+                double a=levels[ch][tick], b=tick?levels[ch][tick-1]:a;
+                double gain=a+(b-a)*(age-int(age));
+                auto program=Bank::at(audio[ch],50,1.,age);
+                inputSampleL+=gain*(dl-program[0]);
+                inputSampleR+=gain*(dr-program[1]);
             }}
-            prior[ch]=current;
-            double preview[bez_total];
-            std::copy_n(bezComp,bez_total,preview);
-            const double next=step(preview,current);
-            linkedGain=held[ch]+(next-held[ch])*(1.-countdown[ch]/hz);
-            countdown[ch]-=44100.;
         }}
         "
-        ),
     );
-    for ch in if mono { "L" } else { "LR" }.chars() {
-        replace(
-            name,
-            source,
-            &format!("inputSample{ch} *= {gain};"),
-            1,
-            &format!("inputSample{ch} *= linkedGain;"),
-        )?;
-    }
+    source.replace_range(start..end, &projection);
     super::clip_rates::clip_only2(name, source, mono)
 }
 

@@ -94,7 +94,7 @@ impl Kernel<5> for State {
             rate,
         };
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let processed =
                 std::array::from_fn(|ch| cascade.process(&mut self.previous[ch], dry[ch]) * output);
             [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);

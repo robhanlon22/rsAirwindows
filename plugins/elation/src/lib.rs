@@ -146,7 +146,7 @@ impl Kernel<4> for State {
                 settings.threshold,
                 settings.recovery,
             ] = self.levels.follow(levels, sample_rate);
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let seeds = [self.noise.left, self.noise.right];
             let driven = std::array::from_fn(|i| {
                 self.channels[i]

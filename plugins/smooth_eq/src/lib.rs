@@ -48,7 +48,7 @@ impl Kernel<5> for State {
         });
         let stages = self.stages.retune(&tuning);
         for (l, r) in left.iter_mut().zip(right) {
-            let mut frame = self.noise.input(*l, *r);
+            let mut frame = self.noise.high_gain_input(*l, *r);
             for (stage, coefficients) in stages.iter_mut().zip(&tuning) {
                 frame = stage.split_bounded(frame, coefficients).mix(levels, bass);
             }

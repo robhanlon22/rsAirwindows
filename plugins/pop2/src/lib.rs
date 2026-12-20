@@ -50,7 +50,7 @@ impl Kernel<5> for State {
         let makeup = pre.sqrt() * drive;
         self.clip.prepare(sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let bank = &mut self.detectors[self.active];
             self.active ^= 1;
             let driven: [f64; 2] = std::array::from_fn(|i| {

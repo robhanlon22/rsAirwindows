@@ -3,11 +3,11 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise};
+use airwindows_dsp::{Kernel, Precision, noise, resample};
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect =
-    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Ramped<State, 2, State>, 2, 0b1>;
+type Clocked = resample::Calibrated<State, 2, State, 44100, resample::Blend<1>>;
+type Effect = airwindows_dsp::ramp::Continuous<Clocked, 2>;
 
 #[derive(Debug, Default)]
 struct State {
@@ -42,11 +42,18 @@ impl Channel {
     }
 }
 
-// At zero depth even a fully wet signal is a direct copy.
-impl airwindows_dsp::resample::Balance<2> for State {
-    fn gains(p: &[f32; 2]) -> [f64; 2] {
-        let amount = if p[0] == 0. { 0. } else { f64::from(p[1]) };
-        [amount, 1. - amount]
+// Every draw includes at least this fraction of the current sample.
+// Carry it at host bandwidth. Only the random remainder and the other
+// taps need the design clock, even as Dust moves through zero.
+fn direct_share(dust: f64) -> f64 {
+    1. / (1. + 7. * dust * dust)
+}
+
+impl resample::Direct<2> for State {
+    fn direct(input: [f64; 2], p: &[f32; 2]) -> [f64; 2] {
+        let [dust, wet] = p.map(f64::from);
+        let gain = 1. - wet * (1. - direct_share(dust));
+        input.map(|x| x * gain)
     }
 }
 
@@ -61,6 +68,7 @@ impl Kernel<2> for State {
     ) {
         let [dust, _] = params.map(f64::from);
         let range = dust.powf(2.0) * 5.0;
+        let share = direct_share(dust);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let [left, right] = &mut self.channels;
@@ -69,7 +77,8 @@ impl Kernel<2> for State {
                 right.process(dry[1], self.noise.right, range, self.negative),
             ];
             self.negative = !self.negative;
-            [*l, *r] = self.noise.output_decorrelated(processed, precision);
+            let residual = std::array::from_fn(|i| processed[i] - dry[i] * share);
+            [*l, *r] = self.noise.output_decorrelated(residual, precision);
         }
     }
 }

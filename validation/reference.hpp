@@ -316,9 +316,8 @@ struct AlignedBand {
 struct FirFade {
     std::array<double,8192> current = {}, target = {};
     int last = 0, remaining = 0;
-    void tune(double *taps, const int *offsets, int n, int center, double gain, double rate, int aligned=0) {
-        std::array<double,8192> next = {};
-        int upper=0;
+    static void add(std::array<double,8192>& next,int& upper,double *taps,
+                    const int *offsets,int n,int center,double gain,double rate,int aligned=0) {
         for (int i = 1; i < n; ++i) {
             // Scatter each coefficient onto its four host samples. The
             // processor uses the dual operation on the audio history.
@@ -334,6 +333,8 @@ struct FirFade {
             }
             upper=std::max(upper,delay+2);
         }
+    }
+    void tune(const std::array<double,8192>& next,int upper,double rate) {
         if (last == 0) current = next;
         else if (next != target) remaining = int(0.002*rate);
         last = std::max(last,upper);
@@ -1211,7 +1212,7 @@ struct ParallelCorrection {
     int origin = 0;
 
     explicit ParallelCorrection(double r, double clock=44100.) : rate(r), hz(clock),
-        half(r==hz ? 0 : int(ceil(24.*r/std::min(r,hz)))) {}
+        half(r==hz ? 0 : (r<hz ? 24 : int(ceil(24.*r/hz)))) {}
     static double weight(double x) {
         static const auto table = [] {
             std::vector<double> a(24*1024+1);
@@ -1315,6 +1316,31 @@ struct AnalysisClock {
     void push(double value) { previous = current; current = value; }
     double output() const {
         return mix == 1. ? current : previous + (current - previous)*mix;
+    }
+};
+
+// AnalysisClock keeps the received program. Read it at the same time
+// as the interpolated gain, allowing one full control interval.
+template<size_t N,bool trigger=false>
+struct AlignedDetector : AnalysisClock {
+    using Gain = std::array<double,N>;
+    Gain levels[3]{};
+    void record(Gain level) {
+        levels[2]=levels[1]; levels[1]=levels[0]; levels[0]=level;
+    }
+    Gain aligned(double& l, double& r, double rate) const {
+        if(rate==44100.) return levels[0];
+        int extra=int(ceil(rate/44100.));
+        int delay=int(ceil(rate*24./44100.))+extra;
+        auto dry=int(history.size())>delay ? history[history.size()-1-delay] : Filter::Frame{};
+        l=dry[0]; r=dry[1];
+        double age=extra*44100./rate-mix;
+        int index=int(age);
+        Gain value{};
+        for(size_t i=0;i<N;++i)
+            value[i]=trigger && levels[index][i]==1. ? 1.
+                : levels[index][i]+(levels[index+1][i]-levels[index][i])*(age-index);
+        return value;
     }
 };
 
@@ -2610,8 +2636,9 @@ struct DesignClock : ParallelCorrection<37> {
         }
         if(effect=="DeRez5") passthrough=openReduction(l,r,p,liveHost,rate);
         if(room>=0){
-            bool bypass=effect=="TapeDustFix" && p[0]==0.;
-            auto levels=roomGains(effect,bypass ? 0. : p[room]);
+            auto levels=effect=="TapeDustFix"
+                ? Frame{p[room], 1.-p[room]+p[room]/(1.+7.*p[0]*p[0])}
+                : roomGains(effect,p[room]);
             passthrough={l*levels[1],r*levels[1]};
             roomLevels.push_back(levels[0]);
         }
@@ -3017,9 +3044,11 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
                     for (uint32_t i = 0; i < frames; ++i) {
                         auto current=targets;
                         if constexpr (count==3 || count==4) {
-                            if ((effect=="Isolator" || (effect=="Isolator2" && targets[1]==0.f)) &&
-                                targets[0]==1.f && targets[count-2]==0.f && targets[count-1]==1.f)
-                                current[count-2]=1.f;
+                            if(effect=="Isolator" || effect=="Isolator2") {
+                                const double high=targets[count-2],res=count==4 ? targets[1] : 0.;
+                                const double distance=fmax(fmax(1.-targets[0],res),fmax(high,1.-targets[count-1]));
+                                current[count-2]=float(high+(1.-high)*(1.-consoleEngagement(distance)));
+                            }
                         }
                         for (uint32_t j = 0; j < count; ++j) {
                             if (mask & (uint64_t(1) << j)) {

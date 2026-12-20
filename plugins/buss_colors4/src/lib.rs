@@ -192,7 +192,7 @@ impl Kernel<4> for State {
             if fresh {
                 self.colors = Default::default();
             }
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let driven = std::array::from_fn(|ch| self.channels[ch].drive(dry[ch] * s.input_gain));
             let colored = self.colors.render_shaped(
                 s.model,

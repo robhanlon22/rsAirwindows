@@ -392,13 +392,16 @@ impl<T: crate::Kernel<N> + crate::resample::Direct<N>, const N: usize> crate::Ke
     ) {
         const { assert!(N == 3 || N == 4) }
         let mut settings = *params;
-        if settings[0] == 1.
-            && (N == 3 || settings[1] == 0.)
-            && settings[N - 2] == 0.
-            && settings[N - 1] == 1.
-        {
-            settings[N - 2] = 1.;
-        }
+        // One float below full bypass must not cut the entire native
+        // upper band. Measure the distance before ramping, in control
+        // space, so the host and the filtered path see the same mix.
+        let high = f64::from(params[N - 2]);
+        let resonance = if N == 4 { f64::from(params[1]) } else { 0. };
+        let distance = (1. - f64::from(params[0]))
+            .max(resonance)
+            .max(high)
+            .max(1. - f64::from(params[N - 1]));
+        settings[N - 2] = (high + (1. - high) * (1. - ramp::engagement(distance))) as f32;
         self.0.render(precision, rate, &settings, left, right);
     }
 }

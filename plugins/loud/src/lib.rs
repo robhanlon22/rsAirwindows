@@ -33,7 +33,7 @@ impl Kernel<3> for State {
         let wet = f64::from(control_dry_wet);
 
         for (l, r) in left.iter_mut().zip(right) {
-            let [a, b] = self.noise.input(*l, *r);
+            let [a, b] = self.noise.high_gain_input(*l, *r);
             let process = |x: f64, previous: &mut f64| {
                 let shaped = limit_slew(x * boost, previous) * output;
                 if wet < 1.0 {

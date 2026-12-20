@@ -34,7 +34,7 @@ impl Kernel<3> for State {
         );
         let gain = 10.0f64.powf((output * 30.0 - 15.0) / 20.0);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r).map(|x| (x * gain).sin());
+            let input = self.noise.high_gain_input(*l, *r).map(|x| (x * gain).sin());
             let frame = self.tone.process(input).map(|x| x.clamp(-1.0, 1.0).asin());
             [*l, *r] = self.noise.output(frame, precision);
         }

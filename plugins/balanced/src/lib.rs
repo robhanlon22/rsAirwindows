@@ -25,7 +25,7 @@ impl Kernel<1> for State {
     ) {
         let steps = shift(f64::from(params[0])) as i32 - 1;
         for (l, r) in left.iter_mut().zip(right) {
-            let [a, b] = self.noise.input(*l, *r);
+            let [a, b] = self.noise.high_gain_input(*l, *r);
             let side = (a - b) * self.gain.follow(steps, rate);
             [*l, *r] = self.noise.output([side; 2], precision);
         }

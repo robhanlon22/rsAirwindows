@@ -409,6 +409,7 @@ fn draws(name: &str, source: &mut String) -> io::Result<()> {
 }
 
 fn tape5(name: &str, source: &mut String) -> io::Result<()> {
+    replace(name, source, "if (depth != 0.0) {", 1, "{")?;
     for ch in ["L", "R"] {
         check_occurrences(name, source, &format!("e{ch}[hcount] = HeadBump{ch};"), 1)?;
         replace(
@@ -504,6 +505,17 @@ fn echo(name: &str, source: &mut String) -> io::Result<()> {
 }
 
 fn doubling(name: &str, source: &mut String) -> io::Result<()> {
+    replace(
+        name,
+        source,
+        "if (gain > 0) {inputSampleL /= gain; inputSampleR /= gain;}",
+        1,
+        "if (gain > 0) {inputSampleL /= gain; inputSampleR /= gain;}
+         else {
+             if (inputSampleL != 0.) inputSampleL = copysign(1.2533141373155,inputSampleL);
+             if (inputSampleR != 0.) inputSampleR = copysign(1.2533141373155,inputSampleR);
+         }",
+    )?;
     for voice in ["A", "B"] {
         check_occurrences(
             name,
@@ -656,10 +668,29 @@ fn tape(name: &str, source: &mut String) -> io::Result<()> {
 }
 
 fn peak(name: &str, source: &mut String) -> io::Result<()> {
+    replace(
+        name,
+        source,
+        "int maxMPeak = (amountMPeak*63.0)+1;",
+        1,
+        "const double lengthMPeak=1.+floorDepth(amountMPeak*63.);
+         int maxMPeak=int(ceil(lengthMPeak));",
+    )?;
     let header = "for (int x = 0; x < maxMPeak; x++) {";
     blocks(name, source, header, 2, |i, body| {
         if i == 0 {
-            return Ok(format!("{header}{body}}}"));
+            check_occurrences(name, body, "sin(((double)x*freqMPeak)*4.0)", 1)?;
+            check_occurrences(name, body, "cos((double)x*freqMPeak)", 1)?;
+            return Ok(format!(
+                "{header}
+                double phase=x*freqMPeak, wave=cos(phase);
+                if (phase < M_PI_4) {{
+                    double s=sin(phase*4.);
+                    wave=s+(wave-s)*(1.-consoleEngagement(1.-phase/M_PI_4));
+                }}
+                f[x]=wave*freqMPeak*sin((lengthMPeak-x)/lengthMPeak*M_PI_2);
+            }}"
+            ));
         }
         check_occurrences(name, body, "int y = x*cycleEnd;", 1)?;
         Ok("static ShortFir<64> peak;

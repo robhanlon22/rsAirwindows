@@ -44,7 +44,12 @@ impl<const RANGE_DB: u8> Kernel<5> for Trim<RANGE_DB> {
         let gains = [l * (master * 0.5), r * (master * 0.5), mid, side];
         for (l, r) in left.iter_mut().zip(right) {
             let [left, right, mid, side] = self.gains.follow(gains, rate);
-            let [sum, difference] = sum_difference(self.noise.input(*l, *r));
+            // EveryTrim can compound the channel, mid/side and master boosts.
+            let [sum, difference] = sum_difference(if RANGE_DB >= 24 {
+                self.noise.high_gain_input(*l, *r)
+            } else {
+                self.noise.input(*l, *r)
+            });
             let [a, b] = sum_difference([sum * mid, difference * side]);
             [*l, *r] = self.noise.output([a * left, b * right], precision);
         }

@@ -599,6 +599,12 @@ fn delays(name: &str) -> &'static [Edit] {
             ),
             ("d[dCount + 22050]", "d[dCount + 32768]"),
         ],
+        "TapeDustFix" => &[(
+            "if (wet < 1.0) {",
+            "inputSampleL -= drySampleL / (1. + 1.4*rRange);
+             inputSampleR -= drySampleR / (1. + 1.4*rRange);
+             if (wet < 1.0) {",
+        )],
         "TapeFat" | "TapeDelay" => &[
             ("int sumtotalL = 0;", "long long sumtotalL = 0;"),
             ("int sumtotalR = 0;", "long long sumtotalR = 0;"),
@@ -634,6 +640,27 @@ fn delays(name: &str) -> &'static [Edit] {
             ("bPointer += 2000;", "bPointer += 2001;"),
             ("bL[bPointer+2000]", "bL[bPointer+2001]"),
             ("bR[bPointer+2000]", "bR[bPointer+2001]"),
+            ("double divisorA = 1.0/limitA;","const double lengthA=hullSetting*2000.0+1.0; double divisorA=1./lengthA;"),
+            ("longAverageL *= divisorA;",
+            "if (lengthA > limitA) {
+                longAverageL += bL[bPointer+limitA] * (lengthA-limitA);
+                longAverageR += bR[bPointer+limitA] * (lengthA-limitA);
+            }
+            longAverageL *= divisorA;"),
+            ("double divisorB = 1.0/limitB;","const double lengthB=hullSetting*1000.0+1.0; double divisorB=1./lengthB;"),
+            ("shortAverageL *= divisorB;",
+            "if (lengthB > limitB) {
+                shortAverageL += bL[bPointer+limitB] * (lengthB-limitB);
+                shortAverageR += bR[bPointer+limitB] * (lengthB-limitB);
+            }
+            shortAverageL *= divisorB;"),
+            ("double divisorC = 1.0/limitC;","const double lengthC=std::min(45.,sqrt(hullSetting*2000.0)+1.0); double divisorC=1./lengthC;"),
+            ("shortestAverageL *= divisorC;",
+            "if (lengthC > limitC) {
+                shortestAverageL += cL[cPointer+limitC] * (lengthC-limitC);
+                shortestAverageR += cR[cPointer+limitC] * (lengthC-limitC);
+            }
+            shortestAverageL *= divisorC;"),
         ],
         _ => &[],
     }
@@ -665,15 +692,15 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         | "ToTape5"
         | "XBandpass"
         | "RingModulator" => &[QUIET_LEFT, QUIET_RIGHT],
-        "Dynamics3Mono" | "ConsoleX3Mono" | "ToTape7Mono" | "ToTape8Mono" => &[(
+        "Dynamics3Mono" | "Dynamics4Mono" | "ConsoleX3Mono" | "ToTape7Mono" | "ToTape8Mono" => &[(
             "inputSampleL = fpd * 1.18e-17;",
             "inputSampleL = fpd * 1.18e-37;",
         )],
-        "ToTape9Mono" => &[(
+        "ToTape9Mono" | "ConsoleRMono" => &[(
             "inputSampleL = fpdL * 1.18e-17;",
             "inputSampleL = fpdL * 1.18e-37;",
         )],
-        "Pop3Mono" => &[(
+        "Pop3Mono" | "OrbitKickMono" | "Pressure4Mono" | "PyewacketMono" => &[(
             "inputSample = fpd * 1.18e-17;",
             "inputSample = fpd * 1.18e-37;",
         )],
@@ -694,11 +721,16 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
                 r"double drySampleR = inputSampleR;
         // This test process has one instance and one precision.
         static unsigned silent[2]{};
+        static double active[2]{};
         auto feedback = [&](int channel, double input) {
+            const double signal = fabs(input)*16777216.;
+            const double t = std::clamp(signal-1.,0.,1.);
             unsigned& frames = silent[channel];
-            frames = input == 0.0 ? std::min(frames + 1, 2304u) : 0;
-            const double fade = std::max(0.0, (double(frames) - 2048.0) / 256.0);
-            return 1.0 - fade * (1.0 - 1.0 / clipFactor);
+            frames = signal < 2. ? std::min(frames+1,2049u) : 0;
+            double &live = active[channel];
+            if (frames>2048) live -= 1./256.;
+            live = fmax(live, t*t*(3.-2.*t));
+            return 1. - (1.-live)*(1.-1./clipFactor);
         };
         const double feedbackL = feedback(0, drySampleL);
         const double feedbackR = feedback(1, drySampleR);",
@@ -804,6 +836,91 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         | "Monitoring"
         | "Monitoring2"
         | "Monitoring3"
+        | "Air"
+        | "Air3"
+        | "Air4"
+        | "AngleEQ"
+        | "Apicolypse"
+        | "Balanced"
+        | "BassDrive"
+        | "Baxandall"
+        | "Baxandall2"
+        | "Baxandall3"
+        | "BezEQ3"
+        | "BezEQ4"
+        | "Biquad2"
+        | "BiquadDouble"
+        | "BiquadTriple"
+        | "BlockParty"
+        | "BussColors4"
+        | "CStrip"
+        | "CStrip2"
+        | "Calibre"
+        | "Cider"
+        | "ConsoleHBuss"
+        | "ConsoleHChannel"
+        | "ConsoleHPre"
+        | "ConsoleLAChannel"
+        | "ConsoleMCChannel"
+        | "ConsoleMDChannel"
+        | "ConsoleR"
+        | "ConsoleX2Buss"
+        | "Crystal"
+        | "Dirt"
+        | "Distortion"
+        | "Drive"
+        | "DrumSlam"
+        | "DubCenter"
+        | "DubPlate2"
+        | "Dynamics4"
+        | "EQ"
+        | "Elation"
+        | "EveryTrim"
+        | "FatEQ"
+        | "Fracture"
+        | "HardVacuum"
+        | "Hypersoft"
+        | "Logical4"
+        | "Loud"
+        | "Luxor"
+        | "MackEQ"
+        | "Mackity"
+        | "NCSeventeen"
+        | "Neverland"
+        | "OneCornerClip"
+        | "OrbitKick"
+        | "Podcast"
+        | "PodcastDeluxe"
+        | "Point"
+        | "Pop"
+        | "Pop2"
+        | "Precious"
+        | "Pressure4"
+        | "Pressure5"
+        | "PurestDualPan"
+        | "PurestFade"
+        | "PurestGain"
+        | "PurestSaturation"
+        | "PurestSquish"
+        | "Pyewacket"
+        | "Shape"
+        | "SmoothEQ"
+        | "SmoothEQ2"
+        | "Spiral3"
+        | "Stonefire"
+        | "SubTight"
+        | "TapeHack2"
+        | "Thunder"
+        | "Weave"
+        | "X2Buss"
+        | "YBandpass"
+        | "YHighpass"
+        | "YLowpass"
+        | "YNotBandpass"
+        | "YNotHighpass"
+        | "YNotLowpass"
+        | "YNotNotch"
+        | "YNotch"
         | "DubSub2" => &[
             (
                 "inputSampleL = fpdL * 1.18e-17;",
@@ -1284,10 +1401,18 @@ fn timing(name: &str) -> &'static [Edit] {
             const double tick = (reversed ? time : 0.0) + fmin(age, transition);",
             ),
         ],
-        "TapeDelay" => &[(
-            "maxdelay += 1; delay += 1;",
-            "maxdelay += 1; dL[maxdelay] = dR[maxdelay] = 0.0; delay += 1;",
-        )],
+        "TapeDelay" => &[
+            (
+                "chase += abs(maxdelay - targetdelay);",
+                "storedelayL = fabs(storedelayL)<1.18e-23 ? 0. : std::clamp(storedelayL,-4.,4.);
+                 storedelayR = fabs(storedelayR)<1.18e-23 ? 0. : std::clamp(storedelayR,-4.,4.);
+                 chase += abs(maxdelay - targetdelay);",
+            ),
+            (
+                "maxdelay += 1; delay += 1;",
+                "maxdelay += 1; dL[maxdelay] = dR[maxdelay] = 0.0; delay += 1;",
+            ),
+        ],
         // Supply a hold for a positive onset without changing the counter
         // that measures the actual negative part of the waveform.
         "DigitalBlack" => &[
@@ -1301,7 +1426,7 @@ fn timing(name: &str) -> &'static [Edit] {
             ),
         ],
         "SampleUndelay" => &[
-            ("count < 16385;", "count < 19643;"),
+            ("count < 16385;", "count < 19646;"),
             (
                 "(50.0 + GetParameter( kParam_One )) * (44.1*overallscale)",
                 "(50.0 + GetParameter( kParam_One )) * 44100.0 / 1000.0",
@@ -1310,10 +1435,14 @@ fn timing(name: &str) -> &'static [Edit] {
                 "if (offset > 16380) offset = 16380;",
                 "if (offset > 4510) offset = 4510;",
             ),
-            ("int maxtime = 16382;", "int maxtime = 19642;"),
+            ("int maxtime = 16382;", "int maxtime = 19645;"),
             (
                 "double drySample = inputSample;",
-                "const int hostDelay = int(GetSampleRate()/20.0);",
+                "const double halfWindow = GetSampleRate()/20.0;
+                 const int center = int(std::round(halfWindow));
+                 const bool exact = fabs(halfWindow-center) <= 4.*std::numeric_limits<double>::epsilon()*halfWindow;
+                 const int support = GetSampleRate() < 70000 ? 12 : 3;
+                 const int hostDelay = exact ? center : int(std::ceil(halfWindow))+support;",
             ),
             (
                 "p[count] = inputSample;",
@@ -1608,7 +1737,7 @@ fn levels(name: &str) -> &'static [Edit] {
                   && lastGain == gainchase && lastFade == gainBchase) {
                   gainchase = 1.; gainBchase = 1.;
               }
-              if (gainBchase < 2.0 * std::numeric_limits<double>::min() / (1.18e-23 * 0.01)) gainBchase = 0.;
+              if (gainBchase < 2.0 * std::numeric_limits<double>::min() / (1.18e-37 * 0.01)) gainBchase = 0.;
               outputgain = gainchase * gainBchase;"),
         ],
         "ADClip9" => &[

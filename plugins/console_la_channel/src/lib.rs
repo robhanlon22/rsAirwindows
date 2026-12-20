@@ -102,7 +102,7 @@ impl Kernel<5> for State {
             f64::from(fader) * 2.,
         ];
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let [treble, mid, bass, gain] = self.controls.follow(values, sample_rate);
             settings.treble = treble;
             let eq = self.eq.process(input, mid, bass, &settings);

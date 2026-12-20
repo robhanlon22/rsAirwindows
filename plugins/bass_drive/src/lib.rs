@@ -89,7 +89,7 @@ impl Kernel<5> for State {
             low / 4.0,
         ];
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let bank = &mut self.banks[self.bank];
             self.bank ^= 1;
             let output =

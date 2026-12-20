@@ -70,8 +70,11 @@ fn soft_gate_cannot_freeze_the_last_filter_output() {
                     "{name} at {} Hz, floor {floor}, residual {residual}",
                     host.rate
                 );
-                let reopened = constant(host, &[0., 1., 0.], 0.25, 128);
-                assert!(reopened > 0.1);
+                // Check the same 128th frame of the reopening signal
+                // after the centered threshold detector's declared delay.
+                let delay = host.desc.latency_at(host.rate) as usize;
+                let reopened = constant(host, &[0., 1., 0.], 0.25, delay + 128);
+                assert!(reopened > 0.1, "{name} at {} Hz, {reopened}", host.rate);
             }
         });
     }

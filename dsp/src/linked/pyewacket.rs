@@ -54,6 +54,8 @@ impl Pyewacket {
     }
 }
 impl Dynamics<3> for Pyewacket {
+    const HIGH_GAIN: bool = true;
+
     type Settings = Settings;
     fn prepare<const N: usize>(
         &mut self,

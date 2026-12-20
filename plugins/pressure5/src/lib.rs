@@ -48,7 +48,7 @@ impl Kernel<6> for State {
         let sensitivity = -(paw_claw - 0.5) * 1.618033988749895;
         let output = (output * 2.0).powf(2.0);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let input = dry.map(|x| x * makeup);
             let gain = self.detectors[self.active].track(
                 input[0].abs().max(input[1].abs()),

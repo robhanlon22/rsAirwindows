@@ -26,7 +26,7 @@ impl Kernel<10> for State {
     ) {
         let settings = dub::Settings::new(params, sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let (high, low) = self.crossover.split(dry, &settings);
             let bass = self.center.process(
                 (low[0] + low[1]) / 2.0,

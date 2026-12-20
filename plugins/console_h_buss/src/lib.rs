@@ -47,7 +47,7 @@ impl Kernel<8> for State {
         self.output.prepare(pan, fader, scale);
 
         for (l, r, ramp) in span.frames(left, right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let filtered = self.cuts.process_h(buss::Stage::Input, input, ramp);
             let decoded = filtered.map(curve::power_decode);
             let filtered = self.cuts.process_h(buss::Stage::Middle, decoded, ramp);

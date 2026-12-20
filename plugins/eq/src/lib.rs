@@ -51,7 +51,7 @@ impl Kernel<8> for State {
             .prepare(&cuts, &tone, self.bank, left.len(), quiet);
         for (l, r) in left.iter_mut().zip(right) {
             self.bank ^= 1;
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let frame = std::array::from_fn(|i| {
                 let channel = &mut channels[i];
                 let reference = channel.eq.advance(input[i]);

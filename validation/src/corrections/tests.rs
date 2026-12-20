@@ -1,5 +1,7 @@
 use super::*;
 
+const INPUT_GUARDS: &str = "inputSampleL = fpdL * 1.18e-17;\ninputSampleR = fpdR * 1.18e-17;\n";
+
 #[test]
 fn both_directions_of_the_stereo_link_are_required_in_each_path() {
     let name = "Pop3";
@@ -126,8 +128,9 @@ fn logical4_keeps_left_and_right_detectors_independent() {
     );
     let left = right.replace("targetposCR", "targetposCL");
     let counter = "if (gcount < 0 || gcount > 499) {gcount = 499;}";
-    let mut method =
-        format!("inputSampleR = *in2;\n{counter}\nif (ratioselector > 0) {{\n{left}\n{right}");
+    let mut method = format!(
+        "inputSampleR = *in2;\n{INPUT_GUARDS}{counter}\nif (ratioselector > 0) {{\n{left}\n{right}"
+    );
     for stage in ["", "B", "C"] {
         for bank in ["A", "B"] {
             for sign in ["pos", "neg"] {
@@ -286,6 +289,7 @@ fn bass_release_requires_every_phase_in_both_methods() {
             .expect("write the reference method");
         }
     }
+    method.push_str(INPUT_GUARDS);
     let mut source = paths("DubCenter", &method, &method);
     apply_corrections("DubCenter", &mut source).expect("all six phases are present");
     assert_eq!(source.matches("copysign(fmax").count(), 12);
@@ -582,8 +586,9 @@ fn console_correction_checks_both_sides_of_the_mode_switch() {
 #[test]
 fn first_filter_response_checks_each_method_before_editing() {
     let name = "PurestDualPan";
-    let body =
-        "while (--sampleFrames >= 0) { double temp = (double)sampleFrames/inFramesToProcess; }";
+    let body = &format!(
+        "while (--sampleFrames >= 0) {{{INPUT_GUARDS} double temp = (double)sampleFrames/inFramesToProcess; }}"
+    );
     let mut source = paths(name, body, body);
     apply_corrections(name, &mut source).expect("both precision paths");
     assert_eq!(
@@ -594,6 +599,7 @@ fn first_filter_response_checks_each_method_before_editing() {
     );
     for broken in [
         body.replace("while", "if"),
+        body.replace("fpdR * 1.18e-17", "0."),
         body.repeat(2),
         body.replace("sampleFrames/", "other/"),
     ] {
@@ -1060,6 +1066,7 @@ fn shelf_correction_checks_every_state_in_each_method() {
     let mut method = String::from(
         "double trebleGain = 1.; double bassGain = 1.;\nwhile (--sampleFrames >= 0) {\n",
     );
+    method.push_str(INPUT_GUARDS);
     for band in ["treble", "bass"] {
         for bank in ['A', 'B'] {
             for ch in ['L', 'R'] {

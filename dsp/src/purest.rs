@@ -3,9 +3,9 @@
 use crate::{Precision, console::Chase, noise};
 
 // Stop the fade before the minimum gain (-40 dB) and smallest
-// admitted input can produce a subnormal double. Leave one bit
+// nonzero guard can produce a subnormal double. Leave one bit
 // of headroom for rounding in the gain ramp.
-const MIN_FADE: f64 = 2.0 * f64::MIN_POSITIVE / (noise::DENORMAL_THRESHOLD * 0.01);
+const MIN_FADE: f64 = 2.0 * f64::MIN_POSITIVE / (noise::HIGH_GAIN_FLOOR * 0.01);
 
 #[derive(Debug)]
 pub struct Gain {
@@ -127,7 +127,7 @@ impl Gain {
         if gain == 1. {
             return;
         }
-        let frame = self.noise.input(*l, *r).map(|x| x * gain);
+        let frame = self.noise.high_gain_input(*l, *r).map(|x| x * gain);
         [*l, *r] = self.noise.output(frame, precision);
     }
 }
@@ -169,10 +169,16 @@ mod tests {
             &mut vec![0.; 8192],
             &mut vec![0.; 8192],
         );
-        fader.fade = f64::MIN_POSITIVE / (noise::DENORMAL_THRESHOLD * 0.01) * 1.00025;
-        let mut l = [noise::DENORMAL_THRESHOLD];
-        fader.apply(Precision::Double, -40., 0., 4000., &mut l, &mut [0.]);
-        assert_eq!(l, [0.]);
+        for (level, input) in [
+            (noise::DENORMAL_THRESHOLD, noise::DENORMAL_THRESHOLD),
+            (noise::HIGH_GAIN_FLOOR, 0.),
+        ] {
+            fader.fade = f64::MIN_POSITIVE / (level * 0.01) * 1.00025;
+            fader.noise.left = 1;
+            let mut l = [input];
+            fader.apply(Precision::Double, -40., 0., 4000., &mut l, &mut [0.]);
+            assert_eq!(l, [0.]);
+        }
     }
 
     #[test]

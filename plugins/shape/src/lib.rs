@@ -81,7 +81,7 @@ impl Kernel<2> for State {
         let curve = Curve::new(*params);
         self.filter.configure(rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let filtered = self.filter.process(input);
             let frame = std::array::from_fn(|i| curve.apply(input[i], filtered[i]));
             [*l, *r] = self.noise.output(frame, precision);

@@ -339,7 +339,7 @@ fn adt_never_replays_input_noise_and_both_voices_reach_their_taps() {
 fn check_adt_headroom(host: &mut Offline<'_>) {
     let expected = (host.rate * 4790. / 16. / 44100.) as usize;
     let length = expected + 20;
-    for headroom in [1e-4, 1e-8, 1e-30] {
+    for headroom in [0., 1e-4, 1e-8, 1e-30] {
         for impulse_amplitude in [0., 1e-4] {
             host.reset();
             let mut l = vec![0.; length];

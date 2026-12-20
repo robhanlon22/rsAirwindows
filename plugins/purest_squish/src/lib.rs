@@ -87,7 +87,7 @@ impl Kernel<4> for State {
         };
         let (drive, makeup) = squish::makeup(threshold);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             if let Some((detector, [drive, threshold, cutoff, weight])) =
                 self.clock
                     .input(dry, sample_rate, [drive, threshold, cutoff, weight])

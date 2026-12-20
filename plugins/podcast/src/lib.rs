@@ -28,7 +28,7 @@ impl Kernel<2> for State {
         let release = airwindows_dsp::linked::pole_rate(5. / 44100., math::scale(sample_rate));
         for (l, r) in left.iter_mut().zip(right) {
             let quiet = [*l, *r].map(|x| x.abs() < 1e-6);
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let mut frame = dry;
             for (stage, speed) in self.stages.iter_mut().zip(speeds) {
                 frame = stage.process(frame, speed, maximum);

@@ -228,12 +228,15 @@ pub fn denormal(sample: f64, seed: u32) -> f64 {
     }
 }
 
+// Smallest nonzero contribution from a high-gain guard (seed == 1).
+pub(crate) const HIGH_GAIN_FLOOR: f64 = 1.18e-37;
+
 /// Use a lower noise floor before a stage with extreme gain.
 /// Read the same seed as the standard guard, without advancing it.
 #[inline]
 pub fn high_gain_denormal(sample: f64, seed: u32) -> f64 {
     if sample.abs() < DENORMAL_THRESHOLD {
-        f64::from(seed) * 1.18e-37
+        f64::from(seed) * HIGH_GAIN_FLOOR
     } else {
         sample
     }

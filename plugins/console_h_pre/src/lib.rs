@@ -65,7 +65,7 @@ impl Kernel<25> for State {
         self.output.prepare(lowpass, highpass, fader, scale);
 
         for (l, r, ramp) in span.frames(left, right) {
-            let input = self.tape.process(self.noise.input(*l, *r), &tape);
+            let input = self.tape.process(self.noise.high_gain_input(*l, *r), &tape);
             let frame = self.eq.process(input, [*l, *r], &dynamics);
             // ConsoleH keeps the detector running on the tape signal even at bypass.
             let compressed = std::array::from_fn(|ch| {

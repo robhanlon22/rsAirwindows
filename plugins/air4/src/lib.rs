@@ -41,7 +41,7 @@ impl Kernel<4> for State {
         let threshold = f64::from(params[2]).powf(2.0);
         let ratio = f64::from(params[3]);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let output = std::array::from_fn(|i| {
                 let sample = self.channels[i].process(input[i], &gains);
                 darken(sample, &mut self.previous[i], threshold, ratio)

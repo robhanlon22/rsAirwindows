@@ -436,6 +436,16 @@ fn sample_delay(name: &str, source: &mut String) -> io::Result<()> {
     let original = source
         .get(start..end)
         .ok_or_else(|| source_changed(name, "reordered delay taps"))?;
+    let grid = if mono {
+        "(exact ? 20.*center : GetSampleRate())"
+    } else {
+        rate
+    };
+    let age = if mono {
+        "exact ? at*scale : hostDelay+(at-2205)*scale"
+    } else {
+        "at*scale"
+    };
     let lanes: &[&str] = if mono { &[""] } else { &["L", "R"] };
     let mut read = String::new();
     for ch in lanes {
@@ -461,9 +471,9 @@ fn sample_delay(name: &str, source: &mut String) -> io::Result<()> {
         double subsample=fractionChange.follow(wantedFraction,int({rate}*0.002));
         taps.follow(offset,{rate});
         auto sampleAt = [&](double *p, int at) {{
-            const double scale=(1./44100.)*{rate};
+            const double scale=(1./44100.)*{grid};
             auto x=[&](int i){{return p[(gcount+i)%(maxtime+1)];}};
-            return TimedHistory::precise(at*scale,scale,x);
+            return TimedHistory::precise({age},scale,x);
         }};
         auto readTap = [&](int offset) {{ {read} }};
         readTap(taps.a);

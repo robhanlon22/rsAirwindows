@@ -1,6 +1,7 @@
 //! Rate conversion for processors with an independent design clock.
 mod parallel;
 mod wet;
+pub(crate) use parallel::GainReturn;
 pub use parallel::{Detector, Generator, Parallel, latency, parallel_latency};
 pub(crate) use wet::Routing;
 pub use wet::{

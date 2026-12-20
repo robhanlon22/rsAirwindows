@@ -197,7 +197,7 @@ impl<T: Kernel<N>, const N: usize> Effect for Processor<T, N> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let Some(controls) = block_controls::<N>(rate, params, left, right) else {
+        let Some((rate, controls)) = block_controls::<N>(rate, params, left, right) else {
             return;
         };
         self.0
@@ -214,7 +214,7 @@ impl<T: Kernel<N>, const N: usize> Processor<T, N> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let Some(controls) = block_controls::<N>(rate, params, left, right) else {
+        let Some((rate, controls)) = block_controls::<N>(rate, params, left, right) else {
             return;
         };
         prepare(left, precision);
@@ -229,12 +229,28 @@ impl<T: Kernel<N>, const N: usize> Processor<T, N> {
 
 // Validate the entire control block before writing either channel or changing
 // any signal history. The array lives on the stack even under automation.
+/// A host may reconstruct Hz from a clock period. A few ulps of roundoff
+/// can switch a design clock from identity to resampling, or move a floor
+/// or ceil by one frame. Recognize rates specified to the millihertz,
+/// including pull-down rates such as 47,952.048. Leave finer settings
+/// outside this tiny neighborhood and the supported-range check intact.
+/// Render, bypass compensation and tail use the same value.
+#[inline]
+pub(crate) fn clock_rate(rate: f64) -> f64 {
+    let hz = (rate * 1000.).round_ties_even() / 1000.;
+    if rate.to_bits().abs_diff(hz.to_bits()) <= 4 {
+        hz
+    } else {
+        rate
+    }
+}
+
 fn block_controls<const N: usize>(
     rate: f64,
     params: &[f32],
     left: &[f64],
     right: &[f64],
-) -> Option<[f32; N]> {
+) -> Option<(f64, [f32; N])> {
     if left.is_empty() || left.len() != right.len() || !(44100.0..=192000.0).contains(&rate) {
         return None;
     }
@@ -242,7 +258,7 @@ fn block_controls<const N: usize>(
     if controls.iter().any(|x| !x.is_finite()) {
         return None;
     }
-    Some(controls.map(|x| x.clamp(0.0, 1.0)))
+    Some((clock_rate(rate), controls.map(|x| x.clamp(0.0, 1.0))))
 }
 
 fn prepare(samples: &mut [f64], precision: Precision) {
@@ -283,6 +299,35 @@ fn round_to_float(samples: &mut [f64]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clock_roundoff_does_not_change_render_latency_or_tail() {
+        fn frames(rate: f64) -> u32 {
+            if rate == 48_000. { 0 } else { 48 }
+        }
+        let metadata = crate::Metadata::stereo("Clock", &[])
+            .with_rate_dependent_latency(frames, 48)
+            .with_tail(frames);
+        for hz in [
+            44_100_f64, 45_454.545, 47_952.048, 48_000., 64_000., 96_000., 192_000.,
+        ] {
+            for offset in -5i64..=5 {
+                let rate = f64::from_bits(hz.to_bits().wrapping_add_signed(offset));
+                let block = block_controls::<0>(rate, &[], &[0.], &[0.]);
+                if !(44_100.0..=192_000.0).contains(&rate) {
+                    assert!(block.is_none());
+                    continue;
+                }
+                let expected = if offset.abs() <= 4 { hz } else { rate };
+                assert_eq!(block.unwrap().0, expected);
+                assert_eq!(metadata.latency_at(rate), frames(expected));
+                assert_eq!(metadata.tail_at(rate), Some(frames(expected)));
+            }
+        }
+        for rate in [44_100.01, 48_000. / 1.001, 48_000.5, 191_999.875_015] {
+            assert_eq!(clock_rate(rate), rate);
+        }
+    }
 
     #[test]
     fn float_outputs_agree_with_the_native_normal_or_zero_rule() {

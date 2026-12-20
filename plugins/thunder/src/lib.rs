@@ -81,7 +81,10 @@ impl Kernel<2> for State {
             trim: basstrim,
         };
         for (l, r) in left.iter_mut().zip(right) {
-            let [a, b] = self.noise.input(*l, *r).map(|x| x * mu_makeup_gain);
+            let [a, b] = self
+                .noise
+                .high_gain_input(*l, *r)
+                .map(|x| x * mu_makeup_gain);
             let low_l = self.sides[0].process(a, &tone, true);
             let low_r = self.sides[1].process(b, &tone, true);
             let mid = self.center.process(a + b, &tone, false);

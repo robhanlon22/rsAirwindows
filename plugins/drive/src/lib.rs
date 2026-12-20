@@ -26,7 +26,7 @@ impl Kernel<4> for State {
         let amount = cutoff.powf(3.0);
         let gain = (drive * 2.0).powf(2.0);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let processed = std::array::from_fn(|i| {
                 let x = input[i] - self.bass[i].lowpass(input[i], amount, rate);
                 console::curve::drive_curve(x, gain) * trim

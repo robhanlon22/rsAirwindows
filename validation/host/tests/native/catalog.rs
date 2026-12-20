@@ -151,14 +151,18 @@ fn console_x3_compression_stays_quiet_on_startup() {
 fn sample_delay_range_and_subsample_interpolation_at_high_rates() {
     // At the reference rate the original two weights are 0.75 and
     // 0.25. At every other rate the two *times* stay unchanged.
-    for rate in [44100., 48000., 88200., 96000., 176400., 191999., 192000.] {
+    for rate in [
+        44100., 47952.048, 48000., 48001., 70000.5, 88200., 96000., 176400., 191999., 191999.999,
+        192000.,
+    ] {
         for (name, fine) in [("SampleDelay", 10.), ("SampleUndelay", 100.)] {
             let d = find(name);
             let mut fx = load(d);
             let base = 4410. + fine;
             let mut want = vec![0.; 20_000];
             for (offset, weight) in [(base, 0.75), (base + 1., 0.25)] {
-                let age: f64 = offset * rate / 44100.;
+                let age = f64::from(d.latency_at(rate))
+                    + (offset - if name == "SampleUndelay" { 2205. } else { 0. }) * rate / 44100.;
                 if age.fract() == 0. {
                     want[age as usize] += weight;
                     continue;
@@ -190,6 +194,11 @@ fn sample_delay_range_and_subsample_interpolation_at_high_rates() {
                     want[start + radius - 3 + j] += correction * w;
                 }
             }
+            let tail = d.tail_at(rate).unwrap() as usize;
+            assert!(
+                want[tail + 1..].iter().all(|&x| x == 0.),
+                "{name} tail at {rate}"
+            );
             for render in [
                 airwindows_host::Vst3::process,
                 airwindows_host::Vst3::process_f32,

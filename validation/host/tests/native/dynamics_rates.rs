@@ -164,6 +164,9 @@ fn the_host_and_the_delayed_signal_agree() {
     for (name, periods) in [
         ("BeziComp", 1.),
         ("BeziCompMono", 1.),
+        ("SoftGate", 0.),
+        ("SoftGateMono", 0.),
+        ("Swell", 0.),
         ("Bite", 4.),
         ("Slew4", 2.),
     ] {
@@ -174,10 +177,20 @@ fn the_host_and_the_delayed_signal_agree() {
             vec![0.; d.params.len()]
         };
         for rate in RATES {
-            let expected = (periods * (rate as f64 / 44_100.)).ceil() as usize;
+            let scale = rate as f64 / 44_100.;
+            let analysis = if rate == 44_100 {
+                0.
+            } else {
+                (scale * 24.).ceil()
+            };
+            let expected = match name {
+                "BeziComp" | "BeziCompMono" => 2. * analysis + scale.ceil(),
+                "SoftGate" | "SoftGateMono" | "Swell" if rate != 44_100 => analysis + scale.ceil(),
+                _ => (periods * scale).ceil(),
+            } as usize;
             assert_eq!(d.latency_at(rate as f64) as usize, expected);
             for single in [false, true] {
-                let mut l = [0.; 64];
+                let mut l = [0.; 256];
                 l[14] = 0.25;
                 let mut r = l.map(|v| -v);
                 render_in_blocks(d, &params, single, rate as f64, 15, &mut l, &mut r);
@@ -189,6 +202,62 @@ fn the_host_and_the_delayed_signal_agree() {
                     );
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn detector_levels_follow_the_program_on_the_same_timeline() {
+    // The 44.1 kHz reference values measure a 100 ms window following
+    // 300 ms of quiet input or 200 ms of the louder chord. The fast Bezier
+    // controls can clamp most of the chord to silence. Single tones alone
+    // do not reveal a biased detector or a displaced gain envelope.
+    let tones = [40., 170., 560., 1390., 3310., 6010., 9870., 15070.];
+    for (name, count, phase, loud, expected, tolerance) in [
+        ("BeziCompMono", 8, 1.621, true, -18.90249, 0.075),
+        ("BeziComp", 5, 0., true, -29.63903, 0.07),
+        ("SoftGateMono", 8, 2.763, false, -1.71894, 0.04),
+        ("SoftGate", 8, 0.4379, false, -0.91201, 0.05),
+        ("Swell", 5, 0., true, -30.95526, 0.005),
+    ] {
+        let d = find(name);
+        let params = [0.57, 0.87, if loud { 1. } else { 0.75 }];
+        for rate in RATES {
+            let n = rate / 10;
+            let lag = d.latency_at(rate as f64) as usize;
+            let periods = if loud { 7 } else { 4 };
+            let signal = |left: bool| {
+                let chord: Vec<_> = (0..n)
+                    .map(|i| {
+                        tones[..count]
+                            .iter()
+                            .enumerate()
+                            .map(|(j, &f)| {
+                                let offset = if left {
+                                    j as f64 * 0.714
+                                } else {
+                                    -(j as f64 + 1.) * 0.907
+                                };
+                                (TAU * f * i as f64 / rate as f64 + offset + phase).sin()
+                            })
+                            .sum::<f64>()
+                            * (8. / count as f64).sqrt()
+                    })
+                    .collect();
+                (0..periods * n + lag)
+                    .map(|i| chord[i % n] * if loud && i >= 4 * n { 0.105 } else { 0.008 })
+                    .collect::<Vec<_>>()
+            };
+            let mut l = signal(true);
+            let mut r = signal(false);
+            render_in_blocks(d, &params, false, rate as f64, 193, &mut l, &mut r);
+            let power = l[l.len() - n..].iter().map(|x| x * x).sum::<f64>() / n as f64;
+            let reference: f64 = if loud { 0.21 } else { 0.016 };
+            let db = 10. * (power / reference.powi(2)).log10();
+            assert!(
+                (db - expected).abs() < tolerance,
+                "{name} at {rate} returned {db} dB"
+            );
         }
     }
 }

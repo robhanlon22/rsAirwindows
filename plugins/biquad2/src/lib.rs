@@ -193,7 +193,7 @@ impl Kernel<5> for State {
             self.initial_cutoff = Some(target.frequency);
         }
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let old_frequency = self.controls.frequency;
             let old_resonance = self.controls.resonance;
             self.controls.approach(&target, scale);

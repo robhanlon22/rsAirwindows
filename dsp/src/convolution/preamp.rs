@@ -140,7 +140,7 @@ impl<M: Model> Kernel<4> for Core<M> {
         for (l, r) in left.iter_mut().zip(right) {
             let (personality, active) = self.color.follow(s.personality, rate, M::RESPONSE.len());
             let [drive, output] = self.levels.follow([s.drive, s.output], rate);
-            let mut frame = self.noise.input(*l, *r).map(|x| x * drive);
+            let mut frame = self.noise.high_gain_input(*l, *r).map(|x| x * drive);
             if M::SATURATE_FIRST {
                 frame = frame.map(|x| s.saturate(x));
             }

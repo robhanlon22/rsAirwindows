@@ -289,6 +289,7 @@ fn neutral_returns_keep_the_native_foreground() {
         ("DeRez5", &[1., 1., 0., 1., 0., 1.]),
         ("TapeDust", &[0., 1.]),
         ("TapeDustFix", &[0., 1.]),
+        ("TapeDustFix", &[f32::MIN_POSITIVE, 1.]),
         ("IronOxide5", &[0.5; 7]),
         ("ToTape5", &[0.; 6]),
         ("ToTape6", &[0.; 6]),
@@ -680,6 +681,148 @@ fn tape_clip_lookahead_and_bypass_span_host_blocks() {
 }
 
 #[test]
+fn reopening_after_a_zero_control_keeps_the_tape_and_delay_state() {
+    use airwindows_host::Vst3;
+    use std::f64::consts::TAU;
+
+    // Record with muted headroom or undetectably small flutter, then
+    // reopen. The silent interval must not discontinuously change history.
+    for (name, settings, slot, warm) in [
+        ("ADT", &[1., 0.5, 1., 0.5, 0.5, 0.5][..], 0, 0.005),
+        ("ToTape5", &[0.25, 0., 0., 0.7, 1., 1.], 3, 0.105),
+    ] {
+        let mut fx = super::load_small(find(name));
+        for rate in RATES {
+            let hz = rate as f64;
+            let start = (warm * hz) as usize;
+            let n = start + rate / 20;
+            for process in [Vst3::process, Vst3::process_f32] {
+                let mut render = |value| {
+                    fx.reset();
+                    let mut left = vec![0.; n];
+                    if name == "ADT" {
+                        left[0] = 1e-4;
+                    } else {
+                        for (i, x) in left.iter_mut().enumerate() {
+                            *x = 0.3 * (TAU * i as f64 * 4920. / hz).cos();
+                        }
+                    }
+                    let mut right: Vec<_> = left.iter().map(|x| -x).collect();
+                    let mut p = settings.to_vec();
+                    p[slot] = value;
+                    for (part, controls) in [(0..start, &p[..]), (start..n, settings)] {
+                        for (a, b) in left[part.clone()]
+                            .chunks_mut(113)
+                            .zip(right[part].chunks_mut(113))
+                        {
+                            process(&mut fx, hz, controls, a, b);
+                        }
+                    }
+                    left.extend(right);
+                    left
+                };
+                let base = render(0.);
+                assert!(base[start..n].iter().any(|x| x.abs() > 0.1));
+                let delta = base
+                    .iter()
+                    .zip(render(f32::MIN_POSITIVE))
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0., f64::max);
+                assert!(delta < 1e-6, "{name} reopened {delta} apart at {rate}");
+            }
+        }
+    }
+}
+
+#[test]
+fn opposite_bends_cannot_select_an_old_lap_from_a_rounding_residue() {
+    use airwindows_host::Vst3;
+    use std::f64::consts::TAU;
+
+    for (name, params) in [
+        ("StereoDoubler", &[0., 1.][..]),
+        ("Doublelay", &[0., 0., 0., 0., 1.]),
+    ] {
+        let mut fx = super::load_small(find(name));
+        for rate in RATES {
+            for process in [Vst3::process, Vst3::process_f32] {
+                let hz = rate as f64;
+                let n = 1024 + rate / 8;
+                let mut render = |reverse| {
+                    fx.reset();
+                    let mut p = params.to_vec();
+                    let mut left: Vec<_> = (0..n)
+                        .map(|i| {
+                            let t = TAU * i as f64 / hz;
+                            0.3 * (375. * t).cos() + 0.4 * (4920. * t).sin()
+                        })
+                        .collect();
+                    let mut right: Vec<_> = left.iter().map(|x| -x).collect();
+                    for (span, detune) in [(0..512, 0.), (512..1024, reverse), (1024..n, 0.5)] {
+                        p[0] = detune;
+                        for (a, b) in left[span.clone()]
+                            .chunks_mut(137)
+                            .zip(right[span].chunks_mut(137))
+                        {
+                            process(&mut fx, hz, &p, a, b);
+                        }
+                    }
+                    left.extend(right);
+                    left
+                };
+                let base = render(1.);
+                assert!(base[1024..n].iter().any(|x| x.abs() > 0.3));
+                let delta = base
+                    .iter()
+                    .zip(render(1_f32.next_down()))
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0., f64::max);
+                assert!(delta < 0.0001, "{name} at {rate} changed {delta}");
+            }
+        }
+    }
+}
+
+#[test]
+fn tape_delay_retires_decayed_feedback_without_disabling_regeneration() {
+    use airwindows_host::Vst3;
+
+    let mut fx = super::load_small(find("TapeDelay"));
+    for rate in RATES {
+        for process in [Vst3::process, Vst3::process_f32] {
+            fx.reset();
+            // At zero delay and neutral tone, 0.1 * 0.975^2500 is below
+            // the input guard. Raising the loop gain must not resurrect it.
+            let warm = rate * 6 / 100;
+            let n = warm + rate / 40;
+            let mut left = vec![0.; n];
+            left[0] = 0.1;
+            let mut right = left.clone();
+            right[warm] = 1e-21;
+            for (span, feedback) in [(0..warm, 0.75), (warm..n, 1.)] {
+                let p = [0., 1., 0., feedback, 0.5, 1.];
+                for (a, b) in left[span.clone()]
+                    .chunks_mut(241)
+                    .zip(right[span].chunks_mut(241))
+                {
+                    process(&mut fx, rate as f64, &p, a, b);
+                }
+            }
+            assert!(left[..warm].iter().any(|x| x.abs() > 0.01));
+            assert!(
+                left[warm..].iter().all(|x| x.abs() < 1e-7),
+                "{rate} revived a retired tail"
+            );
+            assert!(
+                right[warm..].iter().any(|x| x.abs() >= 3.9),
+                "{rate} discarded a live input"
+            );
+            assert!(right.iter().all(|x| x.abs() < 5.));
+        }
+    }
+}
+
+#[test]
 fn tape_dust_keeps_each_draw_and_sign_without_delaying_the_original() {
     for name in ["TapeDust", "TapeDustFix"] {
         let d = find(name);
@@ -1001,5 +1144,121 @@ fn long_feedback_does_not_build_room_tone_from_silence() {
             })
             .collect();
         check_silent_input(name, &params, 44100., 48);
+    }
+}
+
+#[test]
+fn high_gain_stages_leave_a_silent_input_below_the_next_guard() {
+    // Full boosts and alternating endpoints also exercise bipolar offsets.
+    for name in [
+        "Air",
+        "Air3",
+        "Air4",
+        "AngleEQ",
+        "Apicolypse",
+        "Balanced",
+        "BassDrive",
+        "Baxandall",
+        "Baxandall2",
+        "Baxandall3",
+        "BezEQ3",
+        "BezEQ4",
+        "Biquad2",
+        "BiquadDouble",
+        "BiquadTriple",
+        "BlockParty",
+        "BussColors4",
+        "CStrip",
+        "CStrip2",
+        "Calibre",
+        "Cider",
+        "ConsoleHBuss",
+        "ConsoleHChannel",
+        "ConsoleHPre",
+        "ConsoleLAChannel",
+        "ConsoleMCChannel",
+        "ConsoleMDChannel",
+        "ConsoleR",
+        "ConsoleRMono",
+        "ConsoleX2Buss",
+        "Crystal",
+        "Dirt",
+        "Distortion",
+        "Drive",
+        "DrumSlam",
+        "DubCenter",
+        "DubPlate2",
+        "Dynamics4",
+        "Dynamics4Mono",
+        "EQ",
+        "Elation",
+        "EveryTrim",
+        "FatEQ",
+        "Fracture",
+        "HardVacuum",
+        "Hypersoft",
+        "Logical4",
+        "Loud",
+        "Luxor",
+        "MackEQ",
+        "Mackity",
+        "NCSeventeen",
+        "Neverland",
+        "OneCornerClip",
+        "OrbitKick",
+        "OrbitKickMono",
+        "Podcast",
+        "PodcastDeluxe",
+        "Point",
+        "Pop",
+        "Pop2",
+        "Precious",
+        "Pressure4",
+        "Pressure4Mono",
+        "Pressure5",
+        "PurestDualPan",
+        "PurestFade",
+        "PurestGain",
+        "PurestSaturation",
+        "PurestSquish",
+        "Pyewacket",
+        "PyewacketMono",
+        "Shape",
+        "SmoothEQ",
+        "SmoothEQ2",
+        "Spiral3",
+        "Stonefire",
+        "SubTight",
+        "TapeHack2",
+        "Thunder",
+        "Weave",
+        "X2Buss",
+        "YBandpass",
+        "YHighpass",
+        "YLowpass",
+        "YNotBandpass",
+        "YNotHighpass",
+        "YNotLowpass",
+        "YNotNotch",
+        "YNotch",
+    ] {
+        let d = find(name);
+        for mode in 0..3 {
+            let mut params: Vec<_> = (0..d.params.len())
+                .map(|i| {
+                    if mode == 0 {
+                        1.
+                    } else {
+                        ((i + mode) % 2) as f32
+                    }
+                })
+                .collect();
+            if matches!(name, "OrbitKick" | "OrbitKickMono") {
+                params[4] = 0.;
+            }
+            for rate in [44_100., 192_000.] {
+                check_silent_input(name, &params, rate, 2);
+            }
+        }
     }
 }

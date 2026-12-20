@@ -40,7 +40,7 @@ impl Kernel<3> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let encoded = self
                 .noise
-                .input(*l, *r)
+                .high_gain_input(*l, *r)
                 .map(|x| (x * gain).clamp(-FRAC_PI_2, FRAC_PI_2).sin());
             let decoded = self
                 .tone

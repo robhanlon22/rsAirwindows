@@ -34,7 +34,7 @@ impl Kernel<6> for State {
 
         for (l, r) in left.iter_mut().zip(right) {
             let ramp = ramp::Ramp::END;
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let [treble, mid, bass] = self.strip.split(input, ramp, &settings);
             let treble = settings.treble(treble);
             let output = self.strip.mix(treble, mid, bass, &settings, sample_rate);

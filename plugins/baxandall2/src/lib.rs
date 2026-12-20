@@ -44,7 +44,7 @@ impl Kernel<2> for State {
             left.len(),
         );
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let frame = self.tone.process(input);
             [*l, *r] = self.noise.output(frame, precision);
         }

@@ -2,6 +2,8 @@
 //! Mono descriptors run two independent one-channel instances via Dual.
 use crate::{Kernel, MonoKernel, Precision, math::peak, noise};
 
+mod align;
+pub use align::Aligned;
 pub mod butter;
 pub mod classic;
 pub mod curve;

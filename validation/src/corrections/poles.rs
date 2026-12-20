@@ -43,6 +43,9 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         )?,
         _ => {}
     }
+    if matches!(name, "EQ" | "CStrip" | "CStrip2") {
+        strip_tone(name, source)?;
+    }
     // Each case contains a full-rate section, one of a pair,
     // and one of three rotating sections.
     if !matches!(name, "EQ" | "CStrip") {
@@ -85,6 +88,37 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+// The crossover and its treble detector also stop at a flat EQ. Account for
+// their silent intervals independently of the input and output cut filters.
+fn strip_tone(name: &str, source: &mut String) -> io::Result<()> {
+    let mut idle = String::new();
+    for ch in ['L', 'R'] {
+        let mut states = vec![];
+        for section in ["High", "Low"] {
+            for suffix in ["", "A", "B", "C", "D", "E"] {
+                states.push(format!("&iir{section}Sample{ch}{suffix}"));
+            }
+        }
+        for phase in 'A'..='C' {
+            states.push(format!("&triplet{ch}{phase}"));
+        }
+        // In the first two strips this sample keeps moving during bypass.
+        if name == "CStrip2" {
+            states.push(format!("&lastSample{ch}"));
+        }
+        writeln!(
+            idle,
+            "static StripIdle idleTone{ch};
+             idleTone{ch}.advance(engageEQ,inputSample{ch},{{{}}});",
+            states.join(",")
+        )
+        .expect("write to string");
+    }
+    let marker = "if (fabs(inputSampleL)<1.18e-23)";
+    source.insert_str(unique_offset(name, source, marker)?, &idle);
     Ok(())
 }
 

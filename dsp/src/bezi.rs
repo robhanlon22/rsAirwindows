@@ -1,6 +1,6 @@
 //! The linked peak detector used by BeziComp and its mono counterpart.
 
-#[derive(Debug)]
+#[derive(Debug, Copy, Clone)]
 pub struct Compression {
     threshold: f64,
     makeup: f64,
@@ -33,40 +33,37 @@ impl Compression {
     }
 }
 
-/// Advance at the original 44.1 kHz peak cadence. Reducing the phase
-/// increment alone changes how many peaks each control point collects,
-/// particularly on short cycles that span two or three design samples.
+/// Sample the signed input before peak detection. Short control cycles
+/// can cover just two samples, so interpolating absolute peaks or the
+/// resulting gain alone biases the remaining signal toward silence.
 #[derive(Debug, Default)]
 pub struct TimedEnvelope {
     envelope: Envelope,
-    until_tick: f64,
-    previous_peak: f64,
-    gain: f64,
+    clock: crate::resample::Parallel<Compression>,
+    program: crate::resample::GainReturn,
 }
-
 impl TimedEnvelope {
+    pub fn latency(rate: f64) -> u32 {
+        crate::resample::parallel_latency(rate) + crate::clip::TimedClipOnly2::latency(rate)
+    }
     #[inline]
-    pub fn gain(&mut self, peak: f64, settings: &Compression) -> f64 {
-        const HZ: f64 = 44_100.;
-        if settings.rate == HZ {
-            return self.envelope.gain(peak, settings);
+    pub fn frame<const N: usize>(&mut self, dry: [f64; N], settings: &Compression) -> [f64; N] {
+        const {
+            assert!(N == 1 || N == 2);
         }
-        // Keep phase in integer units for integral host rates.
-        if self.until_tick <= 0. {
-            let sampled = peak + (self.previous_peak - peak) * (-self.until_tick / HZ);
-            self.gain = self.envelope.gain(sampled, settings);
-            self.until_tick += settings.rate;
+        self.program.prepare(&mut self.clock, settings.rate);
+        if settings.rate == 44100. {
+            let gain = self.envelope.gain(crate::math::peak(dry), settings);
+            return dry.map(|x| settings.apply(x, gain));
         }
-        self.previous_peak = peak;
-        let fraction = (1. - self.until_tick / settings.rate).max(0.);
-        self.until_tick -= HZ;
-
-        // Interpolate toward the next point using the current peak.
-        // Only the measured design tick commits to detector history.
-        // No extra program delay ahead of the clipper.
-        let mut preview = self.envelope;
-        let next = preview.gain(peak, settings);
-        self.gain + (next - self.gain) * fraction
+        let dry = [dry[0], if N == 1 { 0. } else { dry[1] }];
+        if let Some((input, parameters)) = self.clock.capture(dry, dry, *settings) {
+            let gain = self.envelope.gain(crate::math::peak(input), &parameters);
+            let wet: [f64; N] = std::array::from_fn(|i| parameters.apply(input[i], gain));
+            self.program
+                .push(&mut self.clock, input, wet, parameters.apply(1., gain));
+        }
+        self.program.output(&self.clock)
     }
 }
 
@@ -181,16 +178,46 @@ mod tests {
 
     #[test]
     fn intervening_frames_do_not_advance_the_design_envelope() {
-        for multiple in 1..=4 {
-            let settings = Compression::new([0.21, 0.87, 1.], 44_100. * f64::from(multiple));
+        for rate in [44_100, 48_000, 88_200, 96_000, 176_400, 192_000] {
+            let hz = f64::from(rate);
+            let settings = Compression::new([0.21, 0.87, 1.], hz);
             let mut timed = TimedEnvelope::default();
             let mut reference = Envelope::default();
-            for i in 0..1024 {
-                let peak = (f64::from(i) * 0.041).sin().abs();
-                assert_eq!(timed.gain(peak, &settings), reference.gain(peak, &settings));
-                for _ in 1..multiple {
-                    let gain = timed.gain(1. - peak, &settings);
-                    assert!((0. ..=1.).contains(&gain));
+            let half = crate::resample::parallel_latency(hz) / 2;
+            for i in 0..4096_u32 {
+                let x = (f64::from(i) * 0.041).sin();
+                timed.frame([x, -x], &settings);
+                // A tick is due exactly when the 44.1 kHz design phase
+                // wraps after the analysis window fills.
+                if i >= half && (i - half) * 44100 % rate < 44100 {
+                    reference.gain(x.abs(), &settings);
+                }
+                assert_eq!(timed.envelope.phase, reference.phase);
+            }
+        }
+    }
+
+    #[test]
+    fn gain_reduction_covers_the_native_band_and_the_design_band() {
+        for rate in [
+            44_100., 44_101., 48_000., 88_200., 96_000., 176_400., 192_000.,
+        ] {
+            for wet in [0., 0.5, 1.] {
+                let settings = Compression::new([0.75, 0.86, wet], rate);
+                let mut compressor = TimedEnvelope::default();
+                let lag = crate::resample::parallel_latency(rate);
+                let signal =
+                    |i: u32| 0.625 + (std::f64::consts::TAU * 0.43 * f64::from(i)).sin() * 0.125;
+                for i in 0..2048 {
+                    let x = signal(i);
+                    let frame = compressor.frame([x, -x], &settings);
+                    if i >= 1024 {
+                        let expected = signal(i - lag) * (1. - f64::from(wet));
+                        assert!(
+                            (frame[0] - expected).abs().max((frame[1] + expected).abs()) < 1e-12,
+                            "{rate} Hz {wet} wet at {i}: {frame:?} should be ±{expected}"
+                        );
+                    }
                 }
             }
         }

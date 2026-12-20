@@ -71,16 +71,25 @@ pub enum Shape {
     Limit(f64),
     Notch(f64),
 }
+// XLowpass clips inside a regenerative loop. Keep the dry signal
+// and section input intact, but do not let sub-24-bit residue start an
+// oscillator. Full excitation engages immediately, even after silence.
+// Its existing 2,048-tick hold and 256-tick release run at 44.1 kHz.
+const FLOOR: f64 = 1. / 16_777_216.;
+
 impl Shape {
-    // In a resonant X filter the distortion sits inside the feedback
-    // loop. Fade just its excess gain over 256 frames of sustained silence.
-    fn feedback(&self, silent: [usize; 2]) -> [f64; 2] {
+    fn feedback(&self, active: &mut [f64; 2], input: [f64; 2], silent: [usize; 2]) -> [f64; 2] {
         let Self::Resonant { drive, .. } = *self else {
             return [1.; 2];
         };
-        silent.map(|frames| {
-            let fade = frames.min(256) as f64 / 256.0;
-            1.0 - fade * (1.0 - 1.0 / drive)
+        let excess = 1. - 1. / drive;
+        std::array::from_fn(|ch| {
+            let level = math::smoothstep(input[ch].abs() / FLOOR - 1.);
+            if silent[ch] > 0 {
+                active[ch] -= 1. / 256.;
+            }
+            active[ch] = active[ch].max(level);
+            1. - (1. - active[ch]) * excess
         })
     }
 
@@ -144,6 +153,7 @@ pub struct XFilter<R> {
     stages: [Direct; 5],
     depth: stages::Depth<5>,
     silence: Silence,
+    excitation: [f64; 2],
     noise: noise::Stereo,
     response: PhantomData<R>,
     history: History,
@@ -205,8 +215,14 @@ impl<R: XTuning> Kernel<4> for XFilter<R> {
             } else {
                 self.noise.input(*l, *r)
             };
-            let silent = self.silence.advance(raw, idle, |_| radius);
-            let feedback = shape.feedback(silent);
+            let feedback = if R::MODE == Mode::Lowpass {
+                let detected = raw.map(|x| if x.abs() < 2. * FLOOR { 0. } else { x });
+                let silent = self.silence.advance(detected, idle, |_| radius);
+                shape.feedback(&mut self.excitation, raw, silent)
+            } else {
+                self.silence.advance(raw, idle, |_| radius);
+                [1.; 2]
+            };
             let mut frame =
                 shape.section(&mut stages[0], coeff, dry.map(|x| x * gain), true, feedback);
             for (stage, amount) in stages[1..].iter_mut().zip(mixes) {

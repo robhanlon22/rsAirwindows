@@ -1,6 +1,6 @@
 //! Static catalog metadata. The array length binds the processor's parameter
 //! count to its controls so a host can never supply a stale declared count.
-use crate::processor::{Dual, Effect, Kernel, MonoKernel, Single, make};
+use crate::processor::{Dual, Effect, Kernel, MonoKernel, Single, clock_rate, make};
 
 /// Vendor shown in plug-in browsers for all formats.
 pub const VENDOR: &str = "rsAirwindows";
@@ -529,7 +529,7 @@ impl Metadata {
                     self.params[index].default
                 })
             }
-            Latency::Rate(samples) => samples(rate),
+            Latency::Rate(samples) => samples(clock_rate(rate)),
             Latency::Fixed => self.latency,
         }
     }
@@ -559,7 +559,7 @@ impl Metadata {
 
     /// Bounded tail length at the supplied sample rate, if known.
     pub fn tail_at(&self, rate: f64) -> Option<u32> {
-        self.tail.map(|frames| frames(rate))
+        self.tail.map(|frames| frames(clock_rate(rate)))
     }
 
     /// Set the fixed delay in samples, replacing any rate or setup rule.

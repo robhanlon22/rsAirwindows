@@ -90,7 +90,7 @@ impl Kernel<8> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let [high, mid, low, wet, dry] = self.gains.follow([high, mid, low, wet, dry], rate);
             let gains = [high, mid, low];
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let frame = std::array::from_fn(|i| {
                 input[i] * dry + self.channels[i].equalize(input[i], gains) * wet
             });

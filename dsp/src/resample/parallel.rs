@@ -28,7 +28,13 @@ pub fn latency<const HZ: usize>(rate: f64) -> u32 {
     if rate == HZ as f64 {
         return 0;
     }
-    let half = (RADIUS as f64 * rate / rate.min(HZ as f64)).ceil() as usize;
+    // On the slower host the radius is already an integer in host samples.
+    // Multiplying and dividing by a fractional rate can round it up to 25.
+    let half = if rate < HZ as f64 {
+        RADIUS
+    } else {
+        (RADIUS as f64 * rate / HZ as f64).ceil() as usize
+    };
     (2 * half.min(HOST / 2 - 2)) as u32
 }
 
@@ -348,6 +354,27 @@ impl Detector {
         source.sample()
     }
 
+    /// A centered analysis window and one detector interval align the
+    /// program signal with the two surrounding detector values.
+    pub fn aligned_latency(rate: f64) -> u32 {
+        if rate == 44100. {
+            return 0;
+        }
+        parallel_latency(rate) / 2 + (rate / 44100.).ceil() as u32
+    }
+
+    /// Read the original full-band input from the analysis ring. The
+    /// number of whole host frames in a control interval rounds up, so the
+    /// age in design frames can exceed one, but always stays below two.
+    pub(crate) fn aligned(&self) -> (Frame, f64) {
+        let source = &self.source;
+        let extra = (source.rate / 44100.).ceil();
+        let delay = source.delay + extra as usize;
+        let index = source.host.wrapping_sub(delay) & (HOST - 1);
+        let age = (extra * 44100. - source.phase) / source.rate;
+        (source.input[index], age)
+    }
+
     /// Interpolate a low-frequency generator controlled by this clock.
     pub fn interpolate(&self, [before, now]: [f64; 2]) -> f64 {
         if self.source.delay == 0 {
@@ -603,6 +630,68 @@ impl<const WET: usize> Synthesis<WET> {
     }
 }
 
+/// Reconstruct the signed input with the same timing and bandwidth
+/// as the wet output. Apply the detector gain to only the part of the
+/// native signal not represented on that grid. This keeps ultrasonic
+/// information without leaking dry signal during full gain reduction.
+#[derive(Debug, Default)]
+pub(crate) struct GainReturn {
+    program: Synthesis,
+    // At most 25 detector ticks from the center of the return window.
+    levels: [f64; 32],
+    primed: bool,
+}
+impl GainReturn {
+    pub(crate) fn prepare<T: Copy>(&mut self, clock: &mut Parallel<T>, rate: f64) {
+        if clock.rate() != rate {
+            clock.start_at_zero(rate);
+            *self = Self::default();
+        }
+    }
+    #[inline]
+    pub(crate) fn push<T: Copy, const N: usize>(
+        &mut self,
+        clock: &mut Parallel<T>,
+        input: Frame,
+        wet: [f64; N],
+        gain: f64,
+    ) {
+        // A mono kernel can return its signed input in the spare lane.
+        // Stereo needs both lanes for audio and a second synthesis filter.
+        if N == 1 {
+            clock.push([wet[0], input[0]]);
+        } else {
+            clock.push([wet[0], wet[1]]);
+            self.program.push(input);
+        }
+        // Before frame zero the two reconstruction filters can already
+        // ring. Hold the first gain so a dry input still cancels exactly.
+        if !self.primed {
+            self.levels.fill(gain);
+            self.primed = true;
+        }
+        self.levels[clock.wet.tick & 31] = gain;
+    }
+    #[inline]
+    pub(crate) fn output<T: Copy, const N: usize>(&self, clock: &Parallel<T>) -> [f64; N] {
+        let (wet, dry) = clock.frame();
+        let age = clock.control_age();
+        let index = clock.wet.tick.wrapping_sub(age as usize);
+        let a = self.levels[index & 31];
+        let b = self.levels[index.wrapping_sub(1) & 31];
+        let gain = a + (b - a) * age.fract();
+        if gain == 0. {
+            return std::array::from_fn(|i| wet[i]);
+        }
+        let represented = if N == 1 {
+            [wet[1], 0.]
+        } else {
+            self.program.frame(&clock.source)
+        };
+        std::array::from_fn(|i| wet[i] + gain * (dry[i] - represented[i]))
+    }
+}
+
 /// An independent generator has no input to resample and no dry path
 /// to delay. Retain only the 44.1 kHz output window and clock.
 #[derive(Debug, Default)]
@@ -632,6 +721,18 @@ impl Generator {
 mod tests {
     use super::*;
     use std::f64::consts::TAU;
+
+    #[test]
+    fn slower_fractional_hosts_use_exactly_one_window() {
+        for (hz, slower_design) in [(45_454.545_f64, 50), (47_952.048, 54)] {
+            for rate in [hz.next_down(), hz, hz.next_up()] {
+                assert_eq!(latency::<48000>(rate), 48);
+                assert_eq!(latency::<96000>(rate), 48);
+                assert_eq!(latency::<192000>(rate), 48);
+                assert_eq!(latency::<44100>(rate), slower_design);
+            }
+        }
+    }
 
     #[test]
     fn gain_interpolation_tracks_the_delayed_input_on_fractional_clocks() {

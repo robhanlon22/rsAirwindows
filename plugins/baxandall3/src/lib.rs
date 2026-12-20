@@ -35,7 +35,7 @@ impl Kernel<3> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let input = self
                 .noise
-                .input(*l, *r)
+                .high_gain_input(*l, *r)
                 .map(|x| (x * gain).clamp(-FRAC_PI_2, FRAC_PI_2).sin());
             let frame = self
                 .tone

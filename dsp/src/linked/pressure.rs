@@ -184,6 +184,8 @@ impl PressureSettings {
 }
 
 impl Dynamics<4> for Pressure4 {
+    const HIGH_GAIN: bool = true;
+
     type Settings = PressureSettings;
     fn prepare<const N: usize>(
         &mut self,

@@ -44,7 +44,7 @@ impl Kernel<11> for State {
         self.output.prepare(pan, fader, scale);
 
         for (l, r, ramp) in span.frames(left, right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let decoded = input.map(curve::power_decode);
             let equalized = self.eq.process(decoded);
             let compressed = self.compressor.process(equalized);

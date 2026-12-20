@@ -74,6 +74,7 @@ pub struct Moving<const ALIGNED: bool> {
     filter: Filter,
     current: Box<[f64]>,
     target: Box<[f64]>,
+    length_fraction: f64,
     positions: Box<[FractionalTap]>,
     // Dense responses get a contiguous dot product at rest. Sparse
     // primes retain indexed reads instead of walking thousands of zeros.
@@ -110,6 +111,7 @@ impl<const ALIGNED: bool> Default for Moving<ALIGNED> {
             rate: 0.,
             current: vec![0.; CAPACITY].into_boxed_slice(),
             target: vec![0.; CAPACITY].into_boxed_slice(),
+            length_fraction: 0.,
             live: [0..0, 0..0],
             next: 0..0,
             left: 0,
@@ -119,21 +121,19 @@ impl<const ALIGNED: bool> Default for Moving<ALIGNED> {
 }
 
 impl Moving<false> {
-    pub fn tune_prime(&mut self, length: usize, freq: f32, prime: bool, rate: f64) {
+    pub fn tune_prime(&mut self, length: f64, freq: f32, prime: bool, rate: f64) {
         let spacing = if prime {
             Spacing::Sparse
         } else {
             Spacing::Uniform
         };
-        let tuning = Tuning::new(length.min(256), freq, 1., spacing);
-        self.tune(tuning, rate);
+        self.tune(length.clamp(2., 256.), freq, spacing, rate);
     }
 }
 
 impl Moving<true> {
-    pub fn tune_silken(&mut self, length: usize, freq: f32, rate: f64) {
-        let tuning = Tuning::new(length.min(WIDTH), freq, 1., Spacing::Sparse);
-        self.tune(tuning, rate);
+    pub fn tune_silken(&mut self, length: f64, freq: f32, rate: f64) {
+        self.tune(length.clamp(2., WIDTH as f64), freq, Spacing::Sparse, rate);
     }
 }
 
@@ -166,40 +166,91 @@ impl<const ALIGNED: bool> Moving<ALIGNED> {
         }
     }
 
-    fn tune(&mut self, tuning: Tuning, rate: f64) {
+    // Integer window and center changes can move a sparse tap by many
+    // samples. Join neighboring rows in their actual delay coordinates
+    // over the final 1/32 of each step. Only a retune builds extra rows.
+    fn add_row(&mut self, tuning: Tuning, mix: f64) {
+        self.filter.update_taps::<true>(tuning);
+        self.filter.tuning = Some(tuning);
+        let n = tuning.length;
+        let taps = &self.filter.taps[1..n]; // upstream skips tap zero
+        let range = if ALIGNED {
+            let gain = (tuning.frequency * 0.6180339887498949).sqrt() * mix;
+            let pad = CENTER - usize::from(UNPRIME[tuning.center]);
+            for (&weight, offset) in taps.iter().zip(&UNPRIME[1..]) {
+                self.target[pad + usize::from(*offset)] += weight * gain;
+            }
+            pad + usize::from(UNPRIME[1])..pad + usize::from(UNPRIME[n - 1]) + 1
+        } else {
+            let prime = tuning.spacing == Spacing::Sparse;
+            let gain = tuning.frequency.sqrt() * if prime { 0.5 } else { 0.25 } * mix;
+            let start = if prime { WIDTH } else { 0 };
+            let range = start + 1..start + n;
+            for (dest, &weight) in self.target[range.clone()].iter_mut().zip(taps) {
+                *dest += weight * gain;
+            }
+            range
+        };
+        self.next = if self.next.is_empty() {
+            range
+        } else {
+            self.next.start.min(range.start)..self.next.end.max(range.end)
+        };
+    }
+
+    fn add_window(&mut self, tuning: Tuning, weight: f64) {
+        // sin(f) flattens near the upper endpoint. Cap this join at
+        // pi/1024 radians (21.53 Hz) even in a two-sample window.
+        let length = tuning.length as f64;
+        let mut middle = crate::stages::floor_depth(length * (tuning.frequency.sin() * 0.5));
+        if middle.fract() > 0. {
+            let next = middle.ceil();
+            let angle = (next * 2. / length).asin();
+            let left = (angle - tuning.frequency).max(0.) * (1024. / std::f64::consts::PI);
+            middle = middle.min(next - crate::math::smoothstep(left));
+        }
+        let center = middle as usize;
+        let blend = middle.fract();
+        self.add_row(Tuning { center, ..tuning }, weight * (1. - blend));
+        if blend > 0. {
+            self.add_row(
+                Tuning {
+                    center: center + 1,
+                    ..tuning
+                },
+                weight * blend,
+            );
+        }
+    }
+
+    fn tune(&mut self, length: f64, control: f32, spacing: Spacing, rate: f64) {
+        let length = crate::stages::floor_depth(length);
+        let tuning = Tuning::new(length as usize, control, 1., spacing);
         let changed = self.rate != rate;
         if changed {
             self.prepare(rate);
         }
         let loaded = self.filter.tuning;
-        if Some(tuning) == loaded {
+        if Some(tuning) == loaded && length.fract() == self.length_fraction {
             if changed && self.left == 0 {
                 self.settle();
             }
             return;
         }
-        self.filter.update_taps::<true>(tuning);
-        self.filter.tuning = Some(tuning);
-
+        self.length_fraction = length.fract();
         self.target[self.next.clone()].fill(0.);
-        let n = tuning.length;
-        let taps = &self.filter.taps[1..n]; // upstream skips tap zero
-        if ALIGNED {
-            let gain = (tuning.frequency * 0.6180339887498949).sqrt();
-            let pad = CENTER - usize::from(UNPRIME[tuning.center]);
-            self.next = pad + usize::from(UNPRIME[1])..pad + usize::from(UNPRIME[n - 1]) + 1;
-            for (&weight, offset) in taps.iter().zip(&UNPRIME[1..]) {
-                self.target[pad + usize::from(*offset)] = weight * gain;
-            }
-        } else {
-            let prime = tuning.spacing == Spacing::Sparse;
-            let gain = tuning.frequency.sqrt() * if prime { 0.5 } else { 0.25 };
-            let start = if prime { WIDTH } else { 0 };
-            self.next = start + 1..start + n;
-            for (dest, &weight) in self.target[self.next.clone()].iter_mut().zip(taps) {
-                *dest = weight * gain;
-            }
+        self.next = 0..0;
+        self.add_window(tuning, 1. - self.length_fraction);
+        if self.length_fraction > 0. {
+            self.add_window(
+                Tuning {
+                    length: tuning.length + 1,
+                    ..tuning
+                },
+                self.length_fraction,
+            );
         }
+        self.filter.tuning = Some(tuning);
         let bank = usize::from(!ALIGNED && self.next.start >= WIDTH);
         if loaded.is_none() {
             self.current.fill(0.);
@@ -340,7 +391,7 @@ mod tests {
         let gain = even.frequency().sqrt();
         for i in 0..3600 {
             let prime = (3200..3400).contains(&i);
-            effect.tune_prime(256, 0.55, prime, 48000.);
+            effect.tune_prime(256., 0.55, prime, 48000.);
             let input = [f64::from(i).sin(), (0.1 * f64::from(i)).cos()];
             let expected = |taps: &[f64], sparse: bool| {
                 let mut sum = [0.; 2];
@@ -404,9 +455,9 @@ mod tests {
         for i in 0usize..8192 {
             let input = signal(i);
             if i < 4096 {
-                effect.tune_silken(998, 0.625, 192000.);
+                effect.tune_silken(998., 0.625, 192000.);
             } else {
-                effect.tune_silken(i % 998, (i % 128) as f32 / 127., 192000.);
+                effect.tune_silken((i % 998) as f64, (i % 128) as f32 / 127., 192000.);
             }
             let (sum, dry) = effect.process(input);
             assert_eq!(dry, i.checked_sub(delay).map_or([0.; 2], signal));
@@ -425,7 +476,7 @@ mod tests {
             }
         }
         effect.reset();
-        effect.tune_silken(2, 0., 192000.);
+        effect.tune_silken(2., 0., 192000.);
         assert_eq!(effect.process([0.; 2]), ([0.; 2], [0.; 2]));
     }
 }

@@ -39,7 +39,7 @@ impl Kernel<10> for State {
         let windows = buss::Windows::new(threshold, scale);
         let gain = fader * 2.;
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             // This standalone processor receives an ordinary stereo mix.
             // Only ConsoleX2Buss decodes ConsoleX2Channel's output.
             let filtered = self.eq.process(input);

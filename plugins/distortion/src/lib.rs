@@ -59,7 +59,7 @@ impl Kernel<4> for State {
             }
         }
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let smoothed: [f64; 2] = std::array::from_fn(|ch| {
                 average(dry[ch] * input, &mut self.channels[ch].before[..count])
             });

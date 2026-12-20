@@ -41,7 +41,7 @@ impl MonoKernel<17> for State {
         let [controls @ .., fader] = params;
         let block = Block::new(sample_rate, controls, [f64::from(*fader).powf(2.0)]);
         for sample in samples {
-            let x = noise::denormal(*sample, self.seed);
+            let x = noise::high_gain_denormal(*sample, self.seed);
             let [mut output] = self.strip.process([x], &block);
             // The mono processor dithers at both host precisions.
             noise::xorshift(&mut self.seed);

@@ -1,9 +1,11 @@
-use super::{Dynamics, peak};
-use crate::delay::{FractionalTap, Interval};
+//! Track the brightness threshold on the design grid. The audio filter
+//! still follows the native signal, in time with the detector.
+use super::{Aligned, Dynamics, peak};
+
 #[derive(Debug)]
 pub struct SoftGate {
     previous: [f64; 2],
-    history: [Interval; 2],
+    clock: Aligned<3, 1, true>,
     memory: [f64; 2],
     gate: f64,
 }
@@ -11,7 +13,7 @@ impl Default for SoftGate {
     fn default() -> Self {
         Self {
             previous: [0.0; 2],
-            history: Default::default(),
+            clock: Default::default(),
             memory: [0.; 2],
             gate: 1.1,
         }
@@ -19,73 +21,73 @@ impl Default for SoftGate {
 }
 #[derive(Debug)]
 pub struct Settings {
-    threshold: f64,
-    recovery: f64,
-    baseline: f64,
-    invrec: f64,
+    controls: [f64; 3],
     rate: f64,
-    gap: FractionalTap,
 }
-impl SoftGate {
-    fn follow<const N: usize>(&mut self, dry: [f64; N], slew: f64, s: &Settings) {
-        if self.gate > 0.0 {
-            self.gate = (self.gate - s.baseline) * s.invrec + s.baseline;
-        }
-        if slew > s.threshold {
-            self.gate = 1.1;
-        } else {
-            self.gate *= s.invrec;
-            if s.threshold > 0.0 {
-                for x in dry {
-                    self.gate += x.abs() / s.threshold * s.recovery;
-                }
-            }
-        }
-        self.gate = self.gate.max(0.0);
+fn lowpass(previous: &mut f64, x: f64, gate: f64, rate: f64) -> f64 {
+    if gate >= 1. {
+        *previous = x;
+        return x;
     }
+    let filtered = if rate == 44100. && gate >= crate::math::NEAR_DC {
+        *previous += (x - *previous) * gate;
+        *previous
+    } else {
+        // Near zero the release prevents a closed gate from freezing
+        // its last sample. Apply it to both copies of the filter.
+        crate::math::Lowpass::new(gate, rate).process(previous, x)
+    };
+    x * gate + filtered * (1. - gate)
 }
 impl Dynamics<3> for SoftGate {
     type Settings = Settings;
     fn prepare<const N: usize>(&mut self, sample_rate: f64, params: &[f32; 3]) -> Settings {
         let &[control_thresh, control_darken, control_silence] = params;
-        let overallscale = crate::math::scale(sample_rate);
-        let threshold = f64::powf(f64::from(control_thresh), 6.0);
-        let mut recovery = f64::powf(f64::from(control_darken) * 0.5, 6.0);
-        recovery = super::pole_rate(recovery, overallscale);
-        let baseline = f64::powf(f64::from(control_silence), 6.0);
-        let invrec: f64 = 1.0 - recovery;
         Settings {
-            threshold,
-            recovery,
-            baseline,
-            invrec,
+            controls: [
+                f64::from(control_thresh).powf(6.),
+                (f64::from(control_darken) * 0.5).powf(6.),
+                f64::from(control_silence).powf(6.),
+            ],
             rate: sample_rate,
-            gap: FractionalTap::new(overallscale - 1.),
         }
     }
-
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {
-        let diff: [f64; N] =
-            std::array::from_fn(|i| dry[i] - self.history[i].delay(self.previous[i], s.gap));
-        self.follow(dry, peak(diff), s);
-        std::array::from_fn(|i| {
-            if self.gate < 1.0 {
-                // The gate is also the low-pass coefficient. It can close
-                // before the stored sample has followed the input to zero.
-                self.previous[i] = if s.rate == 44100. && self.gate >= crate::math::NEAR_DC {
-                    self.memory[i] = self.previous[i] + diff[i] * self.gate;
-                    self.memory[i]
+        let mut input = [0.; 2];
+        input[..N].copy_from_slice(&dry);
+        let gate = &mut self.gate;
+        let previous = &mut self.previous;
+        let mut result = [0.; N];
+        let (aligned, [level]) = self.clock.frame(
+            input,
+            s.rate,
+            s.controls,
+            |frame, [threshold, recovery, baseline]| {
+                let diff: [f64; N] = std::array::from_fn(|i| frame[i] - previous[i]);
+                let invrec = 1. - recovery;
+                if *gate > 0. {
+                    *gate = (*gate - baseline) * invrec + baseline;
+                }
+                if peak(diff) > threshold {
+                    *gate = 1.1;
                 } else {
-                    crate::math::Lowpass::new(self.gate, s.rate)
-                        .process(&mut self.memory[i], dry[i])
-                };
-                dry[i] * self.gate + self.previous[i] * (1.0 - self.gate)
-            } else {
-                self.previous[i] = dry[i];
-                self.memory[i] = dry[i];
-                dry[i]
-            }
-        })
+                    *gate *= invrec;
+                    if threshold > 0. {
+                        for x in &frame[..N] {
+                            *gate += x.abs() / threshold * recovery;
+                        }
+                    }
+                }
+                *gate = gate.max(0.);
+                result =
+                    std::array::from_fn(|i| lowpass(&mut previous[i], frame[i], *gate, 44100.));
+                [gate.min(1.)]
+            },
+        );
+        if s.rate == 44100. {
+            return result;
+        }
+        std::array::from_fn(|i| lowpass(&mut self.memory[i], aligned[i], level, s.rate))
     }
 }
 
@@ -112,10 +114,14 @@ mod tests {
                     assert!(sample.abs() < 1e-10, "{rate} Hz, floor {floor}, {tail:?}");
                     assert!(previous.abs() < 1e-10);
                 }
-                // A new change above threshold still opens the whole gate.
+                // The triggering sample opens the whole gate at the published latency.
                 let open = gate.prepare::<N>(rate, &[0.5, 1., 0.]);
                 let mut step = quiet;
                 step[0] = -0.25;
+                let delay = crate::resample::Detector::aligned_latency(rate);
+                for _ in 0..delay {
+                    gate.process(step, &open);
+                }
                 assert_eq!(gate.process(step, &open), step);
             }
         }

@@ -18,8 +18,16 @@ struct State {
 }
 
 fn drive(input: f64, gain: f64) -> f64 {
-    let sample = if gain > 0.0 { input / gain } else { input };
-    let sample = sample.clamp(-1.2533141373155, 1.2533141373155);
+    // The output is muted at zero headroom, but the recording still
+    // plays back when it opens. Store the limit as gain approaches zero.
+    const LIMIT: f64 = 1.2533141373155;
+    let sample = if gain > 0. {
+        (input / gain).clamp(-LIMIT, LIMIT)
+    } else if input != 0. {
+        LIMIT.copysign(input)
+    } else {
+        0.
+    };
     let magnitude = sample.abs();
     (sample * magnitude).sin() / if magnitude == 0.0 { 1.0 } else { magnitude }
 }

@@ -364,14 +364,54 @@ fn fir(source: &mut String, name: &str) -> io::Result<()> {
         "overallscale *= 44100.;",
     )?;
     let start = super::unique_offset(name, source, "while (--sampleFrames >= 0)")?;
-    let tune = if name == "Silken" {
-        "const int aligned = int(unprime[129]*(getSampleRate()/44100.)+0.5);
-         static FirFade fade;
-         fade.tune(fir,unprime,window,unprime[middle],sqrt(freq*0.6180339887498949),getSampleRate(),aligned);"
+    let (marker, width, setup, scatter) = if name == "Silken" {
+        (
+            "const int middle = (int)((double)window*positionMiddle);",
+            "C*C*256.+2.",
+            "const int aligned = int(unprime[129]*(getSampleRate()/44100.)+0.5);",
+            "FirFade::add(next,upper,fir,unprime,window,unprime[middle],weight*sqrt(freq*0.6180339887498949),getSampleRate(),aligned);",
+        )
     } else {
-        "static FirFade fade;
-         fade.tune(fir,nonPrime ? nullptr : prime,window,0,sqrt(freq)*(nonPrime ? .25 : .5),getSampleRate());"
+        (
+            "bool nonPrime = (C < 0.5);",
+            "std::max(2.,B*256.)",
+            "",
+            "FirFade::add(next,upper,fir,nonPrime ? nullptr : prime,window,0,weight*sqrt(freq)*(nonPrime ? .25 : .5),getSampleRate());",
+        )
     };
+    let design = super::unique_offset(name, source, marker)? + marker.len();
+    // Blend complete neighboring rows at their own sparse offsets.
+    // Keep the pinned window and lobe arithmetic inside each invocation.
+    let row = &source[design..start];
+    let tune = format!(
+        "
+        {setup}
+        static FirFade fade;
+        std::array<double,8192> next={{}};
+        int upper=0;
+        auto addRow=[&](int window,int middle,double weight) {{
+            {row}
+            {scatter}
+        }};
+        auto addWindow=[&](int n,double weight) {{
+            double m=floorDepth(n*positionMiddle);
+            if(m>floor(m)) {{
+                double end=ceil(m), angle=asin(2.*end/n);
+                m=fmin(m,end-stageFraction(fmax(0.,angle-freq)*(32./M_PI)));
+            }}
+            int k=int(m);
+            double t=m-k;
+            addRow(n,k,weight*(1.-t));
+            if(t>0.) addRow(n,k+1,weight*t);
+        }};
+        double width=floorDepth({width});
+        int whole=int(width);
+        double f=width-whole;
+        addWindow(whole,1.-f);
+        if(f>0.) addWindow(whole+1,f);
+        fade.tune(next,upper,getSampleRate());
+        "
+    );
     let begin = super::unique_offset(name, source, "firBufferL[firp] = inputSampleL;")?;
     let end = super::unique_offset(name, source, "firPosition--;")?;
     if name == "Silken" {
@@ -392,7 +432,7 @@ fn fir(source: &mut String, name: &str) -> io::Result<()> {
         begin..end,
         &format!("{input} fade.convolve(firBufferL,firBufferR,firp,inputSampleL,inputSampleR);"),
     );
-    source.insert_str(start, tune);
+    source.replace_range(design..start, &tune);
     Ok(())
 }
 

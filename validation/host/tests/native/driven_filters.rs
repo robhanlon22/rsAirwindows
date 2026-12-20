@@ -199,3 +199,47 @@ fn intermittent_region_bands_allow_filter_history_to_decay() {
         sparse_depth(name, [gain, 0., 0., 1., 1.], 3, 64, 512, 0.1);
     }
 }
+
+/// A 1e-21 residue can start the clipped loop in thirteen ticks or
+/// defeat its release indefinitely. Neither lane is a gate for the other.
+#[test]
+fn x_lowpass_drives_live_signals_but_releases_into_a_noise_floor() {
+    let d = find("XLowpass");
+    let mut fx = load_small(d);
+    for rate in [44_100., 48_000., 96_000., 192_000.] {
+        let lag = d.latency_at(rate) as usize;
+        for process in [Vst3::process, Vst3::process_f32] {
+            for (idle, frequency, limit) in [
+                (0., 1., 1e-7),
+                (1e-21, 1., 1e-7),
+                (1e-9, 0.87, 1e-7),
+                (1e-9, 0., 0.0001),
+            ] {
+                fx.reset();
+                let ms = |n| (f64::from(n) * rate / 1000.) as usize;
+                let mut l = vec![idle; ms(330) + lag];
+                let mut r = vec![0.125; l.len()];
+                l[ms(20)..ms(90)].fill(0.125);
+                l[ms(300)..].fill(0.125);
+                let p = [1., frequency, 1., 1.];
+                for (a, b) in l.chunks_mut(256).zip(r.chunks_mut(256)) {
+                    process(&mut fx, rate, &p, a, b);
+                }
+                for y in l[..ms(15)].iter().chain(&l[ms(275)..ms(295)]) {
+                    assert!(y.abs() <= limit, "{rate} Hz, {idle} at {frequency}: {y}");
+                }
+                // The high-drive loop still rings through the ordinary hold.
+                if frequency == 1. {
+                    for t in [22, 110, 302] {
+                        assert!(
+                            l[ms(t) + lag..ms(t + 3) + lag]
+                                .iter()
+                                .any(|v| v.abs() > 0.3)
+                        );
+                    }
+                    assert!(r[ms(275)..ms(295)].iter().any(|v| v.abs() > 0.3));
+                }
+            }
+        }
+    }
+}

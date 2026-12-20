@@ -31,7 +31,7 @@ impl Kernel<2> for State {
     ) {
         let gains = air::Gains::new(params[0], params[1], 1.);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let output = std::array::from_fn(|i| self.channels[i].process(input[i], &gains));
             [*l, *r] = self.noise.output(output, precision);
         }

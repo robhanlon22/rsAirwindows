@@ -68,10 +68,40 @@ struct State {
     noise: noise::Stereo,
 }
 
+/// Include the fraction of the oldest frame covered by this window.
+/// Rounding all three lengths after the control ramp can still switch
+/// two of the averages at once, especially at the first 1→2 change.
+struct Window {
+    whole: usize,
+    fraction: f64,
+    reciprocal: f64,
+}
+
+impl Window {
+    fn new(length: f64) -> Self {
+        Self {
+            whole: length as usize,
+            fraction: length.fract(),
+            reciprocal: 1. / length,
+        }
+    }
+
+    #[inline]
+    fn mean(&self, mut sum: Frame, oldest: impl FnOnce(usize) -> Frame) -> Frame {
+        if self.fraction > 0. {
+            let extra = oldest(self.whole);
+            for (x, sample) in sum.iter_mut().zip(extra) {
+                *x += sample * self.fraction;
+            }
+        }
+        sum.map(|x| x * self.reciprocal)
+    }
+}
+
 struct Windows {
-    long: usize,
-    short: usize,
-    smoothing: usize,
+    long: Window,
+    short: Window,
+    smoothing: Window,
 }
 
 impl Windows {
@@ -79,9 +109,10 @@ impl Windows {
         let scale = ((1.0 / 96000.0) * rate).min(1.0);
         let depth = frequency.powf(3.0) * scale;
         Self {
-            long: (depth * 2000.0 + 1.0) as usize,
-            short: (depth * 1000.0 + 1.0) as usize,
-            smoothing: ((depth * 2000.0).sqrt() + 1.0) as usize,
+            long: Window::new(depth * 2000.0 + 1.0),
+            short: Window::new(depth * 1000.0 + 1.0),
+            // Keep the original 45-frame limit and final impulse age.
+            smoothing: Window::new(((depth * 2000.0).sqrt() + 1.0).min(45.0)),
         }
     }
 }
@@ -93,15 +124,15 @@ fn add(a: Frame, b: Frame) -> Frame {
 impl State {
     fn low_pass(&mut self, input: Frame, windows: &Windows) -> Frame {
         self.input.push(input);
-        let initial = self.input.sum(windows.short);
-        let total = self.input.sum(windows.long);
-        let recent = initial.map(|x| x * (1.0 / windows.short as f64));
-        let estimate = std::array::from_fn(|ch| {
-            recent[ch] + (recent[ch] - total[ch] * (1.0 / windows.long as f64))
-        });
+        let average =
+            |window: &Window| window.mean(self.input.sum(window.whole), |i| self.input.input.at(i));
+        let recent = average(&windows.short);
+        let total = average(&windows.long);
+        let estimate = std::array::from_fn(|ch| recent[ch] + (recent[ch] - total[ch]));
         self.estimates.push(estimate);
-        let smooth = (0..windows.smoothing).fold([0.; 2], |sum, i| add(sum, self.estimates.at(i)));
-        smooth.map(|x| x * (1.0 / windows.smoothing as f64))
+        let smooth =
+            (0..windows.smoothing.whole).fold([0.; 2], |sum, i| add(sum, self.estimates.at(i)));
+        windows.smoothing.mean(smooth, |i| self.estimates.at(i))
     }
 }
 

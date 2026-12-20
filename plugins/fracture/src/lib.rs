@@ -37,7 +37,7 @@ impl Kernel<4> for State {
         let trim = f64::from(pad);
         let wet = f64::from(wet);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let output =
                 input.map(|x| x * (1.0 - wet) + fold_back(x * density, angle) * trim * wet);
             [*l, *r] = self.noise.output(output, precision);

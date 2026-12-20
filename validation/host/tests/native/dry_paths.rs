@@ -163,3 +163,52 @@ fn undelay_keeps_the_dry_reference_at_host_latency() {
         }
     }
 }
+
+#[test]
+fn undelay_centers_the_most_advanced_tap_on_fractional_rates() {
+    let d = find("SampleUndelay");
+    for (rate, latency) in [
+        (44110., 2218),
+        (47952.048, 2410),
+        (48000_f64.next_down(), 2400),
+        (48000., 2400),
+        (48000_f64.next_up(), 2400),
+        (48001., 2413),
+        (69999.5, 3512),
+        (70000.5, 3504),
+        (191999.999, 9603),
+    ] {
+        assert_eq!(d.latency_at(rate), latency);
+        let expected = f64::from(latency) - rate * 0.05;
+        for single in [false, true] {
+            let mut left = [0.; 96];
+            let mut right = left;
+            left[17] = 1.;
+            render_in_blocks(
+                d,
+                &[0., 0., 0., 1.],
+                single,
+                rate,
+                19,
+                &mut left,
+                &mut right,
+            );
+            // Test the duration of the most negative setting relative to
+            // the host, and the gain where a one-sided fit boosts treble.
+            let mut moment = 0.;
+            let mut response = [0.; 2];
+            for (i, &x) in left.iter().enumerate() {
+                let age = i as f64 - 17.;
+                moment += age * x;
+                let phase = std::f64::consts::TAU * 19500. * (age - expected) / rate;
+                response[0] += phase.cos() * x;
+                response[1] += phase.sin() * x;
+            }
+            assert!((moment - expected).abs() < 0.0005, "{rate} Hz: {moment}");
+            assert!(
+                (response[0] - 1.).hypot(response[1]) < 0.005,
+                "{rate} Hz: {response:?}"
+            );
+        }
+    }
+}

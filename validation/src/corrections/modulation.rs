@@ -146,10 +146,7 @@ fn host_voices(name: &str, source: &mut String) -> io::Result<()> {
         source,
         "for(count = 0; count < 8; count++) {positionL[count] += speedL; positionR[count] += speedR;}",
         1,
-        "static bool started=false;
-         const double step=started ? motionScale : 1.;
-         const double stepL=1.+(speedL-1.)/step, stepR=1.+(speedR-1.)/step;
-         started=true;
+        "const double stepL=1.+(speedL-1.)/motionScale, stepR=1.+(speedR-1.)/motionScale;
          for(count=0;count<8;count++){positionL[count]+=stepL;positionR[count]+=stepR;}",
     )?;
     if name == "Doublelay" {
@@ -214,6 +211,8 @@ const SPLICE: &str = r"
                 double *taps = side ? tempR : tempL;
                 const double *heads=side ? positionR : positionL;
                 static TimedHistory recorded[2];
+                static double movement[2]={};
+                movement[side]=fmin(width,movement[side]+fabs((side?stepR:stepL)-1.));
                 auto &line=recorded[side];
                 line.data.push_back(p[writer]);
                 auto read=[&](int age){return line.preciseHead(age*motionScale,motionScale);};
@@ -233,7 +232,8 @@ const SPLICE: &str = r"
                         taps[i]=tap(age,fraction);
                         if(i==head) mix[side]=-1;
                     } else {
-                        const double t=age==0 ? fmin(1.,fraction*width/std::numeric_limits<float>::epsilon()) : 0.;
+                        const double span=fmax(std::numeric_limits<float>::epsilon(),movement[side])/width;
+                        const double t=age==0 ? fmin(1.,fraction/span) : 0.;
                         const double target=32*t*t*(3.-2.*t);
                         double level=i==head ? mix[side] : -1.;
                         if(level<0.) level=target;

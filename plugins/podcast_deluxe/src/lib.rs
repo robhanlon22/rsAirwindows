@@ -58,7 +58,7 @@ impl Kernel<1> for State {
             (whole as usize, (1. - lag) / (1. + lag))
         });
         for (l, r) in left.iter_mut().zip(right) {
-            let mut frame = self.noise.input(*l, *r);
+            let mut frame = self.noise.high_gain_input(*l, *r);
             let mut sends = [[0.; 2]; 5];
             for (i, stage) in self.compressors.iter_mut().enumerate() {
                 let (whole, coefficient) = delays[i];
