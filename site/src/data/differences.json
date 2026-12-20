@@ -6441,5 +6441,29 @@
       "ZRegion"
     ],
     "note": "Small cutoff steps blend together during a sweep. Closing the filter quickly still damps the previous note."
+  },
+  {
+    "records": [
+      "U242"
+    ],
+    "effects": [
+      "BassAmp",
+      "BassKit",
+      "DubCenter",
+      "DubSub",
+      "FathomFive"
+    ],
+    "note": "The same bass note drives the same subharmonic and decay at higher rates. The host can compensate for about 1.1 ms of latency above 44.1 kHz."
+  },
+  {
+    "records": [
+      "U243"
+    ],
+    "effects": [
+      "Texturize",
+      "TexturizeMS",
+      "DarkNoise"
+    ],
+    "note": "Noise color and level stay closer across project rates. Above 44.1 kHz Texturize reports about 1.1 ms of latency. DarkNoise keeps the input in place."
   }
 ]
