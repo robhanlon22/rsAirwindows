@@ -1,4 +1,59 @@
-# Local verification for 0.1.0
+# Local verification
+
+## 0.2.0
+
+Tested [358ed5133](https://github.com/robhanlon22/rsAirwindows/commit/358ed51333b5b41207c0721d67fb6419bf5985c7) on Apple Silicon with macOS 27.2.1 and rustc 1.93.1. This covers 570 effects and 2,210 controls. See the [causes and changes](validation/PROVENANCE.md#audio-and-host-changes-in-020), the [reference chosen for each effect](validation/design-rates.csv) and [how to run the reference checks](validation/README.md). The measurements below come from offline processing. They do not establish that every mix will sound the same across hosts.
+
+### Recalling sessions
+
+**Keep a render of an existing mix and enable delay compensation.** Host identifiers, control order and saved parameter values carry forward. Timing, tuning, gain, feedback, bandwidth and the response to automation can change.
+
+- Compared VST3 recordings from before the PR with both sample formats at 44.1, 48, 88.2, 96, 132.3 and 192 kHz using [64 blocks per case](validation/src/schedule.rs). All 570 headers matched. Each version reproduced its own render after reset. Of 570 effects, 554 produced at least one different sample and 377 changed reported latency on at least one schedule. A difference in the last bit counts here.
+- At 48 kHz with defaults, 370 effects reported a delay and 367 reported a different one from the previous version. The largest were BezEQ2 at 4,511 frames (93.98 ms) and SampleUndelay at 2,400 (50 ms). A change of setup, such as Madoggy oversampling, can require the host to recalculate compensation.
+- For a separate level comparison, played 50, 230, 1,290, 5,070 and 11,030 Hz together for 500 ms with a 10 ms fade-in. Measured the final 100 ms after compensating reported delay. Among default settings with at least one version at −90 dBFS RMS or louder, 39 effects changed by more than 0.1 dB at 44.1 kHz. Across the six rates above plus 176.4 kHz, 235 crossed 0.1 dB and 118 crossed 1 dB at least once. AngleFilter at 176.4 kHz went from −158.8 to −27.6 dBFS, matching its 44.1 kHz level. The test includes both corrections and deliberate changes.
+
+### Comparisons with Airwindows
+
+The design register uses the original DSP at the [pinned revision](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) with the reference host’s storage guards. For 567 originals, measured defaults and two fixed control settings at 44.1, 48 and 96 kHz. Each row summarizes the three profiles at its selected reference. The three fork variants identify their parent. These comparisons retain the differences introduced by the fixes.
+
+For a separate implementation check, regenerated the [corrected references](validation/README.md) and compared the optimized Mac builds at six rates. The absolute tolerance stayed at 1e−7. Isolator3 initially failed a stricter Rust comparison because the optimized square and a variable exponent rounded differently. Both builds now square explicitly.
+
+| Corrected source | Within tolerance | Exact effects | Stereo frames | Maximum absolute error |
+| --- | ---: | ---: | ---: | ---: |
+| VST double and AU-only originals | 567/567 | 328 | 22,633,386 | 6.7297e−8 |
+| VST single | 540/540 | 381 | 21,783,767 | 6.7297e−8 |
+
+A fixed musical reference does not give every sample rate the same bandwidth. Frequency components above the host Nyquist limit cannot survive intact. Nonlinear harmonics, quantization, noise sequences, phase and feedback trajectories can still differ. Some converters process just the wet contribution. Full-path conversion can also limit the top end at high host rates.
+
+### Automation and recovery
+
+- At 48 kHz swept every control on a 2,048-frame triangle, updating every frame and every 32 frames. Of 4,420 cases, none passed the original discontinuity screen after correction. Replaying 372 saved pairs of adjacent Float32 values reduced cases above 0.025 full scale from 159 to zero. The largest remaining difference was 0.013672 in BitShiftGain. These measurements identify discontinuities, without establishing a threshold for audibility.
+- Compared 26,520 single-frame jumps with unchanged controls at 44.1, 48 and 96 kHz. The only control exceeding both 0.02 full scale and 5% of the peak with a 0.25 floor on the event frame was Madoggy’s setup-only oversampling. A separate check covered 26,268 ordered changes across the 76 automatable menus after a 470 ms warmup.
+- Checked 1,025 positions per control, including both ends, for display and parser round trips. All 2,265,250 positions passed, including Float32 conversion.
+- The [extended sweep](validation/host/tests/native/automation.rs) passed 159,600 combinations of processor, rate, control trajectory, precision and input level. Its broad finite-output and runaway limits allow intentional high gain. DitherFloat can generate large noise and DC. BitShiftGain, MultiBandDistortion and Creature can exceed full scale by large amounts. Run extreme cases offline with monitoring muted.
+
+### Time and memory
+
+Compared to [the pre-PR code](https://github.com/robhanlon22/rsAirwindows/tree/9f065b525603887fb807aa650fab1f1d136ae519) in optimized processor-only runs. Each processor rendered 512 stereo blocks of 32 frames after warmup. The left input was a 501 Hz sine at 0.25 peak and the right a 230 Hz sine at 0.125. Set continuous controls to 0.68 or sweep them in steps of 1/32 per block. Menus stayed at defaults. Each cell is the median across 570 effects of the change in median time over three runs.
+
+| Host rate | Fixed controls, extra ns/frame | Moving controls, extra ns/frame |
+| --- | ---: | ---: |
+| 48 kHz | 55.5 | 105.4 |
+| 192 kHz | 26.7 | 62.0 |
+
+The cost varies widely. At 48 kHz with moving controls ConsoleX3Mono went from about 362 to 1,670 ns per stereo frame. At 192 kHz with fixed controls PointyDeluxe2 went from 1,305 to 367. Processor time excludes the host, loading and synchronization with a device. Scheduling noise and compiler options affect these numbers.
+
+A second simultaneous instance used a median 12,280 extra heap bytes. The first instance can also need shared tables, typically about 1.04 MiB in a plug-in that converts rates. A test instrumenting the shared cache across all 570 processors found no cache setup entries or heap allocations in render and reset, no output differences after reset, and no tracked bytes left after the last owner dropped. It used both precisions at seven distinct rates including 69,999.5 Hz and revisited 48 kHz. A separate Mac regression loaded 569 VST3s and activated eight ToTape8 instances concurrently.
+
+### Workspace and packaged builds
+
+`cargo xtask test --prebuilt target/native-tests` passed 2,735 Rust tests. The 1,714 ignored cases ran separately. The three packaged smoke tests and the extended sweep passed. After `cargo xtask package all`, `cargo xtask verify all` matched all 1,710 optimized AU, VST3 and CLAP bundles against their Rust processors. AU registration was local to the test process. These checks did not install or audition plug-ins in a DAW.
+
+---
+
+## Local verification for 0.1.0
+
+The sections below retain the earlier measurements and their original revisions.
 
 Tested on Apple Silicon running macOS 27.2.1 with rustc 1.93.1. The source revision is `6d87013e5091dbc907af7d62ab9451c0afb44b6e`. All 567 upstream names match the MacAU and MacSignedAU directories. The three fork variants bring the standalone build to 570 plug-ins per format.
 
