@@ -1,5 +1,9 @@
 //! Four successive four-line diffusion stages shared by several reverb families.
-use super::{Clock, Delay, PhaseReset, Resampler};
+use super::{Clock, Delay, Resampler};
+use crate::{
+    ramp::{Controls, Switch},
+    resample::WetClock,
+};
 use std::array;
 
 /// Seventeen delay patterns, numbered from one in the host.
@@ -67,20 +71,29 @@ impl Tank {
         mix: impl Fn([f64; 4]) -> [f64; 4],
     ) -> Lines {
         let sends = feedback.map(|row| row.map(|value| value * gain));
-        self.traverse(&SPEAKERS, input, sends, mix, |_| false)
+        self.traverse(&SPEAKERS, input, sends, mix, |_| 0.)
     }
 
     fn allpass_speakers(&mut self, input: Frame, sends: Lines) -> Lines {
-        self.traverse(&SPEAKERS, input, sends, diffuse, |_| true)
+        self.traverse(&SPEAKERS, input, sends, diffuse, |_| 0.6180339887498949)
     }
 
-    fn headphones(&mut self, input: Frame, feedback: Lines, diffusion: usize) -> Lines {
+    fn headphones(
+        &mut self,
+        input: Frame,
+        feedback: Lines,
+        diffusion: usize,
+        switches: &mut [Switch; 16],
+    ) -> Lines {
         // The first allpass is active even at the minimum diffusion setting.
         const THRESHOLD: [usize; 16] = [4, 12, 10, 6, 3, 8, 5, 11, 2, 14, 13, 7, 0, 15, 1, 9];
         let sends = feedback.map(|row| row.map(|value| value * 0.03125));
-        self.traverse(&HEADPHONES, input, sends, diffuse, |i| {
-            diffusion >= THRESHOLD[i]
-        })
+        // One update per stereo pair on the half-rate tank clock.
+        let gains: [_; 16] = array::from_fn(|i| {
+            switches[i].advance(diffusion >= THRESHOLD[i], WetClock::BASE * 0.5)
+                * 0.6180339887498949
+        });
+        self.traverse(&HEADPHONES, input, sends, diffuse, |i| gains[i])
     }
 
     fn traverse(
@@ -89,7 +102,7 @@ impl Tank {
         input: Frame,
         sends: Lines,
         mix: impl Fn([f64; 4]) -> [f64; 4],
-        allpass: impl Fn(usize) -> bool,
+        allpass: impl Fn(usize) -> f64,
     ) -> Lines {
         // Each tap advances exactly once per tick. A room switch only
         // rewinds the cursors, so its cost is independent of the room size.
@@ -106,11 +119,11 @@ impl Tank {
                     let length = self.active[tap];
                     delay.prime(length, elapsed);
                     let incoming = if stage == 0 { sends[ch][lane] } else { 0.0 };
-                    values[lane] = if allpass(tap) {
+                    let coefficient = allpass(tap);
+                    values[lane] = if coefficient != 0. {
                         // Feedback enters after subtraction, before storage.
-                        const GAIN: f64 = 0.6180339887498949;
-                        let send = values[lane] - delay.read_ahead(length) * GAIN + incoming;
-                        send * GAIN + delay.push(send, length)
+                        let send = values[lane] - delay.read_ahead(length) * coefficient + incoming;
+                        send * coefficient + delay.push(send, length)
                     } else {
                         delay.push(values[lane] + incoming, length)
                     };
@@ -280,6 +293,9 @@ impl CoatReflections {
 #[derive(Debug, Default)]
 pub struct Headphones {
     room: Studio,
+    pattern: Pattern,
+    monitor: WetClock,
+    controls: Controls<2>,
     noise: crate::noise::Stereo,
 }
 
@@ -288,6 +304,7 @@ struct Studio {
     tank: Tank,
     feedback: Lines,
     damped: Lines,
+    switches: [Switch; 16],
     input: Frame,
     output: Frame,
     sampler: Resampler,
@@ -299,6 +316,7 @@ impl Default for Studio {
             tank: Tank::new(&STUDIOS),
             feedback: Lines::default(),
             damped: Lines::default(),
+            switches: Default::default(),
             input: Frame::default(),
             output: Frame::default(),
             sampler: Resampler::default(),
@@ -321,7 +339,9 @@ impl Studio {
         {
             smooth(*raw, damped, damping);
         }
-        let lines = self.tank.headphones(input, self.damped, diffusion);
+        let lines = self
+            .tank
+            .headphones(input, self.damped, diffusion, &mut self.switches);
         let steer = lines.map(diffuse);
         self.feedback = array::from_fn(|ch| {
             array::from_fn(|i| steer[ch][i] * (1.0 - crossfade) + steer[1 - ch][i] * crossfade)
@@ -331,7 +351,7 @@ impl Studio {
 }
 
 impl Headphones {
-    pub fn reset(&mut self) {
+    fn clear(&mut self) {
         let room = &mut self.room;
         room.tank.reset();
         room.feedback = Lines::default();
@@ -339,7 +359,14 @@ impl Headphones {
         room.input = Frame::default();
         room.output = Frame::default();
         room.sampler = Resampler::default();
-        self.noise = crate::noise::Stereo::default();
+        self.monitor = Default::default();
+    }
+    pub fn reset(&mut self) {
+        self.clear();
+        self.room.switches = Default::default();
+        self.pattern = Default::default();
+        self.controls = Default::default();
+        self.noise = Default::default();
     }
 
     pub fn render(
@@ -352,27 +379,35 @@ impl Headphones {
         right: &mut [f64],
     ) {
         const CURVE: f64 = 1.618033988749895;
-        let room = &mut self.room;
-        room.tank.select(&STUDIOS[studio]);
         let [diffusion, damping, crossfeed, mix] = settings;
         let diffuse = (diffusion.powf(CURVE) * 16.0) as usize;
         let damping = 1.0 - (1.0 - damping).powf(CURVE);
-        let external = damping / crate::math::scale(rate);
         let crossfade = 1.0 - (1.0 - crossfeed).powf(CURVE);
         let wet = mix.powf(CURVE);
-        let clock = Clock::fixed(1.0, rate);
+        let clock = Clock::fixed(1., WetClock::BASE);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let input = array::from_fn(|i| smooth(dry[i], &mut room.input[i], external));
-            if let Some(frame) = room.sampler.accumulate(input, &clock) {
-                let reflected = room.reflect(frame, damping, diffuse, crossfade);
-                room.sampler.push(reflected);
+            let (change, level) = self.pattern.advance(studio, rate);
+            if change {
+                self.clear();
+                self.room.tank.select(&STUDIOS[studio]);
             }
-            let output = room.sampler.interpolate(&clock, 0.125);
-            let mixed = array::from_fn(|i| {
-                (smooth(output[i], &mut room.output[i], external) * wet + dry[i] * (1.0 - wet))
-                    .clamp(-1.0, 1.0)
-            });
+            let [wet, crossfade] = self.controls.follow([wet, crossfade], rate);
+            if let Some(frame) = self.monitor.input(dry, rate) {
+                let room = &mut self.room;
+                let input = array::from_fn(|i| smooth(frame[i], &mut room.input[i], damping));
+                if let Some(frame) = room.sampler.accumulate(input, &clock) {
+                    let reflected = room.reflect(frame, damping, diffuse, crossfade);
+                    room.sampler.push(reflected);
+                }
+                let output = room.sampler.interpolate(&clock, 0.125);
+                self.monitor.push(array::from_fn(|i| {
+                    smooth(output[i], &mut room.output[i], damping)
+                }));
+            }
+            let output = self.monitor.smooth();
+            let mixed =
+                array::from_fn(|i| (output[i] * level * wet + dry[i] * (1. - wet)).clamp(-1., 1.));
             [*l, *r] = self.noise.output(mixed, precision);
         }
     }
@@ -395,8 +430,30 @@ pub enum Feedback {
     SustainingCross,
 }
 
+/// A pattern owns its delay contents. Close just the return over a
+/// millisecond before rewinding, and reverse if the request goes away.
+#[derive(Debug, Default)]
+struct Pattern {
+    selected: Option<usize>,
+    level: Switch,
+}
+impl Pattern {
+    fn advance(&mut self, index: usize, rate: f64) -> (bool, f64) {
+        let first = self.selected.is_none();
+        let stable = self.selected == Some(index);
+        let gain = self.level.advance(first || stable, rate * 0.5);
+        let change = first || (!stable && gain == 0.);
+        if change {
+            self.selected = Some(index);
+        }
+        (change, gain)
+    }
+}
+
 #[derive(Debug)]
 pub struct Resonator {
+    pattern: Pattern,
+    controls: Controls<3>,
     tank: Tank,
     feedback: Lines,
     sampler: super::render::Accumulator,
@@ -408,7 +465,8 @@ pub struct Resonator {
 pub struct Resonance {
     pub preset: f32,
     pub regen: f64,
-    pub rate: f64,
+    pub host_rate: f64,
+    pub speed: f64,
     pub mix: f64,
     pub gain: f64,
 }
@@ -417,6 +475,8 @@ impl Resonator {
     pub fn new(presets: &'static [[usize; 16]; 17]) -> Self {
         Self {
             tank: Tank::new(presets),
+            controls: Default::default(),
+            pattern: Default::default(),
             feedback: Lines::default(),
             sampler: Default::default(),
             noise: Default::default(),
@@ -428,6 +488,8 @@ impl Resonator {
         self.tank.reset();
         self.feedback = Lines::default();
         self.sampler = Default::default();
+        self.controls = Default::default();
+        self.pattern = Default::default();
         self.noise = Default::default();
     }
 
@@ -460,14 +522,20 @@ impl Resonator {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.tank
-            .select(&self.presets[PATTERNS.index(settings.preset)]);
-        let period = (1.0 / settings.rate.clamp(0.0001, 1.0)).floor();
-        let step = 1.0 / period;
-        let trim = 1.0 - step * (period / (period + 1.0));
+        let index = PATTERNS.index(settings.preset);
+        let rate = settings.host_rate;
+        let period = (1. / settings.speed.clamp(0.0001, 1.)).floor();
+        let step = 1. / period;
         let wet = 1.0 - (1.0 - settings.mix).powf(2.0);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
+            let (change, level) = self.pattern.advance(index, rate);
+            if change {
+                self.tank.select(&self.presets[index]);
+                self.sampler = Default::default();
+                self.feedback = Lines::default();
+            }
+            let [speed, regen, wet] = self.controls.follow([step, settings.regen, wet], rate);
             // At unity regeneration the four reflections multiply DC by
             // sixteen, exactly cancelling Echojam's 1/16 return gain.
             // Keep input noise out of that loop even before Regen rises.
@@ -477,20 +545,17 @@ impl Resonator {
             } else {
                 dry
             };
-            if let Some(input) = self
-                .sampler
-                .accumulate(source, step, 1.0, PhaseReset::Restart)
-            {
+            if let Some(input) = self.sampler.integrate(source, speed, rate) {
                 let response = match feedback {
-                    Feedback::DualMono => self.dual_mono(input, settings.regen),
+                    Feedback::DualMono => self.dual_mono(input, regen),
                     Feedback::Cross | Feedback::SustainingCross => {
-                        self.cross_feedback(input, settings.regen, sustaining)
+                        self.cross_feedback(input, regen, sustaining)
                     }
                 };
                 self.sampler.push(response);
             }
-            let output = self.sampler.interpolate(trim, settings.gain);
-            let mixed = array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet));
+            let output = self.sampler.interpolate(1., settings.gain);
+            let mixed = array::from_fn(|ch| output[ch] * level * wet + dry[ch] * (1. - wet));
             [*l, *r] = if feedback != Feedback::DualMono {
                 self.noise.output_decorrelated(mixed, precision)
             } else {
@@ -578,7 +643,12 @@ mod tests {
         for diffusion in [0, 8, 16] {
             tank.reset();
             tank.select(&STUDIOS[0]);
-            tank.headphones([1.0; 2], Lines::default(), diffusion);
+            tank.headphones(
+                [1.0; 2],
+                Lines::default(),
+                diffusion,
+                &mut Default::default(),
+            );
             for (left, right) in tank.delays[0].iter().zip(&tank.delays[1]) {
                 assert_eq!(left.samples[1], right.samples[1]);
             }
@@ -604,7 +674,9 @@ mod tests {
         for i in 0..2_000 {
             let input = if i == 0 { [0.25, -0.5] } else { [0.0; 2] };
             tank.select(&COATS[1]); // Selecting again must preserve the tail.
-            let render = |tank: &mut Tank| tank.headphones(input, Lines::default(), 8);
+            let render = |tank: &mut Tank| {
+                tank.headphones(input, Lines::default(), 8, &mut Default::default())
+            };
             assert_eq!(render(&mut tank), render(&mut fresh), "tick {i}");
         }
         tank.reset();

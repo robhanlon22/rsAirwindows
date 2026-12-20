@@ -6,6 +6,7 @@ use std::io;
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
         "MV" | "MV2" => mv(name, source),
+        "Cans" | "Echojam" | "WoodenBox" | "WoodenChest" => resonator(name, source),
         "Infinity" | "Infinity2" | "MatrixVerb" | "Reverb" => matrix(name, source),
         "VerbThic" | "VerbTiny" => wide(name, source),
         "Chamber" | "Chamber2" | "Verbity" | "Verbity2" | "Galactic" | "Galactic3" => {
@@ -459,4 +460,163 @@ fn matrix(name: &str, source: &mut String) -> io::Result<()> {
         1,
         "static WetClock monitor; while (--sampleFrames >= 0)",
     )
+}
+
+fn resonator(name: &str, source: &mut String) -> io::Result<()> {
+    replace(
+        name,
+        source,
+        "overallscale *= getSampleRate();",
+        1,
+        "overallscale = 1.;",
+    )?;
+    let mut select = String::new();
+    blocks(
+        name,
+        source,
+        "if (clearcoat != prevclearcoat) {",
+        1,
+        |_, body| {
+            select.push_str(body);
+            Ok(String::new())
+        },
+    )?;
+    if name == "Cans" {
+        return headphones(source, &select);
+    }
+    let dual = name == "WoodenBox";
+    let (prefix, regen) = if dual {
+        ("g4", "reg4n")
+    } else {
+        ("f", "regen")
+    };
+    super::automation::smooth(
+        name,
+        source,
+        "double drySampleL = inputSampleL;",
+        &["wet", "derez", regen],
+    )?;
+    let swap = if dual { ["R", "L"] } else { ["L", "R"] };
+    let start = unique_offset(name, source, "bez[bez_cycle] += derez;")?;
+    let reset = "bez[bez_cycle] = 0.0;";
+    let end = unique_offset(name, source, reset)? + reset.len();
+    for (side, tap) in ["L", "R"].into_iter().zip(swap) {
+        super::check_occurrences(
+            name,
+            &source[start..end],
+            &format!("bez[bez_Samp{side}] += (inputSample{tap}*derez);"),
+            1,
+        )?;
+    }
+    let [l, r] = swap;
+    source.replace_range(
+        start..end,
+        &format!(
+            "static BypassFade pattern;
+         static int chosen=-1;
+         double level=pattern.follow(chosen<0 || chosen==clearcoat,getSampleRate()*0.5);
+         if(chosen<0 || (chosen!=clearcoat && level==0.)) {{
+             chosen=clearcoat;
+             {select}
+             {prefix}AL={prefix}BL={prefix}CL={prefix}DL=0.;
+             {prefix}DR={prefix}HR={prefix}LR={prefix}PR=0.;
+             for(double &v:bez) v=0.;
+             bez[bez_cycle]=1.;
+         }}
+         CaptureInterval interval(bez[bez_cycle],derez,getSampleRate());
+         double carryL=inputSample{l}*interval.next,carryR=inputSample{r}*interval.next;
+         bez[bez_SampL]+=inputSample{l}*interval.current;
+         bez[bez_SampR]+=inputSample{r}*interval.current;
+         if(interval.ready) {{"
+        ),
+    );
+    for side in ["L", "R"] {
+        replace(
+            name,
+            source,
+            &format!("bez[bez_Samp{side}] = 0.0;"),
+            1,
+            &format!("bez[bez_Samp{side}]=carry{side};"),
+        )?;
+        replace(
+            name,
+            source,
+            &format!("(inputSample{side} * wet)"),
+            1,
+            &format!("(inputSample{side} * level * wet)"),
+        )?;
+    }
+    replace(name, source, "bez[bez_cycle]*bezTrim", 1, "bez[bez_cycle]")
+}
+
+fn headphones(source: &mut String, select: &str) -> io::Result<()> {
+    let name = "Cans";
+    // At zero gain the allpass is the original plain delay. Ramp both
+    // appearances of the coefficient on the internal stereo clock.
+    replace(name, source, "0.618033988749894848204586", 64, "pass")?;
+    for n in 0..16 {
+        let header = format!("if (diffuse < {n}) {{");
+        replace(
+            name,
+            source,
+            &header,
+            1,
+            &format!(
+                "pass=0.618033988749894848204586*stages[{n}].follow(diffuse>={n},22050.);
+             if(pass==0.) {{"
+            ),
+        )?;
+    }
+    super::automation::smooth(
+        name,
+        source,
+        "double drySampleL = inputSampleL;",
+        &["wet", "crossfade"],
+    )?;
+    for prefix in ["In", "Out", "FA", "FB", "FC", "FD"] {
+        for side in ["L", "R"] {
+            let state = format!("iir{prefix}{side}");
+            super::cuts::discharge(
+                name,
+                source,
+                &format!("{state} = ("),
+                "iirAmt",
+                std::iter::once(state),
+            )?;
+        }
+    }
+    let begin = "double drySampleR = inputSampleR;";
+    let i = unique_offset(name, source, begin)? + begin.len();
+    let end = "inputSampleL = (inputSampleL*wet)";
+    let j = unique_offset(name, source, end)?;
+    let body = &source[i..j];
+    source.replace_range(
+        i..j,
+        &format!(
+            "static BypassFade pattern,stages[16];
+         static WetClock monitor;
+         static int chosen=-1;
+         double level=pattern.follow(chosen<0||chosen==clearcoat,getSampleRate()*0.5);
+         if(chosen<0||(chosen!=clearcoat&&level==0.)) {{
+             chosen=clearcoat;
+             {select}
+             iirInL=iirInR=iirOutL=iirOutR=0.;
+             iirFAL=iirFBL=iirFCL=iirFDL=iirFAR=iirFBR=iirFCR=iirFDR=0.;
+             feedbackAL=feedbackBL=feedbackCL=feedbackDL=0.;
+             feedbackAR=feedbackBR=feedbackCR=feedbackDR=0.;
+             for(double &v:bez) v=0.;
+             bez[bez_cycle]=1.;
+             monitor=WetClock{{}};
+         }}
+         if(monitor.tick(inputSampleL,inputSampleR,getSampleRate())){{
+             double pass;
+             {body}
+             monitor.push(inputSampleL,inputSampleR);
+         }}
+         monitor.smooth(inputSampleL,inputSampleR);
+         inputSampleL*=level; inputSampleR*=level;
+         "
+        ),
+    );
+    Ok(())
 }

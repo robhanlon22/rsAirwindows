@@ -4,7 +4,7 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, math,
+    Kernel, Precision,
     reverb::four::{Feedback, Resonance, Resonator},
 };
 
@@ -85,11 +85,11 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let &[preset, reso, speed, mix] = params;
-        let rate = f64::from(speed).powf(math::scale(sample_rate));
         let settings = Resonance {
             preset,
             regen: (1.0 - (1.0 - f64::from(reso)).powf(2.0)) * 0.0625,
-            rate,
+            host_rate: sample_rate,
+            speed: f64::from(speed),
             mix: f64::from(mix),
             gain: 0.125,
         };

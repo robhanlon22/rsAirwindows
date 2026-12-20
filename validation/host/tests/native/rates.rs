@@ -510,3 +510,18 @@ fn pitch_windows_hold_their_attack_and_unison_phase() {
     check_response("TripleSpread", &[0.5; 3], -0.67, 0.03);
     check_response("GlitchShifter", &[0.5, 0.5, 0.5, 0., 0.5], -0.67, 0.03);
 }
+
+#[test]
+fn pattern_reverbs_keep_their_first_reflection_and_level() {
+    for (name, p, ms, db, tol) in [
+        ("WoodenBox", &[0.5, 0.68, 1.][..], 1.451, -1.281, 0.1),
+        ("WoodenChest", &[0., 0.68, 1.], 2.857, -2.377, 0.3),
+        ("Echojam", &[0.5, 0.68, 0.68, 1.], 7.483, -9.523, 0.1),
+        ("Echojam", &[0.5, 0.32, 0.32, 1.], 14.966, -11.241, 0.1),
+        ("Cans", &[0.5, 0.32, 0.32, 0.32, 1.], 6.304, -4.381, 0.02),
+        ("Cans", &[0.5, 0.68, 0.68, 0.68, 1.], 0.045, 0.185, 0.1),
+    ] {
+        check_first_reflection(name, p, ms);
+        check_response(name, p, db, tol);
+    }
+}

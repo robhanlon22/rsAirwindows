@@ -486,7 +486,14 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
     !profile.upstream
         && (matches!(
             name,
-            "DubSub" | "DubCenter" | "BassKit" | "VerbThic" | "VerbTiny"
+            "DubSub"
+                | "DubCenter"
+                | "BassKit"
+                | "VerbThic"
+                | "VerbTiny"
+                | "Cans"
+                | "WoodenBox"
+                | "WoodenChest"
         ) || console5_servo(name)
             || desk::applies(name)
             || automation::applies(name)

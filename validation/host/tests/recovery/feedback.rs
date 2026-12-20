@@ -256,27 +256,43 @@ fn console5_releases_the_offset_after_an_overload() {
 #[test]
 fn echojam_needs_a_source_for_a_sustained_return() {
     check_formats("Echojam", |host| {
-        for (impulse_amplitude, delayed) in [(0., false), (0.25, false), (0., true), (0.25, true)] {
+        let full = (64. * host.rate / 44100.).ceil() as usize;
+        // At 192 kHz the original 64-block pause ends before the last
+        // taps (block 108). Reopening can still sustain that impulse.
+        for (amplitude, pause, live) in [
+            (0., 0, false),
+            (0.25, 0, true),
+            (0., 64, false),
+            (0.25, 64, host.rate == 192000.),
+            (0.25, full, false),
+        ] {
             host.reset();
             let mut peak = 0_f64;
-            for block in 0..128 {
+            let mut last = None;
+            let end = 128.max(pause + 64);
+            for block in 0..end {
                 let mut l = [0.; 1024];
                 let mut r = l;
                 if block == 0 {
-                    l[0] = impulse_amplitude;
+                    l[0] = amplitude;
                 }
-                let regen = if delayed && block < 64 { 0. } else { 1. };
+                let regen = if block < pause { 0. } else { 1. };
                 host.render(&[0., regen, 1., 1.], &mut l, &mut r);
-                if block >= 120 {
-                    for x in l.into_iter().chain(r) {
-                        peak = peak.max(x.abs());
-                    }
+                let level = l.into_iter().chain(r).map(f64::abs).fold(0., f64::max);
+                if level > 1e-6 {
+                    last = Some(block);
+                }
+                if block >= end - 8 {
+                    peak = peak.max(level);
                 }
             }
-            if impulse_amplitude == 0. || delayed {
-                assert!(peak < 1e-7);
-            } else {
+            if live {
                 assert!(peak > 1e-5);
+            } else {
+                assert!(peak < 1e-7);
+                if amplitude != 0. {
+                    assert_eq!(last, Some(if host.rate == 44100. { 24 } else { 108 }));
+                }
             }
         }
     });
