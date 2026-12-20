@@ -9945,5 +9945,215 @@
       "Infinity2"
     ],
     "note": "The feedback path stays quieter on an empty input without shortening a played tail."
+  },
+  {
+    "records": [
+      "U381"
+    ],
+    "effects": [
+      "BeziComp",
+      "BeziCompMono"
+    ],
+    "note": "A short loud chord now meets the same compression at the same time. Hosts compensate 109 frames at 96 kHz, including the output clipper."
+  },
+  {
+    "records": [
+      "U295"
+    ],
+    "effects": [
+      "SoftGate",
+      "SoftGateMono"
+    ],
+    "note": "A bright attack opens the gate on the matching note. Host compensation is 56 frames at 96 kHz."
+  },
+  {
+    "records": [
+      "U262"
+    ],
+    "effects": [
+      "Hull"
+    ],
+    "note": "Sweep Frequency slowly on a sustained chord. The underlying averaging windows now change continuously."
+  },
+  {
+    "records": [
+      "U386"
+    ],
+    "effects": [
+      "Isolator",
+      "Isolator2"
+    ],
+    "note": "A fully open crossover returns smoothly to the dry signal as the controls reach bypass."
+  },
+  {
+    "records": [
+      "U445"
+    ],
+    "effects": [
+      "ResEQ2",
+      "ConsoleMCChannel",
+      "ConsoleMDChannel"
+    ],
+    "note": "A slow mid sweep no longer switches the shape of a tap at a single knob position."
+  },
+  {
+    "records": [
+      "U446"
+    ],
+    "effects": [
+      "Silken",
+      "PrimeFIR"
+    ],
+    "note": "Small changes to width and frequency now change the weights of the outer taps gradually."
+  },
+  {
+    "records": [
+      "U444"
+    ],
+    "effects": [
+      "Air",
+      "Air3",
+      "Air4",
+      "AngleEQ",
+      "Apicolypse",
+      "Balanced",
+      "BassDrive",
+      "Baxandall",
+      "Baxandall2",
+      "Baxandall3",
+      "BezEQ3",
+      "BezEQ4",
+      "Biquad2",
+      "BiquadDouble",
+      "BiquadTriple",
+      "BlockParty",
+      "BussColors4",
+      "CStrip",
+      "CStrip2",
+      "Calibre",
+      "Cider",
+      "ConsoleHBuss",
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "ConsoleLAChannel",
+      "ConsoleMCChannel",
+      "ConsoleMDChannel",
+      "ConsoleX2Buss",
+      "Crystal",
+      "Dirt",
+      "Distortion",
+      "Drive",
+      "DrumSlam",
+      "DubCenter",
+      "DubPlate2",
+      "Dynamics4",
+      "Dynamics4Mono",
+      "EQ",
+      "Elation",
+      "EveryTrim",
+      "FatEQ",
+      "Fracture",
+      "HardVacuum",
+      "Hypersoft",
+      "Logical4",
+      "Loud",
+      "Luxor",
+      "MackEQ",
+      "Mackity",
+      "NCSeventeen",
+      "Neverland",
+      "OneCornerClip",
+      "Podcast",
+      "PodcastDeluxe",
+      "Point",
+      "Pop",
+      "Pop2",
+      "Precious",
+      "Pressure4",
+      "Pressure4Mono",
+      "Pressure5",
+      "PurestDualPan",
+      "PurestFade",
+      "PurestGain",
+      "PurestSaturation",
+      "PurestSquish",
+      "Pyewacket",
+      "PyewacketMono",
+      "Shape",
+      "SmoothEQ",
+      "SmoothEQ2",
+      "Spiral3",
+      "Stonefire",
+      "SubTight",
+      "TapeHack2",
+      "Thunder",
+      "Weave",
+      "X2Buss",
+      "YBandpass",
+      "YHighpass",
+      "YLowpass",
+      "YNotBandpass",
+      "YNotHighpass",
+      "YNotLowpass",
+      "YNotNotch",
+      "YNotch"
+    ],
+    "note": "Gain and resonant boosts leave less noise on an empty input."
+  },
+  {
+    "records": [
+      "U447"
+    ],
+    "effects": [
+      "OrbitKick",
+      "OrbitKickMono"
+    ],
+    "note": "Turning the trigger threshold fully down no longer generates a kick on digital silence."
+  },
+  {
+    "records": [
+      "U448"
+    ],
+    "effects": [
+      "XLowpass"
+    ],
+    "note": "Driven resonance can still oscillate. It now releases into a very low noise floor. Near the threshold the starting phase of an extreme resonance may change."
+  },
+  {
+    "records": [
+      "U449"
+    ],
+    "effects": [
+      "ADT"
+    ],
+    "note": "Bringing Headroom up after a mute recalls the same recording as the neighboring setting."
+  },
+  {
+    "records": [
+      "U450"
+    ],
+    "effects": [
+      "ToTape5"
+    ],
+    "note": "The tape keeps moving while Flutter is off, so barely opening the control no longer changes a later sweep."
+  },
+  {
+    "records": [
+      "U451"
+    ],
+    "effects": [
+      "StereoDoubler",
+      "Doublelay"
+    ],
+    "note": "Equal and opposite bends return to the same lap, even after rounding in a host."
+  },
+  {
+    "records": [
+      "U452"
+    ],
+    "effects": [
+      "TapeDelay"
+    ],
+    "note": "Raising Feedback after the echo has fully decayed stays quiet. Above unity a fresh signal can still grow very loud."
   }
 ]
