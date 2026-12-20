@@ -6,6 +6,7 @@ use std::io;
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
         "MV" | "MV2" => mv(name, source),
+        "kCyberCity" | "kRockstar" | "kRockstar2" | "VerbSevens" => stage(name, source),
         "PitchDelay" | "TapeDelay2" => transport(name, source),
         "kPlateA" | "kPlateB" | "kPlateC" | "kPlateD" | "kChamberAR" | "kCathedral"
         | "kCathedral2" => classic(name, source),
@@ -23,6 +24,67 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "BrightAmbience2" | "BrightAmbience3" => ambience(name, source),
         _ => Ok(()),
     }
+}
+
+fn stage(name: &str, source: &mut String) -> io::Result<()> {
+    replace(
+        name,
+        source,
+        "overallscale *= getSampleRate();",
+        1,
+        "overallscale *= 44100.;",
+    )?;
+    if name == "VerbSevens" {
+        return on_clock(name, source, "inputSampleR = fpdR * 1.18e-17;", "//begin ");
+    }
+    // The quiet-only rotation can leave all nine pairs at their old
+    // positions indefinitely. Retain the original tap order in both paths.
+    let start = unique_offset(name, source, "double earlyFloor =")?;
+    let end = unique_offset(name, source, "inputSampleL = (bez[bez_SampL]);")?;
+    source.replace_range(
+        start..end,
+        "ld3A=early[start+3]; ld3B=early[start+7]; ld3C=early[start+8];
+         ld3D=early[start+2]; ld3E=early[start+4]; ld3F=early[start+6];
+         ld3G=early[start]; ld3H=early[start+1]; ld3I=early[start+5];\n",
+    );
+    super::delays::early_positions(source, name)?;
+    let mix = "inputSampleL = (inputSampleL * wet)+(drySampleL * (1.0-wet));";
+    if name == "kRockstar2" {
+        for (start, end, tag, rate) in [
+            (
+                "//begin just the distance filter, lowercase",
+                "inputSampleL += earlyReflectionL;",
+                "inner",
+                "44100./bezFraction",
+            ),
+            ("if (prevDistance < distanceSteps)", mix, "outer", "44100."),
+        ] {
+            let start = unique_offset(name, source, start)?;
+            let end = unique_offset(name, source, end)?;
+            source.replace_range(
+                start..end,
+                &format!(
+                    "static StageDistance {tag}L,{tag}R;
+                 inputSampleL={tag}L.filter(inputSampleL,distanceSteps+double(distance),{rate});
+                 inputSampleR={tag}R.filter(inputSampleR,distanceSteps+double(distance),{rate});\n"
+                ),
+            );
+        }
+    }
+    super::automation::smooth(name, source, "double drySampleL = inputSampleL;", &["wet"])?;
+    on_clock(name, source, "double drySampleR = inputSampleR;", mix)?;
+    // The room uses the same decorrelated sequence as the original
+    // 44.1 kHz output. Host dithering advances separately.
+    replace(
+        name,
+        source,
+        "*s^=*s<<5; }",
+        1,
+        "*s^=*s<<5; }
+         if(randL-randR<1073741824 || randR-randL<1073741824){
+             randR^=randR<<13; randR^=randR>>17; randR^=randR<<5;
+         }",
+    )
 }
 
 fn transport(name: &str, source: &mut String) -> io::Result<()> {

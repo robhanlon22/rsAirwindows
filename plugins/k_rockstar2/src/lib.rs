@@ -5,12 +5,13 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, noise,
+    ramp::Control,
+    resample::WetClock,
     reverb::{
         self,
         matrix::Topology,
         stage::{Rate, Stage, Venue},
     },
-    stages::HISTORY_FRAMES,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -35,136 +36,41 @@ impl Venue for Rockstar2 {
     }
 }
 
-struct Distance {
-    steps: usize,
-    dry: f64,
-    wet: f64,
-}
-
-impl Distance {
-    fn new(control: f32, precision: Precision) -> Self {
-        let scaled = (control * 5.0).powf(2.0);
-        let steps = scaled as usize;
-        let wet = f64::from(scaled) - steps as f64;
-        // Only the original double path rounds the complementary weight.
-        let dry = if precision.is_single() {
-            1.0 - wet
-        } else {
-            f64::from(1.0 - wet as f32)
-        };
-        Self { steps, dry, wet }
-    }
-}
-
+// Distance blends adjacent outputs of a cascade of one to 26 poles.
+// Keep all of them current. Switching a prefix in front of a running
+// filter would feed old input to it again when the direction reverses.
 #[derive(Default)]
 struct Cascade {
-    average: [f64; 2],
     stages: [[f64; 2]; 26],
-    active: usize,
-    visited: usize,
-    frame: usize,
-    pauses: [Pause; 26],
-}
-
-// A one-frame excursion to a greater distance updates every pole
-// once, leaving most of the previous signal in the cascade.
-// Subtract active frames from the accumulated bypass time.
-#[derive(Default)]
-struct Pause {
-    edge: usize,
-    missed: usize,
-}
-
-impl Pause {
-    // Include only the span from the first to the last actual update.
-    // The next update may follow a long gap at low DownRez.
-    fn elapsed(&mut self, end: usize, start: usize) -> usize {
-        end.wrapping_sub(std::mem::replace(&mut self.edge, start))
-    }
-
-    fn stop(&mut self, end: usize, start: usize) {
-        let active = self.elapsed(end, start);
-        self.missed = self.missed.saturating_sub(active);
-    }
-
-    fn expired_on_resume(&mut self, end: usize, start: usize) -> bool {
-        let idle = self.elapsed(end, start);
-        self.missed = self.missed.saturating_add(idle);
-        if self.missed >= HISTORY_FRAMES {
-            self.missed = 0;
-            true
-        } else {
-            false
-        }
-    }
+    position: Control,
 }
 
 impl Cascade {
-    fn select(&mut self, distance: &Distance, start: usize, end: usize) {
-        let count = distance.steps + 1;
-        if count < self.active {
-            for pause in &mut self.pauses[count..self.active] {
-                pause.stop(self.frame, start);
-            }
-        } else if count > self.active {
-            // A stage that has never run has no inactive history.
-            for i in self.active..count.min(self.visited) {
-                if self.pauses[i].expired_on_resume(self.frame, start) {
-                    // Use the current signal level. Starting at zero
-                    // would drop a continuous signal for up to 25 stages.
-                    self.stages[i] = self.average;
-                }
-            }
-            self.visited = self.visited.max(count);
-        }
-        self.active = count;
-        self.frame = end;
-    }
-
-    fn process(&mut self, input: [f64; 2], distance: &Distance) -> [f64; 2] {
-        let mut frame = std::array::from_fn(|ch| {
-            self.average[ch] = (input[ch] + self.average[ch]) * 0.5;
-            input[ch] * distance.dry + self.average[ch] * distance.wet
-        });
-        // Stage A is always active. New stages precede the existing ones.
-        for stage in self.stages[..=distance.steps].iter_mut().rev() {
-            frame = std::array::from_fn(|ch| (frame[ch] + stage[ch]) * 0.5);
+    fn process(&mut self, mut frame: [f64; 2], requested: f64, rate: f64) -> [f64; 2] {
+        let position = self.position.at_rate(requested, rate);
+        let steps = position as usize;
+        for stage in &mut self.stages {
+            frame = std::array::from_fn(|i| noise::flush_tiny((frame[i] + stage[i]) * 0.5));
             *stage = frame;
         }
-        frame
-    }
-}
-
-#[derive(Default)]
-struct Filters {
-    inner: Cascade,
-    outer: Cascade,
-    furthest: usize,
-}
-
-impl Filters {
-    fn finish(&mut self, frame: [f64; 2], distance: &Distance) -> [f64; 2] {
-        if self.furthest < distance.steps {
-            self.inner.stages[self.furthest..].fill([0.0; 2]);
-            self.outer.stages[self.furthest..].fill(frame);
-            self.furthest = distance.steps;
-        }
-        self.outer.process(frame, distance)
+        let a = self.stages[steps];
+        let b = self.stages[(steps + 1).min(25)];
+        airwindows_dsp::math::mix(a, b, position.fract())
     }
 }
 
 #[derive(Default)]
 struct State {
     room: Stage<Rockstar2>,
-    noise: noise::Stereo,
-    filter: Filters,
+    inner: Cascade,
+    outer: Cascade,
 }
 
 impl Kernel<5> for State {
     fn reset(&mut self) {
         self.room.reset();
-        self.noise = Default::default();
-        self.filter = Default::default();
+        self.inner = Default::default();
+        self.outer = Default::default();
     }
 
     fn render(
@@ -176,33 +82,21 @@ impl Kernel<5> for State {
         right: &mut [f64],
     ) {
         let &[regen, position, derez, distance, mix] = params;
-        let scale = (1.0 / 48000.0) * sample_rate;
-        let rate = Rate::rockstar(derez, scale);
-        let distance = Distance::new(distance, precision);
+        let rate = Rate::rockstar(derez);
+        let updates = rate.updates;
+        let distance = f64::from((distance * 5.).powf(2.));
         let tuning = self.room.tune(position, regen, rate);
-        let wet = f64::from(mix);
-        if left.is_empty() {
-            return;
-        }
-        let start = self.filter.outer.frame;
-        self.filter
-            .outer
-            .select(&distance, start, start.wrapping_add(left.len()));
-        for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
-            let dry = self.noise.input(*l, *r);
-            let room = self.room.process(dry, &tuning, &self.noise, |tail| {
-                // A Distnce edit can begin and end between DownRez updates.
-                // Age this cascade only at actual updates, in host frames.
-                let now = start.wrapping_add(i);
-                self.filter
-                    .inner
-                    .select(&distance, now, now.wrapping_add(1));
-                self.filter.inner.process(tail, &distance)
-            });
-            let output = self.filter.finish(room, &distance);
-            let frame = std::array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet));
-            [*l, *r] = self.noise.output_decorrelated(frame, precision);
-        }
+        self.room.render(
+            precision,
+            sample_rate,
+            mix,
+            &tuning,
+            [left, right],
+            (
+                |tail| self.inner.process(tail, distance, updates),
+                |frame| self.outer.process(frame, distance, WetClock::BASE),
+            ),
+        );
     }
 }
 
@@ -216,70 +110,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_short_distance_change_keeps_the_previous_range() {
-        let mut filters = Filters::default();
-        let far = Distance::new(1.0, airwindows_dsp::Precision::Double);
-        let near = Distance::new(0.0, airwindows_dsp::Precision::Double);
-        filters.outer.select(&far, 0, 1);
-        filters.finish([1.0; 2], &far);
-        let old = filters.outer.stages[25];
-        filters.outer.select(&near, 1, 2);
-        filters.finish([0.0; 2], &near);
-        assert_eq!(filters.outer.stages[25], old);
-        filters.outer.select(&far, 2, 3);
-        filters.finish([0.0; 2], &far);
-        assert_eq!(filters.outer.stages[25], old.map(|x| x * 0.5));
+    fn a_short_distance_change_keeps_the_same_recording() {
+        for rate in [44_100., 14_700., 22.05] {
+            let mut held = Cascade::default();
+            let mut moved = Cascade::default();
+            for i in 0..512 {
+                let input = [(f64::from(i) * 0.05).sin(), -0.25];
+                let sample = held.process(input, 25., rate);
+                let distance = if (128..136).contains(&i) { 0. } else { 25. };
+                let change = moved.process(input, distance, rate);
+                assert_eq!(moved.stages, held.stages);
+                if i >= 224 {
+                    assert_eq!(change, sample);
+                }
+            }
+        }
     }
 
     #[test]
-    fn the_first_distance_increase_has_no_previous_gap() {
-        let far = Distance::new(1., Precision::Double);
-        let near = Distance::new(0., Precision::Double);
+    fn the_first_distance_increase_follows_the_current_input() {
         let mut inner = Cascade::default();
-        inner.select(&near, 0, 4096);
-        for _ in 0..4096 {
-            inner.process([0.5; 2], &near);
-        }
-        inner.select(&far, 4096, 4097);
-        assert_eq!(inner.stages[25], [0.; 2]);
-        inner.process([0.25, -0.5], &far);
-        let saved = inner.stages[25];
-
-        // Neither interval between DownRez updates belongs to the
-        // bypass. Only 2,047 frames separate the first and last samples.
-        inner.select(&near, 4099, 6146);
-        inner.process([0.; 2], &near);
-        inner.select(&far, 6148, 6149);
-        assert_eq!(inner.stages[25], saved);
-    }
-
-    #[test]
-    fn resuming_distance_uses_the_current_level_in_both_channels() {
-        let far = Distance::new(1., Precision::Double);
-        let near = Distance::new(0., Precision::Double);
-        let mut filters = Filters::default();
-        filters.outer.select(&far, 0, 1);
-        filters.finish([0.5; 2], &far);
         let current = [0.125, -0.25];
-        filters.outer.select(&near, 1, 2049);
-        for _ in 0..2048 {
-            filters.finish(current, &near);
+        for _ in 0..4096 {
+            inner.process(current, 0., 44_100.);
         }
-        filters.outer.select(&far, 2049, 2050);
-        assert_eq!(filters.finish(current, &far), current);
+        for _ in 0..128 {
+            assert_eq!(inner.process(current, 25., 44_100.), current);
+        }
     }
 
     #[test]
-    fn bypass_time_counts_only_until_the_stage_catches_up() {
-        let mut pause = Pause::default();
-        pause.stop(1, 1);
-        assert!(!pause.expired_on_resume(2048, 2048));
-        pause.stop(4096, 4096);
-        assert!(!pause.expired_on_resume(6143, 6143));
-        pause.stop(6144, 6144);
-        assert!(pause.expired_on_resume(6146, 6146));
-        pause.stop(6147, 6147);
-        assert!(!pause.expired_on_resume(6148, 6148));
+    fn a_silent_cascade_releases_even_the_last_pole() {
+        let mut outer = Cascade::default();
+        outer.process([1.; 2], 25., 44_100.);
+        for _ in 0..2047 {
+            outer.process([0.; 2], 0., 44_100.);
+        }
+        assert_eq!(outer.stages, [[0.; 2]; 26]);
+        assert_eq!(outer.process([0.; 2], 25., 44_100.), [0.; 2]);
+    }
+
+    #[test]
+    fn a_full_distance_step_does_not_skip_intermediate_stages() {
+        let mut filter = Cascade::default();
+        filter.process([0.; 2], 0., 44_100.);
+        let sample = filter.process([1.; 2], 25., 44_100.);
+        assert_eq!(sample, [0.5 - 0.25 * 25. / 88.; 2]);
     }
 
     #[test]

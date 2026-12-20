@@ -4,7 +4,7 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, noise,
+    Kernel, Precision,
     reverb::{
         self,
         matrix::Topology,
@@ -37,14 +37,12 @@ impl Venue for Rockstar {
 #[derive(Default)]
 struct State {
     room: Stage<Rockstar>,
-    noise: noise::Stereo,
     filter: Darken,
 }
 
 impl Kernel<4> for State {
     fn reset(&mut self) {
         self.room.reset();
-        self.noise = Default::default();
         self.filter = Default::default();
     }
 
@@ -57,19 +55,17 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let &[regen, position, derez, mix] = params;
-        let scale = (1.0 / 48000.0) * sample_rate;
-        let rate = Rate::rockstar(derez, scale);
-        let tuning = self.room.tune(position, regen, rate);
-        let wet = f64::from(mix);
-        for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            let room = self
-                .room
-                .process(dry, &tuning, &self.noise, std::convert::identity);
-            let output = self.filter.process(room, scale, 0.096);
-            let frame = std::array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet));
-            [*l, *r] = self.noise.output_decorrelated(frame, precision);
-        }
+        let tuning = self.room.tune(position, regen, Rate::rockstar(derez));
+        self.room.render(
+            precision,
+            sample_rate,
+            mix,
+            &tuning,
+            [left, right],
+            (std::convert::identity, |room| {
+                self.filter.process(room, Rate::SCALE, 0.096)
+            }),
+        );
     }
 }
 

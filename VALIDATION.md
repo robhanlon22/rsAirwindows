@@ -440,21 +440,21 @@ Use Size 0, Gating 0 and Dry/Wet 1. Send a left impulse of 0.5 in Room, then two
 
 ### kRockstar2
 
-Set Regen to zero, Positin to 0.75 and both Distnce and Dry/Wet to 1. For the input length below, send 0.25 on the left for the first half and 0.125 for the second, with −0.125 on the right throughout. Send zeros with Distnce at zero for 135,168 frames. Restore Distnce and measure the left peak over 8,192 frames.
+Set Feedback to zero, Position to 0.75 and both Distance and Dry/Wet to 1. Send 0.25 on the left for the first half of the input and 0.125 for the second, with −0.125 on the right throughout. Send zeros with Distance at zero for 135,168 frames. Restore Distance and measure the left peak over 8,192 frames.
 
-| Rate | DownRez | Input frames | Previous peak | Current peak |
-| --- | ---: | ---: | ---: | ---: |
-| 44.1 kHz | 1 | 2,048 | 0.04665563 | 0.00000184 |
-| 44.1 kHz | 0.5 | 32,768 | 0.05843975 | 0.00000085 |
-| 192 kHz | 0.5 | 32,768 | 0.03251242 | 0.00000241 |
+| Rate | Rate Reduction | Input frames | Before the original recovery fix | Previous build | 0.2.0 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 44.1 kHz | 1 | 2,048 | 0.04665563 | 0.00000184 | 0.000000006 |
+| 44.1 kHz | 0.5 | 32,768 | 0.05843975 | 0.00000085 | 0.000000007 |
+| 192 kHz | 0.5 | 32,768 | 0.03251242 | 0.00000241 | 0.000008944 |
 
-The [two filter banks](plugins/k_rockstar2/src/lib.rs) run at different rates. After 2,048 bypassed frames they resume from the running average. During repeated short changes, active time offsets bypass time. To test this at 192 kHz and DownRez 0.5, replace the long gap above with 128 zeros at Distnce 0, then repeat 2,047 frames at zero and one at 1 for 64 cycles. The left peak in the next 16,384 frames fell from 0.01713338 to 0.00000241.
+The [two filter banks](plugins/k_rockstar2/src/lib.rs) run at different rates. Version 0.2.0 continuously updates both cascades and blends adjacent outputs. Even the deepest pole follows the current signal. At 192 kHz with Rate Reduction 0.5, replace the gap with 128 silent frames at Distance 0, then alternate 2,047 frames at zero with a single frame at 1 for 64 cycles. The left peak in the next 16,384 frames was 0.01713338 before the original recovery fix, 0.00000241 in the previous implementation and 0.000010136 on the new room clock. At this rate the test leaves 0.68 seconds for the room to decay.
 
 ### First use and fixed settings
 
-An intermediate build counted frames before the first use of a stage and included the time between DownRez updates at either end of a gap. With DownRez 0.5 at 44.1 kHz, the [first distance change](validation/host/tests/recovery/reverb.rs) gave a peak of 0.077937 after a short gap. It now matches the earlier 0.104267. In MV and MV2, putting 1,024 zero frames before the first impulse changed the result after 25 intervals of 127 bypassed updates and one active update. Both starts now give 0.367806.
+With Rate Reduction 0.5 at 44.1 kHz, the [first distance change](validation/host/tests/recovery/reverb.rs) peaked at 0.077937 in an intermediate build that miscounted inactive frames and 0.104267 after that fix. In 0.2.0 the filter banks stay live and the Position setting takes effect immediately at startup. After a single far frame and 2,047 near frames, four far blocks of 1,024 frames peak at 0.066492011, 0.142111645, 0.193505356 and 0.215743314. Both precisions agree with the corrected C++ replay to within 1e−7. In MV and MV2, putting 1,024 zero frames before the first impulse changed the result after 25 intervals of 127 bypassed updates and one active update. Both starts now give 0.367806.
 
-All four plug-ins matched the preceding build in 4,512 fixed-setting VST3 renders of 8,192 stereo frames each. Use both precisions at 44.1, 48, 88.2, 96, 176.4 and 192 kHz. Include the defaults, each control endpoint, all six PocketVerbs modes, six depths with full regeneration and six paired DownRez and Distnce settings. Compare offset impulses, two tones, an overload followed by silence and constant ±1e−12.
+Before the 0.2.0 clock changes, all four plug-ins matched the preceding build in 4,512 fixed-setting VST3 renders of 8,192 stereo frames each. Use both precisions at 44.1, 48, 88.2, 96, 176.4 and 192 kHz. Include the defaults, each control endpoint, all six PocketVerbs modes, six depths with full regeneration and six paired DownRez and Distnce settings. Compare offset impulses, two tones, an overload followed by silence and constant ±1e−12.
 
 ## Alternating filters in EQ, CStrip and CStrip2
 
@@ -865,9 +865,11 @@ Left and right share the same write position in each of the 13 delays. Each read
 
 ## Quiet position changes
 
-kCyberCity, kRockstar and kRockstar2 retune one quiet pair per network tick. A tap now returns silence until it has overwritten the previous delay, including an extra write when the cursor starts outside the new ring. A [unit test](dsp/src/reverb/matrix.rs) compares every output and the current value used by the quiet detector against a physically cleared line, including zero delay, resets and repeated length changes.
+The original kCyberCity, kRockstar and kRockstar2 waited until one pair of taps and both inputs were quiet before clearing and retuning that pair. An earlier optimization muted the old lap until it had been overwritten. Neither approach allowed Position to change on a sustained quadrature tone.
 
-Both precisions matched the previous build for 47,589,696 frames across six rates. In ten paired runs at 96 kHz, alternating the two ends of Positin on silent 32-frame blocks took 59–76% less time. With a fixed position and 512-frame blocks, the median change averaged across precisions stayed within 1% for each plug-in. These timings describe the local test machine.
+Version 0.2.0 [reads two positions](dsp/src/reverb/mod.rs) from each running delay and crossfades at the actual network rate. Feed a 150 Hz sine and cosine at level 0.25, fully wet, at 44.1 kHz. After 16,384 frames, move Position from 1 to 0. Compared with holding 1, the largest left-channel differences over the following 16,384 frames rose from zero in all three effects to 0.362, 0.213 and 0.182 respectively. During the first four frames all three stayed within 0.002 of the unedited render. The [native test](validation/host/tests/native/sweep_steps.rs) checks both the transition and the resulting change.
+
+The following performance comparison describes the earlier optimization. Both precisions matched the previous build for 47,589,696 frames across six rates. In ten paired runs at 96 kHz, alternating the two ends of Positin on silent 32-frame blocks took 59–76% less time. With a fixed position and 512-frame blocks, the median change averaged across precisions stayed within 1% for each plug-in. These timings describe the local test machine.
 
 ## Listener position after silence
 

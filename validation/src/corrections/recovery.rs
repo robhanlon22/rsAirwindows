@@ -69,8 +69,8 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "kRockstar" | "kRockstar2" | "kCyberCity" => {
             replace(name,source,"double drySampleR = inputSampleR;",1,
                 "double drySampleR = inputSampleR;
-                 double peak = fmax(fabs(drySampleL),fabs(drySampleR));
-                 roomLevel = fmax(roomLevel * (1. - 8. / getSampleRate()), peak < 1.e-6 ? 0. : fmin(1., peak*8.));
+                 double peak = fmax(fabs(inputSampleL),fabs(inputSampleR));
+                 roomLevel = fmax(roomLevel * (1. - 8. / 44100.), peak < 1.e-6 ? 0. : fmin(1., peak*8.));
                  if (roomLevel < 1.18e-23) roomLevel = 0.;")?;
             if name == "kRockstar2" {
                 replace(

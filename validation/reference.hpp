@@ -414,11 +414,29 @@ struct InfinityHead : SettingFade {
     }
 };
 
+// kRockstar2 has an obligatory first averaging stage. At any distance
+// the two adjacent outputs remain current, including on the return trip.
+struct StageDistance {
+    double value[26] = {};
+    ControlRamp control;
+    double filter(double x, double request, double rate) {
+        double position = control.follow(request,int(0.002*rate));
+        int lower = int(position);
+        for (double &v : value) {
+            x = 0.5*(v+x);
+            if (fabs(x)<1.18e-23) x=0.;
+            v=x;
+        }
+        if (lower >= 25) return value[25];
+        return value[lower]*(1.-(position-lower))+value[lower+1]*(position-lower);
+    }
+};
+
 struct PositionHead {
     SettingFade position;
     template<class T,size_t N>
-    double read(T (&line)[N], int& cursor, int length) {
-        position.follow(length,22050.);
+    double read(T (&line)[N], int& cursor, int length, double updates) {
+        position.follow(length,updates);
         double a = line[(cursor + N - position.a) % N];
         double b = line[(cursor + N - position.b) % N];
         cursor = (cursor + 1) % N;

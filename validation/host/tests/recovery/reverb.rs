@@ -659,18 +659,20 @@ fn check_first_distance_change(host: &mut Offline<'_>) {
     host.render(&far, &mut [0.125], &mut [-0.125]);
     host.render(&near, &mut [0.; 1024], &mut [0.; 1024]);
     host.render(&near, &mut [0.; 1023], &mut [0.; 1023]);
-    let mut peak = 0_f64;
-    for _ in 0..4 {
+    // Both banks now run continuously. Pin each block of the corrected
+    // C++ replay, including the early response to the second move.
+    for expected in [0.066492011, 0.142111645, 0.193505356, 0.215743314] {
         let mut left = [0.; 1024];
         let mut right = left;
         host.render(&far, &mut left, &mut right);
-        for x in left.into_iter().chain(right) {
-            peak = peak.max(x.abs());
-        }
+        let peak = left
+            .into_iter()
+            .chain(right)
+            .map(f64::abs)
+            .fold(0., f64::max);
+        assert!(
+            (peak - expected).abs() < 1e-7,
+            "first distance change, peak {peak}, expected {expected}"
+        );
     }
-    // A short gap should preserve the previous build's return.
-    assert!(
-        (peak - 0.10426721).abs() < 1e-6,
-        "first distance change, peak {peak}"
-    );
 }

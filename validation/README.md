@@ -431,6 +431,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | PitchDelay | Crossfade both previous and requested spans at the same oscillator phase before returning the result to the feedback path. |
 | TapeDelay2, PitchDelay | Ramp the shared frequency and Q over two milliseconds of tape time. Commit both sets of coefficients only on tape ticks and preserve the running filter responses. |
 | TapeDelay2, PitchDelay | Slew speed, feedback and modulation on the tape clock. Smooth the mix over two milliseconds at host rate. Preserve the pitch bend as the tape accelerates. |
+| kCyberCity, kRockstar, kRockstar2, VerbSevens | Keep the original 44.1 kHz subdivisions, level detector, modulation sequence and post-filter on one clock. Integrate all input phases and interpolate the wet return before mixing at host rate. |
+| kCyberCity, kRockstar, kRockstar2 | Keep recording all eighteen early lines continuously. Blend the old and new read positions on the actual reflection clock. Advance the mix ramp separately at the host rate. |
+| kRockstar2 | Run all 26 stages of each cascade. Ramp distance in pole units and blend adjacent outputs at the corresponding update rate. Check the first distance excursion against a four-block C++ replay. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 

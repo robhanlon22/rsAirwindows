@@ -5,6 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, noise,
+    resample::WetClock,
     reverb::matrix::{LateMatrix, Topology},
 };
 
@@ -37,6 +38,7 @@ struct State {
     feedback: [[f64; 4]; 2],
     late: LateMatrix,
     sampler: Accumulator,
+    clock: WetClock,
     noise: noise::Stereo,
 }
 
@@ -47,6 +49,7 @@ impl Default for State {
             feedback: [[0.0; 4]; 2],
             late: LateMatrix::new(LATE_DELAYS),
             sampler: Default::default(),
+            clock: Default::default(),
             noise: Default::default(),
         }
     }
@@ -80,6 +83,7 @@ impl Kernel<0> for State {
         self.feedback = [[0.0; 4]; 2];
         self.late.reset();
         self.sampler = Default::default();
+        self.clock = Default::default();
         self.noise = Default::default();
     }
 
@@ -91,17 +95,20 @@ impl Kernel<0> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let rate = Rate::rockstar(1.0, (1.0 / 48000.0) * sample_rate);
+        let rate = Rate::rockstar(1.0);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if let Some(input) =
-                self.sampler
-                    .accumulate(dry, rate.step, rate.limit, PhaseReset::Restart)
-            {
-                let response = self.reflect(input);
-                self.sampler.push(response);
+            if let Some(frame) = self.clock.input(dry, sample_rate) {
+                if let Some(input) =
+                    self.sampler
+                        .accumulate(frame, rate.step, rate.limit, PhaseReset::Restart)
+                {
+                    let response = self.reflect(input);
+                    self.sampler.push(response);
+                }
+                self.clock.push(self.sampler.quadratic(1.0, -0.375));
             }
-            let frame = self.sampler.quadratic(1.0, -0.375);
+            let frame = self.clock.smooth();
             [*l, *r] = self.noise.output_decorrelated(frame, precision);
         }
     }

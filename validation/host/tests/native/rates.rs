@@ -644,6 +644,16 @@ fn doubler_timing_keeps_the_wet_voice_in_phase_at_unison() {
 }
 
 #[test]
+fn stage_reflections_keep_their_arrival_in_seconds() {
+    check_first_reflection("kCyberCity", &[0.5, 1., 1.], 15.5);
+    check_first_reflection("kRockstar", &[0.5, 1., 1., 1.], 5.44);
+    check_first_reflection("kRockstar", &[0.5, 0.45, 0.68, 1.], 10.87);
+    check_first_reflection("kRockstar2", &[0.5, 1., 1., 0.25, 1.], 5.78);
+    check_first_reflection("kRockstar2", &[0.5, 0.45, 0.68, 0.25, 1.], 11.55);
+    check_first_reflection("VerbSevens", &[], 28.95);
+}
+
+#[test]
 fn tape_heads_keep_their_delay_in_seconds_and_accept_off_tick_impulses() {
     for (name, motion, short, long, gain) in [
         ("TapeDelay2", 0., 76.916, 315.172, -4.022),

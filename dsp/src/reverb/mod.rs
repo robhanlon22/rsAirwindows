@@ -252,9 +252,8 @@ impl EarlyTap {
         }
     }
 
-    fn push(&mut self, sample: f64, length: usize) -> f64 {
-        // These matrices tick at most once per pair of design frames.
-        let (a, b, x) = self.fade.advance(length, 22_050.);
+    fn push(&mut self, sample: f64, length: usize, rate: f64) -> f64 {
+        let (a, b, x) = self.fade.advance(length, rate);
         self.line.record(sample);
         let current = self.line.at_age(a + 1);
         if a == b {
@@ -301,7 +300,7 @@ impl PositionedEarly {
         }
     }
 
-    fn taps(&mut self, input: [f64; 2]) -> [[f64; 3]; 2] {
+    fn taps(&mut self, input: [f64; 2], rate: f64) -> [[f64; 3]; 2] {
         array::from_fn(|ch| {
             let mut taps = [input[ch]; 3];
             for (stage, lines) in self.delays[ch].iter_mut().enumerate() {
@@ -309,7 +308,7 @@ impl PositionedEarly {
                     taps = diffuse_three(taps);
                 }
                 for (i, line) in lines.iter_mut().enumerate() {
-                    taps[i] = line.push(taps[i], self.lengths[ch][stage][i]);
+                    taps[i] = line.push(taps[i], self.lengths[ch][stage][i], rate);
                 }
             }
             taps
@@ -317,12 +316,17 @@ impl PositionedEarly {
     }
 
     pub fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
-        self.taps(input).map(|[a, b, c]| (a + b + c) * 0.03125)
+        self.taps(input, 22_050.)
+            .map(|[a, b, c]| (a + b + c) * 0.03125)
     }
 
     /// kWoodRoom listens to the first reflection after a final diffusion.
     pub fn first_reflection(&mut self, input: [f64; 2]) -> [f64; 2] {
-        self.taps(input)
+        self.first_at(input, 22_050.)
+    }
+
+    fn first_at(&mut self, input: [f64; 2], rate: f64) -> [f64; 2] {
+        self.taps(input, rate)
             .map(|taps| diffuse_three(taps)[0] * -0.0625)
     }
 }
@@ -643,6 +647,40 @@ mod tests {
         assert_eq!(positions.at(-0.5), first);
         assert_eq!(positions.at(f32::NAN), first);
         assert_eq!(positions.at(1.5), last);
+    }
+
+    #[test]
+    fn moving_early_taps_only_read_the_current_recording() {
+        for length in [0, 1, 7, 18, 175] {
+            let mut tap = EarlyTap::new(length);
+            for lap in 0..2 {
+                tap.reset();
+                for tick in 0..512 {
+                    // Below 500 Hz a complete fade takes one tick.
+                    let delay = (tick * 31) % (length + 1);
+                    let sample = |i: usize| (lap * 512 + i + 1) as f64;
+                    let want = if delay > tick {
+                        0.
+                    } else {
+                        sample(tick - delay)
+                    };
+                    assert_eq!(tap.push(sample(tick), delay, 441.), want);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn early_reflections_blend_in_network_time() {
+        let mut tap = EarlyTap::new(200);
+        for _ in 0..200 {
+            tap.push(1., 0, 22_050.);
+        }
+        for tick in 1..=45 {
+            let got = tap.push(0., 200, 22_050.);
+            let expected = (f64::from(tick) / 44.1).min(1.);
+            assert!((expected - got).abs() < 1e-14);
+        }
     }
 
     #[test]

@@ -1,11 +1,11 @@
 //! Early reflections, drifting feedback and variable-rate output used by
 //! kCyberCity and the kRockstar series.
 use super::{
-    PhaseReset,
-    matrix::{EarlyMatrix, LateMatrix, Topology},
+    PhaseReset, PositionedEarly,
+    matrix::{LateMatrix, Topology},
     render::Accumulator,
 };
-use crate::noise;
+use crate::{Precision, math, noise, ramp::Control, resample::WetClock};
 use std::array;
 
 type Frame = [f64; 2];
@@ -38,30 +38,35 @@ pub struct Rate {
     pub step: f64,
     pub limit: f64,
     trim: f64,
-    release: f64,
+    /// Actual updates per second of the reflection and late networks.
+    pub updates: f64,
 }
 
 impl Rate {
-    pub fn rockstar(control: f32, scale: f64) -> Self {
+    // One 44.1 kHz frame in units of the original 48 kHz calibration.
+    pub const SCALE: f64 = (1. / 48_000.) * WetClock::BASE;
+
+    pub fn rockstar(control: f32) -> Self {
+        let scale = Self::SCALE;
         let requested = f64::from(control) * (scale / (scale + 0.99999)) / scale;
         let period = (1.0 / requested.max(0.0005).min(1.0 / scale)).floor();
         let step = 0.99999999 / period;
         Self {
             step,
-            release: 1. - 8. / (48000. * scale),
+            updates: WetClock::BASE / period,
             limit: 1.0 - step * (period / (period + 1.0)),
             trim: 1.0,
         }
     }
 
-    pub fn city(scale: f64) -> Self {
-        let period = (1.0 / (1.0 / scale).clamp(0.0005, 1.0)).floor();
-        let step = 1.0 / period;
+    pub fn city() -> Self {
+        // The original compares with > 1, so it takes two frames
+        // to collect one pair. Each frame carries its full amplitude.
         Self {
-            step,
-            release: 1. - 8. / (44100. * scale),
-            limit: 1.0,
-            trim: 1.0 - step * (period / (period + 1.0)),
+            step: 1.,
+            updates: WetClock::BASE * 0.5,
+            limit: 1.,
+            trim: 0.5,
         }
     }
 }
@@ -92,7 +97,11 @@ impl Drift {
 
 #[derive(Debug)]
 pub struct Stage<V> {
-    early: EarlyMatrix,
+    early: PositionedEarly,
+    clock: WetClock,
+    mix: Control,
+    color_noise: noise::Stereo,
+    noise: noise::Stereo,
     late: LateMatrix,
     rate: Accumulator,
     color: Drift,
@@ -103,9 +112,7 @@ pub struct Stage<V> {
 
 #[derive(Debug)]
 pub struct Tuning {
-    target: [[usize; 3]; 3],
     regen: f64,
-
     rate: Rate,
 }
 
@@ -121,7 +128,11 @@ impl Drift {
 impl<V: Venue> Default for Stage<V> {
     fn default() -> Self {
         Self {
-            early: EarlyMatrix::new(V::LENGTHS),
+            early: PositionedEarly::new(V::LENGTHS),
+            clock: Default::default(),
+            mix: Default::default(),
+            color_noise: Default::default(),
+            noise: Default::default(),
             late: LateMatrix::new(V::LENGTHS),
             rate: Default::default(),
             color: Default::default(),
@@ -135,6 +146,10 @@ impl<V: Venue> Default for Stage<V> {
 impl<V: Venue> Stage<V> {
     pub fn reset(&mut self) {
         self.early.reset();
+        self.clock = Default::default();
+        self.mix = Default::default();
+        self.color_noise = Default::default();
+        self.noise = Default::default();
         self.late.reset();
         self.rate = Default::default();
         self.color = Default::default();
@@ -142,21 +157,16 @@ impl<V: Venue> Stage<V> {
         self.feedback = Drift::feedback();
     }
 
-    pub fn tune(&self, position: f32, regen: f32, rate: Rate) -> Tuning {
+    pub fn tune(&mut self, position: f32, regen: f32, rate: Rate) -> Tuning {
+        self.early.set_position(position);
         Tuning {
-            target: self.early.lengths_for(position),
             regen: (1.0 - (1.0 - f64::from(regen)).powf(3.0)) * V::MAX_FEEDBACK,
             rate,
         }
     }
 
-    fn tail(
-        &mut self,
-        input: Frame,
-        early: Frame,
-        tuning: &Tuning,
-        seeds: &noise::Stereo,
-    ) -> Frame {
+    fn tail(&mut self, input: Frame, early: Frame, tuning: &Tuning) -> Frame {
+        let seeds = &self.color_noise;
         let quiet = 1.0 - input[0].abs().max(input[1].abs()).min(1.0);
 
         let target = (tuning.regen + V::boost(quiet)).min(V::MAX_FEEDBACK);
@@ -175,11 +185,35 @@ impl<V: Venue> Stage<V> {
         )
     }
 
-    pub fn process(
+    /// Integrate every input frame into the room. The two filters run
+    /// respectively on late reflections and the reconstructed wet return.
+    /// The dry mix and output dither stay on the host clock.
+    pub fn render(
+        &mut self,
+        precision: Precision,
+        sample_rate: f64,
+        mix: f32,
+        tuning: &Tuning,
+        [left, right]: [&mut [f64]; 2],
+        (mut inner, mut outer): (impl FnMut(Frame) -> Frame, impl FnMut(Frame) -> Frame),
+    ) {
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            if let Some(input) = self.clock.input(dry, sample_rate) {
+                let frame = self.process(input, tuning, &mut inner);
+                self.color_noise.advance_decorrelated();
+                self.clock.push(outer(frame));
+            }
+            let wet = self.mix.at_rate(f64::from(mix), sample_rate);
+            let frame = math::mix(dry, self.clock.smooth(), wet);
+            [*l, *r] = self.noise.output_decorrelated(frame, precision);
+        }
+    }
+
+    fn process(
         &mut self,
         dry: Frame,
         tuning: &Tuning,
-        seeds: &noise::Stereo,
         filter: impl FnOnce(Frame) -> Frame,
     ) -> Frame {
         let rate = &tuning.rate;
@@ -188,14 +222,14 @@ impl<V: Venue> Stage<V> {
         // Only the injection changes. The random walk and tank run freely.
         let peak = dry[0].abs().max(dry[1].abs());
         let level = if peak < 1e-6 { 0. } else { (peak * 8.).min(1.) };
-        self.excitation = noise::flush_tiny((self.excitation * rate.release).max(level));
+        self.excitation =
+            noise::flush_tiny((self.excitation * (1. - 8. / WetClock::BASE)).max(level));
         if let Some(input) = self
             .rate
             .accumulate(dry, rate.step, rate.limit, PhaseReset::Restart)
         {
-            self.early.retune_if_quiet(&tuning.target, dry);
-            let early = self.early.process(input);
-            let late = filter(self.tail(input, early, tuning, seeds));
+            let early = self.early.first_at(input, rate.updates);
+            let late = filter(self.tail(input, early, tuning));
             self.rate.push(array::from_fn(|ch| late[ch] + early[ch]));
         }
         self.rate.quadratic(rate.trim, -0.0625)

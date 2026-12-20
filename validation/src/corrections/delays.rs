@@ -78,7 +78,12 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
 // Each side writes its own array, sometimes in a different stage.
 // Keep the original writes and matrix. Read the previous and next
 // positions out of a continuous history on each of its eighteen lines.
-fn early_positions(source: &mut String, name: &str) -> io::Result<()> {
+pub(super) fn early_positions(source: &mut String, name: &str) -> io::Result<()> {
+    let rate = if matches!(name, "kRockstar" | "kRockstar2") {
+        "44100./bezFraction"
+    } else {
+        "22050."
+    };
     for tap in 'A'..='I' {
         for ch in ['L', 'R'] {
             let line = format!("3{tap}{ch}");
@@ -89,11 +94,14 @@ fn early_positions(source: &mut String, name: &str) -> io::Result<()> {
                 1,
                 &format!(
                     "static PositionHead head{line};
-                 double delayed{line}=head{line}.read(a{line},c{line},ld3{tap});"
+                 double delayed{line}=head{line}.read(a{line},c{line},ld3{tap},{rate});"
                 ),
             )?;
             // The original cursor guard belongs to the shorter lap.
-            let guard = if name == "kWoodRoom" {
+            let guard = if matches!(
+                name,
+                "kWoodRoom" | "kRockstar" | "kRockstar2" | "kCyberCity"
+            ) {
                 String::new()
             } else {
                 format!("c{line} < 0 || ")

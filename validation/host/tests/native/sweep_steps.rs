@@ -418,8 +418,52 @@ fn repeated_chamber_edits_cannot_splice_an_earlier_recording() {
 }
 
 #[test]
+fn stage_position_moves_even_when_the_input_never_goes_quiet() {
+    for name in ["kCyberCity", "kRockstar", "kRockstar2"] {
+        let mut fx = load(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            let mut probe = |target| {
+                fx.reset();
+                let mut controls: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+                *controls.last_mut().unwrap() = 1.;
+                controls[1] = 1.;
+                // Quadrature keeps the sum of absolute amplitudes above
+                // the old 0.06125 threshold even at a zero crossing.
+                let (mut l, mut r): (Vec<_>, Vec<_>) = (0..32768)
+                    .map(|i| {
+                        let (a, b) =
+                            (std::f64::consts::TAU * f64::from(i) * 150. / 44100.).sin_cos();
+                        (0.25 * a, 0.25 * b)
+                    })
+                    .unzip();
+                for (i, (left, right)) in l.chunks_mut(512).zip(r.chunks_mut(512)).enumerate() {
+                    if i == 32 {
+                        controls[1] = target;
+                    }
+                    render(&mut fx, 44100., &controls, left, right);
+                }
+                l.split_off(16384)
+            };
+            let held = probe(1.);
+            let moved = probe(0.);
+            let difference = |frames: usize| {
+                (0..frames)
+                    .map(|i| (held[i] - moved[i]).abs())
+                    .fold(0., f64::max)
+            };
+            assert!(difference(4) < 0.003, "{name} cut to a new recording");
+            assert!(difference(moved.len()) > 0.1, "{name} ignored Position");
+        }
+    }
+}
+
+#[test]
 fn room_and_internal_rate_sweeps_cannot_cut_a_later_lap() {
     for (name, param, limit) in [
+        ("kRockstar2", 3, 0.006),
+        ("kCyberCity", 1, 0.033),
+        ("kRockstar", 1, 0.028),
+        ("kRockstar2", 1, 0.015),
         ("TapeDelay2", 2, 0.01),
         ("PitchDelay", 4, 0.012),
         ("Doublelay", 1, 0.01),
