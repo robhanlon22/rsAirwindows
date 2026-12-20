@@ -257,26 +257,20 @@ fn sample_delay(name: &str, source: &mut String) -> io::Result<()> {
     let (rate, state) = if mono {
         ("GetSampleRate()", "")
     } else {
-        replace(
-            name,
-            source,
-            "(4410.0*overallscale)",
-            1,
-            "(getSampleRate()/10.)",
-        )?;
+        replace(name, source, "(4410.0*overallscale)", 1, "4410.0")?;
         replace(
             name,
             source,
             "if (offset > 16380) offset = 16380;",
             1,
-            "if (offset>19300) offset=19300;",
+            "if (offset>4510) offset=4510;",
         )?;
         replace(
             name,
             source,
             "int maxtime = 16384;",
             1,
-            "int maxtime = 19301;",
+            "int maxtime = 19642;",
         )?;
         (
             "getSampleRate()",
@@ -285,9 +279,26 @@ fn sample_delay(name: &str, source: &mut String) -> io::Result<()> {
     };
     let start = unique_offset(name, source, "count += offset;")?;
     let end = unique_offset(name, source, "gcount--;")?;
-    let read = source
+    let original = source
         .get(start..end)
         .ok_or_else(|| source_changed(name, "reordered delay taps"))?;
+    let lanes: &[&str] = if mono { &[""] } else { &["L", "R"] };
+    let mut read = String::new();
+    for ch in lanes {
+        super::check_occurrences(
+            name,
+            original,
+            &format!("inputSample{ch} = p{ch}[count-"),
+            1,
+        )?;
+        super::check_occurrences(
+            name,
+            original,
+            &format!("inputSample{ch} += p{ch}[count+1-"),
+            1,
+        )?;
+        writeln!(read,"inputSample{ch}=sampleAt(p{ch},offset)*(1.-subsample)+sampleAt(p{ch},offset+1)*subsample;").expect("write to string");
+    }
     let mut loop_body = format!(
         "{state}
         const double wantedPhase=phase, wantedFraction=subsample;
@@ -295,11 +306,19 @@ fn sample_delay(name: &str, source: &mut String) -> io::Result<()> {
         double dryLevel=1.-fabs(phase);
         double subsample=fractionChange.follow(wantedFraction,int({rate}*0.002));
         taps.follow(offset,{rate});
-        auto readTap = [&](int offset) {{ int count=gcount; {read} }};
+        auto sampleAt = [&](double *p, int at) {{
+            const double age=at*({rate}/44100.);
+            int n=int(age);
+            auto x=[&](int i){{return p[(gcount+i)%(maxtime+1)];}};
+            double t=age-n;
+            if(!t)return x(n);
+            return x(n-1)*(-t*(1.-t)*(2.-t)/6.)+x(n)*((1.+t)*(1.-t)*(2.-t)*0.5)
+                    +x(n+1)*((1.+t)*t*(2.-t)*0.5)-x(n+2)*((1.+t)*t*(1.-t)/6.);
+        }};
+        auto readTap = [&](int offset) {{ {read} }};
         readTap(taps.a);
         if (taps.a!=taps.b) {{"
     );
-    let lanes: &[&str] = if mono { &[""] } else { &["L", "R"] };
     for ch in lanes {
         writeln!(loop_body, "double first{ch}=inputSample{ch};").expect("write to string");
     }

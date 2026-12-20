@@ -356,11 +356,18 @@ fn fractional_taps(source: &mut String, name: &str, lines: &str) -> io::Result<(
 
 // Keep both original tap designers and Silken's softening delay.
 fn fir(source: &mut String, name: &str) -> io::Result<()> {
+    replace(
+        name,
+        source,
+        "overallscale *= getSampleRate();",
+        1,
+        "overallscale *= 44100.;",
+    )?;
     let start = super::unique_offset(name, source, "while (--sampleFrames >= 0)")?;
     let tune = if name == "Silken" {
-        "const int aligned = unprime[int(fmin(998.,256.*overallscale+2.))/2];
+        "const int aligned = int(unprime[129]*(getSampleRate()/44100.)+0.5);
          static FirFade fade;
-         fade.tune(fir,unprime,window,aligned-unprime[middle],sqrt(freq*0.6180339887498949),getSampleRate());"
+         fade.tune(fir,unprime,window,unprime[middle],sqrt(freq*0.6180339887498949),getSampleRate(),aligned);"
     } else {
         "static FirFade fade;
          fade.tune(fir,nonPrime ? nullptr : prime,window,0,sqrt(freq)*(nonPrime ? .25 : .5),getSampleRate());"
@@ -674,19 +681,28 @@ fn golem(source: &mut String) -> io::Result<()> {
         ("p[count+2048] = p[count] = inputSampleL;", ""),
         ("p[count+2048] = p[count] = inputSampleR;", ""),
         (
+            "if (offset > 0)",
+            r"static TimedHistory a,b;
+        const double spacing=getSampleRate()/44100.;
+        a.data.push_back(inputSampleL);
+        b.data.push_back(inputSampleR);
+        if (offset > 0)",
+        ),
+        (
+            "inputSampleL = p[count+near]",
+            "inputSampleL = a.read(near*spacing)",
+        ),
+        (
             "inputSampleR = p[count+near]",
-            "inputSampleR = right[count+near]",
+            "inputSampleR = b.read(near*spacing)",
+        ),
+        (
+            "inputSampleL += p[count+far]",
+            "inputSampleL += a.read(far*spacing)",
         ),
         (
             "inputSampleR += p[count+far]",
-            "inputSampleR += right[count+far]",
-        ),
-        (
-            "if (offset > 0)",
-            r"static double right[4099] = {};
-        p[count+2048] = p[count] = inputSampleL;
-        right[count+2048] = right[count] = inputSampleR;
-        if (offset > 0)",
+            "inputSampleR += b.read(far*spacing)",
         ),
     ] {
         replace("Golem", source, old, 1, new)?;

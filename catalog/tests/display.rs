@@ -12,6 +12,35 @@ fn lookup(name: &str) -> &'static Metadata {
 }
 
 #[test]
+fn biquad_frequencies_are_physical_including_the_alternate_bank() {
+    for name in [
+        "Biquad",
+        "BiquadDouble",
+        "BiquadTriple",
+        "BiquadOneHalf",
+        "BiquadStereo",
+        "BiquadNonLin",
+    ] {
+        let d = lookup(name);
+        let scale = if name == "BiquadOneHalf" {
+            22050.
+        } else {
+            44100.
+        };
+        assert_eq!(d.unit(1), "Hz");
+        for x in [0., 0.5, 1.] {
+            let cubic = if name == "BiquadStereo" { x } else { x * x * x };
+            let expected = ((cubic * 0.9999 + 0.0001_f64) * 0.499).max(0.0001) * scale;
+            let hz = d.display(1, x).parse::<f64>().unwrap();
+            assert!((hz - expected).abs() < 0.001, "{name} {x} {hz}");
+        }
+        let x = d.parse_display(1, "3750 Hz").unwrap();
+        assert!((d.display(1, x).parse::<f64>().unwrap() - 3750.).abs() < 0.01);
+        assert_eq!(d.parse_display(1, "24000 Hz"), None);
+    }
+}
+
+#[test]
 fn units_curves_and_menus() {
     let gain = lookup("PurestGain");
     assert_eq!(gain.display(0, 0.5), "0");
@@ -40,14 +69,16 @@ fn units_curves_and_menus() {
 fn delay_edits_preserve_zero_and_fractional_offsets() {
     let delay = lookup("SampleDelay");
     assert_eq!(delay.parse_display(0, "0 ms"), Some(0.0));
-    assert_eq!(delay.parse_display(1, "0 samples"), Some(0.0));
+    assert_eq!(delay.parse_display(1, "0 ms"), Some(0.0));
     assert_eq!(delay.parse_display(0, "12.5 ms"), Some(0.125));
-    assert_eq!(delay.display(1, 0.125), "1.25");
+    let text = delay.display(1, 0.125);
+    assert!((text.parse::<f64>().unwrap() * 44.1 - 1.25).abs() < 1e-7);
+    assert_eq!(delay.parse_display(1, &text).unwrap() as f32, 0.125);
     let undelay = lookup("SampleUndelay");
     assert_eq!(undelay.display(0, f64::from(0.005_f32)), "-49");
-    assert_eq!(undelay.display(1, f64::from(0.005_f32)), "1");
+    assert_eq!(undelay.display(1, f64::from(0.005_f32)), "0.0227");
     let node = lookup("NodeDither");
-    assert_eq!(node.display(0, f64::from(node.params[0].default)), "4");
+    assert_eq!(node.display(0, f64::from(node.params[0].default)), "0.0907");
 }
 
 #[test]
@@ -79,9 +110,18 @@ fn sample_undelay_edits_survive_host_precision() {
     let delay = lookup("SampleUndelay");
     for i in 0..=100 {
         for (param, value) in [(0, i - 50), (1, i)] {
-            let text = format!("{value} {}", delay.unit(param));
+            let physical = if param == 0 {
+                f64::from(value)
+            } else {
+                f64::from(value) / 44.1
+            };
+            let text = format!("{physical:.4} ms");
             let edited = delay.parse_display(param, &text).unwrap() as f32;
-            assert_eq!(delay.display(param, f64::from(edited)), value.to_string());
+            let actual: f64 = delay.display(param, f64::from(edited)).parse().unwrap();
+            assert!(
+                (actual - physical).abs() < 0.000051,
+                "{param} {value} {text} became {actual}"
+            );
         }
     }
 }
@@ -288,11 +328,11 @@ fn routing_and_delay_tail_bounds_follow_the_rate() {
         }
         assert_eq!(
             lookup("SampleDelay").tail_at(rate),
-            Some(rate as u32 / 10 + 11)
+            Some((4421. * rate / 44100.) as u32 + if rate % 44100. == 0. { 0 } else { 2 })
         );
         assert_eq!(
             lookup("SampleUndelay").tail_at(rate),
-            Some(rate as u32 / 10 + 101)
+            Some((4511. * rate / 44100.) as u32 + if rate % 44100. == 0. { 0 } else { 2 })
         );
         assert_eq!(lookup("SoftClock3").tail_at(rate), None);
     }

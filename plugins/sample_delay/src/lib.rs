@@ -13,8 +13,8 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 fn delay_tap(params: &[f32; 4], rate: f64) -> Tap {
     // Keep both controls fractional until the tap floors their sum.
     let [coarse, fine, fraction, mix] = params.map(f64::from);
-    let samples = coarse * (rate / 10.) + fine * 10.0;
-    Tap::new(samples, fraction, mix * 2.0 - 1.0)
+    let samples = coarse * 4410. + fine * 10.0;
+    Tap::aligned(samples, fraction, mix * 2.0 - 1.0, rate)
 }
 
 struct State {

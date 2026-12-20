@@ -3,6 +3,32 @@ use super::retune::{History, Tuning};
 use super::{Bandpass, Coefficients, Highpass, Lowpass, Notch, Section};
 use crate::{Kernel, Precision, biquad, noise};
 
+/// The original width, peak and high-frequency image are all specified
+/// relative to Nyquist. Keep them together. In high-pass and notch modes
+/// only the correction is bandwidth limited. The through signal remains
+/// at the host rate. Interleaving reflects the response at 11.025 kHz.
+pub type Classic<T, const MIRROR: bool = false> =
+    crate::ramp::Continuous<crate::resample::Calibrated<T, 4, Through<MIRROR>>, 4, 0b1000>;
+
+#[derive(Debug, Default)]
+pub struct Through<const MIRROR: bool>;
+impl<const MIRROR: bool> crate::resample::Direct<4> for Through<MIRROR> {
+    fn direct(input: [f64; 2], p: &[f32; 4]) -> [f64; 2] {
+        let pass = match Mode::from_control(p[0]) {
+            Mode::Highpass => !MIRROR,
+            Mode::Lowpass => MIRROR,
+            Mode::Bandpass => false,
+            Mode::Notch => true,
+        };
+        direct(input, f64::from(p[3]) * 2. - 1., pass)
+    }
+}
+
+pub fn direct(input: [f64; 2], wet: f64, pass: bool) -> [f64; 2] {
+    let amount = 1. - wet.abs() + if pass { wet } else { 0. };
+    input.map(|x| x * amount)
+}
+
 /// The four responses shared by the Biquad family.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]

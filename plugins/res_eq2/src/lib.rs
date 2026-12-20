@@ -3,13 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, delay::Window, noise};
+use airwindows_dsp::{Kernel, Precision, delay::MidPeak, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    peak: Window<64>,
+    peak: MidPeak,
     noise: noise::Stereo,
 }
 
@@ -40,23 +40,23 @@ mod tests {
 
     #[test]
     fn every_integer_spacing_reaches_the_last_tap_across_wrap() {
-        for stride in 1usize..=4 {
-            let mut state = Window::<64>::default();
-            state.peak(stride as f64 * 44100., 0.5, 1.);
+        for stride in 1usize..=2 {
+            let mut state = MidPeak::default();
+            state.peak(stride as f64 * 96000., 0.5, 1.);
             for _ in 0..511 {
                 state.process([0.; 2]);
             }
             let input = [1., -0.25];
             assert_eq!(state.process(input), input.map(|x| x * 0.5));
-            for age in 1..=63 * stride {
+            for age in 1..=126 * stride {
                 let tap = if age % stride == 0 {
-                    let i = age / stride;
+                    let i = (age / stride).div_ceil(2);
                     let wave = if i == 1 {
                         2_f64.sin()
                     } else {
                         (i as f64 * 0.5).cos()
                     };
-                    wave * 0.5 * ((64 - i) as f64 / 64. * std::f64::consts::FRAC_PI_2).sin()
+                    wave * 0.25 * ((64 - i) as f64 / 64. * std::f64::consts::FRAC_PI_2).sin()
                 } else {
                     0.
                 };

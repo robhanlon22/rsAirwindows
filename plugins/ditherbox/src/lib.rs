@@ -93,6 +93,11 @@ impl Kernel<1> for State {
     ) {
         let index = MODES.index(params[0]);
         let (mode, scale) = Mode::select(index, sample_rate, precision);
+        for channel in [&mut self.left, &mut self.right] {
+            channel.previous_draw.prepare(sample_rate);
+            channel.double.prepare(sample_rate);
+            channel.tape.prepare(sample_rate);
+        }
         if index != self.last_mode {
             for channel in [&mut self.left, &mut self.right] {
                 match mode {
@@ -129,9 +134,11 @@ impl Kernel<1> for State {
 
 #[derive(Debug, Default)]
 struct Channel {
-    previous_draw: f64,
+    previous_draw: dither::DrawHistory<f64, 8>,
+    double: dither::DrawHistory<f64, 64>,
+    tape: dither::DrawHistory<f64, 32>,
     previous_input: f64,
-    taps: SharedTaps, // DoublePaul, Tape and Vinyl
+    taps: [f64; 16],
     vinyl: Vinyl,
     spatial: dither::Spatial,
     benford: Benford,
@@ -156,11 +163,19 @@ impl Channel {
             Mode::Triangular => (sample + draw(*seed) + next_draw(seed) - 1.0).floor(),
             Mode::Paul => {
                 let current = draw(*seed);
-                let last = std::mem::replace(&mut self.previous_draw, current);
+                self.previous_draw.push(current);
+                let last = self.previous_draw.at(1);
                 (sample + current - last).floor()
             }
-            Mode::DoublePaul => self.taps.double_paul(sample, draw(*seed)),
-            Mode::Tape => self.taps.tape(sample, draw(*seed)),
+            Mode::DoublePaul => {
+                self.double.push(draw(*seed));
+                (sample + dither::double_paul(&self.double.taps())).floor()
+            }
+            Mode::Tape => {
+                let current = draw(*seed);
+                self.tape.push(current);
+                (sample + current - self.tape.at(4)).floor()
+            }
             Mode::HighGloss => (sample + gloss).floor(),
             Mode::Vinyl(precision) => {
                 return self
@@ -177,24 +192,6 @@ impl Channel {
             Mode::Silhouette => return self.silhouette.process(input, seed),
         };
         quantized / scale
-    }
-}
-
-#[derive(Debug, Default)]
-struct SharedTaps([f64; 16]);
-
-impl SharedTaps {
-    fn double_paul(&mut self, sample: f64, current: f64) -> f64 {
-        self.0.copy_within(..9, 1);
-        self.0[0] = current;
-        (sample + dither::double_paul(&self.0)).floor()
-    }
-
-    fn tape(&mut self, sample: f64, current: f64) -> f64 {
-        let delayed = self.0[4];
-        self.0.copy_within(1..4, 2);
-        self.0[1] = current;
-        (sample + current - delayed).floor()
     }
 }
 
@@ -218,12 +215,12 @@ impl Vinyl {
         &mut self,
         input: f64,
         scale: f64,
-        taps: &mut SharedTaps,
+        taps: &mut [f64; 16],
         seed: &mut u32,
         precision: Precision,
     ) -> f64 {
         let sample = (input - self.feedback) * scale;
-        let quantized = self.shaper.shape(sample, &mut taps.0, seed).floor();
+        let quantized = self.shaper.shape(sample, taps, seed).floor();
 
         // The outer feedback path measures error at the host's dry precision.
         let dry = if precision.is_single() {
@@ -268,7 +265,7 @@ mod tests {
         // Repeating the audio in SlewOnly produces zero. Paul keeps both
         // random values for the next dither step.
         assert_eq!(render(22, 0.125, -0.125), [0.0; 2]);
-        assert_eq!(state.left.previous_draw, draw(draws.left));
-        assert_eq!(state.right.previous_draw, draw(draws.right));
+        assert_eq!(state.left.previous_draw.at(0), draw(draws.left));
+        assert_eq!(state.right.previous_draw.at(0), draw(draws.right));
     }
 }

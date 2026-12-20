@@ -149,28 +149,45 @@ fn console_x3_compression_stays_quiet_on_startup() {
 
 #[test]
 fn sample_delay_range_and_subsample_interpolation_at_high_rates() {
-    for rate in [176400., 192000.] {
-        for (name, fine) in [("SampleDelay", 10), ("SampleUndelay", 100)] {
+    // At the reference rate the original two weights are 0.75 and
+    // 0.25. At every other rate the two *times* stay unchanged.
+    for rate in [44100., 48000., 88200., 96000., 176400., 191999., 192000.] {
+        for (name, fine) in [("SampleDelay", 10.), ("SampleUndelay", 100.)] {
             let d = find(name);
             let mut fx = load(d);
-            let index = rate as usize / 10 + fine;
-            let mut left = vec![0.0; index + 2];
-            let mut right = left.clone();
-            left[0] = 1.0;
-            right[0] = -1.0;
-            fx.process_f32(rate, &[1.0, 1.0, 0.25, 1.0], &mut left, &mut right);
-            for (i, (l, r)) in left.iter().zip(&right).enumerate() {
-                let expected = if i == index {
-                    0.75
-                } else if i == index + 1 {
-                    0.25
-                } else {
-                    0.0
-                };
-                assert!(
-                    (l - expected).abs() < 1e-6 && (r + expected).abs() < 1e-6,
-                    "{name} {rate} sample {i}"
-                );
+            let base = 4410. + fine;
+            let mut want = vec![0.; 20_000];
+            for (offset, weight) in [(base, 0.75), (base + 1., 0.25)] {
+                let age: f64 = offset * rate / 44100.;
+                let start = age.floor() as usize - 1;
+                for (j, sample) in want.iter_mut().enumerate().skip(start).take(4) {
+                    let mut v = weight;
+                    for k in start..start + 4 {
+                        if j != k {
+                            v *= (age - k as f64) / (j as f64 - k as f64);
+                        }
+                    }
+                    *sample += v;
+                }
+            }
+            for render in [
+                airwindows_host::Vst3::process,
+                airwindows_host::Vst3::process_f32,
+            ] {
+                fx.reset();
+                let mut l = vec![0.; want.len()];
+                let mut r = l.clone();
+                l[0] = 1.;
+                r[0] = -1.;
+                for (a, b) in l.chunks_mut(257).zip(r.chunks_mut(257)) {
+                    render(&mut fx, rate, &[1., 1., 0.25, 1.], a, b);
+                }
+                for (i, ((&x, &y), &expected)) in l.iter().zip(&r).zip(&want).enumerate() {
+                    assert!(
+                        (x - expected).abs() < 1e-6 && (y + expected).abs() < 1e-6,
+                        "{name} {rate} sample {i}"
+                    );
+                }
             }
         }
     }

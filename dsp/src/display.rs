@@ -12,7 +12,7 @@ impl Metadata {
     /// Separator between a readout and its unit in a single text field.
     pub fn unit_separator(&self, index: usize) -> &'static str {
         match self.unit(index) {
-            "" | "°" | "%" | "% of Nyquist" | ":1" | "×" => "",
+            "" | "°" | "%" | ":1" | "×" => "",
             _ => " ",
         }
     }
@@ -65,8 +65,7 @@ impl Metadata {
         // Suppress Float32 roundoff such as 40.000001% at a 0.4 setting.
         let precision = match param.unit {
             "Hz" => 3,
-            "°" | "%" | "% of Nyquist" | "dB" | "kHz" | "ips" | "ms" | "min" | "samples"
-            | "semitones" | ":1" => 4,
+            "°" | "%" | "dB" | "kHz" | "ips" | "ms" | "min" | "samples" | "semitones" | ":1" => 4,
             _ => 6,
         };
         // Keep short readouts whenever the edit still selects this f32.
@@ -123,7 +122,7 @@ impl Metadata {
                     return None;
                 }
                 if value > param.plain(1.0) {
-                    return self.rounded_endpoint(index, value, 1.0);
+                    return self.rounded_readout(index, value, 1.0);
                 }
                 let x = (10.0_f64.powf(value / 20.0) / maximum).powf(1.0 / exponent);
                 (x > 0.0).then_some(x.min(1.0))
@@ -135,19 +134,26 @@ impl Metadata {
                 }
                 if value < param.plain(0.0) || value > param.plain(1.0) {
                     let end = f64::from(value > param.plain(1.0));
-                    return self.rounded_endpoint(index, value, end);
+                    return self.rounded_readout(index, value, end);
                 }
                 if let Scale::Linear { min, span } = param.scale {
                     return Some((value - min) / span);
                 }
-                inverse(|x| param.plain(x), value)
+                let x = inverse_position(|x| param.plain(x), value);
+                if (param.plain(x) - value).abs() < 1e-7 {
+                    Some(x)
+                } else {
+                    // A discrete time bin can be an exact number of
+                    // design frames but a repeating decimal in ms.
+                    self.rounded_readout(index, value, x)
+                }
             }
         }
     }
 
     // A rounded endpoint can lie just outside the exact range. Accept
     // that readout without silently clamping other out-of-range edits.
-    fn rounded_endpoint(&self, index: usize, value: f64, end: f64) -> Option<f64> {
+    fn rounded_readout(&self, index: usize, value: f64, end: f64) -> Option<f64> {
         (self.display(index, end).parse::<f64>().ok()? == value).then_some(end)
     }
 }
@@ -199,11 +205,6 @@ impl Parameter {
 // All numeric curves increase monotonically. Invert the same function used
 // for display rather than maintain duplicate formulas. For quantized values
 // choose the center of the matching interval to survive conversion to f32.
-fn inverse(curve: impl Fn(f64) -> f64, value: f64) -> Option<f64> {
-    let x = inverse_position(&curve, value);
-    ((curve(x) - value).abs() < 1.0e-7).then_some(x)
-}
-
 fn inverse_position(curve: impl Fn(f64) -> f64, value: f64) -> f64 {
     let bound = |target: f64, upper: bool| {
         let (mut lo, mut hi) = (0.0, 1.0);

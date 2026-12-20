@@ -6,10 +6,21 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, filters};
 use metadata::MODES;
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 4, 0b1000>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Calibrated<State, 4>, 4, 0b1000>,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct State(filters::classic::Cascade<1>);
+
+impl airwindows_dsp::resample::Direct<4> for State {
+    fn direct(input: [f64; 2], p: &[f32; 4]) -> [f64; 2] {
+        let wet = f64::from(p[3]) * 2. - 1.;
+        filters::classic::direct(input, wet, matches!(MODES.index(p[0]), 1 | 3))
+    }
+}
 
 impl Kernel<4> for State {
     fn render(
@@ -28,6 +39,12 @@ impl Kernel<4> for State {
             f64::from((0.009999999776482582 + f64::from(q) * 29.990000000223517) as f32),
             f64::from((-1.0 + f64::from(wet) * 2.0) as f32),
         );
+        // Round at the AU boundary. A band-limited reconstruction can
+        // overshoot the largest finite host float before narrowing.
+        let round =
+            |x: &mut f64| *x = f64::from(airwindows_dsp::noise::float_history_sample(*x) as f32);
+        left.iter_mut().chain(&mut *right).for_each(round);
         self.0.process(Precision::Single, &settings, left, right);
+        left.iter_mut().chain(right).for_each(round);
     }
 }

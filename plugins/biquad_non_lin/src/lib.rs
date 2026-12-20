@@ -9,7 +9,18 @@ use airwindows_dsp::{
     noise, ramp,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    ramp::Continuous<airwindows_dsp::resample::Calibrated<State, 5>, 5, 0b11110>,
+    metadata::METADATA
+);
+
+impl airwindows_dsp::resample::Direct<5> for State {
+    fn direct(input: [f64; 2], p: &[f32; 5]) -> [f64; 2] {
+        let dry = 1. - (f64::from(p[4]) * 2. - 1.).max(0.);
+        input.map(|x| x * dry)
+    }
+}
 
 #[derive(Debug, Default)]
 struct State {

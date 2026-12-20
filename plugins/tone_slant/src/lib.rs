@@ -9,7 +9,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
-    filter: airwindows_dsp::delay::Window<100>,
+    filter: airwindows_dsp::delay::Window<512>,
     noise: noise::Stereo,
 }
 
@@ -26,7 +26,7 @@ impl Kernel<2> for State {
         let width = voicing * 99. + 1.;
         let amount = highs * 2. - 1.;
         self.filter
-            .tune(rate, [width, amount], width.ceil() as usize, |i| {
+            .tune(rate, 44100., [width, amount], width.ceil() as usize, |i| {
                 let weight = (1. - i as f64 / width) / width;
                 if i == 0 {
                     1. + (1. - 2. * weight) * amount

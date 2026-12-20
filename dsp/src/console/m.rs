@@ -79,28 +79,47 @@ impl BassSplit {
     }
 }
 
+/// Four fast Pear sections form a short, fixed impulse. At frame 60
+/// the residual is below double precision. Project the whole response
+/// once, so the high and low bands recombine at the original phase.
 #[derive(Debug, Default)]
-struct Splitter {
-    treble: [Pole; 4],
-    bass: BassSplit,
+struct Crossover {
+    body: crate::delay::Fir<128>,
+    weights: crate::delay::Weights<128>,
+    rate: f64,
 }
-impl Splitter {
-    fn split(&mut self, input: f64, high: Tuning, low: Tuning) -> [f64; 3] {
-        let mut body = input;
-        for pole in &mut self.treble {
-            body = high.apply(pole, body);
+impl Crossover {
+    fn prepare(&mut self, rate: f64) {
+        if self.rate == rate {
+            return;
         }
-        let bass = self.bass.process(body, low);
-        [input - body, body - bass, bass]
+        self.rate = rate;
+        let mut poles: [Pole; 4] = Default::default();
+        self.weights = crate::delay::Weights::new(
+            rate / DESIGN_RATE,
+            (0..62).map(|i| {
+                let mut x = if i == 0 { 1. } else { 0. };
+                for pole in &mut poles {
+                    x = pole.process(x, 0.4265);
+                }
+                x
+            }),
+        );
     }
 }
 
-type MidPeak = crate::delay::Window<64>;
+use crate::delay::MidPeak;
+
+/// The MC and MD session rate selects the second Pear bank and a
+/// two-sample FIR stride. The sub trim uses the continuous rate ratio.
+pub const DESIGN_RATE: f64 = 96000.;
+pub const SUB_SCALE: f64 = 44100. / DESIGN_RATE;
 
 #[derive(Debug, Default)]
 pub struct Strip {
     pan: crate::ramp::Gains<2>,
-    splitters: [Splitter; 2],
+    crossover: Crossover,
+    splits: [BassSplit; 2],
     mid: MidPeak,
     bass: LinearControl,
     fader: LinearControl,
@@ -108,7 +127,6 @@ pub struct Strip {
 
 #[derive(Debug)]
 pub struct Settings {
-    treble_frequency: Tuning,
     bass_frequency: Tuning,
     treble: f64,
     pan: [f64; 2],
@@ -150,9 +168,9 @@ impl Strip {
         );
         self.bass.set(shelf(f64::from(bass)));
         self.fader.set(f64::from(fader) * 2.0);
+        self.crossover.prepare(rate);
         Settings {
-            treble_frequency: Tuning::new(0.853, rate),
-            bass_frequency: Tuning::new(0.026912, rate),
+            bass_frequency: Tuning::at(0.013456, rate, DESIGN_RATE),
             treble: shelf(f64::from(treble)),
             pan: bit_shift::pan(0, pan),
         }
@@ -163,16 +181,11 @@ impl Strip {
     pub fn split(&mut self, input: [f64; 2], ramp: Ramp, settings: &Settings) -> [[f64; 2]; 3] {
         let gain = self.fader.at(ramp);
         let bass = self.bass.at(ramp);
-        let [tl, ml, bl] = self.splitters[0].split(
-            input[0] * gain,
-            settings.treble_frequency,
-            settings.bass_frequency,
-        );
-        let [tr, mr, br] = self.splitters[1].split(
-            input[1] * gain,
-            settings.treble_frequency,
-            settings.bass_frequency,
-        );
+        let [l, r] = input.map(|x| x * gain);
+        let [body_l, body_r] = self.crossover.body.process([l, r], &self.crossover.weights);
+        let bl = self.splits[0].process(body_l, settings.bass_frequency);
+        let br = self.splits[1].process(body_r, settings.bass_frequency);
+        let [tl, tr, ml, mr] = [l - body_l, r - body_r, body_l - bl, body_r - br];
         let mid = self.mid.process([ml, mr]);
         let bass = [bl, br].map(|x| shape(x.clamp(-1.0, 1.0), bass, [1.6, 1.4, 1.2]));
         [[tl, tr], mid, bass]
@@ -187,17 +200,18 @@ mod tests {
     fn enabling_the_longest_mid_filter_recalls_dry_history_across_wrap() {
         let mut peak = MidPeak::default();
         let frequency = 0.66_f64.powf(3.);
-        peak.peak(132300., frequency, 0.);
+        peak.peak(192000., frequency, 0.);
         for _ in 0..511 {
             peak.process([0.0; 2]);
         }
         peak.process([1.0, 0.0]);
-        for _ in 1..189 {
+        for _ in 1..252 {
             peak.process([0.0; 2]);
         }
-        peak.peak(132300., frequency, 1.);
-        // First frame of the 264-frame transition, at age 63*3.
-        let expected = (63. * frequency).cos() * frequency * (FRAC_PI_2 / 64.).sin() * (1. / 264.);
+        peak.peak(192000., frequency, 1.);
+        // First frame of the 384-frame transition, on the second half of tap 63.
+        let expected =
+            (63. * frequency).cos() * frequency * (FRAC_PI_2 / 64.).sin() * 0.5 * (1. / 384.);
         assert_ne!(expected, 0.0);
         assert_eq!(peak.process([0.0; 2]), [expected, 0.0]);
     }

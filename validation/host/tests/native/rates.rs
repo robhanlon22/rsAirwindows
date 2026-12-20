@@ -756,17 +756,109 @@ fn parallel_resonators_preserve_treble_and_dry_phase() {
     }
 }
 
+// A broadband average can hide cancellation between parallel bands.
+fn sine_gain(name: &str, params: &[f32], rate: usize, hz: f64, single: bool) -> f64 {
+    let mut fx = load(find(name));
+    let mut left: Vec<_> = (0..rate * 3 / 10)
+        .map(|i| 0.025 * (TAU * hz * i as f64 / rate as f64).sin())
+        .collect();
+    let mut right = left.clone();
+    let start = rate / 5;
+    let input = level(&left[start..]);
+    let render = if single {
+        Vst3::process_f32
+    } else {
+        Vst3::process
+    };
+    for (l, r) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
+        render(&mut fx, rate as f64, params, l, r);
+    }
+    level(&left[start..]) - input
+}
+
+#[test]
+fn nyquist_filters_hold_both_sides_of_the_response_in_hertz() {
+    for name in [
+        "Biquad",
+        "BiquadDouble",
+        "BiquadTriple",
+        "BiquadOneHalf",
+        "BiquadStereo",
+        "BiquadNonLin",
+    ] {
+        let d = find(name);
+        let mut controls = vec![0.68; d.params.len()];
+        controls[0] = if name == "BiquadStereo" {
+            2. / 3.
+        } else {
+            0.625
+        };
+        controls[1] = d.parse_display(1, "5250 Hz").unwrap() as f32;
+        *controls.last_mut().unwrap() = 1.;
+        for hz in [4650., 5250., 6000., 16800.] {
+            let design = sine_gain(name, &controls, 44100, hz, false);
+            if hz == 5250. || (name == "BiquadOneHalf" && hz == 16800.) {
+                assert!(
+                    design.abs() < 0.02,
+                    "missing {name} passband at {hz}: {design}"
+                );
+            }
+            for rate in RATES {
+                let measured = sine_gain(name, &controls, rate, hz, true);
+                assert!(
+                    (design - measured).abs() < 0.04,
+                    "{name} {rate} {hz}: {measured} vs {design}"
+                );
+            }
+        }
+        // The dry and high-pass outputs must still carry native treble.
+        controls[0] = if name == "BiquadOneHalf" { 0. } else { 0.35 };
+        for rate in [96000, 192000] {
+            for mix in if name == "BiquadNonLin" {
+                &[0.5][..]
+            } else {
+                &[0.5, 1.][..]
+            } {
+                *controls.last_mut().unwrap() = *mix;
+                let db = sine_gain(name, &controls, rate, 30200., false);
+                assert!(db.abs() < 0.01, "{name} at {rate}, mix {mix}: {db}");
+            }
+        }
+    }
+}
+
+#[test]
+fn mci_treble_recombines_at_the_96k_design_level() {
+    for (params, hz, expected) in [
+        ([0.5, 0.25, 0., 0.5, 0.5, 0.5], 15070., -1.47185),
+        ([0.68; 6], 6010., -1.85443),
+        ([0.68; 6], 15070., -0.75518),
+    ] {
+        for rate in RATES {
+            for single in [false, true] {
+                let gain = sine_gain("ConsoleMCChannel", &params, rate, hz, single);
+                assert!(
+                    (gain - expected).abs() < 0.4,
+                    "{rate} Hz at {hz} gave {gain}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn resonant_eq_and_bass_keep_their_design_gain() {
     let mut resonances = [0.68; 9];
     resonances[8] = 1.;
     check_response("ResEQ", &resonances, -16.9545, 0.03);
     check_response("ToneSlant", &[0.68; 2], 1.9415, 0.003);
-    check_response("ResEQ2", &[0.68; 2], 0.6189, 0.01);
+    check_response("ResEQ2", &[0.68; 2], 3.18624, 0.01);
     check_response("SubTight", &[0.32; 2], 7.2597, 0.04);
     check_response("Pear", &[0.68; 3], -2.2642, 0.01);
     check_response("Pear2", &[0.68; 4], -1.5414, 0.03);
-    check_response("ConsoleMDChannel", &[0.68; 6], -0.0038, 0.1);
+    check_response("ConsoleMDChannel", &[0.68; 6], 1.0536, 0.015);
+    check_response("ConsoleMCChannel", &[0.68; 6], 1.64275, 0.045);
+    check_response("ConsoleMCBuss", &[0.68], -5.46451, 0.01);
 }
 
 #[test]
@@ -1162,5 +1254,18 @@ fn variable_speed_detectors_preserve_their_working_levels() {
         ("Overheads", -12.4101, 0.28),
     ] {
         check_response(name, &rate_controls(name), db, tolerance);
+    }
+}
+
+#[test]
+fn sparse_filters_and_alignment_offsets_keep_their_physical_ages() {
+    for (name, gain, limit) in [
+        ("PrimeFIR", -8.782, 0.21),
+        ("Silken", 1.175, 0.06),
+        ("SampleDelay", -3.832, 0.008),
+        ("SampleUndelay", -2.510, 0.02),
+        ("Golem", -2.725, 0.008),
+    ] {
+        check_response(name, &rate_controls(name), gain, limit);
     }
 }

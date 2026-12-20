@@ -642,11 +642,11 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         )),
         "SampleDelay" => Some((
             "double pL[16386];\n\tdouble pR[16386];",
-            "double pL[19302] = {}, pR[19302] = {};",
+            "double pL[19643] = {}, pR[19643] = {};",
         )),
         "SampleUndelay" => Some((
             "double p[16386];",
-            "double p[19302]; SettingFade taps; ControlRamp fractionChange,phaseChange;",
+            "double p[19643]; SettingFade taps; ControlRamp fractionChange,phaseChange;",
         )),
         "ADClip8" => Some((
             "double lastSampleL[8];",

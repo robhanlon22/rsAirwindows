@@ -1,15 +1,18 @@
 //! Slew the impulse response in sample coordinates. This also covers
 //! changes of tap family, window length, trim and filter alignment.
 use super::{Filter, Frame, PRIME, Spacing, TAPS, Tuning, UNPRIME};
+use crate::delay::FractionalTap;
 use std::ops::Range;
 
-const CAPACITY: usize = TAPS * 2;
+// The design grid never grows with the host clock. A sparse window
+// cannot be stretched by multiplying the number of primes it contains.
+const WIDTH: usize = 258;
+const CAPACITY: usize = WIDTH * 2;
+const CENTER: usize = UNPRIME[WIDTH / 2] as usize;
+const LAST: usize = CENTER + UNPRIME[WIDTH - 1] as usize;
 
-// Every window center lies in the first half, including at full frequency.
 pub const fn silken_latency(rate: f64) -> u32 {
-    let taps = (256. * ((1. / 44100.) * rate) + 2.) as usize;
-    let maximum = if taps > TAPS { TAPS } else { taps };
-    UNPRIME[maximum / 2] as u32
+    (CENTER as f64 * (rate / 44100.) + 0.5) as u32
 }
 
 // On macOS the optimizer can fuse sin and cos into a different
@@ -71,7 +74,13 @@ pub struct Moving<const ALIGNED: bool> {
     filter: Filter,
     current: Box<[f64]>,
     target: Box<[f64]>,
-    live: Range<usize>,
+    positions: Box<[FractionalTap]>,
+    // Dense responses get a contiguous dot product at rest. Sparse
+    // primes retain indexed reads instead of walking thousands of zeros.
+    settled: Box<[f64]>,
+    span: Range<usize>,
+    rate: f64,
+    live: [Range<usize>; 2],
     next: Range<usize>,
     left: usize,
     latency: usize,
@@ -80,14 +89,28 @@ pub struct Moving<const ALIGNED: bool> {
 impl<const ALIGNED: bool> Default for Moving<ALIGNED> {
     fn default() -> Self {
         const {
-            assert!(PRIME[TAPS - 1] < 8192);
-            assert!((UNPRIME[TAPS - 1] as usize + UNPRIME[TAPS / 2] as usize) < CAPACITY);
+            assert!(LAST < CAPACITY);
         }
+        // Reserve the final design age, the one-sample softening
+        // interval, and both far-side interpolation samples at 192 kHz.
+        let (offsets, last) = if ALIGNED {
+            (&UNPRIME, LAST + 1)
+        } else {
+            (&PRIME, usize::from(PRIME[WIDTH - 1]))
+        };
         Self {
-            filter: Filter::new(if ALIGNED { &UNPRIME } else { &PRIME }),
+            filter: Filter::with_capacity(offsets, WIDTH, (last * 192000).div_ceil(44100) + 3),
+            positions: vec![FractionalTap::default(); CAPACITY].into_boxed_slice(),
+            settled: vec![
+                0.;
+                ((if ALIGNED { LAST + 1 } else { WIDTH }) * 192000).div_ceil(44100) + 3
+            ]
+            .into_boxed_slice(),
+            span: 0..0,
+            rate: 0.,
             current: vec![0.; CAPACITY].into_boxed_slice(),
             target: vec![0.; CAPACITY].into_boxed_slice(),
-            live: 0..0,
+            live: [0..0, 0..0],
             next: 0..0,
             left: 0,
             latency: 0,
@@ -102,21 +125,14 @@ impl Moving<false> {
         } else {
             Spacing::Uniform
         };
-        let tuning = Tuning::new(length, freq, crate::math::scale(rate), spacing);
+        let tuning = Tuning::new(length.min(256), freq, 1., spacing);
         self.tune(tuning, rate);
     }
 }
 
 impl Moving<true> {
     pub fn tune_silken(&mut self, length: usize, freq: f32, rate: f64) {
-        self.latency = silken_latency(rate) as usize;
-        let longest = (256. * crate::math::scale(rate) + 2.) as usize;
-        let tuning = Tuning::new(
-            length.min(longest),
-            freq,
-            crate::math::scale(rate),
-            Spacing::Sparse,
-        );
+        let tuning = Tuning::new(length.min(WIDTH), freq, 1., Spacing::Sparse);
         self.tune(tuning, rate);
     }
 }
@@ -126,11 +142,40 @@ impl<const ALIGNED: bool> Moving<ALIGNED> {
         self.filter.reset();
         self.filter.tuning = None;
         self.left = 0;
+        self.span = 0..0;
+    }
+
+    fn prepare(&mut self, rate: f64) {
+        self.rate = rate;
+        let scale = rate / 44100.;
+        if ALIGNED {
+            self.latency = silken_latency(rate) as usize;
+            // The softener itself reads the previous host frame. Supply
+            // the rest of that design interval in the FIR read position.
+            for (i, p) in self.positions.iter_mut().enumerate().take(LAST + 1).skip(1) {
+                *p = FractionalTap::new(
+                    self.latency as f64 + (i as f64 + 1. - CENTER as f64) * scale - 1.,
+                );
+            }
+        } else {
+            let (even, sparse) = self.positions.split_at_mut(WIDTH);
+            for i in 1..WIDTH {
+                even[i] = FractionalTap::new(i as f64 * scale);
+                sparse[i] = FractionalTap::new(f64::from(PRIME[i]) * scale);
+            }
+        }
     }
 
     fn tune(&mut self, tuning: Tuning, rate: f64) {
+        let changed = self.rate != rate;
+        if changed {
+            self.prepare(rate);
+        }
         let loaded = self.filter.tuning;
         if Some(tuning) == loaded {
+            if changed && self.left == 0 {
+                self.settle();
+            }
             return;
         }
         self.filter.update_taps::<true>(tuning);
@@ -141,7 +186,7 @@ impl<const ALIGNED: bool> Moving<ALIGNED> {
         let taps = &self.filter.taps[1..n]; // upstream skips tap zero
         if ALIGNED {
             let gain = (tuning.frequency * 0.6180339887498949).sqrt();
-            let pad = self.latency - usize::from(UNPRIME[tuning.center]);
+            let pad = CENTER - usize::from(UNPRIME[tuning.center]);
             self.next = pad + usize::from(UNPRIME[1])..pad + usize::from(UNPRIME[n - 1]) + 1;
             for (&weight, offset) in taps.iter().zip(&UNPRIME[1..]) {
                 self.target[pad + usize::from(*offset)] = weight * gain;
@@ -149,20 +194,42 @@ impl<const ALIGNED: bool> Moving<ALIGNED> {
         } else {
             let prime = tuning.spacing == Spacing::Sparse;
             let gain = tuning.frequency.sqrt() * if prime { 0.5 } else { 0.25 };
-            let start = if prime { TAPS } else { 0 };
+            let start = if prime { WIDTH } else { 0 };
             self.next = start + 1..start + n;
             for (dest, &weight) in self.target[self.next.clone()].iter_mut().zip(taps) {
                 *dest = weight * gain;
             }
         }
+        let bank = usize::from(!ALIGNED && self.next.start >= WIDTH);
         if loaded.is_none() {
             self.current.fill(0.);
             self.current[self.next.clone()].copy_from_slice(&self.target[self.next.clone()]);
-            self.live = self.next.clone();
+            self.live = [0..0, 0..0];
+            self.live[bank] = self.next.clone();
+            self.settle();
         } else {
-            self.live.start = self.live.start.min(self.next.start);
-            self.live.end = self.live.end.max(self.next.end);
+            let live = &mut self.live[bank];
+            if live.start == live.end {
+                *live = self.next.clone();
+            } else {
+                live.start = live.start.min(self.next.start);
+                live.end = live.end.max(self.next.end);
+            }
             self.left = ((rate * 0.002) as usize).max(1);
+        }
+    }
+
+    fn settle(&mut self) {
+        let live = self.live[0].clone();
+        if live.start == live.end {
+            self.span = 0..0;
+            return;
+        }
+        self.span =
+            self.positions[live.start].support().start..self.positions[live.end - 1].support().end;
+        self.settled[self.span.clone()].fill(0.);
+        for i in live {
+            self.positions[i].add_to(&mut self.settled, self.current[i]);
         }
     }
 
@@ -170,24 +237,29 @@ impl<const ALIGNED: bool> Moving<ALIGNED> {
         if self.left == 0 {
             return;
         }
-        if self.left == 1 {
-            self.current[self.live.clone()].copy_from_slice(&self.target[self.live.clone()]);
-            self.live = self.next.clone();
+        self.left -= 1;
+        if self.left == 0 {
+            for live in &mut self.live {
+                self.current[live.clone()].copy_from_slice(&self.target[live.clone()]);
+                *live = 0..0;
+            }
+            self.live[usize::from(!ALIGNED && self.next.start >= WIDTH)] = self.next.clone();
+            self.settle();
         } else {
-            let step = 1. / self.left as f64;
-            for (value, &target) in self.current[self.live.clone()]
-                .iter_mut()
-                .zip(&self.target[self.live.clone()])
-            {
-                *value += (target - *value) * step;
-                // Repeated edits can otherwise keep a retired tap decaying
-                // indefinitely after changing families.
-                if value.abs() < 1e-30 {
-                    *value = 0.;
+            let step = 1. / (self.left + 1) as f64;
+            for live in &self.live {
+                for (value, &target) in self.current[live.clone()]
+                    .iter_mut()
+                    .zip(&self.target[live.clone()])
+                {
+                    *value += (target - *value) * step;
+                    // Repeated edits can keep a retired tap decaying indefinitely.
+                    if value.abs() < 1e-30 {
+                        *value = 0.;
+                    }
                 }
             }
         }
-        self.left -= 1;
     }
 
     pub fn process(&mut self, input: Frame) -> (Frame, Frame) {
@@ -197,39 +269,35 @@ impl<const ALIGNED: bool> Moving<ALIGNED> {
         let write = history.write;
         history.frames[write] = input;
         history.write = write.wrapping_sub(1) & mask;
-        let mut sum = [0.; 2];
-        let uniform_end = if ALIGNED {
-            self.live.end
-        } else {
-            self.live.end.min(TAPS)
-        };
-        if self.live.start < uniform_end {
-            let start = (write + self.live.start) & mask;
-            let taps = &self.current[self.live.start..uniform_end];
-            let count = taps.len().min(history.frames.len() - start);
-            let mut partial = [[0.; 2]; 4];
-            for (part, weights) in [
-                (&history.frames[start..], &taps[..count]),
-                (&history.frames[..], &taps[count..]),
+        let mut partial = [[0.; 2]; 4];
+        if self.left == 0 && !self.span.is_empty() {
+            let start = (write + self.span.start) & mask;
+            let weights = &self.settled[self.span.clone()];
+            let count = weights.len().min(history.frames.len() - start);
+            for (frames, w) in [
+                (&history.frames[start..], &weights[..count]),
+                (&history.frames[..], &weights[count..]),
             ] {
-                for (i, (pair, &tap)) in part.iter().zip(weights).enumerate() {
-                    partial[i & 3][0] += pair[0] * tap;
-                    partial[i & 3][1] += pair[1] * tap;
+                for (i, (pair, &gain)) in frames.iter().zip(w).enumerate() {
+                    partial[i & 3][0] += pair[0] * gain;
+                    partial[i & 3][1] += pair[1] * gain;
                 }
             }
-            sum = std::array::from_fn(|i| {
-                (partial[0][i] + partial[1][i]) + (partial[2][i] + partial[3][i])
-            });
-        }
-        if !ALIGNED && self.live.end > TAPS {
-            let a = self.live.start.saturating_sub(TAPS);
-            let b = self.live.end - TAPS;
-            for (&offset, &tap) in PRIME[a..b].iter().zip(&self.current[a + TAPS..]) {
-                let pair = history.frames[(write + usize::from(offset)) & mask];
-                sum[0] += pair[0] * tap;
-                sum[1] += pair[1] * tap;
+        } else {
+            for live in &self.live {
+                let pairs = self.positions[live.clone()]
+                    .iter()
+                    .zip(&self.current[live.clone()]);
+                for (i, (tap, &weight)) in pairs.enumerate() {
+                    for (ch, x) in partial[i & 3].iter_mut().enumerate() {
+                        *x += tap.read(|age| history.frames[(write + age) & mask][ch]) * weight;
+                    }
+                }
             }
         }
+        let sum = std::array::from_fn(|i| {
+            (partial[0][i] + partial[1][i]) + (partial[2][i] + partial[3][i])
+        });
         (sum, history.frames[(write + self.latency) & mask])
     }
 }
@@ -267,15 +335,39 @@ mod tests {
         let mut effect = Moving::default();
         let mut a = Filter::new(&PRIME);
         let mut b = Filter::new(&PRIME);
-        let mut even = a.tune(384, 0.55, 48000. / 44100., Spacing::Uniform);
-        let mut sparse = b.tune(384, 0.55, 48000. / 44100., Spacing::Sparse);
+        let even = a.tune(256, 0.55, 1., Spacing::Uniform);
+        let sparse = b.tune(256, 0.55, 1., Spacing::Sparse);
         let gain = even.frequency().sqrt();
         for i in 0..3600 {
             let prime = (3200..3400).contains(&i);
-            effect.tune_prime(384, 0.55, prime, 48000.);
+            effect.tune_prime(256, 0.55, prime, 48000.);
             let input = [f64::from(i).sin(), (0.1 * f64::from(i)).cos()];
-            let old = even.process(input).0;
-            let new = sparse.process(input).0;
+            let expected = |taps: &[f64], sparse: bool| {
+                let mut sum = [0.; 2];
+                for (k, &t) in taps.iter().enumerate().skip(1) {
+                    let age = if sparse {
+                        f64::from(PRIME[k])
+                    } else {
+                        k as f64
+                    };
+                    let tap = FractionalTap::new(age * (48000. / 44100.));
+                    for (ch, y) in sum.iter_mut().enumerate() {
+                        *y += t * tap.read(|j| {
+                            let pos = f64::from(i) - j as f64;
+                            if pos < 0. {
+                                0.
+                            } else if ch == 0 {
+                                pos.sin()
+                            } else {
+                                (0.1 * pos).cos()
+                            }
+                        });
+                    }
+                }
+                sum
+            };
+            let old = expected(even.taps, false);
+            let new = expected(sparse.taps, true);
             let mix = if i < 3400 {
                 (f64::from(i - 3199) / 96.).clamp(0., 1.)
             } else {
@@ -296,15 +388,21 @@ mod tests {
     fn silken_keeps_the_relative_wet_alignment_and_fixed_dry_when_moving() {
         let mut effect = Moving::default();
         let mut direct = Filter::new(&UNPRIME);
-        let mut fixed = direct.tune(998, 0.625, 192000. / 44100., Spacing::Sparse);
+        let fixed = direct.tune(WIDTH, 0.625, 1., Spacing::Sparse);
         let gain = (fixed.frequency() * 0.6180339887498949).sqrt();
         let delay = silken_latency(192000.) as usize;
-        let pad = delay - usize::from(UNPRIME[fixed.tuning.center]);
-        let mut wet = vec![[0.; 2]; pad];
+        let center = f64::from(UNPRIME[fixed.tuning.center]);
+        let taps: Vec<_> = UNPRIME[..WIDTH]
+            .iter()
+            .map(|v| {
+                FractionalTap::new(
+                    (f64::from(*v) - center + 1.) * (192000. / 44100.) + delay as f64 - 1.,
+                )
+            })
+            .collect();
         let signal = |i: usize| [(i as f64 * 0.021).cos(), (i as f64 * 0.013).sin()];
         for i in 0usize..8192 {
             let input = signal(i);
-            wet.push(fixed.process(input).0);
             if i < 4096 {
                 effect.tune_silken(998, 0.625, 192000.);
             } else {
@@ -313,7 +411,15 @@ mod tests {
             let (sum, dry) = effect.process(input);
             assert_eq!(dry, i.checked_sub(delay).map_or([0.; 2], signal));
             if i < 4096 {
-                for (actual, expected) in sum.into_iter().zip(wet[i]) {
+                for (ch, actual) in sum.into_iter().enumerate() {
+                    let expected: f64 = taps
+                        .iter()
+                        .zip(fixed.taps)
+                        .skip(1)
+                        .map(|(tap, w)| {
+                            w * tap.read(|k| i.checked_sub(k).map_or(0., |j| signal(j)[ch]))
+                        })
+                        .sum();
                     assert!((actual - expected * gain).abs() < 1e-12);
                 }
             }

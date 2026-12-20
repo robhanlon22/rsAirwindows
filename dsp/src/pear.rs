@@ -28,7 +28,7 @@ impl Pole {
 }
 
 /// Retune both memories using the same bilinear substitution as the
-/// angle filter. Frequency remains on the original 44.1 kHz scale.
+/// angle filter. Frequency is specified on the design clock.
 #[derive(Debug, Clone, Copy)]
 pub struct Tuning {
     pub frequency: f64,
@@ -40,7 +40,12 @@ pub struct Tuning {
 impl Tuning {
     #[inline]
     pub fn new(frequency: f64, rate: f64) -> Self {
-        let warp = (44100. - rate) / (44100. + rate);
+        Self::at(frequency, rate, 44100.)
+    }
+
+    #[inline]
+    pub fn at(frequency: f64, rate: f64, reference: f64) -> Self {
+        let warp = (reference - rate) / (reference + rate);
         let f = frequency;
         let h = f * 0.5;
         let r = 1. - f;

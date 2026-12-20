@@ -240,20 +240,32 @@ struct AlignedBand {
 struct FirFade {
     std::array<double,8192> current = {}, target = {};
     int last = 0, remaining = 0;
-    void tune(double *taps, const int *offsets, int n, int pad, double gain, double rate) {
+    void tune(double *taps, const int *offsets, int n, int center, double gain, double rate, int aligned=0) {
         std::array<double,8192> next = {};
+        int upper=0;
         for (int i = 1; i < n; ++i) {
-            const int delay = pad+(offsets ? offsets[i] : i);
-            next[delay] = taps[i]*gain;
+            // Scatter each coefficient onto its four host samples. The
+            // processor uses the dual operation on the audio history.
+            const double scale=rate/44100.;
+            double age=scale*(offsets ? offsets[i] : i);
+            if (aligned) age=aligned+(offsets[i]-center+1)*scale-1.;
+            const int delay=int(age);
+            const double f=age-delay, tap=taps[i]*gain;
+            for(int j=-1; j<=2; ++j) {
+                double w=tap;
+                for(int k=-1; k<=2; ++k) if(k!=j) w*=(f-k)/(j-k);
+                next[delay+j]+=w;
+            }
+            upper=std::max(upper,delay+2);
         }
         if (last == 0) current = next;
         else if (next != target) remaining = int(0.002*rate);
-        last = std::max(last, pad+(offsets ? offsets[n-1] : n-1));
+        last = std::max(last,upper);
         target = next;
     }
     void convolve(double *l, double *r, int pos, double &left, double &right) {
         left = right = 0.;
-        for (int i = 1; i <= last; ++i) {
+        for (int i = 0; i <= last; ++i) {
             double &v = current[i];
             if (remaining == 1) v = target[i];
             if (remaining > 1) {
@@ -333,10 +345,25 @@ struct TapeBand {
 
 // Keep complete histories in the reference. The processor uses fixed
 // rings and precomputed taps. Evaluate the cubic directly here.
+// Use absolute sample numbers for reference dither draws.
+struct Draws {
+    std::vector<double> values;
+    double at(int lag,double hz) const {
+        double phase=fmod(double(values.size())*hz,44100.);
+        int age=int((lag*hz+phase)/44100.);
+        return age<int(values.size()) ? values[values.size()-1-age] : 0.;
+    }
+    double push(double x,int lag,double hz) {
+        values.push_back(x);
+        return at(lag,hz);
+    }
+};
+
 struct TimedHistory {
     std::vector<double> data;
     double read(double age) const {
-        int i = int(age);
+        if(age == 0.) return data.back();
+        int i = std::max(1, int(age));
         auto at = [&](int n) {
             return n >= int(data.size()) ? 0. : data[data.size()-1-n];
         };
@@ -362,11 +389,72 @@ struct TimedHistory {
     }
 };
 
+// For the MCI design, recover each design sample from an independent
+// history. Interpolate the trigonometric polynomial directly by products.
+struct MciHistory : TimedHistory {
+    struct Grid {
+        int start[127]{};
+        double w[127][7]{};
+        double rate{};
+        void set(double Hz) {
+            if (Hz == rate) return;
+            rate = Hz;
+            const double omega = M_PI*5120./Hz;
+            for (int i = 0; i <= 126; ++i) {
+                double age=i*(Hz/96000.);
+                start[i]=std::max(0,int(age)-3);
+                for(int j=0;j<7;++j){
+                    double a=1.;
+                    for(int k=0;k<7;++k) if(k!=j)
+                        a*=sin(omega*(age-start[i]-k))/sin(omega*(j-k));
+                    w[i][j]=a;
+                }
+            }
+        }
+    };
+    double at(int i,double Hz) const {
+        if(Hz>=96000.) return read(i*(Hz/96000.));
+        static Grid grid;
+        grid.set(Hz);
+        double x=0.;
+        for (int k=0;k<7;++k){
+            int j=grid.start[i]+k;
+            if(j<int(data.size())) x+=grid.w[i][k]*data[data.size()-1-j];
+        }
+        return x;
+    }
+    double body(double x,double Hz) {
+        static const auto response=[] {
+            std::array<double,62> h{};
+            h[0]=1.;
+            for (int j=0;j<4;++j) {
+                double u=0.,v=0.;
+                for (auto &a:h) {
+                    const double dv=(a-u+v)*0.4265*0.5;
+                    a=u=0.4265*a+(1.-0.4265)*(u+v);
+                    v=dv;
+                }
+            }
+            return h;
+        }();
+        data.push_back(x);
+        x=0.;
+        for (int i=0;i<62;++i) x+=response[i]*at(i,Hz);
+        return x;
+    }
+    double average(double x,double Hz,bool twice) {
+        data.push_back(x);
+        double out=(x+at(1,Hz))*0.5;
+        if(twice) out=out*0.5+(at(1,Hz)+at(2,Hz))*0.25;
+        return out;
+    }
+};
+
 // Use the original impulse response, including its direct term. Only
 // the interval between taps and the transition to a new response change.
 template<int N>
 struct ShortFir {
-    TimedHistory left, right;
+    MciHistory left, right;
     double weights[N]{}, targets[N]{};
     double a = 0., b = 0.;
     bool loaded = false;
@@ -390,9 +478,13 @@ struct ShortFir {
             if (remaining == 1) weights[i] = targets[i];
             if (remaining > 1) weights[i] += (targets[i]-weights[i])/remaining;
             if (!weights[i]) continue;
-            double age = i*((1./44100.)*rate);
-            l += left.read(age)*weights[i];
-            r += right.read(age)*weights[i];
+            auto sample = [&](const MciHistory &history){
+                if constexpr (N==64)
+                    if(i) return (history.at(i*2,rate)+history.at(i*2-1,rate))*0.5;
+                return history.read(i*(rate/44100.));
+            };
+            l += sample(left)*weights[i];
+            r += sample(right)*weights[i];
         }
         if (remaining) --remaining;
     }
@@ -902,7 +994,8 @@ struct DesignClock : ParallelCorrection<10> {
     DesignClock(double r,std::string_view name) : ParallelCorrection(r), effect(name) { origin=half; }
 
     static bool applies(std::string_view name) {
-        return name=="XLowpass" || name=="XHighpass" || name=="XBandpass" ||
+        return name=="Biquad" || name=="BiquadStereo" || name=="BiquadDouble" ||
+            name=="BiquadTriple" || name=="BiquadNonLin" || name=="BiquadOneHalf" || name=="XLowpass" || name=="XHighpass" || name=="XBandpass" ||
             name=="BassKit" || name=="FathomFive" || name=="BassAmp" ||
             name=="DubSub" || name=="DubCenter" || name=="DarkNoise" ||
             name=="Texturize" || name=="TexturizeMS" || name=="ToTape5" || name=="ToTape6";
@@ -912,6 +1005,13 @@ struct DesignClock : ParallelCorrection<10> {
         double dry = 1.-p[3];
         if (effect=="DubSub" || effect=="DubCenter") dry=1.-p[9];
         if (effect=="ToTape5" || effect=="ToTape6") dry=1.-p[5];
+        if (effect=="BiquadNonLin") dry=1.-fmax(0.,2.*p[4]-1.);
+        else if(effect.starts_with("Biquad")) {
+            const double wet=2.*p[3]-1.;
+            int mode=effect=="BiquadStereo" ? int(std::round(3.*p[0]))+1 : int(ceil(3.999*p[0]+0.00001));
+            bool pass=mode==4 || mode==(effect=="BiquadOneHalf" ? 1 : 2);
+            dry=1.-fabs(wet)+(pass ? wet : 0.);
+        }
         if (effect=="BassKit") dry=1.;
         if (effect=="BassAmp") dry=p[1];
         if (effect=="FathomFive") dry=fmin(1.,2.-2.*p[3]);
@@ -1056,7 +1156,7 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
                         }
                         Sample *a[] = {src[0] + i, src[1] + i};
                         Sample *b[] = {dst[0] + i, dst[1] + i};
-                        if constexpr ((count==3 || count==4 || count==6 || count==10) && !isAudioUnit<T>) {
+                        if constexpr (count==3 || count==4 || count==5 || count==6 || count==10) {
                             if (design) {
                                 clock.sample(*plugin,a,b,current);
                                 continue;

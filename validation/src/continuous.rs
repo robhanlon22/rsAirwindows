@@ -100,7 +100,7 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "AutoPan" => 0b1100,
         "OrbitKick" | "OrbitKickMono" => 0b100000,
         "Preponderant" => 0b10000,
-        "PurestEcho" => 0b11110,
+        "PurestEcho" | "BiquadNonLin" => 0b11110,
         "Vibrato" => 0b11100,
         "ADT" => 0b110101,
         _ => 0,
@@ -119,5 +119,5 @@ fn continuous_control_selection_excludes_menus() {
             }
         }
     }
-    assert_eq!(selected, 481);
+    assert_eq!(selected, 485);
 }

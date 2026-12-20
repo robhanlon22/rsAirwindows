@@ -13,13 +13,13 @@ impl Kernel<10> for State {
     fn render(
         &mut self,
         _precision: Precision,
-        _sample_rate: f64,
+        sample_rate: f64,
         params: &[f32; 10],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let taps = params.map(|v| f64::from(v * 2.0 - 1.0));
-        self.0.render(left, right, |history| {
+        self.0.render(left, right, sample_rate, |history| {
             history
                 .iter()
                 .zip(taps)

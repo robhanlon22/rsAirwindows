@@ -535,10 +535,20 @@ fn delays(name: &str) -> &'static [Edit] {
             "if (gcount < 0 || gcount > 12680) {gcount = 12680;}",
             "if (gcount < 0 || gcount >= 12680) {gcount = 12679;}",
         )],
-        "NodeDither" => &[(
-            "if (gcount < 0 || gcount > 2450) {gcount = 2450;}",
-            "if (gcount < 0 || gcount >= 2450) {gcount = 2449;}",
-        )],
+        "NodeDither" => &[
+            (
+                "int offsetA = (int)((A*100) * overallscale);",
+                "int offsetA = 1;
+                 static double origin=0.;
+                 double desired=fmax(1.,floor(A*100))*getSampleRate();",
+            ),
+            (
+                "if (gcount < 0 || gcount > 2450) {gcount = 2450;}",
+                "origin=fmod(origin+getSampleRate(),44100.);
+                 offsetA=int((desired+origin)/44100.);
+                 if (gcount < 0 || gcount >= 2450) {gcount = 2449;}",
+            ),
+        ],
         "ADClip7" => &[
             (
                 "if (gcount < 0 || gcount > 11020) {gcount = 11020;}",
@@ -1122,16 +1132,16 @@ fn timing(name: &str) -> &'static [Edit] {
             ),
         ],
         "SampleUndelay" => &[
-            ("count < 16385;", "count < 19302;"),
+            ("count < 16385;", "count < 19643;"),
             (
                 "(50.0 + GetParameter( kParam_One )) * (44.1*overallscale)",
-                "(50.0 + GetParameter( kParam_One )) * GetSampleRate() / 1000.0",
+                "(50.0 + GetParameter( kParam_One )) * 44100.0 / 1000.0",
             ),
             (
                 "if (offset > 16380) offset = 16380;",
-                "if (offset > 19300) offset = 19300;",
+                "if (offset > 4510) offset = 4510;",
             ),
-            ("int maxtime = 16382;", "int maxtime = 19301;"),
+            ("int maxtime = 16382;", "int maxtime = 19642;"),
             (
                 "double drySample = inputSample;",
                 "const int hostDelay = int(GetSampleRate()/20.0);",

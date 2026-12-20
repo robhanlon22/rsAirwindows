@@ -14,6 +14,14 @@ const CURVATURE: &[&str] = &[
     "Console8LiteBuss",
     "Console8LiteChannel",
 ];
+const DRAWS: &[&str] = &[
+    "PaulDither",
+    "PaulWide",
+    "TapeDither",
+    "DoublePaul",
+    "BuildATPDF",
+    "Ditherbox",
+];
 const TAPE: &[&str] = &[
     "ConsoleHBuss",
     "ConsoleHChannel",
@@ -27,7 +35,8 @@ const TAPE: &[&str] = &[
 ];
 
 pub(super) fn applies(name: &str) -> bool {
-    CURVATURE.contains(&name)
+    DRAWS.contains(&name)
+        || CURVATURE.contains(&name)
         || TAPE.contains(&name)
         || matches!(
             name,
@@ -61,6 +70,9 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     ) {
         bass(name, source)?;
     }
+    if DRAWS.contains(&name) {
+        return draws(name, source);
+    }
     if CURVATURE.contains(&name) {
         return curvature(name, source);
     }
@@ -84,7 +96,17 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 Ok(String::new())
             })?;
             if !la {
-                console_poles(name, source, "A", "freqTreble", 4)?;
+                check_occurrences(name, source, "freqTreble * bass", 8)?;
+                span(
+                    name,
+                    source,
+                    "double slew = ((bassL - pearA[0])",
+                    "pearA[15] = slew;",
+                    "double slew=0.;
+                    static MciHistory bodyL,bodyR;
+                    bassL=bodyL.body(bassL,getSampleRate());
+                    bassR=bodyR.body(bassR,getSampleRate());",
+                )?;
             }
             console_poles(name, source, "B", "freqMid", 5)
         }
@@ -177,6 +199,85 @@ fn span(name: &str, source: &mut String, start: &str, end: &str, code: &str) -> 
         return Err(source_changed(name, end));
     }
     source.replace_range(i..j + end.len(), code);
+    Ok(())
+}
+
+fn draws(name: &str, source: &mut String) -> io::Result<()> {
+    for ch in ["L", "R"] {
+        if name == "PaulWide" {
+            let old = format!("double dither{ch} = currentDither;");
+            replace(
+                name,
+                source,
+                &old,
+                1,
+                &format!(
+                    "{old} static Draws wide{ch};
+                previousDither{ch}=wide{ch}.push(currentDither,1,getSampleRate());"
+                ),
+            )?;
+            let last = format!("previousDither{ch} = currentDither;");
+            replace(
+                name,
+                source,
+                &last,
+                if ch == "L" { 3 } else { 2 },
+                &format!("{last} wide{ch}.values.back()=currentDither;"),
+            )?;
+        }
+        if matches!(name, "PaulDither" | "TapeDither" | "Ditherbox") {
+            let delays: &[(&str, i32)] = match name {
+                "Ditherbox" => &[("lastSample@", 1), ("ns@[4]", 4)],
+                "TapeDither" => &[("previousDither4@", 4)],
+                _ => &[("previousDither@", 1)],
+            };
+            for &(position, lag) in delays {
+                let previous = position.replace('@', ch);
+                let sequence = format!("draws{ch}{lag}");
+                replace(
+                    name,
+                    source,
+                    &format!("inputSample{ch} -= {previous};"),
+                    1,
+                    &format!(
+                        "static Draws {sequence};
+                    inputSample{ch} -= {sequence}.push(currentDither{ch},{lag},getSampleRate());"
+                    ),
+                )?;
+            }
+        }
+        if matches!(name, "BuildATPDF" | "DoublePaul" | "Ditherbox") {
+            let bank = if name == "Ditherbox" { "ns" } else { "b" };
+            let line = format!("{bank}{ch}[0] = (double(fpd{ch})/UINT32_MAX);");
+            replace(
+                name,
+                source,
+                &line,
+                1,
+                &format!(
+                    "{line} static Draws fir{ch};
+                fir{ch}.values.push_back({bank}{ch}[0]);
+                for(int i=1;i<10;++i) {bank}{ch}[i]=fir{ch}.at(i,getSampleRate());"
+                ),
+            )?;
+        }
+    }
+    if name == "Ditherbox" {
+        // Keep Vinyl feedback and random FIR taps independent.
+        let a = unique_offset(name, source, "case 5:")?;
+        let b = unique_offset(name, source, "case 7:")?;
+        if b <= a {
+            return Err(source_changed(name, "dither order"));
+        }
+        let body = source[a..b]
+            .replace("nsL[", "paulL[")
+            .replace("nsR[", "paulR[");
+        let updated = body.replace(
+            "case 5:",
+            "case 5: static double paulL[10]={}, paulR[10]={};",
+        );
+        source.replace_range(a..b, &updated);
+    }
     Ok(())
 }
 
@@ -471,6 +572,16 @@ fn console_poles(
     frequency: &str,
     count: usize,
 ) -> io::Result<()> {
+    let calibration = if name == "ConsoleLAChannel" {
+        ""
+    } else {
+        "*0.5"
+    };
+    let time = if name == "ConsoleLAChannel" {
+        ""
+    } else {
+        "*(44100./96000.)"
+    };
     for i in 0..count * 2 {
         let ch = if i % 2 == 0 { 'L' } else { 'R' };
         let p = format!("pear{bank}[{}]", 2 * i);
@@ -481,7 +592,9 @@ fn console_poles(
             source,
             &format!("{p} = {sample} = "),
             &format!("{s} = slew;"),
-            &format!("{sample}=timedPear({sample},{frequency},getSampleRate(),{p},{s});"),
+            &format!(
+                "{sample}=timedPear({sample},{frequency}{calibration},getSampleRate(){time},{p},{s});"
+            ),
         )?;
     }
     Ok(())
@@ -534,24 +647,19 @@ fn treble(name: &str, source: &mut String) -> io::Result<()> {
         2,
         |index, body| {
             let mut code = String::new();
-            for bank in if index == 0 { "AB" } else { "C" }.chars() {
-                let weight = if bank == 'B' {
-                    "(overallscale-2.)*0.5"
-                } else {
-                    "overallscale-1."
-                };
-                for ch in ["L", "R"] {
-                    let x = format!("treble{ch}");
-                    let prev = format!("avg{bank}{ch}");
-                    check_occurrences(name, body, &format!("{prev} = {x};"), 1)?;
-                    write!(
-                        code,
-                        "{{double blend=std::clamp({weight},0.,1.);
-                    avg=({x}+{prev})*0.5; {prev}={x};
-                    {x}=avg*blend+{x}*(1.-blend);}}"
-                    )
-                    .expect("write to string");
+            let bank = if index == 0 { 'A' } else { 'C' };
+            for ch in ["L", "R"] {
+                let x = format!("treble{ch}");
+                check_occurrences(name, body, &format!("avg{bank}{ch} = {x};"), 1)?;
+                if index == 0 {
+                    check_occurrences(name, body, &format!("avgB{ch} = {x};"), 1)?;
                 }
+                write!(
+                    code,
+                    "static MciHistory t{bank}{ch};
+                    {x}=t{bank}{ch}.average({x},getSampleRate(),{index}==0);"
+                )
+                .expect("write to string");
             }
             Ok(code)
         },
@@ -565,6 +673,11 @@ fn bass(name: &str, source: &mut String) -> io::Result<()> {
         "SubTight" => ("pow((A*0.3)+(pow(B,2)*0.2),subStages)", "x"),
         _ => ("0.0011", "ABC"),
     };
+    let (level, clock) = if name.starts_with("ConsoleMC") {
+        ("*(44100./96000.)", "(getSampleRate()/96000.)")
+    } else {
+        ("", "overallscale")
+    };
     let interval = if name == "SubTight" {
         "/overallscale"
     } else {
@@ -575,7 +688,7 @@ fn bass(name: &str, source: &mut String) -> io::Result<()> {
         source,
         &format!("double subTrim = {trim}{interval};"),
         1,
-        &format!("double subTrim = {trim};"),
+        &format!("double subTrim = {trim}{level};"),
     )?;
     for bank in banks.chars() {
         for ch in ["L", "R"] {
@@ -590,7 +703,7 @@ fn bass(name: &str, source: &mut String) -> io::Result<()> {
                 source,
                 &format!("{x} = ({state}+(sin({state}-{x})*scale))"),
                 &format!("{state} = {x}*scale;"),
-                &format!("{x}=timedBass({x},scale,overallscale,{state});"),
+                &format!("{x}=timedBass({x},scale,{clock},{state});"),
             )?;
         }
     }

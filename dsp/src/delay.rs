@@ -2,7 +2,7 @@
 
 mod grid;
 mod window;
-pub use window::Window;
+pub use window::{Fir, MidPeak, Weights, Window};
 mod interval;
 pub use interval::Interval;
 mod history;
@@ -14,13 +14,41 @@ pub use history::{History, Recording};
 
 use crate::{noise, ramp};
 
-// Longest setting at 192 kHz is 100 ms plus 100 samples. Keep both interpolation
-// points even at the upper limit. The old 16,380-sample cap clipped the dial.
-const CAPACITY: usize = 19_200 + 100 + 2;
+// The fine and fractional controls retain the duration of one frame
+// on the original 44.1 kHz calibration, even at 192 kHz.
+pub const ALIGNMENT_HZ: f64 = 44_100.;
+const CAPACITY: usize = (4511usize * 192000).div_ceil(44100) + 3;
+
+/// Include the far support of a fractional tap in the reported tail.
+pub fn alignment_tail(rate: f64, fine: u32) -> u32 {
+    let end = f64::from(4410 + fine + 1) * rate / ALIGNMENT_HZ;
+    end as u32 + if rate % ALIGNMENT_HZ == 0. { 0 } else { 2 }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Position {
+    near: Option<FractionalTap>,
+    far: FractionalTap,
+}
+
+impl Position {
+    fn new(index: usize, scale: f64) -> Self {
+        let tap = |i: usize| FractionalTap::new((i as f64 * scale).min((CAPACITY - 3) as f64));
+        Self {
+            near: (index != 0).then(|| tap(index)),
+            far: tap(index + 1),
+        }
+    }
+
+    fn read(self, read: impl Fn(usize) -> f64 + Copy, blend: f64) -> f64 {
+        let a = self.near.map_or_else(|| read(0), |tap| tap.read(read));
+        a * (1. - blend) + self.far.read(read) * blend
+    }
+}
 
 #[derive(Debug)]
 pub struct Tap {
-    offset: usize,
+    position: Position,
     fraction: f64,
     wet: f64,
     dry_delay: usize,
@@ -28,12 +56,24 @@ pub struct Tap {
 
 impl Tap {
     pub fn new(samples: f64, fraction: f64, wet: f64) -> Self {
+        Self::aligned(samples, fraction, wet, ALIGNMENT_HZ)
+    }
+
+    /// Keep whole-sample edits and fractional blends on the original
+    /// grid. Project both read heads onto the host timeline separately.
+    pub fn aligned(samples: f64, fraction: f64, wet: f64, rate: f64) -> Self {
+        let offset = (samples as usize).min(CAPACITY - 4);
         Self {
-            offset: (samples.floor() as usize).min(CAPACITY - 2),
+            position: Position::new(offset, rate / ALIGNMENT_HZ),
             fraction,
             wet,
             dry_delay: 0,
         }
+    }
+
+    /// Read the two neighboring design samples at their physical ages.
+    pub fn read(&self, at: impl Fn(usize) -> f64 + Copy) -> f64 {
+        self.position.read(at, self.fraction)
     }
 
     /// Delay the unprocessed signal by the latency reported to the
@@ -48,7 +88,7 @@ impl Tap {
 #[derive(Debug)]
 pub struct Line {
     history: History<f64, CAPACITY>,
-    taps: ramp::Crossfade<usize>,
+    taps: ramp::Crossfade<Position>,
     controls: ramp::Controls<2>,
     seed: u32,
 }
@@ -86,8 +126,8 @@ impl Line {
     ) -> f64 {
         self.history.push(noise::denormal(sample, self.seed));
         let [fraction, wet] = self.controls.follow([tap.fraction, tap.wet], rate);
-        let (a, b, mix) = self.taps.advance(tap.offset, rate);
-        let read = |at| self.history.at(at) * (1. - fraction) + self.history.at(at + 1) * fraction;
+        let (a, b, mix) = self.taps.advance(tap.position, rate);
+        let read = |at: Position| at.read(|i| self.history.at(i), fraction);
         let mut delayed = read(a);
         if a != b {
             delayed = delayed * (1. - mix) + read(b) * mix;

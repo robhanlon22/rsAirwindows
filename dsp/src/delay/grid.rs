@@ -1,4 +1,4 @@
-//! Fractional reads for filters whose coefficients refer to a 44.1 kHz
+//! Fractional reads for filters whose coefficients refer to a design-rate
 //! history. Record every host frame, even when taps are far apart.
 
 /// A causal four-point Lagrange read. The shortest design lag is one
@@ -28,11 +28,27 @@ impl FractionalTap {
         Self { whole, weights }
     }
 
+    /// The transpose of `read`. Accumulate a fractional coefficient once
+    /// when tuning, then convolve the input at integer positions.
+    #[inline]
+    pub(crate) fn add_to(self, kernel: &mut [f64], gain: f64) {
+        for (tap, w) in kernel[self.whole - 1..=self.whole + 2]
+            .iter_mut()
+            .zip(self.weights)
+        {
+            *tap += w * gain;
+        }
+    }
+
+    pub(crate) fn support(self) -> std::ops::Range<usize> {
+        self.whole - 1..self.whole + 3
+    }
+
     #[inline]
     pub fn read(&self, at: impl Fn(usize) -> f64) -> f64 {
         let i = self.whole;
         let [a, b, c, d] = self.weights;
-        if c == 0. {
+        if c == 0. && b == 1. {
             return at(i);
         }
         at(i - 1) * a + at(i) * b + at(i + 1) * c + at(i + 2) * d

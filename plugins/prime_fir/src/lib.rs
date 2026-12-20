@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise, sinc::Moving};
+use airwindows_dsp::{Kernel, Precision, noise, sinc::Moving};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -28,8 +28,7 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let &[freq, width, spacing] = params;
-        let scale = math::scale(sample_rate);
-        let length = (f64::from(width) * 256.0 * scale) as usize;
+        let length = (f64::from(width) * 256.0) as usize;
         self.filter
             .tune_prime(length, freq, spacing >= 0.5, sample_rate);
         for (l, r) in left.iter_mut().zip(right) {

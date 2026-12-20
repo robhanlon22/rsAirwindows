@@ -14,9 +14,9 @@ airwindows_dsp::plugin!(stereo, airwindows_dsp::Dual<State>, metadata::METADATA)
 fn delay_tap(params: &[f32; 4], rate: f64) -> Tap {
     // Host compensation subtracts 50 ms, giving the dial its negative range.
     let [coarse, fine, fraction, mix] = params.map(f64::from);
-    let delayed = metadata::delay_frames(rate, milliseconds(coarse));
+    let delayed = metadata::delay_frames(airwindows_dsp::delay::ALIGNMENT_HZ, milliseconds(coarse));
     let wet = f64::from((mix * 2.0 - 1.0) as f32);
-    Tap::new(delayed + samples(fine), fraction, wet).with_dry_delay(compensation(rate))
+    Tap::aligned(delayed + samples(fine), fraction, wet, rate).with_dry_delay(compensation(rate))
 }
 
 struct State(Line);

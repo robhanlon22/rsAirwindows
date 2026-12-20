@@ -140,6 +140,46 @@ fn boost_cannot_poison_the_adclip7_enhancement_filters() {
 }
 
 #[test]
+fn colored_dither_uses_distinct_whole_draws_at_fixed_physical_ages() {
+    // Three exact common periods at each laboratory rate. Vary the pull
+    // size so resetting the fractional origin at a call would fail.
+    for rate in [44100usize, 48000, 88200, 96000, 176400, 192000] {
+        let period = 441;
+        for lag in [1usize, 4, 100] {
+            let frames = period * 6;
+            let signal = 0.25;
+            let mut left = vec![signal; frames];
+            let mut right = left.clone();
+            render_in_blocks(
+                find("NodeDither"),
+                &[lag as f32 / 100., 0.],
+                false,
+                rate as f64,
+                103,
+                &mut left,
+                &mut right,
+            );
+            let mut seeds = noise::Stereo::default();
+            let mut draws = Vec::new();
+            let mut sum = 0;
+            for (i, (l, r)) in left.into_iter().zip(right).enumerate() {
+                let age = (lag * rate + ((i + 1) * rate) % 44100) / 44100;
+                sum += age;
+                let current = [seeds.left, seeds.right].map(|x| f64::from(x) / noise::UINT_MAX);
+                let delayed = if i < age { [0.; 2] } else { draws[i - age] };
+                let expected = std::array::from_fn(|ch| {
+                    (signal * quantize::HD + current[ch] - delayed[ch]).floor() / quantize::HD
+                });
+                assert_eq!([l, r], expected, "{rate} draw {i} lag {lag}");
+                draws.push(current);
+                seeds.advance();
+            }
+            assert_eq!(sum * 44100, lag * rate * frames);
+        }
+    }
+}
+
+#[test]
 fn node_dither_subtracts_the_draw_from_the_requested_frame() {
     let signal = 0.25;
     let mut left = vec![signal; 5000];

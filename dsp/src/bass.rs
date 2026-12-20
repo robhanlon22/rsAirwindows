@@ -99,7 +99,9 @@ pub fn extract(sample: f64, stages: &mut [f64]) -> f64 {
 /// Substitute an all-pass delay for one design sample in the bass
 /// feedback path. Its direct term feeds the sine, so solve for the
 /// delayed sample before updating either state or output. For q <= 0
-/// and 0 < g <= 1 the derivative is bounded below by one.
+/// and 0 < g <= 1 the derivative is bounded below by one. The 96 kHz
+/// console at the minimum host rate has q <= 0.371. Even at g = 1
+/// the derivative there stays above 0.25.
 #[inline]
 fn delayed(input: f64, memory: f64, gain: f64, warp: f64) -> f64 {
     if warp == 0. {

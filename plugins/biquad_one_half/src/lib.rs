@@ -3,6 +3,6 @@
 
 mod metadata;
 
-use airwindows_dsp::filters;
+use airwindows_dsp::filters::classic::{Classic, Interleaved};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<filters::classic::Interleaved, 4, 0b1000>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Classic<Interleaved,true>, metadata::METADATA);

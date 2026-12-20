@@ -7,12 +7,13 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
             .linear(0.0, 100.0)
             .unit("ms"),
         Parameter::new("Fine Delay", 0.0)
-            .linear(0.0, 10.0)
-            .unit("samples"),
+            .linear(0.0, 10. / 44.1)
+            .unit("ms"),
         Parameter::new("Fractional Delay", 0.0)
             .short("Fraction")
-            .unit("samples"),
+            .linear(0., 1. / 44.1)
+            .unit("ms"),
         Parameter::new("Invert/Dry/Wet", 1.0).bipolar_percent(),
     ],
 )
-.with_tail(|rate| (rate / 10.).ceil() as u32 + 11);
+.with_tail(|rate| airwindows_dsp::delay::alignment_tail(rate, 10));

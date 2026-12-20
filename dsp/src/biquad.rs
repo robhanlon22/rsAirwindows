@@ -14,9 +14,14 @@ pub const FILTER_TYPES: crate::Menu =
         filter_type(x) as usize - 1
     });
 
-/// The cutoff tracks the sample rate, with a floor at 0.01% of that rate.
-pub fn percent_nyquist(x: f64) -> f64 {
-    ((x * x * x * 0.9999 + 0.0001) * 0.499).max(0.0001) * 200.0
+/// The original controls covered a fraction of Nyquist, even for the
+/// interleaved banks. Freeze that scale and its floor before retuning.
+pub fn classic_hz(frequency: f64) -> f64 {
+    (frequency * 0.499).max(0.0001) * 44100.
+}
+
+pub fn cubic_hz(x: f64) -> f64 {
+    classic_hz(x * x * x * 0.9999 + 0.0001)
 }
 
 pub fn resonance(x: f64) -> f64 {

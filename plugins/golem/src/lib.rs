@@ -3,14 +3,18 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, delay::History, noise};
+use airwindows_dsp::{
+    Kernel, Precision,
+    delay::{History, Tap},
+    noise,
+};
 use metadata::MODES;
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
-    delay: History<[f64; 2], 1024>,
+    delay: History<[f64; 2], 3072>,
     noise: noise::Stereo,
 }
 
@@ -22,7 +26,7 @@ impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
@@ -44,13 +48,15 @@ impl Kernel<3> for State {
         };
         let offset = (f64::from(offset) * 2.0 - 1.0).powf(5.0) * range;
         let delayed = usize::from(offset < 0.);
+        let tap = Tap::aligned(offset.abs(), offset.abs().fract(), 1., rate);
         for (l, r) in left.iter_mut().zip(right) {
             let [a, b] = self.noise.input(*l, *r);
             let a = if invert { -a } else { a };
             let pair = [a * left_gain, b * right_gain];
             // Both microphones keep their own history when Offset passes zero.
-            let past = self.delay.push_delayed(pair, offset.abs());
-            let frame = [past[delayed] + pair[1 - delayed]; 2];
+            self.delay.push(pair);
+            let past = tap.read(|age| self.delay.at(age)[delayed]);
+            let frame = [past + pair[1 - delayed]; 2];
             [*l, *r] = self.noise.output(frame, precision);
         }
     }
