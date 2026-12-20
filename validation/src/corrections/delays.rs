@@ -76,18 +76,42 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
 }
 
 // Each side writes its own array, sometimes in a different stage.
-// The last entry of the sorted position table is the longest tap.
+// Keep the original writes and matrix. Read the previous and next
+// positions out of a continuous history on each of its eighteen lines.
 fn early_positions(source: &mut String, name: &str) -> io::Result<()> {
     for tap in 'A'..='I' {
         for ch in ['L', 'R'] {
             let line = format!("3{tap}{ch}");
-            let advance = format!("c{line}++;");
-            let record = format!(
-                "static DelayHistory history{line}(early[35] + 1);
-                history{line}.record(c{line}, ld3{tap}, a{line}, a{line});
-                {advance}"
-            );
-            replace(name, source, &advance, 1, &record)?;
+            replace(
+                name,
+                source,
+                &format!("c{line}++;"),
+                1,
+                &format!(
+                    "static PositionHead head{line};
+                 double delayed{line}=head{line}.read(a{line},c{line},ld3{tap});"
+                ),
+            )?;
+            // The original cursor guard belongs to the shorter lap.
+            let guard = if name == "kWoodRoom" {
+                String::new()
+            } else {
+                format!("c{line} < 0 || ")
+            };
+            replace(
+                name,
+                source,
+                &format!("if ({guard}c{line} > ld3{tap}) c{line} = 0;"),
+                1,
+                "",
+            )?;
+            replace(
+                name,
+                source,
+                &format!("a{line}[c{line}-((c{line} > ld3{tap})?c{line}+1:0)]"),
+                1,
+                &format!("delayed{line}"),
+            )?;
         }
     }
     Ok(())

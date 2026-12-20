@@ -217,7 +217,7 @@ impl Early {
     }
 }
 
-/// The same sorted positions drive immediate and quiet retuning.
+/// Each position selects a group of nine sorted taps.
 #[derive(Debug)]
 struct RoomPositions([usize; 36]);
 
@@ -228,10 +228,6 @@ impl RoomPositions {
         Self(positions)
     }
 
-    fn span(&self) -> usize {
-        self.0[35] + 1
-    }
-
     fn at(&self, position: f32) -> [[usize; 3]; 3] {
         // Nine consecutive taps must fit, even at the far end of the room.
         let start = (f64::from(position.clamp(0.0, 1.0)) * 27.0) as usize;
@@ -240,11 +236,45 @@ impl RoomPositions {
     }
 }
 
+/// Keep recording at the longest setting. Each change reads two
+/// different ages from the same history without cutting the write loop.
+#[derive(Debug)]
+struct EarlyTap {
+    line: Delay,
+    fade: crate::ramp::Crossfade<usize>,
+}
+
+impl EarlyTap {
+    fn new(max: usize) -> Self {
+        Self {
+            line: Delay::new(max),
+            fade: Default::default(),
+        }
+    }
+
+    fn push(&mut self, sample: f64, length: usize) -> f64 {
+        // These matrices tick at most once per pair of design frames.
+        let (a, b, x) = self.fade.advance(length, 22_050.);
+        self.line.record(sample);
+        let current = self.line.at_age(a + 1);
+        if a == b {
+            current
+        } else {
+            current * (1. - x) + self.line.at_age(b + 1) * x
+        }
+    }
+
+    fn reset(&mut self) {
+        self.line.reset();
+        self.fade = Default::default();
+    }
+}
+
 /// The listener moves through nine consecutive lengths in the sorted
 /// late-delay matrix. The left and right stages visit them in different orders.
 #[derive(Debug)]
 pub struct PositionedEarly {
-    delays: [[[VariableDelay<f64>; 3]; 3]; 2],
+    delays: [[[EarlyTap; 3]; 3]; 2],
     lengths: [[[usize; 3]; 3]; 2],
     positions: RoomPositions,
 }
@@ -253,9 +283,7 @@ impl PositionedEarly {
     pub fn new(late: [[usize; 6]; 6]) -> Self {
         let positions = RoomPositions::new(late);
         let lengths = stereo_layout(positions.at(1.0));
-        let span = positions.span();
-        let delays =
-            lengths.map(|stages| stages.map(|row| row.map(|n| VariableDelay::with_span(n, span))));
+        let delays = lengths.map(|stages| stages.map(|row| row.map(EarlyTap::new)));
         Self {
             delays,
             lengths,

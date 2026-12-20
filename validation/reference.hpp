@@ -414,6 +414,18 @@ struct InfinityHead : SettingFade {
     }
 };
 
+struct PositionHead {
+    SettingFade position;
+    template<class T,size_t N>
+    double read(T (&line)[N], int& cursor, int length) {
+        position.follow(length,22050.);
+        double a = line[(cursor + N - position.a) % N];
+        double b = line[(cursor + N - position.b) % N];
+        cursor = (cursor + 1) % N;
+        return a*(1.-position.mix)+b*position.mix;
+    }
+};
+
 struct RoomTape {
     using Frame = std::array<double,2>;
     std::vector<Frame> data;
