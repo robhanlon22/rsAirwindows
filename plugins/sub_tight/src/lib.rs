@@ -32,6 +32,7 @@ impl Bass {
         stages: usize,
         trim: Option<f64>,
         quiet: [bool; 2],
+        warp: f64,
     ) -> [f64; 2] {
         if let Some(target) = trim {
             self.trim = target;
@@ -58,7 +59,7 @@ impl Bass {
             if quiet[ch] {
                 self.sub[ch][stages..].fill(0.);
             }
-            gain * bass::extract(input[ch] * self.trim, &mut self.sub[ch][..stages])
+            gain * bass::extract_at(input[ch] * self.trim, &mut self.sub[ch][..stages], warp)
         })
     }
 }
@@ -75,15 +76,18 @@ impl Kernel<2> for State {
         let [trim, steep] = params.map(f64::from);
         let slope = steep.powf(2.0);
         let stages = ((slope * 16.0) as usize).max(1);
-        let trim = (trim * 0.3 + slope * 0.2).powf(stages as f64) / math::scale(rate);
+        let trim = (trim * 0.3 + slope * 0.2).powf(stages as f64);
+        let warp = bass::warp(math::scale(rate));
         self.silence.visit(left, right, |l, r, quiet| {
             let input = self.noise.input(*l, *r);
             // Each path owns its trim, polarity and gain-adjusted history.
             // A reversal reuses both live filters without rescaling either.
             let (a, b, mix) = self.selection.prepare(stages, rate, &mut self.paths);
-            let mut sub = self.paths[0].extract(input, a, (a == stages).then_some(trim), quiet);
+            let mut sub =
+                self.paths[0].extract(input, a, (a == stages).then_some(trim), quiet, warp);
             if a != b {
-                let other = self.paths[1].extract(input, b, (b == stages).then_some(trim), quiet);
+                let other =
+                    self.paths[1].extract(input, b, (b == stages).then_some(trim), quiet, warp);
                 for i in 0..2 {
                     sub[i] += (other[i] - sub[i]) * mix;
                 }

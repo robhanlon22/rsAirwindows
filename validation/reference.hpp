@@ -294,6 +294,59 @@ struct CaptureInterval {
     }
 };
 
+// Keep complete histories in the reference. The processor uses fixed
+// rings and precomputed taps. Evaluate the cubic directly here.
+struct TimedHistory {
+    std::vector<double> data;
+    double read(double age) const {
+        int i = int(age);
+        auto at = [&](int n) {
+            return n >= int(data.size()) ? 0. : data[data.size()-1-n];
+        };
+        double x = age-i;
+        if (x == 0.) return at(i);
+        return at(i-1)*(-x*(1.-x)*(2.-x)/6.)+
+               at(i)*((1.+x)*(1.-x)*(2.-x)*0.5)+
+               at(i+1)*((1.+x)*x*(2.-x)*0.5)-
+               at(i+2)*((1.+x)*x*(1.-x)/6.);
+    }
+    double push(double input,double age) {
+        data.push_back(input);
+        return read(age);
+    }
+    double hull(double input,double age) {
+        double recent = input*0.5 + push(input,age)*0.5;
+        return recent+recent*0.125-read(2*age)*0.0625-read(3*age)*0.0625;
+    }
+};
+
+// Solve the implicit bass stage separately from the plug-in. The
+// reference iterates to convergence on the bounded comparison inputs.
+inline double timedBass(double x,double gain,double scale,double &memory) {
+    const double g=fmin(1.,gain), q=(1.-scale)/(1.+scale);
+    double prior=memory;
+    if(q!=0.) for(int j=0;j<48;j++){
+        const double next=(memory+q*g*g*sin(prior-x))/(1.-q*g);
+        if (next==prior) break;
+        prior=next;
+    }
+    const double y=prior+g*sin(prior-x);
+    memory=y*g-q*prior;
+    return y;
+}
+
+inline double timedPear(double x, double f, double rate, double &u, double &v) {
+    const double q=(44100.-rate)/(44100.+rate);
+    double a=q*(1.-f), b=q*f*0.5;
+    double numerator=f*x+(1.-f)*(u+v), delta=(x-u+v)*f*0.5;
+    double scale=1./((1.-a)*(1.-b)+a*b);
+    double sample=((1.-b)*numerator+a*delta)*scale;
+    double slew=((1.-a)*delta-b*numerator)*scale;
+    u=sample-q*(q*sample+u);
+    v=slew-q*(q*slew+v);
+    return sample;
+}
+
 // Absolute frame numbers and complete histories form a reference for
 // the bounded rings and sample-rate-specific filter tables in the plug-ins.
 template<int N>

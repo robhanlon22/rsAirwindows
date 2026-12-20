@@ -13,56 +13,27 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 use std::f64::consts::FRAC_PI_2;
 
-// A mirrored 16-frame ring keeps every supported window contiguous
-// even as the sample rate changes. All three passes use the same cursor.
-#[derive(Debug, Default)]
-struct Hull([[f64; 2]; 32]);
-impl Hull {
-    fn process(&mut self, input: [f64; 2], cursor: usize, length: usize, divisor: f64) -> [f64; 2] {
-        self.0[cursor] = input;
-        self.0[cursor + 16] = input;
-        let (recent, earlier) = self.0[cursor..cursor + length].split_at(length / 2);
-        let mut sum = [0.0; 2];
-        for &[l, r] in recent {
-            sum[0] += l * divisor;
-            sum[1] += r * divisor;
-        }
-        sum = sum.map(|x| x + x * 0.125);
-        for &[l, r] in earlier {
-            sum[0] -= l * 0.125 * divisor;
-            sum[1] -= r * 0.125 * divisor;
-        }
-        sum
-    }
-}
+use airwindows_dsp::{
+    delay::{FractionalTap, Hull},
+    pear::Tuning,
+};
 
 #[derive(Debug)]
 struct Settings {
-    length: usize,
-    divisor: f64,
-    bass_frequency: f64,
+    taps: [FractionalTap; 3],
+    bass_frequency: Tuning,
     treble: f64,
-    sub_trim: f64,
+    warp: f64,
 }
 
 impl Settings {
     fn new(rate: f64, treble: f32) -> Self {
         let scale = math::scale(rate);
-        let spacing = (scale.floor() as usize).clamp(1, 4);
-        let length = 4 * spacing;
-        // The fourth spacing widens the Hull filters but returns the
-        // bass split to its original coefficient.
-        let bass_frequency = match spacing {
-            2 => 0.012,
-            3 => 0.006,
-            _ => 0.024,
-        };
         Self {
-            length,
-            divisor: 2.0 / length as f64,
-            bass_frequency,
+            taps: Hull::taps(scale),
+            bass_frequency: Tuning::new(0.024, rate),
             treble: m::shelf(f64::from(treble)),
-            sub_trim: 0.0011 / scale,
+            warp: bass::warp(scale),
         }
     }
 }
@@ -86,18 +57,13 @@ fn shape(x: f64, amount: f64) -> f64 {
 
 #[derive(Debug, Default)]
 struct Equalizer {
-    hull: [Hull; 3],
-    cursor: usize,
+    hull: Hull,
     bass: [m::BassSplit; 2],
 }
 
 impl Equalizer {
     fn process(&mut self, input: [f64; 2], mid: f64, bass: f64, settings: &Settings) -> [f64; 2] {
-        self.cursor = (self.cursor + 15) % 16;
-        let mut body = input;
-        for hull in &mut self.hull {
-            body = hull.process(body, self.cursor, settings.length, settings.divisor);
-        }
+        let body = self.hull.process(input, &settings.taps);
         std::array::from_fn(|ch| {
             let bottom = self.bass[ch].process(body[ch], settings.bass_frequency);
             let treble = shape(input[ch] - body[ch], settings.treble);
@@ -148,7 +114,7 @@ impl Kernel<5> for State {
             let eq = self.eq.process(input, mid, bass, &settings);
             let pan = self.pan.follow(pan, sample_rate);
             let panned = std::array::from_fn(|ch| eq[ch] * pan[ch] * gain);
-            let sub = self.sub.process(panned, settings.sub_trim);
+            let sub = self.sub.at_rate(panned, 0.0011, settings.warp);
             let output = std::array::from_fn(|ch| curve::seven_channel(panned[ch] + sub[ch]));
             [*l, *r] = self.noise.output(output, precision);
         }
@@ -160,23 +126,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn high_rates_keep_the_widest_hull_and_original_bass_split() {
-        let settings = Settings::new(192000.0, 0.5);
-        assert_eq!(settings.length, 16);
-        assert_eq!(settings.bass_frequency, 0.024);
-        let mut hull = Hull::default();
-        for i in 0..17 {
-            let x = if i == 0 { 1.0 } else { 0.0 };
-            let expected = match i {
-                0..8 => 1.125 / 8.0,
-                8..16 => -0.125 / 8.0,
-                _ => 0.0,
-            };
-            let cursor = (16 - i) % 16;
-            assert_eq!(
-                hull.process([x, 0.0], cursor, settings.length, settings.divisor),
-                [expected, 0.0]
-            );
+    fn high_rates_keep_the_bass_split_and_hull_in_phase() {
+        for scale in [1., 2., 3., 4.] {
+            let settings = Settings::new(44100. * scale, 0.5);
+            assert_eq!(settings.bass_frequency.frequency, 0.024);
+            let mut reference = Hull::default();
+            let mut actual = Hull::default();
+            for i in 0..48 {
+                let x = if i == 0 { 1. } else { 0. };
+                let y = actual.process([x, 0.], &settings.taps);
+                let expected = if i % scale as usize == 0 {
+                    reference.process([x, 0.], &Hull::taps(1.))
+                } else {
+                    [0.; 2]
+                };
+                assert_eq!(y, expected);
+            }
         }
     }
 }

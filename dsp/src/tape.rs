@@ -245,9 +245,8 @@ impl SplitBand {
 #[derive(Debug, Default)]
 pub struct Saturation {
     hysteresis: f64,
-    previous: f64,
+    previous: Averages,
     window: AverageWindow,
-    scale: f64,
     before: Averages,
     after: Averages,
 }
@@ -263,18 +262,15 @@ impl Saturation {
 
     /// Choose the averaging windows before processing this block.
     pub fn prepare(&mut self, scale: f64) {
-        self.window
-            .prepare(scale, [&mut self.before, &mut self.after]);
-        self.scale = scale;
+        self.window = AverageWindow::new(scale);
     }
 
     pub fn saturate(&mut self, input: f64) -> f64 {
-        let window = self.window.advance();
+        let window = self.window;
         let dark = self.before.process(input, window);
-        let slew = ((self.previous - input).abs() * 0.12 * self.scale).min(1.0);
+        let slew = ((self.previous.delay(dark, window) - input).abs() * 0.12).min(1.0);
         // Preserve the original subtraction order and the extrapolation above unity.
         let mix = 1.0 - (1.0 - slew - slew);
-        self.previous = dark;
         let saturated = crate::clip::soft_saturate(input * (1.0 - mix) + dark * mix);
         let post = self.after.process(saturated, window);
         saturated * (1.0 - mix) + post * mix
@@ -411,14 +407,13 @@ mod tests {
     }
 
     #[test]
-    fn enabled_averages_cascade_from_largest_to_smallest() {
+    fn the_average_uses_the_design_lag_at_double_rate() {
         let mut averages = Averages::default();
-        let mut window = AverageWindow::default();
-        window.prepare(2., [&mut averages]);
-        assert_eq!(averages.process(1.0, window.advance()), 0.125);
-        assert_eq!(averages.process(0.0, window.advance()), 0.25);
-        window.prepare(1., [&mut averages]);
-        assert_eq!(averages.process(0.0, window.advance()), 0.125);
+        let window = AverageWindow::new(2.);
+        assert_eq!(averages.process(1., window), 0.5);
+        assert_eq!(averages.process(0., window), 0.);
+        assert_eq!(averages.process(0., window), 0.5);
+        assert_eq!(averages.process(0., AverageWindow::new(1.)), 0.);
     }
 
     #[test]

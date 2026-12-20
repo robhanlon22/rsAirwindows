@@ -440,6 +440,11 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Air2, Energy2 | Band-limit both conversions around the 44.1 kHz resonators. Select controls at the input window center. Delay the original audio by twice the conversion half-window before summing and report that integer delay to the host. |
 | Air2, Energy2 | Advance all eleven bands even at zero gain. Ramp their levels over 88 design ticks and smooth the blend on the host clock. This replaces the old 2,048-tick hold for these two effects. |
 | Air2 | Run the single and alternating Air pairs together. Crossfade their contributions over 2 ms before the Silk curve, reversing smoothly on a quick return. |
+| Hype, Console8BussHype, Console8SubHype, Console8ChannelHype, Console8BussIn, Console8ChannelIn, Console8SubIn, Console8LiteBuss, Console8LiteChannel | Interpolate the two recent inputs one and two design samples behind the current input. Retain each threshold and nonlinear transfer. |
+| ConsoleHBuss, ConsoleHChannel, ConsoleHPre, ConsoleX2Buss, ConsoleX2Channel, ConsoleX2Pre, TapeHack2, ToTape9, ToTape9Mono | Average two samples one design interval apart. Space the extra slew reference by the same delay. Give each mono AU kernel its own history. |
+| ResEQ, ResEQ2, ConsoleMCChannel, ConsoleMDChannel, ConsoleLAChannel, Hull2 | Read the 44.1 kHz tap positions at fractional host ages, preserve the design weights and continuously adjust the ConsoleMC treble filtering and Hull2 bass pole. |
+| Pear, Pear2, PearEQ, PearLiteEQ, FatEQ, DeNoise, ConsoleMCChannel, ConsoleMDChannel, ConsoleLAChannel | Use the original cutoff and solve both state updates with a bilinear delay substitution. Keep the knee and nonlinear sensitivity of each filter and the host clock of the noise detector. |
+| SubTight, ConsoleMCChannel, ConsoleMCBuss, ConsoleLAChannel, ConsoleLABuss | Keep the design input level and retime the stored bass value. Iterate the implicit sine feedback in the reference and use a bounded Newton solve in the processor. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 

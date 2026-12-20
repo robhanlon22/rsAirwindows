@@ -7,47 +7,13 @@ use airwindows_dsp::{Kernel, Precision, math, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-#[derive(Debug)]
+use airwindows_dsp::delay::Hull;
+
+#[derive(Debug, Default)]
 struct State {
-    hull_l: Box<[f64]>,
-    hull_r: Box<[f64]>,
-    hullp: i32,
-    hullb_l: [f64; 5],
-    hullb_r: [f64; 5],
+    hull: Hull,
+    bass: [[f64; 3]; 2],
     noise: noise::Stereo,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            hull_l: vec![0.0; 225].into_boxed_slice(),
-            hull_r: vec![0.0; 225].into_boxed_slice(),
-            hullp: 1,
-            hullb_l: [0.0; 5],
-            hullb_r: [0.0; 5],
-            noise: noise::Stereo::default(),
-        }
-    }
-}
-
-fn split(history: &mut [f64], position: usize, input: f64, length: usize) -> f64 {
-    let weight = 2.0 / length as f64;
-    let mut mid = input;
-    for offset in [0, 20, 40] {
-        let start = position + offset;
-        history[start] = mid;
-        history[start + 60] = mid;
-        let (recent, older) = history[start..start + length].split_at(length / 2);
-        mid = 0.0;
-        for &sample in recent {
-            mid += sample * weight;
-        }
-        mid += mid * 0.125;
-        for &sample in older {
-            mid -= sample * 0.125 * weight;
-        }
-    }
-    mid
 }
 
 fn bass_band(history: &mut [f64], mut input: f64, amount: f64) -> f64 {
@@ -62,15 +28,6 @@ fn bass_band(history: &mut [f64], mut input: f64, amount: f64) -> f64 {
 }
 
 impl Kernel<3> for State {
-    fn reset(&mut self) {
-        self.hull_l.fill(0.0);
-        self.hull_r.fill(0.0);
-        self.hullp = 1;
-        self.hullb_l = [0.0; 5];
-        self.hullb_r = [0.0; 5];
-        self.noise = noise::Stereo::default();
-    }
-
     fn render(
         &mut self,
         precision: Precision,
@@ -80,17 +37,19 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let [treble, mid, bass] = params.map(|x| f64::from(x) * 2.0);
-        let cycle = math::scale(sample_rate).floor().clamp(1.0, 4.0);
-        let amount = 0.125 / cycle;
-        let length = 4 * cycle as usize;
+        let scale = math::scale(sample_rate);
+        let taps = Hull::taps(scale);
+        let amount = if scale == 1. {
+            0.125
+        } else {
+            -((-0.125_f64).ln_1p() / scale).exp_m1()
+        };
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            self.hullp = (self.hullp - 1).rem_euclid(60);
-            let mut lines = [&mut self.hull_l, &mut self.hull_r];
-            let mut filters = [&mut self.hullb_l, &mut self.hullb_r];
+            let body = self.hull.process(dry, &taps);
             let frame = std::array::from_fn(|ch| {
-                let body = split(lines[ch], self.hullp as usize, dry[ch], length);
-                let low = bass_band(filters[ch], body, amount);
+                let body = body[ch];
+                let low = bass_band(&mut self.bass[ch], body, amount);
                 low * bass + (body - low) * mid + (dry[ch] - body) * treble
             });
             [*l, *r] = self.noise.output(frame, precision);

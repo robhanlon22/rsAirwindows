@@ -53,11 +53,11 @@ impl Kernel<1> for State {
         let scale = math::scale(sample_rate);
         self.gain.set(f64::from(params[0].sqrt()));
         let threshold = 0.718 / scale;
-        let trim = 0.0011 / scale;
+        let warp = bass::warp(scale);
         for (l, r, ramp) in span.frames(left, right) {
             let input = self.noise.input(*l, *r);
             let gain = self.gain.at(ramp);
-            let input = self.sub.subtract(input, trim);
+            let input = self.sub.subtract_at(input, 0.0011, warp);
             let decoded = std::array::from_fn(|i| decode(input[i] * gain) * gain);
             let output = self.limit(decoded, threshold).map(|x| x * gain);
             [*l, *r] = self.noise.output(output, precision);

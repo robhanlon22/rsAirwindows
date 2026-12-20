@@ -31,10 +31,10 @@ impl Kernel<1> for State {
         let span = ramp::Span::take(&mut self.block_tail, left.len());
         let scale = math::scale(sample_rate);
         self.master.prepare(params[0], scale);
-        let trim = 0.001 / scale;
+        let warp = bass::warp(scale);
         for (l, r, ramp) in span.frames(left, right) {
             let input = self.noise.input(*l, *r);
-            let input = self.sub.subtract(input, trim);
+            let input = self.sub.subtract_at(input, 0.001, warp);
             let output = self.master.process(input, ramp);
             [*l, *r] = self.noise.output(output, precision);
         }

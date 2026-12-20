@@ -1,0 +1,417 @@
+//! Keep delays and crossovers in design samples in the generated C++.
+//! Match each edit inside one precision method before publishing either.
+use super::{blocks, check_occurrences, replace, source_changed, unique_offset};
+use std::{fmt::Write as _, io};
+
+const CURVATURE: &[&str] = &[
+    "Hype",
+    "Console8BussHype",
+    "Console8ChannelHype",
+    "Console8SubHype",
+    "Console8BussIn",
+    "Console8ChannelIn",
+    "Console8SubIn",
+    "Console8LiteBuss",
+    "Console8LiteChannel",
+];
+const TAPE: &[&str] = &[
+    "ConsoleHBuss",
+    "ConsoleHChannel",
+    "ConsoleHPre",
+    "ConsoleX2Buss",
+    "ConsoleX2Channel",
+    "ConsoleX2Pre",
+    "ToTape9",
+    "ToTape9Mono",
+    "TapeHack2",
+];
+
+pub(super) fn applies(name: &str) -> bool {
+    CURVATURE.contains(&name)
+        || TAPE.contains(&name)
+        || matches!(
+            name,
+            "ConsoleMCChannel"
+                | "ConsoleMDChannel"
+                | "ConsoleLAChannel"
+                | "Hull2"
+                | "ResEQ"
+                | "ResEQ2"
+                | "Pear"
+                | "Pear2"
+                | "PearEQ"
+                | "PearLiteEQ"
+                | "FatEQ"
+                | "DeNoise"
+                | "ConsoleLABuss"
+                | "ConsoleMCBuss"
+                | "SubTight"
+        )
+}
+
+pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
+    if matches!(
+        name,
+        "ConsoleLAChannel" | "ConsoleLABuss" | "ConsoleMCChannel" | "ConsoleMCBuss" | "SubTight"
+    ) {
+        bass(name, source)?;
+    }
+    if CURVATURE.contains(&name) {
+        return curvature(name, source);
+    }
+    if TAPE.contains(&name) {
+        return tape(name, source);
+    }
+    match name {
+        "ConsoleMCChannel" | "ConsoleMDChannel" | "ConsoleLAChannel" => {
+            let la = name == "ConsoleLAChannel";
+            if la {
+                hull(name, source)?;
+            } else {
+                peak(name, source)?;
+            }
+            if name == "ConsoleMCChannel" {
+                treble(name, source)?;
+            }
+            // The other switch belongs to the peak loop, replaced above.
+            blocks(name, source, "switch (cycleEnd)\n\t{", 1, |_, body| {
+                check_occurrences(name, body, "freqMid =", 2)?;
+                Ok(String::new())
+            })?;
+            if !la {
+                console_poles(name, source, "A", "freqTreble", 4)?;
+            }
+            console_poles(name, source, "B", "freqMid", 5)
+        }
+        "Hull2" => hull(name, source),
+        "ResEQ2" => peak(name, source),
+        "ResEQ" => {
+            replace(name, source, "/= overallscale;", 8, "/= 1.;")?;
+            for ch in ["L", "R"] {
+                let marker = format!("b{ch}[0] = inputSample{ch};");
+                replace(
+                    name,
+                    source,
+                    &marker,
+                    1,
+                    &format!(
+                        "{marker}
+                    static TimedHistory fir{ch};
+                    fir{ch}.data.push_back(inputSample{ch});
+                    for(int i=1;i<=59;++i) b{ch}[i]=fir{ch}.read(i*overallscale);"
+                    ),
+                )?;
+            }
+            Ok(())
+        }
+        "Pear" | "Pear2" => {
+            let f = if name == "Pear" {
+                replace(name, source, "(10-(A*10.0))+cycleEnd", 1, "(10-(A*10.0))")?;
+                "freq"
+            } else {
+                "di"
+            };
+            for (ch, p, s) in [("L", "x", "x+1"), ("R", "x+2", "x+3")] {
+                let x = format!("inputSample{ch}");
+                let from = format!("pear[{p}] = {x} = ");
+                let to = format!("pear[{s}] = slew;");
+                span(
+                    name,
+                    source,
+                    &from,
+                    &to,
+                    &format!("{x} = timedPear({x},{f},getSampleRate(),pear[{p}],pear[{s}]);"),
+                )?;
+            }
+            Ok(())
+        }
+        "PearEQ" | "PearLiteEQ" | "FatEQ" | "DeNoise" => {
+            let spacing = if name == "FatEQ" { " + " } else { "+" };
+            replace(
+                name,
+                source,
+                &format!("sqrt(overallscale){spacing}(overallscale*0.5)"),
+                1,
+                "1.5",
+            )?;
+            let count = if matches!(name, "PearEQ" | "DeNoise") {
+                5
+            } else {
+                3
+            };
+            for bank in "ABCDE".chars().take(count) {
+                let band = format!("pear{bank}");
+                for (ch, p, s) in [("L", "x", "x+1"), ("R", "x+2", "x+3")] {
+                    let sample = format!("{band}[fig{ch}]");
+                    span(
+                        name,
+                        source,
+                        &format!("{band}[slew] = (({sample}-"),
+                        &format!("{band}[{s}] = {band}[slew];"),
+                        &format!(
+                            "{sample}=timedPear({sample},{band}[freq],getSampleRate(),{band}[{p}],{band}[{s}]);"
+                        ),
+                    )?;
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn span(name: &str, source: &mut String, start: &str, end: &str, code: &str) -> io::Result<()> {
+    let i = unique_offset(name, source, start)?;
+    let j = unique_offset(name, source, end)?;
+    if j <= i {
+        return Err(source_changed(name, end));
+    }
+    source.replace_range(i..j + end.len(), code);
+    Ok(())
+}
+
+fn curvature(name: &str, source: &mut String) -> io::Result<()> {
+    for step in [4, 2, 1] {
+        blocks(
+            name,
+            source,
+            &format!("if (cycleEnd == {step}) {{"),
+            1,
+            |_, body| {
+                for ch in ["L", "R"] {
+                    check_occurrences(name, body, &format!("soft{ch}[0] = inputSample{ch};"), 1)?;
+                }
+                if step != 1 {
+                    return Ok(String::new());
+                }
+                Ok("static TimedHistory curveL,curveR;
+                const double interval=getSampleRate()*(1./44100.);
+                softL[0]=inputSampleL; softR[0]=inputSampleR;
+                softL[4]=curveL.push(softL[0],interval);
+                softR[4]=curveR.push(softR[0],interval);
+                softL[8]=curveL.read(2.*interval);
+                softR[8]=curveR.read(2.*interval);"
+                    .into())
+            },
+        )?;
+    }
+    Ok(())
+}
+
+fn tape(name: &str, source: &mut String) -> io::Result<()> {
+    let spacing = if name.starts_with("ToTape9") {
+        "slewsing"
+    } else {
+        "spacing"
+    };
+    let lanes = if name.ends_with("Mono") { "L" } else { "LR" };
+    let stages = if name.ends_with("Buss") { 1 } else { 2 };
+    for size in [31, 15, 7, 3, 1] {
+        blocks(
+            name,
+            source,
+            &format!("if ({spacing} > {size}) {{"),
+            stages,
+            |index, body| {
+                if size != 1 {
+                    return Ok(String::new());
+                }
+                let bank = if index == 0 { "avg" } else { "post" };
+                let mut code = String::new();
+                // The reference AU has two instances of one kernel method.
+                // Each needs independent before, after and slew histories.
+                let (suffix, lane) = if lanes == "L" {
+                    if index == 0 {
+                        code.push_str("static const auto *firstKernel=this; const int channelIndex=int(this!=firstKernel);");
+                    }
+                    ("[2]", "[channelIndex]")
+                } else {
+                    ("", "")
+                };
+                for ch in lanes.chars() {
+                    let x = format!("darkSample{ch}");
+                    check_occurrences(name, body, &format!("{bank}2{ch}[avgPos%2] = {x};"), 1)?;
+                    let history = format!("delay{bank}{ch}");
+                    write!(
+                        code,
+                        "static TimedHistory {history}{suffix};
+                     {x}=({history}{lane}.push({x},overallscale)+{x})*0.5;"
+                    )
+                    .expect("write to string");
+                    if index == 0 && stages == 2 {
+                        write!(
+                            code,
+                            "static TimedHistory prior{ch}{suffix};
+                        lastDark{ch}=prior{ch}{lane}.push({x},overallscale);"
+                        )
+                        .expect("write to string");
+                    }
+                }
+                Ok(code)
+            },
+        )?;
+    }
+    if stages == 2 {
+        for ch in lanes.chars() {
+            let expression = format!("fabs(lastDark{ch}-inputSample{ch})*0.12");
+            replace(
+                name,
+                source,
+                &format!("{expression}*overallscale"),
+                1,
+                &expression,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn peak(name: &str, source: &mut String) -> io::Result<()> {
+    let header = "for (int x = 0; x < maxMPeak; x++) {";
+    blocks(name, source, header, 2, |i, body| {
+        if i == 0 {
+            return Ok(format!("{header}{body}}}"));
+        }
+        check_occurrences(name, body, "int y = x*cycleEnd;", 1)?;
+        Ok("static TimedHistory peaksL,peaksR;
+            peaksL.data.push_back(mpkL[mpc]); peaksR.data.push_back(mpkR[mpc]);
+            for(int i=1;i<maxMPeak;++i) {
+                midMPeakL += peaksL.read(i*overallscale)*f[i];
+                midMPeakR += peaksR.read(i*overallscale)*f[i];
+            }"
+        .into())
+    })
+}
+
+fn console_poles(
+    name: &str,
+    source: &mut String,
+    bank: &str,
+    frequency: &str,
+    count: usize,
+) -> io::Result<()> {
+    for i in 0..count * 2 {
+        let ch = if i % 2 == 0 { 'L' } else { 'R' };
+        let p = format!("pear{bank}[{}]", 2 * i);
+        let s = format!("pear{bank}[{}]", 2 * i + 1);
+        let sample = format!("bass{ch}");
+        span(
+            name,
+            source,
+            &format!("{p} = {sample} = "),
+            &format!("{s} = slew;"),
+            &format!("{sample}=timedPear({sample},{frequency},getSampleRate(),{p},{s});"),
+        )?;
+    }
+    Ok(())
+}
+
+fn hull(name: &str, source: &mut String) -> io::Result<()> {
+    let split = name == "Hull2";
+    if split {
+        replace(
+            name,
+            source,
+            "x = 0;\n\t\twhile (x < 3)",
+            1,
+            "int x = 0;\n\t\twhile (x < 3)",
+        )?;
+        replace(
+            name,
+            source,
+            "0.125/cycleEnd",
+            1,
+            "(overallscale==1.?0.125:-expm1(log1p(-0.125)/overallscale))",
+        )?;
+    }
+    let var = if split { "midSample" } else { "bass" };
+    let end = "while (x < hullp+40+limit) {";
+    let start = unique_offset(name, source, "hullp--;")?;
+    let last = unique_offset(name, source, end)?;
+    if last <= start {
+        return Err(source_changed(name, end));
+    }
+    source.replace_range(start..last, "");
+    blocks(name, source, end, 1, |_, body| {
+        check_occurrences(name, body, "0.125 * divisor", 2)?;
+        Ok(format!(
+            "static TimedHistory hullStages[3][2];
+            double {var}L=inputSampleL, {var}R=inputSampleR;
+            for(auto &stage:hullStages){{
+                {var}L=stage[0].hull({var}L,overallscale);
+                {var}R=stage[1].hull({var}R,overallscale);
+            }}"
+        ))
+    })
+}
+
+fn treble(name: &str, source: &mut String) -> io::Result<()> {
+    blocks(
+        name,
+        source,
+        "if (overallscale > 1.1) {",
+        2,
+        |index, body| {
+            let mut code = String::new();
+            for bank in if index == 0 { "AB" } else { "C" }.chars() {
+                let weight = if bank == 'B' {
+                    "(overallscale-2.)*0.5"
+                } else {
+                    "overallscale-1."
+                };
+                for ch in ["L", "R"] {
+                    let x = format!("treble{ch}");
+                    let prev = format!("avg{bank}{ch}");
+                    check_occurrences(name, body, &format!("{prev} = {x};"), 1)?;
+                    write!(
+                        code,
+                        "{{double blend=std::clamp({weight},0.,1.);
+                    avg=({x}+{prev})*0.5; {prev}={x};
+                    {x}=avg*blend+{x}*(1.-blend);}}"
+                    )
+                    .expect("write to string");
+                }
+            }
+            Ok(code)
+        },
+    )
+}
+
+fn bass(name: &str, source: &mut String) -> io::Result<()> {
+    let (trim, banks) = match name {
+        "ConsoleMCBuss" => ("0.001", "ABCD"),
+        "ConsoleMCChannel" => ("0.0046999", "AB"),
+        "SubTight" => ("pow((A*0.3)+(pow(B,2)*0.2),subStages)", "x"),
+        _ => ("0.0011", "ABC"),
+    };
+    let interval = if name == "SubTight" {
+        "/overallscale"
+    } else {
+        " / overallscale"
+    };
+    replace(
+        name,
+        source,
+        &format!("double subTrim = {trim}{interval};"),
+        1,
+        &format!("double subTrim = {trim};"),
+    )?;
+    for bank in banks.chars() {
+        for ch in ["L", "R"] {
+            let state = if bank == 'x' {
+                format!("sub{ch}[x]")
+            } else {
+                format!("sub{bank}{ch}")
+            };
+            let x = format!("subSample{ch}");
+            span(
+                name,
+                source,
+                &format!("{x} = ({state}+(sin({state}-{x})*scale))"),
+                &format!("{state} = {x}*scale;"),
+                &format!("{x}=timedBass({x},scale,overallscale,{state});"),
+            )?;
+        }
+    }
+    Ok(())
+}

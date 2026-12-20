@@ -72,7 +72,7 @@ impl Channel {
     fn process(
         &mut self,
         mut input: f64,
-        frequencies: [f64; 3],
+        frequencies: [airwindows_dsp::pear::Tuning; 3],
         levels: [f64; 4],
         out: f64,
     ) -> f64 {
@@ -81,7 +81,7 @@ impl Channel {
             let mut sum = 0.0;
             for ((pole, freq), level) in stage.iter_mut().zip(frequencies).zip(levels) {
                 let previous = low;
-                low = pole.process(previous, freq);
+                low = freq.apply(pole, previous);
                 sum += shape(previous - low, level);
             }
             input = sum + shape(low, levels[3]);

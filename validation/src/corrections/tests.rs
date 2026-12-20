@@ -584,7 +584,10 @@ fn hold_preserves_the_original_ramp_and_requires_both_precisions() {
 fn mono_tape_keeps_the_drive_before_emphasis() {
     let drive = "inputSampleL *= inputGain;";
     let head = "hdbA[hdb_freq] = hz;\nhdbB[hdb_b2] = (1.0 - K / hdbB[hdb_reso] + K * K) * norm;";
-    let original = format!("{head}\n{drive}\n//begin Left\n\t\t{drive}");
+    let windows = ["avg","post"].map(|bank|format!("if (slewsing > 31) {{}} if (slewsing > 15) {{}} if (slewsing > 7) {{}} if (slewsing > 3) {{}} if (slewsing > 1) {{{bank}2L[avgPos%2] = darkSampleL;}}")).join("\n");
+    let original = format!(
+        "{windows}\nfabs(lastDarkL-inputSampleL)*0.12*overallscale\n{head}\n{drive}\n//begin Left\n\t\t{drive}"
+    );
     let mut corrected = original.clone();
     correct_au("ToTape9Mono", &mut corrected).expect("duplicate gain");
     assert!(corrected.ends_with(&format!("{drive}\n//begin Left")));
@@ -1206,4 +1209,22 @@ fn acceleration_retunes_both_channels_in_both_precisions() {
     assert_eq!(source.matches("retune(0, biquadA[5]").count(), 2);
     let mut broken = paths(name, block, &block.replace("biquadA[9]", "biquadA[8]"));
     assert!(apply_corrections(name, &mut broken).is_err());
+}
+
+#[test]
+fn curvature_checks_every_clock_branch_before_replacing_a_method() {
+    let row = |step| {
+        format!("if (cycleEnd == {step}) {{softL[0] = inputSampleL; softR[0] = inputSampleR;}}")
+    };
+    let method = [4, 2, 1].map(row).join("\n");
+    let mut both = paths("Hype", &method, &method);
+    apply_corrections("Hype", &mut both).expect("both methods have all three clocks");
+    assert_eq!(both.matches("curveR.read(").count(), 2);
+    for step in [1, 2, 4] {
+        let incomplete = method.replace(&row(step), "");
+        let original = paths("Hype", &method, &incomplete);
+        let mut edited = original.clone();
+        assert!(apply_corrections("Hype", &mut edited).is_err());
+        assert_eq!(edited, original);
+    }
 }

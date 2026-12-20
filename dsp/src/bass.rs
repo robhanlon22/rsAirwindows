@@ -92,13 +92,57 @@ impl Subsonic {
 /// Each stage inverts the lowest frequencies. The caller chooses polarity
 /// and gain for the bass path before mixing it with the original signal.
 #[inline]
-pub fn extract(mut sample: f64, stages: &mut [f64]) -> f64 {
+pub fn extract(sample: f64, stages: &mut [f64]) -> f64 {
+    extract_at(sample, stages, 0.)
+}
+
+/// Substitute an all-pass delay for one design sample in the bass
+/// feedback path. Its direct term feeds the sine, so solve for the
+/// delayed sample before updating either state or output. For q <= 0
+/// and 0 < g <= 1 the derivative is bounded below by one.
+#[inline]
+fn delayed(input: f64, memory: f64, gain: f64, warp: f64) -> f64 {
+    if warp == 0. {
+        return memory;
+    }
+    let a = 1. - warp * gain;
+    let b = warp * gain * gain;
+    // Start at the small-signal solution. A fixed iteration bound
+    // keeps work predictable even for large finite input faults.
+    let mut state = (memory - b * input) / (a - b);
+    let d = state - input;
+    if d.abs() < 0.02 {
+        // One Newton step about the linear solution. The first omitted
+        // term in sin(d) is below 3e-16 throughout this interval.
+        let d2 = d * d;
+        let residual = b * d * d2 * (d2 / 120. - 1. / 6.);
+        return state + residual / (a - b * (1. - 0.5 * d2));
+    }
+    if d.abs() > 1. {
+        // The sine term is bounded even for a full-scale float fault.
+        state = memory / a;
+    }
+    for _ in 0..5 {
+        let error = state - input;
+        let (s, c) = error.sin_cos();
+        let change = (a * state - memory - b * s) / (a - b * c);
+        state -= change;
+        if change.abs() < 1e-13 {
+            break;
+        }
+    }
+    state
+}
+
+#[inline]
+pub fn extract_at(mut sample: f64, stages: &mut [f64], warp: f64) -> f64 {
     for state in stages {
         // A large return must not turn the stored state into a growing
         // feedback loop. A zero trim can leave it decaying without dither.
         let gain = (0.5 + (sample * 0.5).abs()).min(1.0);
-        sample = *state + (*state - sample).sin() * gain;
-        let next = sample * gain;
+        let previous = delayed(sample, *state, gain, warp);
+        sample = previous + (previous - sample).sin() * gain;
+        let next = sample * gain - warp * previous;
         // Reserve 16 exponent bits for a depth change in SubTight.
         // A float-sized floor would also change the dither on quiet tails.
         *state = if next.abs() < f64::MIN_POSITIVE * 65536.0 {
@@ -108,6 +152,10 @@ pub fn extract(mut sample: f64, stages: &mut [f64]) -> f64 {
         };
     }
     sample.clamp(-0.25, 0.25)
+}
+
+pub fn warp(scale: f64) -> f64 {
+    (1. - scale) / (1. + scale)
 }
 
 /// Fixed stereo cascade with the 24 dB boost used by ConsoleLA, ConsoleMC
@@ -126,6 +174,17 @@ impl<const N: usize> Filter<N> {
     pub fn process(&mut self, input: [f64; 2], trim: f64) -> [f64; 2] {
         std::array::from_fn(|i| extract(input[i] * trim, &mut self.0[i]) * 16.)
     }
+    #[inline]
+    pub fn at_rate(&mut self, input: [f64; 2], trim: f64, warp: f64) -> [f64; 2] {
+        std::array::from_fn(|i| extract_at(input[i] * trim, &mut self.0[i], warp) * 16.)
+    }
+
+    #[inline]
+    pub fn subtract_at(&mut self, input: [f64; 2], trim: f64, warp: f64) -> [f64; 2] {
+        let sub = self.at_rate(input, trim, warp);
+        std::array::from_fn(|i| input[i] - sub[i])
+    }
+
     #[inline]
     pub fn subtract(&mut self, input: [f64; 2], trim: f64) -> [f64; 2] {
         let sub = self.process(input, trim);

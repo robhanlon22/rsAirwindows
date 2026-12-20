@@ -1,6 +1,6 @@
 //! Console8 input, transient shaping and ultrasonic filtering.
 
-use crate::{Kernel, Precision, biquad, clip, noise};
+use crate::{Kernel, Precision, biquad, clip, delay::FractionalTap, noise};
 use std::marker::PhantomData;
 
 type Frame = [f64; 2];
@@ -65,7 +65,7 @@ pub struct Input {
     left: Channel,
     right: Channel,
     high_pass: f64,
-    stride: usize,
+    stride: [FractionalTap; 2],
     filter: Ultrasonic,
 }
 
@@ -123,34 +123,22 @@ impl Channel {
     }
 }
 
-pub fn stride(rate: f64) -> usize {
-    // The original maps three samples per interval up to four.
-    match crate::math::scale(rate) as usize {
-        0 | 1 => 4,
-        2 => 2,
-        _ => 1,
-    }
+pub fn stride(rate: f64) -> [FractionalTap; 2] {
+    let scale = crate::math::scale(rate);
+    [FractionalTap::new(scale), FractionalTap::new(2. * scale)]
 }
 
 #[derive(Debug, Default)]
 pub struct Curvature {
-    history: [f64; 9],
+    history: [f64; 11],
 }
 
 impl Curvature {
     #[inline]
-    pub fn shape(&mut self, input: f64, stride: usize, response: Response) -> f64 {
-        // Keep one timeline. A rate change selects different ages without
-        // bringing back samples from the last block at that rate.
-        self.history.copy_within(..8, 1);
+    pub fn shape(&mut self, input: f64, stride: [FractionalTap; 2], response: Response) -> f64 {
+        self.history.copy_within(..10, 1);
         self.history[0] = input;
-        let interval = match stride {
-            1 => 4,
-            2 => 2,
-            _ => 1,
-        };
-        let middle = self.history[interval];
-        let oldest = self.history[interval * 2];
+        let [middle, oldest] = stride.map(|tap| tap.read(|age| self.history[age]));
         let curvature = input - middle - (middle - oldest);
         let (threshold, weight) = match response {
             Response::Channel => (0.91416342, 0.08583658),
@@ -250,10 +238,10 @@ mod tests {
             .enumerate()
         {
             let y = filter.shape(i as f64, stride(rate), Response::Hype);
-            if i >= 8 {
-                let age = 8 / stride(rate);
+            if i >= 10 {
+                let age = 2. * rate / 44100.;
                 // With a linear ramp the second difference is zero.
-                assert_eq!(y, (i - age) as f64);
+                assert!((y - (i as f64 - age)).abs() < 1e-12);
             }
         }
     }
@@ -261,10 +249,10 @@ mod tests {
     #[test]
     fn hype_emphasizes_curvature_while_the_standard_input_softens_peaks() {
         let mut channel = Curvature::default();
-        assert_eq!(channel.shape(1.0, 4, Response::Channel), 0.0);
+        assert_eq!(channel.shape(1.0, stride(44100.), Response::Channel), 0.0);
         let mut hype = Curvature::default();
         assert_eq!(
-            hype.shape(1.0, 4, Response::Hype),
+            hype.shape(1.0, stride(44100.), Response::Hype),
             1.0_f64.sin() * 0.61803398
         );
     }

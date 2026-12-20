@@ -15,7 +15,7 @@ use crate::{
 struct TapeChannel {
     before: Averages,
     after: Averages,
-    last: f64,
+    last: Averages,
     delay: Box<Discontinuity<256>>,
 }
 
@@ -23,18 +23,17 @@ impl TapeChannel {
     fn reset(&mut self) {
         self.before = Averages::default();
         self.after = Averages::default();
-        self.last = 0.0;
+        self.last = Averages::default();
         self.delay.reset();
     }
 
     #[inline(always)]
     fn process(&mut self, input: f64, window: AverageWindow, settings: &TapeSettings) -> f64 {
         let dark = self.before.process(input, window);
-        let slew = ((self.last - input).abs() * 0.12 * settings.scale).min(1.0);
+        let slew = ((self.last.delay(dark, window) - input).abs() * 0.12).min(1.0);
         // The original expression can exceed unity and intentionally
         // blends past the moving average on large transients.
         let wet = 1.0 - (1.0 - slew - slew);
-        self.last = dark;
         let mixed = input * (1.0 - wet) + dark * wet;
         let drive = settings.discontinuity;
         let delayed = self.delay.process_scaled(mixed * drive, drive) / drive;
@@ -56,7 +55,6 @@ fn trim_index(trim: f64) -> usize {
 pub struct TapeSettings {
     trim: f64,
     enabled: bool,
-    scale: f64,
     discontinuity: f64,
 }
 
@@ -72,7 +70,6 @@ impl TapeSettings {
         Self {
             trim: (more * 2.0 + 1.0) * gain,
             enabled: more != 0.0,
-            scale,
             discontinuity: ((more * 0.42).powf(3.0) * scale).max(1e-05),
         }
     }
@@ -106,22 +103,13 @@ impl Tape {
     ) -> TapeSettings {
         let settings = TapeSettings::new(trim, more, scale);
         let expired = self.idle.retire(settings.enabled, frames, quiet);
-        // Each quiet side can expire in a different host block.
-        // Only the shared return from sustained bypass restarts the clock.
-        if settings.enabled && expired == [true; 2] {
-            self.window = AverageWindow::default();
-        }
         for (channel, clear) in self.channels.iter_mut().zip(expired) {
             if clear {
                 channel.reset();
             }
         }
         if settings.enabled {
-            let banks = self
-                .channels
-                .iter_mut()
-                .flat_map(|ch| [&mut ch.before, &mut ch.after]);
-            self.window.prepare(scale, banks);
+            self.window = AverageWindow::new(scale);
         }
         settings
     }
@@ -132,7 +120,7 @@ impl Tape {
         if !settings.enabled {
             return frame;
         }
-        let window = self.window.advance();
+        let window = self.window;
         std::array::from_fn(|i| self.channels[i].process(frame[i], window, settings))
     }
 }

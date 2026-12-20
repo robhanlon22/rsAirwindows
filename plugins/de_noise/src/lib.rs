@@ -21,7 +21,7 @@ impl Default for Channel {
 }
 struct Settings {
     thresholds: [f64; 6],
-    frequencies: [f64; 5],
+    frequencies: [pear::Tuning; 5],
     steps: [f64; 6],
 }
 impl Channel {
@@ -33,7 +33,7 @@ impl Channel {
             let mut bands = [0.0; 6];
             for (i, (pole, freq)) in poles.iter_mut().zip(s.frequencies).enumerate() {
                 let previous = low;
-                low = pole.process(low, freq);
+                low = freq.apply(pole, low);
                 bands[i] = previous - low;
             }
             bands[5] = low;
@@ -83,7 +83,7 @@ impl Kernel<8> for State {
                 if i == 0 {
                     speed
                 } else {
-                    speed * frequencies[i - 1]
+                    speed * frequencies[i - 1].frequency
                 }
             }),
         };

@@ -73,7 +73,7 @@ Both Mac adapters already reset on a sample-rate change. A [direct Rust test](va
 
 - BussColors4, PeaksOnly, Pop and PodcastDeluxe now write continuously into fixed histories. A rate change selects the new tap ages.
 - Sweeten, Distortion and ConsoleMCChannel retire the averaging stages skipped by the current rate. MidBump and the ConsoleR equalizer keep the preceding input available to the interpolator.
-- Hype and the Console8 input stages select the required sample spacing from eight consecutive frames.
+- Hype and the Console8 input stages read two fractional lags from the most recent eleven frames.
 
 ### Processing time
 
@@ -352,9 +352,23 @@ Use the [direct Rust checks](validation/src/checks/tape.rs) to change the rate w
 | ConsoleHChannel and ConsoleX2Channel | 0.299728 | < 3e−7 |
 | ConsoleHBuss and ConsoleX2Buss | 0.033552 | < 1e−7 |
 
-The [averages](dsp/src/tape/averages.rs) add a four-sample stage at 88.2 kHz and an eight-sample stage at 176.4 kHz. Each newly active stage extends the latest input to the widest running window. Test constant inputs and silence at every cursor position. Repeat the kernel test at 192 → 96 → 192 and 96 → 44.1 → 96 kHz in both precisions. AU and VST3 require reinitialization for a rate change.
+The old averages added a four-sample stage at 88.2 kHz and an eight-sample stage at 176.4 kHz. The previous history fix extended the last input when a longer window switched on. Its 20,736 fixed-setting VST3 renders matched the build before that fix. In 0.2.0 the [averages](dsp/src/tape/averages.rs) use a single continuous recording. The lag between the two samples and the timing of the transient detector both follow the 44.1 kHz design. Repeat the kernel test at 192 → 96 → 192 and 96 → 44.1 → 96 kHz in both precisions. AU and VST3 require reinitialization for a rate change.
 
-All 20,736 fixed-setting VST3 renders of the thirteen processors matched the previous version. Each render used 8,192 stereo frames at one of six rates from 44.1 to 192 kHz with single or double precision. Inputs included offset impulses, two tones, overload followed by silence and a continuous ±1e−12 signal.
+### Console, crossover and resonance timing
+
+For the [neighboring-rate tests](validation/host/tests/native/rates.rs), sum five sines at 50, 230, 1,290, 5,070 and 11,030 Hz. On the left use 0.07 peak per tone and advance the starting phase by 0.917 radians per successive tone. On the right use 0.062 peak and −0.817 radians. Render 300 ms, measure the last 100 ms and subtract the input level in dB. Repeat one hertz below and at each former change of spacing in both precisions. At 88,199 and 88,200 Hz Hype and the Console8 inputs now follow the same curvature curve. An impulse train, cubic sequence and linear ramp also test all fractional taps across history wrap.
+
+At each of the six standard rates, start fresh with every continuous parameter at 0.68 and Dry/Wet fully up. Repeat with 0.32 and with the defaults. Keep menus at their factory positions. The table gives the widest left-channel level span over the three settings for each version.
+
+| Processor | Before | After | Cause |
+| --- | ---: | ---: | --- |
+| ResEQ | 16.204 dB | 0.024 dB | Tap times followed host samples while gain decreased with rate. |
+| ResEQ2 | 2.679 dB | 0.006 dB | The filter switched between integer groups of taps. |
+| Pear | 1.314 dB | 0.001 dB | The bit shift changed at a rate boundary. |
+| Pear2 | 1.105 dB | 0.027 dB | The cutoff moved with host rate. |
+| SubTight | 15.512 dB | 0.033 dB | Rate changed the input trim while the feedback timing remained fixed. |
+
+The [tap reader](dsp/src/delay/grid.rs) uses cubic interpolation without changing the direct path or adding host latency. The [Pear crossover](dsp/src/pear.rs) retunes both state variables. The [bass stage](dsp/src/bass.rs) solves the nonlinear feedback at the new rate. The [comparison code](validation/reference.hpp) stores full histories and iterates the bass feedback independently. These tests check time and level. They do not require identical waveforms across rates for nonlinear processing or filters near Nyquist.
 
 ## Feedback and detector recovery
 

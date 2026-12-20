@@ -24,7 +24,7 @@ impl Kernel<4> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
@@ -46,7 +46,8 @@ impl Kernel<4> for State {
             let [frequency, nonlinear, mix] = controls.at(step);
             for stage in stages.iter_mut() {
                 for (pole, x) in stage.iter_mut().zip(&mut frame) {
-                    *x = pole.process_nonlinear(*x, frequency, nonlinear);
+                    let cutoff = (frequency * (1. + *x * nonlinear)).abs().min(1.);
+                    *x = airwindows_dsp::pear::Tuning::new(cutoff, rate).apply(pole, *x);
                 }
             }
             let wet = mix * 2.0 - 1.0;

@@ -3,14 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, delay::History, math, noise};
+use airwindows_dsp::{Kernel, Precision, delay::FirHistory, math, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug)]
 struct State {
-    // The oldest tap is 63 strides of at most four samples.
-    history: History<[f64; 2], 256>,
+    history: FirHistory,
     taps: [f64; 64],
     frequency: f64,
     count: usize,
@@ -49,22 +48,8 @@ impl State {
         }
     }
 
-    #[inline]
-    fn convolve(&mut self, input: [f64; 2], stride: usize) -> [f64; 2] {
-        self.history.push(input);
-        let weight = [1., 0.5, 0.333, 0.25][stride - 1];
-        let mut peak = [0.; 2];
-        // Tap zero has a zero sine coefficient. Each remaining group
-        // reads its oldest sample first, moving toward the write head.
-        for (i, &tap) in self.taps[..self.count].iter().enumerate().skip(1) {
-            for offset in 0..stride {
-                let frame = self.history.at(i * stride - offset);
-                for ch in 0..2 {
-                    peak[ch] += frame[ch] * tap * weight;
-                }
-            }
-        }
-        peak
+    fn convolve(&mut self, input: [f64; 2]) -> [f64; 2] {
+        self.history.process(input, &self.taps[1..self.count])
     }
 }
 
@@ -84,13 +69,13 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let [sweep, boost] = params.map(f64::from);
-        let stride = math::scale(sample_rate).floor().clamp(1.0, 4.0) as usize;
+        self.history.prepare(math::scale(sample_rate));
         let frequency = (sweep + 0.15).powf(3.0);
         let amount = boost.powf(2.0);
         self.tune(frequency, amount);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let peak = self.convolve(input, stride);
+            let peak = self.convolve(input);
             let frame =
                 std::array::from_fn(|ch| peak[ch] * amount + input[ch] * (1.5 - amount).min(1.));
             [*l, *r] = self.noise.output(frame, precision);
@@ -103,26 +88,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_stride_reaches_the_last_group_across_wrap() {
-        for (i, weight) in [1.0, 0.5, 0.333, 0.25].into_iter().enumerate() {
-            let stride = i + 1;
+    fn every_integer_spacing_reaches_the_last_tap_across_wrap() {
+        for stride in 1..=4 {
             let mut state = State::default();
-            state.tune(0.5, 1.0);
+            state.history.prepare(stride as f64);
+            state.tune(0.5, 1.);
             assert_eq!(state.count, 64);
-            assert_eq!(state.taps[0], 0.0);
-            for _ in 0..255 {
-                state.history.push([0.0; 2]);
+            assert_eq!(state.taps[0], 0.);
+            for _ in 0..511 {
+                state.convolve([0.; 2]);
             }
-            let input = [1.0, -0.25];
-            assert_eq!(state.convolve(input, stride), [0.0; 2]);
+            let input = [1., -0.25];
+            assert_eq!(state.convolve(input), [0.; 2]);
             for age in 1..=63 * stride {
-                let tap = state.taps[age.div_ceil(stride)];
-                assert_eq!(
-                    state.convolve([0.0; 2], stride),
-                    input.map(|x| x * tap * weight)
-                );
+                let tap = if age % stride == 0 {
+                    state.taps[age / stride]
+                } else {
+                    0.
+                };
+                assert_eq!(state.convolve([0.; 2]), input.map(|x| x * tap));
             }
-            assert_eq!(state.convolve([0.0; 2], stride), [0.0; 2]);
+            assert_eq!(state.convolve([0.; 2]), [0.; 2]);
         }
     }
 }

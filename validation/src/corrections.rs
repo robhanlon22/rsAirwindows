@@ -12,6 +12,7 @@ mod desk;
 mod dub;
 mod dynamics;
 mod edits;
+mod grid;
 mod host_mix;
 mod levels;
 mod listening;
@@ -335,6 +336,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     automation::apply(name, source)?;
     stages::apply(name, source)?;
     angle::apply(name, source)?;
+    grid::apply(name, source)?;
     poles::apply(name, source)?;
     cut_fades::apply(name, source)?;
     recovery::apply(name, source)?;
@@ -500,6 +502,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
                 | "WoodenBox"
                 | "WoodenChest"
         ) || console5_servo(name)
+            || grid::applies(name)
             || desk::applies(name)
             || automation::applies(name)
             || stages::applies(name)

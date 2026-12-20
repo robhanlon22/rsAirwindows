@@ -3,7 +3,11 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise, pear::Pole, stages::StereoDepth};
+use airwindows_dsp::{
+    Kernel, Precision, noise,
+    pear::{Pole, Tuning},
+    stages::StereoDepth,
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -24,9 +28,8 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let &[bit_frequency, poles, mix] = params;
-        let octave = (math::scale(sample_rate).floor() as i32).clamp(1, 3) - 1;
-        let shift = (10.0 - f64::from(bit_frequency) * 10.0 + f64::from(octave)) as i32;
-        let frequency = 2.0_f64.powi(-shift);
+        let shift = (10.0 - f64::from(bit_frequency) * 10.0) as i32;
+        let tuning = Tuning::new(2.0_f64.powi(-shift), sample_rate);
         // The original loop runs one more stage for any fractional remainder.
         let count = (poles * 10.0).ceil() as usize;
         let wet = f64::from(mix) * 2.0 - 1.0;
@@ -38,8 +41,8 @@ impl Kernel<3> for State {
             let [dry_l, dry_r] = self.noise.input(*l, *r);
             let (mut a, mut b) = (dry_l, dry_r);
             for [left_pole, right_pole] in stages.iter_mut() {
-                a = left_pole.process(a, frequency);
-                b = right_pole.process(b, frequency);
+                a = tuning.apply(left_pole, a);
+                b = tuning.apply(right_pole, b);
             }
             [*l, *r] = self
                 .noise

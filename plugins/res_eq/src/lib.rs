@@ -51,12 +51,12 @@ impl Default for Resonances {
 }
 
 impl Resonances {
-    fn retune(&mut self, controls: [f32; 8], scale: f64) {
+    fn retune(&mut self, controls: [f32; 8]) {
         let bands = controls.map(|control| {
             let value = f64::from(control);
             Band {
                 frequency: value * value,
-                gain: (value + 0.2) / scale,
+                gain: value + 0.2,
             }
         });
         if self.bands != bands {
@@ -89,22 +89,10 @@ impl Resonances {
     }
 }
 
-type History = delay::History<[f64; 2], TAPS>;
+type History = delay::FirHistory;
 
 fn convolve(history: &mut History, input: [f64; 2], taps: &[f64; TAPS]) -> [f64; 2] {
-    // Start at the previous sample. Accumulate both slices in age
-    // order before replacing the oldest frame with the current input.
-    let (recent, older) = history.as_slices();
-    let (early, late) = taps.split_at(recent.len());
-    let [mut left, mut right] = recent[0].map(|x| x * early[0]);
-    for (frames, weights) in [(&recent[1..], &early[1..]), (older, late)] {
-        for ([l, r], &weight) in frames.iter().zip(weights) {
-            left += l * weight;
-            right += r * weight;
-        }
-    }
-    history.push(input);
-    [left / 12.0, right / 12.0]
+    history.process(input, taps).map(|x| x / 12.)
 }
 
 #[derive(Debug, Default)]
@@ -130,7 +118,8 @@ impl Kernel<9> for State {
         right: &mut [f64],
     ) {
         let [controls @ .., wet] = *params;
-        self.response.retune(controls, math::scale(rate));
+        self.history.prepare(math::scale(rate));
+        self.response.retune(controls);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let filtered = convolve(&mut self.history, dry, self.response.advance());
@@ -150,7 +139,7 @@ mod tests {
         for _ in 0..29 {
             bank.advance();
         }
-        bank.retune([0.1; 8], 1.0);
+        bank.retune([0.1; 8]);
         bank.advance();
         assert_ne!(bank.taps[0], 0.0);
         assert_ne!(bank.taps[TAPS - 1], 0.0);
@@ -177,7 +166,7 @@ mod tests {
         let mut history = History::default();
         let mut controls = [0.; 8];
         controls[0] = 0.5;
-        bank.retune(controls, 1.);
+        bank.retune(controls);
         assert_eq!(convolve(&mut history, [1., -1.], bank.advance()), [0., 0.]);
         for n in 1..=TAPS {
             let age = n as f64;
@@ -197,19 +186,19 @@ mod tests {
     fn the_last_change_wins_even_when_controls_move_on_every_frame() {
         let mut bank = Resonances::default();
         for frame in 0..100 {
-            bank.retune([frame as f32 / 100.; 8], 1.);
+            bank.retune([frame as f32 / 100.; 8]);
             bank.advance();
         }
-        bank.retune([0.75; 8], 1.);
+        bank.retune([0.75; 8]);
         for _ in 0..TAPS.div_ceil(2) {
             bank.advance();
         }
         let response = bank.taps;
         assert!(response.iter().all(|tap| *tap != 0.));
-        bank.retune([0.75; 8], 2.);
+        bank.retune([0.75; 8]);
         for _ in 0..TAPS.div_ceil(2) {
             bank.advance();
         }
-        assert_eq!(bank.taps, response.map(|x| x / 2.));
+        assert_eq!(bank.taps, response);
     }
 }

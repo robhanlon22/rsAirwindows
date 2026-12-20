@@ -6,12 +6,18 @@ use std::f64::consts::TAU;
 const RATES: [usize; 6] = [44100, 48000, 88200, 96000, 176400, 192000];
 
 fn tones(rate: usize) -> Vec<f64> {
+    multitone(rate, 0.07, 0.917)
+}
+
+fn multitone(rate: usize, level: f64, offset: f64) -> Vec<f64> {
     (0..rate * 3 / 10)
         .map(|i| {
             [50., 230., 1290., 5070., 11030.]
                 .iter()
                 .enumerate()
-                .map(|(n, hz)| 0.07 * (TAU * hz * i as f64 / rate as f64 + n as f64 * 0.917).sin())
+                .map(|(n, hz)| {
+                    level * (TAU * hz * i as f64 / rate as f64 + n as f64 * offset).sin()
+                })
                 .sum()
         })
         .collect()
@@ -458,17 +464,7 @@ fn check_response(name: &str, params: &[f32], expected: f64, tolerance: f64) {
         for process in [Vst3::process, Vst3::process_f32] {
             fx.reset();
             let mut left = input.clone();
-            let mut right: Vec<_> = (0..input.len())
-                .map(|i| {
-                    [50., 230., 1290., 5070., 11030.]
-                        .iter()
-                        .enumerate()
-                        .map(|(n, hz)| {
-                            0.062 * (TAU * hz * i as f64 / rate as f64 - n as f64 * 0.817).sin()
-                        })
-                        .sum()
-                })
-                .collect();
+            let mut right = multitone(rate, 0.062, -0.817);
             for (l, r) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
                 process(&mut fx, rate as f64, params, l, r);
             }
@@ -728,4 +724,94 @@ fn parallel_resonators_preserve_treble_and_dry_phase() {
             }
         }
     }
+}
+
+#[test]
+fn resonant_eq_and_bass_keep_their_design_gain() {
+    let mut resonances = [0.68; 9];
+    resonances[8] = 1.;
+    check_response("ResEQ", &resonances, -16.9545, 0.03);
+    check_response("ResEQ2", &[0.68; 2], 0.6189, 0.01);
+    check_response("SubTight", &[0.32; 2], 7.2597, 0.04);
+    check_response("Pear", &[0.68; 3], -2.2642, 0.01);
+    check_response("Pear2", &[0.68; 4], -1.5414, 0.03);
+    check_response("ConsoleMDChannel", &[0.68; 6], -0.0038, 0.1);
+}
+
+fn compare_neighbors(names: &[&str], boundaries: &[usize], limit: f64) {
+    for &rate in boundaries {
+        let signals = [rate - 1, rate].map(|hz| (hz, tones(hz), multitone(hz, 0.062, -0.817)));
+        for &name in names {
+            let d = find(name);
+            let mut fx = load(d);
+            let params: Vec<_> = d
+                .params
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    if d.menu_steps(i) > 0 {
+                        p.default
+                    } else if p.name == "Dry/Wet" {
+                        1.
+                    } else {
+                        0.68
+                    }
+                })
+                .collect();
+            for process in [Vst3::process, Vst3::process_f32] {
+                let [a, b] = signals.each_ref().map(|(hz, signal, side)| {
+                    fx.reset();
+                    let mut left = signal.clone();
+                    let mut right = side.clone();
+                    for (l, r) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
+                        process(&mut fx, *hz as f64, &params, l, r);
+                    }
+                    let start = left.len() - hz / 10;
+                    assert!(left.iter().chain(&right).all(|x| x.is_finite()));
+                    level(&left[start..]) - level(&signal[start..])
+                });
+                assert!((a - b).abs() < limit, "{name} at {rate} Hz, {a} to {b} dB");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_one_hz_change_does_not_switch_filter_histories() {
+    compare_neighbors(
+        &[
+            "Hype",
+            "Console8BussHype",
+            "Console8SubHype",
+            "Console8ChannelHype",
+            "Console8LiteBuss",
+            "Console8LiteChannel",
+            "Console8BussIn",
+            "Console8ChannelIn",
+            "Console8SubIn",
+            "ConsoleMCChannel",
+            "ConsoleMDChannel",
+            "ConsoleLAChannel",
+            "Hull2",
+            "ResEQ2",
+            "Pear",
+        ],
+        &[88200, 132300, 176400],
+        0.01,
+    );
+    compare_neighbors(
+        &[
+            "ConsoleHBuss",
+            "ConsoleHPre",
+            "ConsoleHChannel",
+            "ConsoleX2Pre",
+            "ConsoleX2Channel",
+            "ConsoleX2Buss",
+            "TapeHack2",
+            "ToTape9",
+            "ToTape9Mono",
+        ],
+        &[88200, 176400],
+        0.16,
+    );
 }

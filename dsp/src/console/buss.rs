@@ -291,15 +291,14 @@ impl Output {
     pub fn prepare(&mut self, pan: f64, fader: f64, scale: f64) {
         self.pan.set(pan);
         self.fader.set(fader * 2.0);
-        self.window
-            .prepare(scale, self.channels.iter_mut().map(|ch| &mut ch.averages));
+        self.window = AverageWindow::new(scale);
         self.weight = 0.0635 - scale * 0.0018436;
     }
 
     #[inline]
     pub fn process(&mut self, frame: [f64; 2], ramp: ramp::Ramp) -> [f64; 2] {
         let frame = self.pan.apply(frame, self.fader.gain(ramp) * 2.0, ramp);
-        let window = self.window.advance();
+        let window = self.window;
         std::array::from_fn(|ch| {
             let darkened = self.channels[ch].darken(frame[ch], window, self.weight);
             purest::saturate(darkened)

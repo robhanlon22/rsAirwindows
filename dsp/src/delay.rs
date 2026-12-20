@@ -1,9 +1,11 @@
 //! Multi-tap histories, sample compensation and backward-moving delay transports.
 
+mod grid;
 mod history;
 pub mod modulation;
 pub mod transport;
 
+pub use grid::{FirHistory, FractionalTap, Hull};
 pub use history::{History, Recording};
 
 use crate::{noise, ramp};

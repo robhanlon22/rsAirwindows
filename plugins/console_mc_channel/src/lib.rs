@@ -20,14 +20,14 @@ struct Treble {
 
 impl Treble {
     fn process(&mut self, input: [f64; 2], scale: f64, settings: &m::Settings) -> [f64; 2] {
-        if scale <= 1.1 {
-            return settings.treble(input);
-        }
-        let mut signal = self.first.push(input);
-        if scale > 2.1 {
-            signal = self.second.push(signal);
-        }
-        self.last.push(settings.treble(signal))
+        // Keep the ultrasonic stages current. Bring each one in
+        // progressively as more bandwidth becomes available.
+        let first = (scale - 1.).clamp(0., 1.);
+        let second = ((scale - 2.) * 0.5).clamp(0., 1.);
+        let signal = math::mix(input, self.first.push(input), first);
+        let signal = math::mix(signal, self.second.push(signal), second);
+        let signal = settings.treble(signal);
+        math::mix(signal, self.last.push(signal), first)
     }
 }
 
@@ -56,19 +56,12 @@ impl Kernel<6> for State {
         let span = ramp::Span::take(&mut self.block_tail, left.len());
         let settings = self.strip.prepare(sample_rate, params);
         let scale = math::scale(sample_rate);
-        if !left.is_empty() {
-            if scale <= 1.1 {
-                self.treble = Treble::default();
-            } else if scale <= 2.1 {
-                self.treble.second = Average::default();
-            }
-        }
-        let trim = 0.0046999 / scale;
+        let warp = bass::warp(scale);
         for (l, r, ramp) in span.frames(left, right) {
             let input = self.noise.input(*l, *r);
             let [treble, mid, bass] = self.strip.split(input, ramp, &settings);
             let treble = self.treble.process(treble, scale, &settings);
-            let bass = self.sub.subtract(bass, trim);
+            let bass = self.sub.subtract_at(bass, 0.0046999, warp);
             let output = self.strip.mix(treble, mid, bass, &settings, sample_rate);
             [*l, *r] = self.noise.output(output, precision);
         }
