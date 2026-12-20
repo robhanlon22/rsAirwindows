@@ -30,6 +30,20 @@ pub(super) const fn key(name: &str) -> [u8; 8] {
 }
 
 impl Metadata {
+    /// The Audio Component version is packed as 0xMMMMmmDD.
+    /// Host registration and packaged bundles use the same value.
+    pub const AU_VERSION: u32 = match (
+        u16::from_str_radix(env!("CARGO_PKG_VERSION_MAJOR"), 10),
+        u8::from_str_radix(env!("CARGO_PKG_VERSION_MINOR"), 10),
+        u8::from_str_radix(env!("CARGO_PKG_VERSION_PATCH"), 10),
+    ) {
+        (Ok(major), Ok(minor), Ok(patch)) => {
+            let [hi, lo] = major.to_be_bytes();
+            u32::from_be_bytes([hi, lo, minor, patch])
+        }
+        _ => panic!("workspace release does not fit an AU component version"),
+    };
+
     /// Qualified effect ID, also used as the CLAP descriptor ID.
     pub fn id(&self) -> String {
         format!("{VENDOR}.{}", self.name)

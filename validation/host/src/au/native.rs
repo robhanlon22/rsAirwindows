@@ -76,7 +76,12 @@ impl Component {
         // Successful process-local registration has no unregister API, so
         // the image must stay mapped even if later validation fails.
         let component = unsafe {
-            au::AudioComponentRegister(NonNull::from(&mut description), &name, 256, Some(factory))
+            au::AudioComponentRegister(
+                NonNull::from(&mut description),
+                &name,
+                Metadata::AU_VERSION,
+                Some(factory),
+            )
         };
         if component.is_null() {
             return Err("could not register the component in this process".into());

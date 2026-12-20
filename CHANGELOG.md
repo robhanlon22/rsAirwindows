@@ -1,5 +1,14 @@
 # rsAirwindows changelog
 
+## 0.2.0 (unreleased)
+
+Existing projects and presets keep their plug-in identifiers, control order and saved values. **Some existing sessions will sound different.** If you need to recall a mix exactly, keep a copy of the old plug-ins and render the tracks before upgrading. Listen especially to fast automation, the length of reverb tails, pitch shifts and sessions at higher sample rates.
+
+- AU, CLAP and VST3 handle scheduled edits, preset recall and bypass changes more consistently. The adapters reject invalid values before they reach the processing state.
+- Filter changes, moving delays, monitor switches and stage selections now overlap or ramp through the transition. Stepped controls still reach their selected values.
+- Corrected rate-dependent delays, modulation, filter tuning and capture timing. PitchNasty keeps the requested pitch as the read and write heads wrap. Chamber2 retains its deliberate recalled echo.
+- Fixed stale audio, incorrect channel routing, unstable feedback and recovery after large or nonfinite samples.
+
 ## 0.1.0
 
 The first release includes all 567 effects in Chris Johnson’s [upstream Mac catalog](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e). The [three fork variants](#three-new-fork-variants) bring the total to 570. The notes below cover corrections to the original processors and issues found while developing the Rust port. Upstream ports are listed under their original names.
