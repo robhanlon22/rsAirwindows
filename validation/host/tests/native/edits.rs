@@ -201,6 +201,7 @@ fn short_excursions_keep_the_live_preamp_and_capture_histories() {
         ("BussColors4", 0),
         ("BussColors4", 1),
         ("BitGlitter", 1),
+        ("Pockey2", 0),
         ("Distortion", 1),
         ("ElectroHat", 0),
         ("ElectroHat", 1),
@@ -212,6 +213,53 @@ fn short_excursions_keep_the_live_preamp_and_capture_histories() {
                     peak < 0.004 && first.max(aligned) < 0.003,
                     "{name} {index} {rate} {from} {split}: {first} {aligned} {peak}"
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn pockey2_rejects_an_isolated_period_change_at_every_capture_phase() {
+    let mut fx = load(find("Pockey2"));
+    // The two neighbors select four and three design ticks. A one-frame
+    // excursion on a capture must not rephase every later hold.
+    let base = 0.5_f32;
+    let other = base.next_down();
+    for rate in [44_100., 48_000., 96_000., 192_000.] {
+        for process in [Vst3::process, Vst3::process_f32] {
+            for warm in 640..658 {
+                let mut take = |edit, after| {
+                    fx.reset();
+                    let mut l: Vec<_> = (0..warm + 768)
+                        .map(|i| 0.4 * (std::f64::consts::TAU * 4920. * i as f64 / rate).sin())
+                        .collect();
+                    let mut r: Vec<_> = l.iter().map(|x| -x).collect();
+                    for (start, end, value) in [
+                        (0, warm, base),
+                        (warm, warm + 1, edit),
+                        (warm + 1, warm + 768, after),
+                    ] {
+                        process(
+                            &mut fx,
+                            rate,
+                            &[value, 0.66, 1.],
+                            &mut l[start..end],
+                            &mut r[start..end],
+                        );
+                    }
+                    [l, r]
+                };
+                let held = take(base, base);
+                let difference = |result: [Vec<f64>; 2]| {
+                    held.iter()
+                        .zip(&result)
+                        .flat_map(|(a, b)| a[warm + 512..].iter().zip(&b[warm + 512..]))
+                        .map(|(x, y)| (x - y).abs())
+                        .fold(0., f64::max)
+                };
+                let pulse = difference(take(other, base));
+                assert!(pulse < 1e-6, "{rate} Hz, frame {warm}: {pulse}");
+                assert!(difference(take(other, other)) > 0.1);
             }
         }
     }

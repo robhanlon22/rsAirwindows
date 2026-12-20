@@ -344,7 +344,7 @@
   "PlatinumSlew": "The limiter estimates the next change from recent changes in slope. Several stages constrain departures from that prediction.",
   "PocketVerbs": "Type changes how the delays connect. Size scales their lengths up to a maximum reached near 69%. Gating reduces the return as the input falls.",
   "Pockey": "The processor compresses sample magnitudes logarithmically, quantizes them and expands them again. At zero Resolution the quantizer uses a step size of one part in 4,096 in the compressed signal.",
-  "Pockey2": "Rate Reduction sets the time between captures in whole steps on a 44.1 kHz clock, independent of the project rate. Bit Depth sets the resolution of a logarithmic quantizer from 4 to 16 bits.",
+  "Pockey2": "Rate Reduction sets the time between captures in whole steps on a 44.1 kHz clock. The old and new rhythms overlap for 2 ms when the interval changes. Bit Depth sets the resolution of a logarithmic quantizer from 4 to 16 bits.",
   "Podcast": "Five gain stages with different response times raise quieter passages. A clipper limits peaks on the processed path.",
   "PodcastDeluxe": "All-pass delays rotate phase between compression stages. A final nonlinear stage folds back peaks that reach its limit.",
   "Point": "Two level estimates follow the signal at different speeds. Point uses their ratio to accentuate or soften attacks. Reaction Speed changes the time scales.",

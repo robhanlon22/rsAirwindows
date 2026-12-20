@@ -6,7 +6,7 @@ use std::{fmt::Write, io};
 pub(super) fn applies(name: &str) -> bool {
     matches!(
         name,
-        "BitGlitter" | "ElectroHat" | "BezEQ" | "BezEQ2" | "BezEQ3" | "BezEQ4"
+        "Pockey2" | "BitGlitter" | "ElectroHat" | "BezEQ" | "BezEQ2" | "BezEQ3" | "BezEQ4"
     )
 }
 
@@ -14,6 +14,19 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     let (begin, end, before, after) = match name {
         "BezEQ" | "BezEQ2" => return shelving(name, source),
         "BezEQ3" | "BezEQ4" => return four_bands(name, source),
+        "Pockey2" => (
+            "if (position < 1)",
+            "if (wet !=1.0)",
+            r"static CapturePair<int,std::array<double,5>> heads;
+            auto samples=heads.render(std::max(1,freq),getSampleRate(),[&](int freq,auto &state){
+                auto& [position,heldSampleL,heldSampleR,previousHeldL,previousHeldR]=state;
+                double inputSampleL=shapedL,inputSampleR=shapedR;
+            ",
+            r"return std::array<double,2>{inputSampleL,inputSampleR};
+            });
+            inputSampleL=samples[0]; inputSampleR=samples[1];
+            ",
+        ),
         "BitGlitter" => (
             "ataDrySampleL = inputSampleL;",
             "if (wet < 1.0)",
