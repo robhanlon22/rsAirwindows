@@ -83,8 +83,8 @@ impl Kernel<2> for State {
     ) {
         let scale = math::scale(rate);
         let [speed, depth] = params.map(f64::from);
-        self.speed.set(speed.powf(4.0));
-        self.depth.set(depth);
+        self.speed.set_at(speed.powf(4.0), rate);
+        self.depth.set_at(depth, rate);
         for (l, r) in left.iter_mut().zip(right) {
             let modulation = self.advance(scale);
             let frame = self.noise.input(*l, *r).map(|x| modulation.apply(x));

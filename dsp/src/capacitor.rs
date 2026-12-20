@@ -15,11 +15,9 @@ struct Pair {
 }
 
 impl Pair {
-    fn process(&mut self, mut sample: f64, low: f64, high: f64) -> f64 {
-        self.highpass = math::one_pole(self.highpass, sample, high);
-        sample -= self.highpass;
-        self.lowpass = math::one_pole(self.lowpass, sample, low);
-        self.lowpass
+    fn process(&mut self, mut sample: f64, low: math::Lowpass, high: math::Lowpass) -> f64 {
+        sample -= high.process(&mut self.highpass, sample);
+        low.process(&mut self.lowpass, sample)
     }
 }
 
@@ -39,11 +37,23 @@ impl Bank {
     }
 
     pub fn process(&mut self, input: [f64; 2], low: [f64; 2], high: [f64; 2]) -> [f64; 2] {
+        self.process_at(input, low, high, 44100.)
+    }
+
+    pub fn process_at(
+        &mut self,
+        input: [f64; 2],
+        low: [f64; 2],
+        high: [f64; 2],
+        rate: f64,
+    ) -> [f64; 2] {
         let stages = self.rotation.advance();
         std::array::from_fn(|ch| {
             let mut sample = input[ch];
+            let low = math::Lowpass::new(low[ch], rate);
+            let high = math::Lowpass::new(high[ch], rate);
             for i in stages {
-                sample = self.channels[ch][i].process(sample, low[ch], high[ch]);
+                sample = self.channels[ch][i].process(sample, low, high);
             }
             sample
         })
@@ -59,9 +69,12 @@ pub struct Controls {
 
 impl Controls {
     pub fn set(&mut self, low: f64, high: f64, wet: f64) {
-        self.lowpass.set(low.powf(2.));
-        self.highpass.set(high.powf(2.));
-        self.wet.set(wet);
+        self.set_at(low, high, wet, 44100.);
+    }
+    pub fn set_at(&mut self, low: f64, high: f64, wet: f64, rate: f64) {
+        self.lowpass.set_at(low.powf(2.), rate);
+        self.highpass.set_at(high.powf(2.), rate);
+        self.wet.set_at(wet, rate);
     }
     #[inline]
     pub fn advance(&mut self) -> [f64; 3] {

@@ -865,7 +865,15 @@ fn intermittent_strip_filters_release_stale_audio() {
         for label in ["Bass", "Treble", "Mid", cuts[0], cuts[1]] {
             let mut active = bypass.clone();
             active[index(label)] = if cuts.contains(&label) { 0.1 } else { 1. };
-            quiet_returns(name, 44_100., &active, &bypass, 1024, 2e-6..2e-4);
+            // The third cut pulse is now the first frame of a 2 ms
+            // fade. At 44.1 kHz the independent C++ pulses measure
+            // 4.05e-7, 4.19e-7, or just the input noise floor.
+            let third = match (name, label) {
+                ("CStrip2", "Lowpass") | ("CStrip" | "EQ", "Highpass") => 3.9e-7..4.4e-7,
+                (_, "Lowpass" | "Highpass") => 0.0..6e-8,
+                _ => 2e-6..2e-4,
+            };
+            quiet_returns(name, 44_100., &active, &bypass, 1024, third);
         }
     }
 }

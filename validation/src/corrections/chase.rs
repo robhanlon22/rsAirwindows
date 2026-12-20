@@ -53,7 +53,9 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         // value from the first sample without disturbing the original loop.
         let replacement = format!(
             "if (chaseReady && {previous} != {target}) controlWeights[{i}] = {formula};
-             double {speed} = controlWeights[{i}];"
+             double {speed} = controlWeights[{i}];
+             if ({speed}>0. && getSampleRate()!=44100.)
+                 {speed}=1./expm1(log1p(1./{speed})*(44100./getSampleRate()));"
         );
         source.replace_range(before..before + marker.len(), &replacement);
         check_occurrences(name, source, &format!("({amount}*{speed})"), 1)?;

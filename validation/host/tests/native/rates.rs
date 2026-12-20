@@ -48,3 +48,78 @@ fn angle_poles_hold_their_passband_and_depth() {
         }
     }
 }
+
+#[test]
+fn speaker_tail_rings_then_decays_in_the_same_time() {
+    let mut fx = load(find("Cabs2"));
+    for rate in RATES {
+        for process in [Vst3::process, Vst3::process_f32] {
+            fx.reset();
+            let mut previous = 0;
+            let mut peak = 0f64;
+            for (ms, setting, level) in [
+                (40, 0.9, 0.5),
+                (54, 0.01, 0.5),
+                (135, 0.01, 0.),
+                (140, 0.01, 0.),
+                (205, 0.01, 0.),
+                (210, 0.01, 0.),
+            ] {
+                let end = rate * ms / 1000;
+                let mut left = vec![level; end - previous];
+                let mut right = left.clone();
+                for (l, r) in left.chunks_mut(256).zip(right.chunks_mut(256)) {
+                    process(&mut fx, rate as f64, &[setting, 0.], l, r);
+                }
+                if ms == 140 || ms == 210 {
+                    peak = left.into_iter().map(f64::abs).fold(0., f64::max);
+                    if ms == 140 {
+                        assert!(
+                            (0.099..0.104).contains(&peak),
+                            "{rate} Hz shortened the tail to {peak}"
+                        );
+                    }
+                }
+                previous = end;
+            }
+            assert!(peak < 0.00003, "{rate} Hz held {peak}");
+        }
+    }
+}
+
+#[test]
+fn capacitor_banks_keep_their_230_hz_response() {
+    for (name, low) in [
+        ("Capacitor", 0),
+        ("Capacitor2", 0),
+        ("CStrip2", 5),
+        ("VoiceTrick", 0),
+    ] {
+        let d = find(name);
+        let mut params: Vec<_> = d.params.iter().map(|p| p.default).collect();
+        params[low] = 0.32;
+        if name != "VoiceTrick" {
+            params[low + 1] = 0.32;
+        }
+        let mut fx = load(d);
+        for process in [Vst3::process, Vst3::process_f32] {
+            let mut reference = None;
+            for rate in RATES {
+                fx.reset();
+                let mut left: Vec<_> = (0..rate / 5)
+                    .map(|i| 0.0625 * (TAU * 230. * i as f64 / rate as f64).sin())
+                    .collect();
+                let mut right = left.clone();
+                for (l, r) in left.chunks_mut(513).zip(right.chunks_mut(513)) {
+                    process(&mut fx, rate as f64, &params, l, r);
+                }
+                let db = level(&left[rate / 10..]);
+                let expected = *reference.get_or_insert(db);
+                assert!(
+                    (db - expected).abs() < 0.01 && db > -65.,
+                    "{name} at {rate} Hz gave {db} dB vs {expected}"
+                );
+            }
+        }
+    }
+}

@@ -189,3 +189,24 @@ fn speaker_cuts_leave_bypass_continuously() {
         }
     }
 }
+
+#[test]
+fn channel_strip_cuts_ramp_past_the_engage_threshold() {
+    for stride in [1, 32] {
+        for name in ["EQ", "CStrip"] {
+            adjacent(
+                name,
+                6,
+                stride,
+                if stride == 1 { 2046 } else { 2048 },
+                0.0025237722,
+                0.01,
+            );
+            compare(name, 3, stride, 1024, [1023. / 1024., 1.], 0, 0.01);
+        }
+        for (name, id) in [("CStrip2", 6), ("Density3", 1)] {
+            compare(name, id, stride, 2048, [0., 1. / 1024.], 0, 0.01);
+            adjacent(name, id, stride, 2048, 0., 0.01);
+        }
+    }
+}

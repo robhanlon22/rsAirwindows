@@ -38,9 +38,13 @@ fn offset_after_move(d: &Metadata, index: usize, highpass: bool, single: bool, t
         [0.; 256]
     };
     let mut peak = 0.0f64;
-    // Load the filter, lower the cutoff, wait for the controls to
-    // settle, then measure complete cycles of the test tone.
-    for block in 0..104 {
+    // At 1% the thirteen-pole low-pass now rings for the same time
+    // as at 44.1 kHz. Give it 160 ms, then measure four whole blocks.
+    // A one-pole ConsoleX3 legitimately passes some 3 kHz. Compare
+    // against the very same tone without the earlier DC input.
+    let settle = if highpass { 100 } else { 160 };
+    let mut reference = (!highpass && tone).then(|| load(d));
+    for block in 0..settle + 4 {
         params[index] = match (highpass, block < 32) {
             (true, true) => 0.8,
             (true, false) => 0.001,
@@ -48,8 +52,23 @@ fn offset_after_move(d: &Metadata, index: usize, highpass: bool, single: bool, t
             (false, false) => 0.01,
         };
         let input = if block < 40 { [0.5; 256] } else { signal };
-        let frame = render(&mut p, single, 192_000., &params, input);
-        if block < 100 {
+        let mut frame = render(&mut p, single, 192_000., &params, input);
+        if let Some(reference) = reference.as_mut() {
+            let baseline = render(
+                reference,
+                single,
+                192_000.,
+                &params,
+                if block < 40 { [0.; 256] } else { signal },
+            );
+            for (sample, control) in frame.iter_mut().flatten().zip(baseline.iter().flatten()) {
+                if block >= settle {
+                    assert!(control.abs() < 0.002, "{} stopped attenuating", d.name);
+                }
+                *sample -= control;
+            }
+        }
+        if block < settle {
             continue;
         }
         for samples in frame {

@@ -8,6 +8,7 @@
 #include <cstring>
 #include <climits>
 #include <limits>
+#include <initializer_list>
 #include <math.h>
 #include <memory>
 #include <set>
@@ -50,6 +51,40 @@ struct AngleDelays {
         if (q == 0.) return;
         slope += q*(slope-previousSlope);
         position += q*(position-previousPosition);
+    }
+};
+
+// Feed an all-pass delay into the original single-pole assignments.
+// The next statement consumes the output before we update the delay.
+struct PoleDelay {
+    double& state;
+    double saved, q;
+    PoleDelay(double& state, double input, double amount, double rate)
+        : state(state), q((44100.-rate)/(44100.+rate)) {
+        if (amount < 0.00002) {
+            double d = 1.-amount/0.00002;
+            state = fabs(state)<1.e-30 ? 0. : state*(1.-d*d/128.);
+        }
+        saved = state;
+        if (1.-amount == 1.) q = 0.;
+        state += q*amount*(input-state)/(1.-q*(1.-amount));
+    }
+    ~PoleDelay() { state += q*(state-saved); }
+};
+
+struct StripIdle {
+    int silence=0, missed=0, idle=0;
+    void advance(bool active, double input, std::initializer_list<double*> poles) {
+        if (fabs(input) >= 1.18e-23) silence = 0;
+        else if (silence<=2048) ++silence;
+        if (!active) {
+            if (idle < 2048) ++idle;
+            if (silence > 2048 && missed < 2048) ++missed;
+        } else if (idle) {
+            double gain = idle>=2048 ? 0. : pow(127./128.,missed);
+            for (auto p : poles) *p *= gain;
+            missed = idle = 0;
+        }
     }
 };
 

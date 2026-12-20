@@ -17,6 +17,7 @@ mod levels;
 mod listening;
 mod modulation;
 mod nonlinear_space;
+mod poles;
 mod precision;
 mod quantization;
 mod recovery;
@@ -331,6 +332,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     automation::apply(name, source)?;
     stages::apply(name, source)?;
     angle::apply(name, source)?;
+    poles::apply(name, source)?;
     cut_fades::apply(name, source)?;
     recovery::apply(name, source)?;
     quantization::apply(name, source)
@@ -479,6 +481,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
             || automation::applies(name)
             || stages::applies(name)
             || cut_fades::applies(name)
+            || poles::applies(name)
             || dynamics::applies(name)
             || recovery::applies(name)
             || listening::applies(name)

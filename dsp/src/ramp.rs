@@ -192,16 +192,33 @@ pub struct Chase {
     current: f64,
     target: f64,
     weight: f64,
+    base_weight: f64,
+    rate: f64,
     initialized: bool,
 }
 
 impl Chase {
     pub fn set(&mut self, target: f64) {
+        self.set_at(target, 44100.);
+    }
+
+    pub fn set_at(&mut self, target: f64, rate: f64) {
         if !self.initialized {
             self.initialized = true;
             self.current = target;
         } else if target != self.target {
-            self.weight = 300. / ((self.target - target).abs() + 1.);
+            self.base_weight = 300. / ((self.target - target).abs() + 1.);
+        }
+        if self.target != target || rate != self.rate {
+            self.rate = rate;
+            let weight = self.base_weight;
+            // With constant controls the remaining error decays by
+            // weight/(weight+1) per sample. Match that decay in seconds.
+            self.weight = if weight == 0. || rate == 44100. {
+                weight
+            } else {
+                (weight.recip().ln_1p() * (44100. / rate)).exp_m1().recip()
+            };
         }
         self.target = target;
     }
@@ -366,6 +383,39 @@ impl<const N: usize> Controls<N> {
     }
 }
 
+/// Fade an entire stage at its bypass boundary. During the outgoing
+/// transition keep the last audible coefficients, even if the knob
+/// has moved past the filter's working range.
+#[derive(Debug, Default)]
+pub struct Switched<const N: usize> {
+    controls: Controls<N>,
+    fade: Switch,
+}
+
+impl<const N: usize> Switched<N> {
+    pub fn audible(&self) -> bool {
+        self.fade.0.is_some_and(|level| level > 0.)
+    }
+
+    #[inline]
+    pub fn advance(&mut self, target: Option<[f64; N]>, rate: f64) -> Option<([f64; N], f64)> {
+        let active = self.audible();
+        let wet = self.fade.advance(target.is_some(), rate);
+        if wet == 0. {
+            if active {
+                self.controls = Controls::default();
+            }
+            return None;
+        }
+        let values = if let Some(values) = target {
+            self.controls.follow(values, rate)
+        } else {
+            std::array::from_fn(|i| self.controls.0[i].current().unwrap_or_default())
+        };
+        Some((values, wet))
+    }
+}
+
 /// Ramps span block boundaries. Repeated values must not restart them.
 #[derive(Debug, Default)]
 pub struct Smoother {
@@ -491,6 +541,25 @@ mod tests {
             let [clock, mix] = block.at_or_hold(frame);
             assert_eq!(clock, step);
             assert_eq!(mix, frame.between(0., 1.));
+        }
+    }
+
+    #[test]
+    fn control_chase_keeps_time_when_the_rate_changes_between_edits() {
+        let mut chase = Chase::default();
+        chase.set_at(0., 44100.);
+        chase.set_at(1., 44100.);
+        for (rate, frames, total) in [
+            (44100., 441, 441),
+            (192000., 1920, 882),
+            (48000., 480, 1323),
+        ] {
+            chase.set_at(1., rate);
+            for _ in 0..frames {
+                chase.advance();
+            }
+            let expected = 1. - (150_f64 / 151.).powi(total);
+            assert!((chase.current - expected).abs() < 1e-13);
         }
     }
 

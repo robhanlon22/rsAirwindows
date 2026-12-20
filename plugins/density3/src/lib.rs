@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, console, math, noise};
+use airwindows_dsp::{Kernel, Precision, math, noise, ramp};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -11,6 +11,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct State {
     noise: noise::Stereo,
     bass: [f64; 2],
+    cutoff: ramp::Switched<1>,
 }
 
 // Preserve the original series and evaluation order in both directions.
@@ -74,18 +75,22 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let [drive, cutoff, trim, wet] = params.map(f64::from);
-        let amount = cutoff.powf(3.0) / math::scale(rate);
+        let amount = cutoff.powf(3.0);
         let density = drive * 5.0;
-        if amount == 0.0 {
-            self.bass = [0.0; 2];
-        }
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let bass = &mut self.bass;
-            let processed: [f64; 2] = std::array::from_fn(|i| {
-                let x = console::channel::highpass(input[i], &mut bass[i], amount);
-                saturate(x, density) * trim
-            });
+            let frame = if let Some(([amount], mix)) =
+                self.cutoff.advance((amount > 0.).then_some([amount]), rate)
+            {
+                let filter = math::Lowpass::new(amount, rate);
+                std::array::from_fn(|i| {
+                    input[i] - filter.process(&mut self.bass[i], input[i]) * mix
+                })
+            } else {
+                self.bass = [0.; 2];
+                input
+            };
+            let processed: [f64; 2] = frame.map(|x| saturate(x, density) * trim);
             let output = std::array::from_fn(|i| input[i] * (1.0 - wet) + processed[i] * wet);
             [*l, *r] = self.noise.output_decorrelated(output, precision);
         }

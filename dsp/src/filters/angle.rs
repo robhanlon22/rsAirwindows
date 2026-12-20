@@ -114,16 +114,14 @@ pub fn cutoffs(lowpass: f64, highpass: f64, _scale: f64) -> [f64; 2] {
 #[derive(Debug)]
 struct Cut<const N: usize> {
     poles: [[Pole; 2]; N],
-    sweep: ramp::Control,
-    fade: ramp::Switch,
+    cutoff: ramp::Switched<1>,
 }
 
 impl<const N: usize> Default for Cut<N> {
     fn default() -> Self {
         Self {
             poles: [[Pole::default(); 2]; N],
-            sweep: Default::default(),
-            fade: Default::default(),
+            cutoff: Default::default(),
         }
     }
 }
@@ -132,19 +130,12 @@ impl<const N: usize> Cut<N> {
     #[inline]
     fn process(&mut self, dry: [f64; 2], target: f64, highpass: bool, rate: f64) -> [f64; 2] {
         let active = if highpass { target > 0. } else { target < 1. };
-        let wet = self.fade.advance(active, rate);
-        if wet == 0. {
-            if self.sweep.current().is_some() {
+        let audible = self.cutoff.audible();
+        let Some(([frequency], wet)) = self.cutoff.advance(active.then_some([target]), rate) else {
+            if audible {
                 self.poles.fill([Pole::default(); 2]);
-                self.sweep = ramp::Control::default();
             }
             return dry;
-        }
-        // Continue the outgoing bank at its last audible frequency.
-        let frequency = if active {
-            self.sweep.at_rate(target, rate)
-        } else {
-            self.sweep.current().unwrap_or(target)
         };
         let tuning = Tuning::new(frequency, 1., rate);
         let mut low = dry;

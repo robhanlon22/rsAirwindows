@@ -16,6 +16,7 @@ use airwindows_dsp::{
 #[derive(Default)]
 struct State {
     filters: Bank,
+    cutoff: airwindows_dsp::ramp::Switched<2>,
     silence: StereoSilence,
     after_filters: StereoSilence,
     filters_idle: DampedIdle,
@@ -73,7 +74,8 @@ impl Kernel<10> for State {
         let hp = f64::from(high_cap).powf(2.0);
         let gain = f64::from(output) * 3.0;
         let filtering = lp < 1. || hp > 0.;
-        let (input_quiet, quiet) = if filtering {
+        let tracking = filtering || self.cutoff.audible();
+        let (input_quiet, quiet) = if tracking {
             (self.silence.count_block([left, right]), [0; 2])
         } else {
             self.silence
@@ -104,8 +106,11 @@ impl Kernel<10> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let mut source = [*l, *r];
             let mut frame = self.noise.input(*l, *r);
-            if filtering {
-                frame = self.filters.process(frame, [lp; 2], [hp; 2]);
+            if let Some(([low, high], wet)) =
+                self.cutoff.advance(filtering.then_some([lp, hp]), rate)
+            {
+                let filtered = self.filters.process_at(frame, [low; 2], [high; 2], rate);
+                frame = airwindows_dsp::math::mix(frame, filtered, wet);
                 // An exact filter null silences a live source. A ringing
                 // filter can also outlast it. Within the guard noise range
                 // use the original input to preserve genuinely quiet audio.
@@ -115,6 +120,8 @@ impl Kernel<10> for State {
                         source[ch] = frame[ch];
                     }
                 }
+            }
+            if tracking {
                 let quiet = self.after_filters.count_frame(source);
                 for ch in 0..2 {
                     elapsed[ch] += quiet[ch];

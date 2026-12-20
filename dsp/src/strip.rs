@@ -255,6 +255,7 @@ impl Equalizer {
 
 #[derive(Debug)]
 pub struct Cuts {
+    rate: f64,
     high: Option<f64>,
     low: Option<f64>,
     pub output: f64,
@@ -265,7 +266,8 @@ impl Cuts {
         let high = bass_hz(highpass);
         let low = treble_khz(lowpass);
         Self {
-            high: (high > 30.01).then_some(high / rate),
+            rate,
+            high: (high > 30.01).then_some(high / 44100.),
             low: (low < 15.99).then_some((low * 0.0188 + 0.7).min(1.0)),
             output: 10.0_f64.powf((f64::from(output) * 36.0 - 18.0) / 20.0),
         }
@@ -370,6 +372,8 @@ impl Filters {
 #[derive(Debug, Default)]
 pub struct Channel {
     pub eq: Equalizer,
+    high_control: crate::ramp::Switched<1>,
+    low_control: crate::ramp::Switched<1>,
     highpass: [[f64; 4]; 2],
     high_tail: [f64; 2],
     lowpass: [[f64; 5]; 2],
@@ -378,22 +382,29 @@ pub struct Channel {
 
 impl Channel {
     pub fn highpass(&mut self, mut sample: f64, bank: usize, cuts: &Cuts) -> f64 {
-        if let Some(amount) = cuts.high {
+        let dry = sample;
+        if let Some(([amount], wet)) = self.high_control.advance(cuts.high.map(|x| [x]), cuts.rate)
+        {
+            let filter = math::Lowpass::new(amount, cuts.rate);
             for stage in self.highpass[bank].iter_mut().chain(&mut self.high_tail) {
-                sample -= integrate(stage, sample, amount);
+                sample -= filter.process(stage, sample);
             }
+            sample = sample * wet + dry * (1. - wet);
         }
         sample
     }
 
     pub fn lowpass(&mut self, mut sample: f64, bank: usize, cuts: &Cuts) -> f64 {
-        if let Some(amount) = cuts.low {
+        let dry = sample;
+        if let Some(([amount], wet)) = self.low_control.advance(cuts.low.map(|x| [x]), cuts.rate) {
+            let filter = math::Lowpass::new(amount, cuts.rate);
             for stage in &mut self.lowpass[bank] {
-                sample = integrate(stage, sample, amount);
+                sample = filter.process(stage, sample);
             }
             // Only the first of the two final blends is retained as history.
-            integrate(&mut self.low_tail, sample, amount);
-            sample = self.low_tail * (1.0 - amount) + sample * amount;
+            let tail = filter.process(&mut self.low_tail, sample);
+            sample = tail * (1.0 - amount) + sample * amount;
+            sample = sample * wet + dry * (1. - wet);
         }
         sample * cuts.output
     }

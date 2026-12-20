@@ -622,6 +622,15 @@ fn chase_correction_checks_both_control_updates_before_the_sample_loop() {
         while (--sampleFrames >= 0) {
             lowpassAmount = (((lowpassAmount*lowpassSpeed)+lowpassChase)/(lowpassSpeed+1.0));
         }";
+    let mut method = method.to_string();
+    for (code, count) in [('A', 6), ('B', 3), ('C', 3), ('D', 2), ('E', 2), ('F', 2)] {
+        let state = format!("iirLowpass{code}");
+        let line = format!(
+            "{state} = ({state} * invLowpass) + (inputSample * lowpassAmount); inputSample = {state};"
+        );
+        method.push_str(&line.repeat(count));
+    }
+    let method = method.as_str();
     let mut source = paths(name, method, method);
     apply_corrections(name, &mut source).expect("both updates");
     assert_eq!(
@@ -704,6 +713,43 @@ fn add_nonlinear_space_markers(method: &mut String) {
     }
 }
 
+fn strip_markers(name: &str, method: &mut String) {
+    use std::fmt::Write as _;
+    method.push_str("if (fabs(inputSampleL)<1.18e-23)");
+    if name == "CStrip2" {
+        method.push_str("if (engageCapacitor) {");
+        for ch in ['L', 'R'] {
+            for (code, count) in [('A', 6), ('B', 3), ('C', 3), ('D', 2), ('E', 2), ('F', 2)] {
+                for (pass, amount, op) in [
+                    ("Highpass", "highpassAmount", "-="),
+                    ("Lowpass", "lowpassAmount", "="),
+                ] {
+                    let state = format!("iir{pass}{code}{ch}");
+                    let line = format!(
+                        "{state} = ({state} * (1.0-{amount})) + (inputSample{ch} * {amount}); inputSample{ch} {op} {state};"
+                    );
+                    method.push_str(&line.repeat(count));
+                }
+            }
+        }
+        method.push('}');
+    } else {
+        method.push_str("(((G*G*1570.0)+30.0)*1.0)/overallscale");
+        for pass in ["Highpass", "Lowpass"] {
+            writeln!(method, "if (engage{pass}) {{").unwrap();
+            for ch in ['L', 'R'] {
+                for code in [
+                    "AA", "BA", "CA", "DA", "AB", "BB", "CB", "DB", "E", "F", "G",
+                ] {
+                    let state = format!("{}Sample{ch}{code}", pass.to_ascii_lowercase());
+                    writeln!(method, "{state} = ({state} * (1 - k));").unwrap();
+                }
+            }
+            method.push('}');
+        }
+    }
+}
+
 #[test]
 fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile() {
     for name in [
@@ -744,6 +790,9 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
                 assert!(apply_corrections(name, &mut broken).is_err());
                 assert_eq!(broken, original);
             }
+        }
+        if matches!(name, "CStrip" | "CStrip2") {
+            strip_markers(name, &mut method);
         }
         if name == "CStrip" {
             for suffix in ["L", "R"] {

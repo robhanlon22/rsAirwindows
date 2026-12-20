@@ -76,6 +76,42 @@ pub fn one_pole(previous: f64, input: f64, amount: f64) -> f64 {
     }
 }
 
+/// A one-pole section calibrated at 44.1 kHz. Replace its unit delay
+/// with the all-pass (q + z^-1)/(1 + q*z^-1) before solving the loop.
+/// The original feedthrough and both endpoints are preserved. The delay
+/// memory and the filtered output are different at higher rates.
+#[derive(Clone, Copy, Debug)]
+pub struct Lowpass {
+    amount: f64,
+    weight: f64,
+    warp: f64,
+}
+
+impl Lowpass {
+    #[inline]
+    pub fn new(amount: f64, rate: f64) -> Self {
+        let warp = (44100. - rate) / (44100. + rate);
+        let weight = amount / (1. - warp * (1. - amount));
+        Self {
+            amount,
+            weight,
+            warp,
+        }
+    }
+
+    #[inline]
+    pub fn process(self, state: &mut f64, input: f64) -> f64 {
+        if self.warp == 0. || 1. - self.amount == 1. {
+            *state = one_pole(*state, input, self.amount);
+            return *state;
+        }
+        let previous = release_near_dc(*state, self.amount);
+        let output = previous * (1. - self.weight) + input * self.weight;
+        *state = output + self.warp * (output - previous);
+        output
+    }
+}
+
 /// Above the cubic's outer zero, a feedback sample can flip sign and grow
 /// without bound. Clear only the unstable excursion before it contaminates
 /// the rest of the delay network.
