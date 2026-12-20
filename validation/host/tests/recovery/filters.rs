@@ -413,10 +413,24 @@ pub(super) fn strip_crossovers(host: &mut Offline<'_>) {
         }
         // A constant signal must not get a discontinuity from a cold restart.
         let steady = render(host, 0.125, 0.125, false);
-        assert!(
-            steady[0].iter().all(|x| (x - steady[0][0]).abs() < 1e-6),
-            "{control}"
-        );
+        if control == "Bass" {
+            let peak = steady[0]
+                .windows(2)
+                .map(|p| (p[0] - p[1]).abs())
+                .fold(0., f64::max);
+            // The last pulse starts a 2 ms level ramp, so compare
+            // adjacent samples. The gain should rise by at least 0.09
+            // here without a discontinuity in the constant input.
+            assert!(
+                peak < 0.0035 && steady[0][63] - steady[0][0] > 0.09,
+                "{control} step {peak}"
+            );
+        } else {
+            assert!(
+                steady[0].iter().all(|x| (x - steady[0][0]).abs() < 1e-6),
+                "{control}"
+            );
+        }
         assert_eq!(
             quiet,
             render(host, 0.125, 1e-5, true),
@@ -437,7 +451,8 @@ pub(super) fn compressor_controls_the_eq_clock(host: &mut Offline<'_>) {
     host.render(&on, &mut [0.125; 1024], &mut [-0.125; 1024]);
     for _ in 0..64 {
         host.render(&held, &mut [1e-5; 1024], &mut [-1e-5; 1024]);
-        // Two frames of compression restore the bank index without updating the EQ.
+        // Two frames restore the bank index. The tone ramp can give
+        // the parked bank just one update before it stops again.
         host.render(&flat, &mut [1e-5; 2], &mut [-1e-5; 2]);
     }
     let mut l = [1e-5; 64];

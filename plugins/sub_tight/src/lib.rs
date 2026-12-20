@@ -8,7 +8,7 @@ use airwindows_dsp::{
     stages::{Depth, StereoSilence},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Calibrated<State,2,airwindows_dsp::resample::Unity,44100>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {

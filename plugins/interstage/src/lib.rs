@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise, slew};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Calibrated<State,0,State,44100>, metadata::METADATA);
 
 const LIMIT: f64 = 0.381966011250105;
 
@@ -34,6 +34,12 @@ impl Channel {
         self.previous
     }
 }
+impl airwindows_dsp::resample::Direct<0> for State {
+    fn direct(input: [f64; 2], _: &[f32; 0]) -> [f64; 2] {
+        input.map(|x| x.clamp(-LIMIT, LIMIT))
+    }
+}
+
 impl Kernel<0> for State {
     fn render(
         &mut self,

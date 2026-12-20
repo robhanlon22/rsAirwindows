@@ -63,9 +63,19 @@ fn doublelay_returns_one_echo_per_channel_at_the_requested_time() {
                     &mut right,
                 );
                 for (out, time) in [(&left, 0.125), (&right, 0.25)] {
-                    let expected = origin + (time * rate) as usize;
+                    // The echo and the unison triplet are both on the design grid.
+                    let expected = origin
+                        + (((time * 44099.0_f64).floor() + 1.) * rate / 44100.).round() as usize;
                     let radius = (rate * 0.00004).ceil() as usize;
-                    assert!(out[..expected - radius].iter().all(|x| x.abs() < 1e-4));
+                    // Up to three samples of support before each read.
+                    assert!(out[..expected - 7].iter().all(|x| x.abs() < 1e-4));
+                    let area = out[expected - 7..expected + (rate * 0.02) as usize]
+                        .iter()
+                        .sum::<f64>();
+                    assert!(
+                        (area - 0.25).abs() < 2e-4,
+                        "{rate} Hz phase {origin}, sum {area}"
+                    );
                     let peak = out[expected - radius..=expected + radius]
                         .iter()
                         .map(|x| x.abs())

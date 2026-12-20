@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, capacitor::Rotation, math, noise, ramp::Chase};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::capacitor::Calibrated<State,1>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {

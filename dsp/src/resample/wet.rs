@@ -42,6 +42,11 @@ pub trait Direct<const N: usize>: Default + Send {
     fn finish(output: [f64; 2]) -> [f64; 2] {
         output
     }
+    /// An additional insert (for instance a nonzero tape offset)
+    /// can disable the switched bypass even when the filter is open.
+    fn bypass(_controls: &[f32; N]) -> bool {
+        true
+    }
     fn direct(input: [f64; 2], controls: &[f32; N]) -> [f64; 2];
 }
 
@@ -73,6 +78,7 @@ impl<const MIX: usize, const UNITY_CENTER: bool> Default for Blend<MIX, UNITY_CE
 
 pub(crate) trait Routing<const N: usize>: Default + Send {
     const SEPARATE: bool = false;
+    const LOOKAHEAD: bool = false;
     const PER_TICK: bool = false;
     fn controls(&mut self, p: [f32; N]) -> [f32; N] {
         p
@@ -92,19 +98,26 @@ pub(crate) trait Routing<const N: usize>: Default + Send {
 }
 impl<const N: usize> Routing<N> for () {}
 
-/// A zero setting bypasses an entire stage. Its internal fade already
+/// A zero setting (one with INVERT) bypasses an entire stage.
+/// R supplies that stage's full-band path. Its internal fade already
 /// blends the output. Match the amount of input removed before synthesis
 /// to the full-band input restored at the host. A hard split would put a
 /// step through just one of the interpolation filters.
-pub type Switched<T, const N: usize, const SLOT: usize, const HZ: usize> =
-    Calibrated<T, N, (), HZ, Bypass<SLOT>>;
+pub type Switched<
+    T,
+    const N: usize,
+    const SLOT: usize,
+    const HZ: usize,
+    const INVERT: bool = false,
+    R = super::Unity,
+> = Calibrated<T, N, R, HZ, Bypass<SLOT, INVERT>>;
 
 #[derive(Debug, Default)]
-pub struct Bypass<const SLOT: usize> {
+pub struct Bypass<const SLOT: usize, const INVERT: bool> {
     host: crate::ramp::Switch,
     design: crate::ramp::Switch,
 }
-impl<const SLOT: usize, const N: usize> Routing<N> for Bypass<SLOT> {
+impl<const SLOT: usize, const INVERT: bool, const N: usize> Routing<N> for Bypass<SLOT, INVERT> {
     fn direct<R: Direct<N>>(
         &mut self,
         input: [f64; 2],
@@ -120,8 +133,12 @@ impl<const SLOT: usize, const N: usize> Routing<N> for Bypass<SLOT> {
         } else {
             &mut self.host
         };
-        let gain = fade.advance(controls[SLOT] == 0., rate);
-        input.map(|x| x * gain)
+        let bypass = controls[SLOT] == if INVERT { 1. } else { 0. };
+        let gain = fade.advance(bypass && R::bypass(controls), rate);
+        if gain == 0. {
+            return [0.; 2];
+        }
+        R::direct(input, controls).map(|x| x * gain)
     }
 }
 
@@ -139,6 +156,70 @@ impl<const N: usize, const MIX: usize, const UNITY_CENTER: bool> Routing<N>
             (2. * value).min(1.)
         } else {
             value
+        }
+    }
+}
+
+/// Keep the wet/dry mix in the kernel while extracting the portion
+/// that can pass at native bandwidth. The balance supplies the immediate
+/// wet contribution and the dry gain, which may have opposite signs.
+/// Each clock ramps the split to avoid a step during a live change.
+pub type RampedSplit<T, const N: usize, Law = T, const HZ: usize = 44100> =
+    Calibrated<T, N, (), HZ, Feed<Law, N>>;
+
+#[derive(Debug, Default)]
+pub struct Feed<Law, const N: usize> {
+    controls: [crate::ramp::Controls<2>; 2],
+    last: [Option<([f32; N], [f64; 2])>; 2],
+    law: std::marker::PhantomData<Law>,
+}
+
+impl<const N: usize, Law: Balance<N> + Default> Routing<N> for Feed<Law, N> {
+    fn direct<R: Direct<N>>(
+        &mut self,
+        input: [f64; 2],
+        p: &[f32; N],
+        rate: f64,
+        design: bool,
+    ) -> [f64; 2] {
+        let slot = usize::from(design);
+        // An EQ can have dozens of taps. Recompute its asymptotic
+        // response on control changes, never once per held sample.
+        let targets = match self.last[slot] {
+            Some((old, gains)) if &old == p => gains,
+            _ => {
+                let gains = Law::gains(p);
+                self.last[slot] = Some((*p, gains));
+                gains
+            }
+        };
+        let [wet, dry] = self.controls[slot].follow(targets, rate);
+        input.map(|x| x * (wet + dry))
+    }
+}
+
+/// Keep a limiter's one design-frame lookahead and a full-band
+/// path aligned. Use aligned_latency for the descriptor. A lookahead
+/// is held on each branch before subtracting and restoring the direct
+/// contribution. Only the unconverted branch counts in whole frames.
+pub type Lookahead<T, const N: usize, R, const HZ: usize = 44100> = Calibrated<T, N, R, HZ, Delay>;
+
+#[derive(Debug, Default)]
+pub struct Delay([f64; 2]);
+impl<const N: usize> Routing<N> for Delay {
+    const LOOKAHEAD: bool = true;
+    fn direct<R: Direct<N>>(
+        &mut self,
+        input: [f64; 2],
+        p: &[f32; N],
+        _: f64,
+        design: bool,
+    ) -> [f64; 2] {
+        let direct = R::direct(input, p);
+        if design {
+            std::mem::replace(&mut self.0, direct)
+        } else {
+            direct
         }
     }
 }
@@ -325,6 +406,13 @@ fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>>(
     right: &mut [f64],
     mut run_kernel: impl FnMut(&[f32; N], &mut [f64], &mut [f64]),
 ) {
+    let (delay, offset) = if P::LOOKAHEAD {
+        let rate = converter.rate();
+        let host_frames = (rate / HZ as f64).ceil();
+        (host_frames as usize, host_frames * HZ as f64 - rate)
+    } else {
+        (0, 0.)
+    };
     // Some cores still interpolate coefficients over their callback.
     // The last tick of a control ramp can share a run with held ticks.
     // Commit an edit on its own tick before batching the constant tail.
@@ -374,7 +462,7 @@ fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>>(
                 count += 1;
                 tick = converter.next();
             }
-            [*l, *r] = converter.direct();
+            [*l, *r] = converter.delayed_direct(delay);
             gain[i] = post.level(params, converter.indices());
             phase[i] = converter.phase();
             end[i] = count;
@@ -389,7 +477,7 @@ fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>>(
                 converter.push([a[pushed] - dl, b[pushed] - dr]);
                 pushed += 1;
             }
-            let [x, y] = converter.reconstruct(phase[i]);
+            let [x, y] = converter.reconstruct(phase[i], offset);
             [*l, *r] = R::finish([*l + x * gain[i], *r + y * gain[i]]);
         }
     }
@@ -417,6 +505,54 @@ mod tests {
                 *x = (*x * f64::from(params[0])).tanh() + 0.1;
             }
         }
+    }
+
+    #[test]
+    fn a_one_tick_lookahead_aligns_the_wet_impulse_and_the_full_band_dry() {
+        #[derive(Default)]
+        struct Pending([f64; 2]);
+        impl Kernel<0> for Pending {
+            fn render(&mut self, _: Precision, _: f64, _: &[f32; 0], l: &mut [f64], r: &mut [f64]) {
+                for (x, y) in l.iter_mut().zip(r) {
+                    [*x, *y] = std::mem::replace(&mut self.0, [2. * *x, *y]);
+                }
+            }
+        }
+        fn check<const HZ: usize>() {
+            for rate in [
+                44100., 47933.625, 48000., 66149., 66150., 88200., 96000., 176400., 192000.,
+            ] {
+                let mut processor = Lookahead::<Pending, 0, crate::resample::Unity, HZ>::default();
+                let mut left = [0.; 640];
+                left[217] = 1.;
+                let mut right = left;
+                for (a, b) in left.chunks_mut(37).zip(right.chunks_mut(37)) {
+                    processor.render(Precision::Double, rate, &[], a, b);
+                }
+                let arrival = 217 + crate::resample::aligned_latency::<HZ>(rate) as usize;
+                let mut dry = [0.; 640];
+                dry[arrival] = 1.;
+                assert_eq!(right, dry);
+                // The wet impulse is band limited but centered at the
+                // very same instant as the unfiltered channel.
+                left[arrival] -= 1.;
+                let mut response = [0., 0.];
+                for (i, x) in left.iter().enumerate() {
+                    let radians =
+                        (i as f64 - arrival as f64) * std::f64::consts::TAU * 9870. / rate;
+                    let (sin, cos) = radians.sin_cos();
+                    response[0] += x * cos;
+                    response[1] += x * sin;
+                }
+                assert!(
+                    (response[0] - 1.).abs() < 0.00004 && response[1].abs() < 0.00001,
+                    "{HZ} at {rate}: {response:?}"
+                );
+                assert!(left[arrival] > 0.2);
+            }
+        }
+        check::<44100>();
+        check::<96000>();
     }
 
     #[test]

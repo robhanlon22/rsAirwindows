@@ -1,15 +1,16 @@
 //! Multi-tap histories, sample compensation and backward-moving delay transports.
 
+pub mod emphasis;
 mod grid;
 mod window;
-pub use window::{Fir, MidPeak, Weights, Window};
+pub use window::{AudioGrid, AudioTap, Fir, MidPeak, TapBank, Weights, Window};
 mod interval;
 pub use interval::Interval;
 mod history;
 pub mod modulation;
 pub mod transport;
 
-pub use grid::{FractionalTap, Hull, TapHistory};
+pub use grid::{FractionalTap, Hull, HullTaps, TapHistory};
 pub use history::{History, Recording};
 
 use crate::{noise, ramp};

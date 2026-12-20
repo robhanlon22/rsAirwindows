@@ -3,19 +3,16 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, Precision, bass, console::strip::LinearControl, math, noise, ramp, slew,
-};
+use airwindows_dsp::{Kernel, Precision, bass, math, noise, ramp, slew};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::RampedSplit<State,1>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    block_tail: usize,
     noise: noise::Stereo,
     previous: [f64; 2],
+    gain: ramp::Control,
     sub: bass::Filter<3>,
-    gain: LinearControl,
 }
 
 fn decode(sample: f64) -> f64 {
@@ -36,11 +33,14 @@ impl State {
     }
 }
 
-impl Kernel<1> for State {
-    fn set_block_tail(&mut self, frames: usize) {
-        self.block_tail = frames;
+impl airwindows_dsp::resample::Balance<1> for State {
+    fn gains(params: &[f32; 1]) -> [f64; 2] {
+        let f = f64::from(params[0].sqrt());
+        [2. * f * f * f / 3., 0.]
     }
+}
 
+impl Kernel<1> for State {
     fn render(
         &mut self,
         precision: Precision,
@@ -49,14 +49,13 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let scale = math::scale(sample_rate);
-        self.gain.set(f64::from(params[0].sqrt()));
+        let target = f64::from(params[0].sqrt());
         let threshold = 0.718 / scale;
         let warp = bass::warp(scale);
-        for (l, r, ramp) in span.frames(left, right) {
+        for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let gain = self.gain.at(ramp);
+            let gain = self.gain.at_rate(target, sample_rate);
             let input = self.sub.subtract_at(input, 0.0011, warp);
             let decoded = std::array::from_fn(|i| decode(input[i] * gain) * gain);
             let output = self.limit(decoded, threshold).map(|x| x * gain);

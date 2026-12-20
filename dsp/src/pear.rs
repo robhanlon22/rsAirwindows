@@ -27,6 +27,48 @@ impl Pole {
     }
 }
 
+/// Pear and Pear2 use the same two-millisecond control ramps and
+/// crossfade complete cascade outputs. Continue running the outgoing
+/// poles until their last audible frame, even on a mid-fade reversal.
+#[derive(Debug, Default)]
+pub struct Cascade<const N: usize> {
+    depth: crate::stages::StereoDepth<N>,
+    taps: crate::stages::Selection<N>,
+    controls: crate::ramp::Controls<3>,
+}
+
+impl<const N: usize> Cascade<N> {
+    pub fn process(
+        &mut self,
+        bank: &mut [[Pole; 2]; N],
+        raw: [f64; 2],
+        input: [f64; 2],
+        settings: [f64; 3],
+        count: usize,
+        rate: f64,
+    ) -> [f64; 2] {
+        let [frequency, nonlinear, mix] = self.controls.follow(settings, rate);
+        let end = self.taps.advance(count, rate);
+        let stages = self
+            .depth
+            .active(bank, end, [&[raw[0]], &[raw[1]]], Pole::attenuate);
+        let mut frame = input;
+        let mut filtered = input.map(|x| x * self.taps.weight(0));
+        for (i, stage) in stages.iter_mut().enumerate() {
+            let gain = self.taps.weight(i + 1);
+            for ch in 0..2 {
+                let x = frame[ch];
+                let cutoff = (frequency * (1. + x * nonlinear)).abs().min(1.);
+                frame[ch] = Tuning::new(cutoff, rate).apply(&mut stage[ch], x);
+                filtered[ch] += frame[ch] * gain;
+            }
+        }
+        let wet = 2. * mix - 1.;
+        let dry = (2. - 2. * mix).min(1.);
+        std::array::from_fn(|i| filtered[i] * wet + input[i] * dry)
+    }
+}
+
 /// Retune both memories using the same bilinear substitution as the
 /// angle filter. Frequency is specified on the design clock.
 #[derive(Debug, Clone, Copy)]

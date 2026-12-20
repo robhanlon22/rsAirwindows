@@ -141,10 +141,11 @@ fn overheads_recovers_linked_gain_during_sustained_quiet_input() {
             }
             host.render(&[0.05, 0., 1.], &mut [floor; 1024], &mut right);
         }
-        let mut left = [0.00125];
-        let mut right = [-0.00125];
+        let delay = host.desc.latency_at(host.rate) as usize;
+        let mut left = vec![0.00125; delay + 1];
+        let mut right = vec![-0.00125; delay + 1];
         host.render(&[0.05, 0., 1.], &mut left, &mut right);
-        for sample in [left[0], right[0]] {
+        for sample in [left[delay], right[delay]] {
             assert!(
                 (sample.abs() - 0.00125031).abs() < 1e-7,
                 "probe after quiet input {sample}"
@@ -155,15 +156,18 @@ fn overheads_recovers_linked_gain_during_sustained_quiet_input() {
             let params = [compr, 0., 1.];
             let mut probe = |prime_detector| {
                 host.reset();
-                if prime_detector {
-                    host.render(&[1., 0., 1.], &mut [0.125], &mut [-0.125]);
-                    for _ in 0..64 {
-                        host.render(&params, &mut [0.; 1024], &mut [0.; 1024]);
-                    }
+                // Start each impulse at exactly the same converter phase,
+                // with only the initial gain reduction differing.
+                let seed = if prime_detector { 0.125 } else { 0. };
+                host.render(&[1., 0., 1.], &mut [seed], &mut [-seed]);
+                for _ in 0..64 {
+                    host.render(&params, &mut [0.; 1024], &mut [0.; 1024]);
                 }
-                let (mut l, mut r) = ([level], [-level]);
+                let (mut l, mut r) = (vec![0.; delay + 1], vec![0.; delay + 1]);
+                l[0] = level;
+                r[0] = -level;
                 host.render(&params, &mut l, &mut r);
-                [l[0], r[0]]
+                [l[delay], r[delay]]
             };
             let fresh = probe(false);
             let after = probe(true);
@@ -413,8 +417,9 @@ fn strip_treble_cannot_bypass_a_closed_gate(host: &mut super::Offline<'_>) {
         let mut params = [first, 0.5, 0.5, 1., 0.4, 0.4, 0., 1., 0., 0., 0., 0.5];
         host.render(&params, &mut [0.125], &mut [-0.125]);
         params[0] = 1.;
-        let mut l = [0.125; 128];
-        let mut r = [-0.125; 128];
+        let frames = 128 + host.desc.latency_at(host.rate) as usize;
+        let mut l = vec![0.125; frames];
+        let mut r = vec![-0.125; frames];
         host.render(&params, &mut l, &mut r);
         assert!(l.into_iter().chain(r).all(|v| v.abs() < 1e-7));
     }

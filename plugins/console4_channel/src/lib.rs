@@ -17,12 +17,12 @@ impl Kernel<1> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 1],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.gain.set(f64::from(params[0]));
+        self.gain.set_at(f64::from(params[0]), rate, 44_100.);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let gain = self.gain.advance();

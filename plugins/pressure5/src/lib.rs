@@ -3,7 +3,9 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, biquad, clip, linked::pressure, math, noise};
+use airwindows_dsp::{
+    Kernel, Precision, biquad, clip, console::channel::DriveMatch, linked::pressure, math, noise,
+};
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 6>, metadata::METADATA);
 
@@ -14,9 +16,15 @@ struct State {
     frequency: f64,
     before: biquad::Stereo,
     after: biquad::Stereo,
+    response: DriveMatch,
+    clips: clip::Timed<Phase, 2>,
+    noise: noise::Stereo,
+}
+
+#[derive(Debug, Default)]
+struct Phase {
     clips: [clip::ClipOnly2; 2],
     slew: f64,
-    noise: noise::Stereo,
 }
 
 struct Settings {
@@ -31,9 +39,15 @@ impl State {
         let level = l.abs().max(r.abs());
         let gain = self.detectors[self.active].track_at(level, s.threshold, s.timing);
         self.active ^= 1;
-        pressure::shape_gain(gain, (s.character + self.slew * s.sensitivity).sin())
+        let slew = self.clips.previous(|phase| phase.slew);
+        pressure::shape_gain(gain, (s.character + slew * s.sensitivity).sin())
     }
 
+    fn limit(&mut self, frame: [f64; 2]) -> [f64; 2] {
+        self.clips.process_frame(|phase| phase.limit(frame))
+    }
+}
+impl Phase {
     fn limit(&mut self, [l, r]: [f64; 2]) -> [f64; 2] {
         let [left, right] = &mut self.clips;
         self.slew = (l - left.previous())
@@ -74,9 +88,22 @@ impl Kernel<6> for State {
         let before = frequency < 0.4999;
         let after = frequency < 0.49999;
         if self.frequency != frequency {
-            for (filter, enabled) in [(&mut self.before, before), (&mut self.after, after)] {
+            // At the design rate both ultrasonic guards bypass. Where
+            // active, use the pair's flat passband and match the level
+            // seen by the compressor before applying gain reduction.
+            let [pre, post] = self.response.tune(
+                sample_rate,
+                44100.,
+                if before { 24000. } else { 0. },
+                [Q; 2],
+            );
+            self.clips.prepare(sample_rate);
+            for (filter, enabled, q) in [
+                (&mut self.before, before, pre),
+                (&mut self.after, after, post),
+            ] {
                 if enabled {
-                    filter.retune::<airwindows_dsp::filters::Lowpass>(frequency, Q);
+                    filter.retune::<airwindows_dsp::filters::Lowpass>(frequency, q);
                 } else {
                     *filter = biquad::Stereo::default();
                 }
@@ -87,12 +114,12 @@ impl Kernel<6> for State {
             let dry = self.noise.input(*l, *r);
             let mut input = dry.map(|x| x * makeup);
             if before {
-                input = self.before.frame(input);
+                input = self.response.before(self.before.frame(input));
             }
             let gain = self.gain(input, &settings);
             let mut frame = input.map(|x| x * gain * output);
             if after {
-                frame = self.after.frame(frame);
+                frame = self.after.frame(self.response.after(frame));
             }
             let limited = self.limit(math::mix(dry, frame, wet));
             [*l, *r] = self.noise.output(limited, precision);
@@ -121,12 +148,15 @@ mod tests {
     #[test]
     fn dry_mix_still_updates_slew_and_passes_through_lookahead() {
         let mut state = State::default();
-        let mut left = [0.25, 0.375];
-        let mut right = [0.5, -0.5];
+        let mut left = [0.25, 0.375, 0.125];
+        let mut right = [0.5, -0.5, -0.25];
         state.render(Precision::Double, 48000.0, &[0.0; 6], &mut left, &mut right);
-        assert_eq!(left, [0.0, 0.25]);
-        assert_eq!(right, [0.0, 0.5]);
-        assert_eq!(state.slew, 1.0);
+        assert_eq!(left, [0.0, 0.0, 0.25]);
+        assert_eq!(right, [0.0, 0.0, 0.5]);
+        let slew = state.clips.previous(|phase| phase.slew);
+        let long = 48_000. / 44_100. - 1.;
+        // The two-step lane remembers frame 1, the one-step lane frame 2.
+        assert!((slew - (0.5 * long + 0.25 * (1. - long))).abs() < 1e-12);
     }
 }
 
@@ -134,7 +164,7 @@ mod tests {
 fn impulse_response_decays_across_alternating_sample_rates() {
     airwindows_validation::checks::assert_rate_decay::<State, _>(
         &[0., 0., 0.5, 0.5, 0.5, 1.],
-        [(49_000, 2), (192_000, 1)],
+        [(49_000, 3), (192_000, 1)],
         1e-06,
     );
 }

@@ -305,9 +305,10 @@ fn c_strip2_resumes_compression_without_switching_to_a_stale_eq_bank() {
     let mut l = [0.25; 1024];
     let mut r = [-0.125; 1024];
     fx.process(192_000., &params, &mut l, &mut r);
-    // The EQ is still engaged, but only one half-rate bank is updating.
+    // The EQ is still engaged but only one half-rate bank is updating.
+    // Hold the bypass for 8192 design frames even on a 192 kHz host.
     params[7] = 0.;
-    for _ in 0..8 {
+    for _ in 0..(8usize * 192000).div_ceil(44100) {
         l.fill(0.);
         r.fill(0.);
         fx.process(192_000., &params, &mut l, &mut r);
@@ -930,8 +931,11 @@ fn intermittent_strip_filters_release_stale_audio() {
             // 4.05e-7, 4.19e-7, or just the input noise floor.
             let third = match (name, label) {
                 ("CStrip2", "Lowpass") | ("CStrip" | "EQ", "Highpass") => 3.9e-7..4.4e-7,
-                (_, "Lowpass" | "Highpass") => 0.0..6e-8,
-                _ => 2e-6..2e-4,
+                // The third tone pulse now only starts the ramp. The
+                // skipped bank release puts this tick at the denormal
+                // noise floor. A live bass tail is still measurable.
+                (_, "Bass") => 4.6e-8..5.1e-8,
+                _ => 0.0..6e-8,
             };
             quiet_returns(name, 44_100., &active, &bypass, 1024, third);
         }

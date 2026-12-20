@@ -134,16 +134,21 @@ fn overloaded_nonlinear_stages_recover() {
 }
 
 #[test]
-fn res_eq_default_mix_and_bypass_share_the_current_frame() {
+fn res_eq_default_mix_and_bypass_share_the_declared_delay() {
     let d = find("ResEQ");
     let params: Vec<_> = d.params.iter().map(|p| p.default).collect();
-    let input_l = [0.5, -0.25, 0.125, 0.375];
-    let input_r = [-0.125, 0.25, -0.375, 0.5];
     for rate in [44100.0, 48000.0, 96000.0, 192000.0] {
-        let (mut left, mut right) = (input_l, input_r);
+        let delay = d.latency_at(rate);
+        let len = delay as usize + 4;
+        let mut input_l = vec![0.; len];
+        let mut input_r = vec![0.; len];
+        input_l[..4].copy_from_slice(&[0.5, -0.25, 0.125, 0.375]);
+        input_r[..4].copy_from_slice(&[-0.125, 0.25, -0.375, 0.5]);
+        let (mut left, mut right) = (input_l.clone(), input_r.clone());
         load(d).process(rate, &params, &mut left, &mut right);
-        assert_eq!((left, right), (input_l, input_r));
-        let mut bypass = airwindows_dsp::bypass::DryDelay::new(d.latency_at(rate));
+        assert_eq!(&left[len - 4..], &input_l[..4]);
+        assert_eq!(&right[len - 4..], &input_r[..4]);
+        let mut bypass = airwindows_dsp::bypass::DryDelay::new(delay);
         bypass.capture(&input_l, &input_r, |i, frame| {
             assert_eq!(frame, [left[i], right[i]]);
         });
@@ -814,7 +819,14 @@ fn ring_silence_and_dry_mix_keep_the_carrier_and_dither_in_step() {
             let active = run(0.25, 1.);
             assert!(active[0].iter().any(|x| x.abs() > 0.5));
             assert_eq!(active, run(0., 1.));
-            assert_eq!(active, run(-0.25, 0.));
+            let opened = run(-0.25, 0.);
+            // Moving from dry engages the two 1 ms gain ramps. Audio
+            // differs through the fade, but the oscillator and both
+            // dither sequences must still line up on its final frame.
+            assert_ne!(opened[0][0], active[0][0]);
+            for (after, expected) in opened.iter().zip(active) {
+                assert_eq!(&after[87..], &expected[87..]);
+            }
         }
     }
 }

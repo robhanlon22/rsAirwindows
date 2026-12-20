@@ -20,44 +20,163 @@ impl<const N: usize> Default for Weights<N> {
     }
 }
 
-impl<const N: usize> Weights<N> {
-    // Seven-point trigonometric interpolation with causal support.
-    // Match three frequency pairs plus DC, even when the first tap
-    // is less than one host frame old.
-    fn basis(rate: f64) -> (f64, [f64; 7]) {
-        // The MCI grid covers 5.12, 10.24 and 15.36 kHz. Each barycentric
-        // denominator is a signed product of distances to both sides.
-        let omega = std::f64::consts::PI * 5120. / rate;
-        let mut products = [1.; 7];
-        for j in 1..7 {
-            products[j] = products[j - 1] * (omega * j as f64).sin();
-        }
-        (
-            omega,
-            std::array::from_fn(|i| {
-                let sign = if i % 2 == 0 { 1. } else { -1. };
-                sign / (products[i] * products[6 - i])
-            }),
-        )
+/// Read a tap set in whole design frames on a native-rate delay.
+/// Keep the original effect's own interpolation as a separate step.
+/// Fit DC, 5.12, 10.24 and 15.36 kHz with seven causal samples. This
+/// also works for very short delays without delaying the dry path.
+#[derive(Debug)]
+pub struct AudioGrid {
+    scale: f64,
+    omega: f64,
+    cosine: f64,
+    basis: [f64; 7],
+}
+
+impl AudioGrid {
+    pub fn new(rate: f64) -> Self {
+        Self::with_scale(rate, crate::math::scale(rate))
     }
 
-    fn paired(&mut self, age: f64, gain: f64, (omega, basis): &(f64, [f64; 7])) {
-        let start = (age as usize).saturating_sub(3);
-        let offset = age - start as f64;
-        if offset.fract() == 0. {
-            self.values[age as usize] += gain;
-            self.length = self.length.max(age as usize + 1);
-            return;
+    fn with_scale(rate: f64, scale: f64) -> Self {
+        let omega = std::f64::consts::PI * 5120. / rate;
+        let mut grid = Self {
+            scale,
+            omega,
+            cosine: 0.,
+            basis: [0.; 7],
+        };
+        if scale.fract() != 0. {
+            let mut products = [1.; 7];
+            for j in 1..7 {
+                products[j] = products[j - 1] * (omega * j as f64).sin();
+            }
+            grid.cosine = 2. * omega.cos();
+            grid.basis = std::array::from_fn(|i| {
+                let sign = if i % 2 == 0 { 1. } else { -1. };
+                sign / (products[i] * products[6 - i])
+            });
         }
-        let factors: [_; 7] = std::array::from_fn(|i| ((offset - i as f64) * omega).sin());
-        let mut product = gain;
-        for factor in factors {
-            product *= factor;
+        grid
+    }
+
+    /// A sliding pitch head also needs the exact first moment. Correct
+    /// the group delay at DC using a centered difference smoothed by
+    /// four two-point averages, so the correction vanishes at Nyquist.
+    pub fn moving(&self, age: usize) -> AudioTap {
+        let mut tap = self.tap(age);
+        if let Some(weights) = &mut tap.weights {
+            let center = age as f64 * self.scale - tap.start as f64;
+            let moment = weights
+                .iter()
+                .enumerate()
+                .map(|(i, w)| i as f64 * w)
+                .sum::<f64>();
+            let shift = (center - moment) / 32.;
+            for (w, derivative) in weights.iter_mut().zip([-1., -4., -5., 0., 5., 4., 1.]) {
+                *w += derivative * shift;
+            }
         }
-        for j in 0..7 {
-            self.values[start + j] += product * basis[j] / factors[j];
+        tap
+    }
+
+    pub fn tap(&self, age: usize) -> AudioTap {
+        let frames = age as f64 * self.scale;
+        if frames.fract() == 0. {
+            return AudioTap {
+                start: frames as usize,
+                weights: None,
+            };
         }
-        self.length = self.length.max(start + 7);
+        let start = (frames as usize).saturating_sub(3);
+        let x = (frames - start as f64) * self.omega;
+        // Sine recurrence and prefix/suffix products avoid dividing by
+        // a small sine as a moving head approaches a whole host frame.
+        let mut factors = [0.; 7];
+        factors[0] = x.sin();
+        factors[1] = (x - self.omega).sin();
+        for i in 2..7 {
+            factors[i] = self.cosine * factors[i - 1] - factors[i - 2];
+        }
+        let mut weights = [1.; 7];
+        for i in 1..7 {
+            weights[i] = weights[i - 1] * factors[i - 1];
+        }
+        let mut suffix = 1.;
+        for i in (0..7).rev() {
+            weights[i] *= suffix * self.basis[i];
+            suffix *= factors[i];
+        }
+        AudioTap {
+            start,
+            weights: Some(weights),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AudioTap {
+    start: usize,
+    weights: Option<[f64; 7]>,
+}
+impl AudioTap {
+    #[inline]
+    pub fn read(&self, at: impl Fn(usize) -> f64) -> f64 {
+        let Some(weights) = &self.weights else {
+            return at(self.start);
+        };
+        weights
+            .iter()
+            .enumerate()
+            .map(|(i, w)| w * at(self.start + i))
+            .sum()
+    }
+}
+
+/// Cache the two endpoint kernels of a crossfaded delay bank. Only
+/// recompute when a new endpoint is accepted, even during a sweep.
+#[derive(Debug, Clone)]
+pub struct TapBank<const N: usize, const K: usize> {
+    key: Option<(f64, f64)>,
+    taps: [[AudioTap; K]; N],
+}
+
+impl<const N: usize, const K: usize> Default for TapBank<N, K> {
+    fn default() -> Self {
+        Self {
+            key: None,
+            taps: [[AudioTap::default(); K]; N],
+        }
+    }
+}
+impl<const N: usize, const K: usize> TapBank<N, K> {
+    #[inline]
+    pub fn tune(
+        &mut self,
+        grid: &AudioGrid,
+        param: f64,
+        ages: impl FnOnce() -> [[usize; K]; N],
+    ) -> &[[AudioTap; K]; N] {
+        let key = Some((grid.scale, param));
+        if self.key != key {
+            self.taps = ages().map(|row| row.map(|i| grid.tap(i)));
+            self.key = key;
+        }
+        &self.taps
+    }
+}
+
+impl<const N: usize> Weights<N> {
+    fn paired(&mut self, age: usize, gain: f64, grid: &AudioGrid) {
+        let AudioTap { start, weights } = grid.tap(age);
+        if let Some(weights) = weights {
+            for (j, w) in weights.into_iter().enumerate() {
+                self.values[start + j] += gain * w;
+            }
+            self.length = self.length.max(start + 7);
+        } else {
+            self.values[start] += gain;
+            self.length = self.length.max(start + 1);
+        }
     }
 
     /// Project a causal impulse response. A direct sample stays direct,
@@ -65,8 +184,8 @@ impl<const N: usize> Weights<N> {
     pub fn new(scale: f64, coeffs: impl IntoIterator<Item = f64>) -> Self {
         let basis = (44100. / 96000. ..1.)
             .contains(&scale)
-            .then(|| Self::basis(scale * 96000.));
-        Self::project(scale, coeffs, basis)
+            .then(|| AudioGrid::with_scale(scale * 96000., scale));
+        Self::project(scale, coeffs, basis.as_ref())
     }
 
     /// Fit the design response at 0, 5120, 10240 and 15360 Hz. Short
@@ -75,14 +194,14 @@ impl<const N: usize> Weights<N> {
     /// Reserve seven host frames from the start of the last tap.
     pub fn audio(rate: f64, reference: f64, coeffs: impl IntoIterator<Item = f64>) -> Self {
         let scale = rate / reference;
-        let basis = (scale.fract() != 0.).then(|| Self::basis(rate));
-        Self::project(scale, coeffs, basis)
+        let basis = (scale.fract() != 0.).then(|| AudioGrid::with_scale(rate, scale));
+        Self::project(scale, coeffs, basis.as_ref())
     }
 
     fn project(
         scale: f64,
         coeffs: impl IntoIterator<Item = f64>,
-        basis: Option<(f64, [f64; 7])>,
+        basis: Option<&AudioGrid>,
     ) -> Self {
         let mut out = Self::default();
         for (i, gain) in coeffs.into_iter().enumerate() {
@@ -91,8 +210,8 @@ impl<const N: usize> Weights<N> {
             }
             if i == 0 {
                 out.values[0] = gain;
-            } else if let Some(ref grid) = basis {
-                out.paired(i as f64 * scale, gain, grid);
+            } else if let Some(grid) = basis {
+                out.paired(i, gain, grid);
             } else {
                 let tap = FractionalTap::new(i as f64 * scale);
                 out.length = tap.support().end;

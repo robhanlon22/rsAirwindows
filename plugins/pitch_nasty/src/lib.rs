@@ -3,7 +3,11 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, delay::History, math, noise, ramp};
+use airwindows_dsp::{
+    Kernel, Precision,
+    delay::{AudioGrid, History},
+    math, noise, ramp,
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -11,59 +15,72 @@ type Frame = [f64; 2];
 
 const MIDDLE_C: f64 = 261.6;
 // At -36 semitones the grain lasts eight middle C cycles.
-const CAPACITY: usize = (192_000.0 / MIDDLE_C * 8.0) as usize + 1;
+const END: usize = (44_100. / MIDDLE_C * 8.) as usize;
+// Three extra host frames on either side of a fractional head.
+const CAPACITY: usize = (192_000.0 / MIDDLE_C * 8.0) as usize + 5;
 
 #[derive(Default)]
 struct Tape {
     line: History<Frame, CAPACITY>,
     valid: usize,
-    oldest: usize,
 }
 
 impl Tape {
     fn record(&mut self, frame: Frame, rate: f64) {
         self.line.push(frame);
-        self.oldest = (rate / MIDDLE_C * 8.) as usize;
+        let stored = (rate / MIDDLE_C * 8.) as usize + 5;
         // A higher rate extends the history only with new writes.
-        self.valid = (self.valid + 1).min(self.oldest + 1);
+        self.valid = (self.valid + 1).min(stored).min(CAPACITY);
     }
 
-    fn read(&self, delay: f64) -> Frame {
-        let delay = delay.min(self.oldest as f64);
+    fn read(&self, delay: f64, grid: &AudioGrid) -> Frame {
         let index = delay as usize;
-        let sample = |age| {
-            if age < self.valid {
-                self.line.at(age)
-            } else {
-                [0.; 2]
-            }
+        let sample = |i| {
+            let head = grid.moving(i);
+            std::array::from_fn(|ch| {
+                head.read(|age| {
+                    if age < self.valid {
+                        self.line.at(age)[ch]
+                    } else {
+                        0.
+                    }
+                })
+            })
         };
         math::mix(sample(index), sample(index + 1), delay.fract())
     }
 
-    fn splice(&self, phase: &mut f64, width: f64, speed: f64, rate: f64) -> Frame {
-        // Advance the distance between the heads, in grain cycles.
-        // Truncating only the write head on every wrap detunes unison.
-        *phase += (1. - speed) / width;
+    fn splice(
+        &self,
+        phase: &mut f64,
+        period: f64,
+        speed: f64,
+        grid: &AudioGrid,
+        rate: f64,
+    ) -> Frame {
+        // The first tap is one *design* tick into the grain. Then
+        // integrate the relative speed on the host timeline.
+        let width = 44100. * period;
+        let advance = if self.valid == 1 {
+            width
+        } else {
+            rate * period
+        };
+        *phase += (1. - speed) / advance;
         *phase -= phase.floor();
-        // The original reads after advancing both heads. At unison the
-        // next write position holds the frame from one grain ago.
         let delay = *phase * width - 1.;
-        let overlap = (rate * 0.0015).min(width * 0.4);
+        let overlap = (44100. * 0.0015_f64).min(width * 0.4);
+        let read = |age: f64| self.read(age.min(END as f64), grid);
         if delay <= 0. {
-            return self.read(delay + width);
+            return read(delay + width);
         }
         if delay >= overlap {
-            return self.read(delay);
+            return read(delay);
         }
         // Both taps travel at the requested pitch. Ease from the previous
         // grain as the new head clears the write position in either direction.
         let x = delay / overlap;
-        math::mix(
-            self.read(delay + width),
-            self.read(delay),
-            x * x * (3. - 2. * x),
-        )
+        math::mix(read(delay + width), read(delay), x * x * (3. - 2. * x))
     }
 }
 
@@ -74,6 +91,7 @@ struct State {
     phases: [f64; 2],
     controls: ramp::Controls<4>,
     feedback: Frame,
+    loop_delay: airwindows_dsp::pitch::FeedbackDelay,
     noise: noise::Stereo,
 }
 
@@ -85,6 +103,7 @@ impl Kernel<6> for State {
         self.phases = [0.; 2];
         self.controls = Default::default();
         self.feedback = [0.0; 2];
+        self.loop_delay = Default::default();
         self.noise = Default::default();
     }
 
@@ -103,6 +122,7 @@ impl Kernel<6> for State {
         let speed = 2.0f64.powf(note / 12.0) * 2.0f64.powf(bend / 12.0);
         let semitones = f64::from((grind * 72.0) as i32 - 36);
         let period = (1. / MIDDLE_C) / 2.0f64.powf(semitones / 12.0);
+        let grid = AudioGrid::new(rate);
         let targets = [speed, f64::from(feedback), f64::from(trim), f64::from(wet)];
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
@@ -110,15 +130,16 @@ impl Kernel<6> for State {
             // A later feedback edit can recirculate any retained sample.
             // Keep the dry noise guard out of the recording at all times.
             let source = [*l, *r].map(noise::flush_tiny);
+            let previous = self.loop_delay.read(self.feedback, rate);
             let frame = std::array::from_fn(|ch| {
-                let last = self.feedback[ch];
+                let last = previous[ch];
                 (source[ch] + last * feedback) / last.abs().max(1.0)
             });
             self.tape.record(frame, rate);
             self.feedback = self
                 .grind
                 .render_with(period, rate, &mut self.phases, |seconds, phase| {
-                    self.tape.splice(phase, seconds * rate, speed, rate)
+                    self.tape.splice(phase, seconds, speed, &grid, rate)
                 })
                 .map(noise::flush_tiny);
             let pitched = self.feedback.map(|x| x * trim);
@@ -136,13 +157,19 @@ mod tests {
         let mut tape = Tape::default();
         let mut phase = 0.;
         for rate in [192_000., 44_100., 192_000.] {
-            let width = rate / MIDDLE_C * 8.;
-            for _ in 0..CAPACITY * 2 {
+            let grid = AudioGrid::new(rate);
+            let width = 8. / MIDDLE_C;
+            for i in 0..CAPACITY * 2 {
                 tape.record([0.5, -0.5], rate);
                 for span in [width, width / 64.] {
-                    let sample = tape.splice(&mut phase, span, 4., rate);
+                    let sample = tape.splice(&mut phase, span, 4., &grid, rate);
                     assert!((0.0..1.0).contains(&phase));
-                    assert!((0.0..=0.5).contains(&sample[0]));
+                    // A short, causal interpolation window may ring at
+                    // the first step. It must preserve the plateau exactly.
+                    assert!((-0.15..=0.65).contains(&sample[0]));
+                    if i >= CAPACITY {
+                        assert!((sample[0] - 0.5).abs() < 1e-12);
+                    }
                     assert_eq!(sample[0], -sample[1]);
                 }
             }
@@ -158,15 +185,21 @@ mod tests {
         }
         tape.record([0.5, -0.5], 44100.);
         tape.record([0.5, -0.5], 192000.);
+        let grid = AudioGrid::new(44100.);
         let age = tape.valid as f64;
-        assert_eq!(tape.read(age - 1.), [0.5, -0.5]);
-        assert_eq!(tape.read(age - 0.25), [0.125, -0.125]);
-        assert_eq!(tape.read(age), [0.; 2]);
+        assert_eq!(tape.read(age - 1., &grid), [0.5, -0.5]);
+        assert_eq!(tape.read(age - 0.25, &grid), [0.125, -0.125]);
+        assert_eq!(tape.read(age, &grid), [0.; 2]);
         // At the overlap midpoint only the newer grain is populated.
-        let mut phase = 0.205;
-        assert_eq!(tape.splice(&mut phase, 200., 1., 192000.), [0.5, -0.5]);
+        let mut phase = (1. + 44100. * 0.0015 * 0.5) / 200.;
+        assert_eq!(
+            tape.splice(&mut phase, 200. / 44100., 1., &grid, 44100.),
+            [0.5, -0.5]
+        );
         tape.valid = 150;
-        assert!((tape.splice(&mut phase, 200., 1., 192000.)[0] - 0.25).abs() < 1e-12);
+        assert!(
+            (tape.splice(&mut phase, 200. / 44100., 1., &grid, 44100.)[0] - 0.25).abs() < 1e-12
+        );
     }
 
     #[test]

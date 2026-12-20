@@ -461,8 +461,24 @@ impl<T: Copy, const HZ: usize> Bridge<T, HZ> {
         self.source.phase
     }
 
-    pub(super) fn reconstruct(&self, phase: f64) -> Frame {
-        self.wet.at(&self.source, phase)
+    #[inline]
+    pub(super) fn delayed_direct(&self, frames: usize) -> Frame {
+        self.dry[self.indices().1.wrapping_sub(frames) & (HOST - 1)]
+    }
+
+    #[inline]
+    pub(super) fn reconstruct(&self, phase: f64, offset: f64) -> Frame {
+        // A lookahead's direct path can only arrive on a whole host
+        // frame. Read the wet return earlier by the fractional excess
+        // wait. Moving the head back keeps the table phase in [0,rate).
+        let mut tick = self.wet.tick;
+        let mut phase = phase - offset;
+        if offset != 0. && phase < 0. {
+            let frames = (-phase / self.source.rate).ceil();
+            phase += frames * self.source.rate;
+            tick = tick.wrapping_sub(frames as usize) & (WET - 1);
+        }
+        self.wet.at(&self.source, phase, tick)
     }
 }
 
@@ -490,26 +506,31 @@ impl Synthesis {
 
     #[inline]
     fn frame<const N: usize, const HZ: usize>(&self, clock: &Analysis<N, HZ>) -> Frame {
-        self.at(clock, clock.phase)
+        self.at(clock, clock.phase, self.tick)
     }
 
     #[inline]
-    fn at<const N: usize, const HZ: usize>(&self, clock: &Analysis<N, HZ>, phase: f64) -> Frame {
+    fn at<const N: usize, const HZ: usize>(
+        &self,
+        clock: &Analysis<N, HZ>,
+        phase: f64,
+        tick: usize,
+    ) -> Frame {
         if clock.delay == 0 {
-            return self.frames[self.tick];
+            return self.frames[tick];
         }
         let (taps, step, center) = synthesis_window::<HZ>(clock.delay, clock.rate, phase);
         if let Some(table) = clock.table {
             let start = phase as usize / table.unit * taps;
             interpolate(
                 &self.frames,
-                self.tick,
+                tick,
                 table.up[start..start + taps].iter().copied(),
             )
         } else {
             interpolate(
                 &self.frames,
-                self.tick,
+                tick,
                 (0..taps).map(|i| coefficient(clock.kernel, i as f64 * step - center)),
             )
         }

@@ -120,7 +120,8 @@ fn pop2_aligns_dry_and_wet_even_when_leaving_full_wet() {
     for process in [Vst3::process, Vst3::process_f32] {
         for rate in [44100., 96000., 192000.] {
             processor.reset();
-            let mut previous = 0.;
+            let latency = (rate / 44_100_f64).ceil() as usize;
+            let mut history = [0.; 5];
             for wet in [1., 0., 0.5, 0.25, 0.75, 1.] {
                 // Unity below threshold. A one-frame mismatch would cancel
                 // this alternating signal at half mix.
@@ -136,14 +137,16 @@ fn pop2_aligns_dry_and_wet_even_when_leaving_full_wet() {
                     &mut right,
                 );
                 for ((l, r), input) in left.into_iter().zip(right).zip(dry) {
+                    let previous = history[latency - 1];
                     assert!(
                         (l - previous).abs() < 1e-6 && (r + previous * 0.5).abs() < 1e-6,
                         "mix {wet} at {rate} Hz: {l}, {r}, expected left {previous}"
                     );
-                    previous = input;
+                    history.copy_within(..4, 1);
+                    history[0] = input;
                 }
             }
-            assert_eq!(processor.latency(), 1);
+            assert_eq!(processor.latency(), latency as u32);
         }
     }
 }

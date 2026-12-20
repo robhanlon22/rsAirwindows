@@ -19,7 +19,9 @@ impl Tuning {
         let q = q + 0.25;
         let center_q = 15.0 - center * 10.0;
         let space_q = (21.0 - space * 15.0) * q;
-        let band = |hz: f64, resonance| Coefficients::tune::<Bandpass>(hz / rate, resonance);
+        let band = |hz: f64, resonance| {
+            Coefficients::tune::<Bandpass>(hz / rate, super::matched_q(hz, rate, resonance))
+        };
         Self {
             mid: [
                 band(2000.0, center_q * 0.25 * q),

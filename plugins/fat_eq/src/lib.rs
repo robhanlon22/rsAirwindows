@@ -5,7 +5,11 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, noise};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 5>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Lookahead<State, 5, State>, 5>,
+    metadata::METADATA
+);
 
 use airwindows_dsp::pear::{Pole, frequencies};
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -87,6 +91,19 @@ impl Channel {
             input = sum + shape(low, levels[3]);
         }
         self.clip.process(input * out)
+    }
+}
+
+// Keep the unboosted high band at native bandwidth. Overdrive and
+// the interdependent crossover stages share the clipper's clock. Bound
+// interpolation overshoot after restoring the delayed direct signal.
+impl airwindows_dsp::resample::Direct<5> for State {
+    fn direct(input: [f64; 2], params: &[f32; 5]) -> [f64; 2] {
+        let gain = f64::from(params[4]) * (2. * f64::from(params[0])).min(1.);
+        input.map(|x| x * gain)
+    }
+    fn finish(output: [f64; 2]) -> [f64; 2] {
+        output.map(|x| x.clamp(-1., 1.))
     }
 }
 

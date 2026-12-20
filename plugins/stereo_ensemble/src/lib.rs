@@ -5,8 +5,8 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    delay::{FractionalTap, History},
-    math, noise, ramp,
+    delay::{AudioGrid, History, TapBank},
+    noise, ramp,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -37,24 +37,36 @@ const LEVELS: [Frame; 6] = [
 #[derive(Default)]
 struct State {
     history: History<Frame, 32768>,
-    voices: ramp::Crossfade<[[FractionalTap; 2]; 6]>,
+    voices: ramp::Crossfade<f64>,
+    taps: [TapBank<6, 2>; 2],
     wet: ramp::Control,
     noise: noise::Stereo,
 }
 
 impl State {
-    fn ensemble(&mut self, input: Frame, taps: [[FractionalTap; 2]; 6], rate: f64) -> Frame {
+    fn ensemble(
+        &mut self,
+        input: Frame,
+        depth: f64,
+        lengths: &[[usize; 2]; 6],
+        grid: &AudioGrid,
+        rate: f64,
+    ) -> Frame {
         self.history.push(input);
-        self.voices.render(taps, rate, |positions| {
-            let mut sum = [0.; 2];
-            for ([a, b], [l, r]) in positions.into_iter().zip(LEVELS) {
-                let first = a.read(|age| self.history.at(age)[0]);
-                let second = b.read(|age| self.history.at(age)[1]);
-                sum[0] += first * l;
-                sum[1] += (first + second) * r;
-            }
-            sum
-        })
+        self.voices
+            .render_with(depth, rate, &mut self.taps, |scale, bank| {
+                let positions = bank.tune(grid, scale, || {
+                    lengths.map(|pair| pair.map(|n| (n as f64 * scale) as usize))
+                });
+                let mut sum = [0.; 2];
+                for ([a, b], [l, r]) in positions.iter().zip(LEVELS) {
+                    let first = a.read(|age| self.history.at(age)[0]);
+                    let second = b.read(|age| self.history.at(age)[1]);
+                    sum[0] += first * l;
+                    sum[1] += (first + second) * r;
+                }
+                sum
+            })
     }
 }
 
@@ -76,12 +88,10 @@ impl Kernel<2> for State {
     ) {
         let [depth, target] = params.map(f64::from);
         let scale = 0.66 + depth / 3.;
-        let taps = LENGTHS.map(|pair| {
-            pair.map(|n| FractionalTap::new((n as f64 * scale).floor() * math::scale(rate)))
-        });
+        let grid = AudioGrid::new(rate);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let sum = self.ensemble(input, taps, rate);
+            let sum = self.ensemble(input, scale, &LENGTHS, &grid, rate);
             let wet = self.wet.at_rate(target, rate);
             let direct = 1. - wet * 0.65;
             let frame = std::array::from_fn(|ch| sum[ch] * wet + input[ch] * direct);
@@ -93,30 +103,31 @@ impl Kernel<2> for State {
 #[test]
 fn shorter_taps_follow_the_signal_and_do_not_move_the_write_head() {
     let mut state = State::default();
+    let grid = AudioGrid::new(44100.);
     // A 500 Hz test clock completes each fade in exactly one frame.
     // Left contributes to both voices, right only to its own.
     let levels = LEVELS.iter().fold([0.; 2], |[l, r], [a, b]| [l + a, r + b]);
     assert_eq!(
-        state.ensemble([1., 2.], [[FractionalTap::new(4.); 2]; 6], 500.),
+        state.ensemble([1., 2.], 4., &[[1; 2]; 6], &grid, 500.),
         [0.; 2]
     );
     assert_eq!(
-        state.ensemble([2., 4.], [[FractionalTap::new(4.); 2]; 6], 500.),
+        state.ensemble([2., 4.], 4., &[[1; 2]; 6], &grid, 500.),
         [0.; 2]
     );
-    let out = state.ensemble([3., 6.], [[FractionalTap::new(1.); 2]; 6], 500.);
+    let out = state.ensemble([3., 6.], 1., &[[1; 2]; 6], &grid, 500.);
     assert!((out[0] - 2. * levels[0]).abs() < 1e-12);
     assert!((out[1] - 6. * levels[1]).abs() < 1e-12);
     assert_eq!(
-        state.ensemble([0.; 2], [[FractionalTap::new(4.); 2]; 6], 500.),
+        state.ensemble([0.; 2], 4., &[[1; 2]; 6], &grid, 500.),
         [0.; 2]
     );
-    let out = state.ensemble([0.; 2], [[FractionalTap::new(4.); 2]; 6], 500.);
+    let out = state.ensemble([0.; 2], 4., &[[1; 2]; 6], &grid, 500.);
     assert!((out[0] - levels[0]).abs() < 1e-12);
     assert!((out[1] - 3. * levels[1]).abs() < 1e-12);
     state.reset();
     assert_eq!(
-        state.ensemble([0.; 2], [[FractionalTap::new(4.); 2]; 6], 500.),
+        state.ensemble([0.; 2], 4., &[[1; 2]; 6], &grid, 500.),
         [0.; 2]
     );
 }

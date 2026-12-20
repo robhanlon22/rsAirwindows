@@ -160,6 +160,16 @@ impl Alternation {
             phases.skip(frames);
             phases.age[bank] = 0;
         } else {
+            // A short compressor pulse can revisit one parked bank
+            // forever without reaching HISTORY_FRAMES between visits.
+            // If the other bank alone kept running, resume from that
+            // bank. Preserve the usual one-frame difference between
+            // neighbors when compression was already alternating.
+            if frames > 0 && tone.active() && phases.age[bank] == 0 && phases.age[bank ^ 1] > 1 {
+                for channel in eq.iter_mut() {
+                    channel.resume_alternation(bank);
+                }
+            }
             phases.advance(tone.active(), bank ^ 1, frames, |_, live| {
                 for channel in eq.iter_mut() {
                     channel.resume_alternation(live);

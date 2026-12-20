@@ -5,7 +5,15 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, noise};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 8, 0b10000000>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Switched<State, 8, 3, 44100, true, State>,
+        8,
+        0b10110111,
+    >,
+    metadata::METADATA
+);
 
 use airwindows_dsp::strip::{Cuts, Filters, Tone};
 
@@ -15,6 +23,13 @@ struct State {
     silence: airwindows_dsp::stages::StereoSilence,
     bank: usize,
     noise: noise::Stereo,
+}
+
+impl airwindows_dsp::resample::Direct<8> for State {
+    fn direct(input: [f64; 2], params: &[f32; 8]) -> [f64; 2] {
+        let gain = 10f64.powf((f64::from(params[7]) * 36. - 18.) / 20.);
+        input.map(|x| x * gain)
+    }
 }
 
 impl Kernel<8> for State {

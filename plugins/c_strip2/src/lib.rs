@@ -5,7 +5,15 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Switched<State, 10, 5, 44100, true, State>,
+        10,
+        0b1000011111,
+    >,
+    metadata::METADATA
+);
 
 use airwindows_dsp::{
     capacitor::Bank,
@@ -44,6 +52,14 @@ fn drive_output(input: f64, gain: f64) -> f64 {
         saturated * (1.0 - mix) + (limited * clip::SINE_LIMIT).sin() * mix
     } else {
         saturated
+    }
+}
+
+impl airwindows_dsp::resample::Direct<10> for State {
+    fn direct(input: [f64; 2], params: &[f32; 10]) -> [f64; 2] {
+        // The high cut subtracts three low passes before the drive.
+        let hp = (1. - f64::from(params[6]).powi(2)).powi(3);
+        input.map(|x| drive_output(x * hp, 3. * f64::from(params[9])))
     }
 }
 

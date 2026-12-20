@@ -18,6 +18,7 @@ mod console_filters;
 mod console_history;
 mod continuity;
 mod control_levels;
+mod control_rates;
 mod control_tails;
 mod de_essers;
 mod de_rez;
@@ -46,6 +47,7 @@ mod startup;
 mod subsonic;
 mod sweep_steps;
 mod tape_decay;
+mod third_rates;
 
 fn find(name: &str) -> &'static Metadata {
     CATALOG

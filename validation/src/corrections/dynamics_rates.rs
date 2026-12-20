@@ -1121,10 +1121,10 @@ fn compresaturator(name: &str, source: &mut String) -> io::Result<()> {
 
 /// Console4 calls the target gain. Later consoles use inputgain.
 pub(super) fn chase(name: &str, source: &mut String, design_hz: u32) -> io::Result<()> {
-    let target = if name.starts_with("Console4") {
-        "gain"
-    } else {
-        "inputgain"
+    let target = match name {
+        "Console4Buss" | "Console4Channel" => "gain",
+        "PurestGain" | "PurestFade" => "targetgain",
+        _ => "inputgain",
     };
     let start = "chasespeed *= 0.9999;";
     let end = format!("gainchase = (((gainchase*chasespeed)+{target})/(chasespeed+1.0));");

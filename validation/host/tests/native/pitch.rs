@@ -116,11 +116,13 @@ fn glitch_shifter_tracks_the_displayed_interval_and_trim() {
             render_in_blocks(desc, &params, false, hz, 509, &mut left, &mut right);
             // Measure settled periods before the first splice. Rising voices
             // enter when the read head reaches the first recorded sample.
-            let start = if expected_hz > 220. {
-                ((65_536_f64 * hz / 44100.).round() * 220. / expected_hz) as usize + 64
+            let arrival = if expected_hz > 220. {
+                65536. * 220. / expected_hz
             } else {
-                64
+                0.
             };
+            let start =
+                desc.latency_at(hz) as usize + ((arrival + 64.) * hz / 44100.).ceil() as usize;
             let mut rises = left[start..start + rate / 10]
                 .windows(2)
                 .enumerate()

@@ -153,6 +153,9 @@ fn neutral_returns_keep_the_native_foreground() {
         ("Creature", &[1., 1., 0.5]),
         ("Disintegrate", &[0.7, 0.25, 0.4, 0.6, 0.]),
         ("BrightAmbience", &[0., 0.6, 0.6]),
+        ("DeRez5", &[1., 1., 0., 1., 0., 1.]),
+        ("GlitchShifter", &[0.5, 0.5, 0.5, 0.5, 0.]),
+        ("TripleSpread", &[0.5, 0.5, 0.]),
     ] {
         let d = find(name);
         for single in [false, true] {
@@ -396,6 +399,53 @@ fn aligned_room_gain_follows_host_edits_at_the_reported_delay() {
                     );
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn pitch_taps_and_sine_weighted_filter_shelves_keep_their_upper_band() {
+    // Test the resonant filters at the open end of the control, where
+    // matching only the center can leave a 4 to 12 dB difference.
+    for (name, controls, hz) in [
+        ("Dattorro", &[1., 0., 1.][..], 18000.),
+        ("Suzan", &[1., 0., 1.], 9870.),
+        ("Donut", &[0.5, 0.5, 1., 0.5, 0., 0.5, 1.], 18000.),
+        ("ADT", &[0.5, 0.68, 0.68, 0.32, 0.32, 0.5], 15070.),
+        ("Vibrato", &[0.5, 0., 0., 0., 1.], 15070.),
+        ("StereoChorus", &[0.5, 0.], 15070.),
+        ("StereoEnsemble", &[0.68, 0.68], 15070.),
+        ("PurestEcho", &[0.25, 0.68, 0.68, 0.68, 0.68], 15070.),
+        ("Doublelay", &[0.5, 0.02, 0.02, 0., 1.], 15070.),
+        ("StereoDoubler", &[0.5, 1.], 15070.),
+        ("PitchNasty", &[0.5, 0.5, 0.5, 0., 1., 1.], 15070.),
+        ("TripleSpread", &[0.5, 0., 1.], 15070.),
+        ("GlitchShifter", &[0.5, 0.5, 0., 0., 1.], 15070.),
+        ("DeRez4", &[1., 1., 0., 1.], 15070.),
+        ("DeRez5", &[0.875, 1., 0., 1., 0., 1.], 15070.),
+    ] {
+        let d = find(name);
+        let mut reference = 0.;
+        for rate in RATES {
+            let length = rate * 3 / 10;
+            let mut left: Vec<_> = (0..length)
+                .map(|i| 0.05 * (std::f64::consts::TAU * hz * i as f64 / rate as f64).sin())
+                .collect();
+            let mut right = left.clone();
+            render_in_blocks(d, controls, false, rate as f64, 113, &mut left, &mut right);
+            let power = left[length - rate / 10..]
+                .iter()
+                .map(|x| x * x)
+                .sum::<f64>()
+                / (rate / 10) as f64;
+            let level = 10. * power.log10();
+            if rate == 44100 {
+                reference = level;
+            }
+            assert!(
+                (level - reference).abs() < 0.08,
+                "{name} at {rate} Hz, {level} vs {reference}"
+            );
         }
     }
 }

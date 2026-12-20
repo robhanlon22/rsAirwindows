@@ -1,63 +1,28 @@
 //! The eight moving read heads used by StereoDoubler and Doublelay.
-use crate::delay::{Recording, modulation::curved_tap};
+use crate::delay::{AudioGrid, Recording, modulation::curved_tap};
 
 const WIDTH: usize = 2300;
 const WINDOW: usize = 1100;
 const HEADS: usize = 8;
-const MAX_WIDTH: usize = 10_014; // 2300 frames at 44.1 kHz, rounded up at 192 kHz.
 
-/// Run at host rate to keep the dry blend in phase. In particular,
-/// decimating a one-sample unison delay creates a new comb filter.
-#[derive(Debug, Clone, Copy)]
+/// Keep the original head spacing in design samples and sample
+/// history on the native timeline. Only the relative head speed,
+/// search duration and crossfade step depend on the host rate.
+#[derive(Debug)]
 pub struct Timing {
-    width: usize,
+    pub grid: AudioGrid,
+    scale: f64,
     window: usize,
-    delay: usize,
-    coefficient: f64,
-    fraction: f64,
 }
 
 impl Timing {
     pub fn new(rate: f64) -> Self {
-        let scale = (rate / 44100.).clamp(1., 192000. / 44100.);
-        // The input emphasis has group delay 9/16 samples at DC,
-        // and the centered triplet [0.49,0.52,-0.01] adds 1/2 sample.
-        // Restore the extra time at higher rates with a first-order
-        // allpass so a fractional delay does not attenuate the voice.
-        let extra = (scale - 1.) * (17. / 16.);
-        let f = extra.fract();
+        let scale = crate::math::scale(rate);
         Self {
-            width: (WIDTH as f64 * scale).round() as usize,
+            grid: AudioGrid::new(rate),
+            scale,
             window: (WINDOW as f64 * scale).round() as usize,
-            delay: extra as usize,
-            coefficient: (1. - f) / (1. + f),
-            fraction: f,
         }
-    }
-}
-
-#[derive(Debug, Default)]
-struct Alignment {
-    history: [f64; 5],
-    memory: f64,
-}
-
-impl Alignment {
-    fn process(&mut self, input: f64, timing: &Timing) -> f64 {
-        self.history.copy_within(0..4, 1);
-        self.history[0] = input;
-        let sample = self.history[timing.delay];
-        let a = timing.coefficient;
-        // As the fraction approaches zero the pole approaches -1.
-        // A short linear read avoids retaining a nearly undamped tail.
-        if timing.fraction < 1. / 64. {
-            self.memory = 0.;
-            return sample * (1. - timing.fraction)
-                + self.history[timing.delay + 1] * timing.fraction;
-        }
-        let out = a * sample + self.memory;
-        self.memory = crate::noise::flush_tiny(sample - a * out);
-        out
     }
 }
 
@@ -97,7 +62,7 @@ fn wrap(position: f64, width: usize) -> f64 {
 }
 
 impl Splice {
-    fn arm(&mut self, write: usize, read: &[f64; HEADS], speed: f64, timing: &Timing) {
+    fn arm(&mut self, write: usize, read: &[f64; HEADS], speed: f64) {
         if !matches!(self.transition, Transition::Idle) || speed == 1.0 {
             return;
         }
@@ -105,16 +70,16 @@ impl Splice {
         let direction = if speed > 1.0 { 1.0 } else { -1.0 };
         let distance = |to: f64| {
             let d = direction * (position - to);
-            if d < 0.0 { d + timing.width as f64 } else { d }
+            if d < 0.0 { d + WIDTH as f64 } else { d }
         };
         let travelled = distance(write as f64);
-        let trigger = (timing.width - timing.window) as f64;
+        let trigger = (WIDTH - WINDOW) as f64;
         if travelled < trigger && travelled + (speed - 1.0).abs() >= trigger {
             // Look back along the path just travelled. A head beyond the
             // trigger would run into the writer before it could splice.
             let scores = read.map(|head| {
                 let delta = distance(head);
-                (delta > 0.0 && delta <= timing.window as f64).then_some(0.0)
+                (delta > 0.0 && delta <= WINDOW as f64).then_some(0.0)
             });
             self.transition = Transition::Searching { frames: 0, scores };
         }
@@ -150,8 +115,7 @@ impl Splice {
             }
             Transition::Fading { frames, next } => {
                 *frames += 1;
-                // Two adjacent rates can round to the same ring
-                // length but different splice windows.
+                // Retain the live cursor if the rate changes during a splice.
                 let t = (*frames).min(window) as f64 / window as f64;
                 let gain = t * t * (3.0 - 2.0 * t);
                 let output = current * (1.0 - gain) + sample(*next) * gain;
@@ -167,7 +131,6 @@ impl Splice {
 
 #[derive(Debug)]
 struct Cursors {
-    width: usize,
     write: usize,
     read: [f64; HEADS],
     splice: Splice,
@@ -176,17 +139,10 @@ struct Cursors {
 
 impl Default for Cursors {
     fn default() -> Self {
-        Self::new(WIDTH)
-    }
-}
-
-impl Cursors {
-    fn new(width: usize) -> Self {
         // Divide before multiplying. The original thirds are integer offsets.
-        let third = (width / 3) as f64;
-        let fifth = (width / 5) as f64;
+        let third = (WIDTH / 3) as f64;
+        let fifth = (WIDTH / 5) as f64;
         Self {
-            width,
             write: 0,
             read: [
                 0.0,
@@ -196,7 +152,7 @@ impl Cursors {
                 fifth * 2.0,
                 fifth * 3.0,
                 fifth * 4.0,
-                (width / 2) as f64,
+                (WIDTH / 2) as f64,
             ],
             splice: Splice::default(),
             previous_lap: None,
@@ -207,21 +163,23 @@ impl Cursors {
 // A read head can gain or lose at most 1/40 of a sample per frame.
 // A 32-frame fade fits within one position on either side of the writer.
 const FADE_STEP: f64 = 1.0 / 32.0;
-type Samples = Recording<f64, { MAX_WIDTH + 2 }>;
+// 2301 design ticks at 192 kHz plus causal interpolation support.
+type Samples = Recording<f64, 10024>;
 
 fn tap(
     history: &Samples,
-    width: usize,
+    timing: &Timing,
     write: usize,
     position: f64,
     previous_lap: &mut Option<f64>,
 ) -> f64 {
     // Positions just below 1 share their first slot with WIDTH.
     let base = position as usize;
-    let age = (write + width - base) % width;
+    let age = (write + WIDTH - base) % WIDTH;
+    let at = |i| timing.grid.tap(i).read(|j| history.at(j));
     let fraction = position - base as f64;
     let read = |age: usize| {
-        let samples = [age, age - 1, age - 2].map(|i| history.at(i));
+        let samples = [age, age - 1, age - 2].map(at);
         curved_tap(fraction, samples) * 0.5
     };
     if age >= 2 {
@@ -233,29 +191,28 @@ fn tap(
     // Only crossfade when an already running head changes sides.
     let target = f64::from(age == 0 && fraction != 0.0);
     let mix = previous_lap.get_or_insert(target);
-    *mix += (target - *mix).clamp(-FADE_STEP, FADE_STEP);
+    let step = FADE_STEP / timing.scale;
+    *mix += (target - *mix).clamp(-step, step);
     if *mix == 1.0 {
-        return read(width + age);
+        return read(WIDTH + age);
     }
-    let recent = curved_tap(0.0, [0, 1, 2].map(|i| history.at(i))) * 0.5;
+    let recent = curved_tap(0.0, [0, 1, 2].map(at)) * 0.5;
     if *mix == 0.0 {
         return recent;
     }
-    recent * (1.0 - *mix) + read(width + age) * *mix
+    recent * (1.0 - *mix) + read(WIDTH + age) * *mix
 }
 
 #[derive(Debug, Default)]
 pub struct Voice {
     history: Samples,
     cursors: Cursors,
-    alignment: Alignment,
 }
 
 impl Voice {
     pub fn reset(&mut self) {
         self.history.reset();
         self.cursors = Cursors::default();
-        self.alignment = Alignment::default();
     }
 
     pub fn process(&mut self, input: f64, speed: f64) -> f64 {
@@ -263,34 +220,36 @@ impl Voice {
     }
 
     pub fn at_rate(&mut self, input: f64, speed: f64, timing: &Timing) -> f64 {
-        if self.cursors.width != timing.width {
-            self.cursors = Cursors::new(timing.width);
-        }
+        // Advance both positions on a common integer grid. Their
+        // difference is the actual delay, in 44.1 kHz samples.
+        let speed = if self.cursors.write == 0 {
+            speed
+        } else {
+            1. + (speed - 1.) / timing.scale
+        };
         let Cursors {
-            width: _,
             write,
             read,
             splice,
             previous_lap,
         } = &mut self.cursors;
-        splice.arm(*write, read, speed, timing);
-        *write = *write % timing.width + 1;
+        splice.arm(*write, read, speed);
+        *write = *write % WIDTH + 1;
         self.history.push(input);
         for head in &mut *read {
-            *head = wrap(*head + speed, timing.width);
+            *head = wrap(*head + speed, WIDTH);
         }
         let current = tap(
             &self.history,
-            timing.width,
+            timing,
             *write,
             read[splice.active],
             previous_lap,
         );
         // Candidate heads are always clear of the writer throughout a splice.
-        let wet = splice.mix(current, timing.window, |i| {
-            tap(&self.history, timing.width, *write, read[i], &mut None)
-        });
-        self.alignment.process(wet, timing)
+        splice.mix(current, timing.window, |i| {
+            tap(&self.history, timing, *write, read[i], &mut None)
+        })
     }
 }
 
@@ -315,7 +274,6 @@ mod tests {
     fn a_shorter_window_finishes_a_pending_splice() {
         let longer = super::Timing::new(44121.);
         let shorter = super::Timing::new(44120.);
-        assert_eq!(longer.width, shorter.width);
         assert_eq!(longer.window, shorter.window + 1);
         let mut splice = super::Splice {
             active: 0,
@@ -368,9 +326,10 @@ mod tests {
         for _ in 0..3 {
             history.push(-1.0);
         }
+        let timing = super::Timing::new(44100.);
         for write in [1, 11, WIDTH] {
             let mut mix = None;
-            let mut sample = |position| super::tap(&history, WIDTH, write, position, &mut mix);
+            let mut sample = |position| super::tap(&history, &timing, write, position, &mut mix);
             assert_eq!(sample(write as f64), -1.0);
             let position = super::wrap(write as f64 + 0.001, WIDTH);
             for i in 1..=32 {

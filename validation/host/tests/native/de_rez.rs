@@ -1,5 +1,7 @@
 //! A long sample hold is different from switching a section out of the signal path.
 use super::{Vst3, find, load_small};
+#[path = "../support/window.rs"]
+mod window;
 
 #[test]
 fn reactivating_one_section_does_not_restore_stale_audio() {
@@ -178,28 +180,54 @@ fn brightness_tracks_polarity_and_bass_can_touch_zero_for_one_frame() {
     }
 }
 
-#[test]
-fn one_tick_interpolation_keeps_the_same_time_at_every_rate() {
-    for (name, params, gain) in [
-        ("DeRez4", &[1., 1., 0., 1.][..], 2.),
-        ("DeRez5", &[0.875, 1., 0., 1., 0., 1.][..], 1.),
-    ] {
-        let mut fx = load_small(find(name));
-        for hz in [44100., 48000., 88199., 88200., 96000., 176400., 192000.] {
-            for render in [Vst3::process, Vst3::process_f32] {
-                fx.reset();
-                for i in 1..=256 {
-                    let clock = f64::from(i) * 44100. / hz;
-                    let mut l = [clock / 512.];
-                    let mut r = [-l[0]];
-                    render(&mut fx, hz, params, &mut l, &mut r);
-                    let expected = (clock - 1.).max(0.) * gain / 512.;
-                    for x in [l[0], -r[0]] {
-                        assert!(
-                            (x - expected).abs() < 1e-6,
-                            "{name} {hz} frame {i} got {x} vs {expected}"
-                        );
-                    }
+// The conversion windows round the corners of a ramp. Predict the
+// ideal design samples first, then compare at each actual host time.
+fn check_ramp(name: &str, params: &[f32], gain: f64, adaptive: bool) {
+    let d = find(name);
+    let mut fx = load_small(d);
+    for rate in [44100., 48000., 88199., 88200., 96000., 176400., 192000.] {
+        let lag = d.latency_at(rate) as usize;
+        let scale = rate / 44100.;
+        let input: Vec<_> = (1..=512 + lag).map(|i| i as f64 / scale / 512.).collect();
+        let design: Vec<_> = (0..512)
+            .map(|i| window::sample(&input, f64::from(i) * scale, scale))
+            .collect();
+        let mut wet = vec![0.; 512];
+        if adaptive {
+            // The first turn requests five ticks. Subsequent captures
+            // last eight ticks. Interpolate the original intervals,
+            // including the first two changes of slope at t=1 and 6.
+            let (mut earlier, mut current, mut start, mut length) = (0., design[0], 0, 5);
+            for (i, y) in wet.iter_mut().enumerate() {
+                if i == start + length {
+                    earlier = current;
+                    current = design[i];
+                    start = i;
+                    length = 8;
+                }
+                *y = earlier + (current - earlier) * (i - start) as f64 / length as f64;
+            }
+        } else {
+            for (y, x) in wet[1..].iter_mut().zip(&design) {
+                *y = x * gain;
+            }
+        }
+        for render in [Vst3::process, Vst3::process_f32] {
+            fx.reset();
+            let mut left = input.clone();
+            let mut right: Vec<_> = input.iter().map(|x| -x).collect();
+            let block = if adaptive { 7 } else { 1 };
+            for (l, r) in left.chunks_mut(block).zip(right.chunks_mut(block)) {
+                render(&mut fx, rate, params, l, r);
+            }
+            assert_eq!(fx.latency() as usize, lag);
+            for i in 0..512 {
+                let expected = window::sample(&wet, i as f64 / scale, 1.);
+                for x in [left[i + lag], -right[i + lag]] {
+                    assert!(
+                        (x - expected).abs() < 1e-6,
+                        "{name} {rate} Hz at {i}, got {x} vs {expected}"
+                    );
                 }
             }
         }
@@ -207,39 +235,12 @@ fn one_tick_interpolation_keeps_the_same_time_at_every_rate() {
 }
 
 #[test]
+fn one_tick_interpolation_keeps_the_same_time_at_every_rate() {
+    check_ramp("DeRez4", &[1., 1., 0., 1.], 2., false);
+    check_ramp("DeRez5", &[0.875, 1., 0., 1., 0., 1.], 1., false);
+}
+
+#[test]
 fn adaptive_intervals_count_direction_changes_in_design_samples() {
-    let mut fx = load_small(find("DeRez5"));
-    for rate in [44100., 48000., 88199., 88200., 96000., 176400., 192000.] {
-        for render in [Vst3::process, Vst3::process_f32] {
-            fx.reset();
-            // A rising ramp sets Trim to five ticks on the first turn.
-            // After that the maximum interval is eight ticks. The
-            // captures at t = 1, 6, 14, 22, ... lie on the ramp.
-            let dt = 44100. / rate;
-            let mut left: Vec<_> = (1..=512).map(|i| f64::from(i) * dt / 512.).collect();
-            let mut right = left.clone();
-            for (a, b) in left.chunks_mut(7).zip(right.chunks_mut(7)) {
-                render(&mut fx, rate, &[0.5, 0.75, 0., 1., 0., 1.], a, b);
-            }
-            for (i, (l, r)) in left.into_iter().zip(right).enumerate() {
-                let t = (i + 1) as f64 * dt;
-                let expected = if t < 1. {
-                    0.
-                } else if t < 6. {
-                    (t - 1.) / 5.
-                } else if t < 14. {
-                    1. + (t - 6.) * 5. / 8.
-                } else {
-                    t - 8.
-                };
-                for x in [l, r] {
-                    assert!(
-                        (x - expected / 512.).abs() < 1e-6,
-                        "{rate} Hz at {t} got {}",
-                        x * 512.
-                    );
-                }
-            }
-        }
-    }
+    check_ramp("DeRez5", &[0.5, 0.75, 0., 1., 0., 1.], 1., true);
 }

@@ -1,8 +1,6 @@
 //! Smooth the dB setting separately from the linear fade. Unity gain
 //! leaves both samples and noise seeds untouched.
-use crate::{Precision, noise};
-
-const MIN_SPEED: f64 = 350.0;
+use crate::{Precision, console::Chase, noise};
 
 // Stop the fade before the minimum gain (-40 dB) and smallest
 // admitted input can produce a subnormal double. Leave one bit
@@ -11,20 +9,16 @@ const MIN_FADE: f64 = 2.0 * f64::MIN_POSITIVE / (noise::DENORMAL_THRESHOLD * 0.0
 
 #[derive(Debug)]
 pub struct Gain {
-    decibels: f64,
-    gain: f64,
+    gain: Chase,
     fade: f64,
-    speed: f64,
     noise: noise::Stereo,
 }
 
 impl Default for Gain {
     fn default() -> Self {
         Self {
-            decibels: -90.0,
-            gain: -90.0,
-            fade: -90.0,
-            speed: MIN_SPEED,
+            gain: Chase::default(),
+            fade: -90.,
             noise: Default::default(),
         }
     }
@@ -36,35 +30,16 @@ fn chase(current: f64, target: f64, speed: f64) -> f64 {
 }
 
 impl Gain {
-    fn set_target(&mut self, db: f64, fade: f64) -> f64 {
-        if self.decibels != db {
-            self.speed = (self.speed * 2.0).min(2500.0);
-            self.decibels = db;
-        }
-        let target = 10.0_f64.powf(db / 20.0);
-        if self.gain < -60.0 {
-            self.gain = target;
-        }
-        if self.fade < 0.0 {
-            self.fade = fade;
-        }
-        target
-    }
-
-    fn advance(&mut self, target: f64, fade: f64, fade_speed: f64) {
-        self.speed = (self.speed * 0.9999 - 0.01).max(MIN_SPEED);
-        self.gain = chase(self.gain, target, self.speed);
+    fn advance(&mut self, fade: f64, fade_speed: f64) {
+        self.gain.advance();
         self.fade = chase(self.fade, fade, fade_speed);
     }
 
-    // The speed sets the response to the next gain change. Let it
-    // finish falling even if both levels have stopped moving.
-    fn settled(&self, target: f64, fade: f64, fade_speed: f64) -> bool {
-        self.speed == MIN_SPEED
-            && self.gain == chase(self.gain, target, MIN_SPEED)
-            && self.fade == chase(self.fade, fade, fade_speed)
+    fn settled(&self, fade: f64, fade_speed: f64) -> bool {
+        self.gain.settled() && self.fade == chase(self.fade, fade, fade_speed)
     }
 
+    /// Process a gain change with the original 44.1 kHz sample interval.
     pub fn apply(
         &mut self,
         precision: Precision,
@@ -74,12 +49,37 @@ impl Gain {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let target = self.set_target(db, fade);
+        self.apply_at(precision, [db, fade], 44_100., fade_speed, left, right);
+    }
+
+    /// The fade divisor refers to the original response per design tick.
+    /// Map its pole once per control block, independently of the gain chase.
+    pub fn apply_at(
+        &mut self,
+        precision: Precision,
+        [db, fade]: [f64; 2],
+        rate: f64,
+        fade_speed: f64,
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let target = 10.0_f64.powf(db / 20.0);
+        self.gain.set_at(target, rate, 44_100.);
+        if self.fade < 0. {
+            self.fade = fade;
+        }
+        let fade_speed = if rate == 44_100. {
+            fade_speed
+        } else {
+            ((44_100. / rate) * fade_speed.recip().ln_1p())
+                .exp_m1()
+                .recip()
+        };
         let unity = target == 1. && fade == 1.;
         let frames = left.iter_mut().zip(right);
-        if self.settled(target, fade, fade_speed) {
+        if self.settled(fade, fade_speed) {
             if unity {
-                self.gain = 1.;
+                self.gain.snap();
                 self.fade = 1.;
                 return;
             }
@@ -92,19 +92,19 @@ impl Gain {
         // Only a return to unity or a fade to zero needs endpoint checks.
         if !unity && fade > 0. {
             for (l, r) in frames {
-                self.advance(target, fade, fade_speed);
+                self.advance(fade, fade_speed);
                 self.scale(precision, l, r);
             }
             return;
         }
         for (l, r) in frames {
-            let previous = (self.gain, self.fade);
-            self.advance(target, fade, fade_speed);
+            let previous = (self.gain.value(), self.fade);
+            self.advance(fade, fade_speed);
             // Finish a return to unity when rounding stalls both ramps.
-            if unity && previous == (self.gain, self.fade) {
-                self.gain = 1.;
+            if unity && previous == (self.gain.value(), self.fade) {
+                self.gain.snap();
                 self.fade = 1.;
-                if self.speed == MIN_SPEED {
+                if self.gain.at_minimum_speed() {
                     return;
                 }
                 continue;
@@ -119,7 +119,7 @@ impl Gain {
     // Keep both ramp values in registers across samples on arm64.
     #[inline(always)]
     fn scale(&mut self, precision: Precision, l: &mut f64, r: &mut f64) {
-        let gain = self.gain * self.fade;
+        let gain = self.gain.value() * self.fade;
         if gain == 1. {
             return;
         }
@@ -174,8 +174,6 @@ mod tests {
     #[test]
     fn mute_stops_before_subnormal_history_but_keeps_both_seeds_moving() {
         let mut fader = Gain {
-            decibels: 0.,
-            gain: 1.,
             fade: MIN_FADE * 1.0001,
             ..Gain::default()
         };

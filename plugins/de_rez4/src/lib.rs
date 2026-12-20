@@ -6,12 +6,13 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     de_rez::{Clock, Signal, Stereo, Tone},
-    math, noise,
+    noise,
     ramp::Switch,
     stages::StereoSilence,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Serial<State, 4, 44100>;
 
 #[derive(Default)]
 struct State {
@@ -33,8 +34,7 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let &[down_rez, bright, bass, output] = params;
-        let scale = math::scale(sample_rate);
-        let tone = Tone::new(bright, bass, scale);
+        let tone = Tone::new(bright, bass);
         let output = f64::from(output);
         let clock = Clock::new(f64::from(down_rez).powf(3.));
         self.filters.prepare(&tone, clock.step > 0., left.len());
@@ -47,7 +47,7 @@ impl Kernel<4> for State {
                 .filters
                 .process(raw, quiet, dry, &tone, |ch, points, x| {
                     if clock.step > 0. {
-                        points.advance(x, clock.step, 44100. / sample_rate);
+                        points.advance(x, clock.step);
                         let mut reduced = points.interpolate(clock.trim, clock.step);
                         reduced.sample /= clock.trim;
                         self.held[ch] = reduced;
@@ -73,6 +73,6 @@ fn repeated_short_gaps_release_bassis_and_the_sample_clock() {
         ([1., 1., 0.5, 1.], flat),
         ([0.25, 1., 0., 1.], [0., 1., 0., 1.]),
     ] {
-        airwindows_validation::checks::assert_sparse_release::<State, _>(on, off);
+        airwindows_validation::checks::assert_sparse_release::<Effect, _>(on, off);
     }
 }

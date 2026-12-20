@@ -9,7 +9,7 @@ use airwindows_dsp::{
     clip, noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::capacitor::Calibrated<State,3>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {

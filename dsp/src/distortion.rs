@@ -36,7 +36,7 @@ pub fn dyno(sample: f64) -> f64 {
 }
 
 /// Only Drive has a model-specific gain after the transfer curve.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shaper {
     index: usize,
     drive_gain: f64,

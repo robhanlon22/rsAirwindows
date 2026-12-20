@@ -91,6 +91,11 @@ impl Lowpass {
     #[inline]
     pub fn new(amount: f64, rate: f64) -> Self {
         let warp = (44100. - rate) / (44100. + rate);
+        Self::with_warp(amount, warp)
+    }
+
+    #[inline]
+    pub(crate) fn with_warp(amount: f64, warp: f64) -> Self {
         let weight = amount / (1. - warp * (1. - amount));
         Self {
             amount,

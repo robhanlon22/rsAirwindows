@@ -225,6 +225,8 @@ fn check_arrival(name: &str, params: &[f32], expected_seconds: f64, tolerance: f
                 .skip(skip)
                 .max_by(|(_, a), (_, b)| a.abs().total_cmp(&b.abs()))
                 .expect("nonempty tap search");
+            // Enumeration starts after the delay reported by this instance.
+            assert_eq!(fx.latency(), find(name).latency_at(hz));
             let t = i as f64 / hz;
             assert!(
                 x.abs() > 1e-4 && (t - expected_seconds).abs() <= tolerance,
@@ -527,7 +529,8 @@ fn pitch_nasty_keeps_the_selected_pitch_through_grain_wraps() {
                     &mut r,
                 );
                 for i in rate / 100..l.len() {
-                    let expected = tone((i + 1) as f64 * speed);
+                    // The first grain is one design tick ahead of its writer.
+                    let expected = tone((i as f64 + rate as f64 / 44100.) * speed);
                     for actual in [l[i], -r[i]] {
                         assert!(
                             (actual - expected).abs() < 5e-5,
@@ -689,7 +692,8 @@ fn classic_rooms_keep_their_onset_predelay_and_passband() {
 
 #[test]
 fn doubler_timing_keeps_the_wet_voice_in_phase_at_unison() {
-    check_first_reflection("Doublelay", &[0.5, 1., 1., 0., 1.], 1000.);
+    // Measure the main lobe of the two fractional delay reads.
+    check_onset("Doublelay", &[0.5, 1., 1., 0., 1.], 1000., |_| 0.05);
     for (name, p) in [
         ("Doublelay", &[0.5, 0., 0., 0., 0.5][..]),
         ("StereoDoubler", &[0.5, 0.5][..]),
@@ -1140,11 +1144,7 @@ fn a_short_kick_hits_the_threshold_on_the_same_design_sample() {
                     .iter()
                     .position(|x| x.abs() > 0.001)
                     .expect("missing kick");
-                let delay = if rate == 44100 {
-                    0.
-                } else {
-                    (24. * rate as f64 / 44100.).ceil() / rate as f64 + 1. / 44100.
-                };
+                let delay = f64::from(fx.latency()) / rate as f64;
                 // 0.5 exp(-x²) crosses 0.125 at x = -sqrt(ln(4)).
                 let crossing = 0.010 - 0.0005 * 4.0_f64.ln().sqrt();
                 assert!(
@@ -1260,6 +1260,12 @@ fn tape_head_and_rolloff_are_tuned_to_the_same_clock() {
 fn bass_and_texture_keep_full_bandwidth_on_the_direct_signal() {
     for (name, controls) in [
         ("DubSub", &[0.; 10][..]),
+        ("Deckwrecka", &[0.]),
+        ("DubSub2", &[0.; 3]),
+        ("OrbitKick", &[0.; 6]),
+        ("OrbitKickMono", &[0.; 6]),
+        ("Overheads", &[0.; 3]),
+        ("Pop", &[0.; 3]),
         ("DubCenter", &[0.; 10]),
         ("BassKit", &[0.5; 4]),
         ("FathomFive", &[0.; 4]),
@@ -1302,14 +1308,14 @@ fn variable_speed_detectors_preserve_their_working_levels() {
     for (name, db, tolerance) in [
         ("Pressure4", 2.1837, 0.05),
         ("Pressure4Mono", 2.1257, 0.11),
-        ("Pressure5", 10.4103, 0.22),
+        ("Pressure5", 10.4103, 0.14),
         ("VariMu", 2.2471, 0.15),
-        ("Pop", -2.0087, 0.66),
+        ("Pop", -2.0087, 0.015),
         ("Pop2", 3.2698, 0.08),
         ("Thunder", 0.7834, 0.28),
         ("PurestSquish", 1.908, 0.80),
         ("BlockParty", 6.8613, 0.56),
-        ("Overheads", -12.4101, 0.28),
+        ("Overheads", -12.4101, 0.09),
     ] {
         check_response(name, &rate_controls(name), db, tolerance);
     }

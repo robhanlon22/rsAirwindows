@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise, ramp};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State,4,0b1101>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
@@ -65,6 +65,18 @@ fn saturate(sample: f64, density: f64) -> f64 {
     sample * (1.0 - blend) + shaped * blend
 }
 
+// Reciprocal squared high-pass magnitude is affine in cot²(w/2).
+// Preserve its low-frequency slope and gain at 11.025 kHz.
+fn fitted_highpass(amount: f64, scale: f64, correction: f64) -> (f64, f64) {
+    if scale == 1. || amount == 1. {
+        return (amount, 1.);
+    }
+    let k = amount / (2. - amount);
+    let d = (1. + k * k * correction).sqrt();
+    let cutoff = k * scale;
+    (2. * cutoff / (d + cutoff), (1. - k) / (d - cutoff))
+}
+
 impl Kernel<4> for State {
     fn render(
         &mut self,
@@ -77,14 +89,23 @@ impl Kernel<4> for State {
         let [drive, cutoff, trim, wet] = params.map(f64::from);
         let amount = cutoff.powf(3.0);
         let density = drive * 5.0;
+        let scale = 44_100. / rate;
+        let z = scale / (std::f64::consts::FRAC_PI_4 * scale).tan();
+        let correction = 1. - z * z;
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let frame = if let Some(([amount], mix)) =
                 self.cutoff.advance((amount > 0.).then_some([amount]), rate)
             {
-                let filter = math::Lowpass::new(amount, rate);
+                let (new_amount, gain) = fitted_highpass(amount, scale, correction);
                 std::array::from_fn(|i| {
-                    input[i] - filter.process(&mut self.bass[i], input[i]) * mix
+                    self.bass[i] = math::one_pole(self.bass[i], input[i], new_amount);
+                    let low = if gain == 1. {
+                        self.bass[i]
+                    } else {
+                        input[i] - (input[i] - self.bass[i]) * gain
+                    };
+                    input[i] - low * mix
                 })
             } else {
                 self.bass = [0.; 2];

@@ -326,10 +326,14 @@ fn short_band_visits_release_only_the_quiet_channel() {
 
 #[test]
 fn adt_never_replays_input_noise_and_both_voices_reach_their_taps() {
-    super::check_formats("ADT", |host| {
-        check_adt_headroom(host);
-        check_adt_delays(host);
-    });
+    super::check_rates(
+        "ADT",
+        &[44100., 48000., 88200., 96000., 176400., 192000.],
+        |host| {
+            check_adt_headroom(host);
+            check_adt_delays(host);
+        },
+    );
 }
 
 fn check_adt_headroom(host: &mut Offline<'_>) {
@@ -412,10 +416,13 @@ fn check_adt_delays(host: &mut Offline<'_>) {
         );
         if host.rate == 44100. {
             assert!(direct[4790] > 0.12);
-            assert!(glided[4789].abs() < 1e-6);
-        } else {
-            assert!(glided[1..expected - 1].iter().all(|x| x.abs() < 1e-6));
         }
+        // Each fractional design tap uses three neighbours on either side.
+        // On integer grids only the original three design samples contribute.
+        let margin = if host.rate % 44100. == 0. { 0 } else { 3 };
+        let after = (host.rate * 4792. / 44100.) as usize + margin + 1;
+        assert!(glided[1..expected - margin].iter().all(|x| x.abs() < 1e-6));
+        assert!(glided[after..].iter().all(|x| x.abs() < 1e-6));
         assert!(direct == glided);
     }
 }

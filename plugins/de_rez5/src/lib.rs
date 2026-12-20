@@ -6,11 +6,12 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     de_rez::{Interpolator, Signal, Stereo, Tone},
-    math, noise,
+    noise,
     stages::StereoSilence,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<State, 6, State>;
 
 #[derive(Default)]
 struct State {
@@ -20,6 +21,7 @@ struct State {
     capture: airwindows_dsp::ramp::Switch,
     controls: airwindows_dsp::ramp::Controls<2>,
     retiring: f64,
+    direct: airwindows_dsp::ramp::Control,
     noise: noise::Stereo,
 }
 
@@ -30,11 +32,10 @@ struct Timing {
     after_turn: f64,
     max_period: f64,
     width: f64,
-    elapsed: f64,
 }
 
 impl Timing {
-    fn new(derez: f32, trim: f32, square: f32, scale: f64) -> Self {
+    fn new(derez: f32, trim: f32, square: f32) -> Self {
         let rate = 1.0 - f64::from(derez).powf(3.);
         let trim = (1.0 - f64::from(trim)) * 16.0;
         let max_period = if rate < 0.999999 {
@@ -43,7 +44,6 @@ impl Timing {
             999999.0
         };
         Self {
-            elapsed: 1. / scale,
             increment: rate + trim,
             after_turn: trim + 1.0,
             max_period,
@@ -55,8 +55,6 @@ impl Timing {
 struct AdaptiveClock {
     step: f64,
     last: f64,
-    prior: f64,
-    detector_phase: f64,
     held: Signal,
     tail: Signal,
     duration: f64,
@@ -68,8 +66,6 @@ impl Default for AdaptiveClock {
         Self {
             step: 1.0,
             last: 0.0,
-            prior: 0.,
-            detector_phase: 0.,
             held: Signal::default(),
             tail: Signal::default(),
             duration: 1.0,
@@ -88,32 +84,20 @@ impl AdaptiveClock {
         timing: &Timing,
         continuing: f64,
     ) -> Signal {
-        // Count turns on the same grid as the original duration law.
-        // The host can supply several subframes per detector tick.
-        self.detector_phase += timing.elapsed;
-        let prior = std::mem::replace(&mut self.prior, dry);
-        if self.detector_phase >= 1. - 1e-12 {
-            self.detector_phase = if self.detector_phase <= 1. + 1e-12 {
-                0.
-            } else {
-                self.detector_phase - 1.
-            };
-            let late = self.detector_phase / timing.elapsed;
-            let level = dry * (1. - late) + prior * late;
-            let rising = level > self.last;
-            self.duration = if rising == self.rising {
-                self.duration + timing.increment
-            } else {
-                timing.after_turn
-            };
-            self.rising = rising;
-            self.last = level;
-        }
+        // Detect turns on the same design samples as the capture.
+        let rising = dry > self.last;
+        self.duration = if rising == self.rising {
+            self.duration + timing.increment
+        } else {
+            timing.after_turn
+        };
+        self.rising = rising;
+        self.last = dry;
         if timing.increment <= 0.0 {
             self.tail = self.held;
             return self.held;
         }
-        if points.advance(input, self.step, timing.elapsed) {
+        if points.advance(input, self.step) {
             let old = self.step;
             self.step = 1. / timing.max_period.min(self.duration.trunc()).max(1.0);
             points.retime(old, self.step);
@@ -122,6 +106,16 @@ impl AdaptiveClock {
             .tail
             .mix(points.interpolate(timing.width, self.step), continuing);
         self.held
+    }
+}
+
+// At the neutral preset all sections are bypassed. Subtract only the
+// unprocessed contribution on the design grid, returning it at native
+// bandwidth in a latency-aligned path with the same two-ms gain law.
+impl airwindows_dsp::resample::Balance<6> for State {
+    fn gains(&[interval, trim, _, bright, bass, output]: &[f32; 6]) -> [f64; 2] {
+        let direct = interval == 1. && trim == 1. && Tone::new(bright, bass).bypassed();
+        [1., if direct { f64::from(output) } else { 0. }]
     }
 }
 
@@ -135,6 +129,7 @@ impl Kernel<6> for State {
         self.controls = Default::default();
         self.capture = Default::default();
         self.retiring = 0.;
+        self.direct = Default::default();
         self.noise = Default::default();
     }
 
@@ -147,11 +142,11 @@ impl Kernel<6> for State {
         right: &mut [f64],
     ) {
         let &[derez, trim, square, bright, bass, output] = params;
-        let scale = math::scale(sample_rate);
-        let tone = Tone::new(bright, bass, scale);
+        let tone = Tone::new(bright, bass);
         let output = f64::from(output);
-        let mut timing = Timing::new(derez, trim, square, scale);
+        let mut timing = Timing::new(derez, trim, square);
         let targets = [output, timing.width];
+        let direct = <Self as airwindows_dsp::resample::Balance<6>>::gains(params)[1];
         let restart = self
             .filters
             .prepare(&tone, timing.increment > 0., left.len());
@@ -182,6 +177,7 @@ impl Kernel<6> for State {
             };
             let raw = [*l, *r];
             let dry = self.noise.input(*l, *r);
+            let dry_gain = self.direct.at_rate(direct, sample_rate);
             let processed = self
                 .filters
                 .process(raw, quiet, dry, &tone, |ch, points, sample| {
@@ -189,9 +185,9 @@ impl Kernel<6> for State {
                         self.clocks[ch].reduce(points, raw[ch], sample, &timing, continuing),
                         mix,
                     )
-                })
-                .map(|x| x * output);
-            [*l, *r] = self.noise.output_decorrelated(processed, precision);
+                });
+            let delta = std::array::from_fn(|ch| processed[ch] * output - dry[ch] * dry_gain);
+            [*l, *r] = self.noise.output_decorrelated(delta, precision);
         });
     }
 }
@@ -200,6 +196,6 @@ impl Kernel<6> for State {
 fn repeated_short_gaps_release_bassis_and_the_sample_clock() {
     let flat = [1., 1., 0., 1., 0., 1.];
     for on in [[1., 1., 0., 1., 0.5, 1.], [0.25, 0., 0., 1., 0., 1.]] {
-        airwindows_validation::checks::assert_sparse_release::<State, _>(on, flat);
+        airwindows_validation::checks::assert_sparse_release::<Effect, _>(on, flat);
     }
 }

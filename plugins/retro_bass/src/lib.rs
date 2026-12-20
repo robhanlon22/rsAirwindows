@@ -11,7 +11,7 @@ use airwindows_dsp::console::strip::RetroBass;
 
 #[derive(Default)]
 struct State {
-    channels: [RetroBass; 2],
+    channels: [RetroBass<airwindows_dsp::clip::TimedCompensation>; 2],
     noise: noise::Stereo,
 }
 
@@ -24,10 +24,13 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let amount = (f64::from(params[0]) * 0.5).powf(2.0) / math::scale(rate);
+        let amount = math::Lowpass::new((f64::from(params[0]) * 0.5).powf(2.0), rate);
+        for lane in &mut self.channels {
+            lane.prepare(rate);
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let frame = std::array::from_fn(|i| self.channels[i].process(input[i], amount));
+            let frame = std::array::from_fn(|i| self.channels[i].process_at(input[i], amount));
             [*l, *r] = self.noise.output_decorrelated(frame, precision);
         }
     }

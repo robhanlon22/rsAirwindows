@@ -217,7 +217,7 @@ fn changing_one_threshold_rearms_only_that_corner() {
 }
 
 #[test]
-fn a_real_drive_change_still_ramps_across_the_block() {
+fn a_drive_change_follows_elapsed_time_across_blocks() {
     let mut effect = load(find("Fracture2"));
     let open = [0.125, 0., 0.5, 1., 1.];
     let mut first = [0.125; 4];
@@ -225,12 +225,27 @@ fn a_real_drive_change_still_ramps_across_the_block() {
     let gain = 10. * f64::from(open[0]);
     assert_eq!(first, [(gain * 0.125).sin(); 4]);
 
-    let mut l = [0.125; 4];
-    let mut r = [-0.125; 4];
-    effect.process(44_100., &[0., 0., 0.5, 1., 1.], &mut l, &mut r);
-    let expected = [0.75, 0.5, 0.25, 0.].map(|fraction: f64| (gain * fraction * 0.125).sin());
-    assert_eq!(l, expected);
-    assert_eq!(r, expected.map(|x| -x));
+    let mut l = [0.125; 88];
+    let mut r = [-0.125; 88];
+    let muted = [0., 0., 0.5, 1., 1.];
+    for (a, b) in l.chunks_mut(4).zip(r.chunks_mut(4)) {
+        effect.process(44_100., &muted, a, b);
+    }
+    // Two 44-frame ramps, retargeting the second while the first
+    // moves. Check every output, including the last fractional step.
+    let mut drive = f64::from(open[0]);
+    for i in 1..=88 {
+        let first = f64::from(open[0]) * (44_usize.saturating_sub(i) as f64 / 44.);
+        drive += (first - drive) / ((88 - i).clamp(1, 44) as f64);
+        let expected = (10. * f64::from(drive as f32) * 0.125).sin();
+        assert!(
+            (l[i - 1] - expected).abs() < 1e-8,
+            "{i}: {} vs {expected}",
+            l[i - 1]
+        );
+        assert_eq!(r[i - 1], -l[i - 1]);
+    }
+    assert_eq!(l[87], 0.);
 }
 
 #[test]

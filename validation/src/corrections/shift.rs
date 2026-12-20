@@ -52,11 +52,10 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
 }
 
 // Each reference process runs one case and constructs one instance.
-// A separate, zero-initialized buffer fits the full window at 192 kHz.
+// Keep the 65536-tick design window. C++ scans the recording directly.
 const READER: &str = r"
-        const double stretch=(1./44100.)*getSampleRate();
-        const double offset=(stretch-1.)*(17./16.);
-        const int window=int(round(width*stretch)),width=window;
+        static ControlRamp bend[2],echo;
+        const double fb=echo.follow(returnGain,88);
         static int available = 0;
         if (available == 0 || lastwidth != width) {
             available = 0;
@@ -64,12 +63,12 @@ const READER: &str = r"
             lastwidth = width;
         }
         available = std::min(width,available+1);
-        constexpr int length=(65536*1920+440)/441 + 13;
+        constexpr int length=65536+13;
         static int history[2][length]={};
         gcount = (gcount+1)%length;
         auto crossed = [](int a, int b){ return a<0 ? b>=0 : a>0 && b<=0; };
         for (int side=0; side<2; ++side) {
-            const double delta = speeds[side];
+            const double delta = bend[side].follow(speeds[side],88);
             auto *line=history[side];
             auto ago = [&](int age){ return line[(gcount+length-age)%length]; };
             const int prior[] = {side ? lasttempR : lasttempL,
@@ -80,30 +79,30 @@ const READER: &str = r"
             int &out = side ? tempR : tempL;
             constexpr double scale = 8388352.0;
             const double input = side ? inputSampleR : inputSampleL;
-            line[gcount] = int(std::clamp(input*scale+prior[0]*returnGain,-2147483648.,2147483647.));
+            line[gcount] = int(std::clamp(input*scale+prior[0]*fb,-2147483648.,2147483647.));
             delay -= delta;
             bool splice = delay < 0 || delay >= width;
             if (splice) {
                 delay = fmod(delay,width);
                 if (delay < 0) delay += width;
-                const double margin = std::min(fabs(delta)*(32*stretch),width/4.0);
+                const double margin = std::min(fabs(delta)*32.,width/4.0);
                 const double stride = 1+delta;
                 double best = INFINITY;
                 int rank = 0;
                 for (int age=0; since>=0 && age<available && rank<256; ++age) {
                     if (!crossed(ago(age+1),ago(age))) continue;
                     double cost = rank++ * bias;
-                    double tap = age-(since+1)*stride-offset;
+                    double tap = age-(since+1)*stride;
                     if (tap < (delta>0 ? margin : 0) || tap >= width-(delta>0 ? 0 : margin)) continue;
-                    for (int i=0; i<3; ++i) cost += fabs(double(ago(int(tap+offset+(i+1)*stride+1)))-prior[i]);
+                    for (int i=0; i<3; ++i) cost += fabs(double(ago(int(tap+(i+1)*stride+1)))-prior[i]);
                     if (cost < best) {
                         delay = tap;
                         best = cost;
                     }
                 }
             }
-            int base=int(delay+offset);
-            double f=delay+offset-base;
+            int base=int(delay);
+            double f=delay-base;
             int64_t a = ago(base), b = ago(base+1), c = ago(base+2);
             int64_t sum = int64_t(a*(1-f))+b+int64_t(c*f)-((a-b)-(b-c))/50;
             double x = sum/2;
@@ -124,6 +123,16 @@ pub(super) fn grain(source: &mut String) -> io::Result<()> {
         source,
         "double drySampleL = inputSampleL;",
         &["speed", "feedback", "trim", "wet"],
+    )?;
+    replace(
+        NAME,
+        source,
+        "inputSampleL += (feedbackSampleL * feedback);",
+        1,
+        "static PitchFeedback loopL,loopR;
+         feedbackSampleL=loopL.delayed(feedbackSampleL,getSampleRate());
+         feedbackSampleR=loopR.delayed(feedbackSampleR,getSampleRate());
+         inputSampleL += (feedbackSampleL * feedback);",
     )?;
     let start = unique_offset(NAME, source, "inCount++;")?;
     let end = unique_offset(
@@ -148,19 +157,25 @@ pub(super) fn grain(source: &mut String) -> io::Result<()> {
         grains.select((1./261.6)/grindNote,0.,rate);
         if (grains.start) cycle[grains.b]=cycle[grains.a];
         auto splice=[&](int head) {
-            double span=grains.x[head]*rate;
+            double span=grains.x[head]*44100.;
             double &position=cycle[head];
-            position+=(1.-speed)/span;
+            position+=(1.-speed)/(clock==1?span:grains.x[head]*rate);
             position-=floor(position);
             const double distance=position*span-1.;
-            const double length=fmin(0.0015*rate,0.4*span);
+            const double length=fmin(0.0015*44100.,0.4*span);
             const double x=fmax(0.,fmin(distance/length,1.));
             const double w=x*x*(3.-2.*x);
             auto read=[&](double *tape,double lag) {
-                lag=fmax(0.,fmin(lag,floor(grindRef*8.)));
-                int age=int(lag),slot=(inCount+10000-age)%10000;
-                auto sample=[&](int i){return clock-written[i]<valid ? tape[i] : 0.;};
-                return sample(slot)*(1.-(lag-age))+sample((slot+9999)%10000)*(lag-age);
+                lag=fmax(0.,fmin(lag,floor(44100.*8./261.6)));
+                double scale=(1./44100.)*rate;
+                auto tap=[&](int k){
+                    return TimedHistory::fractional(k*scale,scale,[&](int age){
+                        int i=(inCount+10000-age)%10000;
+                        return clock-written[i]<valid ? tape[i] : 0.;
+                    },true);
+                };
+                int age=int(lag);
+                return tap(age)*(1.-(lag-age))+tap(age+1)*(lag-age);
             };
             auto output=[&](double *tape) {
                 return read(tape,distance)*w+read(tape,distance+span)*(1.-w);

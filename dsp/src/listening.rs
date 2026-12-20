@@ -46,7 +46,9 @@ pub struct SubsOnly {
 
 impl SubsOnly {
     pub fn amount(rate: f64) -> f64 {
-        (2250.0 / 44100.0) / crate::math::scale(rate)
+        // Repeating a small cutoff error through all 26 stages is
+        // audible even at bass frequencies.
+        crate::linked::pole_rate(2250.0 / 44100.0, crate::math::scale(rate))
     }
 
     pub fn process(&mut self, sample: f64, amount: f64) -> f64 {

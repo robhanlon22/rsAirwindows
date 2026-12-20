@@ -170,6 +170,7 @@ fn timed(name: &str, source: &mut String, mono: bool, begin: &str, end: &str) ->
     }
     let body = &source[start..stop];
     let (extra, aliases) = match name {
+        "Pressure5" => ("double slew;", ", phaseSlew"),
         "ADClip7" => (
             "double refclipL=.99, refclipR=.99, lowsL, lowsR, iirLowsAL, iirLowsAR, iirLowsBL, iirLowsBR;",
             ", refclipL, refclipR, lowsL, lowsR, iirLowsAL, iirLowsAR, iirLowsBL, iirLowsBR",

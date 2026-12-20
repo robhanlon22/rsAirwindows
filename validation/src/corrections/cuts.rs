@@ -18,7 +18,7 @@ pub(super) fn filter(name: &str) -> Option<Filter> {
         "AngleFilter" => Some(Filter::Angle),
         "ADClip7" => Some(Filter::Clip),
         "DeEss" | "DeBess" => Some(Filter::DeEsser),
-        "RetroBass" | "ConsoleR" | "ConsoleRMono" => Some(Filter::Bass),
+        "ConsoleR" | "ConsoleRMono" => Some(Filter::Bass),
         "Cabs2" | "ConsoleX2Pre" | "ConsoleX2Channel" | "ConsoleHChannel" | "ConsoleHPre" => {
             Some(Filter::Fixed)
         }
@@ -34,11 +34,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     };
     let channels = if name.ends_with("Mono") { "L" } else { "LR" };
     if matches!(kind, Filter::Bass) {
-        let amount = if name == "RetroBass" {
-            "rbAmount"
-        } else {
-            "bezier[bezierRetroB]"
-        };
+        let amount = "bezier[bezierRetroB]";
         let states = channels.chars().map(|ch| format!("rbSample{ch}"));
         return discharge(name, source, "rbSampleL = (rbSampleL *", amount, states);
     }

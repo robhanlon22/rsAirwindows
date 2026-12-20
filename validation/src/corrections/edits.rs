@@ -529,7 +529,7 @@ fn delays(name: &str) -> &'static [Edit] {
             (
                 "dL[inCount] = inputSampleL;",
                 "written[inCount] = ++clock;
-             valid = std::min(valid + 1, uint64_t(grindRef * 8.0) + 1);
+             valid = std::min(valid + 1, uint64_t(grindRef * 8.0) + 5);
              dL[inCount] = inputSampleL;",
             ),
         ],
@@ -1227,11 +1227,11 @@ fn timing(name: &str) -> &'static [Edit] {
         "Pop2" => &[
             (
                 "double drySampleL = inputSampleL;",
-                "double drySampleL = pendingL; pendingL = inputSampleL;",
+                "double drySampleL = pendingL[dryIndex];pendingL[dryIndex] = inputSampleL;",
             ),
             (
                 "double drySampleR = inputSampleR;",
-                "double drySampleR = pendingR; pendingR = inputSampleR;",
+                "double drySampleR = pendingR[dryIndex];pendingR[dryIndex] = inputSampleR;dryIndex=(dryIndex+1)%unsigned(ceil(getSampleRate()/44100.));",
             ),
         ],
         // Keep the original cascaded clippers and independent overshoot

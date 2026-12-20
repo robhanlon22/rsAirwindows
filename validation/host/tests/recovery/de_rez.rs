@@ -2,12 +2,16 @@
 //! earlier filter or a slow sample clock.
 use super::{Offline, check_formats, constant, history::quiet_side};
 use airwindows_host::Vst3;
+#[path = "../support/window.rs"]
+mod window;
 
 fn sparse(host: &mut Offline<'_>, on: &[f32], off: &[f32]) {
     let mut live = Vst3::with_capacity(host.desc, 1024).expect("reference VST3");
     host.reset();
     quiet_side(host, &mut live, on, 0.125, 1024);
-    for _ in 0..8 {
+    // Release lasts 2048 design ticks. Keep the same number of
+    // missed updates even at 192 kHz and include single-frame edits.
+    for _ in 0..8 * (host.rate / 44100.).ceil() as usize {
         quiet_side(host, &mut live, off, 0., 1023);
         quiet_side(host, &mut live, on, 0., 1);
     }
@@ -19,22 +23,29 @@ fn held_input(host: &mut Offline<'_>) {
     let off = [0.01, 1., 0., 1.];
     let on = [0.01, 0., 0., 1.];
     host.reset();
-    // Supply two whole 44.1 kHz captures at any host rate.
-    let frames = (host.rate * 2. / 44100.).ceil() as usize;
-    constant(host, &[1., 1., 0., 1.], 0.5, frames);
-    constant(host, &off, 0., 4096);
+    // Freeze a settled plateau. Keep the source high through the
+    // right half of the analysis window, then remove it during hold.
+    let period = (host.rate / 300.) as usize; // 147 design ticks
+    constant(host, &[1., 1., 0., 1.], 0.5, period);
+    constant(host, &off, 0.5, period);
+    constant(host, &off, 0., period * 16);
     // Compare the same point in the fade each time. The brightness
     // filter now advances while bypassed and takes 2 ms to take over.
-    let held = constant(host, &on, 0., 1);
+    let lag = host.desc.latency_at(host.rate) as usize;
+    let held = constant(host, &on, 0., lag + 1);
     assert!((held - 0.5).abs() < 0.002, "first fade step {held}");
-    assert!(constant(host, &on, 0., 511) > 0.5);
+    assert!(constant(host, &on, 0., period * 4 - lag - 1) > 0.5);
     for _ in 0..8 {
-        constant(host, &off, 0., 1023);
-        let sample = constant(host, &on, 0., 1);
+        constant(host, &off, 0., period * 7);
+        let mut sample = constant(host, &on, 0., 1);
+        if lag > 0 {
+            sample = constant(host, &off, 0., lag);
+        }
         assert!(
             (sample - held).abs() < 1e-6,
             "lost held input {held} to {sample}"
         );
+        constant(host, &off, 0., period - lag - 1);
     }
 }
 
@@ -43,26 +54,48 @@ fn fresh_interval(host: &mut Offline<'_>) {
     let on = [0.875, 1., 0., 1., 0., 1.];
     host.reset();
     constant(host, &[0.25, 0., 0., 1., 0., 1.], 0.5, 1);
-    for _ in 0..8 {
+    let count = 8 * (host.rate / 44100.).ceil() as usize;
+    for _ in 0..count {
         constant(host, &off, 0., 1023);
         constant(host, &on, 0., 1);
     }
-    constant(host, &off, 0., 1023);
-    // At maximum speed the wet output is delayed by one design
-    // tick. A linear ramp also checks the fractional captures at 192 kHz.
-    let dt = 44100. / host.rate;
-    let frames = (3. / dt).ceil() as usize;
-    let input: Vec<_> = (1..=frames).map(|i| i as f64 * dt / 16.).collect();
+    let period = (host.rate / 300.) as usize;
+    // Put the new interval exactly on a tick after the sparse history.
+    constant(
+        host,
+        &off,
+        0.,
+        1023 + period - ((count + 1) * 1024) % period,
+    );
+    let scale = host.rate / 44100.;
+    let lag = host.desc.latency_at(host.rate) as usize;
+    let frames = (3. * scale).ceil() as usize;
+    let input: Vec<_> = (1..=frames + lag)
+        .map(|i| (i as f64 / scale / 16.).min(0.5))
+        .collect();
     let mut left = input.clone();
     let mut right: Vec<_> = input.iter().map(|x| -x).collect();
     host.render(&on, &mut left, &mut right);
-    for (i, dry) in input.into_iter().enumerate() {
-        let wet = (dry - 1. / 16.).max(0.);
-        let mix = (i + 1) as f64 * 500. / host.rate;
-        let expected = dry * (1. - mix) + wet * mix;
+    // A fresh one-tick interval has no predecessor. During the fade
+    // only the difference from the aligned dry path is reconstructed.
+    let mut last = 0.;
+    let delta: Vec<_> = (0..28)
+        .map(|tick| {
+            let x = window::sample(&input, f64::from(tick) * scale, scale);
+            let k = f64::from(tick + 1);
+            let mix = k * 500. / 44100.;
+            let y = last * mix + x * (k / 88. - mix);
+            last = x;
+            y
+        })
+        .collect();
+    for i in 0..frames {
+        let dry = 1. - (i + 1) as f64 / (host.rate * 0.002).floor();
+        let expected = input[i] * dry + window::sample(&delta, i as f64 / scale, 1.);
         assert!(
-            (left[i] - expected).abs() < 1e-6 && (right[i] + expected).abs() < 1e-6,
-            "{left:?} {right:?} expected {expected} at {i}"
+            (left[i + lag] - expected).abs() < 1e-6 && (right[i + lag] + expected).abs() < 1e-6,
+            "at {i} got {} vs expected {expected}",
+            left[i + lag]
         );
     }
 }
@@ -172,19 +205,47 @@ fn bass_follows_bright_in_both_passes(host: &mut Offline<'_>) {
     block(&[1., 0., 0., 1.], 26);
     block(&both, 80);
 
+    // Put the falling and rising control edges on design ticks 34
+    // apart. Keep the initial plateau constant through the right half
+    // of the input window so that both capture points are fully charged.
+    let flat = [1., 1., 0., 1.];
+    let slow = [0.01, 0., 1., 1.];
+    let falling = [1., 0., 0., 1.];
+    let scale = host.rate / 44100.;
+    let period = (host.rate / 300.) as usize;
+    let lag = host.desc.latency_at(host.rate) as usize;
+    let gap = (34. * scale) as usize;
     host.reset();
-    // Supply two whole 44.1 kHz captures at any host rate.
-    let frames = (host.rate * 2. / 44100.).ceil() as usize;
-    constant(host, &[1., 1., 0., 1.], 0.5, frames);
-    constant(host, &[0.01, 0., 1., 1.], 0., 4096);
-    // The reducer stops feeding the second Bright stage before that
-    // stage stops feeding Bassis.
-    let tail = constant(host, &[1., 0., 0., 1.], 0., 34);
-    let resumed = constant(host, &both, 0., 1);
-    assert!(
-        // Both corrected C++ paths place these samples 34 frames
-        // into the closing fade and one frame into its reversal.
-        (tail - 0.36516884).abs() < 1e-6 && (resumed - 0.34269421).abs() < 1e-6,
-        "{tail} then {resumed}"
-    );
+    constant(host, &flat, 0.5, period);
+    constant(host, &slow, 0.5, period);
+    constant(host, &slow, 0., period * 28);
+    let mut output = vec![0.; period + lag];
+    let mut right = output.clone();
+    host.render(&falling, &mut output[..gap], &mut right[..gap]);
+    host.render(&both, &mut output[gap..], &mut right[gap..]);
+
+    let mut reference = Vst3::with_capacity(host.desc, 1024).expect("design clock");
+    let mut design = Vec::new();
+    for (controls, x, n) in [
+        (&flat, 0.5, 147),
+        (&slow, 0.5, 147),
+        (&slow, 0., 147 * 28),
+        (&falling, 0., 34),
+        (&both, 0., 147),
+    ] {
+        for start in (0..n).step_by(1024) {
+            let frames = (n - start).min(1024);
+            let mut left = vec![x; frames];
+            reference.process(44100., controls, &mut left, &mut vec![-x; frames]);
+            design.extend(left);
+        }
+    }
+    let origin = 147 * 30;
+    for (i, x) in output[lag..].iter().enumerate() {
+        let expected = window::sample(&design, f64::from(origin) + i as f64 / scale, 1.);
+        assert!(
+            (x - expected).abs() < 1e-6,
+            "frame {i}, got {x} vs {expected}"
+        );
+    }
 }

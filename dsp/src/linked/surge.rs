@@ -1,6 +1,6 @@
+use super::Sidechain;
 use super::{Dynamics, peak};
-use crate::resample::Detector;
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Settings {
     intensity: f64,
     attack: f64,
@@ -29,17 +29,24 @@ impl Settings {
 
 #[derive(Debug, Default)]
 struct Chase {
-    clock: Detector,
+    clock: Sidechain<3>,
     acceleration: f64,
     velocity: f64,
 }
 impl Chase {
-    fn sense<const N: usize>(&mut self, input: [f64; N], s: &Settings) -> Option<f64> {
-        // Keep the detector on its original clock while applying the
-        // resulting gain to every full-rate frame.
-        self.clock
-            .input([input[0], input[N - 1]], s.rate)
-            .map(|x| s.drive(peak(x)))
+    fn sense<const N: usize>(&mut self, input: [f64; N], s: &Settings) -> Option<(f64, Settings)> {
+        let (frame, [intensity, attack, decay]) = self.clock.input(
+            [input[0], input[N - 1]],
+            s.rate,
+            [s.intensity, s.attack, s.decay],
+        )?;
+        let timed = Settings {
+            intensity,
+            attack,
+            decay,
+            ..*s
+        };
+        Some((timed.drive(peak(frame)), timed))
     }
 
     fn advance(&mut self, target: f64, current: f64, s: &Settings) -> f64 {
@@ -66,8 +73,9 @@ impl Dynamics<3> for Tide {
         Settings::new(rate, f64::from(node), f64::from(speed), wet)
     }
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {
-        if let Some(target) = self.chase.sense(dry, s) {
-            self.level = (self.level + self.chase.advance(target, self.level, s)).clamp(0.0, 1.0);
+        if let Some((target, timed)) = self.chase.sense(dry, s) {
+            self.level =
+                (self.level + self.chase.advance(target, self.level, &timed)).clamp(0.0, 1.0);
         }
         dry.map(|x| s.mix(x, self.level))
     }
@@ -88,9 +96,9 @@ impl Dynamics<2> for Surge {
         Settings::new(rate, intensity, intensity, wet)
     }
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {
-        if let Some(target) = self.chase.sense(dry, s) {
-            self.slope = (self.slope + self.chase.advance(target, self.maximum, s))
-                .clamp(-s.attack, s.decay);
+        if let Some((target, timed)) = self.chase.sense(dry, s) {
+            self.slope = (self.slope + self.chase.advance(target, self.maximum, &timed))
+                .clamp(-timed.attack, timed.decay);
             self.level = (self.level + self.slope).clamp(0.0, 1.0);
             self.maximum = self
                 .chase

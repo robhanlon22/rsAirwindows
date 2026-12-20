@@ -10,10 +10,8 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Debug)]
 struct State {
     noise: noise::Stereo,
-    detector: airwindows_dsp::resample::Detector,
+    clock: airwindows_dsp::resample::Parallel<(f64, f64, usize, bool)>,
     levels: airwindows_dsp::ramp::Gains<2>,
-    previous: f64,
-    quiet: bool,
     offset: airwindows_dsp::ramp::Crossfade<usize>,
     // The comparison spans up to 17 frames at 44.1 kHz.
     history: History<[f64; 2], 128>,
@@ -28,10 +26,8 @@ impl Default for State {
             history: History::default(),
             gain: 1.0,
             levels: Default::default(),
-            previous: 1.,
-            quiet: true,
             offset: Default::default(),
-            detector: Default::default(),
+            clock: Default::default(),
             silence: SilentFrames::default(),
         }
     }
@@ -54,10 +50,8 @@ impl Kernel<3> for State {
         self.noise = noise::Stereo::default();
         self.gain = 1.;
         self.levels = Default::default();
-        self.previous = 1.;
-        self.quiet = true;
         self.offset = Default::default();
-        self.detector = Default::default();
+        self.clock = Default::default();
         self.silence = SilentFrames::default();
     }
 
@@ -73,18 +67,25 @@ impl Kernel<3> for State {
         let drive = 1.0 + compression.powf(3.0);
         let trim = drive * drive;
         let offset = (sharp.powf(7.0) * 16.0 + 1.0) as usize;
+        self.clock.start_at_zero(rate);
         for (l, r) in left.iter_mut().zip(right) {
             // The upstream noise guard can persist after the source stops.
             // Count frames below one 24-bit step on both channels before adding noise.
-            self.quiet &= l.abs().max(r.abs()) < f64::from(f32::EPSILON);
+            let quiet = l.abs().max(r.abs()) < f64::from(f32::EPSILON);
             let [trim, wet] = self.levels.follow([trim, wet], rate);
             let dry = self.noise.input(*l, *r);
-            let input = dry.map(|x| x * trim);
-            if let Some(sample) = self.detector.input(dry, rate) {
-                let past_hold = self.silence.advance_while(self.quiet) > 0;
-                self.quiet = true;
+            // The periodic detector can change the gain on every design tick.
+            // Multiply on that same grid so a deep dip hits the transient that
+            // caused it. Only the gain reduction needs band-limited conversion.
+            let direct = dry.map(|x| x * (1. - wet + trim * wet));
+            if let Some((sample, (trim, wet, offset, quiet))) =
+                self.clock.capture(dry, direct, (trim, wet, offset, quiet))
+            {
+                // At high rates a transient can arrive between two tick
+                // centers. Its filtered energy must also wake the detector.
+                let quiet = quiet && sample[0].abs().max(sample[1].abs()) < f64::from(f32::EPSILON);
+                let past_hold = self.silence.advance_while(quiet) > 0;
                 self.history.push(sample);
-                self.previous = self.gain;
                 let prior = self.offset.render(offset, 44100., |i| self.history.at(i));
                 // Apply one trim to both samples so the detector only
                 // sees differences in the audio when the knob moves.
@@ -107,15 +108,13 @@ impl Kernel<3> for State {
                         trim,
                     )
                 };
+                self.clock
+                    .push(sample.map(|x| x * trim * (self.gain - 1.) * wet));
             }
-            // Interpolate power so short gain dips retain their depth.
-            let gain = self
-                .detector
-                .interpolate([self.previous * self.previous, self.gain * self.gain])
-                .max(0.)
-                .sqrt();
-            let processed = input.map(|x| x * gain);
-            [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
+            let (reduction, direct) = self.clock.frame();
+            [*l, *r] = self
+                .noise
+                .output(std::array::from_fn(|i| direct[i] + reduction[i]), precision);
         }
     }
 }

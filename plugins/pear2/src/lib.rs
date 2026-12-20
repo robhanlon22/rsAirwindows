@@ -3,24 +3,32 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise, pear::Pole, ramp, stages::StereoDepth};
+use airwindows_dsp::{
+    Kernel, Precision, noise,
+    pear::{Cascade, Pole},
+};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::RampedSplit<State,4>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    block_tail: usize,
-    depth: StereoDepth<16>,
-    controls: ramp::Targets<3>,
-    stages: [[Pole; 2]; 16],
+    filter: Cascade<16>,
+    poles: [[Pole; 2]; 16],
     noise: noise::Stereo,
 }
 
-impl Kernel<4> for State {
-    fn set_block_tail(&mut self, frames: usize) {
-        self.block_tail = frames;
+impl airwindows_dsp::resample::Balance<4> for State {
+    fn gains(params: &[f32; 4]) -> [f64; 2] {
+        // The full gain is direct for a zero-stage bypass. At full
+        // bandwidth keep the nonlinear difference on the design clock.
+        let [freq, _, stages, mix] = params.map(f64::from);
+        let n = (stages.powf(3.) * 16.).ceil() as i32;
+        let through = freq.powf(2.).max(0.0001).powi(n);
+        [(2. * mix - 1.) * through, (2. - 2. * mix).min(1.)]
     }
+}
 
+impl Kernel<4> for State {
     fn render(
         &mut self,
         precision: Precision,
@@ -29,31 +37,15 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [frequency, nonlinear, poles, mix] = params.map(f64::from);
-        let controls = self.controls.update_in(
-            span,
-            [frequency.powf(2.0).max(0.0001), nonlinear.powf(2.0), mix],
-        );
-        // Each original stereo stage occupied four history slots.
-        let count = (poles.powf(3.0) * 16.0).ceil() as usize;
-        let stages = self
-            .depth
-            .active(&mut self.stages, count, [left, right], Pole::attenuate);
-        for (l, r, step) in span.frames(left, right) {
+        let controls = [frequency.powf(2.0).max(0.0001), nonlinear.powf(2.), mix];
+        let count = (poles.powf(3.) * 16.).ceil() as usize;
+        for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let mut frame = input;
-            let [frequency, nonlinear, mix] = controls.at(step);
-            for stage in stages.iter_mut() {
-                for (pole, x) in stage.iter_mut().zip(&mut frame) {
-                    let cutoff = (frequency * (1. + *x * nonlinear)).abs().min(1.);
-                    *x = airwindows_dsp::pear::Tuning::new(cutoff, rate).apply(pole, *x);
-                }
-            }
-            let wet = mix * 2.0 - 1.0;
-            let dry = (2.0 - mix * 2.0).min(1.0);
-            let output = std::array::from_fn(|ch| frame[ch] * wet + input[ch] * dry);
-            [*l, *r] = self.noise.output(output, precision);
+            let frame =
+                self.filter
+                    .process(&mut self.poles, [*l, *r], input, controls, count, rate);
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

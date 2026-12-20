@@ -38,6 +38,19 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         stereo_chorus(source)?;
     }
     if name == "Doublelay" {
+        replace(
+            name,
+            source,
+            "inputSampleL += feedbackL*feedbackDirect;",
+            1,
+            "static PitchFeedback loopL,loopR;
+            feedbackL=loopL.delayed(feedbackL,getSampleRate());
+            feedbackR=loopR.delayed(feedbackR,getSampleRate());
+            static ControlRamp resend;
+            double fb=resend.follow(D,int(getSampleRate()*0.002));
+            double direct=fb*0.6180339887498949, cross=fb*(1.-0.6180339887498949);
+            inputSampleL += feedbackL*feedbackDirect;",
+        )?;
         for (channel, other) in [('L', 'R'), ('R', 'L')] {
             let old = format!("inputSample{channel} += feedback{channel}*feedbackDirect;");
             let new = format!(
@@ -51,7 +64,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             let old = format!("inputSample{channel} += feedback{other}*feedbackCross;");
             let new = format!(
                 r"
-            const double x{channel} = ac{channel}*feedbackDirect + ac{other}*feedbackCross;
+            const double x{channel} = ac{channel}*direct + ac{other}*cross;
             inputSample{channel} += fabs(x{channel}) <= 0.5 ? x{channel} : copysign(1.0-0.25/fabs(x{channel}), x{channel});"
             );
             replace(name, source, &old, 1, &new)?;
@@ -64,6 +77,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
 }
 
 fn detune(name: &str, source: &mut String) -> io::Result<()> {
+    physical_air(name, source)?;
     // Preserve the original clock updates, head positions and tap equations.
     let start = unique_offset(name, source, "gplusL = gcountL+(int)adjust;")?;
     let wrap = unique_offset(name, source, "if (positionL[count] > width)")?;
@@ -125,20 +139,18 @@ fn host_voices(name: &str, source: &mut String) -> io::Result<()> {
         1,
         "overallscale = 1.;",
     )?;
+    check_occurrences(name, source, "int width = 2300;", 1)?;
+    check_occurrences(name, source, "double adjust = 1100;", 1)?;
     replace(
         name,
         source,
-        "int width = 2300;",
+        "for(count = 0; count < 8; count++) {positionL[count] += speedL; positionR[count] += speedR;}",
         1,
-        "static double pL[20032]={},pR[20032]={};
-         int width = int(round(2300.*(getSampleRate()/44100.)));",
-    )?;
-    replace(
-        name,
-        source,
-        "double adjust = 1100;",
-        1,
-        "double adjust = round(1100.*(getSampleRate()/44100.));",
+        "static bool started=false;
+         const double step=started ? motionScale : 1.;
+         const double stepL=1.+(speedL-1.)/step, stepR=1.+(speedR-1.)/step;
+         started=true;
+         for(count=0;count<8;count++){positionL[count]+=stepL;positionR[count]+=stepR;}",
     )?;
     if name == "Doublelay" {
         replace(
@@ -149,13 +161,7 @@ fn host_voices(name: &str, source: &mut String) -> io::Result<()> {
             "static double dL[192001]={},dR[192001]={};
             if (dcount < 1 || dcount > 192000) dcount = 192000;",
         )?;
-        replace(
-            name,
-            source,
-            "(int)(48000.0*delayTrim)",
-            2,
-            "(int)round(getSampleRate()*(44099./44100.))",
-        )?;
+        replace(name, source, "(int)(48000.0*delayTrim)", 2, "44099")?;
         for ch in ['L', 'R'] {
             let read = format!(
                 "inputSample{ch} = d{ch}[count+delay{ch}-((count+delay{ch}>48005)?48005:0)];"
@@ -163,7 +169,11 @@ fn host_voices(name: &str, source: &mut String) -> io::Result<()> {
             replace(name,source,&read,1,&format!("
                 static SettingFade tap{ch};
                 tap{ch}.follow(delay{ch},getSampleRate());
-                auto read{ch}=[&](int age) {{ return d{ch}[(count+age-1)%192000+1]; }};
+                auto read{ch}=[&](int age) {{
+                    return TimedHistory::fractional(age*motionScale,motionScale,[&](int i){{
+                        return d{ch}[(count+i-1)%192000+1];
+                    }});
+                }};
                 inputSample{ch}=read{ch}(tap{ch}.a)*(1.-tap{ch}.mix)+read{ch}(tap{ch}.b)*tap{ch}.mix;"))?;
         }
     }
@@ -172,17 +182,17 @@ fn host_voices(name: &str, source: &mut String) -> io::Result<()> {
 
 const ARM: &str = r"
             static int elapsed[2] = {};
-            static int mix[2] = {-1, -1};
+            static double mix[2] = {-1, -1};
             static double previous[2] = {};
             const double retired[] = {pL[lastcountL%width+1], pR[lastcountR%width+1]};
-            const int window = int(adjust);
+            const int window = int(round(adjust*motionScale));
             for (int side = 0; side < 2; ++side) {
                 if (elapsed[side]) continue;
                 const int head = side ? activeR : activeL;
                 const int writer = side ? lastcountR : lastcountL;
                 const double *pos = side ? lastpositionR : lastpositionL;
                 double *score = side ? trackingR : trackingL;
-                const double speed = side ? speedR : speedL;
+                const double speed = side ? stepR : stepL;
                 const double sign = speed > 1 ? 1 : -1;
                 double gap = sign * (pos[head] - writer);
                 if (gap < 0) gap += width;
@@ -204,25 +214,42 @@ const SPLICE: &str = r"
                 const double *p = side ? pR : pL;
                 double *score = side ? trackingR : trackingL;
                 double *taps = side ? tempR : tempL;
-                const double position = side ? positionR[head] : positionL[head];
+                const double *heads=side ? positionR : positionL;
+                static TimedHistory recorded[2];
+                auto &line=recorded[side];
+                line.data.push_back(p[writer]);
+                auto read=[&](int age){return line.head(age*motionScale,motionScale);};
+                auto tap = [](double a, double b, double c, double f) {
+                    return (a*(1-f)+b+c*f-((a-b)-(b-c))/50)/2;
+                };
+                auto triple=[&](int i,int extra){
+                    const double x=heads[i];
+                    int age=(writer-int(x)+width)%width + extra;
+                    return tap(read(age),read(age-1),read(age-2),x-floor(x));
+                };
+                const double position = heads[head];
+                if (motionScale!=1.) {
+                    for(int i=0;i<8;++i){
+                        if (i!=head && (!elapsed[side] || score[i]<0.)) continue;
+                        if ((writer-int(heads[i])+width)%width>=2) taps[i]=triple(i,0);
+                    }
+                }
                 const double fraction = position-floor(position);
                 const int first = int(position) ? int(position) : width;
                 const bool at = first == writer;
                 if (at || first%width + 1 == writer) {
                     // Reconstruct the old triplet using the two overwritten
                     // slots. Read the newest triplet backwards in the mirror.
-                    const auto tap = [](double a, double b, double c, double f) {
-                        return (a*(1-f)+b+c*f-((a-b)-(b-c))/50)/2;
-                    };
-                    const double old = at
+                    const double old = motionScale!=1. ? triple(head,width) : at
                         ? tap(retired[side], p[first+1], p[first+2], fraction)
                         : tap(previous[side], retired[side], p[first+2], fraction);
-                    const double *now = p+writer+width;
-                    const double recent = tap(now[0], now[-1], now[-2], 0);
-                    const int target = at && fraction ? 32 : 0;
-                    int &level = mix[side];
-                    if (level < 0) level = target;
-                    else if (level != target) level += target ? 1 : -1;
+                    const auto *now=p+writer+width;
+                    const double recent = motionScale!=1. ? tap(read(0),read(1),read(2),0)
+                                                          : tap(now[0],now[-1],now[-2],0);
+                    const double target = at && fraction ? 32 : 0;
+                    double &level = mix[side];
+                    if (level < 0) level=target;
+                    else level += std::clamp(target-level,-1./motionScale,1./motionScale);
                     taps[head] = (recent*(32-level) + old*level)/32;
                 } else mix[side] = -1;
                 previous[side] = retired[side];
@@ -236,27 +263,12 @@ const SPLICE: &str = r"
                         if (score[i] > best) { best = score[i]; next = i; }
                     }
                 } else if (tick) {
-                    const double t = (tick-window)/adjust;
+                    const double t = double(tick-window)/window;
                     const double gain = t*t*(3-2*t);
                     y = y*(1-gain) + taps[next]*gain;
                 }
                 if (tick == window*2) { head = next; tick = 0; }
                 else if (tick) ++tick;
-                static double lag[2][5]={}, state[2]={};
-                const double d = (getSampleRate()/44100.-1.)*1.0625;
-                const double f = d-floor(d);
-                for(int t=4;t>0;--t) lag[side][t]=lag[side][t-1];
-                lag[side][0]=y;
-                double delayed=lag[side][int(d)];
-                const double a=(1.-f)/(1.+f);
-                if (f<1./64.) {
-                    state[side]=0.;
-                    y=delayed*(1.-f)+lag[side][int(d)+1]*f;
-                } else {
-                    y=a*delayed + state[side];
-                    state[side]=delayed-a*y;
-                    if(fabs(state[side])<1.18e-23) state[side]=0.;
-                }
                 if (side) inputSampleR = y; else inputSampleL = y;
             }";
 
@@ -280,12 +292,51 @@ fn emphasis(name: &str, source: &mut String, mut ramp: String) -> io::Result<()>
     Ok(())
 }
 
+fn physical_air(name: &str, source: &mut String) -> io::Result<()> {
+    let start = unique_offset(name, source, "airFactorL = airPrevL - inputSampleL;")?;
+    let end = unique_offset(name, source, "inputSampleR += airFactorR;")?
+        + "inputSampleR += airFactorR;".len();
+    let old = source
+        .get(start..end)
+        .ok_or_else(|| source_changed(name, "Vibrato emphasis"))?;
+    check_occurrences(name, old, "*= 7.0/9.0;", 4)?;
+    let head = "double motionScale=(1./44100.)*getSampleRate();
+        if (motionScale==1.) {";
+    // Check integer ratios against independent polyphase recurrences.
+    // For other ratios use an all-pass section before 7/9 feedback.
+    let tail = "} else {
+        static double bank[2][6]={},out[2][2]={};
+        auto emphasize=[&](double x, int ch) {
+            const int n=int(motionScale);
+            double *u=bank[ch],*y=out[ch];
+            for (int i=5;i>0;--i) u[i]=u[i-1];
+            double sample=u[n];
+            const double fraction=motionScale-n;
+            if(fraction<1./1024.) sample=u[n]*(1.-fraction)+u[n+1]*fraction;
+            else {
+                const int k=n-1;
+                const double w=2.*M_PI*10000./getSampleRate(), v=w*1.6;
+                const double p=sin(w)/tan(w*(motionScale-k)/2.);
+                const double q=sin(v)/tan(v*(motionScale-k)/2.);
+                const double r=(p-q)/(cos(w)-cos(v));
+                const double a=1.-2./(1.+r), b=(q-r*cos(v))*(1.-a);
+                u[0]=16.*x/9.;
+                sample=a*u[k]+b*u[k+1]+u[k+2]-b*y[0]-a*y[1];
+                if(!k)sample/=1.+a*7./9.;
+            }
+            y[1]=y[0]; y[0]=sample;
+            u[0]=(16.*x-7.*sample)/9.;
+            return sample;
+        };
+        inputSampleL=emphasize(inputSampleL,0);
+        inputSampleR=emphasize(inputSampleR,1);
+    }";
+    source.replace_range(start..end, &format!("{head}{old}{tail}"));
+    Ok(())
+}
+
 fn vibrato(name: &str, source: &mut String) -> io::Result<()> {
-    emphasis(
-        name,
-        source,
-        "double overallscale=(1./44100.)*getSampleRate();".into(),
-    )?;
+    physical_air(name, source)?;
     let start = unique_offset(
         name,
         source,
@@ -304,13 +355,13 @@ fn vibrato(name: &str, source: &mut String) -> io::Result<()> {
         auto readVibrato = [&](TimedHistory &history, double x) {
             history.data.push_back(x);
             return depthFade.blend([&](double d) {
-                return history.curved(d+d*sin(sweep),overallscale)*0.5;
+                return history.curved(d+d*sin(sweep),motionScale)*0.5;
             });
         };
         inputSampleL=readVibrato(motionL,inputSampleL);
         inputSampleR=readVibrato(motionR,inputSampleR);
-        const double step=speedB/overallscale;
-        sweep += speed/overallscale + speedB*depthB*(sin(step/2)/sin(speedB/2))*sin(sweepB+(step-speedB)/2);
+        const double step=speedB/motionScale;
+        sweep += speed/motionScale + speedB*depthB*(sin(step/2)/sin(speedB/2))*sin(sweepB+(step-speedB)/2);
         sweepB += step; ");
     Ok(())
 }
@@ -482,6 +533,7 @@ fn stereo_chorus(source: &mut String) -> io::Result<()> {
         "cycle++;",
         1,
         "static ParallelCorrection<2> converter(getSampleRate());
+        converter.origin=converter.half;
         if(converter.capture(inputSampleL,inputSampleR,{0.,0.},{A,B})){
             static ControlRamp lfo; static TapFade heads;
             double target=pow(0.32+(float(converter.controls[0])/6),10);

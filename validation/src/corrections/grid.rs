@@ -388,9 +388,9 @@ fn echo(name: &str, source: &mut String) -> io::Result<()> {
                 double sum=0.;
                 for (int i=3; i>=0; --i) {
                     double age=span*(i+1)/4., center=floor(age), f=age-center;
-                    double sides=history.read(fmax(0.,center-1)*scale)*(1.-f)
-                                +history.read((center+1)*scale)*f;
-                    sum += (history.read(center*scale)+sides)*taps[i];
+                    double sides=history.head(fmax(0.,center-1)*scale,scale)*(1.-f)
+                                +history.head((center+1)*scale,scale)*f;
+                    sum += (history.head(center*scale,scale)+sides)*taps[i];
                 }
                 return sum;
             });

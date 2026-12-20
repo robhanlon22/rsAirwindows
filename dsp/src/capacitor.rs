@@ -86,6 +86,59 @@ impl Controls {
     }
 }
 
+/// The charge of a single pole can be matched at a new sample rate.
+/// The other five charges are revisited two and three frames apart,
+/// creating an interleaved comb. Keep this entire recurrence on its
+/// physical clock. Send only its correction through the converters.
+pub type Calibrated<T, const N: usize> = crate::resample::Calibrated<T, N, (), 44100, Feedthrough>;
+
+#[derive(Debug, Default)]
+pub struct Feedthrough {
+    host: Controls,
+    design: Controls,
+}
+
+impl<const N: usize> crate::resample::Routing<N> for Feedthrough {
+    fn direct<R: crate::resample::Direct<N>>(
+        &mut self,
+        input: [f64; 2],
+        params: &[f32; N],
+        rate: f64,
+        design: bool,
+    ) -> [f64; 2] {
+        const {
+            assert!(N == 1 || N == 3 || N == 4);
+        }
+        let controls = if design {
+            &mut self.design
+        } else {
+            &mut self.host
+        };
+        // Each of the three pairs passes low * (1-high) of the newest
+        // sample. Follow the kernel's chase even during rapid sweeps.
+        let (high, wet) = if N == 1 {
+            (0., 1.)
+        } else {
+            (f64::from(params[1]), f64::from(params[N - 1]))
+        };
+        controls.set_at(f64::from(params[0]), high, wet, rate);
+        let [low, high, wet] = controls.advance();
+        let through = (low * (1. - high)).powi(3);
+        if N == 1 {
+            let mono = 0.5 * (input[0] + input[1]) * through;
+            return [-mono, mono];
+        }
+        // Only the small-signal gain is direct. The signal-dependent
+        // coefficient modulation of Capacitor2 stays inside the loop.
+        let trim = if N == 4 {
+            1.5 / (1. + (1. - f64::from(params[2])) * 6.).cbrt()
+        } else {
+            1.
+        };
+        input.map(|x| x * ((1. - wet) + through * trim * wet))
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Rotation(usize);
 impl Rotation {

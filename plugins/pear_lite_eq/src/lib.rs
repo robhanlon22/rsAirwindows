@@ -5,7 +5,14 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, noise};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 4>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Calibrated<State, 4, State, 44100>,
+        4,
+    >,
+    metadata::METADATA
+);
 
 use airwindows_dsp::pear::{Pole, equalize, frequencies};
 
@@ -13,6 +20,13 @@ use airwindows_dsp::pear::{Pole, equalize, frequencies};
 struct State {
     channels: [[[Pole; 3]; 8]; 2],
     noise: noise::Stereo,
+}
+
+impl airwindows_dsp::resample::Direct<4> for State {
+    fn direct(input: [f64; 2], params: &[f32; 4]) -> [f64; 2] {
+        let gain = (f64::from(params[0]) + 0.5).sqrt().powi(8);
+        input.map(|x| x * gain)
+    }
 }
 
 impl Kernel<4> for State {

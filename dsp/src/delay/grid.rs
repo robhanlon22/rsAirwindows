@@ -123,27 +123,90 @@ impl<const N: usize> TapHistory<N> {
 }
 
 #[derive(Default, Debug)]
-pub struct Hull([[[f64; 2]; 16]; 3]);
+pub struct Hull([HullStage; 3]);
+
+#[derive(Default, Debug)]
+struct HullStage {
+    history: [[f64; 2]; 16],
+    outputs: [[[f64; 2]; 2]; 3],
+}
+
+/// Three delay heads with a common phase calibration.
+#[derive(Debug, Clone, Copy)]
+pub struct HullTaps([HullTap; 3]);
+
+#[derive(Debug, Clone, Copy)]
+struct HullTap {
+    offset: usize,
+    first: f64,
+    second: f64,
+}
+
+impl HullTap {
+    /// Match the group delay at DC and the phase two thirds of the
+    /// way to the design Nyquist. An all-pass keeps each tap's gain
+    /// intact for fractional lags, including the shortest 48 kHz tap.
+    fn new(age: f64, angle: f64) -> Self {
+        let whole = age.floor();
+        if whole == age {
+            return Self {
+                offset: whole as usize,
+                first: 0.,
+                second: 0.,
+            };
+        }
+        let delay = 1. + age.fract();
+        let ratio = (2. / delay - angle.sin() / (delay * angle * 0.5).tan()) / (1. - angle.cos());
+        let second = (ratio - 1.) / (ratio + 1.);
+        let first = 2. * (1. - second) / delay - 1. - second;
+        Self {
+            offset: whole as usize - 1,
+            first,
+            second,
+        }
+    }
+
+    fn read(self, history: &[[f64; 2]; 16], y: &mut [[f64; 2]; 2]) -> [f64; 2] {
+        let i = self.offset;
+        // Advance the state during exact integer reads too, so a live
+        // rate change cannot restore a stale all-pass output.
+        let frame = if self.first == 0. && self.second == 0. {
+            history[i]
+        } else {
+            std::array::from_fn(|ch| {
+                let a = history[i][ch] - y[1][ch];
+                let b = history[i + 1][ch] - y[0][ch];
+                crate::noise::flush_tiny(history[i + 2][ch] + b * self.first + a * self.second)
+            })
+        };
+        y[1] = y[0];
+        y[0] = frame;
+        frame
+    }
+}
 
 impl Hull {
-    /// Delay each of the four design taps by its physical time. The
-    /// three identical stages share coefficients but keep separate inputs.
     #[inline]
-    pub fn process(&mut self, mut x: [f64; 2], taps: &[FractionalTap; 3]) -> [f64; 2] {
+    pub fn process(&mut self, mut x: [f64; 2], taps: &HullTaps) -> [f64; 2] {
         for stage in &mut self.0 {
-            stage.copy_within(..15, 1);
-            stage[0] = x;
+            stage.history.copy_within(..15, 1);
+            stage.history[0] = x;
+            let [one, two, three] =
+                std::array::from_fn(|i| taps.0[i].read(&stage.history, &mut stage.outputs[i]));
             x = std::array::from_fn(|ch| {
-                let [one, two, three] = taps.map(|tap| tap.read(|i| stage[i][ch]));
-                let recent = x[ch] * 0.5 + one * 0.5;
-                recent + recent * 0.125 - two * 0.0625 - three * 0.0625
+                let recent = x[ch] * 0.5 + one[ch] * 0.5;
+                recent + recent * 0.125 - two[ch] * 0.0625 - three[ch] * 0.0625
             });
         }
         x
     }
 
-    pub fn taps(scale: f64) -> [FractionalTap; 3] {
-        std::array::from_fn(|i| FractionalTap::new((i + 1) as f64 * scale))
+    pub fn taps(scale: f64) -> HullTaps {
+        let scale = scale.clamp(1., 192_000. / 44_100.);
+        let angle = std::f64::consts::TAU / (3. * scale);
+        HullTaps(std::array::from_fn(|i| {
+            HullTap::new((i + 1) as f64 * scale, angle)
+        }))
     }
 }
 

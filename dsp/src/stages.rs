@@ -1154,7 +1154,9 @@ mod tests {
         }
         assert_eq!(
             step(1, true, [1, 0]),
-            [Some(super::release_gain(128)), None]
+            // Match the runtime exponent used above. On arm64 a
+            // constant-folded powi can differ from it by several ulps.
+            [Some(super::release_gain(std::hint::black_box(128))), None]
         );
         // Ordinary gaps between scheduled ticks do not incur decay.
         for _ in 0..8 {

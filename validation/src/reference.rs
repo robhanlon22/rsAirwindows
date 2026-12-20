@@ -587,9 +587,9 @@ fn write_au(
     profile: Profile,
 ) -> io::Result<()> {
     let corrected = needs_correction(name, profile);
-    // These two AU sources declare Float32 only for sample pointers.
+    // These AU sources declare Float32 only for sample pointers.
     // Round at the host boundary, not between two conversion filters.
-    let wide = corrected && matches!(name, "ConsoleRMono" | "ConsoleX3Mono");
+    let wide = corrected && matches!(name, "ConsoleRMono" | "ConsoleX3Mono" | "OrbitKickMono");
     if wide {
         writeln!(code, "using Float32 = double;")?;
     }

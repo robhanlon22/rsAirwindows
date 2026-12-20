@@ -7,9 +7,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, Precision, delay::History, noise, resample::Detector as AnalysisClock,
-};
+use airwindows_dsp::{Kernel, Precision, delay::History, linked::Sidechain, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -59,7 +57,7 @@ impl<const N: usize> Average<N> {
 
 #[derive(Default)]
 struct State {
-    clock: AnalysisClock,
+    clock: Sidechain<1>,
     detectors: [Detector; 2],
     control: Average<13_500>,
     gain_window: Average<16_700>,
@@ -78,7 +76,7 @@ impl State {
 
 impl Kernel<2> for State {
     fn reset(&mut self) {
-        self.clock = AnalysisClock::default();
+        self.clock = Sidechain::default();
         self.detectors = Default::default();
         self.control.reset();
         self.gain_window.reset();
@@ -99,7 +97,7 @@ impl Kernel<2> for State {
             let dry = self.noise.input(*l, *r);
             // Clock only the detector and the two rolling averages.
             // Keep the dry signal and the wet gain limit at host rate.
-            if let Some(x) = self.clock.input(dry, rate) {
+            if let Some((x, [threshold])) = self.clock.input(dry, rate, [threshold]) {
                 self.detect(x, threshold);
             }
             let gain = self.gain_window.level.clamp(0., wet * 8.);

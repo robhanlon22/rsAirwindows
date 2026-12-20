@@ -3,6 +3,7 @@
 mod amps;
 mod angle;
 mod automation;
+mod bass_rates;
 mod cabinets;
 mod channel_rates;
 mod chase;
@@ -18,7 +19,9 @@ mod durations;
 mod dynamics;
 mod dynamics_rates;
 mod edits;
+mod extra_rates;
 mod filter_rates;
+mod gain_rates;
 mod grid;
 mod host_mix;
 mod levels;
@@ -350,6 +353,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     cabinets::apply(name, source)?;
     delay_rates::apply(name, source)?;
     poles::apply(name, source)?;
+    extra_rates::apply(name, source)?;
     cut_fades::apply(name, source)?;
     recovery::apply(name, source)?;
     if matches!(name, "Chorus" | "ChorusEnsemble" | "Ensemble") {
@@ -362,8 +366,10 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
         resonators::apply(name, source)?;
     }
     rooms::apply(name, source)?;
+    gain_rates::apply(name, source)?;
     dynamics_rates::apply(name, source)?;
     channel_rates::apply(name, source)?;
+    bass_rates::apply(name, source)?;
     quantization::apply(name, source)
 }
 
@@ -536,6 +542,8 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
                 | "WoodenBox"
                 | "WoodenChest"
         ) || console5_servo(name)
+            || gain_rates::applies(name)
+            || extra_rates::applies(name)
             || grid::applies(name)
             || delay_rates::applies(name)
             || durations::applies(name)
@@ -547,6 +555,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
             || dynamics::applies(name)
             || dynamics_rates::applies(name)
             || channel_rates::applies(name)
+            || bass_rates::applies(name)
             || recovery::applies(name)
             || listening::applies(name)
             || modulation::applies(name)
@@ -605,13 +614,10 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         "Surge" | "SurgeTide" | "SurgeMono" | "SurgeTideMono" => {
             Some(("double chaseA;", "double chaseA; AnalysisClock detector;"))
         }
-        "OrbitKick" | "OrbitKickMono" => {
-            Some(("double orbit;", "double orbit; AnalysisClock detector;"))
-        }
         "BrassRider" => Some(("double clamp;", "double clamp; AnalysisClock detector;")),
         "Donut" => Some((
             "uint32_t fpdL;",
-            "uint32_t fpdL; bool controlsReady = false; AnalysisClock detector;",
+            "uint32_t fpdL; bool controlsReady = false;",
         )),
         "Chorus" | "ChorusEnsemble" => Some((
             "const static int totalsamples = 16386;",
@@ -689,7 +695,7 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         )),
         "Pop2" => Some((
             "double lastSampleL;",
-            "double lastSampleL; double pendingL = 0, pendingR = 0;",
+            "double lastSampleL; double pendingL[5]={},pendingR[5]={};unsigned dryIndex=0;",
         )),
         "StudioTan" => Some((
             "double lastSampleL;",

@@ -239,21 +239,20 @@ impl Clock {
 #[derive(Debug)]
 pub struct Tone {
     bright: usize,
-    rate: f64,
     bass: Clock,
 }
 impl Tone {
-    pub fn new(bright: f32, bass: f32, scale: f64) -> Self {
+    pub fn bypassed(&self) -> bool {
+        self.bright == 0 && self.bass.step == 0.
+    }
+
+    pub fn new(bright: f32, bass: f32) -> Self {
         let period = (1.0 - f64::from(bright).powf(2.0)) * 4.0;
         // The highest active brightness is a one-frame period. Keep
         // tracking it across the bypass so a return never plays old audio.
         let bright = if period > 1. { period as usize } else { 0 };
         let bass = Clock::new(f64::from(bass).powf(4.0) * 0.25);
-        Self {
-            bright,
-            bass,
-            rate: scale * 44100.,
-        }
+        Self { bright, bass }
     }
 }
 
@@ -272,8 +271,8 @@ struct Tick {
 
 impl Phase {
     #[inline]
-    fn advance(&mut self, clock: &Clock, rate: f64) -> Tick {
-        let step = clock.step * (44100. / rate);
+    fn advance(&mut self, clock: &Clock) -> Tick {
+        let step = clock.step;
         self.0 += step;
         let crossed = self.0 >= 1.;
         let carry = if crossed {
@@ -381,9 +380,9 @@ struct Bright {
 }
 
 impl Bright {
-    fn tick(&mut self, period: usize, rate: f64) -> (Tick, bool) {
+    fn tick(&mut self, period: usize) -> (Tick, bool) {
         let clock = Clock::new(1. / period.max(1) as f64);
-        (self.phase.advance(&clock, rate), period > 0)
+        (self.phase.advance(&clock), period > 0)
     }
 
     fn process<const PRE: bool>(
@@ -544,12 +543,12 @@ impl Stereo {
     ) -> [f64; 2] {
         let (a, b, mix) = self
             .bright_mix
-            .prepare(tone.bright, tone.rate, &mut self.bright);
+            .prepare(tone.bright, 44100., &mut self.bright);
         let frame = ToneFrame {
-            bright: self.bright[0].tick(a, tone.rate),
-            other: (a != b).then(|| (self.bright[1].tick(b, tone.rate), mix)),
-            bass: (tone.bass.step > 0.).then(|| self.bass.advance(&tone.bass, tone.rate)),
-            bass_mix: self.bass_mix.advance(tone.bass.step > 0., tone.rate),
+            bright: self.bright[0].tick(a),
+            other: (a != b).then(|| (self.bright[1].tick(b), mix)),
+            bass: (tone.bass.step > 0.).then(|| self.bass.advance(&tone.bass)),
+            bass_mix: self.bass_mix.advance(tone.bass.step > 0., 44100.),
         };
         let input = array::from_fn(|ch| Signal::live_input(input[ch], raw[ch]));
         let filtered = self
@@ -591,9 +590,8 @@ impl Interpolator {
     }
 
     #[inline]
-    pub fn advance(&mut self, input: Signal, rate: f64, elapsed: f64) -> bool {
+    pub fn advance(&mut self, input: Signal, step: f64) -> bool {
         let last = std::mem::replace(&mut self.last, input);
-        let step = rate * elapsed;
         self.phase += step;
         if self.phase < 1. - 1e-12 {
             return false;
@@ -623,7 +621,6 @@ impl Interpolator {
     #[inline]
     pub fn interpolate(&self, width: f64, rate: f64) -> Signal {
         // Square keeps the previous point up to the last design frame.
-        // At higher rates finish that edge over the intervening samples.
         let edge = (1. - (1. - self.phase) / rate).max(0.);
         let weight = self.phase * width + edge * (1. - width);
         Signal {
@@ -640,8 +637,8 @@ mod tests {
     fn bypass_releases_only_the_expired_side_and_preserves_phase() {
         let live = Signal::live_input(1e-20, 1e-20);
         let mut points = Interpolator::default();
-        assert!(points.advance(live, 1., 1.));
-        assert!(!points.advance(live, 0.25, 1.));
+        assert!(points.advance(live, 1.));
+        assert!(!points.advance(live, 0.25));
         let release = Resume::Release([0, 1]);
         assert!(!points.resume(&release, 0));
         let before = points.interpolate(1., 0.25);
@@ -651,15 +648,15 @@ mod tests {
         assert!(points.resume(&release, 1));
         assert_eq!(points.interpolate(1., 0.25).sample, 0.);
         assert!(!points.interpolate(1., 0.25).live);
-        assert!(points.advance(live, 0.75, 1.));
+        assert!(points.advance(live, 0.75));
         assert!(!points.interpolate(1., 0.25).live);
     }
 
     #[test]
     fn the_two_passes_track_their_own_input_on_one_clock_even_in_bypass() {
         let mut filters = Stereo::default();
-        let on = Tone::new(0., 0., 1.);
-        let off = Tone::new(1., 0., 1.);
+        let on = Tone::new(0., 0.);
+        let off = Tone::new(1., 0.);
         let held = Signal::live_input(0.5, 0.5);
         let render = |filters: &mut Stereo, tone: &Tone, n, quiet| {
             filters.prepare(tone, true, n);

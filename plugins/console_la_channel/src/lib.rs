@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, bass, bit_shift,
-    console::{curve, m, strip::LinearControl},
+    console::{curve, m},
     math, noise, ramp,
 };
 
@@ -14,13 +14,13 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 use std::f64::consts::FRAC_PI_2;
 
 use airwindows_dsp::{
-    delay::{FractionalTap, Hull},
+    delay::{Hull, HullTaps},
     pear::Tuning,
 };
 
 #[derive(Debug)]
 struct Settings {
-    taps: [FractionalTap; 3],
+    taps: HullTaps,
     bass_frequency: Tuning,
     treble: f64,
     warp: f64,
@@ -77,20 +77,13 @@ impl Equalizer {
 #[derive(Debug, Default)]
 struct State {
     pan: ramp::Gains<2>,
-    block_tail: usize,
     noise: noise::Stereo,
     eq: Equalizer,
     sub: bass::Filter<3>,
-    mid: LinearControl,
-    bass: LinearControl,
-    gain: LinearControl,
+    controls: ramp::Controls<4>,
 }
 
 impl Kernel<5> for State {
-    fn set_block_tail(&mut self, frames: usize) {
-        self.block_tail = frames;
-    }
-
     fn render(
         &mut self,
         precision: Precision,
@@ -99,18 +92,19 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [treble, mid, bass, pan, fader] = *params;
-        let settings = Settings::new(sample_rate, treble);
+        let mut settings = Settings::new(sample_rate, treble);
         let pan = bit_shift::pan(0, pan);
-        self.mid.set(m::shelf(f64::from(mid)));
-        self.bass.set(m::shelf(f64::from(bass)));
-        self.gain.set(f64::from(fader) * 2.0);
-        for (l, r, ramp) in span.frames(left, right) {
+        let values = [
+            settings.treble,
+            m::shelf(f64::from(mid)),
+            m::shelf(f64::from(bass)),
+            f64::from(fader) * 2.,
+        ];
+        for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let mid = self.mid.at(ramp);
-            let bass = self.bass.at(ramp);
-            let gain = self.gain.at(ramp);
+            let [treble, mid, bass, gain] = self.controls.follow(values, sample_rate);
+            settings.treble = treble;
             let eq = self.eq.process(input, mid, bass, &settings);
             let pan = self.pan.follow(pan, sample_rate);
             let panned = std::array::from_fn(|ch| eq[ch] * pan[ch] * gain);

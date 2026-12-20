@@ -5,7 +5,9 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise, tape::HeadFilters};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// Keep the cubic head-bump integrator and its two narrow filters on the same clock.
+type Clocked = airwindows_dsp::resample::Wet<State, 3, 2>;
+airwindows_dsp::plugin!(stereo,airwindows_dsp::ramp::Continuous<Clocked,3>,metadata::METADATA);
 
 #[derive(Default)]
 struct State {

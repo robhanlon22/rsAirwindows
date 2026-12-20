@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, filters::angle::Bank, noise, stages::SilentFrames};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::RampedSplit<State,8>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
@@ -39,6 +39,34 @@ impl Channel {
         high * gains[0] + mid * gains[1] + low * gains[2]
     }
 }
+// Evaluate the stationary angle loop for alternating +1/-1 samples.
+// At the top of the design band each stage therefore retains the
+// same ratio of its input. Above it, extend that gain without folding
+// the host's ultrasonic content through the resonators.
+fn edge(f: f64) -> (f64, f64) {
+    let a = f * (2. - f * f) / (2. - f);
+    let ratio = (a + (1. - a) * f) / (1. + (1. - a) * (1. + f));
+    let depth = 3. + 32. * f;
+    let mut sum = 0.;
+    let mut low = 1.;
+    for _ in 0..depth.ceil() as usize {
+        low *= ratio;
+        sum += low;
+    }
+    (1. - sum / depth, low)
+}
+
+impl airwindows_dsp::resample::Balance<8> for State {
+    fn gains(p: &[f32; 8]) -> [f64; 2] {
+        let [high, mid, bass, hi, upper, lower, lo, mix] = p.map(f64::from);
+        let (body, bottom) = edge(lower.powi(4));
+        let full = edge(hi).0 * high * high
+            + body * edge(upper).1 * mid * mid
+            + bottom * edge(lo.powi(4)).1 * bass * bass;
+        [4. * full * (2. * mix - 1.), (2. - 2. * mix).min(1.)]
+    }
+}
+
 impl Kernel<8> for State {
     fn render(
         &mut self,
@@ -64,5 +92,23 @@ impl Kernel<8> for State {
             });
             [*l, *r] = self.noise.output(frame, precision);
         }
+    }
+}
+
+#[test]
+fn edge_matches_the_alternating_input_gain() {
+    for f in [0.05, 0.19, 0.4, 0.625, 0.971, 1.] {
+        let mut bank = Bank::default();
+        bank.prepare(f, 8192, 0);
+        let mut last = (0., 0.);
+        for _ in 0..4096 {
+            bank.split(-1.);
+            last = bank.split(1.);
+        }
+        let (high, low) = edge(f);
+        assert!(
+            (high - last.0).abs() < 1e-10 && (low - last.1).abs() < 1e-10,
+            "{f}: {last:?} vs {high} {low}"
+        );
     }
 }

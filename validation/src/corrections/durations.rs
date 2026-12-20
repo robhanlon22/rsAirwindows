@@ -18,9 +18,6 @@ pub(super) fn applies(name: &str) -> bool {
             | "Monitoring"
             | "Monitoring2"
             | "Monitoring3"
-            | "Dattorro"
-            | "Donut"
-            | "Suzan"
     )
 }
 
@@ -38,7 +35,11 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 source,
                 "inputSampleL *= limitOut;",
                 1,
-                &format!("{tick}\n inputSampleL *= limitOut;"),
+                &format!(
+                    "detector.settings.push_back({{limitOut,0.,0.}});\n{tick}\n
+                const double limitOut=detector.at(getSampleRate())[0];
+                inputSampleL *= limitOut;"
+                ),
             )?;
             replace(
                 name,
@@ -77,7 +78,17 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 1,
                 "overallscale = 1.0;",
             )?;
-            replace(name, source, &start, 1, &format!("{tick}\n {start}"))?;
+            replace(
+                name,
+                source,
+                &start,
+                1,
+                &format!(
+                    "detector.settings.push_back({{intensity,attack,decay}});\n{tick}\n
+            const auto timing=detector.at({rate});
+            const double intensity=timing[0],attack=timing[1],decay=timing[2];\n{start}"
+                ),
+            )?;
             replace(
                 name,
                 source,
@@ -86,30 +97,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 &format!("}}\n {reset}\n {finish}"),
             )
         }
-        "OrbitKick" | "OrbitKickMono" => {
-            let (start, finish, output) = if mono {
-                (
-                    "if ((inputSample > speed",
-                    "inputSample = orbit*2.0;",
-                    "inputSample",
-                )
-            } else {
-                (
-                    "if ((inputSampleL > speed",
-                    "inputSampleL = inputSampleR = orbit * 2.0;",
-                    "inputSampleL = inputSampleR",
-                )
-            };
-            replace(name, source, "0.001/overallscale", 1, "0.001")?;
-            replace(name, source, start, 1, &format!("{tick}\n {start}"))?;
-            replace(
-                name,
-                source,
-                finish,
-                1,
-                &format!("detector.push(orbit*2.0); }}\n {output} = detector.output();"),
-            )
-        }
+        "OrbitKick" | "OrbitKickMono" => replace(name, source, "0.001/overallscale", 1, "0.001"),
         "SlewOnly" | "Ditherbox" | "Monitoring" | "Monitoring2" | "Monitoring3" => {
             // Preserve the whole design interval. Merely scaling a one-frame
             // difference matches a ramp but shifts the treble response.
@@ -145,7 +133,6 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 ),
             )
         }
-        "Dattorro" | "Suzan" | "Donut" => state_variable(name, source),
         "XNotch" => replace(
             name,
             source,
@@ -198,118 +185,4 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
         _ => Ok(()),
     }
-}
-
-// Retain the internal integrator order and the mirrored band source in
-// Suzan. Find the host coefficient from the original normalized center.
-fn state_variable(name: &str, source: &mut String) -> io::Result<()> {
-    let control = if name == "Donut" { "C" } else { "A" };
-    replace(
-        name,
-        source,
-        &format!("freqB = pow({control},overallscale+1.0)"),
-        1,
-        &format!("freqB = pow({control},2.0)"),
-    )?;
-    replace(
-        name,
-        source,
-        "while (--sampleFrames >= 0)",
-        1,
-        r"
-        auto matchCenter = [&](double &f, double d) {
-            if (overallscale == 1.) return 0.;
-            double radians = atan2(f,sqrt(4.-2.*f*d-f*f));
-            double s = sin(radians/overallscale);
-            double previous = f;
-            f = 4.*s/(sqrt(4.+d*d*s*s)+d*s);
-            return 0.5*(previous-f);
-        };
-        while (--sampleFrames >= 0)",
-    )?;
-    if name == "Donut" {
-        replace(name, source, "6.0) / overallscale;", 2, "6.0);")?;
-        replace(name, source, "0.004/overallscale", 2, "0.004")?;
-        replace(
-            name,
-            source,
-            "double ctrl = fabs(inputSampleL);",
-            1,
-            "double dl=inputSampleL, dr=inputSampleR;
-             bool tick=detector.tick(dl,dr,getSampleRate());
-             double ctrl=fabs(dl);
-             if (tick) {",
-        )?;
-        replace(
-            name,
-            source,
-            "ctrl = fabs(inputSampleR);",
-            1,
-            "ctrl=fabs(dr); if(tick) {",
-        )?;
-        replace(
-            name,
-            source,
-            "double CB = (bezCompL",
-            1,
-            "} double CB = (bezCompL",
-        )?;
-        replace(name, source, "CB = (bezCompR", 1, "} CB = (bezCompR")?;
-    } else {
-        replace(
-            name,
-            source,
-            "const double freq = (freqA",
-            1,
-            "double freq = (freqA",
-        )?;
-        replace(
-            name,
-            source,
-            "moveState(0, freq, reso,",
-            1,
-            "const double shift=matchCenter(freq,reso);\n moveState(0, freq, reso,",
-        )?;
-    }
-    for (i, ch) in ['L', 'R'].into_iter().enumerate() {
-        if name == "Donut" {
-            let marker = format!("moveState({i}, mFreq, mReso,");
-            let decl = if i == 0 { "double " } else { "" };
-            replace(
-                name,
-                source,
-                &marker,
-                1,
-                &format!("{decl}shift=matchCenter(mFreq,mReso);\n {marker}"),
-            )?;
-        }
-        if name == "Suzan" {
-            for stage in ["A", "B"] {
-                let marker = format!("(low{stage}{ch}-sin(");
-                replace(
-                    name,
-                    source,
-                    &marker,
-                    1,
-                    &format!("(low{stage}{ch}-shift*band{stage}{ch}-sin("),
-                )?;
-            }
-            replace(
-                name,
-                source,
-                &format!("(lowC{ch}+sin("),
-                1,
-                &format!("(lowC{ch}+shift*bandB{ch}+sin("),
-            )?;
-        } else {
-            replace(
-                name,
-                source,
-                &format!("(low{ch}-sin("),
-                1,
-                &format!("(low{ch}-shift*band{ch}-sin("),
-            )?;
-        }
-    }
-    Ok(())
 }

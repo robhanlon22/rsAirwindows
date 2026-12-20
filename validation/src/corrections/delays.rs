@@ -782,7 +782,7 @@ fn stereo_ensemble(source: &mut String) -> io::Result<()> {
             &mut sum,
             &old,
             1,
-            &format!("temp {op} ensemble{ch}.read(ages[{i}]*overallscale);"),
+            &format!("temp {op} ensemble{ch}.head(ages[{i}]*overallscale,overallscale);"),
         )?;
     }
     source.replace_range(start..end,&format!(

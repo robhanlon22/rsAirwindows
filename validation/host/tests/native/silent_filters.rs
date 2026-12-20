@@ -53,7 +53,34 @@ fn alternating_resonance_does_not_drive_donut_on_silence() {
 
 #[test]
 fn suzan_keeps_its_coupled_stages_aligned_at_minimum_resonance() {
-    alternate("Suzan", 44100., (1, [1., 0., 1.]), (1, [0.75, 0., 1.]));
+    // This pattern is a Nyquist tone. The static fully open Suzan
+    // emphasizes it to 0.1053. Check the transition against that
+    // reference and require the tighter bound once 2 ms have elapsed.
+    let mut fx = load_small(find("Suzan"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        fx.reset();
+        for frame in 0..3000 {
+            let (frequency, x) = if frame % 2 == 0 {
+                (1., 0.00125)
+            } else {
+                (0.75, -0.0025)
+            };
+            let mut left = [if frame < 1500 { x } else { 0. }];
+            let mut right = [0.];
+            render(&mut fx, 44100., &[frequency, 0., 1.], &mut left, &mut right);
+            let limit = if frame < 88 {
+                0.045
+            } else if frame < 2000 {
+                0.01
+            } else {
+                1e-6
+            };
+            assert!(
+                left[0].abs() < limit && right[0].abs() < 1e-6,
+                "frame {frame} {left:?} {right:?}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -18,6 +18,10 @@ use Preset::{Default, Split, Uniform};
 // at its design rate. Use 100 ms windows and integral cycle counts.
 // The first two windows include startup, conversion and crossover delay.
 fn check(cases: &[(&str, Preset, f64, f64)]) {
+    check_at(cases, [0.025, 0.013]);
+}
+
+fn check_at(cases: &[(&str, Preset, f64, f64)], level: [f64; 2]) {
     for &(name, preset, hz, expected) in cases {
         let d = find(name);
         let mut fx = load_small(d);
@@ -36,6 +40,9 @@ fn check(cases: &[(&str, Preset, f64, f64)]) {
             .collect();
         for rate in RATES {
             let n = rate / 10;
+            // A ten-pole subsonic high-pass ringing near its cutoff
+            // needs a longer warm-up than two 100 ms windows.
+            let warm = if hz < 100. { 10 * n } else { 2 * n };
             let phase: Vec<_> = (0..n)
                 .map(|i| (TAU * hz * i as f64 / rate as f64).sin_cos())
                 .collect();
@@ -44,25 +51,25 @@ fn check(cases: &[(&str, Preset, f64, f64)]) {
                 let mut l: Vec<_> = phase
                     .iter()
                     .cycle()
-                    .take(3 * n)
-                    .map(|p| p.0 * 0.025)
+                    .take(warm + n)
+                    .map(|p| p.0 * level[0])
                     .collect();
                 let mut r: Vec<_> = phase
                     .iter()
                     .cycle()
-                    .take(3 * n)
-                    .map(|p| p.1 * 0.013)
+                    .take(warm + n)
+                    .map(|p| p.1 * level[1])
                     .collect();
                 for (a, b) in l.chunks_mut(511).zip(r.chunks_mut(511)) {
                     process(&mut fx, rate as f64, &params, a, b);
                 }
                 let mut sin = 0.;
                 let mut cos = 0.;
-                for (&x, &(a, b)) in l[2 * n..].iter().zip(&phase) {
+                for (&x, &(a, b)) in l[warm..].iter().zip(&phase) {
                     sin += x * a;
                     cos += x * b;
                 }
-                let gain = 20. * (2. * sin.hypot(cos) / (n as f64 * 0.025)).log10();
+                let gain = 20. * (2. * sin.hypot(cos) / (n as f64 * level[0])).log10();
                 assert!(
                     (gain - expected).abs() < 0.16,
                     "{name} at {rate} Hz, {hz} Hz tone gave {gain} dB, expected {expected}"
@@ -302,4 +309,63 @@ fn minimum_corners_do_not_move_up_into_the_bass() {
             );
         }
     }
+}
+
+#[test]
+fn crossover_bandwidth_and_alternating_poles_keep_their_design_response() {
+    check(&[
+        ("SmoothEQ2", Split, 15070., 2.5045),
+        ("SmoothEQ3", Split, 15070., 0.4595),
+        ("Srsly", Uniform(0.68), 9870., -2.7635),
+        ("Srsly2", Default, 9870., -1.9070),
+        ("Srsly3", Default, 9870., -1.9063),
+        ("Focus", Uniform(0.68), 15070., 0.8996),
+        ("Infrasonic", Default, 20., -3.0103),
+        ("AngleEQ", Split, 15070., 5.9125),
+        ("CStrip2", Uniform(0.68), 15070., -27.1570),
+        ("CStrip", Uniform(0.32), 9870., -35.1826),
+        ("Capacitor", Uniform(0.68), 15070., -40.2374),
+        ("Capacitor2", Uniform(0.68), 15070., -39.8189),
+        ("Density3", Split, 15070., 4.3560),
+        ("EQ", Split, 15070., -0.5307),
+        ("Tremolo", Split, 15070., -4.1318),
+        ("VoiceTrick", Split, 15070., -31.5810),
+        ("Air2", Uniform(0.68), 9870., -2.2756),
+        ("Energy2", Split, 9870., 4.8713),
+    ]);
+}
+
+#[test]
+fn weighted_histories_and_recombined_bands_keep_their_design_response() {
+    check(&[
+        ("ConsoleLAChannel", Split, 15070., 4.0567),
+        ("Hull2", Split, 9870., 0.2682),
+        ("ResEQ", Uniform(0.32), 15070., -42.9547),
+        ("DeNoise", Split, 15070., -0.1731),
+        ("FatEQ", Split, 9870., 5.3529),
+        ("Pear", Uniform(0.68), 1390., -3.6737),
+        ("Pear2", Uniform(0.68), 6010., -4.9970),
+        ("PearEQ", Split, 6010., 5.8358),
+        ("PearLiteEQ", Split, 6010., 4.8857),
+        ("SubTight", Uniform(0.32), 15070., -5.8226),
+        ("XBandpass", Uniform(0.68), 9870., -0.9921),
+        ("XHighpass", Split, 9870., -10.1911),
+        ("Elliptical", Uniform(0.68), 15070., -0.1692),
+        ("Hermepass", Uniform(0.68), 170., -8.4542),
+    ]);
+}
+
+#[test]
+fn driven_slew_limiters_and_crossovers_keep_their_design_response() {
+    // A quiet test cannot engage the slew limiter or the clipping
+    // flags. Use a stationary +6 dBFS sine to measure gain under drive.
+    check_at(
+        &[
+            ("Interstage", Default, 15070., -8.8209),
+            ("ConsoleLABuss", Default, 170., -1.6565),
+            ("NCSeventeen", Uniform(0.68), 6010., -7.6197),
+            ("FatEQ", Uniform(0.68), 9870., -8.0789),
+        ],
+        [2., 1.7],
+    );
 }

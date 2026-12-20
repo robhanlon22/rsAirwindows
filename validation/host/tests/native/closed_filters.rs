@@ -138,10 +138,15 @@ fn closing_the_filter_under_signal_does_not_leave_a_dc_offset() {
                         (0.125, closed, 8_192),
                         (0., closed, 16_384),
                     ] {
+                        // Give the three-way bank the same number of
+                        // updates and the chase the same time to close.
+                        let frames = (f64::from(frames) * rate / 44100.).ceil() as usize;
                         params[control] = setting;
                         let mut l = vec![level; frames];
                         let mut r = vec![-level * 0.5; frames];
-                        fx.process(rate, &params, &mut l, &mut r);
+                        for (left, right) in l.chunks_mut(1024).zip(r.chunks_mut(1024)) {
+                            fx.process(rate, &params, left, right);
+                        }
                         if level == 0.0 {
                             let tail = frames - 512;
                             assert!(

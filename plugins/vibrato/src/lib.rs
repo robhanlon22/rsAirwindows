@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    delay::modulation,
+    delay::{emphasis, modulation},
     math, noise,
     ramp::{Continuous, Crossfade},
 };
@@ -19,7 +19,7 @@ struct State {
     depth: Crossfade<f64>,
     sweep: f64,
     sweep_b: f64,
-    emphasis: modulation::Emphasis,
+    emphasis: emphasis::Filter,
     noise: noise::Stereo,
 }
 
@@ -77,6 +77,8 @@ impl Kernel<5> for State {
         let mod_speed = (0.1 + mod_speed).powf(6.0);
         let mod_depth = mod_depth.powf(3.0) / mod_speed.sqrt();
         let scale = math::scale(rate);
+        let grid = airwindows_dsp::delay::AudioGrid::new(rate);
+        let tone = emphasis::Tuning::new(rate);
         // The design adds a sampled sine to the main phase. Integrate
         // its fractional interval so the sum still agrees on each design
         // tick, even when the FM rate is close to Nyquist.
@@ -86,12 +88,10 @@ impl Kernel<5> for State {
         let wet = mix * 2.0 - 1.0;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            self.line.record(self.emphasis.apply(dry, 1., scale));
+            self.line.record(self.emphasis.process(dry, &tone));
             let swing = self.sweep.sin();
             let output = self.depth.render(depth, rate, |d| {
-                self.line
-                    .tap_at_scale(d + d * swing, scale)
-                    .map(|x| x * 0.5)
+                self.line.tap_on(d + d * swing, &grid).map(|x| x * 0.5)
             });
             self.advance(speed / scale, step, excursion, phase);
             let frame = if wet != 1.0 {

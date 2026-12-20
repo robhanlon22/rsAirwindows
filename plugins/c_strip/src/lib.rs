@@ -3,7 +3,7 @@
 
 mod metadata;
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 12, 0b100000000000>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 12, 0b100000110111>, metadata::METADATA);
 
 use airwindows_dsp::{
     Kernel, Precision,
@@ -20,15 +20,7 @@ struct State {
     gate: [ZeroCrossing; 2],
     gate_idle: DampedIdle,
     silence: StereoSilence,
-    after_gate: StereoSilence,
-    filters: Filters,
-    compressor: Compressor,
-    gain_banks: Alternation,
-    // 700 design samples at 192 kHz, plus interpolation support.
-    lag: Recording<[f64; 2], 3056>,
-    shift: Crossfade<f64>,
-    bank: usize,
-    noise: noise::Stereo,
+    core: airwindows_dsp::resample::Switched<Signal, 12, 3, 44100, true, Signal>,
 }
 
 impl Kernel<12> for State {
@@ -36,7 +28,69 @@ impl Kernel<12> for State {
         self.gate = Default::default();
         self.gate_idle = DampedIdle::default();
         self.silence = StereoSilence::default();
-        self.after_gate = StereoSilence::default();
+        self.core.reset();
+    }
+
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; 12],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        // The detector and the dry split must see the *same* gate.
+        // Filtering a short attack before measuring it can close the gate.
+        let threshold = f64::from(params[7]).powf(4.0) / 3.0 + 0.00018;
+        let scale = math::scale(rate);
+        let active = threshold > 0.00018;
+        let quiet = self.silence.count_block([left, right]);
+        match self.gate_idle.advance(active, left.len(), quiet) {
+            Resume::Reset => self.gate = Default::default(),
+            Resume::Release(missed) => {
+                for (gate, elapsed) in self.gate.iter_mut().zip(missed) {
+                    gate.skip_at(elapsed, scale);
+                }
+            }
+            _ => {}
+        }
+        if active {
+            for (ch, input) in [&mut *left, &mut *right].into_iter().enumerate() {
+                for x in input {
+                    *x = self.gate[ch].process_strip_at(*x, threshold, scale);
+                }
+            }
+        }
+        self.core.render(precision, rate, params, left, right);
+    }
+}
+
+#[derive(Default)]
+struct Signal {
+    silence: StereoSilence,
+    filters: Filters,
+    compressor: Compressor,
+    gain_banks: Alternation,
+    // 700 frames of time shift and the interpolation endpoint.
+    lag: Recording<[f64; 2], 702>,
+    shift: Crossfade<f64>,
+    bank: usize,
+    noise: noise::Stereo,
+}
+
+impl airwindows_dsp::resample::Direct<12> for Signal {
+    fn bypass(params: &[f32; 12]) -> bool {
+        params[10] == 0.
+    }
+    fn direct(input: [f64; 2], params: &[f32; 12]) -> [f64; 2] {
+        let gain = 10f64.powf((f64::from(params[11]) * 36. - 18.) / 20.);
+        input.map(|v| v * gain)
+    }
+}
+
+impl Kernel<12> for Signal {
+    fn reset(&mut self) {
+        self.silence = StereoSilence::default();
         self.filters = Default::default();
         self.compressor = Default::default();
         self.gain_banks = Alternation::default();
@@ -71,27 +125,8 @@ impl Kernel<12> for State {
         let tone = Tone::new(rate, [treble, mid, bass], high, low);
         let cuts = Cuts::new(rate, lowpass, highpass, output);
         let compression = Compression::new(rate, amount, speed);
-        let threshold = f64::from(gate).powf(4.0) / 3.0 + 0.00018;
         let offset = metadata::shift(f64::from(lag));
-        let scale = math::scale(rate);
-        let gate_active = threshold > 0.00018;
-        let (input_quiet, quiet) = if gate_active {
-            (self.silence.count_block([left, right]), [0; 2])
-        } else {
-            self.silence
-                .count_shared(&mut self.after_gate, [left, right])
-        };
-        match self.gate_idle.advance(gate_active, left.len(), input_quiet) {
-            Resume::Reset => self.gate = Default::default(),
-            Resume::Release(missed) => {
-                for (gate, elapsed) in self.gate.iter_mut().zip(missed) {
-                    gate.skip(elapsed);
-                }
-            }
-            _ => {}
-        }
-
-        let mut elapsed = [0; 2];
+        let quiet = self.silence.count_block([left, right]);
         self.compressor.prepare(&compression, left.len(), quiet);
         self.gain_banks
             .prepare_gain(&mut self.compressor, &compression, self.bank, left.len());
@@ -99,26 +134,19 @@ impl Kernel<12> for State {
             .filters
             .prepare(&cuts, &tone, self.bank, left.len(), quiet);
         for (l, r) in left.iter_mut().zip(right) {
-            let mut source = [*l, *r];
+            let source = [*l, *r];
             self.bank ^= 1;
-            let mut input = self.noise.input(*l, *r);
-            if gate_active {
-                for i in 0..2 {
-                    input[i] = self.gate[i].process_strip(input[i], threshold);
-                    if input[i] == 0. {
-                        source[i] = 0.;
-                    }
-                }
-                let quiet = self.after_gate.count_frame(source);
-                for ch in 0..2 {
-                    elapsed[ch] += quiet[ch];
-                }
-            }
+            // The gate can deliberately close to exact zero. Injecting
+            // denormal protection *after* that decision would excite
+            // the treble bands even while the input is muted.
+            let input = if gate == 0. {
+                self.noise.input(*l, *r)
+            } else {
+                source
+            };
             let frame = std::array::from_fn(|i| {
                 let filters = &mut channels[i];
                 let mut sample = input[i];
-                // Saving the dry signal here would let the treble path
-                // reintroduce it on the next frame with the gate shut.
                 let reference = filters.eq.advance(sample);
                 sample = filters.highpass(sample, self.bank, &cuts);
                 if compression.active() {
@@ -135,18 +163,14 @@ impl Kernel<12> for State {
             self.lag.push(frame);
             let frame = self.shift.render(offset, rate, |age| {
                 let i = age as usize;
-                let a = self.lag.at_design(i, scale);
+                let a = self.lag.at(i);
                 if age.fract() == 0. {
                     return a;
                 }
-                math::mix(a, self.lag.at_design(i + 1, scale), age.fract())
+                math::mix(a, self.lag.at(i + 1), age.fract())
             });
             let output = std::array::from_fn(|i| channels[i].lowpass(frame[i], self.bank, &cuts));
             [*l, *r] = self.noise.output(output, precision);
-        }
-        if elapsed != [0; 2] {
-            self.filters.record_quiet(&cuts, &tone, elapsed);
-            self.compressor.record_quiet(&compression, elapsed);
         }
     }
 }

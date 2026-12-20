@@ -58,6 +58,7 @@ impl Kernel<6> for State {
         let output = output * 2.0;
         let targets = [a, b].map(metadata::delay);
         let scale = math::scale(rate);
+        let grid = airwindows_dsp::delay::AudioGrid::new(rate);
         let step = 1. - 0.999_f64.powf(1. / scale);
         for (l, r) in left.iter_mut().zip(right) {
             // Headroom divides before recording and multiplies after playback.
@@ -73,11 +74,11 @@ impl Kernel<6> for State {
             {
                 let (from, to, mix) = head.glide(target, rate, |x, y| approach(x, y, step));
                 if level != 0. {
-                    let first = self.line.tap_at_scale(from, scale);
+                    let first = self.line.tap_on(from, &grid);
                     let tap = if from == to {
                         first
                     } else {
-                        math::mix(first, self.line.tap_at_scale(to, scale), mix)
+                        math::mix(first, self.line.tap_on(to, &grid), mix)
                     };
                     for ch in 0..2 {
                         sum[ch] += tap[ch] * level;

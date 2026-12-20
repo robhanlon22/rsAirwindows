@@ -7,9 +7,19 @@ pub fn cubic_gain(control: f32) -> f64 {
     1.0 + gain * gain.abs() * gain.abs()
 }
 
-pub fn pole(frequency: f64) -> f64 {
-    let k = 2.0 - (std::f64::consts::TAU * frequency).cos();
-    -(k * k - 1.0).sqrt() + k
+/// A single exponential can match a Butterworth magnitude at the split,
+/// but its phase still depends on how long one sample lasts. Prewarp
+/// its delay at the same corner used by the neighboring biquad.
+pub fn pole(hz: f64, rate: f64) -> crate::math::Lowpass {
+    let angle = std::f64::consts::PI * hz;
+    let k = 2. - (2. * angle / 96_000.).cos();
+    let pole = k - (k * k - 1.).sqrt();
+    let ratio = if hz == 0. {
+        1.
+    } else {
+        (angle / 96_000.).tan() / (angle / rate).tan()
+    };
+    crate::math::Lowpass::with_warp(1. - pole, (1. - ratio) / (1. + ratio))
 }
 
 #[derive(Debug)]
@@ -94,27 +104,10 @@ impl<const N: usize> Default for OnePole<N> {
         }
     }
 }
-impl OnePole<3> {
-    /// The last SmoothEQ2 split can reach DC when both lower frequency
-    /// controls close. The high and middle splits always stay open.
-    pub fn split_moving(&mut self, frame: [f64; 2], poles: [f64; 3]) -> Bands<3> {
-        let amount = 1.0 - poles[2];
-        if amount < crate::math::NEAR_DC {
-            for z in &mut self.memory[2] {
-                *z = crate::math::release_near_dc(*z, amount);
-            }
-        }
-        self.split(frame, poles)
-    }
-}
-
 impl<const N: usize> OnePole<N> {
-    pub fn split(&mut self, frame: [f64; 2], poles: [f64; N]) -> Bands<N> {
+    pub fn split(&mut self, frame: [f64; 2], poles: [crate::math::Lowpass; N]) -> Bands<N> {
         separate(frame, |i, signal| {
-            let pole = poles[i];
-            self.memory[i] =
-                std::array::from_fn(|ch| self.memory[i][ch] * pole + signal[ch] * (1.0 - pole));
-            self.memory[i]
+            std::array::from_fn(|ch| poles[i].process(&mut self.memory[i][ch], signal[ch]))
         })
     }
 }

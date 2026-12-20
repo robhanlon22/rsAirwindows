@@ -774,6 +774,9 @@ fn add_nonlinear_space_markers(method: &mut String) {
 fn strip_markers(name: &str, method: &mut String) {
     use std::fmt::Write as _;
     method.push_str("if (fabs(inputSampleL)<1.18e-23)");
+    if name == "CStrip" {
+        method.push_str("if (fabs(inputSampleR)<1.18e-23)");
+    }
     if name == "CStrip2" {
         method.push_str("if (engageCapacitor) {");
         for ch in ['L', 'R'] {
@@ -857,7 +860,7 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
         }
         if name == "Pop2" {
             use std::fmt::Write as _;
-            method.push_str("attack=()*overallscale; release=()*overallscale;");
+            method.push_str("attack=()*overallscale; release=()*overallscale;\n//begin ClipOnly2 stereo\n//end ClipOnly2");
             for ch in ["L", "R"] {
                 for bank in ["A", "B"] {
                     let speed = format!("muSpeed{bank}{ch}");

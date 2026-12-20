@@ -931,7 +931,8 @@ fn overheads_measures_the_waveform_without_detecting_its_own_trim() {
                 &mut [0.125; 512],
                 &mut [-0.125; 512],
             );
-            let (mut left, mut right) = ([0.125; 512], [-0.125; 512]);
+            // Include both converter delay and the full two ms ramp at 192 kHz.
+            let (mut left, mut right) = (vec![0.125; 1024], vec![-0.125; 1024]);
             process(&mut fx, hz, &[1., 1., 1.], &mut left, &mut right);
             for (side, sign) in [(left, 1.), (right, -1.)] {
                 let mut previous = 0.125;
@@ -1005,5 +1006,28 @@ fn boost_and_ceiling_edges_follow_the_delayed_clip_frame() {
             delay,
             0.004,
         );
+    }
+}
+
+#[test]
+fn coarse_tone_edits_do_not_step_at_the_output() {
+    // Ascending and descending 1/32 steps, including a change of
+    // shaper and a stepped frequency. Measure at the reported delay.
+    for (name, id, frame, a, b) in [
+        ("CStrip2", 1, 1024, 31., 32.),
+        ("CStrip2", 2, 3104, 32., 31.),
+        ("CStrip", 1, 2976, 28., 29.),
+        ("CStrip", 2, 3104, 32., 31.),
+        ("EQ", 1, 2976, 28., 29.),
+        ("EQ", 2, 3104, 32., 31.),
+        ("Hull2", 2, 1152, 29., 28.),
+        ("ConsoleLAChannel", 1, 3104, 32., 31.),
+        ("Focus", 2, 1856, 7., 6.),
+        ("Pear", 0, 2976, 28., 29.),
+        ("Pear", 2, 1600, 15., 14.),
+        ("Pear2", 2, 960, 29., 30.),
+    ] {
+        let delay = find(name).latency_at(48000.) as usize;
+        compare(name, id, 32, frame, [a / 32., b / 32.], delay, 0.005);
     }
 }

@@ -1,16 +1,13 @@
 use super::Dynamics;
-use crate::resample::Detector;
+
 #[derive(Debug, Default)]
 pub struct OrbitKick {
-    clock: Detector,
-    kicks: [f64; 2],
     orbit: f64,
     position: f64,
     speed: f64,
 }
 #[derive(Debug)]
 pub struct Settings {
-    rate: f64,
     drop: f64,
     zone: f64,
     start: f64,
@@ -40,9 +37,17 @@ impl OrbitKick {
         self.orbit * 2.0
     }
 }
+/// Delay the overlapping dry signal by the trigger and oscillator
+/// conversion time so their relative phase does not depend on the host.
+impl crate::resample::Direct<6> for OrbitKick {
+    fn direct(input: [f64; 2], params: &[f32; 6]) -> [f64; 2] {
+        let dry = (2. - 2. * f64::from(params[5])).min(1.);
+        input.map(|x| x * dry)
+    }
+}
 impl Dynamics<6> for OrbitKick {
     type Settings = Settings;
-    fn prepare<const N: usize>(&mut self, sample_rate: f64, params: &[f32; 6]) -> Settings {
+    fn prepare<const N: usize>(&mut self, _sample_rate: f64, params: &[f32; 6]) -> Settings {
         let &[
             control_drop,
             control_shape,
@@ -66,7 +71,6 @@ impl Dynamics<6> for OrbitKick {
             dry = 1.0;
         }
         Settings {
-            rate: sample_rate,
             drop,
             zone,
             start,
@@ -78,15 +82,11 @@ impl Dynamics<6> for OrbitKick {
     }
 
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {
-        if let Some([left, right]) = self.clock.input([dry[0], dry[N - 1]], s.rate) {
-            self.trigger(left, s);
-            if N > 1 {
-                self.trigger(right, s);
-            }
-            let kick = self.oscillator(s);
-            self.kicks = [self.kicks[1], kick];
+        self.trigger(dry[0], s);
+        if N > 1 {
+            self.trigger(dry[1], s);
         }
-        let kick = self.clock.interpolate(self.kicks);
+        let kick = self.oscillator(s);
         dry.map(|x| kick * s.wet + x * s.dry)
     }
 }

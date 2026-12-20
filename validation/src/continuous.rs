@@ -3,6 +3,7 @@
 //! and the unmodified reference retain the original callback timing.
 pub(super) fn control_mask(name: &str) -> u64 {
     match name {
+        "CStrip2" => 0b1000011111,
         "ConsoleHChannel" => (1 << 26) - 2 - (1 << 18),
         "ConsoleHPre" => (1 << 25) - 2 - (1 << 18),
         "ConsoleHBuss" => (1 << 8) - 1 - (1 << 3),
@@ -68,6 +69,7 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "Thunder"
         | "Pop"
         | "Pop2"
+        | "SurgeMono"
         | "Surge"
         | "SurgeTide"
         | "SurgeTideMono"
@@ -106,19 +108,31 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "Isolator3"
         | "ZRegion2"
         | "ZAcidLowpass"
+        | "DCVoltage"
+        | "PurestDualPan"
+        | "Console6Channel"
+        | "Console9Channel"
+        | "Console9Buss"
+        | "Console9ChannelMono"
+        | "Console9BussMono"
+        | "RingModulator"
+        | "RingModulatorMono"
+        | "DubSub2"
+        | "Deckwrecka"
         | "FathomFive" => u64::MAX,
-        "ChimeyGuitar" => 0b0100000000,
+        "Fracture2" => 0b11101,
+        "ResEQ" | "ChimeyGuitar" => 0b0100000000,
         "ToTape7" | "ToTape7Mono" => 0b1100111111,
         "ToTape8" | "ToTape8Mono" | "ToTape9" | "ToTape9Mono" => 0b100111111,
         "XHighpass" | "XLowpass" | "XBandpass" | "XNotch" | "ZLowpass" | "ZHighpass" | "ZNotch"
         | "ZBandpass" | "SmoothEQ2" | "BezEQ3" | "BezEQ4" | "ADClip9" | "DeCrackle" => 0b1111,
-        "Distortion" | "BitGlitter" => 0b1101,
-        "XRegion" | "ZRegion" | "Cojones" => 0b11111,
-        "AngleFilter" | "Isolator" | "Stonefire" | "SmoothEQ" | "DeRez3" | "DeBez" | "Pockey"
-        | "AverMatrix" => 0b111,
+        "Density3" | "Distortion" | "BitGlitter" => 0b1101,
+        "Srsly" | "XRegion" | "ZRegion" | "Cojones" => 0b11111,
+        "Hull2" | "AngleFilter" | "Isolator" | "Stonefire" | "SmoothEQ" | "DeRez3" | "DeBez"
+        | "Pockey" | "AverMatrix" | "Dattorro" | "Suzan" => 0b111,
         "BezEQ" => 0b10101,
-        "EQ" => 0b10000000,
-        "CStrip" => 0b100000000000,
+        "EQ" => 0b10110111,
+        "CStrip" => 0b100000110111,
         "BiquadOneHalf" | "BiquadPlus" => 0b1110,
         "Logical4" | "Biquad" | "BiquadDouble" | "BiquadTriple" | "BiquadStereo" | "kRockstar"
         | "Chamber2" | "Verbity" | "Verbity2" | "CrunchCoat" | "BrightAmbience2"
@@ -129,13 +143,13 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "DubPlate2" | "Point" | "FastDistance2" | "TapeFat" | "Silhouette"
         | "VoiceOfTheStarship" => 0b1,
         "Pockey2" => 0b110,
-        "Distance" | "ADClip7" | "ADClip8" | "TapeDelay" | "Average" | "GrooveWear"
-        | "CrunchyGrooveWear" => 0b11,
-        "Texturize" | "Creature" | "kCyberCity" | "StarChild" | "StarChild2" | "Chorus"
-        | "ChorusEnsemble" => 0b100,
-        "FromTape" => 0b11011,
+        "Hermepass" | "Elliptical" | "Distance" | "ADClip7" | "ADClip8" | "TapeDelay"
+        | "Average" | "GrooveWear" | "CrunchyGrooveWear" => 0b11,
+        "Capacitor2" | "Texturize" | "Creature" | "kCyberCity" | "StarChild" | "StarChild2"
+        | "Chorus" | "ChorusEnsemble" => 0b100,
+        "Focus" | "FromTape" => 0b11011,
         "TexturizeMS" => 0b100100,
-        "AutoPan" => 0b1100,
+        "AutoPan" | "DarkNoise" => 0b1100,
         "YBandpass" | "YHighpass" | "YLowpass" | "YNotch" | "OrbitKick" | "OrbitKickMono"
         | "Ultralight" | "TapeDelay2" | "Galactic3" => 0b100000,
         "Preponderant" | "Ultralight2" | "kRockstar2" | "Chamber" | "kChamberAR" | "Galactic" => {
@@ -148,6 +162,7 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "PhaseNudge" | "GalacticVibe" | "Hombre" => 0b10,
         "Noise" => 0b111001,
         "Compresaturator" | "Disintegrate" => 0b11001,
+        "Donut" => 0b1111111,
         _ => 0,
     }
 }
@@ -164,5 +179,5 @@ fn continuous_control_selection_excludes_menus() {
             }
         }
     }
-    assert_eq!(selected, 852);
+    assert_eq!(selected, 933);
 }

@@ -189,11 +189,19 @@ fn density(name: &str, source: &mut String) -> io::Result<()> {
          if (mix>0.) {{
              double iirAmount=frequency.current;
              double l=inputSampleL,r=inputSampleR;
-             PoleDelay leftPole(iirSampleL,l,iirAmount,getSampleRate());
-             PoleDelay rightPole(iirSampleR,r,iirAmount,getSampleRate());
+             double gain=1.;
+             if(getSampleRate()!=44100. && iirAmount<1.) {{
+                const double scale=44100./getSampleRate(), k=iirAmount/(2.-iirAmount);
+                const double z=scale/tan(M_PI*.25*scale);
+                const double d=sqrt(1.+k*k*(1.-z*z));
+                gain=(1.-k)/(d-k*scale);
+                iirAmount=2.*k*scale/(d+k*scale);
+             }}
+             PoleDelay leftPole(iirSampleL,l,iirAmount,44100.);
+             PoleDelay rightPole(iirSampleR,r,iirAmount,44100.);
              {block}
-             inputSampleL=l-iirSampleL*mix;
-             inputSampleR=r-iirSampleR*mix;
+             inputSampleL=l-(l-inputSampleL*gain)*mix;
+             inputSampleR=r-(r-inputSampleR*gain)*mix;
          }} else {{ iirSampleL=iirSampleR=0.; frequency.loaded=false; }}"
         ),
     );

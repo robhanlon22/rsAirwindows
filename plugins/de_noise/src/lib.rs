@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise, pear};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::RampedSplit<State,8>, metadata::METADATA);
 
 struct Channel {
     poles: [[pear::Pole; 5]; 9],
@@ -65,6 +65,20 @@ struct State {
     channels: [Channel; 2],
     noise: noise::Stereo,
 }
+impl airwindows_dsp::resample::Balance<8> for State {
+    fn gains(p: &[f32; 8]) -> [f64; 2] {
+        // At the monitor endpoint the direct path changes sign. The
+        // highest band passes untouched when its threshold is zero.
+        let mix = f64::from(p[7]);
+        let (wet, dry) = if mix == 0. {
+            (1., -1.)
+        } else {
+            (mix, 1. - mix)
+        };
+        [if p[0] == 0. { wet } else { 0. }, dry]
+    }
+}
+
 impl Kernel<8> for State {
     fn render(
         &mut self,

@@ -569,6 +569,9 @@ fn pressure(name: &str, source: &mut String, channels: &[&str], banks: &str) -> 
     } else {
         "overallscale"
     };
+    if pop2 {
+        super::clip_rates::clip_only2(name, source, false)?;
+    }
     if moving {
         for ch in channels {
             replace(
@@ -607,6 +610,7 @@ fn pressure(name: &str, source: &mut String, channels: &[&str], banks: &str) -> 
         replace(name, source, "release /= overallscale;", 1, normalized)?;
         if name == "Pressure5" {
             replace(name, source, "fastest /= overallscale;", 1, "")?;
+            pressure_five(name, source)?;
         }
     }
     for ch in channels {
@@ -642,44 +646,17 @@ fn pressure(name: &str, source: &mut String, channels: &[&str], banks: &str) -> 
                 &format!("{speed} = {next};"),
             )?;
         }
-        if matches!(name, "Pop" | "VariMu") {
-            let first = if name == "Pop" {
-                format!("double lowestSample{ch} = inputSample{ch};")
-            } else {
-                format!("if (fabs(inputSample{ch}) > fabs(previous{ch}))")
-            };
-            let mut window = format!(
-                "static TimedHistory recent{ch}; recent{ch}.data.push_back(inputSample{ch});
-                previous{ch}=recent{ch}.read({scale});"
-            );
-            if name == "Pop" {
-                for n in 2..=5 {
-                    write!(window, "previous{n}{ch}=recent{ch}.read({n}*{scale});")
-                        .expect("write into string");
-                }
-                replace(
-                    name,
-                    source,
-                    &format!("d{ch}[delay] * (1.0-thicken{ch})"),
-                    1,
-                    &format!("history{ch}.push(inputSample{ch},1450.*{scale}) * (1.0-thicken{ch})"),
-                )?;
-                replace(
-                    name,
-                    source,
-                    &format!("d{ch}[delay] = inputSample{ch};"),
-                    1,
-                    &format!("static TimedHistory history{ch};"),
-                )?;
-                let assign = format!("thicken{ch} = (1.0-wet)+(wet*thicken{ch});");
-                replace(name,source,&assign,1,
-                    &format!("{assign} static std::vector<double> punch{ch}(5,1.);
-                         punch{ch}.push_back(thicken{ch});
-                         const double lag{ch}={scale}-1.; const auto i{ch}=punch{ch}.size()-1-int(lag{ch});
-                         const double frac{ch}=lag{ch}-int(lag{ch});
-                         thicken{ch}=punch{ch}[i{ch}]*(1.-frac{ch})+punch{ch}[i{ch}-1]*frac{ch};"))?;
-            }
-            replace(name, source, &first, 1, &format!("{window}{first}"))?;
+        if name == "VariMu" {
+            let first = format!("if (fabs(inputSample{ch}) > fabs(previous{ch}))");
+            replace(
+                name,
+                source,
+                &first,
+                1,
+                &format!(
+                    "static TimedHistory recent{ch};recent{ch}.data.push_back(inputSample{ch});previous{ch}=recent{ch}.read({scale});{first}"
+                ),
+            )?;
         }
     }
     Ok(())
@@ -690,24 +667,25 @@ fn overheads(source: &mut String) -> io::Result<()> {
     replace(name, source, "16.0 * overallscale", 1, "16.0")?;
     replace(name,source,"double inputSampleR = *in2;",1,
         "double inputSampleR = *in2;
-         static unsigned quiet = 0; static bool silent = true;
+         static unsigned quiet = 0;
          static GainRamp amount,blend;
          double drive=amount.follow(ovhTrim,int(0.002*getSampleRate()));
          double mix=blend.follow(wet,int(0.002*getSampleRate()));
          double ovhTrim=drive,wet=mix;
-         silent &= fmax(fabs(inputSampleL),fabs(inputSampleR)) < std::numeric_limits<float>::epsilon();")?;
+         bool silent = fmax(fabs(inputSampleL),fabs(inputSampleR)) < std::numeric_limits<float>::epsilon();")?;
     replace(
         name,
         source,
         "ovhCount--;",
         1,
-        "static AnalysisClock clock;
+        "static ParallelCorrection<4> clock(getSampleRate());clock.origin=clock.half;
          static SettingFade sharp;
-         static bool started=false;
-         if (!started) { clock.push(1.); clock.push(1.); started=true; }
          double analysisL=drySampleL, analysisR=drySampleR;
-         if (clock.tick(analysisL,analysisR,getSampleRate())) {
-             quiet = silent ? std::min(quiet+1,2049u) : 0; silent=true;
+         const double direct=1.-wet+ovhTrim*wet;
+         if (clock.capture(analysisL,analysisR,{drySampleL*direct,drySampleR*direct},{ovhTrim,wet,double(offset),double(silent)})) {
+             const double ovhTrim=clock.controls[0],wet=clock.controls[1];
+             const int offset=int(clock.controls[2]);
+             quiet = clock.controls[3] && fmax(fabs(analysisL),fabs(analysisR)) < std::numeric_limits<float>::epsilon() ? std::min(quiet+1,2049u) : 0;
              sharp.follow(offset,44100.);
              ovhCount--;",
     )?;
@@ -745,9 +723,78 @@ fn overheads(source: &mut String) -> io::Result<()> {
         "inputSampleL *= ovhGain; inputSampleR *= ovhGain;",
         1,
         "    }
-             clock.push(ovhGain*ovhGain);
+             clock.wet.push_back({analysisL*ovhTrim*(ovhGain-1.)*wet,analysisR*ovhTrim*(ovhGain-1.)*wet});
          }
-         const double linkedGain=sqrt(fmax(0.,clock.output()));
-         inputSampleL*=linkedGain; inputSampleR*=linkedGain;",
+         double originalL,originalR;
+         clock.output(inputSampleL,inputSampleR,originalL,originalR);
+         inputSampleL+=originalL;inputSampleR+=originalR;wet=1.;",
+    )
+}
+
+fn pressure_five(name: &str, source: &mut String) -> io::Result<()> {
+    // Keep the original biquad calculations and bypass tests. Use the
+    // passband fit only where both ultrasonic sections are active.
+    let start = super::unique_offset(
+        name,
+        source,
+        "double norm = 1.0 / (1.0 + K / fixA[fix_reso]",
+    )?;
+    let stop = super::unique_offset(name, source, "//for the fixed-position biquad filter")?;
+    if stop <= start {
+        return Err(super::source_changed(
+            name,
+            "reversed Pressure5 filter setup",
+        ));
+    }
+    let second = source[start..stop].replace("fixA", "fixB");
+    let marker = "double K = tan(M_PI * fixA[fix_freq]);";
+    replace(name,source,marker,1,&format!("static DriveMatch matchDrive;
+        double qAfter=fixA[fix_reso];
+        matchDrive.tune(getSampleRate(),44100.,fixA[fix_freq]<0.4999 ? 24000. : 0.,fixA[fix_reso],qAfter);
+        {marker}"))?;
+    let marker = "for (int x = 0; x < fix_sL1; x++) fixB[x] = fixA[x];";
+    replace(
+        name,
+        source,
+        marker,
+        1,
+        &format!("{marker} {{ fixB[fix_reso]=qAfter;{second} }}"),
+    )?;
+    let marker = "double inputSense = fabs(inputSampleL);";
+    replace(name,source,marker,1,&format!("if(fixA[fix_freq]<0.4999){{
+        inputSampleL=matchDrive.before(0,inputSampleL); inputSampleR=matchDrive.before(1,inputSampleR);
+    }}{marker}"))?;
+    let marker = "if (fixB[fix_freq] < 0.49999) {";
+    replace(name,source,marker,1,&format!("{marker}
+        inputSampleL=matchDrive.after(0,inputSampleL); inputSampleR=matchDrive.after(1,inputSampleR);"))?;
+    // Each phase measures the current input against its own pending
+    // sample. Read the next pair after advancing the clipper.
+    let start = super::unique_offset(name, source, "slewMax = fabs(inputSampleL - lastSampleL);")?;
+    let end = super::unique_offset(name, source, "//begin ClipOnly2 stereo")?;
+    if end <= start {
+        return Err(super::source_changed(
+            name,
+            "reversed Pressure5 slew markers",
+        ));
+    }
+    let slew = source[start..end].replace("slewMax", "phaseSlew");
+    source.replace_range(start..end, "");
+    let marker = "//begin ClipOnly2 stereo";
+    replace(name, source, marker, 1, &format!("{marker}\n{slew}\n//"))?;
+    super::clip_rates::clip_only2(name, source, false)?;
+    let marker = "//end ClipOnly2";
+    replace(
+        name,
+        source,
+        marker,
+        1,
+        &format!(
+            "slewMax=channel.phases[channel.tick%frames].slew;
+        if(period!=frames){{
+            double next=channel.shorter[channel.tick%(frames-1)].slew;
+            if(next!=slewMax)slewMax+=(next-slewMax)*(frames-period);
+        }}
+        {marker}"
+        ),
     )
 }

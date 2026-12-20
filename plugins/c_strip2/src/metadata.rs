@@ -19,4 +19,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::percent("Compressor Speed", 0.0).short("Comp Speed"),
         Parameter::percent("Output", 0.33),
     ],
-);
+)
+.with_rate_dependent_latency(airwindows_dsp::resample::parallel_latency, 0);

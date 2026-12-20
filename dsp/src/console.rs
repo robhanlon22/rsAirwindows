@@ -83,7 +83,7 @@ impl Timing {
 
 /// Console4, Console5 and PD ramp toward a new gain more slowly when
 /// controls keep moving. Console7 uses a shorter, fixed ramp.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Chase<const MINIMUM: u16 = 350> {
     elapsed: f64,
     decay: f64,
@@ -105,6 +105,22 @@ impl<const MINIMUM: u16> Default for Chase<MINIMUM> {
 }
 
 impl Chase {
+    pub(crate) fn value(&self) -> f64 {
+        self.current
+    }
+
+    pub(crate) fn at_minimum_speed(&self) -> bool {
+        self.speed == 350.
+    }
+
+    pub(crate) fn settled(mut self) -> bool {
+        self.at_minimum_speed() && self.current == self.advance()
+    }
+
+    pub(crate) fn snap(&mut self) {
+        self.current = self.target;
+    }
+
     pub fn set(&mut self, target: f64) {
         self.set_at(target, 44_100., 44_100.);
     }

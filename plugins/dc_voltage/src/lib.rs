@@ -6,7 +6,8 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision};
 use metadata::VOLTAGE;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Offset = airwindows_dsp::ramp::Continuous<State, 1>;
+airwindows_dsp::plugin!(stereo, Offset, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State;

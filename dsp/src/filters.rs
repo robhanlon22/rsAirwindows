@@ -11,6 +11,19 @@ use crate::{
     ramp::Ramp,
 };
 
+/// A bilinear bandpass peaks at the requested frequency but the sides
+/// of that peak move with the sample rate. The log-frequency slope of
+/// tan(pi*f) is 2*pi*f/sin(2*pi*f). Match the bandwidth at the peak
+/// to the original 44.1 kHz filter. Both frequencies are below Nyquist.
+pub fn matched_q(hz: f64, rate: f64, q: f64) -> f64 {
+    if rate == 44_100. || hz == 0. {
+        return q;
+    }
+    let sinc = |x: f64| x.sin() / x;
+    let angle = std::f64::consts::TAU * hz;
+    q * (sinc(angle / rate) / sinc(angle / 44_100.))
+}
+
 pub mod angle;
 pub mod baxandall;
 pub mod classic;

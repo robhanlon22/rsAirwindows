@@ -141,14 +141,19 @@ impl<const SPAN: usize> ModulatedDelay<SPAN> {
         self.0.push(input);
     }
     pub fn tap(&self, delay: f64) -> [f64; 2] {
-        self.tap_at_scale(delay, 1.)
+        self.tap_on(delay, &super::AudioGrid::new(44100.))
     }
-    pub fn tap_at_scale(&self, delay: f64, scale: f64) -> [f64; 2] {
+    pub fn tap_on(&self, delay: f64, grid: &super::AudioGrid) -> [f64; 2] {
         let base = delay.floor();
         let fraction = delay - base;
         let i = base as usize;
-        let [a, b, c] = [i, i + 1, i + 2].map(|index| self.0.at_design(index, scale));
-        std::array::from_fn(|ch| curved_tap(fraction, [a[ch], b[ch], c[ch]]))
+        let [a, b, c] = [i, i + 1, i + 2].map(|index| grid.moving(index));
+        std::array::from_fn(|ch| {
+            curved_tap(
+                fraction,
+                [&a, &b, &c].map(|tap| tap.read(|age| self.0.at(age)[ch])),
+            )
+        })
     }
 }
 

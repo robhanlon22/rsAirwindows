@@ -43,12 +43,15 @@ impl LinearControl {
     /// Console faders are linear in the control domain, then shaped
     /// around unity after interpolation.
     pub fn gain(&mut self, ramp: Ramp) -> f64 {
-        let gain = self.at(ramp);
-        if gain > 1.0 {
-            gain * gain
-        } else {
-            1.0 - (1.0 - gain).powf(2.0)
-        }
+        fader_gain(self.at(ramp))
+    }
+}
+
+pub fn fader_gain(gain: f64) -> f64 {
+    if gain > 1.0 {
+        gain * gain
+    } else {
+        1.0 - (1.0 - gain).powf(2.0)
     }
 }
 
@@ -68,7 +71,14 @@ impl Pan {
 
     #[inline]
     pub fn apply(&mut self, [left, right]: [f64; 2], gain: f64, ramp: Ramp) -> [f64; 2] {
-        let angle = self.0.at(ramp);
+        Self::scale([left, right], gain, self.0.at(ramp))
+    }
+
+    pub fn at_position(input: [f64; 2], gain: f64, position: f64) -> [f64; 2] {
+        Self::scale(input, gain, position * Self::ANGLE)
+    }
+
+    fn scale([left, right]: [f64; 2], gain: f64, angle: f64) -> [f64; 2] {
         [
             left * (Self::ANGLE - angle).sin() * gain,
             right * angle.sin() * gain,
@@ -140,20 +150,37 @@ impl Transfer {
 }
 
 #[derive(Debug, Default)]
-pub struct RetroBass {
+pub struct RetroBass<C = Compensation> {
     bass: f64,
-    compensation: Compensation,
+    compensation: C,
 }
 
 impl RetroBass {
     pub fn process(&mut self, x: f64, amount: f64) -> f64 {
         let previous = math::release_near_dc(self.bass, amount);
         self.bass = previous * (1.0 - amount) + x * amount;
-        let mut sample = x;
-        if self.bass.abs() > 1.18e-37 {
-            let biased = super::curve::bias(x, self.bass * 0.96);
-            sample = self.compensation.apply(x, biased);
-        }
-        sample - self.bass * 0.92
+        retro(x, self.bass, |shaped| self.compensation.apply(x, shaped))
     }
+}
+
+impl RetroBass<crate::clip::TimedCompensation> {
+    pub fn prepare(&mut self, rate: f64) {
+        self.compensation.prepare(rate, 44100.);
+    }
+    pub fn process_at(&mut self, x: f64, pole: math::Lowpass) -> f64 {
+        let bass = pole.process(&mut self.bass, x);
+        retro(x, bass, |shaped| self.compensation.apply(x, shaped))
+    }
+}
+
+// ConsoleR runs at its design rate, while standalone RetroBass keeps
+// the native signal and adjusts both the feedback and derivative taps.
+#[inline]
+fn retro(x: f64, bass: f64, compensate: impl FnOnce(f64) -> f64) -> f64 {
+    let sample = if bass.abs() > 1.18e-37 {
+        compensate(super::curve::bias(x, bass * 0.96))
+    } else {
+        x
+    };
+    sample - bass * 0.92
 }

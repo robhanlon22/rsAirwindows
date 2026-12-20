@@ -3,7 +3,10 @@ mod parallel;
 mod wet;
 pub use parallel::{Detector, Generator, Parallel, latency, parallel_latency};
 pub(crate) use wet::Routing;
-pub use wet::{Balance, Blend, Calibrated, Direct, Linear, Ramped, Return, Serial, Switched, Wet};
+pub use wet::{
+    Balance, Blend, Calibrated, Direct, Linear, Lookahead, Ramped, RampedSplit, Return, Serial,
+    Switched, Wet,
+};
 
 /// A parallel correction that adds to or subtracts from the original
 /// signal at unity gain. Keep this branch at full host bandwidth.
@@ -21,6 +24,12 @@ impl<const N: usize> Direct<N> for Unity {
 /// when reporting the result to a host that counts whole frames.
 pub fn latency_with_lookahead<const HZ: usize, const FRAMES: usize>(rate: f64) -> u32 {
     (f64::from(latency::<HZ>(rate)) + FRAMES as f64 * rate / HZ as f64).round() as u32
+}
+
+/// Whole-frame compensation for Lookahead. The reconstruction phase
+/// includes the extra wait on top of one design tick.
+pub fn aligned_latency<const HZ: usize>(rate: f64) -> u32 {
+    latency::<HZ>(rate) + (rate / HZ as f64).ceil() as u32
 }
 
 /// Fractional clock for a wet path tuned in samples at a specific rate.

@@ -6,44 +6,32 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     filters::svf::{Filter, Tuning},
-    math, noise, ramp,
+    noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect =
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Serial<State, 3, 44100>, 3, 0b111>;
 
 #[derive(Debug, Default)]
 struct State {
-    block_tail: usize,
     channels: [Filter; 2],
-    previous: Option<Tuning>,
     noise: noise::Stereo,
 }
 
 impl Kernel<3> for State {
-    fn set_block_tail(&mut self, frames: usize) {
-        self.block_tail = frames;
-    }
-
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
+        _: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let span = ramp::Span::take(&mut self.block_tail, left.len());
-        let target = Tuning::design(params.map(f64::from), 1.225);
-        let previous = span.retarget(&mut self.previous, target, Tuning::interpolate);
-        let scale = math::scale(rate);
-        let fixed = (previous == target).then(|| target.at_scale(scale));
-        for (l, r, ramp) in span.frames(left, right) {
+        let tuning = Tuning::design(params.map(f64::from), 1.225);
+        for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let (tuning, shift) =
-                fixed.unwrap_or_else(|| previous.interpolate(target, ramp).at_scale(scale));
-            let output = std::array::from_fn(|ch| {
-                self.channels[ch].process_aligned(input[ch], tuning, shift)
-            });
+            let output = std::array::from_fn(|ch| self.channels[ch].process(input[ch], tuning));
             [*l, *r] = self.noise.output(output, precision);
         }
     }
@@ -55,7 +43,7 @@ mod tests {
     #[test]
     fn alternating_resonance_at_full_frequency_keeps_the_filter_bounded() {
         for rate in [44100.0, 192000.0] {
-            let mut state = State::default();
+            let mut state = Effect::default();
             for block in 0..5200 {
                 let (resonance, x) = if block % 2 == 0 {
                     (1.0, 0.125)

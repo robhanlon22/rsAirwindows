@@ -9,7 +9,15 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, delay, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Wet<State, 9, 8, 44100>,
+        9,
+        0b100000000,
+    >,
+    metadata::METADATA
+);
 
 const TAPS: usize = 59;
 
@@ -89,10 +97,18 @@ impl Resonances {
     }
 }
 
-type History = delay::TapHistory<TAPS>;
+type History = delay::History<[f64; 2], TAPS>;
 
 fn convolve(history: &mut History, input: [f64; 2], taps: &[f64; TAPS]) -> [f64; 2] {
-    history.filter(input, 0., taps).map(|x| x / 12.)
+    // Read before writing. Tap zero is the preceding design frame.
+    let (new, old) = history.as_slices();
+    let mut sum = [0.; 2];
+    for (x, gain) in new.iter().chain(old).zip(taps) {
+        sum[0] += x[0] * gain;
+        sum[1] += x[1] * gain;
+    }
+    history.push(input);
+    sum.map(|x| x / 12.)
 }
 
 #[derive(Debug, Default)]
@@ -112,13 +128,12 @@ impl Kernel<9> for State {
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
+        _rate: f64,
         params: &[f32; 9],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let [controls @ .., wet] = *params;
-        self.history.prepare(math::scale(rate));
         self.response.retune(controls);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
