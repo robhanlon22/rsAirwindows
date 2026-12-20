@@ -9819,5 +9819,131 @@
       "Cabs"
     ],
     "note": "Size glides while playing and the next isolated attack uses the selected cabinet size."
+  },
+  {
+    "records": [
+      "U440"
+    ],
+    "effects": [
+      "BezEQ",
+      "BezEQ2",
+      "BezEQ3",
+      "BezEQ4"
+    ],
+    "note": "Try a quick crossover sweep with different gains on each side. Restoring the previous frequency lets its own curve finish."
+  },
+  {
+    "records": [
+      "U404"
+    ],
+    "effects": [
+      "DeRez4",
+      "DeRez5"
+    ],
+    "note": "The capture and bass sections now disengage gradually at the end of their travel."
+  },
+  {
+    "records": [
+      "U441"
+    ],
+    "effects": [
+      "PointyDeluxe2",
+      "PunchyDeluxe2"
+    ],
+    "note": "An EQ boost after a pause no longer brings the previous note back."
+  },
+  {
+    "records": [
+      "U415"
+    ],
+    "effects": [
+      "Channel4",
+      "Channel5",
+      "Channel6",
+      "Channel7",
+      "Channel8",
+      "ChannelX"
+    ],
+    "note": "A console switch gives the previous channel model time to fade."
+  },
+  {
+    "records": [
+      "U442"
+    ],
+    "effects": [
+      "Channel8",
+      "Channel9",
+      "ChannelX"
+    ],
+    "note": "Short attacks no longer leave a held high tone behind them."
+  },
+  {
+    "records": [
+      "U443"
+    ],
+    "effects": [
+      "C5RawChannel",
+      "C5RawBuss"
+    ],
+    "note": "A short burst no longer leaves a permanent DC offset with Centering at zero."
+  },
+  {
+    "records": [
+      "U444"
+    ],
+    "effects": [
+      "ADClip7",
+      "ADClip8",
+      "Fracture2",
+      "Dattorro",
+      "Suzan",
+      "Donut",
+      "Dubly",
+      "Dubly2",
+      "Dubly3",
+      "IronOxide5",
+      "IronOxideClassic",
+      "IronOxideClassic2",
+      "Tape",
+      "FromTape",
+      "ToTape6",
+      "ToTape7",
+      "ToTape7Mono",
+      "ToTape8",
+      "ToTape8Mono",
+      "ToTape9",
+      "ToTape9Mono"
+    ],
+    "note": "Drive and treble boosts leave a lower noise floor during digital silence."
+  },
+  {
+    "records": [
+      "U444"
+    ],
+    "effects": [
+      "VerbSixes",
+      "VerbSevens",
+      "VerbThic",
+      "VerbTiny",
+      "ClearCoat",
+      "CloudCoat",
+      "kAlienSpaceship",
+      "kBeyond",
+      "kCathedral4",
+      "kCathedral5",
+      "kGuitarHall2",
+      "kStation",
+      "kCosmos",
+      "kCyberCity",
+      "kRockstar",
+      "kRockstar2",
+      "kWoodRoom",
+      "Ultralight",
+      "Ultralight2",
+      "Ultralight3",
+      "Infinity",
+      "Infinity2"
+    ],
+    "note": "The feedback path stays quieter on an empty input without shortening a played tail."
   }
 ]
