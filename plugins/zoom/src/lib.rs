@@ -13,6 +13,8 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
+    depth: airwindows_dsp::ramp::Crossfade<usize>,
+    amount: airwindows_dsp::ramp::Control,
     noise: noise::Stereo,
 }
 
@@ -37,22 +39,29 @@ impl Kernel<1> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 1],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let mut zoom = f64::from(params[0]) * 2.0 - 1.0;
-        let stages = zoom.abs() * 4.0 + 1.0;
-        for _ in 0..stages.sqrt().ceil() as usize {
-            zoom *= zoom.abs();
-        }
+        let target = f64::from(params[0]) * 2.0 - 1.0;
+        let stages = (target.abs() * 4.0 + 1.0).ceil() as usize;
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let mut output = input;
-            for _ in 0..stages.ceil() as usize {
-                output = output.map(|x| zoom_stage(x, zoom));
-            }
+            let amount = self.amount.at_rate(target, rate);
+            let output = self.depth.render(stages, rate, |count| {
+                // The same discrete choice sets both the exponent on
+                // the control and the number of passes over the signal.
+                let mut zoom = amount;
+                for _ in 0..(count as f64).sqrt().ceil() as usize {
+                    zoom *= zoom.abs();
+                }
+                let mut frame = input;
+                for _ in 0..count {
+                    frame = frame.map(|x| zoom_stage(x, zoom));
+                }
+                frame
+            });
             [*l, *r] = self.noise.output(output, precision);
         }
     }

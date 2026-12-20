@@ -54,6 +54,7 @@ impl Controls {
 #[derive(Debug, Default)]
 struct State {
     block_tail: usize,
+    stages: ramp::Crossfade<i32>,
     controls: Option<Controls>,
     noise: noise::Stereo,
 }
@@ -66,7 +67,7 @@ impl Kernel<5> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        rate: f64,
         params: &[f32; 5],
         left: &mut [f64],
         right: &mut [f64],
@@ -89,7 +90,9 @@ impl Kernel<5> for State {
                 previous.at(target, ramp)
             };
             let dry = self.noise.input(*l, *r);
-            let shaped = dry.map(|x| controls.apply(x, stages));
+            let shaped = self
+                .stages
+                .render(stages, rate, |count| dry.map(|x| controls.apply(x, count)));
             [*l, *r] = self
                 .noise
                 .output(math::mix(dry, shaped, controls.wet), precision);

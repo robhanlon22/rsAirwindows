@@ -84,7 +84,7 @@ pub fn bit_shift_buss(x: f64) -> f64 {
     x + (x.powf(3.0) / 4.0 + x.powf(5.0) / 8.0 + x.powf(7.0) / 16.0 + x.powf(9.0) / 32.0)
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tube {
     pub order: i32,
     pub attenuation: f64,

@@ -239,6 +239,42 @@ impl<T> Default for Crossfade<T> {
 }
 
 impl<T: PartialEq + Copy> Crossfade<T> {
+    /// Blend complete stereo transfer functions evaluated on one input.
+    #[inline]
+    pub fn render(
+        &mut self,
+        requested: T,
+        rate: f64,
+        mut process: impl FnMut(T) -> [f64; 2],
+    ) -> [f64; 2] {
+        let (a, b, mix) = self.advance(requested, rate);
+        let first = process(a);
+        if a == b {
+            first
+        } else {
+            crate::math::mix(first, process(b), mix)
+        }
+    }
+
+    /// Preserve separate running histories through a change of algorithm.
+    /// Use only with fixed-size storage whose clone cannot allocate.
+    #[inline]
+    pub fn render_with<S: Clone>(
+        &mut self,
+        requested: T,
+        rate: f64,
+        states: &mut [S; 2],
+        mut process: impl FnMut(T, &mut S) -> [f64; 2],
+    ) -> [f64; 2] {
+        let (a, b, mix) = self.prepare(requested, rate, states);
+        let first = process(a, &mut states[0]);
+        if a == b {
+            first
+        } else {
+            crate::math::mix(first, process(b, &mut states[1]), mix)
+        }
+    }
+
     /// Fork a running filter at the start of a fade. If the second
     /// setting wins, promote its live state before processing this frame.
     #[inline]

@@ -6,12 +6,23 @@ use std::{fmt::Write as _, io};
 pub(super) fn applies(name: &str) -> bool {
     matches!(
         name,
-        "DeRez4" | "DeRez5" | "ConsoleX3" | "ConsoleX3Mono" | "Dynamics3" | "Dynamics3Mono"
+        "Fracture2"
+            | "Hypersoft"
+            | "Zoom"
+            | "Tube"
+            | "Tube2"
+            | "DeRez4"
+            | "DeRez5"
+            | "ConsoleX3"
+            | "ConsoleX3Mono"
+            | "Dynamics3"
+            | "Dynamics3Mono"
     )
 }
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
+        "Fracture2" | "Hypersoft" | "Zoom" | "Tube" | "Tube2" => distortion(name, source),
         "ConsoleX3" | "ConsoleX3Mono" | "Dynamics3" | "Dynamics3Mono" => compressor(name, source),
         "DeRez4" => derez(name, source, "Derez"),
         "DeRez5" => derez(name, source, "Bez"),
@@ -212,5 +223,117 @@ fn compressor(name: &str, source: &mut String) -> io::Result<()> {
             &format!("{mix} }} else {{ {clear} }} //end Weave"),
         )?;
     }
+    Ok(())
+}
+
+/// Shadow the block's targets with independent per-sample coefficients.
+/// Declare these in the sample loop before the first use of a coefficient.
+pub(super) fn smooth(
+    name: &str,
+    source: &mut String,
+    marker: &str,
+    targets: &[&str],
+) -> io::Result<()> {
+    let mut setup = String::new();
+    for x in targets {
+        writeln!(
+            setup,
+            "static ControlRamp ramp{x};
+             const double target{x} = {x};
+             double {x} = ramp{x}.follow(target{x},int(getSampleRate()*0.002));"
+        )
+        .expect("write to string");
+    }
+    setup.push_str(marker);
+    replace(name, source, marker, 1, &setup)
+}
+
+fn distortion(name: &str, source: &mut String) -> io::Result<()> {
+    let frame = "double inputSampleL = *in1;";
+    let dither = if source.contains("//begin 32 bit stereo floating point dither") {
+        "//begin 32 bit stereo floating point dither"
+    } else {
+        "//begin 64 bit stereo floating point dither"
+    };
+    let (start, end, request, setup) = match name {
+        "Fracture2" => (
+            "inputSampleL *= density;",
+            "if (wet !=1.0)",
+            "stages",
+            "int stages = order;",
+        ),
+        "Zoom" => {
+            replace(
+                name,
+                source,
+                "for (int count = 0; count < sqrt(zoomStages); count++) zoom *= fabs(zoom);",
+                1,
+                "",
+            )?;
+            smooth(name, source, frame, &["zoom"])?;
+            (
+                "for (int count = 0; count < zoomStages; count++) {",
+                dither,
+                "int(ceil(zoomStages))",
+                "double zoomStages = order, amount = zoom;
+              double zoom = amount;
+              for (int i=0; i<sqrt(zoomStages); ++i) zoom *= fabs(zoom);",
+            )
+        }
+        "Hypersoft" => {
+            smooth(name, source, frame, &["inputGain", "bright", "outputGain"])?;
+            (
+                "inputSampleL *= inputGain;",
+                "inputSampleL *= outputGain;",
+                "stages",
+                "int stages = order;
+              double& lastSampleL = state[0];
+              double& lastSampleR = state[1];",
+            )
+        }
+        _ => {
+            let first = if name == "Tube" {
+                smooth(name, source, frame, &["gain"])?;
+                "inputSampleL *= gain;"
+            } else {
+                smooth(name, source, frame, &["inputPad"])?;
+                "if (inputSampleL > 1.0) inputSampleL = 1.0;"
+            };
+            (first,dither,"powerfactor",
+             "int powerfactor = order;
+              double asymPad = powerfactor, gainscaling = 1./(powerfactor+1), outputscaling = 1.+1./powerfactor;
+              double& previousSampleC = state[0];
+              double& previousSampleD = state[1];
+              double& previousSampleE = state[2];
+              double& previousSampleF = state[3];")
+        }
+    };
+    let begin = unique_offset(name, source, start)?;
+    let end = unique_offset(name, source, end)?;
+    let original = source
+        .get(begin..end)
+        .ok_or_else(|| source_changed(name, "reordered transfer function"))?;
+    let mixed = format!(
+        "static SettingFade orderFade;
+         static std::array<double,4> histories[2] = {{}};
+         orderFade.follow({request},getSampleRate());
+         if (orderFade.start) histories[1] = histories[0];
+         if (orderFade.promote) histories[0] = histories[1];
+         const double left = inputSampleL, right = inputSampleR;
+         auto shape = [&](int order,std::array<double,4>& state) {{
+             double inputSampleL = left, inputSampleR = right;
+             {setup}
+             {original}
+             return std::array<double,2>{{{{inputSampleL,inputSampleR}}}};
+         }};
+         auto first = shape(orderFade.a,histories[0]);
+         if (orderFade.a != orderFade.b) {{
+             auto second = shape(orderFade.b,histories[1]);
+             for (int ch=0; ch<2; ++ch) first[ch] = second[ch]*orderFade.mix + first[ch]*(1.-orderFade.mix);
+         }}
+         inputSampleL = first[0];
+         inputSampleR = first[1];\n"
+    );
+    source.replace_range(begin..end, &mixed);
     Ok(())
 }

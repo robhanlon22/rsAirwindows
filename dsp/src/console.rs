@@ -157,7 +157,7 @@ impl Lowpass {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Average([f64; 2]);
 
 impl Average {

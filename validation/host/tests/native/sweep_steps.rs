@@ -101,3 +101,19 @@ fn slope_and_polarity_changes_blend_the_compensated_outputs() {
         adjacent("AngleFilter", 3, stride, angle, 0.0625, 0.01);
     }
 }
+
+#[test]
+fn an_order_change_blends_both_waveshapers() {
+    adjacent("Fracture2", 1, 1, 1281, 0.74999994, 0.022);
+    adjacent("Zoom", 0, 1, 3200, 0.875, 0.004);
+    for stride in [1, 32] {
+        let [soft, tube, tube2] = if stride == 1 {
+            [86, 2868, 2959]
+        } else {
+            [96, 2880, 2976]
+        };
+        adjacent("Hypersoft", 1, stride, soft, 0.08333333, 0.004);
+        adjacent("Tube", 0, stride, tube, 0.79999995, 0.004);
+        adjacent("Tube2", 1, stride, tube2, 0.88888884, 0.004);
+    }
+}

@@ -15,6 +15,13 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct State {
     noise: noise::Stereo,
     pre: Average,
+    gain: airwindows_dsp::ramp::Control,
+    curve: airwindows_dsp::ramp::Crossfade<Tube>,
+    paths: [Path; 2],
+}
+
+#[derive(Default, Clone)]
+struct Path {
     post: Average,
     previous: [f64; 2],
 }
@@ -60,27 +67,32 @@ impl Kernel<2> for State {
         let tube = Tube::new(params[1], 9.0);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
+            let gain = self.gain.at_rate(gain, rate);
             let input = input.map(|x| x * gain);
             let filtered = if oversampled {
                 self.pre.push(input)
             } else {
                 input
             };
-            let driven = filtered.map(|x| asymmetric(x, f64::from(tube.order)));
-            let shaped = driven.map(|x| tube.saturate(x));
-            let output = if oversampled {
-                self.post.push(shaped)
-            } else {
-                shaped
-            };
-            let output = std::array::from_fn(|i| {
-                limit_slew(
-                    output[i],
-                    &mut self.previous[i],
-                    oversampled,
-                    tube.attenuation,
-                )
-            });
+            let output = self
+                .curve
+                .render_with(tube, rate, &mut self.paths, |tube, path| {
+                    let driven = filtered.map(|x| asymmetric(x, f64::from(tube.order)));
+                    let shaped = driven.map(|x| tube.saturate(x));
+                    let output = if oversampled {
+                        path.post.push(shaped)
+                    } else {
+                        shaped
+                    };
+                    std::array::from_fn(|i| {
+                        limit_slew(
+                            output[i],
+                            &mut path.previous[i],
+                            oversampled,
+                            tube.attenuation,
+                        )
+                    })
+                });
             [*l, *r] = self.noise.output(output, precision);
         }
     }

@@ -10,7 +10,9 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    previous: [f64; 2],
+    depth: airwindows_dsp::ramp::Crossfade<i32>,
+    levels: airwindows_dsp::ramp::Controls<3>,
+    previous: [[f64; 2]; 2],
 }
 
 fn taper(value: f64) -> f64 {
@@ -37,7 +39,7 @@ impl Kernel<4> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
@@ -49,10 +51,16 @@ impl Kernel<4> for State {
         let brightness = (1.0 - bright) * 0.15;
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            self.previous = std::array::from_fn(|i| {
-                harmonics(input[i] * gain, self.previous[i], stages, brightness)
-            });
-            let output = self.previous.map(|x| x * trim);
+            let [gain, brightness, trim] = self.levels.follow([gain, brightness, trim], rate);
+            let shaped =
+                self.depth
+                    .render_with(stages, rate, &mut self.previous, |count, previous| {
+                        *previous = std::array::from_fn(|i| {
+                            harmonics(input[i] * gain, previous[i], count, brightness)
+                        });
+                        *previous
+                    });
+            let output = shaped.map(|x| x * trim);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

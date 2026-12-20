@@ -15,7 +15,9 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct State {
     noise: noise::Stereo,
     pre: Average,
-    post: Average,
+    gain: airwindows_dsp::ramp::Control,
+    curve: airwindows_dsp::ramp::Crossfade<Tube>,
+    post: [Average; 2],
 }
 
 impl Kernel<1> for State {
@@ -32,18 +34,23 @@ impl Kernel<1> for State {
         let tube = Tube::new(params[0], 5.0);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
+            let gain = self.gain.at_rate(gain, rate);
             let filtered = if oversampled {
                 self.pre.push(input)
             } else {
                 input
             };
-            let driven = filtered.map(|x| (x * gain).clamp(-1.0, 1.0));
-            let shaped = driven.map(|x| tube.saturate(x));
-            let output = if oversampled {
-                self.post.push(shaped)
-            } else {
-                shaped
-            };
+            let output = self
+                .curve
+                .render_with(tube, rate, &mut self.post, |tube, post| {
+                    let driven = filtered.map(|x| (x * gain).clamp(-1.0, 1.0));
+                    let shaped = driven.map(|x| tube.saturate(x));
+                    if oversampled {
+                        post.push(shaped)
+                    } else {
+                        shaped
+                    }
+                });
             [*l, *r] = self.noise.output(output, precision);
         }
     }
