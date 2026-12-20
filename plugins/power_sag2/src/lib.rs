@@ -77,7 +77,7 @@ impl Levels {
 
     // Take whole subtrees wherever they fit. Consume at most two
     // unpaired nodes per level of the tree, including across a wrap.
-    #[inline]
+    #[inline(always)]
     fn range(&self, start: usize, end: usize) -> Frame {
         let mut lo = start;
         let mut hi = end;
@@ -114,6 +114,7 @@ impl Levels {
         sum
     }
 
+    #[inline(always)]
     fn recent(&self, count: usize) -> Frame {
         if count == SPAN {
             if self.next.is_multiple_of(GROUP) {

@@ -68,6 +68,7 @@ impl Kernel<2> for State {
             let b = 3.85 * a + 41.;
             // Quantize the original spacings once, before converting the
             // three taps independently. Width does not follow host samples.
+            let frames = self.history.recorded();
             let tilted = self.taps.render_with(
                 [a as usize, b as usize],
                 rate,
@@ -76,7 +77,7 @@ impl Kernel<2> for State {
                     let [near, far] =
                         bank.tune(grid, [a, b], || [[a, a + 1, a + 2], [b, b + 7, b + 14]]);
                     let read = |row: &[airwindows_dsp::delay::DelayTap; 3]| {
-                        std::array::from_fn::<_, 3, _>(|i| self.history.recorded().stereo(&row[i]))
+                        std::array::from_fn::<_, 3, _>(|i| frames.stereo(&row[i]))
                     };
                     let near = read(near);
                     let far = read(far);

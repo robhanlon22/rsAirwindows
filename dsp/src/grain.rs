@@ -5,7 +5,7 @@ use crate::{Kernel, Precision, delay::History, noise, ramp, resample::WetClock};
 
 // At maximum spacing the 163rd active tap starts at 21,923 samples.
 // Its upward sweep can add another 1,002 before the first tap turns.
-const HISTORY: usize = 32_768;
+const HISTORY: usize = 21_923 + 1_002;
 const MAX_TAPS: usize = 163;
 const WEAR: usize = 10;
 
@@ -148,11 +148,22 @@ impl Voice {
 
         // The original decrements the cursor before reading the taps.
         let mut sum = [0_i32; 2];
-        for (&offset, gains) in self.sweep.offsets[..grain.count].iter().zip(&PAN).rev() {
-            let sample = delay.at(offset - 1);
+        let (recent, older) = delay.as_slices();
+        let mut accumulate = |sample: f64, gains: &[f64; 2]| {
             for (lane, gain) in sum.iter_mut().zip(gains) {
                 *lane = lane.wrapping_add((sample * gain) as i32);
             }
+        };
+        // Prime spacing leaves at least four samples between taps, and
+        // a pitch sweep can change the gap by at most one sample.
+        let taps = &self.sweep.offsets[..grain.count];
+        let mut edge = taps.len();
+        while edge != 0 && taps[edge - 1] > recent.len() {
+            edge -= 1;
+            accumulate(older[taps[edge] - 1 - recent.len()], &PAN[edge]);
+        }
+        for (&offset, gains) in taps[..edge].iter().zip(&PAN).rev() {
+            accumulate(recent[offset - 1], gains);
         }
         // Wear differentiates the unnormalized sum. Comparing a new
         // seven-tap voice with 163 old taps can amplify one frame by
@@ -239,6 +250,32 @@ mod tests {
             let spacing = (3280.0 / count as f64 + 2.0) as f32;
             let longest = (spacing * f32::from(PRIMES[count - 1])) as usize;
             assert!(longest + 1002 <= HISTORY, "tap {count} starts at {longest}");
+        }
+    }
+
+    #[test]
+    fn every_tap_survives_the_split_at_the_write_head() {
+        let mut delay = History::<f64, HISTORY>::default();
+        let mut voice = Voice::default();
+        let mut wear = [Wear::default(), Wear::default()];
+        let grain = Grain::new(1., 1., false);
+        for i in 0..2 * HISTORY {
+            delay.push((i % 41) as f64 - 20.);
+            if i % 47 != 0 {
+                continue;
+            }
+            let actual = voice.read(&delay, &grain);
+            let mut sum = [0_i32; 2];
+            for (&offset, pan) in voice.sweep.offsets.iter().zip(PAN).rev() {
+                let sample = delay.at(offset - 1);
+                for ch in 0..2 {
+                    sum[ch] = sum[ch].wrapping_add((sample * pan[ch]) as i32);
+                }
+            }
+            let expected = std::array::from_fn(|ch| {
+                wear[ch].apply(f64::from(sum[ch]), &grain.weights) / grain.level
+            });
+            assert_eq!(actual, expected, "write {i}");
         }
     }
 

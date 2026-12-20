@@ -49,13 +49,13 @@ fn group_delay<const HZ: usize>(rate: f64, radius: usize) -> u32 {
 #[derive(Debug)]
 struct Tables {
     window: Window,
-    banks: Vec<Bank>,
+    bank: Option<Bank>,
 }
 
-// One entry per common ratio, one for changing rates, and one window
-// without precomputed phases shared by all other fixed rates.
+// Entries are weak and empty until activation. Other rates and the
+// untimed reference constructor share the same continuous window.
 const HOST_RATES: [usize; 7] = [44100, 48000, 88200, 96000, 132300, 176400, 192000];
-const CACHE_SLOTS: usize = HOST_RATES.len() + 2;
+const CACHE_SLOTS: usize = HOST_RATES.len() + 1;
 type TableCache = [Cache<Tables>; CACHE_SLOTS];
 
 // Detectors never reconstruct audio and independent generators never
@@ -94,7 +94,7 @@ impl Tables {
         };
         let rate = clock.0;
         let host = HOST_RATES.iter().position(|&r| r as f64 == rate);
-        let key = host.unwrap_or(HOST_RATES.len() + usize::from(rate != 0.));
+        let key = host.unwrap_or(HOST_RATES.len());
         slot[key].acquire(|| {
             // At the design clock neither interpolation path can be reached.
             if rate == HZ as f64 {
@@ -103,21 +103,17 @@ impl Tables {
                         radius: if high_gain { DRIVEN_RADIUS } else { RADIUS },
                         samples: Box::default(),
                     },
-                    banks: Vec::new(),
+                    bank: None,
                 };
             }
             let mut window = Window::new(high_gain);
-            let banks = if let Some(index) = host {
-                let banks = Bank::build::<HZ>(&window, HOST_RATES[index], direction);
+            let bank = host.map(|index| {
+                let bank = Bank::build::<HZ>(&window, HOST_RATES[index], direction);
                 // Every phase at this fixed rate has been tabulated.
                 window.samples = Box::default();
-                banks
-            } else if rate == 0. {
-                Bank::build::<HZ>(&window, 0, direction)
-            } else {
-                Vec::new()
-            };
-            Self { window, banks }
+                bank
+            });
+            Self { window, bank }
         })
     }
 }
@@ -256,15 +252,20 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
             assert!((DRIVEN_RADIUS * 192000).div_ceil(44100) + 2 <= HOST / 2);
             assert!(WET >= (2 * RADIUS * HZ).div_ceil(44100) + 2);
         }
+        // A tick selects the control at the window center or the
+        // preceding frame. Include the control written this instant.
+        let controls = match clock.rate() {
+            None => HOST / 2,
+            Some(host) if host == HZ as f64 => 1,
+            Some(host) => {
+                let radius = if high_gain { DRIVEN_RADIUS } else { RADIUS };
+                (group_delay::<HZ>(host, radius) as usize / 2 + 2).next_power_of_two()
+            }
+        };
         Self {
             source: Analysis::fixed(high_gain, clock, Direction::Both),
             dry: Circular::new([0.; 2], DRY.min(capacity::<HZ>(high_gain, clock.0))),
-            settings: Circular::new(
-                None,
-                (capacity::<HZ>(high_gain, clock.0) / 2 + 1)
-                    .next_power_of_two()
-                    .min(HOST / 2),
-            ),
+            settings: Circular::new(None, controls),
             initial: None,
             wet: Synthesis::default(),
         }
@@ -276,7 +277,6 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
 #[derive(Debug)]
 struct Analysis<const N: usize = HOST, const HZ: usize = 44100> {
     tables: Arc<Shared<Tables>>,
-    table: Option<usize>,
     input: Circular<Frame>,
     host: usize,
     rate: f64,
@@ -298,7 +298,6 @@ impl<const N: usize, const HZ: usize> Analysis<N, HZ> {
     fn fixed(high_gain: bool, clock: crate::Preparation, direction: Direction) -> Self {
         Self {
             tables: Tables::shared::<HZ>(high_gain, clock, direction),
-            table: None,
             input: Circular::new([0.; 2], N.min(capacity::<HZ>(high_gain, clock.0))),
             host: 0,
             rate: 0.,
@@ -576,91 +575,82 @@ impl Bank {
     // division, including at the exact phase wrap and during pre-roll.
     #[inline]
     fn row(&self, phase: f64) -> usize {
-        ((phase as u64 * self.mult) >> 36) as usize
+        self.integer_row(phase as u64)
     }
 
-    fn build<const HZ: usize>(
-        window: &Window,
-        host_rate: usize,
-        direction: Direction,
-    ) -> Vec<Self> {
-        HOST_RATES
-            .into_iter()
-            .filter(|&rate| rate != HZ && (host_rate == 0 || host_rate == rate))
-            .map(|host| {
-                let (mut unit, mut remainder) = (host, HZ);
-                while remainder != 0 {
-                    (unit, remainder) = (remainder, unit % remainder);
-                }
-                let rate = host as f64;
-                let delay = group_delay::<HZ>(rate, window.radius) as usize / 2;
-                // Four consecutive outputs cover one window plus three
-                // output intervals. Round the complete span just once on
-                // the faster input grid, then pad to four-tap vectors.
-                let span = |input: usize, output: usize| {
-                    ((2 * window.radius + 3) * input)
-                        .div_ceil(output)
-                        .next_multiple_of(4)
-                };
-                // Four ticks can span ceil(4 * host / HZ) host frames.
-                // Leave the full analysis window live across those writes.
-                let down = if direction == Direction::Generate {
-                    Rows::default()
+    #[inline]
+    fn integer_row(&self, phase: u64) -> usize {
+        ((phase * self.mult) >> 36) as usize
+    }
+
+    fn build<const HZ: usize>(window: &Window, host: usize, direction: Direction) -> Self {
+        debug_assert_ne!(host, HZ);
+        let (mut unit, mut remainder) = (host, HZ);
+        while remainder != 0 {
+            (unit, remainder) = (remainder, unit % remainder);
+        }
+        let rate = host as f64;
+        let delay = group_delay::<HZ>(rate, window.radius) as usize / 2;
+        // Four consecutive outputs cover one window plus three
+        // output intervals. Round the complete span just once on
+        // the faster input grid, then pad to four-tap vectors.
+        let span = |input: usize, output: usize| {
+            ((2 * window.radius + 3) * input)
+                .div_ceil(output)
+                .next_multiple_of(4)
+        };
+        // Four ticks can span ceil(4 * host / HZ) host frames.
+        // Leave the full analysis window live across those writes.
+        let down = if direction == Direction::Generate {
+            Rows::default()
+        } else {
+            Rows::new(
+                HZ / unit,
+                0,
+                1,
+                if direction == Direction::Both
+                    && host > HZ
+                    && 2 * delay + 1 + (4 * host).div_ceil(HZ)
+                        <= capacity::<HZ>(window.radius == DRIVEN_RADIUS, rate)
+                {
+                    span(host, HZ)
                 } else {
-                    Rows::new(
-                        HZ / unit,
-                        0,
-                        1,
-                        if direction == Direction::Both
-                            && host_rate != 0
-                            && host > HZ
-                            && 2 * delay + 1 + (4 * host).div_ceil(HZ)
-                                <= capacity::<HZ>(window.radius == DRIVEN_RADIUS, rate)
-                        {
-                            span(host, HZ)
-                        } else {
-                            0
-                        },
-                        |row| {
-                            let (count, step, start) =
-                                analysis_window::<HZ>(delay, rate, (row * unit) as f64);
-                            (0..count).map(move |i| coefficient(window, i as f64 * step - start))
-                        },
-                    )
-                };
-                let up = if direction == Direction::Analyze {
-                    Rows::default()
+                    0
+                },
+                |row| {
+                    let (count, step, start) =
+                        analysis_window::<HZ>(delay, rate, (row * unit) as f64);
+                    (0..count).map(move |i| coefficient(window, i as f64 * step - start))
+                },
+            )
+        };
+        let up = if direction == Direction::Analyze {
+            Rows::default()
+        } else {
+            Rows::new(
+                host / unit,
+                delay * (HZ / unit),
+                HZ / unit,
+                if direction != Direction::Both {
+                    0
+                } else if host > HZ {
+                    2 * window.radius + 4
                 } else {
-                    Rows::new(
-                        host / unit,
-                        delay * (HZ / unit),
-                        HZ / unit,
-                        if host_rate == 0 || direction != Direction::Both {
-                            0
-                        } else if host > HZ {
-                            2 * window.radius + 4
-                        } else {
-                            span(HZ, host)
-                        },
-                        |row| {
-                            let (count, step, start) = synthesis_window::<HZ>(
-                                delay,
-                                rate,
-                                (row * unit) as f64,
-                                window.radius,
-                            );
-                            (0..count).map(move |i| coefficient(window, i as f64 * step - start))
-                        },
-                    )
-                };
-                Self {
-                    rate,
-                    mult: (1u64 << 36).div_ceil(unit as u64),
-                    down,
-                    up,
-                }
-            })
-            .collect()
+                    span(HZ, host)
+                },
+                |row| {
+                    let (count, step, start) =
+                        synthesis_window::<HZ>(delay, rate, (row * unit) as f64, window.radius);
+                    (0..count).map(move |i| coefficient(window, i as f64 * step - start))
+                },
+            )
+        };
+        Self {
+            rate,
+            mult: (1u64 << 36).div_ceil(unit as u64),
+            down,
+            up,
+        }
     }
 }
 
@@ -700,7 +690,6 @@ fn interpolate(history: &[Frame], head: usize, weights: impl Iterator<Item = f64
 
 impl<const N: usize, const HZ: usize> Analysis<N, HZ> {
     fn reset(&mut self) {
-        self.table = None;
         self.input.fill([0.; 2]);
         self.host = 0;
         self.rate = 0.;
@@ -714,7 +703,12 @@ impl<const N: usize, const HZ: usize> Analysis<N, HZ> {
             self.input.fill([0.; 2]);
         }
         self.rate = rate;
-        self.table = self.tables.banks.iter().position(|bank| bank.rate == rate);
+        debug_assert!(
+            self.tables
+                .bank
+                .as_ref()
+                .is_none_or(|bank| bank.rate == rate)
+        );
         self.delay = group_delay::<HZ>(rate, self.tables.window.radius) as usize / 2;
         self.phase = rate - HZ as f64;
     }
@@ -753,8 +747,7 @@ impl<const HZ: usize> Analysis<HOST, HZ> {
 
     fn downsample(&self) -> Frame {
         let (taps, spacing, center) = analysis_window::<HZ>(self.delay, self.rate, self.phase);
-        if let Some(index) = self.table {
-            let table = &self.tables.banks[index];
+        if let Some(table) = &self.tables.bank {
             let row = table.row(self.phase);
             let frames = &*self.input.0;
             match frames.len() {
@@ -917,26 +910,26 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         next: impl Fn(usize) -> Frame,
     ) -> Option<([Frame; 4], usize)> {
         let s = &mut self.source;
-        let table = &s.tables.banks[s.table?];
+        let table = s.tables.bank.as_ref()?;
         let rows = &table.down;
         if rows.width == 0 || s.wait > 0 {
             return None;
         }
-        let mut phase = s.phase;
-        let mut span = 0;
-        let mut positions = [0; 4];
-        let ids = std::array::from_fn(|n| {
-            while phase < s.rate {
-                phase += HZ as f64;
-                span += 1;
-            }
-            phase -= s.rate;
-            positions[n] = span;
-            table.row(phase)
-        });
+        // Cached analysis is integral. Each design tick occurs at the
+        // first host frame reaching its threshold. The overshoot selects
+        // exactly the same phase as the frame-by-frame accumulator.
+        let host = table.rate as usize;
+        let phase = s.phase as usize;
+        let distances = [host, 2 * host, 3 * host, 4 * host].map(|v| v - phase);
+        let positions = distances.map(|d| d.div_ceil(HZ));
+        let span = positions[3];
         if span > len {
             return None;
         }
+        let ids = std::array::from_fn(|i| {
+            let overshoot = positions[i] * HZ - distances[i];
+            table.integer_row(overshoot as u64)
+        });
         for i in 0..span {
             s.input[s.host + 1 + i] = next(i);
         }
@@ -1160,13 +1153,20 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
     #[inline]
     pub(super) fn grouped_return(&self) -> bool {
         let s = &self.source;
-        s.table.is_some_and(|i| s.tables.banks[i].up.width != 0)
+        s.tables
+            .bank
+            .as_ref()
+            .is_some_and(|bank| bank.up.width != 0)
     }
 
     #[inline]
     pub(super) fn reconstruct4(&self, phase: [f64; 4], lag: [usize; 4]) -> [Frame; 4] {
         let s = &self.source;
-        let table = &s.tables.banks[s.table.expect("grouped return requires a prepared bank")];
+        let table = s
+            .tables
+            .bank
+            .as_ref()
+            .expect("grouped return requires a prepared bank");
         let ids = phase.map(|p| table.row(p));
         table
             .up
@@ -1233,8 +1233,7 @@ impl<const WET: usize> Synthesis<WET> {
         }
         let (taps, step, center) =
             synthesis_window::<HZ>(clock.delay, clock.rate, phase, clock.tables.window.radius);
-        if let Some(index) = clock.table {
-            let table = &clock.tables.banks[index];
+        if let Some(table) = &clock.tables.bank {
             table.up.read(&self.frames, tick, table.row(phase))
         } else {
             interpolate(
@@ -1359,12 +1358,11 @@ mod tests {
         let fractional = prepare(45000.5);
         let changing = Parallel::<()>::default();
         assert_eq!(native.source.input.0.len(), 1);
-        assert!(native.source.tables.banks.is_empty());
+        assert!(native.source.tables.bank.is_none());
         assert!(native.source.tables.window.samples.is_empty());
         assert!(active.source.tables.window.samples.is_empty());
-        assert_eq!(active.source.tables.banks.len(), 1);
-        assert_eq!(active.source.tables.banks[0].rate, 48000.);
-        assert_eq!(other.source.tables.banks[0].rate, 96000.);
+        assert_eq!(active.source.tables.bank.as_ref().unwrap().rate, 48000.);
+        assert_eq!(other.source.tables.bank.as_ref().unwrap().rate, 96000.);
         assert!(Arc::ptr_eq(
             &active.source.tables,
             &prepare(48000.).source.tables
@@ -1373,9 +1371,12 @@ mod tests {
             &fractional.source.tables,
             &pull_down.source.tables
         ));
-        assert!(fractional.source.tables.banks.is_empty());
+        assert!(fractional.source.tables.bank.is_none());
         assert!(!fractional.source.tables.window.samples.is_empty());
-        assert_eq!(changing.source.tables.banks.len(), HOST_RATES.len() - 1);
+        assert!(Arc::ptr_eq(
+            &fractional.source.tables,
+            &changing.source.tables
+        ));
     }
 
     #[test]
@@ -1384,9 +1385,9 @@ mod tests {
         let detector = Detector::prepared(clock);
         let generator = Generator::prepared(clock);
         let full = Parallel::<()>::prepared(clock);
-        let analysis = &detector.source.tables.banks[0];
-        let synthesis = &generator.clock.tables.banks[0];
-        let both = &full.source.tables.banks[0];
+        let analysis = detector.source.tables.bank.as_ref().unwrap();
+        let synthesis = generator.clock.tables.bank.as_ref().unwrap();
+        let both = full.source.tables.bank.as_ref().unwrap();
         assert!(analysis.up.rows.is_empty());
         assert!(synthesis.down.rows.is_empty());
         assert_eq!(analysis.down.rows.len(), both.down.rows.len());
@@ -1399,8 +1400,7 @@ mod tests {
         let input: [Frame; 128] =
             std::array::from_fn(|i| [(i as f64 * 2.3).sin(), (i as f64 * 1.7).cos()]);
         for host in [48000, 96000, 192000] {
-            let banks = Bank::build::<44100>(&window, host, Direction::Both);
-            let bank = &banks[0];
+            let bank = Bank::build::<44100>(&window, host, Direction::Both);
             let phases = bank.up.rows.len();
             assert!(bank.up.gains.len() < (phases / 2 + 4) * bank.up.width);
             let delay = parallel_latency(bank.rate) as usize / 2;
@@ -1458,7 +1458,7 @@ mod tests {
     }
 
     #[test]
-    fn reset_and_rate_changes_keep_the_live_bank() {
+    fn reference_resets_and_rate_changes_share_one_continuous_window() {
         let mut bridge = Parallel::<()>::default();
         let tables = Arc::clone(&bridge.source.tables);
         let _busy = tables.lock_setup();
@@ -1507,11 +1507,10 @@ mod tests {
     fn design_clocks_select_every_tick_and_hold_edits_until_their_frame() {
         fn check<const HZ: usize, const WET: usize>(host: usize) {
             let rate = host as f64;
-            let mut cached = Bridge::<usize, HZ, WET>::default();
+            let mut cached = Bridge::<usize, HZ, WET>::prepared(crate::Preparation::new(rate));
             let mut direct = Bridge::<usize, HZ, WET>::default();
             cached.start_at_zero(rate);
             direct.start_at_zero(rate);
-            direct.source.table = None;
             let delay = cached.source.delay;
             let mut ticks = 0;
             for i in 0..4096 {
@@ -1645,48 +1644,94 @@ mod tests {
     }
 
     #[test]
+    fn forecast_matches_the_scalar_clock_at_every_block_boundary() {
+        fn check<const HZ: usize>(high_gain: bool) {
+            for host in HOST_RATES.into_iter().filter(|&host| host > HZ) {
+                let rate = host as f64;
+                let clock = crate::Preparation::new(rate);
+                let make = || Bridge::<(), HZ, 128, 0>::fixed(high_gain, clock);
+                let (mut grouped, mut scalar) = (make(), make());
+                grouped.configure(rate);
+                scalar.configure(rate);
+                let down = &grouped.source.tables.bank.as_ref().unwrap().down;
+                if down.width == 0 {
+                    continue;
+                }
+                // An arbitrary host callback can start at any reachable
+                // phase, including partway through a design interval.
+                for phase in (0..host).step_by(HZ / down.rows.len()) {
+                    grouped.source.phase = phase as f64;
+                    scalar.source.phase = phase as f64;
+                    let input = |i: usize| {
+                        let t = (i + phase) as f64;
+                        [(t * 0.27).sin(), (t * 0.77).cos()]
+                    };
+                    let (frames, span) = grouped.forecast(32, input).unwrap();
+                    assert!(
+                        grouped
+                            .forecast(span - 1, |_| panic!("short block read ahead"))
+                            .is_none()
+                    );
+                    let mut n = 0;
+                    for i in 0..span {
+                        let sample = input(i);
+                        let output = grouped.capture_ready(sample, sample, (), Some(frames[n]));
+                        assert_eq!(output, scalar.capture(sample, sample, ()));
+                        n += usize::from(output.is_some());
+                    }
+                    assert_eq!(n, 4);
+                    assert_eq!(grouped.source.input.0, scalar.source.input.0);
+                }
+            }
+        }
+        check::<44100>(false);
+        check::<44100>(true);
+        check::<48000>(false);
+        check::<96000>(false);
+    }
+
+    #[test]
     fn grouped_windows_cover_every_tap_through_preroll_and_wrap() {
         fn check<const HZ: usize>(window: &Window, history: &[Frame; HOST]) {
             for host in HOST_RATES.into_iter().filter(|&host| host != HZ) {
-                for bank in Bank::build::<HZ>(window, host, Direction::Both) {
-                    if bank.down.width != 0 {
-                        for first in 0..bank.down.rows.len() {
-                            let last = ((first + 3) * host).div_ceil(HZ);
-                            let ticks: [_; 4] =
-                                std::array::from_fn(|i| ((first + i) * host).div_ceil(HZ));
-                            let ids = std::array::from_fn(|i| {
-                                bank.row((ticks[i] * HZ - (first + i) * host) as f64)
-                            });
-                            let lag = ticks.map(|t| last - t);
-                            let grouped = bank.down.read4::<HOST, false>(history, first, ids, lag);
-                            for i in 0..4 {
-                                assert_eq!(
-                                    grouped[i],
-                                    bank.down.read(history, first.wrapping_sub(lag[i]), ids[i])
-                                );
-                            }
-                        }
-                    }
-                    // Include every way the first live tick can fall within
-                    // a group while the delayed clock is starting.
-                    for first in 0..bank.up.rows.len() + 4 {
-                        let ticks: [_; 4] = std::array::from_fn(|i| {
-                            (first + i).checked_sub(4).map_or(0, |j| 1 + j * HZ / host)
-                        });
+                let bank = Bank::build::<HZ>(window, host, Direction::Both);
+                if bank.down.width != 0 {
+                    for first in 0..bank.down.rows.len() {
+                        let last = ((first + 3) * host).div_ceil(HZ);
+                        let ticks: [_; 4] =
+                            std::array::from_fn(|i| ((first + i) * host).div_ceil(HZ));
                         let ids = std::array::from_fn(|i| {
-                            let phase = (first + i)
-                                .checked_sub(4)
-                                .map_or(host.saturating_sub(HZ), |j| j * HZ % host);
-                            bank.row(phase as f64)
+                            bank.row((ticks[i] * HZ - (first + i) * host) as f64)
                         });
-                        let lag = ticks.map(|t| ticks[3] - t);
-                        let grouped = bank.up.read4::<HOST, true>(history, first, ids, lag);
+                        let lag = ticks.map(|t| last - t);
+                        let grouped = bank.down.read4::<HOST, false>(history, first, ids, lag);
                         for i in 0..4 {
                             assert_eq!(
                                 grouped[i],
-                                bank.up.read(history, first.wrapping_sub(lag[i]), ids[i])
+                                bank.down.read(history, first.wrapping_sub(lag[i]), ids[i])
                             );
                         }
+                    }
+                }
+                // Include every way the first live tick can fall within
+                // a group while the delayed clock is starting.
+                for first in 0..bank.up.rows.len() + 4 {
+                    let ticks: [_; 4] = std::array::from_fn(|i| {
+                        (first + i).checked_sub(4).map_or(0, |j| 1 + j * HZ / host)
+                    });
+                    let ids = std::array::from_fn(|i| {
+                        let phase = (first + i)
+                            .checked_sub(4)
+                            .map_or(host.saturating_sub(HZ), |j| j * HZ % host);
+                        bank.row(phase as f64)
+                    });
+                    let lag = ticks.map(|t| ticks[3] - t);
+                    let grouped = bank.up.read4::<HOST, true>(history, first, ids, lag);
+                    for i in 0..4 {
+                        assert_eq!(
+                            grouped[i],
+                            bank.up.read(history, first.wrapping_sub(lag[i]), ids[i])
+                        );
                     }
                 }
             }
@@ -1706,31 +1751,29 @@ mod tests {
         let window = Window::new(false);
         let input: [Frame; 64] =
             std::array::from_fn(|i| [(i as f64 * 0.73).sin(), (i as f64 * 1.37).cos()]);
-        for bank in Bank::build::<96000>(&window, 44100, Direction::Both) {
-            let phases = bank.down.rows.len();
-            assert!(bank.down.gains.len() < (phases / 2 + 2) * (2 * RADIUS));
-            for (i, row) in bank.down.rows.iter().enumerate() {
-                let phase = (i * 300) as f64;
-                let (count, step, start) = analysis_window::<96000>(RADIUS, bank.rate, phase);
-                let expected = interpolate(
-                    &input,
-                    i & 63,
-                    (0..count).map(|j| coefficient(&window, j as f64 * step - start)),
-                );
-                assert_eq!(bank.down.read(&input, i & 63, i), expected);
-                assert_eq!(row.offset & Row::REVERSED != 0, i > phases / 2);
-            }
+        let bank = Bank::build::<96000>(&window, 44100, Direction::Both);
+        let phases = bank.down.rows.len();
+        assert!(bank.down.gains.len() < (phases / 2 + 2) * (2 * RADIUS));
+        for (i, row) in bank.down.rows.iter().enumerate() {
+            let phase = (i * 300) as f64;
+            let (count, step, start) = analysis_window::<96000>(RADIUS, bank.rate, phase);
+            let expected = interpolate(
+                &input,
+                i & 63,
+                (0..count).map(|j| coefficient(&window, j as f64 * step - start)),
+            );
+            assert_eq!(bank.down.read(&input, i & 63, i), expected);
+            assert_eq!(row.offset & Row::REVERSED != 0, i > phases / 2);
         }
     }
 
     #[test]
     fn cached_phases_and_controls_match_the_continuous_window() {
         for rate in [44100., 48000., 88200., 96000., 132300., 176400., 192000.] {
-            let mut cached = Parallel::default();
+            let mut cached = Parallel::prepared(crate::Preparation::new(rate));
             let mut direct = Parallel::default();
             cached.configure(rate);
             direct.configure(rate);
-            direct.source.table = None;
             let mut ticks = 0;
             for frame in 0..4096usize {
                 let input = [(frame as f64 * 0.7).sin(), (frame as f64 * 1.3).cos()];

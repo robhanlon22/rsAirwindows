@@ -267,14 +267,32 @@ impl<const N: usize, const REST: usize> EarlyLines<N, REST> {
         input: [f64; 2],
         mix: impl Fn([f64; N]) -> [f64; N],
     ) -> [[f64; N]; 2] {
+        let first = self.first;
+        self.render(input, mix, |ch, row, i, line| {
+            if row == 0 {
+                line.at_age(first[ch][i] + 1)
+            } else {
+                line.samples[line.write]
+            }
+        })
+    }
+
+    #[inline]
+    fn render(
+        &mut self,
+        input: [f64; 2],
+        mix: impl Fn([f64; N]) -> [f64; N],
+        mut read: impl FnMut(usize, usize, usize, &mut Delay) -> f64,
+    ) -> [[f64; N]; 2] {
         array::from_fn(|ch| {
             let line = &mut self.source[ch];
             line.record(input[ch]);
-            let mut taps = self.first[ch].map(|n| line.at_age(n + 1));
-            for stage in &mut self.stages[ch] {
+            let mut taps = array::from_fn(|i| read(ch, 0, i, line));
+            for (row, stage) in self.stages[ch].iter_mut().enumerate() {
                 taps = mix(taps);
-                for (tap, delay) in taps.iter_mut().zip(stage) {
-                    *tap = delay.process(*tap);
+                for (i, line) in stage.iter_mut().enumerate() {
+                    line.record(taps[i]);
+                    taps[i] = read(ch, row + 1, i, line);
                 }
             }
             taps
@@ -325,53 +343,38 @@ impl RoomPositions {
         Self(positions)
     }
 
-    fn at(&self, position: f32) -> [[usize; 3]; 3] {
+    fn index(position: f32) -> usize {
         // Nine consecutive taps must fit, even at the far end of the room.
-        let start = (f64::from(position.clamp(0.0, 1.0)) * 27.0) as usize;
+        (f64::from(position.clamp(0.0, 1.0)) * 27.0) as usize
+    }
+
+    fn at(&self, start: usize) -> [[usize; 3]; 3] {
         let [g, h, d, a, e, i, f, b, c] = array::from_fn(|j| self.0[start + j]);
         [[a, b, c], [d, e, f], [g, h, i]]
     }
 }
 
-/// Keep recording at the longest setting. Each change reads two
-/// different ages from the same history without cutting the write loop.
-#[derive(Debug)]
-struct EarlyTap {
-    line: Delay,
-    fade: crate::ramp::Crossfade<usize>,
-}
+// Each left tap also appears once in the transposed right matrix.
+// Both sides see the same lengths and rate on exactly the same ticks.
+// Share the head movement, never the signal or its delay history.
+#[derive(Debug, Clone, Copy)]
+struct EarlyTap(usize, usize, f64);
 
 impl EarlyTap {
-    fn new(max: usize) -> Self {
-        Self {
-            line: Delay::new(max),
-            fade: Default::default(),
-        }
+    fn advance(head: &mut crate::ramp::Crossfade<usize>, length: usize, rate: f64) -> Self {
+        let (a, b, mix) = head.advance(length, rate);
+        Self(a, b, mix)
     }
 
-    fn push(&mut self, sample: f64, length: usize, rate: f64) -> f64 {
-        self.line.record(sample);
-        Self::read(&mut self.line, &mut self.fade, length, rate)
-    }
-
-    fn read(
-        line: &mut Delay,
-        fade: &mut crate::ramp::Crossfade<usize>,
-        length: usize,
-        rate: f64,
-    ) -> f64 {
-        let (a, b, x) = fade.advance(length, rate);
+    #[inline]
+    fn read(self, line: &mut Delay) -> f64 {
+        let Self(a, b, mix) = self;
         let current = line.at_age(a + 1);
         if a == b {
             current
         } else {
-            current * (1. - x) + line.at_age(b + 1) * x
+            current * (1. - mix) + line.at_age(b + 1) * mix
         }
-    }
-
-    fn reset(&mut self) {
-        self.line.reset();
-        self.fade = Default::default();
     }
 }
 
@@ -379,56 +382,53 @@ impl EarlyTap {
 /// late-delay matrix. The left and right stages visit them in different orders.
 #[derive(Debug)]
 pub struct PositionedEarly {
-    source: [Delay; 2],
-    heads: [[crate::ramp::Crossfade<usize>; 3]; 2],
-    delays: [[[EarlyTap; 3]; 2]; 2],
-    lengths: [[[usize; 3]; 3]; 2],
+    lines: EarlyLines<3, 2>,
+    heads: [[crate::ramp::Crossfade<usize>; 3]; 3],
+    lengths: [[usize; 3]; 3],
     positions: RoomPositions,
+    index: usize,
 }
 
 impl PositionedEarly {
     pub fn new(late: [[usize; 6]; 6]) -> Self {
         let positions = RoomPositions::new(late);
-        let lengths = stereo_layout(positions.at(1.0));
-        // The sorted position map makes every tap longest at 1.0.
-        let source =
-            lengths.map(|[first, ..]| Delay::new(first.into_iter().max().unwrap_or_default()));
-        let delays = lengths.map(|[_, b, c]| [b, c].map(|row| row.map(EarlyTap::new)));
+        // Every tap reaches its maximum at the far end of the sorted map.
+        let index = RoomPositions::index(1.0);
+        let lengths = positions.at(index);
         Self {
-            source,
+            lines: EarlyLines::new(lengths),
             heads: Default::default(),
-            delays,
             lengths,
             positions,
+            index,
         }
     }
 
     pub fn set_position(&mut self, position: f32) {
-        self.lengths = stereo_layout(self.positions.at(position));
+        let index = RoomPositions::index(position);
+        if self.index != index {
+            self.index = index;
+            self.lengths = self.positions.at(index);
+        }
     }
 
     pub fn reset(&mut self) {
         self.heads = Default::default();
-        self.source.iter_mut().for_each(Delay::reset);
-        for line in self.delays.iter_mut().flatten().flatten() {
-            line.reset();
-        }
+        self.lines.reset();
     }
 
     fn taps(&mut self, input: [f64; 2], rate: f64) -> [[f64; 3]; 2] {
-        array::from_fn(|ch| {
-            let source = &mut self.source[ch];
-            source.record(input[ch]);
-            let mut taps = array::from_fn(|i| {
-                EarlyTap::read(source, &mut self.heads[ch][i], self.lengths[ch][0][i], rate)
-            });
-            for (stage, lines) in self.delays[ch].iter_mut().enumerate() {
-                taps = diffuse_three(taps);
-                for (i, line) in lines.iter_mut().enumerate() {
-                    taps[i] = line.push(taps[i], self.lengths[ch][stage + 1][i], rate);
-                }
-            }
-            taps
+        let mut right = [[EarlyTap(0, 0, 0.); 3]; 3];
+        self.lines.render(input, diffuse_three, |ch, row, i, line| {
+            let tap = if ch == 0 {
+                let current =
+                    EarlyTap::advance(&mut self.heads[row][i], self.lengths[row][i], rate);
+                right[2 - i][row] = current;
+                current
+            } else {
+                right[row][i]
+            };
+            tap.read(line)
         })
     }
 
@@ -812,13 +812,14 @@ mod tests {
     fn early_tap_selection_is_bounded_at_both_ends() {
         let positions =
             RoomPositions::new(array::from_fn(|i| array::from_fn(|j| 35 - (6 * i + j))));
-        let first = positions.at(0.0);
-        let last = positions.at(1.0);
+        let select = |position| positions.at(RoomPositions::index(position));
+        let first = select(0.);
+        let last = select(1.);
         assert_eq!(first, [[3, 7, 8], [2, 4, 6], [0, 1, 5]]);
         assert_eq!(last, first.map(|row| row.map(|n| n + 27)));
-        assert_eq!(positions.at(-0.5), first);
-        assert_eq!(positions.at(f32::NAN), first);
-        assert_eq!(positions.at(1.5), last);
+        assert_eq!(select(-0.5), first);
+        assert_eq!(select(f32::NAN), first);
+        assert_eq!(select(1.5), last);
     }
 
     #[test]
@@ -848,11 +849,56 @@ mod tests {
     }
 
     #[test]
+    fn transposed_early_heads_match_independent_transitions() {
+        // Duplicates can leave one pair of heads still while its neighbors move.
+        let late = array::from_fn(|r| array::from_fn(|i| (r * 6 + i) * 3 / 4));
+        let positions = RoomPositions::new(late);
+        let mut reference = delay_banks(positions.at(RoomPositions::index(1.)));
+        let mut shared = PositionedEarly::new(late);
+        for pass in 0..2 {
+            reset_banks(&mut reference);
+            shared.reset();
+            let mut heads: [[[crate::ramp::Crossfade<usize>; 3]; 3]; 2] = Default::default();
+            for tick in 0_i32..1024 {
+                let position = match tick % 211 {
+                    0..=50 | 74..=84 => 0.,
+                    85..=103 => (tick % 17) as f32 / 16.,
+                    _ => 1.,
+                };
+                let rate = [22_050., 17_302., 441., 11_025.][(tick as usize / 87) % 4];
+                let input = [f64::from(pass + tick), f64::from(-tick - 1) * 0.75];
+                shared.set_position(position);
+                let lengths = stereo_layout(positions.at(RoomPositions::index(position)));
+                let mut want = input.map(|x| [x; 3]);
+                for (ch, bank) in reference.iter_mut().enumerate() {
+                    for (row, stage) in bank.iter_mut().enumerate() {
+                        if row > 0 {
+                            want[ch] = diffuse_three(want[ch]);
+                        }
+                        for (i, tap) in stage.iter_mut().enumerate() {
+                            tap.record(want[ch][i]);
+                            let (a, b, x) = heads[ch][row][i].advance(lengths[ch][row][i], rate);
+                            let first = tap.at_age(a + 1);
+                            want[ch][i] = if a == b {
+                                first
+                            } else {
+                                first * (1. - x) + tap.at_age(b + 1) * x
+                            };
+                        }
+                    }
+                }
+                assert_eq!(shared.taps(input, rate), want);
+            }
+        }
+    }
+
+    #[test]
     fn moving_early_taps_only_read_the_current_recording() {
         for length in [0, 1, 7, 18, 175] {
-            let mut tap = EarlyTap::new(length);
+            let mut line = Delay::new(length);
             for lap in 0..2 {
-                tap.reset();
+                line.reset();
+                let mut head = Default::default();
                 for tick in 0..512 {
                     // Below 500 Hz a complete fade takes one tick.
                     let delay = (tick * 31) % (length + 1);
@@ -862,7 +908,11 @@ mod tests {
                     } else {
                         sample(tick - delay)
                     };
-                    assert_eq!(tap.push(sample(tick), delay, 441.), want);
+                    line.record(sample(tick));
+                    assert_eq!(
+                        EarlyTap::advance(&mut head, delay, 441.).read(&mut line),
+                        want
+                    );
                 }
             }
         }
@@ -870,12 +920,17 @@ mod tests {
 
     #[test]
     fn early_reflections_blend_in_network_time() {
-        let mut tap = EarlyTap::new(200);
+        let mut line = Delay::new(200);
+        let mut head = Default::default();
+        let mut push = |sample, delay| {
+            line.record(sample);
+            EarlyTap::advance(&mut head, delay, 22_050.).read(&mut line)
+        };
         for _ in 0..200 {
-            tap.push(1., 0, 22_050.);
+            push(1., 0);
         }
         for tick in 1..=45 {
-            let got = tap.push(0., 200, 22_050.);
+            let got = push(0., 200);
             let expected = (f64::from(tick) / 44.1).min(1.);
             assert!((expected - got).abs() < 1e-14);
         }

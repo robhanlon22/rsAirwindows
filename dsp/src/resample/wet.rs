@@ -401,19 +401,34 @@ impl<
 > Default for Calibrated<T, N, R, HZ, P, WET, DRY>
 {
     fn default() -> Self {
-        Self {
-            wet: T::default(),
-            post: P::default(),
-            last: None,
-            converter: Bridge::new(P::HIGH_GAIN),
-            routing: std::marker::PhantomData,
-        }
+        Self::new(crate::Preparation::default())
     }
 }
 
 impl<T, const N: usize, R, const HZ: usize, P, const WET: usize, const DRY: usize>
     Calibrated<T, N, R, HZ, P, WET, DRY>
 {
+    fn new(clock: crate::Preparation) -> Self
+    where
+        T: Default,
+        P: Routing<N>,
+    {
+        // A minimum-rate kernel stays native on a faster host. It needs
+        // the same empty converter as at the design clock.
+        let converter_clock = if P::NATIVE_ABOVE && clock.0 > HZ as f64 {
+            crate::Preparation::new(HZ as f64)
+        } else {
+            clock
+        };
+        Self {
+            wet: T::default(),
+            post: P::default(),
+            last: None,
+            converter: Bridge::fixed(P::HIGH_GAIN, converter_clock),
+            routing: std::marker::PhantomData,
+        }
+    }
+
     /// Initialize the analysis window at the first non-silent input.
     /// Only use this before the wet state is active. This leaves the
     /// native foreground, output gains and sample clock untouched.
@@ -433,13 +448,7 @@ impl<
 > Kernel<N> for Calibrated<T, N, R, HZ, P, WET, DRY>
 {
     fn prepared(clock: crate::Preparation) -> Self {
-        Self {
-            wet: T::default(),
-            post: P::default(),
-            last: None,
-            converter: Bridge::fixed(P::HIGH_GAIN, clock),
-            routing: std::marker::PhantomData,
-        }
+        Self::new(clock)
     }
     #[inline]
     fn accepts_curve(rate: f64) -> bool {
@@ -508,13 +517,7 @@ impl<
 > MonoKernel<N> for Calibrated<T, N, R, HZ, P, WET, DRY>
 {
     fn prepared(clock: crate::Preparation) -> Self {
-        Self {
-            wet: T::default(),
-            post: P::default(),
-            last: None,
-            converter: Bridge::fixed(P::HIGH_GAIN, clock),
-            routing: std::marker::PhantomData,
-        }
+        Self::new(clock)
     }
     #[inline]
     fn accepts_curve(rate: f64) -> bool {
@@ -806,7 +809,7 @@ mod tests {
         }
         fn check<const HZ: usize, const WET: usize>(host: f64) {
             let render = |step| {
-                let mut fx = Serial::<Probe, 1, HZ, WET>::default();
+                let mut fx = Serial::<Probe, 1, HZ, WET>::prepared(crate::Preparation::new(host));
                 let mut a: [f64; 2077] = std::array::from_fn(|i| (i as f64 * 0.73).sin());
                 let mut b = a.map(|v| v * v - 0.25);
                 // Vary control boundaries and force partial groups across the ring wrap.
@@ -870,7 +873,9 @@ mod tests {
                 44100., 47933.625, 48000., 66149., 66150., 88200., 96000., 176400., 192000.,
             ] {
                 let mut processor =
-                    Lookahead::<Pending, 0, crate::resample::Unity, HZ, WET>::default();
+                    Lookahead::<Pending, 0, crate::resample::Unity, HZ, WET>::prepared(
+                        crate::Preparation::new(rate),
+                    );
                 let mut left = [0.; 640];
                 left[217] = 1.;
                 let mut right = left;

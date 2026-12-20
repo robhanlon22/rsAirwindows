@@ -1,7 +1,7 @@
 //! Host-independent lifecycle and in-place block processing.
 
 /// A host activation fixes the sample rate until deactivation. The direct
-/// processor uses the default to support live rate changes without allocating.
+/// constructor uses the default when no rate was specified.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Preparation(pub(crate) f64);
 
@@ -14,7 +14,7 @@ impl Preparation {
         }
     }
 
-    /// Exact host rate in Hz, or `None` for the full changing-rate API.
+    /// Exact host rate in Hz, or `None` for an unspecified rate.
     pub fn rate(self) -> Option<f64> {
         (self.0 != 0.).then_some(self.0)
     }

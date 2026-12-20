@@ -34,11 +34,12 @@ pub struct Metadata {
 pub struct Descriptor {
     /// The same definition compiled into the catalog and the plug-in.
     pub metadata: Metadata,
-    /// Allocate one fresh processor. Call before entering the audio callback.
+    /// Construct a processor without specifying a rate. The reference path
+    /// evaluates conversion phases on demand. Prefer [Self::activate] when
+    /// the sample rate is known. Construct either before the first callback.
     pub create: fn() -> Box<dyn Effect>,
     /// Allocate for a fixed host sample rate. Recreate on a rate change.
     /// Blocks supplied at another clock leave the input and state untouched.
-    /// Use [Self::create] instead when the rate can change mid-stream.
     pub activate: fn(f64) -> Box<dyn Effect>,
 }
 

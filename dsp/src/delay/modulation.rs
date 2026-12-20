@@ -95,10 +95,10 @@ impl<const N: usize> Playback<N> {
             pair
         };
         let dry = self.history.at(lag);
+        let frames = self.history.recorded();
         std::array::from_fn(|ch| {
             let age = ages[ch];
             let [first, second] = self.bank[ch].sequence(grid, age as usize);
-            let frames = self.history.recorded();
             let a = frames.channel(first, ch);
             let b = frames.channel(second, ch);
             let fraction = age.fract();

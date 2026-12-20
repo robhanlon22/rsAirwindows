@@ -197,7 +197,8 @@ pub struct Mixer {
     fire: pop::Band,
     stone: pop::Band,
     faders: Faders,
-    top_db: [Discontinuity; 2],
+    // Drive runs at unity scale after the strip converts to 96 kHz.
+    top_db: [Discontinuity<90, 1>; 2],
     level: crate::ramp::Control,
     dynamics: Option<([f32; 16], f64, [pop::Settings; 2])>,
     drive: Option<(f32, f64, Drive)>,
