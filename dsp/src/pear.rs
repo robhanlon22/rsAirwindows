@@ -33,23 +33,34 @@ impl Pole {
 pub struct Tuning {
     pub frequency: f64,
     warp: f64,
-    inverse: f64,
-    a: f64,
-    b: f64,
+    position: [f64; 3],
+    slope: [f64; 3],
 }
 
 impl Tuning {
     #[inline]
     pub fn new(frequency: f64, rate: f64) -> Self {
         let warp = (44100. - rate) / (44100. + rate);
-        let a = warp * (1. - frequency);
-        let b = warp * frequency * 0.5;
+        let f = frequency;
+        let h = f * 0.5;
+        let r = 1. - f;
+        let a = warp * r;
+        let b = warp * h;
+        // Solve the two coupled updates for each basis vector once
+        // per tuning. A cascade reuses these rows for up to 90 poles.
+        let inverse = ((1. - a) * (1. - b) + a * b).recip();
+        let row = |x: f64, y: f64| {
+            [
+                (x * f + y * h) * inverse,
+                (x * r - y * h) * inverse,
+                (x * r + y * h) * inverse,
+            ]
+        };
         Self {
             frequency,
             warp,
-            a,
-            b,
-            inverse: ((1. - a) * (1. - b) + a * b).recip(),
+            position: row(1. - b, a),
+            slope: row(-b, 1. - a),
         }
     }
 
@@ -60,15 +71,10 @@ impl Tuning {
         if q == 0. {
             return pole.process(input, f);
         }
-        // Each delayed state is q times the current output plus its
-        // stored remainder. Solve the two simultaneous equations.
-        let u = pole.previous;
-        let v = pole.slew;
-        let (a, b) = (self.a, self.b);
-        let position = f * input + (1. - f) * (u + v);
-        let slope = (input - u + v) * f * 0.5;
-        let y = ((1. - b) * position + a * slope) * self.inverse;
-        let s = ((1. - a) * slope - b * position) * self.inverse;
+        let (u, v) = (pole.previous, pole.slew);
+        let dot = |[x, a, b]: [f64; 3]| x * input + (a * u + b * v);
+        let y = dot(self.position);
+        let s = dot(self.slope);
         pole.previous = y - q * (q * y + u);
         pole.slew = s - q * (q * s + v);
         y
@@ -81,6 +87,7 @@ pub fn frequencies<const N: usize>(rate: f64, offsets: [f64; N]) -> [Tuning; N] 
 
 /// Each pole extracts the low side of a crossover. Recombine from the
 /// top down so each pass retains the original summation order.
+#[inline]
 pub fn equalize<const N: usize>(
     mut input: f64,
     stages: &mut [[Pole; N]],
@@ -104,6 +111,29 @@ pub fn equalize<const N: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepared_rows_match_the_two_delayed_memories() {
+        for rate in [44_100., 48_000., 96_000., 192_000.] {
+            let q = (44100. - rate) / (44100. + rate);
+            for f in [0., 0.0001, 0.37, 0.875, 1.] {
+                let mut pole = Pole {
+                    previous: -0.25,
+                    slew: 0.5,
+                };
+                let x = 0.375;
+                let y = Tuning::new(f, rate).apply(&mut pole, x);
+                // Reconstruct both delayed states from the measured
+                // result, then check the original simultaneous equations.
+                let s = (pole.slew + q * 0.5) / (1. - q * q);
+                let position = q * y - 0.25;
+                let velocity = q * s + 0.5;
+                assert!((y - (f * x + (1. - f) * (position + velocity))).abs() < 1e-14);
+                assert!((s - (x - position + velocity) * f * 0.5).abs() < 1e-14);
+                assert!((pole.previous - (y - q * position)).abs() < 1e-14);
+            }
+        }
+    }
 
     #[test]
     fn warped_poles_stay_stable_at_both_frequency_limits() {

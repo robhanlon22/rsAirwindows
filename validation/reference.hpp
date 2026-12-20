@@ -847,22 +847,25 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
         // with independent control ramps. Returning to the requested settings
         // after each block preserves the values read by the fixture writer.
         auto process = [&](auto src, auto dst, auto run) {
-            using Sample = std::remove_pointer_t<std::remove_pointer_t<decltype(src)>>;
-            if (!mask) {
-                run(src, dst, frames);
-                return;
-            }
-            for (uint32_t i = 0; i < frames; ++i) {
-                for (uint32_t j = 0; j < count; ++j) {
-                    if (mask & (uint64_t(1) << j))
-                        plugin->setParameter(j, float(ramps[j].follow(targets[j], 2 * int(rate * 0.001))));
+            // A parameterless processor need not even declare setParameter.
+            if constexpr (count > 0) {
+                if (mask) {
+                    using Sample = std::remove_pointer_t<std::remove_pointer_t<decltype(src)>>;
+                    for (uint32_t i = 0; i < frames; ++i) {
+                        for (uint32_t j = 0; j < count; ++j) {
+                            if (mask & (uint64_t(1) << j))
+                                plugin->setParameter(j, float(ramps[j].follow(targets[j], 2 * int(rate * 0.001))));
+                        }
+                        Sample *a[] = {src[0] + i, src[1] + i};
+                        Sample *b[] = {dst[0] + i, dst[1] + i};
+                        run(a, b, 1);
+                    }
+                    for (uint32_t j = 0; j < count; ++j)
+                        if (mask & (uint64_t(1) << j)) plugin->setParameter(j, targets[j]);
+                    return;
                 }
-                Sample *a[] = {src[0] + i, src[1] + i};
-                Sample *b[] = {dst[0] + i, dst[1] + i};
-                run(a, b, 1);
             }
-            for (uint32_t j = 0; j < count; ++j)
-                if (mask & (uint64_t(1) << j)) plugin->setParameter(j, targets[j]);
+            run(src, dst, frames);
         };
         if constexpr (single) {
             std::vector<float> a(left.begin(), left.end()), b(right.begin(), right.end());

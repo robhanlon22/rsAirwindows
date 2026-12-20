@@ -9,9 +9,9 @@ pub struct Tuning {
     frequency: f64,
     resonance: f64,
     warp: f64,
-    slope: f64,
-    memory: f64,
-    position: f64,
+    slope: [f64; 2],
+    position: [f64; 2],
+    output: [f64; 2],
 }
 
 impl Tuning {
@@ -24,14 +24,26 @@ impl Tuning {
         let feedback = f * resonance;
         let position = 1. - warp * b;
         let determinant = (1. - warp * a) * position + warp * f * b * feedback;
-        let gain = (1. - warp) / determinant;
+        let inverse = determinant.recip();
+        let gain = (1. - warp) * inverse;
+        // Solve the two feedback equations once for a unit error and
+        // a unit of stored angle. Every stage shares those coefficients.
+        let slope = [f * gain, a * position * gain];
+        // The position factor cancels from the step numerator. Use a
+        // single reciprocal even for signal-dependent AngleFilter poles.
+        let step = [
+            f * (f * (1. - warp * a) + b * feedback) * inverse,
+            b * feedback * a * gain,
+        ];
+        let correction = slope.map(|s| s * feedback);
+        let prediction = |i: usize| warp * step[i] + correction[i];
         Self {
             frequency,
             resonance,
             warp,
-            slope: f * gain,
-            memory: a * position * gain,
-            position: position.recip(),
+            slope: [(1. + warp) * slope[0], (1. + warp) * slope[1] - warp],
+            position: step.map(|x| (1. + warp) * x),
+            output: [a * prediction(0) + f, a * prediction(1)],
         }
     }
 
@@ -41,17 +53,14 @@ impl Tuning {
         if self.warp == 0. {
             return pole.resonant(input, f, self.resonance);
         }
-        // Replace z^-1 with (q + z^-1) / (1 + q*z^-1). Solve the two
-        // coupled updates before advancing either delay. Store coordinates
-        // normalized by 1-q to keep a DC input steady through rate changes.
+        // The state is normalized by 1-q to preserve a constant signal.
         let error = input - pole.position;
-        let angle = self.memory * pole.angle + self.slope * error;
-        let correction = angle * f * self.resonance;
-        let step = (f * f * error + (1. - f * f) * correction) * self.position;
-        let predicted = pole.position + self.warp * step + correction;
-        pole.angle += (1. + self.warp) * (angle - pole.angle);
-        pole.position += (1. + self.warp) * step;
-        predicted * (1. - f) + input * f
+        let old = pole.angle;
+        let dot = |[x, y]: [f64; 2]| x * error + y * old;
+        let predicted = pole.position + dot(self.output);
+        pole.angle = dot(self.slope);
+        pole.position += dot(self.position);
+        predicted
     }
 
     #[inline]
@@ -308,6 +317,15 @@ impl Bank {
         } else {
             level / self.selection.total().max(1.)
         };
+        // With no depth change every stage has unit weight and only
+        // the last output is audible. Keep the quiet path below for gates.
+        if self.selection.settled() && frequency >= math::NEAR_DC && sample != 0. {
+            for pole in &mut self.poles[..count] {
+                sample = tuning.apply(pole, sample);
+                high -= sample * weight;
+            }
+            return (high, sample);
+        }
         let mut low = 0.;
         for (i, pole) in self.poles[..count].iter_mut().enumerate() {
             sample = if 1. - frequency == 1. {
@@ -331,6 +349,35 @@ impl Bank {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepared_coefficients_match_the_simultaneous_position_and_angle_update() {
+        for rate in [44_101., 48_000., 96_000., 192_000.] {
+            let q = (44100. - rate) / (44100. + rate);
+            for f in [0., 1e-5, 0.125, 0.83, 1., 1.5] {
+                for resonance in [0., 0.7, 1.] {
+                    let mut pole = Pole {
+                        position: -0.25,
+                        angle: 0.5,
+                    };
+                    let sample = 0.375;
+                    let a = 1. - f;
+                    let b = 1. - f * f;
+                    let d = 1. - q * b;
+                    let det = (1. - q * a) * d + q * f * b * f * resonance;
+                    let error = sample - pole.position;
+                    let slope = (a * d * pole.angle + f * error) * (1. - q) / det;
+                    let drive = slope * f * resonance;
+                    let step = (f * f * error + b * drive) / d;
+                    let predicted = pole.position + q * step + drive;
+                    let value = Tuning::new(f, resonance, rate).apply(&mut pole, sample);
+                    assert!((value - (predicted * a + sample * f)).abs() < 1e-12);
+                    assert!((pole.position - (-0.25 + (1. + q) * step)).abs() < 1e-12);
+                    assert!((pole.angle - (0.5 + (1. + q) * (slope - 0.5))).abs() < 1e-12);
+                }
+            }
+        }
+    }
 
     #[test]
     fn ordinary_cutoffs_follow_the_original_position_and_angle() {
