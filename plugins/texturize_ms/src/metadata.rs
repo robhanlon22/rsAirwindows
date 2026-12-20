@@ -10,4 +10,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::percent("Side Punch", 0.5),
         Parameter::percent("Side Dry/Wet", 0.5),
     ],
-);
+)
+.with_rate_dependent_latency(airwindows_dsp::resample::parallel_latency, 0);

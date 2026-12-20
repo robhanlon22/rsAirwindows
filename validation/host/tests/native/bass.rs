@@ -9,9 +9,14 @@ fn check_release(d: &Metadata, initial_controls: &[f32], released: &[f32], limit
             let mut fx = load(d);
             let mut peak = 0f64;
             let mut residual = 0f64;
-            for block in 0..96 {
+            // Keep the excitation and the release time fixed in seconds.
+            // A fixed block count would let the octave divider
+            // decay for only 64 ms at 192 kHz instead of 279 ms.
+            let scale = rate / 44100.;
+            let blocks = |n: usize| (n as f64 * scale).round() as usize;
+            for block in 0..blocks(96) {
                 let mut left = [0.; 256];
-                let controls = if block < 32 {
+                let controls = if block < blocks(32) {
                     for (i, x) in left.iter_mut().enumerate() {
                         let t = TAU * (block * 256 + i) as f64 / rate;
                         *x = 0.75 * (73. * t).sin() + 0.15 * (997. * t).cos();
@@ -29,7 +34,7 @@ fn check_release(d: &Metadata, initial_controls: &[f32], released: &[f32], limit
                 for sample in left.into_iter().chain(right) {
                     assert!(sample.is_finite());
                     peak = peak.max(sample.abs());
-                    if block >= 80 {
+                    if block >= blocks(80) {
                         residual = residual.max(sample.abs());
                     }
                 }
@@ -95,4 +100,50 @@ fn closing_fathom_five_inputs_clears_the_accumulator_and_output_filters() {
         fx.process(44_100., &[0., 0., 1., 1.], &mut left, &mut right);
     }
     assert!(left.into_iter().chain(right).all(|x| x == 0.));
+}
+
+#[test]
+fn a_hard_stop_cannot_add_an_octave_divider_crossing() {
+    let mut fx = load(find("FathomFive"));
+    for rate in [44100, 48000, 88200, 96000, 176400, 192000] {
+        for render in [
+            airwindows_host::Vst3::process,
+            airwindows_host::Vst3::process_f32,
+        ] {
+            fx.reset();
+            let end = rate / 5;
+            let mut left: Vec<_> = (0..rate / 2)
+                .map(|i| {
+                    let t = TAU * i as f64 / rate as f64;
+                    if i < end {
+                        0.75 * (73. * t).sin() + 0.15 * (997. * t).cos()
+                    } else {
+                        0.
+                    }
+                })
+                .collect();
+            let mut right = left.clone();
+            for (l, r) in left.chunks_mut(257).zip(right.chunks_mut(257)) {
+                render(&mut fx, rate as f64, &[1., 1., 0., 1.], l, r);
+            }
+            let start = end + fx.latency() as usize;
+            for (ms, target, tolerance) in [
+                (0, 0.3877, 0.005),
+                (64, 0.1194, 0.003),
+                (120, 0.000022, 0.000011),
+                (180, 0., 1e-6),
+            ] {
+                let from = start + rate * ms / 1000;
+                let peak = left[from..from + rate / 100]
+                    .iter()
+                    .copied()
+                    .map(f64::abs)
+                    .fold(0., f64::max);
+                assert!(
+                    (peak - target).abs() < tolerance,
+                    "{rate} Hz, {ms} ms, {peak}"
+                );
+            }
+        }
+    }
 }

@@ -45,8 +45,7 @@ pub struct Parallel<T> {
     source: Analysis,
     dry: [Frame; HOST],
     settings: [Option<T>; HOST / 2],
-    wet: [Frame; WET],
-    tick: usize,
+    wet: Synthesis,
     initial: Option<T>,
 }
 
@@ -56,8 +55,7 @@ impl<T: Copy> Default for Parallel<T> {
             source: Analysis::default(),
             dry: [[0.; 2]; HOST],
             settings: [None; HOST / 2],
-            wet: [[0.; 2]; WET],
-            tick: 0,
+            wet: Synthesis::default(),
             initial: None,
         }
     }
@@ -66,27 +64,29 @@ impl<T: Copy> Default for Parallel<T> {
 // The dry, wet and control histories only belong to the parallel path.
 // Detector-only processors reuse the input clock and coefficient tables.
 #[derive(Debug)]
-struct Analysis {
+struct Analysis<const N: usize = HOST> {
     kernel: &'static [f64],
     tables: &'static [Bank],
     table: Option<&'static Bank>,
-    input: [Frame; HOST],
+    input: [Frame; N],
     host: usize,
     rate: f64,
     delay: usize,
+    wait: usize,
     phase: f64,
 }
 
-impl Default for Analysis {
+impl<const N: usize> Default for Analysis<N> {
     fn default() -> Self {
         Self {
             kernel: window(),
             tables: Bank::shared(),
             table: None,
-            input: [[0.; 2]; HOST],
+            input: [[0.; 2]; N],
             host: 0,
             rate: 0.,
             delay: 0,
+            wait: 0,
             phase: 0.,
         }
     }
@@ -173,7 +173,7 @@ fn interpolate<const N: usize>(
     sum.map(|v| v / weight)
 }
 
-impl Analysis {
+impl<const N: usize> Analysis<N> {
     fn configure(&mut self, rate: f64) {
         if self.rate != 0. {
             self.input.fill([0.; 2]);
@@ -185,6 +185,22 @@ impl Analysis {
     }
 
     #[inline]
+    fn tick(&mut self) -> bool {
+        if self.wait > 0 {
+            self.wait -= 1;
+            return false;
+        }
+        self.phase += WetClock::BASE;
+        if self.phase < self.rate {
+            return false;
+        }
+        self.phase -= self.rate;
+        true
+    }
+}
+
+impl Analysis {
+    #[inline]
     fn record(&mut self, input: Frame) {
         self.host = (self.host + 1) & (HOST - 1);
         self.input[self.host] = input;
@@ -192,13 +208,9 @@ impl Analysis {
 
     #[inline]
     fn sample(&mut self) -> Option<Frame> {
-        self.phase += WetClock::BASE;
-        if self.phase < self.rate {
-            return None;
-        }
-        self.phase -= self.rate;
-        Some(self.downsample())
+        self.tick().then(|| self.downsample())
     }
+
     fn downsample(&self) -> Frame {
         let taps = self.delay * 2 + 2;
         if let Some(table) = self.table {
@@ -227,7 +239,6 @@ impl Analysis {
 #[derive(Debug, Default)]
 pub struct Detector {
     source: Analysis,
-    wait: usize,
 }
 
 impl Detector {
@@ -236,16 +247,12 @@ impl Detector {
         let source = &mut self.source;
         if rate != source.rate {
             source.configure(rate);
-            self.wait = source.delay;
+            source.wait = source.delay;
         }
         if source.delay == 0 {
             return Some(input);
         }
         source.record(input);
-        if self.wait > 0 {
-            self.wait -= 1;
-            return None;
-        }
         source.sample()
     }
 
@@ -254,7 +261,7 @@ impl Detector {
         if self.source.delay == 0 {
             return now;
         }
-        if self.wait != 0 {
+        if self.source.wait != 0 {
             return before;
         }
         before + (now - before) * (self.source.phase / self.source.rate)
@@ -267,12 +274,21 @@ impl<T: Copy> Parallel<T> {
             return;
         }
         if self.source.rate != 0. {
-            self.wet.fill([0.; 2]);
+            self.wet = Synthesis::default();
             self.dry.fill([0.; 2]);
             self.settings.fill(None);
             self.initial = None;
         }
         self.source.configure(rate);
+    }
+
+    /// Count the first design sample at t=0. A fractional pre-roll
+    /// changes the polarity of a divider or consumes a random draw.
+    pub fn start_at_zero(&mut self, rate: f64) {
+        if rate != self.source.rate {
+            self.configure(rate);
+            self.source.wait = self.source.delay;
+        }
     }
 
     /// The center of the input window selects the controls. An edit on
@@ -296,34 +312,98 @@ impl<T: Copy> Parallel<T> {
 
     #[inline]
     pub fn push(&mut self, frame: Frame) {
-        self.tick = (self.tick + 1) & (WET - 1);
-        self.wet[self.tick] = frame;
+        self.wet.push(frame);
+    }
+
+    /// Is the original input silent at the center of this tick?
+    /// Use only for zero-crossing logic. The filtered signal can still
+    /// contain legitimate energy from a nearby impulse on that channel.
+    #[inline]
+    pub fn silent_at_tick(&self) -> [bool; 2] {
+        let s = &self.source;
+        if s.delay == 0 {
+            return [false; 2];
+        }
+        let age = s.delay + usize::from(s.phase > 0.);
+        let i = s.host.wrapping_sub(age) & (HOST - 1);
+        std::array::from_fn(|ch| s.input[i][ch] == 0. && s.input[(i + 1) & (HOST - 1)][ch] == 0.)
     }
 
     /// Return the aligned wet and dry pair on each host frame.
     #[inline]
     pub fn frame(&self) -> (Frame, Frame) {
         let dry = self.dry[self.source.host.wrapping_sub(self.source.delay * 2) & (HOST - 1)];
-        let wet = if self.source.delay == 0 {
-            self.wet[self.tick]
-        } else if let Some(table) = self.source.table {
+        (self.wet.frame(&self.source), dry)
+    }
+}
+
+#[derive(Debug)]
+struct Synthesis {
+    frames: [Frame; WET],
+    tick: usize,
+}
+
+impl Default for Synthesis {
+    fn default() -> Self {
+        Self {
+            frames: [[0.; 2]; WET],
+            tick: 0,
+        }
+    }
+}
+
+impl Synthesis {
+    #[inline]
+    fn push(&mut self, frame: Frame) {
+        self.tick = (self.tick + 1) & (WET - 1);
+        self.frames[self.tick] = frame;
+    }
+
+    #[inline]
+    fn frame<const N: usize>(&self, clock: &Analysis<N>) -> Frame {
+        if clock.delay == 0 {
+            self.frames[self.tick]
+        } else if let Some(table) = clock.table {
             let taps = 2 * RADIUS + 2;
-            let start = self.source.phase as usize / table.unit * taps;
+            let start = clock.phase as usize / table.unit * taps;
             interpolate(
-                &self.wet,
+                &self.frames,
                 self.tick,
                 table.up[start..start + taps].iter().copied(),
             )
         } else {
-            let center =
-                (self.source.delay as f64 * WetClock::BASE - self.source.phase) / self.source.rate;
+            let center = (clock.delay as f64 * WetClock::BASE - clock.phase) / clock.rate;
             interpolate(
-                &self.wet,
+                &self.frames,
                 self.tick,
-                (0..2 * RADIUS + 2).map(|i| coefficient(self.source.kernel, i as f64 - center)),
+                (0..2 * RADIUS + 2).map(|i| coefficient(clock.kernel, i as f64 - center)),
             )
-        };
-        (wet, dry)
+        }
+    }
+}
+
+/// An independent generator has no input to resample and no dry path
+/// to delay. Retain only the 44.1 kHz output window and clock.
+#[derive(Debug, Default)]
+pub struct Generator {
+    clock: Analysis<0>,
+    output: Synthesis,
+}
+
+impl Generator {
+    #[inline]
+    pub fn render(&mut self, rate: f64, generate: impl FnOnce() -> Frame) -> Frame {
+        if rate != self.clock.rate {
+            self.clock.configure(rate);
+            self.output = Synthesis::default();
+        }
+        if self.clock.delay == 0 {
+            return generate();
+        }
+        if self.clock.tick() {
+            self.output.push(generate());
+        }
+        self.output.frame(&self.clock)
     }
 }
 

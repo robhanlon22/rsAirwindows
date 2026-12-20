@@ -1035,3 +1035,75 @@ fn nonlinear_x_filters_align_unmodified_dry_audio_with_the_feedback_path() {
         }
     }
 }
+
+#[test]
+fn bass_dividers_and_noise_sequences_keep_their_rate_and_level() {
+    let checks = [
+        ("BassAmp", 12.607, 0.09),
+        ("BassKit", 3.6833, 0.021),
+        ("FathomFive", 8.2876, 0.012),
+        ("DubCenter", 7.4101, 0.012),
+        ("DubSub", 7.5376, 0.012),
+        ("Texturize", -7.4204, 0.004),
+        ("TexturizeMS", -1.3366, 0.004),
+        ("DarkNoise", 3.7532, 0.1),
+    ];
+    for (name, level, tol) in checks {
+        check_response(name, &rate_controls(name), level, tol);
+    }
+    // A change of just one hertz used to change the number of
+    // random draws or flip the polarity of the subharmonic.
+    compare_neighbors(
+        &checks.map(|x| x.0),
+        &[88200, 132300, 176400, 192000],
+        0.012,
+    );
+    for (name, level) in [
+        ("DubSub", -3.3258),
+        ("DubCenter", -2.9686),
+        ("FathomFive", -5.3574),
+    ] {
+        let mut controls = vec![0.32; find(name).params.len()];
+        *controls.last_mut().unwrap() = 1.;
+        check_response(name, &controls, level, 0.02);
+    }
+}
+
+#[test]
+fn bass_and_texture_keep_full_bandwidth_on_the_direct_signal() {
+    for (name, controls) in [
+        ("DubSub", &[0.; 10][..]),
+        ("DubCenter", &[0.; 10]),
+        ("BassKit", &[0.5; 4]),
+        ("FathomFive", &[0.; 4]),
+        ("Texturize", &[0.; 3]),
+        ("TexturizeMS", &[0.; 6]),
+        ("DarkNoise", &[0.; 4]),
+    ] {
+        let mut fx = load(find(name));
+        for rate in [44100usize, 48000, 95999, 192000] {
+            for render in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                let mut l = [0.; 512];
+                let mut r = l;
+                l[15] = 0.75;
+                r[124] = -0.5;
+                let lag = if name == "DarkNoise" || rate == 44100 {
+                    0
+                } else {
+                    2 * (24 * rate).div_ceil(44100usize)
+                };
+                for (a, b) in l.chunks_mut(33).zip(r.chunks_mut(33)) {
+                    render(&mut fx, rate as f64, controls, a, b);
+                }
+                assert_eq!(fx.latency() as usize, lag, "{name} at {rate}");
+                for (ch, k, gain) in [(&l, 15, 0.75), (&r, 124, -0.5)] {
+                    for (i, x) in ch.iter().enumerate() {
+                        let want = if i == k + lag { gain } else { 0. };
+                        assert!((x - want).abs() < 1e-6, "{name} at {rate}, {i}: {x}");
+                    }
+                }
+            }
+        }
+    }
+}

@@ -224,6 +224,8 @@ fn feedback(name: &str) -> &'static [Edit] {
         if (vibDepth < 2.*std::numeric_limits<double>::min()) vibDepth=0.;",
         )],
         "FathomFive" => &[
+            ("if (inputSampleL > 0)", "if (silentDivider[0] || inputSampleL > 0)"),
+            ("if (inputSampleR > 0)", "if (silentDivider[1] || inputSampleR > 0)"),
             (
                 "if (iirSampleLA > 0) iirSampleLA -= dcblock;\n\t\telse iirSampleLA += dcblock;",
                 "iirSampleLA -= fmax(-dcblock, fmin(dcblock, iirSampleLA * 0.5));",

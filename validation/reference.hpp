@@ -389,6 +389,7 @@ struct ParallelCorrection {
     Settings controls{};
     double rate, phase = 0.;
     int half;
+    int origin = 0;
 
     explicit ParallelCorrection(double r) : rate(r), half(r <= 44100. ? 0 : int(ceil(24.*r/44100.))) {}
     static double weight(double x) {
@@ -425,7 +426,7 @@ struct ParallelCorrection {
         input.push_back({l,r});
         settings.push_back(current);
         dry.push_back(direct);
-        phase = n*44100.-wet.size()*rate;
+        phase = (n-origin)*44100.-wet.size()*rate;
         if(half && phase<0.) return false;
         controls=settings[std::max(0,n-half-int(phase>0.))];
         if(half) {
@@ -436,7 +437,7 @@ struct ParallelCorrection {
     }
     void output(double &l,double &r,double &dl,double &dr) {
         const int n=int(dry.size())-1;
-        phase=n*44100.-(int(wet.size())-1)*rate;
+        phase=(n-origin)*44100.-(int(wet.size())-1)*rate;
         Frame direct=n>=2*half ? dry[n-2*half] : Frame{};
         auto result=half ? at(wet,50,1.,(half*44100.-phase)/rate) : wet.back();
         l=result[0]; r=result[1]; dl=direct[0]; dr=direct[1];
@@ -831,21 +832,73 @@ std::string referenceHeader(const char *name, bool upstream) {
     return std::string("AWREF1 ") + mode + (upstream ? " upstream " : " corrected ") + name + "\n";
 }
 
-// Replay the original driven filter on the sample grid for which
-// its nonlinear feedback was calibrated. Keep the entire dry history.
-struct DrivenClock : ParallelCorrection<4> {
-    using ParallelCorrection::ParallelCorrection;
-    template<class T, class S> void sample(T &fx, S **src, S **dst) {
+inline bool silentDivider[2]{};
+
+// Replay a sample-clocked kernel with complete input and output histories.
+// Sampling at t=0 avoids shifting the divider phase or the noise sequence.
+struct DesignClock : ParallelCorrection<10> {
+    std::string_view effect;
+    DesignClock(double r,std::string_view name) : ParallelCorrection(r), effect(name) { origin=half; }
+
+    static bool applies(std::string_view name) {
+        return name=="XLowpass" || name=="XHighpass" || name=="XBandpass" ||
+            name=="BassKit" || name=="FathomFive" || name=="BassAmp" ||
+            name=="DubSub" || name=="DubCenter" || name=="DarkNoise" ||
+            name=="Texturize" || name=="TexturizeMS";
+    }
+
+    Frame direct(double l,double r,const Settings &p) const {
+        double dry = 1.-p[3];
+        if (effect=="DubSub" || effect=="DubCenter") dry=1.-p[9];
+        if (effect=="BassKit") dry=1.;
+        if (effect=="BassAmp") dry=p[1];
+        if (effect=="FathomFive") dry=fmin(1.,2.-2.*p[3]);
+        if (effect=="Texturize") dry=1.-pow(p[2],5.);
+        if (effect=="TexturizeMS") {
+            double m=(l+r)*(1.-pow(p[2],5.));
+            double s=(l-r)*(1.-pow(p[5],5.));
+            return {(m+s)/2.,(m-s)/2.};
+        }
+        return {l*dry,r*dry};
+    }
+
+    template<class T, class S, size_t N>
+    void sample(T &fx, S **src, S **dst,const std::array<float,N> &current) {
+        static_assert(N<=10);
         double l = *src[0], r = *src[1];
         Settings p{};
-        for (int j=0; j<4; ++j) p[j] = fx.getParameter(j);
-        if (capture(l,r,{l*(1.-p[3]),r*(1.-p[3])},p)) {
-            for(int j=0;j<3;++j) fx.setParameter(j, float(controls[j]));
-            fx.setParameter(3, 1.f);
+        std::copy(current.begin(), current.end(),p.begin());
+        if (effect=="DarkNoise") {
+            // Independent synthesis. The host signal does not pass
+            // through a downsampler or a compensation delay.
+            const int n=int(input.size());
+            input.push_back({l,r});
+            if (n*44100. >= wet.size()*rate) {
+                for(int j=0;j<3;++j) fx.setParameter(j,float(p[j]));
+                fx.setParameter(3,1.f);
+                double a,b;
+                double *x[2]={&l,&r},*y[2]={&a,&b};
+                fx.processDoubleReplacing(x,y,1);
+                wet.push_back({a,b});
+            }
+            phase=n*44100.-(int(wet.size())-1)*rate;
+            auto result=at(wet,50,1.,(half*44100.-phase)/rate);
+            *dst[0]=S(l*(1.-p[3])+result[0]*p[3]);
+            *dst[1]=S(r*(1.-p[3])+result[1]*p[3]);
+            return;
+        }
+        if (capture(l,r,direct(l,r,p),p)) {
+            for(size_t j=0;j<N;++j) fx.setParameter(j, float(controls[j]));
+            if (effect=="FathomFive") {
+                int center=int(input.size())-1-half-int(phase>0.);
+                for(int j=0;j<2;++j)
+                    silentDivider[j]=input[center][j]==0. && input[center+1][j]==0.;
+            }
+            const auto clean=direct(l,r,controls);
             double a, b;
             double *x[2] = {&l,&r}, *y[2] = {&a,&b};
             fx.processDoubleReplacing(x,y,1);
-            wet.push_back({a*controls[3],b*controls[3]});
+            wet.push_back({a-clean[0],b-clean[1]});
         }
         double dl,dr;
         output(l,r,dl,dr);
@@ -884,12 +937,11 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
     plugin->sampleRate = rate;
     if (upstream) mask = 0;
     const std::string_view effect(name);
-    const bool design = !upstream && rate > 44100 &&
-        (effect=="XLowpass" || effect=="XBandpass" || effect=="XHighpass");
+    const bool design = !upstream && rate > 44100 && DesignClock::applies(effect);
     const bool driven = mask && (effect=="XLowpass" || effect=="XBandpass" ||
         effect=="XHighpass" || effect=="XNotch" || effect=="ZLowpass" ||
         effect=="ZBandpass" || effect=="ZHighpass" || effect=="ZNotch");
-    DrivenClock clock(rate);
+    DesignClock clock(rate,effect);
     if (design) plugin->sampleRate=44100;
     std::array<GainRamp, count> ramps{};
     std::array<float, count> targets{};
@@ -917,7 +969,7 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
         auto process = [&](auto src, auto dst, auto run) {
             // A parameterless processor need not even declare setParameter.
             if constexpr (count > 0) {
-                if (mask) {
+                if (mask || design) {
                     using Sample = std::remove_pointer_t<std::remove_pointer_t<decltype(src)>>;
                     if constexpr (count==5) {
                         if ((effect=="XRegion" || effect=="ZRegion") &&
@@ -933,22 +985,25 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
                         }
                     }
                     for (uint32_t i = 0; i < frames; ++i) {
+                        auto current=targets;
                         for (uint32_t j = 0; j < count; ++j) {
-                            if (mask & (uint64_t(1) << j))
-                                plugin->setParameter(j, float(ramps[j].follow(targets[j], 2 * int(rate * 0.001))));
+                            if (mask & (uint64_t(1) << j)) {
+                                current[j]=float(ramps[j].follow(targets[j], 2 * int(rate * 0.001)));
+                                if (!design) plugin->setParameter(j,current[j]);
+                            }
                         }
                         Sample *a[] = {src[0] + i, src[1] + i};
                         Sample *b[] = {dst[0] + i, dst[1] + i};
-                        if constexpr (count==4 && !isAudioUnit<T>) {
+                        if constexpr ((count==3 || count==4 || count==6 || count==10) && !isAudioUnit<T>) {
                             if (design) {
-                                clock.sample(*plugin,a,b);
+                                clock.sample(*plugin,a,b,current);
                                 continue;
                             }
                         }
                         run(a, b, 1);
                     }
                     for (uint32_t j = 0; j < count; ++j)
-                        if (mask & (uint64_t(1) << j)) plugin->setParameter(j, targets[j]);
+                        if (design || (mask & (uint64_t(1) << j))) plugin->setParameter(j, targets[j]);
                     return;
                 }
             }

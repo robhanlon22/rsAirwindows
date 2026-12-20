@@ -156,6 +156,8 @@ impl Smoother {
 
 #[derive(Debug, Default)]
 struct State {
+    generator: airwindows_dsp::resample::Generator,
+    seeds: noise::Stereo,
     reservoir: Reservoir,
     smoother: Smoother,
     noise: noise::Stereo,
@@ -163,6 +165,8 @@ struct State {
 
 impl Kernel<4> for State {
     fn reset(&mut self) {
+        self.generator = Default::default();
+        self.seeds = Default::default();
         self.reservoir.reset();
         self.smoother = Default::default();
         self.noise = Default::default();
@@ -170,7 +174,7 @@ impl Kernel<4> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
@@ -178,10 +182,13 @@ impl Kernel<4> for State {
         let settings = Settings::new(params);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let raw = self
-                .reservoir
-                .draw([self.noise.left, self.noise.right], &settings);
-            let filtered = self.smoother.process(raw, &settings);
+            let filtered = self.generator.render(rate, || {
+                let raw = self
+                    .reservoir
+                    .draw([self.seeds.left, self.seeds.right], &settings);
+                self.seeds.advance();
+                self.smoother.process(raw, &settings)
+            });
             [*l, *r] = self
                 .noise
                 .output(math::mix(dry, filtered, settings.wet), precision);
