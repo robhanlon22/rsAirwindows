@@ -126,6 +126,91 @@ impl History {
     }
 }
 
+const MIDPOINT_DELAY: usize = SLEW[0].center / 2;
+
+/// Resolve a crossing on either side of a short treble peak. Above
+/// twice the 44.1 kHz design rate the host supplies that spacing.
+pub fn midpoint_latency(rate: f64) -> u32 {
+    if rate < 88200. {
+        MIDPOINT_DELAY as u32
+    } else {
+        0
+    }
+}
+
+/// Feed the prior midpoint and the actual sample to a slope follower.
+/// Take its endpoint directly. Another filter after the follower would
+/// both change the step bound and smear transients it passed unchanged.
+#[derive(Debug)]
+pub struct Midpoints<T, const N: usize> {
+    inner: T,
+    input: [History; 2],
+    controls: [[f32; N]; MIDPOINT_DELAY],
+    ready: bool,
+    index: usize,
+}
+
+impl<T: Default, const N: usize> Default for Midpoints<T, N> {
+    fn default() -> Self {
+        Self {
+            inner: T::default(),
+            input: Default::default(),
+            controls: [[0.; N]; MIDPOINT_DELAY],
+            ready: false,
+            index: 0,
+        }
+    }
+}
+
+impl<T: crate::Kernel<N>, const N: usize> crate::Kernel<N> for Midpoints<T, N> {
+    fn reset(&mut self) {
+        self.inner.reset();
+        self.input = Default::default();
+        self.ready = false;
+        self.index = 0;
+    }
+    fn render(
+        &mut self,
+        precision: crate::Precision,
+        rate: f64,
+        params: &[f32; N],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        if midpoint_latency(rate) == 0 {
+            self.inner.render(precision, rate, params, left, right);
+            return;
+        }
+        if !self.ready {
+            self.controls.fill(*params);
+            self.ready = true;
+        }
+        for (l, r) in left.iter_mut().zip(right) {
+            let mut pair = |ch: usize, value: f64| {
+                let history = &mut self.input[ch];
+                history.push(value);
+                [
+                    history.interpolate(SLEW[0].weights),
+                    history.tap(MIDPOINT_DELAY),
+                ]
+            };
+            let mut a = pair(0, *l);
+            let mut b = pair(1, *r);
+            let settings = std::mem::replace(&mut self.controls[self.index], *params);
+            self.index = (self.index + 1) % MIDPOINT_DELAY;
+            self.inner.render(
+                crate::Precision::Double,
+                2. * rate,
+                &settings,
+                &mut a,
+                &mut b,
+            );
+            *l = a[1];
+            *r = b[1];
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Stage {
     input: History,

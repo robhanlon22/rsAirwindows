@@ -1,6 +1,6 @@
 //! Physical tuning for channel strips and multiband predictors.
 use super::replace;
-use std::{fmt::Write as _, io};
+use std::io;
 
 pub(super) fn applies(name: &str) -> bool {
     matches!(
@@ -31,7 +31,16 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     if matches!(name, "Air3" | "Air4" | "Stonefire") {
         air(name, source)?;
     }
-    if matches!(name, "Stonefire" | "StoneFireComp") {
+    if name == "Stonefire" {
+        replace(
+            name,
+            source,
+            "interpolate ? (double)sampleFrames/inFramesToProcess : 0.0",
+            1,
+            "0.0",
+        )?;
+    }
+    if name == "StoneFireComp" {
         split(name, source)?;
     }
     if matches!(name, "AtmosphereChannel" | "AtmosphereBuss") {
@@ -74,120 +83,80 @@ fn air(name: &str, source: &mut String) -> io::Result<()> {
     replace(name, source, "3.0+sqrt(overallscale)", 1, "4.0")?;
     replace(name, source, "0.3*sqrt(overallscale)", 4, "0.3")?;
     replace(name, source, "0.017*overallscale", 2, "0.017")?;
-    // Interpolate the C++ predictor's existing registers at their original ages.
-    let history = r"
-        struct PredictorHistory {
-            std::vector<std::array<double,3>> states;
-            double read(double scale,int periods,int column) const {
-                const double t=scale*periods-1.;
-                const int start=std::max(0,int(t)-3);
-                const double omega=M_PI*(5120./44100.)/scale;
-                double result=0.;
-                for(int i=0;i<7 && i+start<int(states.size());++i) {
-                    double weight=1.;
-                    for(int j=0;j<7;++j) if(i!=j)
-                        weight*=sin((t-start-j)*omega)/sin((i-j)*omega);
-                    result+=states[states.size()-1-start-i][column]*weight;
-                }
-                return result;
-            }
-        };
-        static PredictorHistory historyL, historyR;
-    ";
-    for ch in ['L', 'R'] {
-        let marker = format!("air[pvS{ch}4] =");
-        let mut update = if ch == 'L' {
-            history.to_owned()
-        } else {
-            String::new()
-        };
-        for i in 1..=4 {
-            writeln!(
-                update,
-                "air[pvA{ch}{i}]=history{ch}.read(overallscale,{i},0);"
-            )
-            .expect("write to String");
-        }
-        write!(
-            update,
-            "air[gainA{ch}]=std::clamp(history{ch}.read(overallscale,1,1),0.,0.3);
-            air[gndavg{ch}]=history{ch}.read(overallscale,1,2);\n{marker}"
-        )
-        .expect("write to String");
-        replace(name, source, &marker, 1, &update)?;
-        let ground = if name == "Stonefire" {
-            format!("mid{ch}")
-        } else {
-            "gnd".to_owned()
-        };
-        let store = format!("air[gndavg{ch}] = {ground};");
-        replace(
-            name,
-            source,
-            &store,
-            1,
-            &format!(
-                "{store} history{ch}.states.push_back({{air[pvA{ch}1],air[gainA{ch}],air[gndavg{ch}]}});"
-            ),
-        )?;
-    }
     Ok(())
 }
 
 fn split(name: &str, source: &mut String) -> io::Result<()> {
-    let finish = if name == "Stonefire" {
-        replace(
-            name,
-            source,
-            "interpolate ? (double)sampleFrames/inFramesToProcess : 0.0",
-            1,
-            "0.0",
-        )?;
-        r"
-            split.wet.push_back({bassL,bassR});
-        }
-        double bassL,bassR;
-        split.output(bassL,bassR,midL,midR);
-        static std::vector<std::array<double,2>> original;
-        original.push_back({drySampleL,drySampleR});
-        const int n=int(original.size())-1-2*split.half;
-        trebleL=(n<0 ? 0. : original[n][0])-midL;
-        trebleR=(n<0 ? 0. : original[n][1])-midR;
-        midL-=bassL;midR-=bassR;
-        "
-    } else {
-        replace(name, source, "*overallscale);", 4, ");")?;
-        replace(
-            name,
-            source,
-            "double kalman = 1.0-(pow(I,2)/overallscale);",
-            1,
-            r"
-        if(overallscale!=1.)for(double* w:{&compFAttack,&compFRelease,&compSAttack,&compSRelease}) *w=-expm1(log1p(-*w)/overallscale);
-        double kalman=1.-pow(I,2);
-        ",
-        )?;
-        r"
-            split.wet.push_back({stoneL,stoneR});
-        }
-        double fireL,fireR,stoneL,stoneR;
-        split.output(stoneL,stoneR,fireL,fireR);
-        fireL-=stoneL;fireR-=stoneR;
-        "
-    };
+    replace(name, source, "*overallscale);", 4, ");")?;
+    replace(
+        name,
+        source,
+        "double kalman = 1.0-(pow(I,2)/overallscale);",
+        1,
+        "double kalman=1.-pow(I,2);",
+    )?;
     replace(
         name,
         source,
         "//begin KalmanL",
         1,
         r"
-        static ParallelCorrection<1> split(getSampleRate());
+        static ParallelCorrection<12> split(getSampleRate());
+        static std::vector<std::array<double,2>> gains;
         split.origin=split.half;
-        if(split.capture(inputSampleL,inputSampleR,{inputSampleL,inputSampleR},{kalman})){
-            const double kalman=split.controls[0];
-    ",
+        if(split.capture(inputSampleL,inputSampleR,{inputSampleL,inputSampleR},
+             {compFThresh,compFAttack,compFRelease,fireGain,firePad,
+              compSThresh,compSAttack,compSRelease,stoneGain,stonePad,kalman,compRatio})) {
+            const auto [compFThresh,compFAttack,compFRelease,fireGain,firePad,
+                        compSThresh,compSAttack,compSRelease,stoneGain,stonePad,kalman,compRatio] = split.controls;
+        ",
     )?;
-    replace(name, source, "//end KalmanR", 1, finish)
+    replace(
+        name,
+        source,
+        "//end KalmanR",
+        1,
+        "const double bassL=stoneL, bassR=stoneR;",
+    )?;
+    for ch in ['L', 'R'] {
+        let expression = format!("(((1.0-compRatio)*firePad)+(fireComp{ch}*compRatio*fireGain))");
+        replace(
+            name,
+            source,
+            &format!("fire{ch} *= {expression};"),
+            1,
+            &format!("const double gain{ch}={expression}; fire{ch} *= gain{ch};"),
+        )?;
+    }
+    let marker = "inputSampleR = stoneR+fireR;";
+    // Derive the envelope position independently from absolute frame
+    // counts, with full histories in the reference process.
+    replace(
+        name,
+        source,
+        marker,
+        1,
+        &format!(
+            "{marker}{}",
+            r"
+            gains.push_back({gainL,gainR});
+            split.wet.push_back({stoneL-bassL*gainL,stoneR-bassR*gainR});
+        }
+        if(split.half) {
+            double dl,dr;
+            split.output(inputSampleL,inputSampleR,dl,dr);
+            int frame=int(split.dry.size())-1-2*split.half;
+            if(frame>=0) {
+                double t=frame*44100./getSampleRate();
+                int j=int(t);
+                double f=t-j;
+                inputSampleL+=dl*(gains[j][0]*(1.-f)+gains[j+1][0]*f);
+                inputSampleR+=dr*(gains[j][1]*(1.-f)+gains[j+1][1]*f);
+            }
+        }
+    "
+        ),
+    )
 }
 
 fn side(name: &str, source: &mut String) -> io::Result<()> {

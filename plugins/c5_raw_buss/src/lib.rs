@@ -5,7 +5,11 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, console, noise};
 
-airwindows_dsp::plugin!(stereo,airwindows_dsp::ramp::Continuous<State,1>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<console::channel::Raw<State>, 1>,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct State {

@@ -26,12 +26,81 @@ impl crate::resample::Direct<3> for Through {
         Self::scaled(input, p[2])
     }
 }
-impl crate::resample::Direct<1> for Through {
-    fn direct(input: [f64; 2], p: &[f32; 1]) -> [f64; 2] {
-        Self::scaled(input, p[0])
+pub type Clocked<T, const N: usize> = crate::resample::Calibrated<T, N, Through>;
+
+/// Console5 integrates the negative input difference. The C5Raw
+/// control sets centering alone, leaving the through level unchanged.
+#[derive(Debug, Default)]
+pub struct Inverting;
+impl crate::resample::Direct<1> for Inverting {
+    fn direct(input: [f64; 2], _: &[f32; 1]) -> [f64; 2] {
+        Through::scaled(input, -1.)
     }
 }
-pub type Clocked<T, const N: usize> = crate::resample::Calibrated<T, N, Through>;
+pub type Raw<T> = crate::resample::Calibrated<T, 1, Inverting>;
+
+/// A calibrated channel with the original 350-sample fader.
+pub trait Strip: Default + Send {
+    const POLARITY: f64;
+    fn process(&mut self, input: [f64; 2]) -> [f64; 2];
+}
+
+/// Chase the fader once at the host rate. Applying the unsmoothed
+/// target to the full-bandwidth branch would let steps through above
+/// the crossover, even with a smoothed gain inside the effect.
+#[derive(Debug, Default)]
+pub struct Fader<T> {
+    channel: T,
+    noise: crate::noise::Stereo,
+    gain: super::Chase,
+    converter: crate::resample::Parallel<f64>,
+}
+
+impl<T: Strip> Fader<T> {
+    fn through(input: [f64; 2], gain: f64) -> [f64; 2] {
+        input.map(|x| crate::clip::soft_limit(x, 4.) * (T::POLARITY * gain))
+    }
+
+    fn tick(&mut self, [l, r]: [f64; 2], gain: f64, precision: crate::Precision) -> [f64; 2] {
+        let input = self.noise.input(l, r);
+        let output = self.channel.process(input.map(|x| x * gain));
+        self.noise.output(output, precision)
+    }
+}
+
+impl<T: Strip> crate::Kernel<1> for Fader<T> {
+    fn render(
+        &mut self,
+        precision: crate::Precision,
+        rate: f64,
+        params: &[f32; 1],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        self.gain.set_at(f64::from(params[0]), rate, 44100.);
+        self.converter.start_at_zero(rate);
+        for (l, r) in left.iter_mut().zip(right) {
+            let gain = self.gain.advance();
+            let input = [*l, *r];
+            if rate == 44100. {
+                [*l, *r] = self.tick(input, gain, precision);
+                continue;
+            }
+            if let Some((frame, trim)) =
+                self.converter
+                    .capture(input, Self::through(input, gain), gain)
+            {
+                let output = self.tick(frame, trim, crate::Precision::Double);
+                let direct = Self::through(frame, trim);
+                self.converter
+                    .push([output[0] - direct[0], output[1] - direct[1]]);
+            }
+            let (wet, dry) = self.converter.frame();
+            *l = wet[0] + dry[0];
+            *r = wet[1] + dry[1];
+        }
+    }
+}
 
 #[derive(Debug)]
 pub struct Model {

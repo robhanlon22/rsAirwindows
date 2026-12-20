@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, console::channel, delay::FractionalTap, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::oversampling::Midpoints<State,0>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
@@ -17,7 +17,7 @@ struct State {
 #[derive(Default)]
 struct Band {
     history: channel::Bass,
-    previous: f64,
+    limit: airwindows_dsp::slew::Follower,
 }
 
 impl Band {
@@ -32,8 +32,7 @@ impl Band {
         let high = self.history.process_at(tap, |state| {
             channel::highpass(x, state, offset.clamp(0., 1.) * amount)
         });
-        self.previous = channel::limit(high, self.previous, threshold);
-        self.previous
+        self.limit.advance(high, threshold)
     }
 }
 

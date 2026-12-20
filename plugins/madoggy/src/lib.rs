@@ -1,13 +1,13 @@
 //! Madoggy · Mackity drive with a selectable MS1202 line input.
 //! Only the nonlinear transfer runs at the higher sample rate. The input
-//! and output filters retain Mackity's original host-rate voicing.
+//! and output filters match Mackity's 44.1 kHz response at native rate.
 #![forbid(unsafe_code)]
 
 mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    console::{Lowpass, channel, mackity_gain, mackity_saturate},
+    console::{mackity::Bandwidth, mackity_gain, mackity_saturate},
     math,
     oversampling::{Oversampler, drive_latency},
     ramp::Smoother,
@@ -208,9 +208,8 @@ impl Automation {
 struct State {
     automation: Automation,
     channels: [Channel; 2],
-    pre: Lowpass,
-    post: Lowpass,
-    drive: channel::DriveMatch,
+    pre: Bandwidth,
+    post: Bandwidth,
     rate: f64,
     stages: usize,
 }
@@ -223,12 +222,7 @@ impl State {
             self.reset();
             self.rate = rate;
             self.stages = stages;
-            let cutoff = (19160.0 / rate).min(0.45);
-            let [pre, post] =
-                self.drive
-                    .tune(rate, 44_100., 19160., [0.431684981684982, 1.1582298]);
-            self.pre.tune(cutoff, pre);
-            self.post.tune(cutoff, post);
+            [self.pre, self.post] = Bandwidth::pair(rate);
             for channel in &mut self.channels {
                 channel.line.tune(rate, 0.001860867, LINE);
                 channel.insert.tune(rate, 0.000287496, INSERT);
@@ -245,16 +239,15 @@ impl State {
         } else {
             1.
         };
-        let driven = self.pre.filter_flushed(std::array::from_fn(|i| {
+        let driven = self.pre.filter(std::array::from_fn(|i| {
             self.channels[i].input(input[i], &branch, blend, bleed, hold) * gain
         }));
-        let driven = self.drive.before(driven);
         let shaped = std::array::from_fn(|i| {
             self.channels[i]
                 .drive
                 .process(self.stages, driven[i], |_, x| mackity_saturate(x))
         });
-        let shaped = self.post.filter_flushed(self.drive.after(shaped));
+        let shaped = self.post.filter(shaped);
         std::array::from_fn(|i| self.channels[i].output(shaped[i], output))
     }
 }
@@ -409,10 +402,45 @@ mod tests {
     }
 
     #[test]
+    fn both_input_circuits_hold_the_driven_high_band_at_each_quality() {
+        const HZ: f64 = 19_650.;
+        for stage in 0..4 {
+            for input in [0., 1.] {
+                let measure = |rate: f64| {
+                    // The final 20 ms spans 393 cycles at every rate.
+                    let len = rate as usize / 50;
+                    let phase = TAU * HZ / rate;
+                    let mut l: Vec<_> = (0..3 * len)
+                        .map(|i| 0.5 * (phase * i as f64).sin())
+                        .collect();
+                    let mut r = l.clone();
+                    let params = [0.27, 1., stage as f32 / 3., input];
+                    (DESCRIPTOR.create)().process(rate, &params, &mut l, &mut r);
+                    let (mut real, mut imag) = (0., 0.);
+                    for (i, sample) in l[2 * len..].iter().enumerate() {
+                        let (s, c) = (phase * i as f64).sin_cos();
+                        real += sample * c;
+                        imag += sample * s;
+                    }
+                    real.hypot(imag) / len as f64
+                };
+                let reference = measure(44100.);
+                for rate in [48000., 88200., 96000., 176400., 192000.] {
+                    let db = 20. * (measure(rate) / reference).log10();
+                    assert!(
+                        db.abs() < 0.12,
+                        "stage {stage} input {input} rate {rate} {db}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn oversampling_rejects_the_folded_fifth_and_seventh_harmonics() {
-        // The 48 kHz drive now sees the same pre-emphasis as the
-        // 44.1 kHz design. Preserve the rejection of both folded tones.
-        for (quality, expected) in [(0.0, [-32.72, -35.24]), (2.0 / 3.0, [-90.61, -85.06])] {
+        // Measured with the native pre/post pair. A changed drive phase
+        // changes alias levels even at the same fundamental gain.
+        for (quality, expected) in [(0.0, [-32.52, -35.23]), (2.0 / 3.0, [-89.28, -84.64])] {
             let mut signal = tone(7_000.0, 0.25);
             let mut silent = vec![0.0; signal.len()];
             (DESCRIPTOR.create)().process(

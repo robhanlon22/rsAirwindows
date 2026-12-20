@@ -19,6 +19,17 @@ impl Ramp {
         partial_end: false,
     };
 
+    /// Interpolate a pair of endpoints using an existing physical-time
+    /// envelope. Zero selects the target, one the initial value.
+    #[inline]
+    pub fn from_remaining(remaining: f64) -> Self {
+        debug_assert!((0.0..=1.0).contains(&remaining));
+        Self {
+            remaining,
+            ..Self::END
+        }
+    }
+
     /// Evaluate a precomputed difference (previous minus target).
     #[inline]
     pub(crate) fn at_delta(self, target: f64, difference: f64) -> f64 {

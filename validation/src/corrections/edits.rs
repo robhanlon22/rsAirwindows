@@ -942,7 +942,7 @@ fn quantization(name: &str) -> &'static [Edit] {
                 "else inputSampleL = quantB;",
                 r"else inputSampleL = quantB;
              if (float(fabs(*in1) * double(outScale)) >= 0.5f) idleL = 0;
-             else if (idleL < 2048) ++idleL;
+             else if (idleL < unsigned(2048.*slopeRate/44100.)) ++idleL;
              else {
                  for (float& x : lastSampleL) x = 0.f;
                  inputSampleL = 0.;
@@ -952,7 +952,7 @@ fn quantization(name: &str) -> &'static [Edit] {
                 "else inputSampleR = quantB;",
                 r"else inputSampleR = quantB;
              if (float(fabs(*in2) * double(outScale)) >= 0.5f) idleR = 0;
-             else if (idleR < 2048) ++idleR;
+             else if (idleR < unsigned(2048.*slopeRate/44100.)) ++idleR;
              else {
                  for (float& x : lastSampleR) x = 0.f;
                  inputSampleR = 0.;
@@ -1665,7 +1665,11 @@ fn levels(name: &str) -> &'static [Edit] {
             (
                 "inputSampleL *= scaleFactor;",
                 r"const double rawL = inputSampleL, rawR = inputSampleR;
-                const double previousL = lastSampleL, previousR = lastSampleR;
+                inputSampleL = tapL.push(rawL,getSampleRate());
+                inputSampleR = tapR.push(rawR,getSampleRate());
+                const double previousL = lastSampleL = tapL.center, previousR = lastSampleR = tapR.center;
+                lastSample2L = tapL.older;
+                lastSample2R = tapR.older;
                 auto scaled = [scaleFactor](double x) {
                     return x * scaleFactor + 0.381966011250105;
                 };

@@ -425,6 +425,25 @@ impl<T: Copy, const HZ: usize> Bridge<T, HZ> {
         self.wet.push(frame);
     }
 
+    /// Require a gap at least one design interval wide. Even an isolated
+    /// host impulse between design frames must reach a neighboring tick.
+    #[inline]
+    pub(super) fn silent_interval(&self) -> [bool; 2] {
+        let s = &self.source;
+        if s.delay == 0 {
+            return [false; 2];
+        }
+        // The center lies phase / HZ host samples behind the read head.
+        // Include its immediate neighbors even near a 1:1 conversion.
+        let span = (0.5 * s.rate).max(HZ as f64);
+        let before = ((span + s.phase) / HZ as f64) as usize;
+        let after = ((span - s.phase) / HZ as f64) as usize;
+        let start = s.host.wrapping_sub(s.delay + before) & (HOST - 1);
+        std::array::from_fn(|ch| {
+            (0..=before + after).all(|n| s.input[(start + n) & (HOST - 1)][ch] == 0.)
+        })
+    }
+
     /// Is the original input silent at the center of this tick?
     /// Use only for zero-crossing logic. The filtered signal can still
     /// contain legitimate energy from a nearby impulse on that channel.
@@ -452,6 +471,18 @@ impl<T: Copy, const HZ: usize> Bridge<T, HZ> {
     pub fn frame_with_lookahead<const FRAMES: usize>(&self) -> (Frame, Frame) {
         let (_, offset) = super::alignment::<HZ, FRAMES>(self.rate());
         (self.reconstruct(self.phase(), offset), self.direct())
+    }
+
+    /// Age in design frames of the gain applied to this delayed host
+    /// frame. Read after processing all design ticks for the input.
+    /// A slowly varying gain can use linear interpolation at this age
+    /// without band-limiting the signal it multiplies.
+    #[inline]
+    pub fn control_age(&self) -> f64 {
+        if self.source.delay == 0 {
+            return 0.;
+        }
+        (self.source.delay as f64 * HZ as f64 - self.source.phase) / self.source.rate
     }
 
     pub(super) fn indices(&self) -> (usize, usize) {
@@ -577,6 +608,28 @@ mod tests {
     use std::f64::consts::TAU;
 
     #[test]
+    fn gain_interpolation_tracks_the_delayed_input_on_fractional_clocks() {
+        for rate in [44100., 44101., 48000., 88200., 95999.5, 96000., 192000.] {
+            let mut bridge = Parallel::<()>::default();
+            bridge.start_at_zero(rate);
+            let delay = parallel_latency(rate) as usize;
+            let mut tick = -1.;
+            for i in 0..2048 {
+                if bridge.capture([0.; 2], [0.; 2], ()).is_some() {
+                    bridge.push([0.; 2]);
+                    tick += 1.;
+                }
+                let age = bridge.control_age();
+                assert!((0.0..25.0).contains(&age), "{rate}, {i}, {age}");
+                if i >= delay {
+                    let expected = (i - delay) as f64 * 44100. / rate;
+                    assert!((tick - age - expected).abs() < 1e-10, "{rate}, {i}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn concurrent_activation_publishes_one_table_and_reset_never_locks() {
         use std::sync::{
             Barrier,
@@ -661,6 +714,48 @@ mod tests {
         for host in [44100, 48000, 88200, 96000, 96001, 132300, 176400, 192000] {
             check::<48000>(host);
             check::<96000>(host);
+        }
+    }
+
+    #[test]
+    fn a_digital_gap_needs_more_than_a_zero_crossing() {
+        for rate in [
+            44101usize, 48000, 88199, 88200, 88201, 96000, 132299, 132301, 176399, 176401, 192000,
+        ] {
+            let mut src = Parallel::default();
+            src.start_at_zero(rate as f64);
+            let mut ticks = 0;
+            let mut impulses = [false; 48];
+            for i in 0..2048 {
+                // Isolated zero crossings in a fade on the left, wide
+                // gaps between single-sample impulses on the right.
+                let x = if i % 2 == 0 {
+                    1e-15 / f64::from(i + 1)
+                } else {
+                    0.
+                };
+                let y = if i % 37 == 2 { 1. } else { 0. };
+                if src.capture([x, y], [0.; 2], ()).is_none() {
+                    continue;
+                }
+                let [left, right] = src.silent_interval();
+                assert!(!left, "fade muted at {rate} Hz tick {ticks}");
+                // Express the exact sample times in integer units.
+                let now = ticks * rate;
+                let period = 37 * 44100;
+                let nearest = (now + period / 2 - 2 * 44100) / period;
+                let distance = now.abs_diff((2 + nearest * 37) * 44100);
+                assert_eq!(
+                    right,
+                    2 * distance > rate.max(88200),
+                    "{rate} Hz tick {ticks}"
+                );
+                if !right && nearest < impulses.len() {
+                    impulses[nearest] = true;
+                }
+                ticks += 1;
+            }
+            assert!(impulses.into_iter().all(|heard| heard));
         }
     }
 

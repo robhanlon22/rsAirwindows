@@ -2,9 +2,67 @@
 
 use crate::{
     ramp::{Crossfade, Switch},
+    resample::Routing,
     stages::{DampedIdle, Resume},
 };
 use std::array;
+
+const MIN_STEP: f64 = 0.0005;
+
+fn target_step(resolution: f32) -> f64 {
+    (1.0 - f64::from(resolution)).powf(3.0) / 3.0
+}
+
+fn follow(step: &mut f64, target: f64, chase: f64) {
+    *step += (target - *step) * chase;
+    if *step < f64::MIN_POSITIVE {
+        *step = 0.;
+    }
+}
+
+/// Even a tiny filter sidelobe can round away from zero by a whole step.
+/// Mirror the quantizer envelope during analysis, which runs ahead of
+/// the batched kernel. It can remain active after Resolution reaches one.
+#[derive(Debug, Default)]
+pub struct Capture<P> {
+    step: f64,
+    mix: P,
+}
+
+impl<const N: usize, P: Routing<N>> Routing<N> for Capture<P> {
+    const SEPARATE: bool = P::SEPARATE;
+
+    fn native(&mut self, controls: &[f32; N], frames: usize) {
+        let target = target_step(controls[1]);
+        for _ in 0..frames {
+            follow(&mut self.step, target, 0.001);
+        }
+    }
+
+    fn analyzed(
+        &mut self,
+        input: [f64; 2],
+        controls: &[f32; N],
+        silent: impl FnOnce() -> [bool; 2],
+    ) -> [f64; 2] {
+        follow(&mut self.step, target_step(controls[1]), 0.001);
+        if self.step <= MIN_STEP {
+            return input;
+        }
+        let gap = silent();
+        array::from_fn(|ch| {
+            if gap[ch] && input[ch].abs() < self.step {
+                0.
+            } else {
+                input[ch]
+            }
+        })
+    }
+
+    fn level(&mut self, controls: &[f32; N], indices: (usize, usize)) -> f64 {
+        self.mix.level(controls, indices)
+    }
+}
 
 /// The two capture modes use the same scale. The biased mode adds
 /// half a step *after* scaling, so its offset also depends on the bit depth.
@@ -58,7 +116,7 @@ impl Settings {
         let elapsed = 44100. / sample_rate;
         Self {
             rate: (f64::from(rate).powf(3.0) + 0.0005).min(1.0),
-            step: (1.0 - f64::from(resolution)).powf(3.0) / 3.0,
+            step: target_step(resolution),
             elapsed,
             chase: if elapsed == 1. {
                 0.001
@@ -127,10 +185,7 @@ impl Reducer {
         let change = (target.rate - self.rate) * target.chase;
         let increment = target.rate * target.elapsed - 999. * change;
         self.rate += change;
-        self.step += (target.step - self.step) * target.chase;
-        if self.step < f64::MIN_POSITIVE {
-            self.step = 0.0;
-        }
+        follow(&mut self.step, target.step, target.chase);
         self.position += increment;
         let previous = std::mem::replace(&mut self.previous_input, input);
         for edge in &mut self.edges {
@@ -163,7 +218,7 @@ impl Reducer {
     }
 
     pub fn quantize(&self, frame: [f64; 2]) -> [f64; 2] {
-        if self.step <= 0.0005 {
+        if self.step <= MIN_STEP {
             return frame;
         }
         frame.map(|x| round_away(x, self.step) * (1.0 - self.step))

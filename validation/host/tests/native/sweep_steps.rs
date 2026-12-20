@@ -302,6 +302,25 @@ fn gain_edits_have_a_bounded_contribution_at_the_block_edge() {
 }
 
 #[test]
+fn both_stone_fire_trims_follow_the_reported_delay() {
+    let name = "StoneFireComp";
+    for stride in [1, 32] {
+        let triangle = |i: usize| i.min(2048 - i) as f32 / 1024.;
+        for control in [3, 7] {
+            compare(
+                name,
+                control,
+                stride,
+                1056,
+                [triangle(1056 - stride), triangle(1056)],
+                find(name).latency_at(48000.) as usize,
+                0.003,
+            );
+        }
+    }
+}
+
+#[test]
 fn continuous_knobs_do_not_step_through_the_transfer_curve() {
     // These 1/32 moves produced 0.05 to 1.00 of additional output
     // on the first frame, relative to withholding just that edit.
@@ -986,6 +1005,51 @@ fn a_bypass_edit_cannot_splice_the_two_sides_of_a_rate_converter() {
         assert!(delay > 0);
         for lag in delay - 3..=delay + 3 {
             compare(name, control, 1, event, [0., 0_f32.next_up()], lag, 0.009);
+        }
+    }
+}
+
+#[test]
+fn biquad_plus_type_changes_fade_and_settle_at_the_requested_response() {
+    let name = "BiquadPlus";
+    // The notch's direct term used to add a 0.228 step in either direction.
+    compare(name, 0, 1, 1280, [0.75097656, 0.75], 0, 0.003);
+    compare(name, 0, 32, 800, [0.75, 0.78125], 0, 0.003);
+    let p: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+    repeated_sweep(name, &[0], &p, 0.01, 48000.);
+
+    let mut fx = load(find(name));
+    for rate in [44100., 48000., 96000., 192000.] {
+        for process in [Vst3::process, Vst3::process_f32] {
+            for mode in [0., 0.33, 0.67, 1.] {
+                let mut render = |edits: bool| {
+                    fx.reset();
+                    let (mut left, mut right): (Vec<_>, Vec<_>) =
+                        (0..4096).map(|i| <(f64, f64)>::from(input(i))).unzip();
+                    // Reverse and redirect within one 2 ms transition.
+                    for (first, end, control) in [
+                        (0, 256, 0.),
+                        (256, 280, 1.),
+                        (280, 293, 0.),
+                        (293, 4096, mode),
+                    ] {
+                        let p = [if edits { control } else { mode }, 0.5, 0.5, 1.];
+                        process(
+                            &mut fx,
+                            rate,
+                            &p,
+                            &mut left[first..end],
+                            &mut right[first..end],
+                        );
+                    }
+                    [left, right]
+                };
+                for (a, b) in render(true).iter().zip(render(false)) {
+                    for (x, y) in a[3584..].iter().zip(&b[3584..]) {
+                        assert!((x - y).abs() < 1e-6, "{rate}, {mode}, {x}, {y}");
+                    }
+                }
+            }
         }
     }
 }

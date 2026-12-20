@@ -38,7 +38,7 @@ impl MonoKernel<3> for State {
         let scale = math::scale(rate);
         let mix = Mix::new(soar, mix);
         for sample in samples {
-            let mut output = self.carrier.process(*sample, delta / scale, mix);
+            let mut output = self.carrier.process(*sample, delta, scale, mix);
             noise::xorshift(&mut self.seed);
             noise::dither(&mut output, self.seed, 5.5e-36);
             *sample = output;

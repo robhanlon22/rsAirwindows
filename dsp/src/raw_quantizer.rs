@@ -1,14 +1,72 @@
-//! Three-sample rounding for RawGlitters and RawTimbers.
+//! Three-point rounding on a physical timeline. Only the two neighbors
+//! used to compare slopes can be fractional. The selected code belongs
+//! to an exact input sample, at the latency advertised to the host.
 use crate::{
     Kernel, noise,
     quantize::{Scale, upper_step},
 };
 
+pub fn latency(rate: f64) -> u32 {
+    (rate / 44_100.).ceil() as u32
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Spacing {
+    delay: usize,
+    fraction: f64,
+}
+
+impl Spacing {
+    pub fn new(rate: f64) -> Self {
+        let delay = latency(rate);
+        Self {
+            delay: delay as usize,
+            fraction: f64::from(delay) - rate / 44_100.,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Neighborhood {
+    input: [f64; 8],
+    past: [f64; 8],
+    head: usize,
+    filled: usize,
+}
+
+impl Neighborhood {
+    // At 192 kHz the center is five frames behind the write head.
+    // Store the already processed centers separately so the prior
+    // neighbor can carry the original noise feedback.
+    #[inline]
+    pub fn push(&mut self, input: f64, space: Spacing) -> [f64; 3] {
+        let i = (self.head + 1) & 7;
+        let center = (i + 8 - space.delay) & 7;
+        self.input[i] = input;
+        let blend = |a, b| a + (b - a) * space.fraction;
+        let next = blend(input, self.input[self.head]);
+        let middle = self.input[center];
+        let older = blend(self.past[center], self.past[(center + 1) & 7]);
+        self.head = i;
+        self.past[i] = middle;
+        self.filled = (self.filled + 1).min(8);
+        [older, middle, next]
+    }
+
+    #[inline]
+    pub fn ready(&self, space: Spacing) -> bool {
+        self.filled > space.delay
+    }
+
+    #[inline]
+    pub fn shape(&mut self, sample: f64) {
+        self.past[self.head] = sample;
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Quantizer<R> {
-    // Keep the two preceding inputs unscaled across automation boundaries.
-    previous: [f64; 2],
-    older: [f64; 2],
+    channels: [Neighborhood; 2],
     rounding: R,
 }
 
@@ -36,67 +94,84 @@ impl<R: Rounding> Kernel<2> for Quantizer<R> {
     fn render(
         &mut self,
         _precision: crate::Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let scale = Scale::new(params[0], params[1]);
-        let scaled = |frame: [f64; 2]| frame.map(|x| x * scale.input + 0.381966011250105);
-        let mut previous = scaled(self.previous);
-        let mut older = scaled(self.older);
-
+        let space = Spacing::new(rate);
+        let scaled = |x: f64| x * scale.input + 0.381966011250105;
         for (l, r) in left.iter_mut().zip(right) {
-            let input = [*l, *r].map(noise::flush_tiny);
-            let current = scaled(input);
-            let quantize = |i: usize| {
-                // The delayed tap owns the output. Before it arrives, or
-                // when it was silent, there is no slope to round up.
-                if scale.should_quantize_as_zero(self.previous[i]) {
-                    return 0.;
-                }
-                let middle = previous[i] + previous[i];
-                let neighbors = current[i] + older[i];
-                let down = self.rounding.round_down(middle, neighbors);
-                let rounded = if down {
-                    previous[i].floor()
-                } else {
-                    upper_step(previous[i])
+            for (ch, sample) in self.channels.iter_mut().zip([l, r]) {
+                let frame = ch.push(noise::flush_tiny(*sample), space);
+                *sample = match frame {
+                    [old, middle, next] if !scale.should_quantize_as_zero(middle) => {
+                        let x = scaled(middle);
+                        let code = if self.rounding.round_down(x + x, scaled(next) + scaled(old)) {
+                            x.floor()
+                        } else {
+                            upper_step(x)
+                        };
+                        code / scale.output
+                    }
+                    _ => 0.,
                 };
-                rounded / scale.output
-            };
-            [*l, *r] = [quantize(0), quantize(1)];
-            self.older = std::mem::replace(&mut self.previous, input);
-            older = previous;
-            previous = current;
+            }
         }
     }
 }
 
-// DitherMeDiskers and DitherMeTimbers keep the middle tap in quantizer units.
-// Offset it by one eighth of the accumulated error before the Timbers decision.
+// The source adds the rounded middle and subtracts the following
+// sample. Split that accumulator into its difference and code-error
+// terms. Map the 7/8 pole in seconds and keep the high shelf gain.
+#[derive(Clone, Copy)]
+struct Feedback {
+    retention: f64,
+    difference: f64,
+    error: f64,
+    overload: f64,
+}
+impl Feedback {
+    fn new(rate: f64) -> Self {
+        let step = 44100. / rate;
+        let retention = 0.875_f64.powf(step);
+        Self {
+            retention,
+            difference: (1. + retention) / 1.875,
+            error: (1. - retention) / 0.125,
+            overload: 0.5_f64.powf(step),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct ShapedChannel {
-    previous: f64,
-    older: f64,
+    history: Neighborhood,
     error: f64,
 }
 impl ShapedChannel {
-    fn quantize(&mut self, input: f64, scale: f64) -> f64 {
-        let current = input * scale;
-        let middle = self.previous - self.error * 0.125;
-        let rounded = if Timbers.round_down(middle + middle, current + self.older) {
+    fn quantize(&mut self, input: f64, scale: f64, space: Spacing, f: Feedback) -> f64 {
+        let [older, raw, next] = self.history.push(input * scale, space);
+        let middle = raw - self.error * 0.125;
+        let rounded = if Timbers.round_down(middle + middle, next + older) {
             middle.floor()
         } else {
             upper_step(middle)
         };
-        self.older = middle;
-        self.previous = current;
-        self.error += rounded;
-        self.error -= current;
+        self.history.shape(middle);
+        let following = self.history.input[(self.history.head + 9 - space.delay) & 7];
+        if space.delay == 1 {
+            self.error += rounded;
+            self.error -= following;
+        } else {
+            self.error = f.retention * self.error
+                + f.difference * (raw - following)
+                + f.error * (rounded - middle);
+        }
         let limit = scale - 8.0;
         if rounded.abs() > limit {
-            self.error *= 0.5;
+            self.error *= f.overload;
         }
         rounded.clamp(-limit, limit) / scale
     }
@@ -108,15 +183,17 @@ impl<const BITS: u32> Kernel<0> for Shaped<BITS> {
     fn render(
         &mut self,
         _precision: crate::Precision,
-        _rate: f64,
+        rate: f64,
         _params: &[f32; 0],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let scale = f64::from(1 << (BITS - 1));
+        let space = Spacing::new(rate);
+        let f = Feedback::new(rate);
         for (l, r) in left.iter_mut().zip(right) {
-            *l = self.0[0].quantize(*l, scale);
-            *r = self.0[1].quantize(*r, scale);
+            *l = self.0[0].quantize(*l, scale, space, f);
+            *r = self.0[1].quantize(*r, scale, space, f);
         }
     }
 }

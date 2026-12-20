@@ -140,15 +140,20 @@ fn native_slew_limits_preserve_rate_and_avoid_the_design_alias() {
                 let carrier = magnitude(tail, fs, 15_070.);
                 let alias = magnitude(tail, fs, 1110.) / carrier;
                 let gain = 20. * (carrier / 0.025).log10();
-                let target = if guitar { -1.36 } else { -11.48 };
+                let target = match name {
+                    "GuitarConditioner" => -2.55,
+                    "GoldenSlew" => -11.48,
+                    _ => -12.1,
+                };
                 assert!(
-                    (gain - target).abs() < 0.95,
+                    (gain - target).abs() < if name == "GoldenSlew" { 0.95 } else { 0.12 },
                     "{name} at {rate}, gain {gain} dB"
                 );
-                if rate == 44_100 {
+                if rate == 44100 && name == "GoldenSlew" {
                     assert!(alias > 0.9, "{name} lost its source-rate foldback");
-                }
-                if rate >= 88_200 {
+                } else if rate < 88200 {
+                    assert!(alias < 0.11, "{name} at {rate} leaked 1.11 kHz: {alias}");
+                } else {
                     assert!(alias < 0.01, "{name} at {rate} replayed 1.11 kHz: {alias}");
                 }
             }
@@ -336,14 +341,15 @@ fn short_buss_accumulates_feedback_over_physical_time() {
 fn driven_level(name: &str, controls: &[f32], hz: f64, rate: usize, single: bool) -> f64 {
     let fs = rate as f64;
     let n = rate / 10;
-    let (mut l, mut r): (Vec<_>, Vec<_>) = (0..3 * n)
+    let lag = find(name).latency_at(fs) as usize;
+    let (mut l, mut r): (Vec<_>, Vec<_>) = (0..3 * n + lag)
         .map(|i| {
             let (s, c) = (TAU * hz * (i % n) as f64 / fs).sin_cos();
             (0.5 * s, 0.41 * c)
         })
         .unzip();
     render_in_blocks(find(name), controls, single, fs, 257, &mut l, &mut r);
-    let sum = l[2 * n..].iter().map(|x| x * x).sum::<f64>();
+    let sum = l[2 * n + lag..].iter().map(|x| x * x).sum::<f64>();
     10. * (8. * sum / n as f64).log10()
 }
 
@@ -475,6 +481,121 @@ fn alternating_drive_banks_keep_upper_treble_level() {
                     (level - target).abs() < 0.04,
                     "{name} at {rate} Hz, single {single}, {level} dB"
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn difference_feedback_and_peak_detection_preserve_driven_levels() {
+    // The smaller of two consecutive magnitudes and the nonlinear
+    // difference servo both depend on the exact interval between samples.
+    for (name, controls, frequency, target) in [
+        ("C5RawBuss", &[0.][..], 19650., -0.863),
+        ("C5RawChannel", &[0.], 19650., 1.502),
+        ("Console5Buss", &[1.], 19650., -0.854),
+        ("Console5Channel", &[1.], 19650., 1.507),
+        ("Console5DarkCh", &[1.], 19650., -1.258),
+        ("VariMu", &[0.57, 0.87, 0.75, 1.], 6010., -1.920),
+        (
+            "Pressure5",
+            &[0.57, 0.87, 0.75, 0.24, 0.91, 1.],
+            19650.,
+            4.458,
+        ),
+    ] {
+        for rate in RATES {
+            for single in [false, true] {
+                let level = driven_level(name, controls, frequency, rate, single);
+                assert!(
+                    (level - target).abs() < 0.03,
+                    "{name} at {rate} Hz, single {single}, {level} dB"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_trim_jump_cannot_reach_the_direct_high_band() {
+    for name in [
+        "AtmosphereBuss",
+        "AtmosphereChannel",
+        "Console5Buss",
+        "Console5Channel",
+        "Console5DarkCh",
+    ] {
+        let mut fx = load_small(find(name));
+        for rate in RATES {
+            for process in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                for gain in [1., 0.] {
+                    let mut left = [0.25; 1024];
+                    let mut right = [-0.25; 1024];
+                    process(&mut fx, rate as f64, &[gain], &mut left, &mut right);
+                    if gain == 0. {
+                        let lag = find(name).latency_at(rate as f64) as usize;
+                        // Include the interpolation kernel's pre-response.
+                        let peak = left[..lag + 64]
+                            .windows(2)
+                            .map(|w| (w[1] - w[0]).abs())
+                            .fold(0., f64::max);
+                        assert!(peak < 0.001, "{name} at {rate} Hz, trim step {peak}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn velocity_reversals_do_not_turn_into_bass_notes() {
+    for (name, controls, target) in [
+        ("Slew", &[0.57][..], -30.05),
+        ("Sinew", &[0.57], -30.05),
+        ("GuitarConditioner", &[], -30.36),
+    ] {
+        for rate in RATES {
+            for single in [false, true] {
+                // A 19.65 kHz input at 0.5 peak previously generated
+                // enough foldback to move the RMS level by over 10 dB.
+                let level = driven_level(name, controls, 19650., rate, single);
+                assert!(
+                    (level - target).abs() < 0.08,
+                    "{name} at {rate} Hz, single {single}, {level} dB"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn gentle_impulses_survive_the_slew_interpolator_intact() {
+    for name in ["Slew", "Sinew"] {
+        let desc = find(name);
+        for rate in RATES {
+            let lag = desc.latency_at(rate as f64) as usize;
+            assert_eq!(lag, if rate < 88200 { 24 } else { 0 });
+            for single in [false, true] {
+                let mut left = [1e-12; 256];
+                left[97] = 0.0001;
+                let mut right = left.map(|x| -x);
+                render_in_blocks(
+                    desc,
+                    &[0.68],
+                    single,
+                    rate as f64,
+                    31,
+                    &mut left,
+                    &mut right,
+                );
+                for i in lag..left.len() {
+                    let target = if i == 97 + lag { 0.0001 } else { 1e-12 };
+                    assert!(
+                        (left[i] - target).abs() < 1e-10 && (right[i] + target).abs() < 1e-10,
+                        "{name} at {rate}, frame {i}"
+                    );
+                }
             }
         }
     }

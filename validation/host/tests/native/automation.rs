@@ -228,14 +228,22 @@ fn one_sample_lookahead_matches_bypass_across_blocks() {
 #[test]
 fn raw_quantizers_report_the_delayed_middle_sample() {
     for d in [find("RawGlitters"), find("RawTimbers")] {
-        for rate in [44100.0, 192000.0] {
-            assert_eq!(d.latency_at(rate), 1);
-            let mut left = [0.25, 0.0];
-            let mut right = [-0.25, 0.0];
-            load(d).process(rate, &[1.0, 0.0], &mut left, &mut right);
+        for rate in [44100., 48000., 88200., 96000., 176400., 192000.] {
+            let delay = (rate / 44100_f64).ceil() as usize;
+            assert_eq!(d.latency_at(rate) as usize, delay);
+            let mut left = vec![0.; delay + 2];
+            let mut right = left.clone();
+            left[0] = 0.25;
+            right[0] = -0.25;
+            let mut fx = load(d);
+            for (l, r) in left.chunks_mut(1).zip(right.chunks_mut(1)) {
+                fx.process(rate, &[1.0, 0.0], l, r);
+            }
             let step = 1.0 / 8_388_608.0;
-            assert!(left[0].abs() <= step && right[0].abs() <= step);
-            assert!((left[1] - 0.25).abs() <= step && (right[1] + 0.25).abs() <= step);
+            for (i, (&l, &r)) in left.iter().zip(&right).enumerate() {
+                let want = if i == delay { 0.25 } else { 0. };
+                assert!((l - want).abs() <= step && (r + want).abs() <= step);
+            }
         }
     }
 }

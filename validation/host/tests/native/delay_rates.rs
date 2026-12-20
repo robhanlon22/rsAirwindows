@@ -3,9 +3,89 @@ use super::{find, render_in_blocks, window};
 const RATES: [usize; 6] = [44100, 48000, 88200, 96000, 176400, 192000];
 
 #[test]
+fn sparse_transients_follow_the_quantizer_during_resolution_edits() {
+    use airwindows_host::Vst3;
+    for name in ["DeRez", "DeRez2"] {
+        let d = find(name);
+        let mut fx = super::load(d);
+        for rate in [48000, 88199, 88201, 96000, 192000] {
+            for render in [Vst3::process, Vst3::process_f32] {
+                let mut run = |top: f32| {
+                    fx.reset();
+                    let n = rate / 20;
+                    let mut left = vec![0.; 3 * n];
+                    let mut right = left.clone();
+                    for i in (0..left.len()).step_by(131) {
+                        left[i] = 0.42;
+                        right[i] = -0.42;
+                    }
+                    for (i, (a, b)) in left.chunks_mut(32).zip(right.chunks_mut(32)).enumerate() {
+                        // Start unquantized. Alternate full and low resolution,
+                        // then let the quantizer return to full resolution.
+                        let low = (n..2 * n).contains(&(i * 32)) && i % 2 == 0;
+                        let p = [1., if low { 0.32 } else { top }, 0.32, 1.];
+                        render(&mut fx, rate as f64, &p[..d.params.len()], a, b);
+                    }
+                    left
+                };
+                let full = run(1.);
+                assert!(full.iter().any(|x| x.abs() > 0.1));
+                for (a, b) in full.iter().zip(run(1_f32.next_down())) {
+                    assert!((a - b).abs() < 1e-6, "{name} at {rate} Hz: {a} vs {b}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_converter_cannot_extend_a_quantized_pulse_by_a_capture() {
+    use std::f64::consts::{PI, TAU};
+    for name in ["DeRez", "DeRez2"] {
+        let d = find(name);
+        let controls = &[0.32, 0.32, 0.32, 1.][..d.params.len()];
+        for single in [false, true] {
+            let energy = |rate: usize| {
+                let hz = rate as f64;
+                let lag = d.latency_at(hz) as usize;
+                let mut left = vec![0.; rate * 11 / 100 + lag];
+                // Identical band-limited pulse with exact silence
+                // outside the five-millisecond raised-cosine taper.
+                for (i, x) in left.iter_mut().enumerate() {
+                    let time = (i as f64 - 0.1 * hz) / hz;
+                    if time.abs() < 0.0025 {
+                        let phase = TAU * 16500. * time;
+                        let sinc = if phase == 0. { 1. } else { phase.sin() / phase };
+                        *x = 0.21 * (1. + (PI * time / 0.0025).cos()) * sinc;
+                    }
+                }
+                let mut right = vec![0.; left.len()];
+                render_in_blocks(d, controls, single, hz, 137, &mut left, &mut right);
+                assert!(right.iter().all(|x| x.abs() < 1e-6));
+                left[lag..].iter().map(|x| x * x).sum::<f64>() / hz
+            };
+            let reference = energy(44100);
+            assert!(reference > 1e-8);
+            for rate in RATES
+                .into_iter()
+                .skip(1)
+                .chain([44101, 88199, 88201, 176399, 176401])
+            {
+                let difference = 10. * (energy(rate) / reference).log10();
+                assert!(
+                    difference.abs() < 0.03,
+                    "{name} at {rate} Hz: {difference} dB"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn oscillator_motion_matches_at_common_instants() {
-    // These oscillators advance before generating the output. Compare
-    // t=1/300 s, 2/300 s, ... including many random-speed wraps.
+    // Host input begins at t=0. An oscillator advancing before output
+    // must keep that design-phase offset at every host rate. Compare
+    // t=0, 1/300 s, 2/300 s, ... including many random-speed wraps.
     for (name, params) in [
         ("AutoPan", &[1., 0.25, 0., 1.][..]),
         ("TremoSquare", &[0.83, 1.]),
@@ -23,7 +103,7 @@ fn oscillator_motion_matches_at_common_instants() {
                 let mut a = vec![0.25; rate / 2];
                 if name == "TremoSquare" {
                     // A gate observes its clock only at a zero crossing.
-                    for x in a.iter_mut().step_by(2) {
+                    for x in a.iter_mut().skip(1).step_by(2) {
                         *x = -*x;
                     }
                 }
@@ -31,9 +111,8 @@ fn oscillator_motion_matches_at_common_instants() {
                 render_in_blocks(find(name), params, single, rate as f64, 317, &mut a, &mut b);
                 let step = rate / 300;
                 a.into_iter()
-                    .skip(step - 1)
                     .step_by(step)
-                    .map(f64::abs)
+                    .map(|x| if name == "TremoSquare" { x.abs() } else { x })
                     .collect::<Vec<_>>()
             };
             let expected = samples(44100);
@@ -46,6 +125,58 @@ fn oscillator_motion_matches_at_common_instants() {
                     );
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn oscillator_phase_and_wet_edits_keep_their_gain_continuous() {
+    use airwindows_host::Vst3;
+    for rate in RATES {
+        let mut pan = super::load(find("AutoPan"));
+        let mut gate = super::load(find("TremoSquare"));
+        for render in [Vst3::process, Vst3::process_f32] {
+            pan.reset();
+            gate.reset();
+            let frames = rate / 400;
+            let mut run = |phase| {
+                let mut right = vec![0.25; frames];
+                render(
+                    &mut pan,
+                    rate as f64,
+                    &[0., phase, 0., 1.],
+                    &mut vec![0.25; frames],
+                    &mut right,
+                );
+                right
+            };
+            let start = run(0.)[0];
+            // Both endpoints describe the same channel phase.
+            assert!(run(1.).iter().all(|x| (x - start).abs() < 1e-6));
+            let change = run(0.25);
+            assert!(change[frames - 1] - start > 0.1);
+            let mut last = start;
+            for x in change {
+                assert!((x - last).abs() < 0.25 * 500. / rate as f64);
+                last = x;
+            }
+            // At zero frequency this gate stays closed. A wet edit
+            // should only slew the mix, with no new zero crossing.
+            render(&mut gate, rate as f64, &[0., 0.], &mut [0.25], &mut [0.25]);
+            let mut left = vec![0.25; frames];
+            render(
+                &mut gate,
+                rate as f64,
+                &[0., 1.],
+                &mut left,
+                &mut vec![0.25; frames],
+            );
+            let mut last = 0.25;
+            for x in left {
+                assert!((x - last).abs() < 0.55 * 500. / rate as f64);
+                last = x;
+            }
+            assert!(last.abs() < 1e-6);
         }
     }
 }

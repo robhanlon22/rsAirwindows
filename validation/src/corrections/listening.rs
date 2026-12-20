@@ -33,12 +33,11 @@ fn studio_tan(source: &mut String) -> io::Result<()> {
     // stored taps on a word-length change and clear the previous mode's error.
     let setup = r"double units = highres ? 8388608.0 : 32768.0;
     if (selected != lastMode) {
-        double ratio = units / lastUnits;
-        lastSampleL *= ratio; lastSampleR *= ratio;
-        lastSample2L *= ratio; lastSample2R *= ratio;
         noiseShapingL = noiseShapingR = 0.0;
-        lastMode = selected; lastUnits = units;
+        lastMode = selected;
     }
+    double amount = brightfloor ? .8 : .11;
+    double weight = getSampleRate()==44100. ? 1. : (1.-pow(1.-amount,44100./getSampleRate()))/amount;
     while (--sampleFrames >= 0)";
     replace(name, source, "while (--sampleFrames >= 0)", 1, setup)?;
     replace(
@@ -46,11 +45,13 @@ fn studio_tan(source: &mut String) -> io::Result<()> {
         source,
         "if (benford) {",
         1,
-        r"double pendingL = lastSampleL, pendingR = lastSampleR;
-        if (!haveSample) {
+        r"inputSampleL = tapL.push(inputSampleL/units,getSampleRate())*units;
+        inputSampleR = tapR.push(inputSampleR/units,getSampleRate())*units;
+        lastSample2L = tapL.older*units; lastSample2R = tapR.older*units;
+        double pendingL = lastSampleL = tapL.center*units, pendingR = lastSampleR = tapR.center*units;
+        if (!tapL.ready) {
             outputSampleL = outputSampleR = 0.0;
             lastSampleL = inputSampleL; lastSampleR = inputSampleR;
-            haveSample = true;
         } else if (benford) {
             lastSample2L = pendingL; lastSample2R = pendingR;
             lastSampleL = inputSampleL; lastSampleR = inputSampleR;
@@ -59,7 +60,9 @@ fn studio_tan(source: &mut String) -> io::Result<()> {
     for side in ['L', 'R'] {
         let add = format!("noiseShaping{side} += outputSample{side};");
         let subtract = format!("noiseShaping{side} -= lastSample{side};");
-        let error = format!("noiseShaping{side} += outputSample{side} - pending{side};");
+        let error = format!(
+            "noiseShaping{side} += weight*(outputSample{side} - pending{side}); tap{side}.past[0]=lastSample{side}/units;"
+        );
         replace(name, source, &add, 1, &error)?;
         replace(name, source, &subtract, 1, "")?;
     }

@@ -90,22 +90,6 @@ impl<T: Default, const CHANNELS: usize, const LOOKAHEAD: bool> Timed<T, CHANNELS
         }
     }
 
-    /// Read feedback from the preceding design step of each active
-    /// phase. Output alignment happens later, after processing this step.
-    #[inline]
-    pub fn previous(&self, read: impl Fn(&T) -> f64) -> f64 {
-        let long = read(&self.long.states[self.long.cursor]);
-        if self.weight == 0. {
-            return long;
-        }
-        let short = read(&self.short.states[self.short.cursor]);
-        if long == short {
-            long
-        } else {
-            long + (short - long) * self.weight
-        }
-    }
-
     #[inline]
     pub fn process_frame(&mut self, step: impl Fn(&mut T) -> [f64; CHANNELS]) -> [f64; CHANNELS] {
         let long = step(self.long.next(self.spacing));

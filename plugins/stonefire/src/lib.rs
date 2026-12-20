@@ -3,66 +3,61 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, air, noise, ramp, resample};
+use airwindows_dsp::{Kernel, Precision, air, filters::kalman, noise, ramp, resample};
 
-airwindows_dsp::plugin!(stereo,ramp::Continuous<State,4,0b111>,metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    ramp::Continuous<resample::Calibrated<State, 4>, 4, 0b111>,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct State {
-    air: [air::Timed; 2],
-    timing: air::Timing,
-    bass: air::Crossover,
-    dry: airwindows_dsp::delay::History<[f64; 2], 256>,
+    air: [air::Predictor; 2],
+    bass: [kalman::Predictor; 2],
     noise: noise::Stereo,
 }
-fn gain(level: f64, band: usize, air_exponent: f64) -> f64 {
-    if level < 1.0 {
-        1.0 - (1.0 - level).powf(2.0)
-    } else if band == 0 {
-        level.powf(air_exponent)
+fn gain(level: f64, exponent: f64) -> f64 {
+    if level < 1. {
+        1. - (1. - level).powf(2.)
     } else {
-        level * level
+        level.powf(exponent)
+    }
+}
+
+// The Air predictor feeds the Kalman predictor. Run both on one
+// clock and subtract just the predicted bands from the host input.
+impl resample::Direct<4> for State {
+    fn direct(input: [f64; 2], p: &[f32; 4]) -> [f64; 2] {
+        let air = gain(f64::from(p[0]) * 2., 4.);
+        input.map(|x| x * air)
+    }
+
+    fn finish(output: [f64; 2]) -> [f64; 2] {
+        <air::Foreground as resample::Direct<4>>::finish(output)
     }
 }
 
 impl Kernel<4> for State {
-    fn reset(&mut self) {
-        self.air = Default::default();
-        self.timing = Default::default();
-        self.bass = Default::default();
-        self.dry.reset();
-        self.noise = Default::default();
-    }
-
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let tuning = air::Tuning::new(1.);
         let [air, fire, stone, range] = params.map(f64::from);
-        let [treble, mid, bass] = std::array::from_fn(|i| gain([air, fire, stone][i] * 2., i, 4.));
+        let treble = gain(air * 2., 4.);
+        let [mid, bass] = [fire, stone].map(|level| gain(level * 2., 2.));
         let range = 1. - range.powf(2.);
-        self.bass.prepare(sample_rate);
-        self.timing.prepare(sample_rate);
-        let lag = resample::parallel_latency(sample_rate) as usize;
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let ground =
-                std::array::from_fn(|i| self.air[i].ground(input[i], &tuning, &self.timing));
-            let (low, ground) = self.bass.split(ground, range);
-            self.dry.push(input);
-            let dry = self.dry.at(lag);
             let frame = std::array::from_fn(|i| {
-                air::mix(
-                    dry[i],
-                    ground[i],
-                    treble,
-                    low[i] * bass + (ground[i] - low[i]) * mid,
-                )
+                let ground = self.air[i].ground(input[i], &tuning);
+                let low = self.bass[i].process(ground, range) * 0.777;
+                air::mix(input[i], ground, treble, low * bass + (ground - low) * mid)
             });
             [*l, *r] = self.noise.output(frame, precision);
         }

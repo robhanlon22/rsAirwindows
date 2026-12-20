@@ -67,6 +67,15 @@ impl<T: Copy, const N: usize> DrawHistory<T, N> {
         self.rate = rate;
     }
 
+    pub(crate) fn clear(&mut self)
+    where
+        T: Default,
+    {
+        self.samples.fill(T::default());
+        self.head = 0;
+        self.phase = 0.;
+    }
+
     #[inline]
     pub fn push(&mut self, draw: T) {
         self.head = (self.head + N - 1) % N;
@@ -79,6 +88,19 @@ impl<T: Copy, const N: usize> DrawHistory<T, N> {
         let age = ((self.rate * lag as f64 + self.phase) / 44100.) as usize;
         debug_assert!(age < N);
         self.samples[(self.head + age) % N]
+    }
+
+    #[inline]
+    pub fn previous(&self) -> T {
+        // A feedback sample has to be read before the current write.
+        let delay = ((self.rate + self.phase) / 44100.) as usize;
+        debug_assert!((1..=N).contains(&delay));
+        self.samples[(self.head + delay - 1) % N]
+    }
+
+    #[inline]
+    pub(crate) fn replace_current(&mut self, sample: T) -> T {
+        std::mem::replace(&mut self.samples[self.head], sample)
     }
 
     #[inline]
@@ -144,7 +166,7 @@ impl Draw for HighPass {
         // A rejected candidate belongs to this same frame.
         noise::xorshift(seed);
         let x = uniform(*seed);
-        x - std::mem::replace(&mut self.0.samples[self.0.head], x)
+        x - self.0.replace_current(x)
     }
 }
 
@@ -206,6 +228,29 @@ impl Taps {
             }
             self.noise.advance();
         }
+    }
+}
+
+#[test]
+fn feedback_uses_completed_draws_at_the_design_age() {
+    for rate in [
+        44100usize, 44101, 48000, 88199, 88200, 96000, 176400, 192000,
+    ] {
+        let mut history = DrawHistory::<usize, 8>::default();
+        history.prepare(rate as f64);
+        let mut total = 0;
+        for i in 1..=44108 {
+            let value = history.previous();
+            if i > 8 {
+                let lag = i - value;
+                assert!((rate / 44100..=rate.div_ceil(44100)).contains(&lag));
+                total += lag;
+            }
+            history.push(i);
+        }
+        assert_eq!(total, rate);
+        history.clear();
+        assert_eq!(history.previous(), 0);
     }
 }
 
@@ -274,20 +319,45 @@ impl Phase {
     }
 }
 
+/// Alternate sign and advance deterministic sequences at the chosen
+/// 44.1 kHz cadence. Every native output still gets a rounding decision.
+#[derive(Debug, Default)]
+pub struct PhaseClock {
+    elapsed: f64,
+    phase: Phase,
+}
+impl PhaseClock {
+    #[inline]
+    pub fn tick(&mut self, rate: f64) -> (Phase, bool) {
+        let result = (self.phase, self.elapsed < 44100.);
+        self.elapsed += 44100.;
+        if self.elapsed >= rate {
+            self.elapsed -= rate;
+            self.phase.advance();
+        }
+        result
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Spatial {
-    fraction: f64,
+    fraction: DrawHistory<f64, 8>,
 }
 impl Spatial {
+    pub fn prepare(&mut self, rate: f64) {
+        self.fraction.prepare(rate);
+    }
+
     pub fn add(&mut self, input: f64, seed: &mut u32, phase: Phase) -> f64 {
         const OMEGA: f64 = 0.5671432904097838;
         let x = bias_away_from_zero(input, 0.383);
         let first = uniform(*seed);
         noise::xorshift(seed);
         let triangular = first + (uniform(*seed) - 1.0);
-        let offset = triangular * 1.618033988749895 - self.fraction * OMEGA;
-        self.fraction = x.abs().fract();
-        let twice = self.fraction * 2.0;
+        let offset = triangular * 1.618033988749895 - self.fraction.previous() * OMEGA;
+        let fraction = x.abs().fract();
+        self.fraction.push(fraction);
+        let twice = fraction * 2.0;
         let folded = if twice > 1.0 { 2.0 - twice } else { twice };
         let weight = folded * OMEGA + 0.06598803584531254;
         let signed = match phase {
@@ -298,14 +368,21 @@ impl Spatial {
     }
 }
 
-/// Shared inner loop of VinylDither and Ditherbox. The caller owns the
-/// tap storage because Ditherbox reuses it across algorithm changes.
-#[derive(Debug, Default)]
-pub struct Vinyl {
+/// Each tap, the odd correction and the last quantization error belong
+/// to the same point in time. Never interpolate random values or codes.
+#[derive(Debug, Default, Clone, Copy)]
+struct VinylFrame {
+    taps: [f64; 16],
     odd: f64,
     error: f64,
 }
+#[derive(Debug, Default)]
+pub struct Vinyl(DrawHistory<VinylFrame, 8>);
 impl Vinyl {
+    pub fn prepare(&mut self, rate: f64) {
+        self.0.prepare(rate);
+    }
+
     fn high_pass(taps: &mut [f64; 16], seed: &mut u32) -> f64 {
         let mut residual = 0.0;
         for (index, tap) in taps.iter_mut().enumerate() {
@@ -321,19 +398,21 @@ impl Vinyl {
 
     /// Consumes sixteen draws, ending on the last one. Both callers
     /// advance the stereo generator once more after processing the frame.
-    pub fn shape(&mut self, input: f64, taps: &mut [f64; 16], seed: &mut u32) -> f64 {
-        let noisy = Self::high_pass(taps, seed) + input;
+    pub fn shape(&mut self, input: f64, seed: &mut u32) -> f64 {
+        let mut frame = self.0.previous();
+        let noisy = Self::high_pass(&mut frame.taps, seed) + input;
         // Both adjustments can run when the first one crosses zero.
-        if self.odd > 0.0 {
-            self.odd -= 0.97;
+        if frame.odd > 0.0 {
+            frame.odd -= 0.97;
         }
-        if self.odd < 0.0 {
-            self.odd += 0.97;
+        if frame.odd < 0.0 {
+            frame.odd += 0.97;
         }
-        self.odd -= self.odd * self.odd * self.odd * 0.475;
-        self.odd += self.error;
-        let shaped = noisy + self.odd * 0.475;
-        self.error = shaped.floor() - input;
+        frame.odd -= frame.odd * frame.odd * frame.odd * 0.475;
+        frame.odd += frame.error;
+        let shaped = noisy + frame.odd * 0.475;
+        frame.error = shaped.floor() - input;
+        self.0.push(frame);
         shaped
     }
 }

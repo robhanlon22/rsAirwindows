@@ -23,6 +23,8 @@ pub(super) fn applies(name: &str) -> bool {
             | "Mastering2"
             | "MasteringMono"
             | "NotJustAnotherDither"
+            | "NotJustAnotherCD"
+            | "Righteous4"
     )
 }
 
@@ -36,6 +38,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     let mastering = matches!(name, "Mastering" | "Mastering2" | "MasteringMono");
     let channels = if name == "MasteringMono" { "L" } else { "LR" };
     if matches!(name, "Dark" | "Beam" | "Monitoring2" | "Monitoring3") || mastering {
+        slope_window(name, source, channels, mastering)?;
         // Shift every supported tap even when the current sample rate
         // reads a shorter span. Mastering has both Dark and Ten Nines.
         replace(
@@ -45,6 +48,14 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             channels.len() * if mastering { 2 } else { 1 },
             "for(int x = 97; x >=0; x--)",
         )?;
+    }
+    if mastering
+        || matches!(
+            name,
+            "NotJustAnotherDither" | "NotJustAnotherCD" | "StudioTan" | "Righteous4" | "Monitoring"
+        )
+    {
+        error_age(name, source, channels, mastering)?;
     }
     if mastering {
         mastering_modes(name, source, channels)?;
@@ -56,6 +67,51 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         let input = format!("inputSample{c}");
         let last = format!("lastSample{c}");
         let shaped = format!("shapedSample{c}");
+        if matches!(name, "DitherMeDiskers" | "DitherMeTimbers") {
+            let stage = format!("{last} -= (noiseShaping{c}*0.125);");
+            replace(
+                name,
+                source,
+                &stage,
+                1,
+                &format!(
+                    "{input}=tap{c}.push({input},getSampleRate());
+                {last}=tap{c}.center; lastSample2{c}=tap{c}.older;
+                {stage}"
+                ),
+            )?;
+            let capture = format!("lastSample2{c} = {last};");
+            replace(
+                name,
+                source,
+                &capture,
+                1,
+                &format!(
+                    "tap{c}.feedback({last},outputSample{c},getSampleRate(),noiseShaping{c}); {capture}"
+                ),
+            )?;
+            replace(
+                name,
+                source,
+                &format!("noiseShaping{c} += outputSample{c};"),
+                1,
+                "",
+            )?;
+            replace(
+                name,
+                source,
+                &format!("noiseShaping{c} -= lastSample{c};"),
+                1,
+                "",
+            )?;
+            replace(
+                name,
+                source,
+                &format!("noiseShaping{c} *= 0.5;"),
+                2,
+                &format!("noiseShaping{c} *= pow(.5,44100./getSampleRate());"),
+            )?;
+        }
         if matches!(name, "Dark" | "Beam" | "Monitoring2") || mastering {
             next_step(name, source, &input, 1)?;
         }
@@ -75,8 +131,8 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                     &selected,
                     1,
                     &format!(
-                        "NSOdd{c} = std::clamp<double>(NSOdd{c}, -depth, depth);
-                     NSEven{c} = std::clamp<double>(NSEven{c}, -depth, depth);
+                        "NSOdd{c} = std::clamp<double>(NSOdd{c}, -17., 17.);
+                     NSEven{c} = std::clamp<double>(NSEven{c}, -17., 17.);
                      {selected}"
                     ),
                 )?;
@@ -101,10 +157,109 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 1,
                 &format!(
                     "if ({input}==0. || (scaleFactor<32768. && fabs({input})<={GUARD})) {{
-                    {input}=0.; noiseShaping{c}=0.;
+                    {input}=0.; noiseShaping{c}=0.; nj{c}.values.clear();
                 }}
                 {scale}"
                 ),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+// Index an unbounded recording of the original errors in physical time.
+// Never interpolate the emitted codes or redraw Paul's random stream.
+fn error_age(name: &str, source: &mut String, channels: &str, mastering: bool) -> io::Result<()> {
+    let mono = name == "MasteringMono";
+    let start = match name {
+        "Monitoring" => "int processing = (VstInt32)( A * 16.999 );",
+        "StudioTan" => "if (selected != lastMode) {",
+        "MasteringMono" => "while (nSampleFrames-- > 0)",
+        _ => "while (--sampleFrames >= 0)",
+    };
+    let storage = if mono {
+        "static Draws nA,nB,pA,pB;
+        auto& njL=firstQuantizer==this?nA:nB;
+        auto& paulL=firstQuantizer==this?pA:pB;"
+    } else if mastering {
+        "static Draws njL,njR,paulL,paulR;"
+    } else {
+        "static Draws njL,njR;"
+    };
+    replace(name, source, start, 1, &format!("{storage} {start}"))?;
+    let clear = match name {
+        "StudioTan" => Some(start),
+        "Righteous4" => Some("if (bitDepth == 3) { noiseShapingL=noiseShapingR=0.;"),
+        _ => None,
+    };
+    if let Some(marker) = clear {
+        replace(
+            name,
+            source,
+            marker,
+            1,
+            &format!("{marker} njL.values.clear(); njR.values.clear();"),
+        )?;
+    }
+    let hz = if mastering {
+        "slopeRate"
+    } else {
+        "getSampleRate()"
+    };
+    for c in channels.chars() {
+        let read = format!("inputSample{c} -= noiseShaping{c};");
+        replace(
+            name,
+            source,
+            &read,
+            1,
+            &format!("noiseShaping{c}=nj{c}.previous({hz}); {read}"),
+        )?;
+        let store = match name {
+            "NotJustAnotherCD" | "Righteous4" => {
+                format!("noiseShaping{c} += inputSample{c} - drySample{c};")
+            }
+            "StudioTan" => format!(
+                "if (noiseShaping{c} < -noiseSuppress{c}) noiseShaping{c} = -noiseSuppress{c};"
+            ),
+            _ => format!(
+                "if (noiseShaping{c} < -fabs(inputSample{c})) noiseShaping{c} = -fabs(inputSample{c});"
+            ),
+        };
+        let when = match name {
+            "Monitoring" | "NotJustAnotherDither" => format!("if (drySample{c}!=0.)"),
+            "StudioTan" => "if (benford && tapL.ready)".to_string(),
+            _ => String::new(),
+        };
+        replace(
+            name,
+            source,
+            &store,
+            1,
+            &format!("{store} {when} nj{c}.values.push_back(noiseShaping{c});"),
+        )?;
+        if mastering {
+            let count = if mono {
+                1
+            } else if c == 'L' {
+                3
+            } else {
+                2
+            };
+            let first = format!("dither{c} = currentDither;");
+            super::check_occurrences(name, source, &first, count)?;
+            *source = source.replacen(
+                &first,
+                &format!("{first} previousDither{c}=paul{c}.push(currentDither,1,slopeRate);"),
+                1,
+            );
+            let write = format!("previousDither{c} = currentDither;");
+            replace(
+                name,
+                source,
+                &write,
+                count,
+                &format!("{write} paul{c}.values.back()=currentDither;"),
             )?;
         }
     }
@@ -121,6 +276,106 @@ fn next_step(name: &str, source: &mut String, sample: &str, count: usize) -> io:
     )
 }
 
+fn slope_window(
+    name: &str,
+    source: &mut String,
+    channels: &str,
+    mastering: bool,
+) -> io::Result<()> {
+    let mono = name == "MasteringMono";
+    let rate = if mono {
+        "GetSampleRate()"
+    } else {
+        "getSampleRate()"
+    };
+    let beam = name == "Beam";
+    let total = if beam {
+        "18.*slopeRate/44100.-1."
+    } else {
+        "17.*slopeRate/44100."
+    };
+    let mut setup = format!(
+        "const double slopeRate={rate}, spanInFrames={total};
+      const float edgeWeight=float(spanInFrames-floor(spanInFrames)); int depth=int(spanInFrames);"
+    );
+    if mono {
+        setup.push_str(
+            "static const auto *firstQuantizer=this;
+            static Draws leftError,rightError;
+            auto& errorL=firstQuantizer==this?leftError:rightError;",
+        );
+    } else if mastering || name == "Monitoring3" {
+        setup.push_str("static Draws errorL,errorR;");
+    }
+    replace(
+        name,
+        source,
+        "int depth = (int)(17.0*overallscale);",
+        1,
+        &setup,
+    )?;
+    let banks = if mastering { 2 } else { 1 };
+    let sum = if beam {
+        "expectedSlewA"
+    } else {
+        "expectedSlew"
+    };
+    for c in channels.chars() {
+        let h = if matches!(name, "Dark" | "Beam") {
+            format!("lastSample{c}")
+        } else {
+            format!("darkSample{c}")
+        };
+        let add = format!("{sum} += ({h}[x+1] - {h}[x]);");
+        replace(
+            name,
+            source,
+            &add,
+            banks,
+            &format!(
+                "{add}
+            if(x+1==depth) {sum} += edgeWeight*float(double({h}[depth+1])-double({h}[depth]));"
+            ),
+        )?;
+        if mastering || name == "Monitoring3" {
+            // Ten Nines keeps two opposite accumulators. Retain that
+            // implementation and supply its input at the previous tick.
+            let odd = format!("NSOdd{c} = (NSOdd{c} * 0.9999999999) + prevShape{c};");
+            let start = unique_offset(name, source, &odd)?;
+            let branch = source[..start]
+                .rfind("if (flip) {")
+                .ok_or_else(|| super::source_changed(name, "Ten Nines phase"))?;
+            source.insert_str(
+                branch,
+                &format!(
+                    "if(slopeRate!=44100.) {{
+                NSOdd{c}=NSEven{c}=0.;
+                prevShape{c}=error{c}.previous(slopeRate);
+            }} "
+                ),
+            );
+            let low = if name == "Monitoring3" {
+                "quantA".to_string()
+            } else {
+                format!("floor(shapedSample{c})")
+            };
+            let store = format!("prevShape{c} = ({low} - inputSample{c})*0.9999999999;");
+            replace(name,source,&store,1,&format!("{store}
+                if(slopeRate!=44100.) error{c}.values.push_back(prevShape{c}-correction*0.9999999999);"))?;
+        }
+    }
+    if !beam {
+        replace(
+            name,
+            source,
+            "expectedSlew /= depth;",
+            banks * channels.len(),
+            "expectedSlew /= float(spanInFrames);",
+        )?;
+    }
+    Ok(())
+}
+
 fn monitor(name: &str, source: &mut String) -> io::Result<()> {
     let mut setup = String::new();
     let mut before = String::new();
@@ -131,10 +386,12 @@ fn monitor(name: &str, source: &mut String) -> io::Result<()> {
         let reset = match name {
             "Monitoring" => format!(
                 r"const double target[]={{1000,301,176,125,97,79,67,58,51,46,1000}};
-                std::copy_n(target,11,byn{c}); noiseShaping{c}=0.;"
+                std::copy_n(target,11,byn{c}); noiseShaping{c}=0.; nj{c}.values.clear();"
             ),
             "Monitoring2" => format!("for (auto& x : darkSample{c}) x=0.; idle{c}=0;"),
-            _ => format!("for (auto& x : darkSample{c}) x=0.; NSOdd{c}=NSEven{c}=prevShape{c}=0.;"),
+            _ => format!(
+                "for (auto& x : darkSample{c}) x=0.; NSOdd{c}=NSEven{c}=prevShape{c}=0.; error{c}.values.clear();"
+            ),
         };
         writeln!(
             setup, "if ((processing==1)!=(lastMode==1) || (processing=={mute} && lastMode!={mute})) {{ {reset} }}"
@@ -170,7 +427,9 @@ fn monitor(name: &str, source: &mut String) -> io::Result<()> {
                 source,
                 &marker,
                 1,
-                &format!("if (inputSample{c}==0.) noiseShaping{c}=0.; {marker}"),
+                &format!(
+                    "if (inputSample{c}==0.) {{noiseShaping{c}=0.; nj{c}.values.clear();}} {marker}"
+                ),
             )?;
         }
     }
@@ -181,7 +440,7 @@ fn quiet_history(setup: &mut String, c: char, steps: &str) {
     writeln!(
         setup,
         "if (float(fabs(inputSample{c})*{steps})>=0.5f) idle{c}=0;
-        else if (idle{c}<2048) ++idle{c};
+        else if (idle{c}<unsigned(2048.*slopeRate/44100.)) ++idle{c};
         else {{ for (auto& x : darkSample{c}) x=0.; inputSample{c}=0.; }}"
     )
     .expect("write to string");
@@ -202,9 +461,9 @@ fn mastering_modes(name: &str, source: &mut String, channels: &str) -> io::Resul
             setup,
             "static unsigned idle{c}=0;
             if ({mode}!=1) idle{c}=0;
-            if ({mode}!=2) NSOdd{c}=NSEven{c}=prevShape{c}=0.;
+            if ({mode}!=2) {{ NSOdd{c}=NSEven{c}=prevShape{c}=0.; error{c}.values.clear(); }}
             if ({mode}>2) for (auto& x : darkSample{c}) x=0.;
-            if ({mode}!=5) noiseShaping{c}=0.;"
+            if ({mode}!=5) {{ noiseShaping{c}=0.; nj{c}.values.clear(); }}"
         )
         .expect("write to string");
         quiet_history(&mut quiet, c, "8388608.");

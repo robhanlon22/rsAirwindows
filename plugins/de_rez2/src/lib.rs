@@ -5,13 +5,16 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    de_rez::{Reducer, Settings},
-    noise,
+    de_rez::{Capture, Reducer, Settings},
+    noise, resample,
 };
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect =
-    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Return<State, 4, 3>, 4, 0b1000>;
+type Effect = airwindows_dsp::ramp::Continuous<
+    resample::Calibrated<State, 4, resample::Linear<3>, 44100, Capture<resample::Blend<3>>>,
+    4,
+    0b1000,
+>;
 
 #[derive(Debug, Default)]
 struct State {

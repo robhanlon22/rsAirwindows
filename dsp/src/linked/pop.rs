@@ -28,12 +28,6 @@ pub struct Compression {
 }
 
 impl Compression {
-    pub fn native(params: [f64; 4], scale: f64) -> Self {
-        let mut settings = Self::new(params, 1.);
-        settings.attack = super::pole_rate(settings.attack, scale);
-        settings.release = super::pole_rate(settings.release, scale);
-        settings
-    }
     pub fn new([threshold, ratio, attack, release]: [f64; 4], scale: f64) -> Self {
         let threshold = threshold.powf(4.0);
         Self {
@@ -70,7 +64,20 @@ impl Compressor {
     #[inline]
     pub fn process<const N: usize>(
         &mut self,
-        mut band: [f64; N],
+        band: [f64; N],
+        settings: &Compression,
+        trim: f64,
+    ) -> [f64; N] {
+        let gain = self.gains(band, settings, trim);
+        std::array::from_fn(|ch| band[ch] * gain[ch])
+    }
+
+    /// Use the detector without passing a full-band signal through
+    /// the same sample-rate converter as the sidechain.
+    #[inline]
+    pub fn gains<const N: usize>(
+        &mut self,
+        band: [f64; N],
         settings: &Compression,
         trim: f64,
     ) -> [f64; N] {
@@ -87,11 +94,11 @@ impl Compressor {
             self.link(settings.attack);
         }
         let dry = (1.0 - settings.ratio) * trim.min(1.0);
-        for (sample, gain) in band.iter_mut().zip(&mut self.0) {
+        std::array::from_fn(|ch| {
+            let gain = &mut self.0[ch];
             *gain = clear_subnormal(gain.min(1.0));
-            *sample *= dry + *gain * settings.ratio * trim;
-        }
-        band
+            dry + *gain * settings.ratio * trim
+        })
     }
 }
 

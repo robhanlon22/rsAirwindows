@@ -220,7 +220,11 @@ impl SilentFrames {
     }
 
     pub(crate) fn past_hold(&self) -> bool {
-        self.0 > HISTORY_FRAMES
+        self.past_hold_at(Hold::ORIGINAL)
+    }
+
+    pub(crate) fn past_hold_at(&self, timing: Hold) -> bool {
+        self.0 > timing.frames
     }
 
     /// Count a whole block muted before the stage, without scanning the source.

@@ -32,7 +32,7 @@ impl Kernel<4> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let input = [*l, *r];
             let output = std::array::from_fn(|i| {
-                self.carriers[i].process(input[i], increment[i] / scale, mix)
+                self.carriers[i].process(input[i], increment[i], scale, mix)
             });
             [*l, *r] = self.noise.output(output, precision);
         }

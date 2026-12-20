@@ -100,6 +100,19 @@ pub(crate) trait Routing<const N: usize>: Default + Send {
     const LOOKAHEAD: bool = false;
     const PER_TICK: bool = false;
     const NATIVE_ABOVE: bool = false;
+    /// Advance any analysis-side control history while the design kernel
+    /// runs directly, in case the host changes rate without a reset.
+    fn native(&mut self, _: &[f32; N], _: usize) {}
+    /// Inspect a design frame after analysis. Only zero-sensitive processors
+    /// need to consult source samples around the center of its window.
+    fn analyzed(
+        &mut self,
+        input: [f64; 2],
+        _: &[f32; N],
+        _: impl FnOnce() -> [bool; 2],
+    ) -> [f64; 2] {
+        input
+    }
     fn controls(&mut self, p: [f32; N]) -> [f32; N] {
         p
     }
@@ -355,6 +368,7 @@ impl<T: Kernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>>
             && !P::PER_TICK
             && (rate == HZ as f64 || (P::NATIVE_ABOVE && rate > HZ as f64))
         {
+            self.post.native(params, left.len());
             self.last = Some(*params);
             self.wet.render(precision, rate, params, left, right);
             return;
@@ -395,6 +409,7 @@ impl<T: MonoKernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: Routing
             && !P::PER_TICK
             && (rate == HZ as f64 || (P::NATIVE_ABOVE && rate > HZ as f64))
         {
+            self.post.native(params, samples.len());
             self.last = Some(*params);
             self.wet.render_mono(precision, rate, params, samples);
             return;
@@ -479,6 +494,7 @@ fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>>(
                     start = count;
                     run = controls;
                 }
+                let frame = post.analyzed(frame, &controls, || converter.silent_interval());
                 [a[count], b[count]] = frame;
                 if !P::SEPARATE && split {
                     subtract[count] = post.direct::<R>(frame, &controls, HZ as f64, true);

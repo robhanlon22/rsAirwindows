@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    quantize::{self, Dark32, Quantized, Scale},
+    quantize::{Dark32, Quantized, Scale, SlopeWindow},
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -25,7 +25,7 @@ impl Kernel<3> for State {
         let &[quant, focus, derez] = params;
         let sonority = (f64::from(focus) * 1.618033988749895) as f32;
         let scale = Scale::new(quant, derez);
-        let depth = quantize::depth(rate);
+        let depth = SlopeWindow::beam(rate);
         self.0.process(left, right, |history, sample| {
             let limit = sonority.min((sample * scale.input).abs() as f32);
             history.choose(sample, scale, depth, |delta, slew| {

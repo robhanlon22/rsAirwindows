@@ -65,7 +65,10 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 source,
                 "osc += increment; if (osc > 1.0) osc = 0.0;",
                 1,
-                "osc += increment; if (osc >= getSampleRate()) osc -= getSampleRate();",
+                "static bool started=false;
+                 osc+=started?increment:increment*overallscale;
+                 started=true;
+                 if (osc >= getSampleRate()) osc -= getSampleRate();",
             )?;
             replace(name, source, "osc < 0.5", 4, "osc/getSampleRate() < 0.5")
         }
@@ -79,7 +82,20 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             replace(name, source, ",5)/overallscale;", quantities.len(), ",5);")?;
             for ch in quantities {
                 let x = format!("sinePos{ch} += inc{ch}");
-                replace(name, source, &x, 1, &format!("{x}/overallscale"))?;
+                let remaining = if ch.is_empty() {
+                    "nSampleFrames"
+                } else {
+                    "sampleFrames"
+                };
+                replace(
+                    name,
+                    source,
+                    &x,
+                    1,
+                    &format!(
+                        "sinePos{ch} += (!interpolate && {remaining}+1==inFramesToProcess ? inc{ch} : inc{ch}/overallscale)"
+                    ),
+                )?;
             }
             Ok(())
         }
@@ -147,7 +163,7 @@ fn clock(name: &str, source: &mut String) -> io::Result<()> {
         source,
         "barPos += units;",
         1,
-        "static double left=0., prior=0.;
+        "static double left=44100.-getSampleRate(), prior=0.;
          left-=44100.;
          if(left<0.){
              left+=getSampleRate();
@@ -191,7 +207,7 @@ fn pan(source: &mut String) -> io::Result<()> {
         source,
         "rate += (oldfpd*drift);",
         1,
-        "static double left=0., prior=0.;
+        "static double left=44100.-getSampleRate(), prior=0.;
          static uint32_t motionSeed=fpdL;
          left-=44100.;
          if(left<0.){
@@ -223,9 +239,17 @@ fn pan(source: &mut String) -> io::Result<()> {
          motionSeed ^= motionSeed<<5;
          }
          double panAngle=rate+(prior-rate)*(left/getSampleRate());
+         static TapFade angle;
+         angle.select(offset,0.,getSampleRate());
          inputSampleL *= (sin(panAngle)",
     )?;
-    replace(name, source, "sin(rate+offset)", 1, "sin(panAngle+offset)")
+    replace(
+        name,
+        source,
+        "sin(rate+offset)",
+        1,
+        "angle.blend([&](double x){return sin(panAngle+x);})",
+    )
 }
 
 fn playback(name: &str, source: &mut String) -> io::Result<()> {

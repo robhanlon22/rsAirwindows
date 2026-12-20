@@ -175,7 +175,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Processor | Corrected behavior |
 | --- | --- |
 | [35 effects with three-frame interpolation](../VALIDATION.md#three-frame-reconstruction) | Put the one-third point in slot 1 and the two-thirds point in slot 2 on both channels. |
-| StudioTan | Rescale both stored taps when the word length changes, start each quantizer with zero error, use the preceding sample in all modes and measure error against that sample before shaping. |
+| StudioTan | Keep the stored audio in signal units across word-length changes, reset shaping on a mode change and round the same delayed center in every mode. Calculate error before shaping. |
 | Ditherbox | Separate Paul’s random draws from the input and envelope. Clear the bass and silhouette filters on entry. |
 | Monitoring, Monitoring2 and Monitoring3 | Use adjacent input samples for Slew. Reset inactive listening paths on entry and preserve the headphone history across Cans levels. |
 | DeCrackle | Keep the original forward-writing arrays and a fixed center tap. Read the detector window around that tap, limit the minimum fade step, compare magnitudes for Surface and continue the normal path when monitoring removed clicks. |
@@ -205,8 +205,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Console5Channel, Console5DarkCh and Console5Buss | Reject a correction step larger than the centering stage can use. Release the stored output and correction independently per channel after 2,048 quiet frames. |
 | Channel5 | Add the last rounding residual before the next float conversion and clear it at zero Output. Flush tiny high-pass and error memories. |
 | Dark and Beam | Clear the stored integer choices when Bit Depth or Resolution Loss changes the input scale. Below eight steps the output divisor stays fixed while the input scale continues to change. |
-| Dark, Beam, Monitoring2 and the three Mastering editions | After 2,048 consecutive samples below half an output step, retire the rounding history and output zero on that channel. Test the magnitude in float. Preserve the tie at half a step. In Mastering this applies only to Dark. |
-| Dark, Beam, Monitoring2, Monitoring3 and the three Mastering editions | Update all 99 stored codes across rate changes. Only the active span determines the next slope. The C++ reference shifts the full history and evaluates the ordered sum. |
+| Dark, Beam, Monitoring2 and the three Mastering editions | After 2,048/44,100 seconds below half an output step, retire the rounding history and output zero on that channel. Test the magnitude in float. Preserve the tie at half a step. In Mastering this applies only to Dark. |
+| Dark, Beam, Monitoring2, Monitoring3 and the three Mastering editions | Advance all stored codes across rate changes. Include the fractional oldest difference in the active sum. The C++ reference shifts the full history and evaluates the ordered sum. |
 | Monitoring, Monitoring2 and Monitoring3 | Reset rounding on entering or leaving 16-bit Output. Clear the unused speaker’s error on entry to Small Speaker Right or Small Speaker Left. Use the lower input guard for the filters and remove it before rounding. |
 | Monitoring3 | Saturate both integer candidates before measuring the error relative to the lower candidate. |
 | Monitoring3, Mastering, Mastering2 and MasteringMono | Limit the alternating correction to one code per slope interval. The reference still computes both accumulators independently. |
@@ -474,7 +474,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Vibrato | Read the original curved tap at fractional ages on the same 44.1 kHz grid. Correct emphasis and the advances of both oscillators, including the fractional integral of the FM sweep. |
 | CStrip, PurestEcho, ADT, Vibrato | Overlap both read positions on a shared history. Keep small ADT moves gliding, and ramp the echo levels and Vibrato FM and mix settings independently. |
 | Pressure4, Pressure4Mono, Pressure5, VariMu, Pop, Pop2, Thunder, PurestSquish, BlockParty | Keep each speed in design units. Advance attack, release and speed in physical time. Preserve the interleaved detector spacing of PurestSquish and the coupled BlockParty curve. |
-| VariMu, Pop | Keep the minimum detector one design tick apart. VariMu uses fractional ages. In Pop the comb, detector and feedback now share the 44.1 kHz grid. |
+| VariMu, Pop | Keep both minimum detectors on their original grid. VariMu applies detector gain to native audio. In Pop the comb, detector and feedback share the 44.1 kHz grid. |
 | Overheads | Count active input across the entire detector period and release at zero compression. Apply gain reduction on the corresponding design sample, with the dry signal and trim at host rate. |
 | Overheads | Compare both samples at the current trim. Ramp the actual gain and blend, and overlap both detector positions during Sharpness changes. |
 | ToTape5, ToTape6 | Run the coupled tape model at its 44.1 kHz design rate. Above that rate, resample the wet contribution and align the full-band dry signal with the reported delay. |
@@ -499,7 +499,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Hull | Preserve the three original 96 kHz widths, including the longest 2,001-frame history. Retain the full-band direct contribution. Sum complete groups and recompute only the edges. |
 | Cabs2 | Preserve the 44.1 kHz cabinet cascade. Split its direct gain from the resonant response so the immediate component keeps its native bandwidth. Ramp both controls. |
 | Hype | Interpolate the two history positions in native audio using the two- and four-step spacing of the 96 kHz console design. |
-| AutoPan, RingModulator, RingModulatorMono, SoftClock, SoftClock2, SoftClock3, TremoSquare | Keep the oscillator and pulse state in 44.1 kHz time, including the random sequence and fractional wraps. Read the control at each host instant and apply it to native audio. |
+| AutoPan, RingModulator, RingModulatorMono, SoftClock, SoftClock2, SoftClock3, TremoSquare | Initialize phase and random intervals with the original first step at time zero. Preserve fractional wraps and advance in 44.1 kHz time from then on. Apply the result to native audio. |
 | FastDistance, Ultralight, Ultralight2 | Match the original delay near DC and attenuation at a quarter of the design rate with a native pole and zero. Use 44.1 kHz for FastDistance and 48 kHz for both room responses. Delay the depth control with the direct signal. |
 | FastDistance2, Ultralight3 | Keep monitor and motion together at 44.1 kHz in FastDistance2 and at the 48 kHz room calibration in Ultralight3. Preserve the direct input at zero depth and zero wet level. |
 | kCyberCity, kRockstar, kRockstar2, VerbSevens | Keep each original update subdivision relative to its own base rate. Reconstruct the complete return through a bandlimited path with matched direct delay. |
@@ -532,7 +532,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Dirt, Edge, Coils2, MackEQ, Mackity | Keep the 44.1 kHz unity-ratio nonlinear path intact. Align the unprocessed contribution at the host rate. |
 | Mastering, Mastering2, MasteringMono | Process the linked stages at 44.1 kHz. Align the extra design tick to the reported frame and clamp peaks before quantizing once per host sample. |
 | Righteous4 | Choose the legacy wear and clip intervals. Match charge and DC gain, use fractional taps for slope and clip memory and leave quantization on the output clock. |
-| BiquadOneHalf, BiquadPlus | Ramp frequency, resonance and signed mix for two milliseconds. On an interleaved response switch transfer the old residuals directly to the new pole pair. Avoid an additional callback-length coefficient ramp. |
+| BiquadOneHalf, BiquadPlus | Ramp frequency, resonance and signed mix for two milliseconds. On a BiquadOneHalf response switch transfer the old residuals directly to the new pole pair. BiquadPlus ramps a type change from the currently audible coefficients. |
 | ClipOnly, ClipOnly2, ClipOnly3, ClipSoftly, FinalClip, ADClip9 | Keep each decision, input and gain in the same phase. Align adjacent spacings before interpolating them and report the ceiling of one design tick in host frames. Preserve untouched samples exactly. |
 | ADClip7 | Read every overshoot magnitude at its original physical offset. Match both filters and use separate limiter histories for adjacent phases with no added delay. |
 | ADClip8 | Use a rational approximation to the design spacing with denominator at most 17. Interpolate between input frames only where needed, align decisions and round the total delay once. Keep the extra eight frames for the interpolation window only when active. |
@@ -581,15 +581,15 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Compresaturator | Choose 44.1 kHz integration and random updates independently of native dither. Display Expand in milliseconds from the original truncated count. Keep the sine transfer and output native. |
 | BeziComp, BeziCompMono | Limit the update to one per design tick before scaling it. Use phase-local clipping and declare the rounded-up duration of one design tick. |
 | Distance, Distance2, Distance3 | Keep each mutually dependent branch on the 44.1 kHz grid. Align the native dry signal and capture the ramped settings with the corresponding input. |
-| AtmosphereBuss, AtmosphereChannel | Evaluate the thirteen slew comparisons and gain chase at 44.1 kHz. Return the correction around the delayed native signal with the original trim and overload curve. |
+| AtmosphereBuss, AtmosphereChannel | Chase gain before the split. Evaluate the thirteen slew comparisons at 44.1 kHz. Add the correction to the aligned native signal with the same trim and overload curve. |
 | Air, Energy | Clock only the contribution from the resonator banks at the documented 44.1 kHz. Retain the full-band native gain or dry signal and align both paths. |
 | Air3, Air4 | Keep all four 44.1 kHz prediction ages and the feedback on the same grid. Preserve the original ceiling, direct air gain and Air4 residual balance at session bandwidth. |
-| Stonefire | Keep the low-band estimator at 44.1 kHz. Align it with the native air predictor, direct and middle bands. |
-| StoneFireComp | Clock the prediction at 44.1 kHz and form the top band by subtraction from the aligned native input. Map attack and release independently. Keep the linked-gain correction at the reference rate. |
+| Stonefire | Keep the coupled Air and Kalman estimates at 44.1 kHz. Add the low and middle corrections to the aligned native treble path and bound the sum. |
+| StoneFireComp | Keep prediction, band splitting and gain detection on the 44.1 kHz grid. Interpolate the gain on the delayed native input and reconstruct the band corrections. Keep the linked-gain correction. |
 | Channel4, Channel5, Channel6, Channel7, Channel8, Channel9, ChannelX | Keep the alternating bass memories, nonlinear slew decisions and error differences at 44.1 kHz. Preserve native direct gain except for the filtered Channel9 modes. |
 | X2Buss | Preserve all four bands and the independent compressor windows at 96 kHz. Align the one-tick lookahead to the next whole host frame. Keep the standalone decoder fix and smooth all ten controls. |
 | SideDull, Sidepass, StereoFX | Use a bilinear delay substitution to retain the physical pole and its endpoints. Evaluate the input-dependent offset in StereoFX at native rate. |
-| GuitarConditioner | Retain the two-period high-pass lag and native slope bounds of 0.0081 and 0.0256 per design interval. Measure folding separately from slope. |
+| GuitarConditioner | Retain two high-pass phases at base rate and native slopes of 0.0081 and 0.0256 per design interval. Resolve crossings inside each interval with band-limited midpoint input below 88.2 kHz. |
 | DubPlate | Keep the alternating two-period bass cut, both slope comparisons and side subtraction at the unity ratio. Leave the independent linear term at native bandwidth. |
 | DubPlate2 | Run the encoded signal, separate shelf reactions and cutter at 44.1 kHz. Smooth the drive before rate conversion and give each shelf bank an independent gain trajectory. |
 | FromTape | Keep the randomly blended correction at 44.1 kHz. Align the full-band gain including both trims and mix. Smooth Louder, Softer, Output and mix on the input timeline. |
@@ -625,7 +625,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | DubSub2 | Run the whole bass return at its unity ratio, preserve the retuning guard and smooth all three controls. Align the full-band dry branch. |
 | DarkNoise | Keep the fixed draw rate and moving bin count. Smooth output level and wet mix without delaying direct audio. |
 | Pop | Keep the 1450-tick comb, detector and single-step feedback on one grid and compensate the native dry path. |
-| Pressure5 | Keep independent pending samples per phase and measure slew one design interval apart. Blend aligned clip histories and report the rounded-up tick. Above 48 kHz pair the 24 kHz guards with complementary shelves. |
+| Pressure5 | Run detection, mixing and clipping on the 44.1 kHz grid. The two ultrasonic guards bypass there. Compensate one lookahead tick, restore the delayed native dry contribution and clamp the result at the original ceiling. |
 | Overheads | Reduce gain on the tick that detected the hit. Keep the dry and trim paths aligned at host rate and wake on transients between detector centers. |
 | RetroBass | Keep the unity-ratio response of the bass pole. Read the compensation differences at fixed physical ages. |
 | Floor | Keep the native signal path. Model each feedback delay by a first-order allpass, retaining direct feedthrough and near-DC release. |
@@ -652,8 +652,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | DrumSlam | Match the phase of two design periods between same-lane updates and one between skew measurements with unity-magnitude delays. Preserve the original coefficients. |
 | HardVacuum | Read dry history one 44.1 kHz period back with a phase-matched allpass. Keep recording at zero drive. |
 | Loud | Keep the wet loop on its original grid with an aligned native dry path. Use a four-millisecond control ramp. |
-| C5RawChannel, C5RawBuss | Convert the slope to a reference interval, integrate over host time, scale the centering memory exponentially and smooth edits. |
-| Console5Channel, Console5Buss, Console5DarkCh | Use the design slope, scale both the error and the feedback correction and preserve the quiet hold, decay and fader in seconds. |
+| C5RawChannel, C5RawBuss | Keep the recirculating slope and centering together at 44.1 kHz. Subtract the inverted direct component before conversion and reinstate it at host bandwidth. |
+| Console5Channel, Console5Buss, Console5DarkCh | Clock the slope and DC servo together at 44.1 kHz. Apply the chased input gain once before splitting off the calibrated correction. Keep the inverted direct component at host bandwidth. |
 | PDBuss, PDChannel | Measure drive one fixed interval back, smooth intensity separately and use the elapsed-time console gain chase. |
 | ShortBuss | Advance both excitation and damping in elapsed design periods. |
 | DustBunny | Keep only the correction on the chosen grid. Preserve the native direct audio and ease threshold changes. |
@@ -681,7 +681,22 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Density, Drive, Spiral2, DrumSlam, HardVacuum | Use phase-matched allpass delays in the alternating and skew stages with stable coefficients near integer delays. Use a separate direct-form reference. |
 | Acceleration, Acceleration2, ToVinyl4, Air3, Air4, Smooth, DubPlate | Run the coupled predictor, derivative hold or cutter at 44.1 kHz and keep the independent direct contribution at native bandwidth. Retain the Air ceiling and smooth continuous edits. |
 | Console0Buss, Console0Channel, ConsoleMCChannel, ConsoleMDChannel, ResEQ2, ConsoleMCBuss, ConsoleMDBuss | Process the strips, Console0 pair and resonator at a minimum of 96 kHz. Preserve native bandwidth above that rate. Run the coupled MC and MD master limiters at 96 kHz at every rate. Report conversion latency when applicable. |
-| PrimeFIR, Average, AverMatrix, GrooveWear, CrunchyGrooveWear, Noise | Preserve the PrimeFIR table and its crossfade on the 44.1 kHz grid. Extend the moving and velocity windows through the upper octave at native bandwidth. Include the same correction for the dry Noise window. |
+| PrimeFIR, Average, AverMatrix, GrooveWear, CrunchyGrooveWear, Noise | Preserve the PrimeFIR table and its crossfade on the 44.1 kHz grid. Keep the moving and velocity windows at native bandwidth. Add an intermediate 13-tap fit for sessions around 50 kHz, including the dry Noise window. |
+| RawGlitters, RawTimbers, StudioTan | Interpolate the two neighbors one 44.1 kHz interval from an exact center. Delay by the ceiling of that period, retain audio in signal units and weight StudioTan feedback by elapsed time. |
+| DitherMeDiskers, DitherMeTimbers | Time the comparison around an exact center. Preserve the 7/8 error pole, gain of the input difference and overload recovery separately. Retain the original arithmetic at 44.1 kHz. |
+| Beam, Dark, Monitoring2, Monitoring3, Mastering, Mastering2, MasteringMono | Preserve 17 intervals including a fractional edge, or 18 including the candidate in Beam. Keep the silence hold at 2048/44100 seconds in the modes that retire their last code. |
+| Monitoring, Monitoring3, Mastering, Mastering2, MasteringMono, NotJustAnotherCD, NotJustAnotherDither, Righteous4, StudioTan | Read a completed error at a mean age of one design interval with whole-frame taps. Preserve the actual histogram of emitted digits and clear invalid errors on mode changes. Use the same tap timing for Paul retries, overwriting the current draw on retry. |
+| HighGlossDither, Ditherbox, SpatializeDither, VinylDither | Advance the deterministic counter and sign on base ticks. Use whole draw histories with a fractional time remainder for spatial and vinyl feedback, including the outer Ditherbox state. |
+| AutoPan, RingModulator, RingModulatorMono, SoftClock, SoftClock2, SoftClock3, TremoSquare | Use one design increment at time zero and rate-scaled advances thereafter. Fade AutoPan phase gains instead of rotating through a whole turn. Ramp TremoSquare wet gain independently of the gate. |
+| DeRez, DeRez2 | Check the host interval around each analyzed tick. If that channel was exactly silent, discard only residue below the current smoothed step. Keep adjacent impulses and full resolution unchanged. |
+| BiquadPlus | Retarget a two-millisecond coefficient ramp from the current response on every type change. Preserve stable denominator interpolation and transfer the delay state at each update. |
+| Stonefire, StoneFireComp | Run the coupled estimators and compressor decisions together. Align the delayed native high band with the low and middle corrections and interpolate the detector gain at that same instant. |
+| C5RawBuss, C5RawChannel, Console5Buss, Console5Channel, Console5DarkCh | Solve the coupled feedback on one grid. Keep the inverted through term at native bandwidth, and in Console5 apply the chased gain before both paths. |
+| AtmosphereBuss, AtmosphereChannel | Apply the chased input gain once before the native and thirteen-tap paths split. Subtract and restore the same gain-adjusted through term. |
+| VariMu | Run the minimum, threshold decision and alternating gain banks together. Interpolate the gain change and apply it to the aligned full-bandwidth input. |
+| Pressure5 | Keep envelope, sum and clip feedback together. Delay the dry component to the reported whole-frame lookahead and restore the original 0.9549925859 ceiling after reconstruction. |
+| Slew, Sinew, GuitarConditioner | Intersect the input segment with the moving slope bound. Resolve an additional band-limited midpoint below 88.2 kHz, delay by 24 host frames there and emit the native endpoint. This deliberately changes some peaks at the design rate. |
+| Average, AverMatrix, GrooveWear, CrunchyGrooveWear, Noise | Insert a 13-tap fit between the 17- and 9-tap fits. Interpolate coefficients during setup and keep one native FIR per active stage. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 

@@ -16,6 +16,7 @@ const MIN_SPEED: f64 = 0.4294967295;
 struct State {
     phase: f64,
     interval: clock::Interval,
+    offset: airwindows_dsp::ramp::Crossfade<f64>,
     previous: f64,
     seed: u32,
     speed: f64,
@@ -27,6 +28,7 @@ impl Default for State {
         Self {
             phase: 3.,
             interval: clock::Interval::default(),
+            offset: Default::default(),
             previous: 3.,
             seed: noise::Stereo::default().left,
             speed: MIN_SPEED,
@@ -37,7 +39,7 @@ impl Default for State {
 
 impl State {
     fn advance(&mut self, increment: f64, rate: f64) -> f64 {
-        if self.interval.advance(rate) {
+        if self.interval.advance_from_origin(rate) {
             self.previous = self.phase;
             self.phase += self.speed * increment;
             if self.phase > TAU {
@@ -68,7 +70,14 @@ impl Kernel<4> for State {
             let dry = self.noise.input(*l, *r);
             let pan = self.advance(increment, sample_rate);
             let a = dry[0] * (pan.sin() + 1.0);
-            let b = dry[1] * ((pan + offset).sin() + 1.0);
+            // Offset is circular. The endpoints −180° and +180°
+            // have the same gain, even while the oscillator moves.
+            let (from, to, mix) = self.offset.advance(offset, sample_rate);
+            let mut right = (pan + from).sin();
+            if from != to {
+                right = right * (1. - mix) + (pan + to).sin() * mix;
+            }
+            let b = dry[1] * (right + 1.0);
             let mid = (a + b) * pan_law;
             let side = a - b;
             let panned = [(mid + side) / 4.0, (mid - side) / 4.0];

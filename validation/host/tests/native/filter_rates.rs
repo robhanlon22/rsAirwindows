@@ -90,6 +90,11 @@ fn driven_treble_follows_the_design_level_through_the_upper_octave() {
             ("Acceleration2", Split, 19650., -24.27358),
             ("Air3", Uniform(0.68), 19650., 10.29919),
             ("Air4", Uniform(0.68), 19650., 3.17758),
+            ("Stonefire", Split, 17990., 6.53805),
+            // At 48 kHz a native detector would sample only four
+            // phases of the first tone and eight of the second.
+            ("StoneFireComp", Uniform(0.32), 12000., -17.81568),
+            ("StoneFireComp", Uniform(0.32), 18000., -17.80293),
             ("Average", Uniform(0.32), 19650., -16.33631),
             ("Console0Buss", Uniform(0.68), 19650., -6.34306),
             ("Console0Channel", Split, 19650., -13.16926),
@@ -471,6 +476,12 @@ fn character_direct_paths_keep_the_host_bandwidth_and_declared_latency() {
         ("Cider", &[1., 0., 0.5, 1.], 2.25),
         ("Coils", &[0.5, 0.5, 1.], 1.),
         ("LRConvolve3", &[0., 0.], 1.),
+        ("Stonefire", &[0.5, 0.5, 0.5, 0.5], 1.),
+        (
+            "StoneFireComp",
+            &[1., 0.5, 0.5, 0.625, 1., 0.5, 0.5, 0.5, 0., 1.],
+            1.25_f64.powi(3),
+        ),
     ] {
         let d = find(name);
         let mut fx = load_small(d);

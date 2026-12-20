@@ -146,8 +146,8 @@ impl Stereo {
             return;
         }
         self.analog.clock.start_at_zero(settings.rate);
-        self.left.dither.begin(settings.dither);
-        self.right.dither.begin(settings.dither);
+        self.left.dither.begin(settings.dither, settings.rate);
+        self.right.dither.begin(settings.dither, settings.rate);
         for (l, r) in left.iter_mut().zip(right) {
             // Drive can raise the guard above Dark's quiet threshold.
             // NJAD can give even a small positive input a leading digit.
@@ -192,7 +192,7 @@ impl Mono {
             return;
         }
         self.analog.clock.start_at_zero(settings.rate);
-        self.channel.dither.begin(settings.dither);
+        self.channel.dither.begin(settings.dither, settings.rate);
         for sample in samples {
             let input = if matches!(settings.dither, Mode::Njad | Mode::Dark(_)) {
                 noise::high_gain_denormal(*sample, *seed)

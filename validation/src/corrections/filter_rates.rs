@@ -78,6 +78,28 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             }}"
             ),
         )?;
+        // Preserve the C++ coefficient interpolation, using the currently
+        // audible taps as its starting point on a response menu edit.
+        replace(
+            name,
+            source,
+            "double buf = (double)sampleFrames/inFramesToProcess;",
+            1,
+            "static int previousType=0;
+         static double start[5]={};
+         static ControlRamp transition;
+         if(previousType && previousType!=type) {
+            start[0]=biquad[biq_a0]; start[1]=biquad[biq_a1]; start[2]=biquad[biq_a2];
+            start[3]=biquad[biq_b1]; start[4]=biquad[biq_b2];
+            transition.follow(1.,0);
+         }
+         previousType=type;
+         double buf=transition.follow(0.,int(getSampleRate()*0.002));
+         if(buf>0.) {
+            biquad[biq_aA0]=start[0]; biquad[biq_aA1]=start[1]; biquad[biq_aA2]=start[2];
+            biquad[biq_bA1]=start[3]; biquad[biq_bA2]=start[4];
+         }",
+        )?;
     }
     if name == "Righteous4" {
         replace(

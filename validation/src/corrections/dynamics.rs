@@ -610,7 +610,6 @@ fn pressure(name: &str, source: &mut String, channels: &[&str], banks: &str) -> 
         replace(name, source, "release /= overallscale;", 1, normalized)?;
         if name == "Pressure5" {
             replace(name, source, "fastest /= overallscale;", 1, "")?;
-            pressure_five(name, source)?;
         }
     }
     for ch in channels {
@@ -647,15 +646,13 @@ fn pressure(name: &str, source: &mut String, channels: &[&str], banks: &str) -> 
             )?;
         }
         if name == "VariMu" {
-            let first = format!("if (fabs(inputSample{ch}) > fabs(previous{ch}))");
+            let makeup = format!("inputSample{ch} *= muMakeupGain;");
             replace(
                 name,
                 source,
-                &first,
+                &makeup,
                 1,
-                &format!(
-                    "static TimedHistory recent{ch};recent{ch}.data.push_back(inputSample{ch});previous{ch}=recent{ch}.read({scale});{first}"
-                ),
+                &format!("if(measureVariMu)inputSample{ch}=drySample{ch}=1.; {makeup}"),
             )?;
         }
     }
@@ -728,73 +725,5 @@ fn overheads(source: &mut String) -> io::Result<()> {
          double originalL,originalR;
          clock.output(inputSampleL,inputSampleR,originalL,originalR);
          inputSampleL+=originalL;inputSampleR+=originalR;wet=1.;",
-    )
-}
-
-fn pressure_five(name: &str, source: &mut String) -> io::Result<()> {
-    // Keep the original biquad calculations and bypass tests. Use the
-    // passband fit only where both ultrasonic sections are active.
-    let start = super::unique_offset(
-        name,
-        source,
-        "double norm = 1.0 / (1.0 + K / fixA[fix_reso]",
-    )?;
-    let stop = super::unique_offset(name, source, "//for the fixed-position biquad filter")?;
-    if stop <= start {
-        return Err(super::source_changed(
-            name,
-            "reversed Pressure5 filter setup",
-        ));
-    }
-    let second = source[start..stop].replace("fixA", "fixB");
-    let marker = "double K = tan(M_PI * fixA[fix_freq]);";
-    replace(name,source,marker,1,&format!("static DriveMatch matchDrive;
-        double qAfter=fixA[fix_reso];
-        matchDrive.tune(getSampleRate(),44100.,fixA[fix_freq]<0.4999 ? 24000. : 0.,fixA[fix_reso],qAfter);
-        {marker}"))?;
-    let marker = "for (int x = 0; x < fix_sL1; x++) fixB[x] = fixA[x];";
-    replace(
-        name,
-        source,
-        marker,
-        1,
-        &format!("{marker} {{ fixB[fix_reso]=qAfter;{second} }}"),
-    )?;
-    let marker = "double inputSense = fabs(inputSampleL);";
-    replace(name,source,marker,1,&format!("if(fixA[fix_freq]<0.4999){{
-        inputSampleL=matchDrive.before(0,inputSampleL); inputSampleR=matchDrive.before(1,inputSampleR);
-    }}{marker}"))?;
-    let marker = "if (fixB[fix_freq] < 0.49999) {";
-    replace(name,source,marker,1,&format!("{marker}
-        inputSampleL=matchDrive.after(0,inputSampleL); inputSampleR=matchDrive.after(1,inputSampleR);"))?;
-    // Each phase measures the current input against its own pending
-    // sample. Read the next pair after advancing the clipper.
-    let start = super::unique_offset(name, source, "slewMax = fabs(inputSampleL - lastSampleL);")?;
-    let end = super::unique_offset(name, source, "//begin ClipOnly2 stereo")?;
-    if end <= start {
-        return Err(super::source_changed(
-            name,
-            "reversed Pressure5 slew markers",
-        ));
-    }
-    let slew = source[start..end].replace("slewMax", "phaseSlew");
-    source.replace_range(start..end, "");
-    let marker = "//begin ClipOnly2 stereo";
-    replace(name, source, marker, 1, &format!("{marker}\n{slew}\n//"))?;
-    super::clip_rates::clip_only2(name, source, false)?;
-    let marker = "//end ClipOnly2";
-    replace(
-        name,
-        source,
-        marker,
-        1,
-        &format!(
-            "slewMax=channel.phases[channel.tick%frames].slew;
-        if(period!=frames){{
-            double next=channel.shorter[channel.tick%(frames-1)].slew;
-            if(next!=slewMax)slewMax+=(next-slewMax)*(frames-period);
-        }}
-        {marker}"
-        ),
     )
 }

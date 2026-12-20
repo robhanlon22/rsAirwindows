@@ -92,9 +92,15 @@ fn slew_limits_are_measured_per_second() {
                         .position(|v| v.abs() >= 0.25 - 1e-6)
                         .expect("crossing")
                         + 1;
-                    let periods = i as f64 * 44_100. / rate as f64;
+                    // A crossing is observed on the next host frame.
+                    // The interpolated midpoint adds half a host period
+                    // of uncertainty at the leading edge of the step.
+                    let lag = d.latency_at(rate as f64) as usize;
+                    let tick = 44_100. / rate as f64;
+                    let periods = (i - lag) as f64 * tick;
+                    let allowance = if lag > 0 { 1.5 * tick } else { tick };
                     assert!(
-                        (63.99..65.1).contains(&periods),
+                        (63.99..=64. + allowance + 0.02).contains(&periods),
                         "{name} at {rate} took {periods} periods"
                     );
                 }

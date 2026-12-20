@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State,2,0b10>, metadata::METADATA);
 
 // Each channel latches the oscillator state at its own zero crossings.
 #[derive(Debug, Default)]
@@ -45,13 +45,15 @@ impl Kernel<2> for State {
         let &[control_freq, control_dry_wet] = params;
         // Count cycles in Hertz. Keep the overshoot when the oscillator
         // wraps instead of rounding each period to the next whole frame.
-        if self.rate != sample_rate {
+        let increment = f64::powf(f64::from(control_freq), 4.0) * 882.;
+        if self.rate != sample_rate && !left.is_empty() {
             if self.rate > 0. {
                 self.phase *= sample_rate / self.rate;
+            } else {
+                self.phase = increment * (math::scale(sample_rate) - 1.);
             }
             self.rate = sample_rate;
         }
-        let increment = f64::powf(f64::from(control_freq), 4.0) * 882.;
         let wet = f64::from(control_dry_wet);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*left_sample, *right_sample);

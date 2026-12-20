@@ -18,7 +18,7 @@ struct State {
     left: Channel,
     right: Channel,
     gloss: HighGloss,
-    phase: dither::Phase,
+    clock: dither::PhaseClock,
     noise: noise::Stereo,
     last_mode: usize,
 }
@@ -100,6 +100,9 @@ impl Kernel<1> for State {
             channel.previous_draw.prepare(sample_rate);
             channel.double.prepare(sample_rate);
             channel.tape.prepare(sample_rate);
+            channel.spatial.prepare(sample_rate);
+            channel.vinyl.shaper.prepare(sample_rate);
+            channel.vinyl.feedback.prepare(sample_rate);
         }
         if index != self.last_mode {
             for channel in [&mut self.left, &mut self.right] {
@@ -113,8 +116,9 @@ impl Kernel<1> for State {
         }
         for (l, r) in left.iter_mut().zip(right) {
             let [a, b] = self.noise.input(*l, *r);
+            let (phase, tick) = self.clock.tick(sample_rate);
             let gloss = if matches!(mode, Mode::HighGloss) {
-                self.gloss.offset(self.phase)
+                self.gloss.offset(phase, tick)
             } else {
                 0.0
             };
@@ -122,14 +126,13 @@ impl Kernel<1> for State {
                 spacing,
                 mode,
                 scale,
-                phase: self.phase,
+                phase,
                 gloss,
             };
             let frame = [
                 self.left.process(a, &mut self.noise.left, settings),
                 self.right.process(b, &mut self.noise.right, settings),
             ];
-            self.phase.advance();
             // All modes consume one final draw. Never add host dither here.
             [*l, *r] = self.noise.output(frame, Precision::Double);
         }
@@ -142,7 +145,6 @@ struct Channel {
     double: dither::DrawHistory<f64, 64>,
     tape: dither::DrawHistory<f64, 32>,
     previous_input: airwindows_dsp::delay::Interval,
-    taps: [f64; 16],
     vinyl: Vinyl,
     spatial: dither::Spatial,
     benford: Benford,
@@ -183,9 +185,7 @@ impl Channel {
             }
             Mode::HighGloss => (sample + gloss).floor(),
             Mode::Vinyl(precision) => {
-                return self
-                    .vinyl
-                    .process(input, scale, &mut self.taps, seed, precision);
+                return self.vinyl.process(input, scale, seed, precision);
             }
             Mode::Spatial => self.spatial.add(sample, seed, phase).floor(),
             Mode::Natural => dither::naturalize(&mut self.benford, sample, *seed),
@@ -211,21 +211,15 @@ fn next_draw(seed: &mut u32) -> f64 {
 
 #[derive(Debug, Default)]
 struct Vinyl {
-    feedback: f64,
+    feedback: dither::DrawHistory<f64, 8>,
     shaper: dither::Vinyl,
 }
 
 impl Vinyl {
-    fn process(
-        &mut self,
-        input: f64,
-        scale: f64,
-        taps: &mut [f64; 16],
-        seed: &mut u32,
-        precision: Precision,
-    ) -> f64 {
-        let sample = (input - self.feedback) * scale;
-        let quantized = self.shaper.shape(sample, taps, seed).floor();
+    fn process(&mut self, input: f64, scale: f64, seed: &mut u32, precision: Precision) -> f64 {
+        let feedback = self.feedback.previous();
+        let sample = (input - feedback) * scale;
+        let quantized = self.shaper.shape(sample, seed).floor();
 
         // The outer feedback path measures error at the host's dry precision.
         let dry = if precision.is_single() {
@@ -234,7 +228,7 @@ impl Vinyl {
             input
         };
         let output = quantized / scale;
-        self.feedback += output - dry;
+        self.feedback.push(feedback + (output - dry));
         output
     }
 }

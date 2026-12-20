@@ -31,6 +31,9 @@ pub(super) fn applies(name: &str) -> bool {
             | "Thunder"
             | "PodcastDeluxe"
             | "Slew4"
+            | "Slew"
+            | "Sinew"
+            | "GuitarConditioner"
             | "UnBox"
             | "Bite"
             | "Dynamics"
@@ -153,6 +156,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "Pyewacket" | "PyewacketMono" => rectifier(name, source)?,
         "PodcastDeluxe" => podcast_deluxe(name, source)?,
         "Slew4" => slew4(source)?,
+        "Slew" | "Sinew" | "GuitarConditioner" => crossings(name, source)?,
         "UnBox" => unbox(source)?,
         "Bite" => bite(source)?,
         "Dynamics" | "DynamicsMono" | "DigitalBlack" => zero_crossing(name, source)?,
@@ -477,6 +481,43 @@ fn unbox(source: &mut String) -> io::Result<()> {
             )?;
             let end = format!("{a} -= {state};");
             replace(name, source, &end, 1, &format!("{end} }}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn crossings(name: &str, source: &mut String) -> io::Result<()> {
+    // Retain each processor's threshold law, history and output
+    // handling. Split only a velocity reversal within one interval.
+    for ch in ['L', 'R'] {
+        if name == "Sinew" {
+            let marker = format!("inputSample{ch} = lastSinew{ch} = temp;");
+            replace(
+                name,
+                source,
+                &marker,
+                1,
+                &format!(
+                    "static double start{ch}=0.; temp=crossing(start{ch},inputSample{ch},lastSinew{ch},sinew,temp); {marker}"
+                ),
+            )?;
+            continue;
+        }
+        for (lane, value, bound) in if name == "Slew" {
+            &[("", "outputSample", "threshold")][..]
+        } else {
+            &[("T", "treble", "threshTreble"), ("B", "bass", "threshBass")][..]
+        } {
+            let marker = format!("lastSample{lane}{ch} = {value}{ch};");
+            replace(
+                name,
+                source,
+                &marker,
+                1,
+                &format!(
+                    "static double start{lane}{ch}=0.; {value}{ch}=crossing(start{lane}{ch},inputSample{ch},lastSample{lane}{ch},{bound},{value}{ch}); {marker}"
+                ),
+            )?;
         }
     }
     Ok(())

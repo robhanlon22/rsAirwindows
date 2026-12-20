@@ -14,8 +14,10 @@ impl Default for HighGloss {
 impl HighGloss {
     /// A single offset for both channels. Keep the signed 32-bit wrap at
     /// each squaring step and truncate before applying the alternating sign.
-    pub fn offset(&mut self, phase: Phase) -> f64 {
-        self.0 = self.0.wrapping_add(1);
+    pub fn offset(&mut self, phase: Phase, tick: bool) -> f64 {
+        if tick {
+            self.0 = self.0.wrapping_add(1);
+        }
         let mut residue = self.0;
         for modulus in [170_003, 17_011, 1_709, 173, 17] {
             residue = residue.wrapping_mul(residue) % modulus;

@@ -45,12 +45,40 @@ impl Scale {
 const MAX_DEPTH: usize = 98;
 const CODES: usize = MAX_DEPTH + 1;
 
-pub fn depth(rate: f64) -> usize {
-    ((17.0 * crate::math::scale(rate)) as usize).clamp(3, MAX_DEPTH)
+/// Duration of the prediction window in native output steps. Only
+/// the oldest difference can be fractional. Round the final code once.
+#[derive(Debug, Clone, Copy)]
+pub struct SlopeWindow {
+    whole: usize,
+    partial: f32,
+    length: f32,
+    pub(crate) hold: crate::stages::Hold,
+    pub(crate) rate: f64,
+}
+
+impl SlopeWindow {
+    fn at(rate: f64, length: f64) -> Self {
+        let length = length.clamp(3., (MAX_DEPTH - 1) as f64);
+        Self {
+            whole: length as usize,
+            partial: length.fract() as f32,
+            length: length as f32,
+            hold: crate::stages::Hold::new(rate, 44100.),
+            rate,
+        }
+    }
+    /// Beam scores the *total* change including the current candidate.
+    pub fn beam(rate: f64) -> Self {
+        Self::at(rate, 18. * rate / 44100. - 1.)
+    }
+}
+
+pub fn depth(rate: f64) -> SlopeWindow {
+    SlopeWindow::at(rate, 17. * rate / 44100.)
 }
 
 pub trait Rounding: Default + Send {
-    fn output(&mut self, sample: f64, scale: Scale, depth: usize) -> f64;
+    fn output(&mut self, sample: f64, scale: Scale, depth: SlopeWindow) -> f64;
 }
 
 /// Stereo word-length reducers that choose codes without random dither.
@@ -94,9 +122,10 @@ impl<R: Rounding> Kernel<2> for Quantized<R> {
 }
 
 impl Rounding for Benford {
-    fn output(&mut self, sample: f64, scale: Scale, _: usize) -> f64 {
+    fn output(&mut self, sample: f64, scale: Scale, window: SlopeWindow) -> f64 {
+        self.prepare(window.rate);
         if scale.should_quantize_as_zero(sample) {
-            self.shaping = 0.;
+            self.clear_error();
             return 0.;
         }
         (self.quantize(sample * scale.input) / scale.output).clamp(-1., 1.)
@@ -125,11 +154,11 @@ impl Dark32 {
         &mut self,
         sample: f64,
         scale: Scale,
-        depth: usize,
+        depth: SlopeWindow,
         score: impl Fn(f32, f32) -> f32,
     ) -> f64 {
         // Nothing in the empty history changes on continued silence.
-        if sample == 0. && self.quiet.past_hold() {
+        if sample == 0. && self.quiet.past_hold_at(depth.hold) {
             return 0.;
         }
         // With empty history both scores choose zero below half an
@@ -137,7 +166,7 @@ impl Dark32 {
         // comes from the old slope alone. Keep the float tie at 0.5.
         let idle = self
             .quiet
-            .advance_while(below_half_step(sample, scale.output));
+            .advance_at(below_half_step(sample, scale.output), depth.hold);
         if idle != 0 {
             if idle == 1 {
                 self.history.clear();
@@ -153,7 +182,7 @@ impl Dark32 {
             self.input_scale = scale.input;
         }
         let last = self.history.code(0) as f32;
-        let slew = self.history.slew(depth, |sum, older, newer| {
+        let slew = self.history.slope_sum(depth, |sum, older, newer| {
             sum + (older as f32 - newer as f32)
         });
         let (code, _) = self.history.choose(sample * scale.input, |candidate| {
@@ -164,9 +193,9 @@ impl Dark32 {
 }
 
 impl Rounding for Dark32 {
-    fn output(&mut self, sample: f64, scale: Scale, depth: usize) -> f64 {
+    fn output(&mut self, sample: f64, scale: Scale, depth: SlopeWindow) -> f64 {
         self.choose(sample, scale, depth, |delta, slew| {
-            (delta - slew / depth as f32).abs()
+            (delta - slew / depth.length).abs()
         })
     }
 }
@@ -178,7 +207,7 @@ pub struct ShapedDark {
 }
 
 impl Rounding for ShapedDark {
-    fn output(&mut self, sample: f64, scale: Scale, depth: usize) -> f64 {
+    fn output(&mut self, sample: f64, scale: Scale, depth: SlopeWindow) -> f64 {
         self.feedback
             .quantize(&mut self.history, sample * scale.input, depth)
             / scale.output
@@ -257,6 +286,17 @@ impl Dark {
         sum
     }
 
+    #[inline]
+    fn slope_sum(&self, window: SlopeWindow, add: impl Fn(f32, i32, i32) -> f32) -> f32 {
+        let n = window.whole;
+        let sum = self.slew(n, add);
+        if window.partial == 0. {
+            return sum;
+        }
+        let difference = f64::from(self.code(n + 1)) - f64::from(self.code(n));
+        sum + window.partial * difference as f32
+    }
+
     // Above the integer range both candidates coincide, so their
     // difference is zero and cannot charge the error shaper.
     #[inline]
@@ -272,15 +312,15 @@ impl Dark {
         (f64::from(selected), f64::from(lower) - f64::from(selected))
     }
 
-    pub fn quantize(&mut self, input: f64, depth: usize) -> f64 {
+    pub fn quantize(&mut self, input: f64, depth: SlopeWindow) -> f64 {
         self.select(input, depth).0
     }
 
-    fn select(&mut self, input: f64, depth: usize) -> (f64, f64) {
+    fn select(&mut self, input: f64, depth: SlopeWindow) -> (f64, f64) {
         let last = f64::from(self.code(0));
-        let slew = self.slew(depth, |sum, older, newer| {
+        let slew = self.slope_sum(depth, |sum, older, newer| {
             (f64::from(sum) + (f64::from(older) - f64::from(newer))) as f32
-        }) / depth as f32;
+        }) / depth.length;
         self.choose(input, |candidate| {
             (last - f64::from(candidate) - f64::from(slew)).abs() as f32
         })
@@ -292,21 +332,21 @@ impl Dark {
 /// correction for the next sample needs to be stored.
 #[derive(Debug, Default)]
 pub(crate) struct TenNines {
-    next: f64,
+    errors: crate::dither::DrawHistory<f64, 8>,
 }
 
 impl TenNines {
     const DECAY: f64 = 0.9999999999;
 
-    pub(crate) fn quantize(&mut self, history: &mut Dark, input: f64, depth: usize) -> f64 {
-        // A periodic waveform can keep the same phase choosing the
-        // upper candidate. Allow one step per remembered slope, so the
-        // correction stays bounded for sustained periodic input.
-        let span = depth as f64;
-        let correction = self.next.clamp(-span, span);
+    pub(crate) fn quantize(&mut self, history: &mut Dark, input: f64, depth: SlopeWindow) -> f64 {
+        // Keep the alternating pair one design tick apart. Limit a
+        // recurring pattern to the original 17 steps at every rate.
+        self.errors.prepare(depth.rate);
+        let correction = self.errors.previous().clamp(-17., 17.);
         let (sample, error) = history.select(input + correction, depth);
         // Preserve both rounding points in the original pair of updates.
-        self.next = error * Self::DECAY - correction * Self::DECAY;
+        self.errors
+            .push(error * Self::DECAY - correction * Self::DECAY);
         sample
     }
 }
@@ -315,6 +355,7 @@ impl TenNines {
 pub struct Benford {
     bins: [f64; 11],
     pub shaping: f64,
+    errors: crate::dither::DrawHistory<f64, 8>,
 }
 
 impl Default for Benford {
@@ -322,6 +363,7 @@ impl Default for Benford {
         Self {
             bins: Self::TARGET,
             shaping: 0.0,
+            errors: Default::default(),
         }
     }
 }
@@ -331,13 +373,21 @@ impl Benford {
         1000.0, 301.0, 176.0, 125.0, 97.0, 79.0, 67.0, 58.0, 51.0, 46.0, 1000.0,
     ];
 
+    pub fn prepare(&mut self, rate: f64) {
+        self.errors.prepare(rate);
+    }
+    pub fn clear_error(&mut self) {
+        self.shaping = 0.;
+        self.errors.clear();
+    }
     pub fn quantize(&mut self, dry: f64) -> f64 {
         // Only the conversion to quantizer units can overflow. A
         // saturated sample has no representable fractional error.
         if !dry.is_finite() {
-            self.shaping = 0.;
+            self.clear_error();
             return dry;
         }
+        self.shaping = self.errors.previous();
         let shaped = dry - self.shaping;
         let mut decay = false;
         let (lower, lower_score) = self.score(shaped.floor(), &mut decay);
@@ -355,6 +405,7 @@ impl Benford {
             }
         }
         self.shaping = (self.shaping + (output - dry)).clamp(-shaped.abs(), shaped.abs());
+        self.errors.push(self.shaping);
         output
     }
 
@@ -374,8 +425,10 @@ impl Benford {
         result
     }
     pub fn shape_legacy(&mut self, x: f64, dry: f64, scale: f64) -> f64 {
+        self.shaping = self.errors.previous();
         let output = self.round_legacy((x - self.shaping) * scale) / scale;
         self.shaping += output - dry;
+        self.errors.push(self.shaping);
         output
     }
 
@@ -470,13 +523,13 @@ mod tests {
         ] {
             let mut channel = Dark32::default();
             for _ in 0..1024 {
-                assert_eq!(channel.output(signal, previous, 17), signal);
+                assert_eq!(channel.output(signal, previous, depth(44100.)), signal);
             }
             let mut fresh = Dark32::default();
             for _ in 0..1024 {
                 assert_eq!(
-                    channel.output(1. / HD, next, 17),
-                    fresh.output(1. / HD, next, 17)
+                    channel.output(1. / HD, next, depth(44100.)),
+                    fresh.output(1. / HD, next, depth(44100.))
                 );
             }
         }
@@ -497,12 +550,12 @@ mod tests {
                 input: 1.,
                 output: 1.,
             };
-            let selected = quantizer.output(input, unit, 17);
+            let selected = quantizer.output(input, unit, depth(44100.));
             assert_eq!(selected, f64::from(input as i32));
-            assert_eq!(quantizer.feedback.next, 0.);
+            assert_eq!(quantizer.feedback.errors.previous(), 0.);
             for _ in 0..128 {
-                assert!(quantizer.output(0., unit, 17).abs() <= 1.);
-                assert!(quantizer.feedback.next.abs() <= 1.);
+                assert!(quantizer.output(0., unit, depth(44100.)).abs() <= 1.);
+                assert!(quantizer.feedback.errors.previous().abs() <= 1.);
             }
         }
     }
@@ -540,10 +593,10 @@ mod tests {
             *active = *active * leak + previous;
             *other = *other * leak - previous;
             let input = dry * CD + *active;
-            let code = original.quantize(input, 17);
+            let code = original.quantize(input, depth(44100.));
             previous = (input.floor() - code) * leak;
             assert_eq!(
-                shaped.output(dry, scale, 17).to_bits(),
+                shaped.output(dry, scale, depth(44100.)).to_bits(),
                 (code / CD).to_bits()
             );
         }
@@ -560,7 +613,7 @@ mod tests {
                 for i in 0..32768 {
                     let x = if i < 30720 { cycle[i % 6] / 32. } else { 0. };
                     let y = shaped.output(x, scale, depth);
-                    assert!((y - x).abs() * scale.output <= (depth + 1) as f64);
+                    assert!((y - x).abs() * scale.output <= 18.);
                     if i >= 32000 {
                         assert_eq!(y, 0.);
                     }
@@ -578,8 +631,11 @@ mod tests {
         }
         let scale = Scale::new(1., 0.);
         for extreme_input in [f64::MAX, -f64::MAX] {
-            assert_eq!(q.output(extreme_input, scale, 17), extreme_input.signum());
-            assert_eq!(q.output(0.125, scale, 17), 0.125);
+            assert_eq!(
+                q.output(extreme_input, scale, depth(44100.)),
+                extreme_input.signum()
+            );
+            assert_eq!(q.output(0.125, scale, depth(44100.)), 0.125);
         }
     }
 
@@ -593,14 +649,14 @@ mod tests {
         assert!(!Scale::new(0., 0.).should_quantize_as_zero(guard));
         let mut benford = Benford::default();
         let mut slope = Dark32::default();
-        assert_eq!(slope.output(0.125, coarse, 17), 0.125);
+        assert_eq!(slope.output(0.125, coarse, depth(44100.)), 0.125);
         for i in 0..4096 {
-            assert_eq!(benford.output(guard, coarse, 17), 0.);
-            let step = slope.output(guard, coarse, 17);
+            assert_eq!(benford.output(guard, coarse, depth(44100.)), 0.);
+            let step = slope.output(guard, coarse, depth(44100.));
             if i >= crate::stages::HISTORY_FRAMES {
                 assert_eq!(step, 0.);
             }
         }
-        assert_eq!(slope.output(0.125, coarse, 17), 0.125);
+        assert_eq!(slope.output(0.125, coarse, depth(44100.)), 0.125);
     }
 }

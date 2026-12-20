@@ -157,6 +157,31 @@ impl Wear {
 mod tests {
     use super::{Groove, weights};
     #[test]
+    fn velocity_windows_preserve_the_passband_between_common_rates() {
+        use std::f64::consts::TAU;
+        for (control, hz) in [(0.32, 12_630.), (0.57, 2_780.), (0.68, 2_790.)] {
+            let level = |rate: usize| {
+                let n = rate / 10;
+                let mut l: Vec<_> = (0..2 * n)
+                    .map(|i| 0.1 * (TAU * hz * i as f64 / rate as f64).sin())
+                    .collect();
+                let mut r = l.clone();
+                super::Wear::default().process(
+                    crate::Precision::Double,
+                    rate as f64,
+                    control,
+                    [0.5; 4],
+                    &mut l,
+                    &mut r,
+                );
+                l[n..].iter().map(|x| x * x).sum::<f64>() / n as f64
+            };
+            let db = 10. * (level(50_000) / level(44_100)).log10();
+            assert!(db.abs() < 0.1, "{hz}, {db}");
+        }
+    }
+
+    #[test]
     fn fractional_window_weights_the_oldest_velocity() {
         let taps = weights::<4>(2.5);
         assert_eq!(taps, [0.4, 0.4, 0.2, 0.0]);

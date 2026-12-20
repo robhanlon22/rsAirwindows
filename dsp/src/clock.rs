@@ -13,6 +13,18 @@ pub struct Interval {
 }
 
 impl Interval {
+    /// Oscillators that advance before the first output already
+    /// contribute a full design tick at t=0. Count host intervals
+    /// only between successive samples.
+    #[inline]
+    pub fn advance_from_origin(&mut self, rate: f64) -> bool {
+        if self.rate == 0. {
+            self.rate = rate;
+            return true;
+        }
+        self.advance(rate)
+    }
+
     #[inline]
     pub fn advance(&mut self, rate: f64) -> bool {
         if self.rate != rate {
@@ -293,7 +305,7 @@ impl Clock {
     fn tick(&mut self, t: &Timing, p: &Pulse) -> f64 {
         // Advance the envelope exactly once per design frame. Synthesize
         // the sine at every host instant, including between these steps.
-        if self.interval.advance(t.rate) {
+        if self.interval.advance_from_origin(t.rate) {
             self.previous = self.increment;
             self.position += t.step;
             if self.position >= t.period {

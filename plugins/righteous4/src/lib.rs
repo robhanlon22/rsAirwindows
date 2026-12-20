@@ -127,6 +127,7 @@ impl Kernel<2> for State {
         let settings = Settings::new(params[0], sample_rate);
         let scale = airwindows_dsp::math::scale(sample_rate);
         for channel in &mut self.channels {
+            channel.quantizer.prepare(sample_rate);
             channel.shape.prepare(scale);
             channel.before_clip.prepare(scale);
         }
@@ -140,7 +141,7 @@ impl Kernel<2> for State {
         // be almost full scale. Never apply it to a later passage.
         if depth.is_none() && !left.is_empty() {
             for channel in &mut self.channels {
-                channel.quantizer.shaping = 0.;
+                channel.quantizer.clear_error();
             }
         }
         for (l, r) in left.iter_mut().zip(right) {

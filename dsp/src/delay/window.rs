@@ -339,10 +339,14 @@ impl<const N: usize> Weights<N> {
         }
         // Overlap orders during tuning. No second filter runs on audio.
         let short = ((rate - 56000.) / 8000.).clamp(0., 1.);
+        // A direct jump from 17 to nine taps exaggerates the velocity
+        // error around 50 kHz when all four wear stages are active.
+        let middle = ((56000. - rate) / 6000.).clamp(0., 1.);
         let long = ((50000. - rate) / 2000.).clamp(0., 1.);
         let mut out = Self::default();
         out.section::<7>(rate, scale, short, coeffs.clone());
-        out.section::<9>(rate, scale, 1. - long - short, coeffs.clone());
+        out.section::<9>(rate, scale, 1. - middle - short, coeffs.clone());
+        out.section::<13>(rate, scale, middle - long, coeffs.clone());
         out.section::<17>(rate, scale, long, coeffs);
         out
     }

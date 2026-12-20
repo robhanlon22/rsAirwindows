@@ -4,7 +4,7 @@
 mod metadata;
 
 use airwindows_dsp::{
-    dither::{Dither, Dithered, Phase, Spatial},
+    dither::{Dither, Dithered, PhaseClock, Spatial},
     noise,
 };
 
@@ -13,14 +13,21 @@ airwindows_dsp::plugin!(stereo, Dithered<Spatialize>, metadata::METADATA);
 #[derive(Default)]
 struct Spatialize {
     channels: [Spatial; 2],
-    phase: Phase,
+    phase: PhaseClock,
+    rate: f64,
 }
 
 impl Dither for Spatialize {
+    fn prepare(&mut self, rate: f64) {
+        self.rate = rate;
+        for ch in &mut self.channels {
+            ch.prepare(rate);
+        }
+    }
     fn add(&mut self, [l, r]: [f64; 2], noise: &mut noise::Stereo) -> [f64; 2] {
-        let left = self.channels[0].add(l, &mut noise.left, self.phase);
-        let right = self.channels[1].add(r, &mut noise.right, self.phase);
-        self.phase.advance();
+        let (phase, _) = self.phase.tick(self.rate);
+        let left = self.channels[0].add(l, &mut noise.left, phase);
+        let right = self.channels[1].add(r, &mut noise.right, phase);
         noise.advance();
         [left, right]
     }

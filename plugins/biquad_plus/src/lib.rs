@@ -11,6 +11,8 @@ use airwindows_dsp::filters::{classic, sections::RampedSection};
 
 #[derive(Debug, Default)]
 struct State {
+    mode: Option<classic::Mode>,
+    transition: ramp::Control,
     filter: RampedSection,
     noise: noise::Stereo,
 }
@@ -42,10 +44,21 @@ impl Kernel<4> for State {
             };
         let wet = f64::from(mix) * 2.0 - 1.0;
         let target = mode.tune(frequency, resonance);
-        self.filter.retune(target);
+        // Changing the response also changes the direct path. Restart
+        // from the actual coefficients, including on a mid-fade reversal.
+        // The triangle of stable biquad denominators is convex.
+        let restart = if self.mode.replace(mode).is_some_and(|old| old != mode) {
+            let previous = self.transition.current().unwrap_or_default();
+            self.transition.follow(1., 0);
+            Some(ramp::Ramp::from_remaining(previous))
+        } else {
+            None
+        };
+        self.filter.retarget(target, restart);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let filtered = self.filter.filter(dry, ramp::Ramp::END);
+            let phase = ramp::Ramp::from_remaining(self.transition.at_rate(0., rate));
+            let filtered = self.filter.filter(dry, phase);
             self.filter.bound::<64>();
             let output = if wet < 1.0 {
                 std::array::from_fn(|i| filtered[i] * wet + dry[i] * (1.0 - wet.abs()))

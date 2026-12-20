@@ -3,57 +3,31 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, Precision, biquad, clip, console::channel::DriveMatch, linked::pressure, math, noise,
-};
+use airwindows_dsp::{Kernel, Precision, clip, linked::pressure, math, noise, resample};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 6>, metadata::METADATA);
+// Slew feedback compares the mix with the limiter's pending frame and
+// controls the next gain. Keep the whole loop on the 44.1 kHz grid where
+// both 24 kHz guard filters are bypassed. The converter filters the wet
+// correction, including the limiter action when the mix is fully dry.
+type Clocked = resample::Lookahead<State, 6, State>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked, 6>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
     detectors: [pressure::Envelope; 2],
     active: usize,
-    frequency: f64,
-    before: biquad::Stereo,
-    after: biquad::Stereo,
-    response: DriveMatch,
-    clips: clip::Timed<Phase, 2>,
+    clips: [clip::ClipOnly2; 2],
+    slew: f64,
     noise: noise::Stereo,
 }
 
-#[derive(Debug, Default)]
-struct Phase {
-    clips: [clip::ClipOnly2; 2],
-    slew: f64,
-}
-
-struct Settings {
-    threshold: f64,
-    timing: pressure::Ballistics,
-    character: f64,
-    sensitivity: f64,
-}
-
-impl State {
-    fn gain(&mut self, [l, r]: [f64; 2], s: &Settings) -> f64 {
-        let level = l.abs().max(r.abs());
-        let gain = self.detectors[self.active].track_at(level, s.threshold, s.timing);
-        self.active ^= 1;
-        let slew = self.clips.previous(|phase| phase.slew);
-        pressure::shape_gain(gain, (s.character + slew * s.sensitivity).sin())
+impl resample::Direct<6> for State {
+    fn direct(input: [f64; 2], params: &[f32; 6]) -> [f64; 2] {
+        input.map(|x| x * (1. - f64::from(params[5])))
     }
 
-    fn limit(&mut self, frame: [f64; 2]) -> [f64; 2] {
-        self.clips.process_frame(|phase| phase.limit(frame))
-    }
-}
-impl Phase {
-    fn limit(&mut self, [l, r]: [f64; 2]) -> [f64; 2] {
-        let [left, right] = &mut self.clips;
-        self.slew = (l - left.previous())
-            .abs()
-            .max((r - right.previous()).abs());
-        [left.process(l), right.process(r)]
+    fn finish(output: [f64; 2]) -> [f64; 2] {
+        output.map(clip::ClipOnly2::guard_return)
     }
 }
 
@@ -61,67 +35,35 @@ impl Kernel<6> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _rate: f64,
         params: &[f32; 6],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        #[expect(
-            clippy::approx_constant,
-            reason = "Preserve the rounded Q used by Pressure5"
-        )]
-        const Q: f64 = 0.7071;
         let [pressure, speed, character, paw_claw, output, wet] = params.map(f64::from);
-        let scale = math::scale(sample_rate);
         let threshold = 1.0 - pressure * 0.95;
         let makeup = 1.0 / threshold;
         let release = (1.28 - speed).powf(5.0) * 32768.0;
-        let settings = Settings {
-            threshold,
-            timing: pressure::Ballistics::new(release, scale),
-            character,
-            sensitivity: -(paw_claw - 0.5) * 1.618033988749895,
-        };
+        let fastest = release.sqrt();
+        let sensitivity = -(paw_claw - 0.5) * 1.618033988749895;
         let output = (output * 2.0).powf(2.0);
-        let frequency = 24000.0 / sample_rate;
-        // The two lowpasses have distinct bypass thresholds near 48 kHz.
-        let before = frequency < 0.4999;
-        let after = frequency < 0.49999;
-        if self.frequency != frequency {
-            // At the design rate both ultrasonic guards bypass. Where
-            // active, use the pair's flat passband and match the level
-            // seen by the compressor before applying gain reduction.
-            let [pre, post] = self.response.tune(
-                sample_rate,
-                44100.,
-                if before { 24000. } else { 0. },
-                [Q; 2],
-            );
-            self.clips.prepare(sample_rate);
-            for (filter, enabled, q) in [
-                (&mut self.before, before, pre),
-                (&mut self.after, after, post),
-            ] {
-                if enabled {
-                    filter.retune::<airwindows_dsp::filters::Lowpass>(frequency, q);
-                } else {
-                    *filter = biquad::Stereo::default();
-                }
-            }
-            self.frequency = frequency;
-        }
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let mut input = dry.map(|x| x * makeup);
-            if before {
-                input = self.response.before(self.before.frame(input));
-            }
-            let gain = self.gain(input, &settings);
-            let mut frame = input.map(|x| x * gain * output);
-            if after {
-                frame = self.after.frame(self.response.after(frame));
-            }
-            let limited = self.limit(math::mix(dry, frame, wet));
+            let input = dry.map(|x| x * makeup);
+            let gain = self.detectors[self.active].track(
+                input[0].abs().max(input[1].abs()),
+                threshold,
+                release,
+                fastest,
+            );
+            self.active ^= 1;
+            let gain = pressure::shape_gain(gain, (character + self.slew * sensitivity).sin());
+            let frame = math::mix(dry, input.map(|x| x * gain * output), wet);
+            let [a, b] = &mut self.clips;
+            self.slew = (frame[0] - a.previous())
+                .abs()
+                .max((frame[1] - b.previous()).abs());
+            let limited = [a.process(frame[0]), b.process(frame[1])];
             [*l, *r] = self.noise.output(limited, precision);
         }
     }
@@ -132,39 +74,77 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_two_lowpasses_can_bypass_independently_near_nyquist() {
-        let mut state = State::default();
-        let mut l = [0.25];
-        let mut r = l;
-        let params = [0., 0., 0.5, 0.5, 0.5, 1.];
-        state.render(Precision::Double, 96000., &params, &mut l, &mut r);
-        state.render(Precision::Double, 48005., &params, &mut l, &mut r);
-        assert_eq!(state.before.frame([0.; 2]), [0.; 2]);
-        assert_ne!(state.after.frame([0.; 2]), [0.; 2]);
-        state.render(Precision::Double, 48000., &params, &mut l, &mut r);
-        assert_eq!(state.after.frame([0.; 2]), [0.; 2]);
-    }
-
-    #[test]
     fn dry_mix_still_updates_slew_and_passes_through_lookahead() {
         let mut state = State::default();
         let mut left = [0.25, 0.375, 0.125];
         let mut right = [0.5, -0.5, -0.25];
-        state.render(Precision::Double, 48000.0, &[0.0; 6], &mut left, &mut right);
-        assert_eq!(left, [0.0, 0.0, 0.25]);
-        assert_eq!(right, [0.0, 0.0, 0.5]);
-        let slew = state.clips.previous(|phase| phase.slew);
-        let long = 48_000. / 44_100. - 1.;
-        // The two-step lane remembers frame 1, the one-step lane frame 2.
-        assert!((slew - (0.5 * long + 0.25 * (1. - long))).abs() < 1e-12);
+        state.render(Precision::Double, 44100., &[0.0; 6], &mut left, &mut right);
+        assert_eq!(left, [0.0, 0.25, 0.375]);
+        assert_eq!(right, [0.0, 0.5, -0.5]);
+        assert_eq!(state.slew, 0.25);
+
+        // At 48 kHz the two-frame lookahead is in addition to conversion.
+        // The dry sequence must still arrive intact on the native grid.
+        let mut left = [0.125; 128];
+        left[..3].copy_from_slice(&[0.25, 0.375, 0.125]);
+        let mut right = [-0.25; 128];
+        right[..3].copy_from_slice(&[0.5, -0.5, -0.25]);
+        Clocked::default().render(Precision::Double, 48000., &[0.; 6], &mut left, &mut right);
+        let lag = metadata::METADATA.latency_at(48000.) as usize;
+        assert_eq!(lag, resample::parallel_latency(48000.) as usize + 2);
+        assert_eq!(left[lag..lag + 3], [0.25, 0.375, 0.125]);
+        assert_eq!(right[lag..lag + 3], [0.5, -0.5, -0.25]);
+    }
+
+    #[test]
+    fn the_reported_frame_aligns_the_clipped_mix_at_fractional_periods() {
+        for rate in [
+            44100., 48000., 48005., 49000., 88200., 96000., 176400., 192000.,
+        ] {
+            let lag = metadata::METADATA.latency_at(rate) as usize;
+            for mix in [0., 0.5, 1.] {
+                let mut state = Clocked::default();
+                let settings = [0., 0., 0.5, 0.5, 0.5, mix];
+                // With unity drive, the band-limited wet impulse and
+                // the native dry impulse must share a single peak.
+                let mut left = [0.; 512];
+                left[117] = 0.25;
+                let mut right = left.map(|x| -x);
+                state.render(Precision::Double, rate, &settings, &mut left, &mut right);
+                let peak = left
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+                    .unwrap()
+                    .0;
+                assert_eq!(peak, 117 + lag, "{rate} Hz, mix {mix}");
+                if mix == 0. {
+                    assert!((left[peak] - 0.25).abs() < 1e-12);
+                    assert!((right[peak] + 0.25).abs() < 1e-12);
+                }
+                left.fill(2.);
+                right.fill(-2.);
+                state.render(Precision::Double, rate, &settings, &mut left, &mut right);
+                assert!(left[511] > 0.8 && right[511] < -0.8);
+                assert!(left.iter().chain(&right).all(|x| x.abs() <= 0.9549925859));
+            }
+        }
     }
 }
 
 #[test]
 fn impulse_response_decays_across_alternating_sample_rates() {
+    let params = [0., 0., 0.5, 0.5, 0.5, 1.];
     airwindows_validation::checks::assert_rate_decay::<State, _>(
-        &[0., 0., 0.5, 0.5, 0.5, 1.],
+        &params,
         [(49_000, 3), (192_000, 1)],
-        1e-06,
+        1e-6,
+    );
+    // Feed enough frames before each rate change to observe the
+    // delayed output of the converter as well as the loop itself.
+    airwindows_validation::checks::assert_rate_decay::<Clocked, _>(
+        &params,
+        [(49_000, 97), (192_000, 257)],
+        1e-6,
     );
 }

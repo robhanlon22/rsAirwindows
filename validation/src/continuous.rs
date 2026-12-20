@@ -26,6 +26,8 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "SweetWide"
         | "Wider"
         | "Fracture"
+        | "Slew"
+        | "Sinew"
         | "C5RawChannel"
         | "C5RawBuss"
         | "ShortBuss"
@@ -174,8 +176,8 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "Vibrato" | "ElectroHat" => 0b11100,
         "ADT" => 0b110101,
         "Ultralight3" => 0b11110000,
-        "PhaseNudge" | "PDBuss" | "PDChannel" | "Channel4" | "GalacticVibe" | "Hombre"
-        | "IronOxideClassic" | "IronOxideClassic2" => 0b10,
+        "PhaseNudge" | "TremoSquare" | "PDBuss" | "PDChannel" | "Channel4" | "GalacticVibe"
+        | "Hombre" | "IronOxideClassic" | "IronOxideClassic2" => 0b10,
         "Noise" => 0b111001,
         "Compresaturator" | "Disintegrate" => 0b11001,
         "Donut" | "Dubly2" => 0b1111111,
@@ -195,5 +197,5 @@ fn continuous_control_selection_excludes_menus() {
             }
         }
     }
-    assert_eq!(selected, 1037);
+    assert_eq!(selected, 1040);
 }

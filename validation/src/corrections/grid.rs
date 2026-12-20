@@ -15,6 +15,9 @@ const CURVATURE: &[&str] = &[
     "Console8LiteChannel",
 ];
 const DRAWS: &[&str] = &[
+    "VinylDither",
+    "HighGlossDither",
+    "SpatializeDither",
     "PaulDither",
     "PaulWide",
     "TapeDither",
@@ -227,6 +230,106 @@ fn span(name: &str, source: &mut String, start: &str, end: &str, code: &str) -> 
 }
 
 fn draws(name: &str, source: &mut String) -> io::Result<()> {
+    if matches!(name, "HighGlossDither" | "SpatializeDither" | "Ditherbox") {
+        let frames = "while (--sampleFrames >= 0)";
+        replace(name,source,frames,1,&format!(
+            "static uint64_t signFrame=0;
+             auto tick=[&](uint64_t i){{return i==0 || floor(double(i)*44100./getSampleRate())!=floor(double(i-1)*44100./getSampleRate());}};
+             {frames}"))?;
+        replace(
+            name,
+            source,
+            "flip = !flip;",
+            1,
+            "if(tick(++signFrame)) flip = !flip;",
+        )?;
+    }
+    if matches!(name, "HighGlossDither" | "Ditherbox") {
+        replace(
+            name,
+            source,
+            "Position += 1;",
+            1,
+            "if(tick(signFrame)) Position += 1;",
+        )?;
+    }
+    for c in ['L', 'R'] {
+        if matches!(name, "SpatializeDither" | "Ditherbox") {
+            let subtract = format!("contingentRnd -= contingentErr{c}*omegaConstant;");
+            replace(
+                name,
+                source,
+                &subtract,
+                1,
+                &format!(
+                    "static Draws fractions{c};
+                contingentErr{c}=fractions{c}.previous(getSampleRate()); {subtract}"
+                ),
+            )?;
+            let store = format!("contingentErr{c} = absSample - floor(absSample);");
+            replace(
+                name,
+                source,
+                &store,
+                1,
+                &format!("{store} fractions{c}.values.push_back(contingentErr{c});"),
+            )?;
+        }
+        if matches!(name, "VinylDither" | "Ditherbox") {
+            let head = format!("ns{c}[0] += absSample;");
+            replace(
+                name,
+                source,
+                &head,
+                1,
+                &format!(
+                    "static Draws vinyl{c}[18];
+                for(int j=0;j<16;++j) ns{c}[j]=vinyl{c}[j].previous(getSampleRate());
+                NSOdd{c}=vinyl{c}[16].previous(getSampleRate());
+                prev{c}=vinyl{c}[17].previous(getSampleRate()); {head}"
+                ),
+            )?;
+            let tail = format!("prev{c} = floor(absSample) - inputSample{c};");
+            replace(
+                name,
+                source,
+                &tail,
+                1,
+                &format!(
+                    "{tail}
+                for(int j=0;j<16;++j) vinyl{c}[j].values.push_back(ns{c}[j]);
+                vinyl{c}[16].values.push_back(NSOdd{c}); vinyl{c}[17].values.push_back(prev{c});"
+                ),
+            )?;
+        }
+        if name == "Ditherbox" {
+            let read = format!("inputSample{c} -= noiseShaping{c};");
+            replace(
+                name,
+                source,
+                &read,
+                1,
+                &format!("noiseShaping{c}=outer{c}.previous(getSampleRate()); {read}"),
+            )?;
+            let write = format!("noiseShaping{c} += inputSample{c} - drySample{c};");
+            replace(
+                name,
+                source,
+                &write,
+                1,
+                &format!("{write} outer{c}.values.push_back(noiseShaping{c});"),
+            )?;
+        }
+    }
+    if name == "Ditherbox" {
+        replace(
+            name,
+            source,
+            "while (--sampleFrames >= 0)",
+            1,
+            "static Draws outerL,outerR; while (--sampleFrames >= 0)",
+        )?;
+    }
     for ch in ["L", "R"] {
         if name == "PaulWide" {
             let old = format!("double dither{ch} = currentDither;");

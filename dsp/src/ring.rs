@@ -25,12 +25,20 @@ impl Mix {
 #[derive(Debug, Default)]
 pub struct Carrier {
     phase: f64,
+    started: bool,
 }
 
 impl Carrier {
     #[inline]
-    pub fn process(&mut self, input: f64, increment: f64, mix: Mix) -> f64 {
-        self.phase += increment;
+    pub fn process(&mut self, input: f64, increment: f64, scale: f64, mix: Mix) -> f64 {
+        // The design advances before multiplying the input at time
+        // zero. Retain that phase offset even at faster host clocks.
+        self.phase += if self.started {
+            increment / scale
+        } else {
+            self.started = true;
+            increment
+        };
         if self.phase > TAU {
             self.phase -= TAU;
         }

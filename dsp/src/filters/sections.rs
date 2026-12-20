@@ -235,6 +235,19 @@ impl RampedSection {
         self.coefficients.retune(target);
     }
 
+    /// Track a moving target during a physical-time transition. Restart
+    /// from the last audible response only on a new discrete edit.
+    pub fn retarget(&mut self, target: Coefficients, restart: Option<Ramp>) {
+        if !self.coefficients.initialized {
+            self.retune(target);
+            return;
+        }
+        if let Some(previous) = restart {
+            self.coefficients.start = self.coefficients.at(previous);
+        }
+        self.coefficients.end = target;
+    }
+
     pub(super) fn attenuate(&mut self, gain: f64) {
         for z in &mut self.section.state.history {
             z.z1 *= gain;

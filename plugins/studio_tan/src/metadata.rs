@@ -10,4 +10,5 @@ pub(super) const MODES: Menu = Menu::new(&[
 ]);
 
 pub(super) const METADATA: Metadata =
-    Metadata::stereo("StudioTan", &[Parameter::new("Quantizer", 0.0).menu(MODES)]).with_latency(1);
+    Metadata::stereo("StudioTan", &[Parameter::new("Quantizer", 0.0).menu(MODES)])
+        .with_rate_dependent_latency(airwindows_dsp::raw_quantizer::latency, 1);

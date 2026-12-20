@@ -117,6 +117,42 @@ pub fn limit(input: f64, previous: f64, change: f64, threshold: f64) -> f64 {
     }
 }
 
+/// A velocity-limited output following the line through consecutive
+/// inputs. If a steep input crosses the approaching output within the
+/// interval, the output changes direction at the intersection. Treating
+/// the whole interval as a step toward its endpoint folds treble into
+/// slow oscillation, especially around one third of the sample rate.
+#[derive(Debug, Default)]
+pub struct Follower {
+    input: f64,
+    output: f64,
+}
+
+impl Follower {
+    #[inline]
+    pub fn advance(&mut self, input: f64, bound: f64) -> f64 {
+        let start = std::mem::replace(&mut self.input, input);
+        let change = input - start;
+        let gap = start - self.output;
+        self.output =
+            if change.abs() > bound && ((gap < 0. && change > 0.) || (gap > 0. && change < 0.)) {
+                // Solve start + t * change = output - t * signed_bound.
+                let first = (gap.abs() / (change.abs() + bound)).min(1.);
+                self.output + bound.copysign(change) * (1. - 2. * first)
+            } else {
+                limit(input, self.output, input - self.output, bound)
+            };
+        self.output
+    }
+
+    #[inline]
+    pub fn sinew(&mut self, input: f64, bound: f64) -> f64 {
+        let output = self.advance(input, bound * (self.output * self.output).cos());
+        self.output = output.clamp(-1., 1.);
+        output
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Stage {
     last: [f64; 2],
@@ -173,6 +209,24 @@ pub fn sinew(input: f64, previous: f64, threshold: f64, unchanged: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_output_can_reverse_within_one_interval() {
+        // Rise halfway to +2 then cross back toward -2. Splitting a
+        // linear segment into any number of parts gives the same result.
+        for subdivisions in [1, 2, 5, 17, 140] {
+            let count = f64::from(subdivisions);
+            let mut f = Follower::default();
+            assert_eq!(f.advance(2., 1.), 1.);
+            let mut y = 1.;
+            for i in 1..=subdivisions {
+                y = f.advance(2. - 4. * f64::from(i) / count, 1. / count);
+            }
+            // 1+t=2-4t at t=0.2, leaving 0.8 units for descent.
+            assert!((y - 0.4).abs() < 1e-13);
+            assert_eq!(f.advance(0., 0.), y);
+        }
+    }
 
     #[test]
     fn zero_slew_holds_the_previous_value_until_the_limit_opens() {

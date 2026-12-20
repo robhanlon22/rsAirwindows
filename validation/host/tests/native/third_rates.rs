@@ -85,7 +85,7 @@ fn a_72_hz_note_excites_the_same_sub_octave_after_latency_compensation() {
 #[test]
 fn bright_signals_reach_the_same_detector_and_output_level() {
     // Unequal quadrature inputs keep Overheads' two serial gain
-    // updates distinguishable. Pressure5's ultrasonic pair should
+    // updates distinguishable. Pressure5's calibrated loop should
     // leave the audible passband intact below the clipping threshold.
     for (name, hz, expected, limit) in [
         ("Overheads", 9870., -23.9444, 0.04),
