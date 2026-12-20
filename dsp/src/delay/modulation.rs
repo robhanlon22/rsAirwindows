@@ -84,7 +84,7 @@ impl<const N: usize> Playback<N> {
         }
         let current = self.current.expect("the first frame initializes the head");
         let grid = &self.grid;
-        let lag = playback_latency(rate) as usize;
+        let lag = grid.lag as usize;
         let offsets =
             std::array::from_fn(|ch| current[ch] + left * (self.previous[ch] - current[ch]));
         let (ages, wet) = if lag == 0 {
@@ -98,9 +98,12 @@ impl<const N: usize> Playback<N> {
         let frames = self.history.recorded();
         std::array::from_fn(|ch| {
             let age = ages[ch];
-            let [first, second] = self.bank[ch].sequence(grid, age as usize);
-            let a = frames.channel(first, ch);
-            let b = frames.channel(second, ch);
+            let [a, b] = if let Some(pair) = grid.exact_pair(age as usize) {
+                pair.map(|index| self.history.at(index)[ch])
+            } else {
+                let [a, b] = self.bank[ch].sequence(grid, age as usize);
+                [frames.channel(a, ch), frames.channel(b, ch)]
+            };
             let fraction = age.fract();
             let out = a * (1. - fraction) + b * fraction;
             dry[ch] * (1. - wet) + out * wet
@@ -148,9 +151,20 @@ impl<const SPAN: usize> ModulatedDelay<SPAN> {
         let base = delay.floor();
         let fraction = delay - base;
         let i = base as usize;
-        let [a, b, c, d] = bank.sequence(grid, i);
-        let frames = [a, b, c].map(|tap| self.0.recorded().stereo(tap));
-        let next = (fraction != 0.).then(|| self.0.recorded().stereo(d));
+        let (frames, next) = if let Some([a, b]) = grid.exact_pair(i) {
+            let step = b - a;
+            (
+                [a, b, b + step].map(|j| self.0.at(j)),
+                (fraction != 0.).then(|| self.0.at(b + step * 2)),
+            )
+        } else {
+            let [a, b, c, d] = bank.sequence(grid, i);
+            let history = self.0.recorded();
+            (
+                [a, b, c].map(|tap| history.stereo(tap)),
+                (fraction != 0.).then(|| history.stereo(d)),
+            )
+        };
         std::array::from_fn(|ch| {
             curved_tap(
                 fraction,

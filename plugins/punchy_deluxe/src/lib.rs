@@ -52,50 +52,37 @@ impl Kernel<10> for State {
         // through fifteen stages. Give these gains a four-ms turn.
         let motion_rate = 2. * rate;
         for (left, right) in left.chunks_mut(2).zip(right.chunks_mut(2)) {
-            let depth = airwindows_dsp::stages::floor_depth(drive * 11.0);
-            let mut stable = left.len() > 1 && self.selection.holds(depth);
             let mut automation = [([0.; 13], [0.; 2]); 2];
             for entry in &mut automation[..left.len()] {
                 *entry = (
                     self.bands.follow(gains, motion_rate),
                     self.levels.follow([drive, pad], motion_rate),
                 );
-                stable &= *entry == (gains, [drive, pad]);
             }
-            if stable {
-                self.eq.cascade::<false, true, _>(
-                    &self.noise,
-                    left,
-                    right,
-                    poles,
-                    (&gains, frequency, tuning),
-                    |stage, mut frame| {
-                        for (ch, x) in frame.iter_mut().enumerate() {
-                            let driven = *x * drive;
-                            *x = self.stages[ch][stage].apply(driven, purest::channel(driven));
-                        }
-                        frame
-                    },
-                );
-            }
-            for ((l, r), (gains, [drive, level])) in left.iter_mut().zip(right).zip(automation) {
+            let targets = automation
+                .each_ref()
+                .map(|(gains, [drive, _])| guitar::Drive {
+                    depth: airwindows_dsp::stages::floor_depth(*drive * 11.),
+                    drive: *drive,
+                    gains,
+                });
+            self.eq.selected::<true>(
+                &self.noise,
+                [left, right],
+                &mut self.selection,
+                (rate, frequency, tuning),
+                targets,
+                |stage, drive, mut frame| {
+                    for (ch, x) in frame.iter_mut().enumerate() {
+                        let driven = *x * drive;
+                        *x = self.stages[ch][stage].apply(driven, purest::channel(driven));
+                    }
+                    frame
+                },
+            );
+            for ((l, r), (_, [_, level])) in left.iter_mut().zip(right).zip(automation) {
                 let pad = level;
-                let frame = if stable {
-                    [*l, *r]
-                } else {
-                    let depth = airwindows_dsp::stages::floor_depth(drive * 11.0);
-                    let frame = self.noise.high_gain_input(*l, *r);
-                    self.selection
-                        .process_fractional(depth, rate, frame, |stage, frame, _| {
-                            let mut frame =
-                                self.eq.equalize(stage, frame, &gains, frequency, tuning);
-                            for (ch, x) in frame.iter_mut().enumerate() {
-                                let driven = *x * drive;
-                                *x = self.stages[ch][stage].apply(driven, purest::channel(driven));
-                            }
-                            frame
-                        })
-                };
+                let frame = [*l, *r];
                 let output = std::array::from_fn(|ch| {
                     let x = frame[ch] * pad;
                     self.finish[ch].apply(x, purest::channel(x))

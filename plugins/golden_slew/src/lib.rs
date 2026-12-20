@@ -14,6 +14,9 @@ struct State {
 }
 
 impl Kernel<1> for State {
+    const GROUP_TICKS: bool = true;
+
+    #[inline(always)]
     fn render(
         &mut self,
         precision: Precision,
@@ -28,7 +31,14 @@ impl Kernel<1> for State {
             let mut frame = input;
             for (last, threshold) in self.history.iter_mut().zip(limits) {
                 frame = std::array::from_fn(|i| {
-                    slew::limit(frame[i], last[i], frame[i] - last[i], threshold)
+                    // These ten limits are nonnegative. Pick the original
+                    // signed edge with one comparison per channel.
+                    let change = frame[i] - last[i];
+                    if change.abs() > threshold {
+                        last[i] + threshold.copysign(change)
+                    } else {
+                        frame[i]
+                    }
                 });
                 *last = frame;
             }
@@ -107,6 +117,31 @@ impl Kernel<1> for Limiter {
         self.rate = 0.;
     }
 
+    fn accepts_curve(rate: f64) -> bool {
+        (44_100.0..192_000.0).contains(&rate)
+    }
+
+    #[inline(never)]
+    fn render_curve(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        curve: &[[f32; 1]],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        self.begin(rate);
+        // Sixteen host frames require at most 70 design ticks, the
+        // same scratch space as 32 frames at a 96 kHz design rate.
+        for ((l, r), points) in left
+            .chunks_mut(16)
+            .zip(right.chunks_mut(16))
+            .zip(curve.chunks(16))
+        {
+            self.convert::<true>(precision, rate, points, l, r);
+        }
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -115,6 +150,19 @@ impl Kernel<1> for Limiter {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        self.begin(rate);
+        if rate == 192000. {
+            return self.path.render(precision, rate, params, left, right);
+        }
+        for (l, r) in left.chunks_mut(DELAY).zip(right.chunks_mut(DELAY)) {
+            self.convert::<false>(precision, rate, std::slice::from_ref(params), l, r);
+        }
+    }
+}
+
+impl Limiter {
+    #[inline]
+    fn begin(&mut self, rate: f64) {
         if self.rate != rate {
             self.incoming.fill(([0.; 2], 0.));
             self.cursor = 0;
@@ -122,23 +170,38 @@ impl Kernel<1> for Limiter {
             self.output = [0.; 2];
             self.rate = rate;
         }
-        if rate == 192000. {
-            self.path.render(precision, rate, params, left, right);
-            return;
+    }
+
+    #[inline(always)]
+    fn convert<const MOVING: bool>(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        points: &[[f32; 1]],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let mut a = [0.; DELAY];
+        let mut b = [0.; DELAY];
+        a[..left.len()].copy_from_slice(left);
+        b[..right.len()].copy_from_slice(right);
+        if MOVING {
+            self.path.render_curve(precision, rate, points, left, right);
+        } else {
+            self.path.render(precision, rate, &points[0], left, right);
         }
-        let bound = slew::threshold(params[0], math::scale(rate));
-        for (l, r) in left.chunks_mut(DELAY).zip(right.chunks_mut(DELAY)) {
-            let mut a = [0.; DELAY];
-            let mut b = [0.; DELAY];
-            a[..l.len()].copy_from_slice(l);
-            b[..r.len()].copy_from_slice(r);
-            self.path.render(precision, rate, params, l, r);
-            for (i, (x, y)) in l.iter_mut().zip(r).enumerate() {
-                let (dry, step) =
-                    std::mem::replace(&mut self.incoming[self.cursor], ([a[i], b[i]], bound));
-                self.cursor = (self.cursor + 1) % DELAY;
-                [*x, *y] = self.endpoint(dry, [*x, *y], step);
-            }
+        let scale = math::scale(rate);
+        let fixed = slew::threshold(points[0][0], scale);
+        for (i, (x, y)) in left.iter_mut().zip(right).enumerate() {
+            let bound = if MOVING {
+                slew::threshold(points[i][0], scale)
+            } else {
+                fixed
+            };
+            let (dry, step) =
+                std::mem::replace(&mut self.incoming[self.cursor], ([a[i], b[i]], bound));
+            self.cursor = (self.cursor + 1) % DELAY;
+            [*x, *y] = self.endpoint(dry, [*x, *y], step);
         }
     }
 }
@@ -146,6 +209,30 @@ impl Kernel<1> for Limiter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moving_limits_match_one_host_frame_at_a_time() {
+        assert!(!Limiter::accepts_curve(192000.));
+        let (mut grouped, mut scalar) = (Limiter::default(), Limiter::default());
+        for rate in [44100., 44100.125, 48000., 95999.9, 96000., 191999.99] {
+            for precision in [Precision::Double, Precision::Single] {
+                for block in 0..8 {
+                    let curve: [[f32; 1]; 32] =
+                        std::array::from_fn(|i| [((i + block * 3) % 9) as f32 / 8.]);
+                    let mut a: [f64; 32] =
+                        std::array::from_fn(|i| ((i + block * 32) as f64 * 0.419).sin());
+                    let mut b = a.map(|x| x * -0.875);
+                    let (mut l, mut r) = (a, b);
+                    grouped.render_curve(precision, rate, &curve, &mut a, &mut b);
+                    for (i, p) in curve.iter().enumerate() {
+                        scalar.render(precision, rate, p, &mut l[i..=i], &mut r[i..=i]);
+                    }
+                    assert_eq!(a.map(f64::to_bits), l.map(f64::to_bits));
+                    assert_eq!(b.map(f64::to_bits), r.map(f64::to_bits));
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_original_cascade_runs_at_the_selected_clock() {

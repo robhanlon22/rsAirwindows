@@ -434,9 +434,9 @@ impl<const C: usize> VariableCut<C> {
 
 /// A variable-depth split used in AngleEQ and the guitar speaker sections.
 #[derive(Debug)]
-pub struct Bank {
-    poles: [Pole; 35],
-    depth: DampedDepth<35, 1>,
+pub struct Bank<const C: usize = 1> {
+    poles: [[Pole; C]; 35],
+    depth: DampedDepth<35, C>,
     selection: crate::stages::Selection<35>,
     rate: f64,
     frequency: f64,
@@ -446,10 +446,10 @@ pub struct Bank {
     normalization: crate::ramp::Control,
 }
 
-impl Default for Bank {
+impl<const C: usize> Default for Bank<C> {
     fn default() -> Self {
         Self {
-            poles: [Pole::default(); 35],
+            poles: [[Pole::default(); C]; 35],
             selection: Default::default(),
             rate: 44100.,
             frequency: 0.,
@@ -472,22 +472,50 @@ impl Bank {
     }
 
     pub fn prepare_at(&mut self, frequency: f64, frames: usize, quiet: usize, rate: f64) {
+        self.prepare_channels(frequency, frames, [quiet], rate);
+    }
+
+    #[inline]
+    pub fn split(&mut self, sample: f64) -> (f64, f64) {
+        let ([high], [low]) = self.split_channels([sample]);
+        (high, low)
+    }
+}
+
+impl<const C: usize> Bank<C>
+where
+    [Pole; C]: Default,
+{
+    /// Adjacent lanes share the cutoff, normalization and depth clock.
+    /// Each lane retains its quiet count and all position and slope histories.
+    pub fn prepare_channels(
+        &mut self,
+        frequency: f64,
+        frames: usize,
+        quiet: [usize; C],
+        rate: f64,
+    ) {
         self.rate = rate;
         let depth = 3.0 + frequency * 32.0;
         self.frequency = frequency;
         self.weight = 1.0 / depth;
         self.requested = crate::stages::ceiling_depth(depth);
         let count = (self.requested.ceil() as usize).min(self.poles.len());
-        self.depth
-            .prepare(&mut self.poles, count, frames, [quiet], |pole, _, gain| {
-                pole.attenuate(gain);
-            });
+        self.depth.prepare(
+            &mut self.poles,
+            count,
+            frames,
+            quiet,
+            |poles, channel, gain| {
+                poles[channel].attenuate(gain);
+            },
+        );
     }
 
     /// Return the high-pass residual and the last low-pass output.
-    /// Call [`Self::prepare`] once before processing a block.
+    /// Call [`Self::prepare_channels`] once before processing a block.
     #[inline]
-    pub fn split(&mut self, mut sample: f64) -> (f64, f64) {
+    pub fn split_channels(&mut self, mut sample: [f64; C]) -> ([f64; C], [f64; C]) {
         let frequency = self.sweep.at_rate(self.frequency, self.rate);
         let mut high = sample;
         let tuning = Tuning::new(frequency, 1., self.rate);
@@ -503,36 +531,88 @@ impl Bank {
         };
         // With no depth change every stage has unit weight and only
         // the last output is audible. Keep the quiet path below for gates.
-        if self.selection.settled() && frequency >= math::NEAR_DC && sample != 0. {
-            for pole in &mut self.poles[..count] {
-                sample = tuning.apply(pole, sample);
-                high -= sample * weight;
+        let steady = self.selection.settled() && frequency >= math::NEAR_DC;
+        let direct = sample.map(|s| steady && s != 0.);
+        if direct.iter().all(|&active| active) {
+            for poles in &mut self.poles[..count] {
+                for ch in 0..C {
+                    sample[ch] = tuning.apply(&mut poles[ch], sample[ch]);
+                    high[ch] -= sample[ch] * weight;
+                }
             }
             return (high, sample);
         }
-        let mut low = 0.;
-        for (i, pole) in self.poles[..count].iter_mut().enumerate() {
-            sample = if 1. - frequency == 1. {
-                pole.release()
-            } else if sample == 0. && pole.position.abs() < 1.18e-37 && pole.angle.abs() < 1.18e-37
-            {
-                // A closed guitar gate sends exact zeros. Retire each pole
-                // before recursive updates enter the subnormal range.
-                *pole = Pole::default();
-                0.
-            } else {
-                tuning.cut(pole, sample)
-            };
-            high -= sample * weight * self.selection.through(i);
-            low += sample * self.selection.weight(i + 1);
+        let mut low = [0.; C];
+        for (i, poles) in self.poles[..count].iter_mut().enumerate() {
+            let through = self.selection.through(i);
+            let tap = self.selection.weight(i + 1);
+            for ch in 0..C {
+                let pole = &mut poles[ch];
+                let x = sample[ch];
+                sample[ch] = if direct[ch] {
+                    tuning.apply(pole, x)
+                } else if 1. - frequency == 1. {
+                    pole.release()
+                } else if x == 0. && pole.position.abs() < 1.18e-37 && pole.angle.abs() < 1.18e-37 {
+                    // Retire each idle pole before it enters the subnormal range.
+                    *pole = Pole::default();
+                    0.
+                } else {
+                    tuning.cut(pole, x)
+                };
+                high[ch] -= sample[ch] * weight * through;
+                low[ch] += sample[ch] * tap;
+            }
         }
-        (high, low)
+        // A live lane in a settled bank returns the last pole directly,
+        // even if its neighbor took the zero-input path.
+        (
+            high,
+            std::array::from_fn(|ch| if direct[ch] { sample[ch] } else { low[ch] }),
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stereo_splits_preserve_independent_gated_histories() {
+        let mut paired = Bank::<2>::default();
+        let mut separate = [Bank::default(), Bank::default()];
+        for rate in [44_100., 96_000., 48_000.] {
+            for (frequency, len, quiet) in [
+                (0.32, 225, [0, 0]),
+                (0.07, 612, [490, 0]),
+                (0.91, 431, [0, 343]),
+                (0., 2049, [2049, 2049]),
+                (1., 211, [0, 0]),
+                (0.000001, 573, [0, 430]),
+            ] {
+                paired.prepare_channels(frequency, len, quiet, rate);
+                for (bank, channels) in separate.iter_mut().zip(quiet) {
+                    bank.prepare_at(frequency, len, channels, rate);
+                }
+                for i in 0..len {
+                    let signals = std::array::from_fn(|ch| {
+                        if i < quiet[ch] {
+                            return if ch == 0 { 0. } else { -0. };
+                        }
+                        ((i as f64 * 0.075) + (ch as f64)).sin()
+                    });
+                    let (high, low) = paired.split_channels(signals);
+                    for ch in 0..2 {
+                        let (a, b) = separate[ch].split(signals[ch]);
+                        assert_eq!(
+                            [high[ch], low[ch]].map(f64::to_bits),
+                            [a, b].map(f64::to_bits)
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn prepared_coefficients_match_the_simultaneous_position_and_angle_update() {

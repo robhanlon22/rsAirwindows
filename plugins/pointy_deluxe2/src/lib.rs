@@ -3,11 +3,11 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, console::purest, guitar, math, noise};
+use airwindows_dsp::{Precision, console::purest, guitar, noise};
 
 airwindows_dsp::plugin!(
     stereo,
-    airwindows_dsp::ramp::Retraced<guitar::Voiced<State>, 10>,
+    airwindows_dsp::ramp::Retraced<guitar::Voiced<guitar::Fixed<State>>, 10>,
     metadata::METADATA
 );
 
@@ -19,7 +19,7 @@ struct State {
     finish: [purest::Compensation; 2],
 }
 
-impl Kernel<10> for State {
+impl guitar::FixedDepth for State {
     fn reset(&mut self) {
         self.eq.clear();
         self.noise = Default::default();
@@ -27,27 +27,28 @@ impl Kernel<10> for State {
         self.finish = Default::default();
     }
 
-    fn render(
+    type Settings = guitar::Deluxe<15>;
+    fn tune(_scale: f64, params: &[f32; 10]) -> Self::Settings {
+        guitar::Deluxe::tilted(params, f64::from(params[0]) * 2.0)
+    }
+    fn run(
         &mut self,
         precision: Precision,
-        rate: f64,
-        params: &[f32; 10],
+        scale: f64,
+        targets: [&Self::Settings; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let scale = math::scale(rate);
         let frequency = 0.92 / scale + scale * 0.01;
         let tuning = 0.618 + scale * 0.0055;
-        let guitar::Deluxe { gains, drive, pad } =
-            guitar::Deluxe::tilted(params, f64::from(params[0]) * 2.0);
-        let poles = 14;
-        self.eq.cascade::<true, true, _>(
+        self.eq.paired::<true, true, _>(
             &self.noise,
             left,
             right,
-            poles,
-            (&gains, frequency, tuning),
-            |stage, mut frame| {
+            14,
+            ([&targets[0].gains, &targets[1].gains], frequency, tuning),
+            |stage, lane, mut frame| {
+                let drive = targets[lane].drive;
                 for (ch, x) in frame.iter_mut().enumerate() {
                     let driven = *x * drive;
                     let limited = driven.clamp(-1.0, 1.0);
@@ -57,7 +58,8 @@ impl Kernel<10> for State {
                 frame
             },
         );
-        for (l, r) in left.iter_mut().zip(right) {
+        for (lane, (l, r)) in left.iter_mut().zip(right).enumerate() {
+            let pad = targets[lane & 1].pad;
             let frame = [*l, *r];
             let output = std::array::from_fn(|ch| {
                 let x = frame[ch] * pad;

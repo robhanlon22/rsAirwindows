@@ -253,27 +253,22 @@ impl Bank {
         if controls.depth == 0 {
             self.queued[held].samples = controls.input(first);
         }
-        let mut second = [0.; 2];
-        let mut signal = |step: usize| {
-            if step == 0 || self.matching < TAPS {
-                return first;
+        let mut inputs = [[0.; 2]; STEPS];
+        let inputs = &mut inputs[..setup.steps];
+        inputs[0] = first;
+        if setup.steps > 1 && !(steady && controls.depth == 0) {
+            // The entering depth must have filled the window before
+            // fractional phases may use it. Keep the exact center first.
+            if self.matching < TAPS {
+                inputs[1..].fill(first);
+            } else {
+                airwindows_dsp::clip::clock::interpolate(
+                    &setup.kernels[1..],
+                    &self.audio,
+                    &mut inputs[1..],
+                );
             }
-            if step.is_multiple_of(2) {
-                return second;
-            }
-            let a = &setup.kernels[step];
-            let b = &setup.kernels[(step + 1).min(setup.steps - 1)];
-            let mut x = [0.; 2];
-            let mut y = [0.; 2];
-            for ((c, d), f) in a.iter().zip(b).zip(&self.audio) {
-                x[0] += c * f[0];
-                x[1] += c * f[1];
-                y[0] += d * f[0];
-                y[1] += d * f[1];
-            }
-            second = y;
-            x
-        };
+        }
         if steady && controls.depth == 0 {
             self.index = (self.index + setup.steps) % setup.phases;
         } else if steady && controls.depth == 1 && setup.steps == 1 {
@@ -297,8 +292,7 @@ impl Bank {
                 let later = self.queued[(center - delay) % MAX_LAG].settings.gain;
                 *gain = (earlier, later, crossing);
             }
-            for step in 0..setup.steps {
-                let input = signal(step);
+            for (step, &input) in inputs.iter().enumerate() {
                 let stages = &mut self.phases[self.index];
                 self.index += 1;
                 if self.index == setup.phases {
@@ -314,8 +308,7 @@ impl Bank {
             }
             self.queued[(center - age) % MAX_LAG].samples = result;
         } else {
-            for step in 0..setup.steps {
-                let input = signal(step);
+            for (step, &input) in inputs.iter().enumerate() {
                 let stages = &mut self.phases[self.index];
                 self.index += 1;
                 if self.index == setup.phases {

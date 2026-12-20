@@ -11,12 +11,6 @@ airwindows_dsp::plugin!(
     metadata::METADATA
 );
 
-#[derive(Debug, Default)]
-struct Channel {
-    detectors: [bezi::Envelope; 9],
-    speaker: guitar::Speaker,
-}
-
 struct Settings {
     gains: [f64; 10],
     depth: f64,
@@ -31,7 +25,9 @@ struct State {
     level: ramp::Level,
     selection: airwindows_dsp::stages::Selection<20>,
     eq: guitar::Stack<9>,
-    channels: [Channel; 2],
+    phase: bezi::Phase,
+    detectors: [[bezi::Points; 2]; 9],
+    speakers: [guitar::Speaker; 2],
     noise: noise::Stereo,
 }
 
@@ -49,6 +45,9 @@ impl State {
             settings.rate,
             frame,
             |stage, frame, weight| {
+                // The 18 integrations share one step at this stage.
+                // Preserve the running level separately on each side.
+                let tick = self.phase.advance(step * weight);
                 self.eq.shape(
                     stage,
                     frame,
@@ -56,15 +55,14 @@ impl State {
                     settings.frequency,
                     0.618033988749894,
                     |ch, band, partial| {
-                        levels[ch] +=
-                            self.channels[ch].detectors[band].track(partial.abs(), step * weight);
+                        levels[ch] += self.detectors[band][ch].track(partial.abs(), tick);
                         partial * (1.0 - (levels[ch] * 0.01).min(1.0))
                     },
                 )
             },
             |_, frame| frame.map(f64::sin),
         );
-        std::array::from_fn(|ch| self.channels[ch].speaker.process(frame[ch]) * output)
+        std::array::from_fn(|ch| self.speakers[ch].process(frame[ch]) * output)
     }
 }
 impl Kernel<10> for State {
@@ -73,7 +71,9 @@ impl Kernel<10> for State {
         self.level = Default::default();
         self.selection = Default::default();
         self.eq.clear();
-        self.channels = Default::default();
+        self.speakers = Default::default();
+        self.detectors = Default::default();
+        self.phase = Default::default();
         self.noise = Default::default();
     }
 
@@ -100,17 +100,14 @@ impl Kernel<10> for State {
                 // The stages share one detector per band. Retire those
                 // detectors only after the entire stack has been idle.
                 if stage == 0 {
-                    for channel in &mut self.channels {
-                        channel.detectors = Default::default();
-                    }
+                    self.detectors = Default::default();
+                    self.phase = Default::default();
                 }
             });
         let high = f64::from(params[6]);
         let low = f64::from(params[7]).powf(4.);
-        for (channel, silent) in self.channels.iter_mut().zip(quiet) {
-            channel
-                .speaker
-                .prepare_at(low, high, left.len(), silent, rate);
+        for (speaker, silent) in self.speakers.iter_mut().zip(quiet) {
+            speaker.prepare_at(low, high, left.len(), silent, rate);
         }
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.high_gain_input(*l, *r);

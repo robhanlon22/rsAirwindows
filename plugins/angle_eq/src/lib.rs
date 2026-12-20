@@ -3,41 +3,19 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, filters::angle::Bank, noise, stages::SilentFrames};
+use airwindows_dsp::{Kernel, Precision, filters::angle::Bank, noise, stages::StereoSilence};
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::RampedSplit<State,8>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
     gains: airwindows_dsp::ramp::Levels<5>,
-    channels: [Channel; 2],
+    silence: StereoSilence,
+    high: Bank<2>,
+    mid_low: Bank<2>,
+    mid_high: Bank<2>,
+    low: Bank<2>,
     noise: noise::Stereo,
-}
-
-#[derive(Default)]
-struct Channel {
-    silence: SilentFrames,
-    high: Bank,
-    mid_low: Bank,
-    mid_high: Bank,
-    low: Bank,
-}
-impl Channel {
-    fn prepare(&mut self, input: &[f64], [hi, upper, lower, lo]: [f64; 4], rate: f64) {
-        let quiet = self.silence.count_block(input);
-        self.high.prepare_at(hi, input.len(), quiet, rate);
-        self.mid_high.prepare_at(upper, input.len(), quiet, rate);
-        self.mid_low.prepare_at(lower, input.len(), quiet, rate);
-        self.low.prepare_at(lo, input.len(), quiet, rate);
-    }
-
-    fn equalize(&mut self, input: f64, gains: [f64; 3]) -> f64 {
-        let (high, _) = self.high.split(input);
-        let (mid, low) = self.mid_low.split(input);
-        let (_, mid) = self.mid_high.split(mid);
-        let (_, low) = self.low.split(low);
-        high * gains[0] + mid * gains[1] + low * gains[2]
-    }
 }
 // Evaluate the stationary angle loop for alternating +1/-1 samples.
 // At the top of the design band each stage therefore retains the
@@ -81,18 +59,27 @@ impl Kernel<8> for State {
         right: &mut [f64],
     ) {
         let [high, mid, low, hi, upper, lower, lo, mix] = params.map(f64::from);
-        let cutoffs = [hi, upper, lower.powf(4.), lo.powf(4.)];
-        self.channels[0].prepare(left, cutoffs, rate);
-        self.channels[1].prepare(right, cutoffs, rate);
+        let quiet = self.silence.count_block([left, right]);
+        self.high.prepare_channels(hi, left.len(), quiet, rate);
+        self.mid_high
+            .prepare_channels(upper, left.len(), quiet, rate);
+        self.mid_low
+            .prepare_channels(lower.powf(4.), left.len(), quiet, rate);
+        self.low
+            .prepare_channels(lo.powf(4.), left.len(), quiet, rate);
         let [high, mid, low] = [high, mid, low].map(|x| (x * 2.0).powf(2.0));
         let wet = mix * 2.0 - 1.0;
         let dry = (2.0 - mix * 2.0).min(1.0);
         for (l, r) in left.iter_mut().zip(right) {
             let [high, mid, low, wet, dry] = self.gains.follow([high, mid, low, wet, dry], rate);
-            let gains = [high, mid, low];
             let input = self.noise.high_gain_input(*l, *r);
+            let (treble, _) = self.high.split_channels(input);
+            let (middle, bass) = self.mid_low.split_channels(input);
+            let (_, middle) = self.mid_high.split_channels(middle);
+            let (_, bass) = self.low.split_channels(bass);
             let frame = std::array::from_fn(|i| {
-                input[i] * dry + self.channels[i].equalize(input[i], gains) * wet
+                let eq = treble[i] * high + middle[i] * mid + bass[i] * low;
+                input[i] * dry + eq * wet
             });
             [*l, *r] = self.noise.output(frame, precision);
         }

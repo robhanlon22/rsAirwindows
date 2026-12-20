@@ -81,26 +81,69 @@ impl TimedEnvelope {
     }
 }
 
-#[derive(Debug, Copy, Clone)]
-pub struct Envelope {
+/// A bank of synchronized detectors advances the clock once, then
+/// integrates each independent peak at the same point on the curve.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Phase(f64);
+impl Default for Phase {
+    fn default() -> Self {
+        // Prime the first control point on the very first input sample.
+        Self(1.)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Tick {
+    step: f64,
+    t: f64,
+    wrap: bool,
+}
+
+impl Phase {
+    #[inline]
+    pub fn advance(&mut self, step: f64) -> Tick {
+        self.0 += step;
+        let wrap = self.0 > 1.;
+        if wrap {
+            self.0 -= 1.;
+        }
+        Tick {
+            step,
+            t: self.0,
+            wrap,
+        }
+    }
+}
+
+#[derive(Debug, Default, Copy, Clone)]
+pub struct Points {
     oldest: f64,
     middle: f64,
     newest: f64,
     sum: f64,
-    phase: f64,
 }
 
-impl Default for Envelope {
-    fn default() -> Self {
-        // Prime the first control point on the very first input sample.
-        Self {
-            oldest: 0.0,
-            middle: 0.0,
-            newest: 0.0,
-            sum: 0.0,
-            phase: 1.0,
+impl Points {
+    #[inline]
+    pub fn track(&mut self, peak: f64, tick: Tick) -> f64 {
+        self.sum += peak * tick.step;
+        if tick.wrap {
+            self.oldest = self.middle;
+            self.middle = self.newest;
+            self.newest = std::mem::take(&mut self.sum);
         }
+        // Blend the quadratic Bézier curve with its middle control point.
+        let t = tick.t;
+        let early = self.oldest * (1.0 - t) + self.middle * t;
+        let late = self.middle * (1.0 - t) + self.newest * t;
+        (self.middle + early * (1.0 - t) + late * t) * 0.5
     }
+}
+
+#[derive(Debug, Default, Copy, Clone)]
+pub struct Envelope {
+    points: Points,
+    phase: Phase,
 }
 
 impl Envelope {
@@ -112,23 +155,7 @@ impl Envelope {
     /// Follow the peak before applying the effect's gain curve.
     #[inline]
     pub fn track(&mut self, peak: f64, step: f64) -> f64 {
-        self.phase += step;
-        self.sum += peak * step;
-        if self.phase > 1.0 {
-            self.phase -= 1.0;
-            self.oldest = self.middle;
-            self.middle = self.newest;
-            self.newest = std::mem::take(&mut self.sum);
-        }
-        self.level()
-    }
-
-    // Blend the quadratic Bézier curve with its middle control point.
-    fn level(&self) -> f64 {
-        let t = self.phase;
-        let early = self.oldest * (1.0 - t) + self.middle * t;
-        let late = self.middle * (1.0 - t) + self.newest * t;
-        (self.middle + early * (1.0 - t) + late * t) * 0.5
+        self.points.track(peak, self.phase.advance(step))
     }
 }
 
@@ -149,13 +176,13 @@ impl FractionalEnvelope {
         let mut rest = peak;
         if self.pending > 0. {
             let portion = self.pending * peak;
-            self.curve.newest += portion * step;
+            self.curve.points.newest += portion * step;
             rest -= portion;
             self.pending = 0.;
         }
         let level = self.curve.track(rest, step);
-        if self.curve.phase < step {
-            self.pending = 1. - self.curve.phase / step;
+        if self.curve.phase.0 < step {
+            self.pending = 1. - self.curve.phase.0 / step;
         }
         level
     }

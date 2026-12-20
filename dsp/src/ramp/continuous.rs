@@ -10,8 +10,17 @@ pub type Segment<'a, const N: usize> = (&'a [f32; N], &'a mut [f64], &'a mut [f6
 
 /// A native effect whose timing setup is shared across an automation curve.
 /// Keep per-frame state and parameter-dependent calculations inside the loop.
-/// Only use with the default reset and without independent block ramps.
+/// Independent block ramps must stay outside the adapter.
 pub trait Segments<const N: usize>: Default + Send {
+    /// Allocate the fixed storage required at activation.
+    fn prepared(_c: crate::Preparation) -> Self {
+        Self::default()
+    }
+    /// Preserve any buffers allocated during preparation.
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
     /// Opt out on clocks where sharing work costs more than it saves.
     fn accepts_curve(_rate: f64) -> bool {
         true
@@ -31,6 +40,13 @@ pub trait Segments<const N: usize>: Default + Send {
 pub struct Batched<T>(T);
 
 impl<T: Segments<N>, const N: usize> Kernel<N> for Batched<T> {
+    fn prepared(c: crate::Preparation) -> Self {
+        Self(T::prepared(c))
+    }
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+
     fn accepts_curve(rate: f64) -> bool {
         T::accepts_curve(rate)
     }

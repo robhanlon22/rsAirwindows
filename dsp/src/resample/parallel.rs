@@ -1428,7 +1428,7 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         }
     }
 
-    pub(super) fn phase(&self) -> f64 {
+    pub(crate) fn phase(&self) -> f64 {
         self.source.phase
     }
 
@@ -1498,7 +1498,7 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
     }
 
     #[inline]
-    pub(super) fn reconstruct(&self, phase: f64, offset: f64) -> Frame {
+    pub(crate) fn reconstruct(&self, phase: f64, offset: f64) -> Frame {
         let (phase, shift) = self.offset(phase, offset);
         let tick = self.wet.tick.wrapping_sub(shift) & (WET - 1);
         self.wet.at(&self.source, phase, tick)

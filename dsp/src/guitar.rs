@@ -16,24 +16,132 @@ pub type Voiced<T> = crate::resample::Serial<T, 10, 44100>;
 /// Otherwise the leading edge of an above-threshold attack can fall
 /// below the threshold, changing the hold for the entire first cycle.
 #[derive(Debug, Default)]
-pub struct Gated<T> {
-    voice: T,
+pub struct Gated<T, const DECORRELATED: bool> {
+    voice: Voice<T>,
     clock: crate::resample::Parallel<([f32; 10], [f64; 2])>,
 }
 
-pub trait GatedVoice: Default + Send {
-    fn reset(&mut self);
-    fn render(
-        &mut self,
-        precision: crate::Precision,
-        controls: &[f32; 10],
-        left: &mut [f64],
-        right: &mut [f64],
-        detector: Option<[f64; 2]>,
-    );
+/// Only the stage nonlinearity and its optional memory differ
+/// between the two gated guitar models.
+pub trait GatedShaper: Default + Send {
+    fn retire(&mut self, _stage: usize) {}
+    fn process(&mut self, stage: usize, drive: f64, frame: [f64; 2]) -> [f64; 2];
 }
 
-impl<T: GatedVoice> crate::Kernel<10> for Gated<T> {
+#[derive(Debug, Default)]
+struct Voice<T> {
+    shaper: T,
+    bands: crate::ramp::Levels<10>,
+    levels: crate::ramp::Levels<2>,
+    selection: crate::stages::Selection<16>,
+    noise: crate::noise::Stereo,
+    eq: Stack<9, 16>,
+    speaker: [Speaker; 2],
+    gate: [Gate; 2],
+}
+
+impl<T: GatedShaper> Voice<T> {
+    fn ready(&self, p: &[f32; 10]) -> bool {
+        self.selection.holds(gated_drive(p).1)
+    }
+
+    fn reset(&mut self) {
+        self.shaper = Default::default();
+        self.bands = Default::default();
+        self.levels = Default::default();
+        self.selection = Default::default();
+        self.eq.clear();
+        self.noise = Default::default();
+        self.speaker = Default::default();
+        self.gate = Default::default();
+    }
+
+    fn render<const DECORRELATED: bool>(
+        &mut self,
+        precision: crate::Precision,
+        params: &[f32; 10],
+        left: &mut [f64],
+        right: &mut [f64],
+        detector: Option<&[[f64; 2]]>,
+    ) {
+        let rate = 44100.;
+        let scale = crate::math::scale(rate);
+        let gains = voicing(params);
+        let high = f64::from(params[6]);
+        let low = f64::from(params[7]).powf(4.);
+        let trim = f64::from(params[9]);
+        let (drive, depth) = gated_drive(params);
+        let poles = depth.ceil() as usize;
+        let threshold = f64::from(params[8]).powf(3.0) / 3.0 + 0.00018;
+        let frequency = 0.9 / scale;
+        let tuning = 0.618033988749894;
+        let quiet = self
+            .eq
+            .prepare(poles, left, right, |stage| self.shaper.retire(stage));
+        if detector.is_none() {
+            for (speaker, silent) in self.speaker.iter_mut().zip(quiet) {
+                speaker.prepare_at(low, high, left.len(), silent, rate);
+            }
+        }
+        for (left, right) in left.chunks_mut(2).zip(right.chunks_mut(2)) {
+            let mut raw = [[0.; 2]; 2];
+            let mut automation = [([0.; 10], [0.; 2]); 2];
+            for i in 0..left.len() {
+                raw[i] = [left[i], right[i]];
+                automation[i] = (
+                    self.bands.follow(gains, rate),
+                    self.levels.follow([drive, trim], rate),
+                );
+            }
+            let targets = automation.each_ref().map(|(gains, [drive, _])| Drive {
+                depth,
+                drive: *drive,
+                gains,
+            });
+            self.eq.selected::<DECORRELATED>(
+                &self.noise,
+                [left, right],
+                &mut self.selection,
+                (rate, frequency, tuning),
+                targets,
+                |stage, drive, frame| self.shaper.process(stage, drive, frame),
+            );
+            for i in 0..left.len() {
+                let key = if let Some(keys) = detector {
+                    // A converted speaker is still prepared per tick.
+                    for (speaker, silent) in self.speaker.iter_mut().zip(quiet) {
+                        speaker.prepare_at(low, high, 1, silent, rate);
+                    }
+                    keys[i]
+                } else {
+                    self.noise.high_gain_input(raw[i][0], raw[i][1])
+                };
+                for (gate, x) in self.gate.iter_mut().zip(key) {
+                    gate.track(x, threshold);
+                }
+                let frame = [left[i], right[i]];
+                let trim = automation[i].1[1];
+                let output = std::array::from_fn(|ch| {
+                    let sample = self.gate[ch].apply(frame[ch]);
+                    self.speaker[ch].process(sample) * trim
+                });
+                [left[i], right[i]] = if DECORRELATED {
+                    self.noise.output_decorrelated(output, precision)
+                } else {
+                    self.noise.output(output, precision)
+                };
+            }
+        }
+    }
+}
+
+/// Requested drive and the corresponding number of active stages.
+fn gated_drive(controls: &[f32; 10]) -> (f64, f64) {
+    let drive = f64::from(controls[0]) + 0.618033988749894;
+    (drive, crate::stages::floor_depth(drive * 10.))
+}
+
+impl<T: GatedShaper, const DECORRELATED: bool> crate::Kernel<10> for Gated<T, DECORRELATED> {
     fn prepared(c: crate::Preparation) -> Self {
         Self {
             voice: Default::default(),
@@ -55,20 +163,162 @@ impl<T: GatedVoice> crate::Kernel<10> for Gated<T> {
     ) {
         self.clock.start_at_zero(rate);
         if rate == 44_100. {
-            self.voice.render(precision, controls, left, right, None);
+            self.voice
+                .render::<DECORRELATED>(precision, controls, left, right, None);
             return;
         }
-        for (l, r) in left.iter_mut().zip(right) {
-            let raw = [*l, *r];
-            if let Some(([x, y], (p, key))) = self.clock.capture(raw, [0.; 2], (*controls, raw)) {
-                let (mut a, mut b) = ([x], [y]);
-                self.voice
-                    .render(crate::Precision::Double, &p, &mut a, &mut b, Some(key));
-                self.clock.push([a[0], b[0]]);
+        // Keep the raw detector and the control attached to the tick
+        // they arrived with. Reconstruct the first frame before pushing
+        // the second one, even if both share a guitar stage traversal.
+        for (l, r) in left.chunks_mut(2).zip(right.chunks_mut(2)) {
+            let mut a = [0.; 2];
+            let mut b = [0.; 2];
+            let mut keys = [[0.; 2]; 2];
+            let mut params = [*controls; 2];
+            let mut phase = [0.; 2];
+            let mut emitted = [false; 2];
+            let mut n = 0;
+            for i in 0..l.len() {
+                let raw = [l[i], r[i]];
+                if let Some(([x, y], (p, key))) = self.clock.capture(raw, [0.; 2], (*controls, raw))
+                {
+                    emitted[i] = true;
+                    a[n] = x;
+                    b[n] = y;
+                    keys[n] = key;
+                    params[n] = p;
+                    n += 1;
+                }
+                phase[i] = self.clock.phase();
             }
-            [*l, *r] = self.clock.frame().0;
+            if n == 2
+                && params[0].map(f32::to_bits) == params[1].map(f32::to_bits)
+                && a.iter()
+                    .chain(&b)
+                    .all(|x| x.abs() >= crate::noise::DENORMAL_THRESHOLD)
+                && self.voice.ready(&params[0])
+            {
+                self.voice.render::<DECORRELATED>(
+                    crate::Precision::Double,
+                    &params[0],
+                    &mut a,
+                    &mut b,
+                    Some(&keys),
+                );
+            } else {
+                for j in 0..n {
+                    self.voice.render::<DECORRELATED>(
+                        crate::Precision::Double,
+                        &params[j],
+                        &mut a[j..=j],
+                        &mut b[j..=j],
+                        Some(&keys[j..=j]),
+                    );
+                }
+            }
+            let mut tick = 0;
+            for i in 0..l.len() {
+                if emitted[i] {
+                    self.clock.push([a[tick], b[tick]]);
+                    tick += 1;
+                }
+                [l[i], r[i]] = self.clock.reconstruct(phase[i], 0.);
+            }
         }
     }
+}
+
+/// A fixed-depth guitar stack. Adjacent ticks can share a pass even
+/// when the band gains and shaper drives differ between the two ticks.
+pub trait FixedDepth: Default + Send {
+    type Settings;
+    fn reset(&mut self);
+    fn tune(scale: f64, controls: &[f32; 10]) -> Self::Settings;
+    fn run(
+        &mut self,
+        precision: crate::Precision,
+        scale: f64,
+        targets: [&Self::Settings; 2],
+        left: &mut [f64],
+        right: &mut [f64],
+    );
+}
+
+#[derive(Debug, Default)]
+pub struct Fixed<T>(T);
+
+impl<T: FixedDepth> crate::Kernel<10> for Fixed<T> {
+    const GROUP_TICKS: bool = true;
+    const GROUP_RUNS: bool = true;
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+
+    #[inline]
+    fn render(
+        &mut self,
+        precision: crate::Precision,
+        rate: f64,
+        params: &[f32; 10],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let scale = crate::math::scale(rate);
+        let target = T::tune(scale, params);
+        self.0.run(precision, scale, [&target; 2], left, right);
+    }
+
+    #[inline]
+    fn render_runs(
+        &mut self,
+        rate: f64,
+        runs: &[crate::TickRun<10>],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        // Save the odd final tick of each run for the next stage pair.
+        // Neither shaper state nor dither may advance before the pair.
+        let mut odd = None;
+        let mut at = 0;
+        let scale = crate::math::scale(rate);
+        let mut process = |n: usize, targets: [&T::Settings; 2]| {
+            let end = at + n;
+            self.0.run(
+                crate::Precision::Double,
+                scale,
+                targets,
+                &mut left[at..end],
+                &mut right[at..end],
+            );
+            at = end;
+        };
+        for run in runs {
+            let target = T::tune(scale, &run.controls);
+            let mut len = run.len;
+            if let Some(previous) = odd.take() {
+                process(2, [&previous, &target]);
+                len -= 1;
+            }
+            if len >= 2 {
+                process(len & !1, [&target; 2]);
+            }
+            if len & 1 == 1 {
+                odd = Some(target);
+            }
+        }
+        if let Some(last) = odd {
+            process(1, [&last; 2]);
+        }
+    }
+}
+
+/// One tick of a variable-depth stack. The stage count and drive
+/// can follow different control ramps.
+#[derive(Clone, Copy, Debug)]
+pub struct Drive<'a> {
+    pub depth: f64,
+    pub drive: f64,
+    pub gains: &'a [f64],
 }
 
 /// Each stage splits a stereo frame into residual bands. Adjacent poles
@@ -133,17 +383,17 @@ impl<const N: usize, const STAGES: usize> Stack<N, STAGES> {
     /// A discharge affects all stages at a particular frame, so use the
     /// original sample order whenever a channel may be decaying.
     #[inline]
-    pub fn cascade<
+    pub fn paired<
         const DELUXE2: bool,
         const DECORRELATED: bool,
-        F: FnMut(usize, [f64; 2]) -> [f64; 2],
+        F: FnMut(usize, usize, [f64; 2]) -> [f64; 2],
     >(
         &mut self,
         noise: &crate::noise::Stereo,
         left: &mut [f64],
         right: &mut [f64],
         count: usize,
-        (gains, frequency, tuning): (&[f64], f64, f64),
+        (gains, frequency, tuning): ([&[f64]; 2], f64, f64),
         mut shape: F,
     ) {
         // Preview the same guards used on input. The output pass below
@@ -157,18 +407,18 @@ impl<const N: usize, const STAGES: usize> Stack<N, STAGES> {
                     .chain(right.iter())
                     .any(|x| x.abs() < crate::noise::DENORMAL_THRESHOLD))
         {
-            for (l, r) in left.iter_mut().zip(right) {
+            for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
                 if DELUXE2 {
                     self.discharge([*l, *r]);
                 }
                 let mut frame = seeds.high_gain_input(*l, *r);
                 for stage in 0..count {
                     if DELUXE2 {
-                        frame = shape(stage, frame);
+                        frame = shape(stage, i & 1, frame);
                     }
-                    frame = self.equalize(stage, frame, gains, frequency, tuning);
+                    frame = self.equalize(stage, frame, gains[i & 1], frequency, tuning);
                     if !DELUXE2 {
-                        frame = shape(stage, frame);
+                        frame = shape(stage, i & 1, frame);
                     }
                 }
                 [*l, *r] = frame;
@@ -191,21 +441,21 @@ impl<const N: usize, const STAGES: usize> Stack<N, STAGES> {
                 seeds.advance();
             }
         }
-        let step = |eq: &mut Self, stage: usize, mut frame, shape: &mut F| {
+        let step = |eq: &mut Self, stage: usize, lane: usize, mut frame, shape: &mut F| {
             if DELUXE2 {
-                frame = shape(stage, frame);
+                frame = shape(stage, lane, frame);
             }
-            frame = eq.equalize(stage, frame, gains, frequency, tuning);
+            frame = eq.equalize(stage, frame, gains[lane], frequency, tuning);
             if !DELUXE2 {
-                frame = shape(stage, frame);
+                frame = shape(stage, lane, frame);
             }
             frame
         };
         for (l, r) in left.chunks_mut(2).zip(right.chunks_mut(2)) {
-            let mut x = step(self, 0, [l[0], r[0]], &mut shape);
+            let mut x = step(self, 0, 0, [l[0], r[0]], &mut shape);
             if l.len() == 1 {
                 for stage in 1..count {
-                    x = step(self, stage, x, &mut shape);
+                    x = step(self, stage, 0, x, &mut shape);
                 }
                 [l[0], r[0]] = x;
                 continue;
@@ -213,8 +463,8 @@ impl<const N: usize, const STAGES: usize> Stack<N, STAGES> {
             let mut y = [l[1], r[1]];
             for stage in 1..count {
                 if DELUXE2 {
-                    x = shape(stage, x);
-                    y = shape(stage - 1, y);
+                    x = shape(stage, 0, x);
+                    y = shape(stage - 1, 1, y);
                 }
                 let mut sum_x = [0.; 2];
                 let mut sum_y = [0.; 2];
@@ -226,22 +476,104 @@ impl<const N: usize, const STAGES: usize> Stack<N, STAGES> {
                     for ch in 0..2 {
                         let a = earlier[i][ch].filter(x[ch], f);
                         let b = later[i][ch].filter(y[ch], f);
-                        sum_x[ch] += (x[ch] - a) * gains[i];
-                        sum_y[ch] += (y[ch] - b) * gains[i];
+                        sum_x[ch] += (x[ch] - a) * gains[0][i];
+                        sum_y[ch] += (y[ch] - b) * gains[1][i];
                         x[ch] = a;
                         y[ch] = b;
                     }
                     f *= tuning;
                 }
-                x = std::array::from_fn(|ch| sum_x[ch] + x[ch] * gains[N]);
-                y = std::array::from_fn(|ch| sum_y[ch] + y[ch] * gains[N]);
+                x = std::array::from_fn(|ch| sum_x[ch] + x[ch] * gains[0][N]);
+                y = std::array::from_fn(|ch| sum_y[ch] + y[ch] * gains[1][N]);
                 if !DELUXE2 {
-                    x = shape(stage, x);
-                    y = shape(stage - 1, y);
+                    x = shape(stage, 0, x);
+                    y = shape(stage - 1, 1, y);
                 }
             }
             [l[0], r[0]] = x;
-            [l[1], r[1]] = step(self, count - 1, y, &mut shape);
+            [l[1], r[1]] = step(self, count - 1, 1, y, &mut shape);
+        }
+    }
+
+    /// Run adjacent guitar frames through a common number of stages.
+    /// Each stage owns its shaper and sees the earlier frame first.
+    /// A depth fade can use several intermediate outputs, so save those
+    /// only for an active fade. If the two depths need different stage
+    /// counts, keep the ordinary frame order.
+    #[inline]
+    pub fn selected<const DECORRELATED: bool>(
+        &mut self,
+        noise: &crate::noise::Stereo,
+        [left, right]: [&mut [f64]; 2],
+        selection: &mut crate::stages::Selection<STAGES>,
+        (rate, frequency, tuning): (f64, f64, f64),
+        controls: [Drive<'_>; 2],
+        mut shape: impl FnMut(usize, f64, [f64; 2]) -> [f64; 2],
+    ) {
+        let mut seeds = noise.clone();
+        let mut advance = || {
+            if DECORRELATED {
+                seeds.advance_decorrelated();
+            } else {
+                seeds.advance();
+            }
+            seeds.clone()
+        };
+        if left.len() == 2 {
+            let gains = controls.map(|c| c.gains);
+            let [a, b] = controls.map(|c| c.depth);
+            if selection.holds(a) && a == b {
+                return self.paired::<false, DECORRELATED, _>(
+                    noise,
+                    left,
+                    right,
+                    a as usize,
+                    (gains, frequency, tuning),
+                    |stage, lane, x| shape(stage, controls[lane].drive, x),
+                );
+            }
+            let mut preview = selection.clone();
+            let stages = preview.fractional(a, rate);
+            if preview.fractional(b, rate) == stages {
+                let input = [
+                    noise.high_gain_input(left[0], right[0]),
+                    advance().high_gain_input(left[1], right[1]),
+                ];
+                let mut taps = [[[0.; 2]; STAGES]; 2];
+                self.paired::<false, DECORRELATED, _>(
+                    noise,
+                    left,
+                    right,
+                    stages,
+                    (gains, frequency, tuning),
+                    |stage, lane, x| {
+                        let y = shape(stage, controls[lane].drive, x);
+                        taps[lane][stage] = y;
+                        y
+                    },
+                );
+                for i in 0..2 {
+                    [left[i], right[i]] = selection.process_fractional(
+                        controls[i].depth,
+                        rate,
+                        input[i],
+                        |stage, _, _| taps[i][stage],
+                    );
+                }
+                return;
+            }
+        }
+        for (lane, (l, r)) in left.iter_mut().zip(right).enumerate() {
+            let c = controls[lane];
+            let frame = if lane == 0 {
+                noise.high_gain_input(*l, *r)
+            } else {
+                advance().high_gain_input(*l, *r)
+            };
+            [*l, *r] = selection.process_fractional(c.depth, rate, frame, |stage, x, _| {
+                let x = self.equalize(stage, x, c.gains, frequency, tuning);
+                shape(stage, c.drive, x)
+            });
         }
     }
 
@@ -499,6 +831,102 @@ mod tests {
     }
 
     #[test]
+    fn variable_depth_pairs_keep_individual_gains_and_stage_memories() {
+        use crate::stages::Selection;
+        fn check<const DECORRELATED: bool>() {
+            let mut pair = Stack::<3, 5>::default();
+            let mut reference = Stack::<3, 5>::default();
+            let mut a = Selection::<5>::default();
+            let mut b = Selection::<5>::default();
+            let mut seeds = crate::noise::Stereo { left: 1, right: 1 };
+            let mut actual = [[0.; 2]; 5];
+            let mut expected = actual;
+            let shape = |last: &mut [f64; 2], drive: f64, input: [f64; 2]| {
+                let old = std::mem::replace(last, input);
+                std::array::from_fn(|ch| (drive * input[ch] - 0.18 * old[ch]).tanh())
+            };
+            for k in 0usize..512 {
+                let mut l = [if k % 3 == 0 { -0. } else { 0.11 }, -0.22];
+                let mut r = [0.33, if k % 7 == 0 { 0. } else { -0.44 }];
+                let gains = [[0.8, 0.9, 1.2, 0.7], [1., 1.25, 0.7, 0.5]];
+                let depths = [0., 4., 1.25, 5., 0.9, 2., 0.];
+                let controls = [0, 1].map(|i| Drive {
+                    depth: depths[((k * 2 + i) / 121) % depths.len()],
+                    drive: 0.9 + i as f64 * 0.15,
+                    gains: &gains[i],
+                });
+                let raw = [l, r];
+                pair.selected::<DECORRELATED>(
+                    &seeds,
+                    [&mut l, &mut r],
+                    &mut a,
+                    (44100., 0.92, 0.63),
+                    controls,
+                    |stage, drive, frame| shape(&mut actual[stage], drive, frame),
+                );
+                for (i, c) in controls.into_iter().enumerate() {
+                    let input = seeds.high_gain_input(raw[0][i], raw[1][i]);
+                    let output = b.process_fractional(c.depth, 44100., input, |stage, x, _| {
+                        let x = reference.equalize(stage, x, c.gains, 0.92, 0.63);
+                        shape(&mut expected[stage], c.drive, x)
+                    });
+                    assert_eq!([l[i], r[i]].map(f64::to_bits), output.map(f64::to_bits));
+                    if DECORRELATED {
+                        seeds.advance_decorrelated();
+                    } else {
+                        seeds.advance();
+                    }
+                }
+                assert_eq!(actual, expected);
+            }
+        }
+        check::<false>();
+        check::<true>();
+    }
+
+    #[test]
+    fn converted_gates_keep_raw_detectors_and_individual_speaker_ticks() {
+        use crate::{Kernel, Precision, Preparation};
+        #[derive(Default)]
+        struct Soft;
+        impl GatedShaper for Soft {
+            fn process(&mut self, _: usize, drive: f64, frame: [f64; 2]) -> [f64; 2] {
+                frame.map(|x| (drive * x).tanh())
+            }
+        }
+        for rate in [47952.048, 48000., 96000., 192000.] {
+            let mut grouped = Gated::<Soft, true>::prepared(Preparation::new(rate));
+            let mut serial = Gated::<Soft, true>::prepared(Preparation::new(rate));
+            for k in 0..32 {
+                let mut controls = [0.5; 10];
+                controls[0] = if k < 12 { 0.21 } else { 0.32 };
+                controls[8] = if k < 16 { 0.37 } else { 0.81 };
+                let mut l: [f64; 31] = std::array::from_fn(|i| {
+                    if (i + k) % 11 == 0 {
+                        0.
+                    } else {
+                        0.2 * ((i + k) as f64).cos()
+                    }
+                });
+                let mut r = l.map(|x| x * 0.23);
+                let (mut x, mut y) = (l, r);
+                grouped.render(Precision::Double, rate, &controls, &mut l, &mut r);
+                for i in 0..x.len() {
+                    serial.render(
+                        Precision::Double,
+                        rate,
+                        &controls,
+                        &mut x[i..=i],
+                        &mut y[i..=i],
+                    );
+                }
+                assert_eq!(x.map(f64::to_bits), l.map(f64::to_bits));
+                assert_eq!(y.map(f64::to_bits), r.map(f64::to_bits));
+            }
+        }
+    }
+
+    #[test]
     fn fixed_cascades_preserve_stage_history_and_release_on_odd_blocks() {
         fn compare<const DELUXE2: bool>() {
             const STAGES: usize = 5;
@@ -524,13 +952,13 @@ mod tests {
                     .collect();
                 let mut right: Vec<f64> = (0..len).map(|i| (i as f64).cos()).collect();
                 let raw = (left.clone(), right.clone());
-                batched.cascade::<DELUXE2, DELUXE2, _>(
+                batched.paired::<DELUXE2, DELUXE2, _>(
                     &seeds,
                     &mut left,
                     &mut right,
                     STAGES,
-                    (&gains, 0.91, 0.62),
-                    |stage, frame| shape(&mut actual[stage], frame),
+                    ([&gains; 2], 0.91, 0.62),
+                    |stage, _, frame| shape(&mut actual[stage], frame),
                 );
                 for i in 0..len {
                     let input = [raw.0[i], raw.1[i]];

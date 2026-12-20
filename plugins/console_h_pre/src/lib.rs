@@ -65,7 +65,7 @@ impl Kernel<25> for State {
         right: &mut [f64],
     ) {
         let batch = x2::Batch::collect(runs, left, right, |pass, p, l, r| {
-            self.process(pass, rate, p, l, r)
+            self.process(pass, rate, p, l, r);
         });
         if let Some(batch) = batch {
             self.output.finish_batch::<false>(&batch, left, right);

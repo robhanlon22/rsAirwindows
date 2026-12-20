@@ -3,38 +3,40 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise};
+use airwindows_dsp::{Precision, noise, ramp};
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 3>, metadata::METADATA);
 
 use airwindows_dsp::filters::crossover::{MovingCrossovers, OnePole, Tuning, cubic_gain, pole};
 
+type State = ramp::Batched<Equalizer>;
+
 #[derive(Default)]
-struct State {
+struct Equalizer {
     crossover: MovingCrossovers<2, 1>,
     finish: OnePole<2>,
     noise: noise::Stereo,
 }
-impl Kernel<3> for State {
-    fn render(
+impl ramp::Segments<3> for Equalizer {
+    fn process<'a>(
         &mut self,
         precision: Precision,
         rate: f64,
-        params: &[f32; 3],
-        left: &mut [f64],
-        right: &mut [f64],
+        segments: impl ExactSizeIterator<Item = ramp::Segment<'a, 3>>,
     ) {
-        let [treble, mid, bass] = params.map(cubic_gain);
-        let levels = [treble, mid];
         let frequencies = [4000., 200.];
         let poles = frequencies.map(|f| pole(f, rate));
         let tuning = [Tuning::new(frequencies.map(|f| f / rate), [1.0; 2])];
         let [crossover] = self.crossover.retune(&tuning);
-        for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
-            let bands = crossover.split(input, &tuning[0]).mix(levels, bass);
-            let frame = self.finish.split(bands, poles).mix(levels, bass);
-            [*l, *r] = self.noise.output(frame, precision);
+        for (params, left, right) in segments {
+            let [treble, mid, bass] = params.map(cubic_gain);
+            let levels = [treble, mid];
+            for (l, r) in left.iter_mut().zip(right) {
+                let input = self.noise.input(*l, *r);
+                let bands = crossover.split(input, &tuning[0]).mix(levels, bass);
+                let frame = self.finish.split(bands, poles).mix(levels, bass);
+                [*l, *r] = self.noise.output(frame, precision);
+            }
         }
     }
 }

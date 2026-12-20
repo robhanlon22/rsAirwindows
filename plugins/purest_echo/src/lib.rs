@@ -4,13 +4,14 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision,
+    Precision,
     delay::{DelayGrid, PreparedHistory as Recording, TapBank},
     noise,
-    ramp::{Continuous, Crossfade},
+    ramp::{self, Continuous, Crossfade},
 };
 
-airwindows_dsp::plugin!(stereo, Continuous<State, 5, 0b11110>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = Continuous<ramp::Batched<State>, 5, 0b11110>;
 
 // 32668 design samples plus both neighboring taps at 192 kHz.
 type Echoes = Recording<[f64; 2], 142_240>;
@@ -59,7 +60,7 @@ fn echoes(
     sum
 }
 
-impl Kernel<5> for State {
+impl ramp::Segments<5> for State {
     fn prepared(c: airwindows_dsp::Preparation) -> Self {
         Self {
             grid: Default::default(),
@@ -75,28 +76,28 @@ impl Kernel<5> for State {
         self.noise = noise::Stereo::default();
     }
 
-    fn render(
+    fn process<'a>(
         &mut self,
         precision: Precision,
         rate: f64,
-        params: &[f32; 5],
-        left: &mut [f64],
-        right: &mut [f64],
+        segments: impl ExactSizeIterator<Item = ramp::Segment<'a, 5>>,
     ) {
-        let [time, a, b, c, d] = params.map(f64::from);
-        let span = metadata::span(time);
         let grid = self.grid.retune(rate);
-        let gain = 1.0 / (1.0 + a + b + c + d);
-        for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            self.history.push(dry.map(|sample| sample * (gain * 0.5)));
-            let wet = self
-                .span
-                .render_with(span, rate, &mut self.taps, |s, bank| {
-                    echoes(&self.history, s, grid, bank, [a, b, c, d])
-                });
-            let frame = std::array::from_fn(|i| dry[i] * gain + wet[i]);
-            [*l, *r] = self.noise.output(frame, precision);
+        for (params, left, right) in segments {
+            let [time, a, b, c, d] = params.map(f64::from);
+            let span = metadata::span(time);
+            let gain = 1.0 / (1.0 + a + b + c + d);
+            for (l, r) in left.iter_mut().zip(right) {
+                let dry = self.noise.input(*l, *r);
+                self.history.push(dry.map(|sample| sample * (gain * 0.5)));
+                let wet = self
+                    .span
+                    .render_with(span, rate, &mut self.taps, |s, bank| {
+                        echoes(&self.history, s, grid, bank, [a, b, c, d])
+                    });
+                let frame = std::array::from_fn(|i| dry[i] * gain + wet[i]);
+                [*l, *r] = self.noise.output(frame, precision);
+            }
         }
     }
 }

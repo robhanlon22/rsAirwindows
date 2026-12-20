@@ -59,11 +59,12 @@ impl Levels {
 pub(super) struct History(Option<(Tuning, Levels)>);
 
 impl History {
-    pub(super) fn prepare(
+    #[inline]
+    pub(super) fn prepare<const N: usize>(
         &mut self,
         tuning: Tuning,
         levels: Levels,
-        stages: &mut [Direct],
+        stages: &mut [Direct; N],
         mixes: &[f64],
     ) -> Coefficients {
         let next = tuning.coefficients();
@@ -88,15 +89,18 @@ impl History {
         let trim = (levels.trim / old.trim).min(1.0);
         let mut gain = change.gain() * ((old.output / levels.output).min(1.0) * trim);
         debug_assert_eq!(stages.len(), mixes.len() + 1);
-        for (index, stage) in stages.iter_mut().enumerate().rev() {
-            stage.remap(before, next, |state| change.apply(state, gain));
-            // A partially mixed section amplifies earlier tails by only
-            // its share of the return. A bypassed section contributes none.
-            if index > 0 {
-                let wet = mixes[index - 1];
+        // At most one stage is partially engaged. The full stages have
+        // identical gain. Keep multiplying in cascade order for exact tails.
+        let full = (old.cascade / levels.cascade).min(1.);
+        for (stage, &wet) in stages[1..].iter_mut().zip(mixes).rev() {
+            stage.remap(before, next, |channels| change.apply(channels, gain));
+            if wet == 1. {
+                gain *= full;
+            } else if wet > 0. {
                 gain *= upstream_gain(old.cascade, levels.cascade, wet);
             }
         }
+        stages[0].remap(before, next, |channels| change.apply(channels, gain));
         next
     }
 }

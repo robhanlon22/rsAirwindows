@@ -4,8 +4,8 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, clip, convolution::cabinets, filters::sections::AmpUltrasonic, guitar::amp,
-    math, noise, resample::Smoothed,
+    Kernel, Precision, clip, filters::sections::AmpUltrasonic, guitar::amp, math, noise,
+    resample::Smoothed,
 };
 
 airwindows_dsp::plugin!(
@@ -24,8 +24,7 @@ struct State {
     bass: amp::Bass,
     combo: amp::Combo,
     ultrasonic: AmpUltrasonic,
-    bass_cab: amp::Cabinet<{ cabinets::BASS_AMP.len() }>,
-    combo_cab: amp::Cabinet<{ cabinets::SMALL_COMBO.len() }>,
+    cabinets: amp::BassCabinets,
     interpolation: Smoothed,
     clip: clip::ClipOnly2,
     noise: noise::Stereo,
@@ -62,10 +61,7 @@ impl State {
 
     fn cabinets(&mut self, [bass, combo]: [f64; 2]) -> f64 {
         if self.interpolation.advance() {
-            self.interpolation.push([
-                self.bass_cab.color(bass, cabinets::BASS_AMP),
-                self.combo_cab.color(combo, cabinets::SMALL_COMBO),
-            ]);
+            self.interpolation.push(self.cabinets.color([bass, combo]));
         }
         // Only the bass cabinet goes through the extra averaging stages.
         let combo = self.interpolation.unfiltered()[1];

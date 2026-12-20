@@ -6,10 +6,7 @@
 //! saturator allow 4096 times full scale in the feedback pair so normal
 //! resonant peaks, including the 96 kHz reference renders, pass unchanged.
 //! Other paths choose their bounds locally, before the next gain stage.
-use crate::{
-    biquad::{Stereo, TransposedState},
-    ramp::Ramp,
-};
+use crate::{biquad::TransposedState, ramp::Ramp};
 
 /// A bilinear bandpass peaks at the requested frequency but the sides
 /// of that peak move with the sample rate. The log-frequency slope of
@@ -208,32 +205,43 @@ impl MovingSection {
     fn retune(&mut self, coefficients: Coefficients) {
         self.feedback.retune(coefficients, &mut self.state.history);
     }
-
-    /// Use the poles that produced the history, even if the cutoff
-    /// continued moving while this section was suspended.
-    #[cold]
-    fn release(&mut self, quiet: [usize; 2]) {
-        if let Some(radius) = self.feedback.radius() {
-            for (z, frames) in self.state.history.iter_mut().zip(quiet) {
-                if frames > 0 {
-                    z.decay(radius.powi(frames as i32));
-                }
-            }
-        }
-    }
-
-    /// In the second-generation Z filters both integrators see the clipped output.
-    #[inline]
-    fn filter_clipped(&mut self, input: [f64; 2], coefficients: Coefficients) -> [f64; 2] {
-        self.retune(coefficients);
-        std::array::from_fn(|i| {
-            self.state.history[i].filter_with(input[i], coefficients, |x| x.clamp(-1.0, 1.0))
-        })
-    }
 }
 
-fn tune_pair(pair: &mut [Stereo; 2], frequency: f64, resonance: f64) {
-    for filter in pair {
-        filter.retune::<Lowpass>(frequency, resonance);
+/// Y and Z2 bracket a nonlinear path with the same lowpass. The poles
+/// change only at a new clock, but the two stereo histories stay independent.
+#[derive(Debug, Default)]
+struct UltrasonicPair {
+    design: [f64; 2],
+    coefficients: Coefficients,
+    pre: Section,
+    post: Section,
+}
+
+impl UltrasonicPair {
+    fn tune(&mut self, frequency: f64, resonance: f64) {
+        let design = [frequency, resonance];
+        if self.design == design {
+            return;
+        }
+        let next = Coefficients::tune::<Lowpass>(frequency, resonance);
+        for section in [&mut self.pre, &mut self.post] {
+            Feedback::transfer(
+                self.coefficients.feedback,
+                next.feedback,
+                &mut section.history,
+            );
+        }
+        self.design = design;
+        self.coefficients = next;
+    }
+
+    #[inline]
+    fn before(&mut self, input: [f64; 2]) -> [f64; 2] {
+        self.pre.filter(input, self.coefficients)
+    }
+
+    #[inline]
+    fn after(&mut self, input: [f64; 2]) -> [f64; 2] {
+        self.post.filter(input, self.coefficients)
     }
 }

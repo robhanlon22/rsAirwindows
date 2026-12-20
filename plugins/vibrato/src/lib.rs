@@ -4,13 +4,14 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision,
+    Precision,
     delay::{emphasis, modulation},
     math, noise,
-    ramp::{Crossfade, Retraced},
+    ramp::{self, Crossfade, Retraced},
 };
 
-airwindows_dsp::plugin!(stereo, Retraced<State, 5,0b11100>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = Retraced<ramp::Batched<State>, 5, 0b11100>;
 
 #[derive(Clone, Debug)]
 struct Voice {
@@ -65,7 +66,7 @@ fn advance(phase: &mut f64, step: f64) {
     }
 }
 
-impl Kernel<5> for State {
+impl ramp::Segments<5> for State {
     fn prepared(c: airwindows_dsp::Preparation) -> Self {
         Self {
             grid: Default::default(),
@@ -90,55 +91,64 @@ impl Kernel<5> for State {
         self.noise = noise::Stereo::default();
     }
 
-    fn render(
+    fn process<'a>(
         &mut self,
         precision: Precision,
         rate: f64,
-        params: &[f32; 5],
-        left: &mut [f64],
-        right: &mut [f64],
+        segments: impl ExactSizeIterator<Item = ramp::Segment<'a, 5>>,
     ) {
-        let [speed, depth, mod_speed, mod_depth, mix] = params.map(f64::from);
-        let speed = (0.1 + speed).powf(6.0);
-        let depth = depth.powf(3.0) / speed.sqrt() * 4.0;
-        let mod_speed = (0.1 + mod_speed).powf(6.0);
-        let mod_depth = mod_depth.powf(3.0) / mod_speed.sqrt();
         let scale = math::scale(rate);
         if self.grid.rate() != rate {
             self.grid = airwindows_dsp::delay::DelayGrid::new(rate);
             self.tone = emphasis::Tuning::new(rate);
         }
         let grid = &self.grid;
-        // The design adds a sampled sine to the main phase. Integrate
-        // its fractional interval so the sum still agrees on each design
-        // tick, even when the FM rate is close to Nyquist.
-        let step = mod_speed / scale;
-        let phase = (step - mod_speed) * 0.5;
-        let excursion = mod_speed * mod_depth * ((0.5 * step).sin() / (0.5 * mod_speed).sin());
-        let wet = mix * 2.0 - 1.0;
-        for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            self.line.record(self.emphasis.process(dry, &self.tone));
-            // Speed also changes the maximum delay. Advancing the old
-            // head at the new speed can move it thousands of samples
-            // before its depth has faded. Run each trajectory separately.
-            let fm = excursion * (self.sweep_b + phase).sin();
-            let output =
-                self.motion
-                    .render_with((depth, speed), rate, &mut self.voices, |(d, s), voice| {
+        // Only the FM and mix controls are ramped within a segment run.
+        let mut segments = segments.peekable();
+        let Some((first, _, _)) = segments.peek() else {
+            return;
+        };
+        let [speed, depth, ..] = first.map(f64::from);
+        let speed = (0.1 + speed).powf(6.0);
+        let depth = depth.powf(3.0) / speed.sqrt() * 4.0;
+        for (params, left, right) in segments {
+            let [_, _, mod_speed, mod_depth, mix] = params.map(f64::from);
+            let mod_speed = (0.1 + mod_speed).powf(6.0);
+            let mod_depth = mod_depth.powf(3.0) / mod_speed.sqrt();
+            // The design adds a sampled sine to the main phase. Integrate
+            // its fractional interval so the sum still agrees on each design
+            // tick, even when the FM rate is close to Nyquist.
+            let step = mod_speed / scale;
+            let phase = (step - mod_speed) * 0.5;
+            let excursion = mod_speed * mod_depth * ((0.5 * step).sin() / (0.5 * mod_speed).sin());
+            let wet = mix * 2.0 - 1.0;
+            for (l, r) in left.iter_mut().zip(right) {
+                let dry = self.noise.input(*l, *r);
+                self.line.record(self.emphasis.process(dry, &self.tone));
+                // Speed also changes the maximum delay. Advancing the old
+                // head at the new speed can move it thousands of samples
+                // before its depth has faded. Run each trajectory separately.
+                let fm = excursion * (self.sweep_b + phase).sin();
+                let output = self.motion.render_with(
+                    (depth, speed),
+                    rate,
+                    &mut self.voices,
+                    |(d, s), voice| {
                         let swing = voice.phase.sin();
                         advance(&mut voice.phase, s / scale + fm);
                         self.line
                             .tap_on(d + d * swing, grid, &mut voice.bank)
                             .map(|x| x * 0.5)
-                    });
-            advance(&mut self.sweep_b, step);
-            let frame = if wet != 1.0 {
-                std::array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet.abs()))
-            } else {
-                output
-            };
-            [*l, *r] = self.noise.output(frame, precision);
+                    },
+                );
+                advance(&mut self.sweep_b, step);
+                let frame = if wet != 1.0 {
+                    std::array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet.abs()))
+                } else {
+                    output
+                };
+                [*l, *r] = self.noise.output(frame, precision);
+            }
         }
     }
 }
@@ -148,12 +158,13 @@ fn both_oscillators_reach_the_same_phase_after_ten_ms() {
     for controls in [[0., 1., 0., 1., 1.], [0.4, 0.6, 0.58, 0.8, 1.], [1.; 5]] {
         let phases = |frames: usize| {
             let mut state = State::default();
-            state.render(
+            let mut l = vec![0.; frames];
+            let mut r = vec![0.; frames];
+            ramp::Segments::process(
+                &mut state,
                 Precision::Double,
                 frames as f64 * 100.,
-                &controls,
-                &mut vec![0.; frames],
-                &mut vec![0.; frames],
+                std::iter::once((&controls, l.as_mut_slice(), r.as_mut_slice())),
             );
             [state.voices[0].phase, state.sweep_b]
         };

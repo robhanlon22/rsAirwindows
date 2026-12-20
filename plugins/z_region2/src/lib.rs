@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise, ramp, stages::StereoSilence};
+use airwindows_dsp::{Kernel, Precision, math, noise, stages::StereoSilence};
 
 airwindows_dsp::plugin!(
     stereo,
@@ -13,14 +13,14 @@ airwindows_dsp::plugin!(
 
 use airwindows_dsp::filters::{
     drive,
-    regions::{Bands, RampedRegion},
+    regions::{Bands, TransposedRegion},
     z::Output,
 };
 
 #[derive(Debug, Default)]
 struct State {
     silence: StereoSilence,
-    region: RampedRegion,
+    region: TransposedRegion,
     output: Output,
     noise: noise::Stereo,
 }
@@ -35,15 +35,17 @@ impl Kernel<5> for State {
         right: &mut [f64],
     ) {
         let [input, first, last, depth, wet] = params.map(f64::from);
-        let trim = drive::input_gain(input);
-        let gains = self.region.tune(&Bands::new(rate, first, last, depth));
         self.output.tune(rate);
+        if left.is_empty() {
+            return;
+        }
+        let trim = drive::input_gain(input);
+        let bands = Bands::new(rate, first, last, depth);
+        let quiet = self.silence.count_block([left, right]);
+        let mut region = self.region.prepare(&bands, left.len(), quiet);
         for (l, r) in left.iter_mut().zip(right) {
-            let quiet = self.silence.count_frame([*l, *r]);
             let dry = self.noise.high_gain_input(*l, *r);
-            let bands =
-                self.region
-                    .process(dry.map(|x| x * trim), &gains, depth, ramp::Ramp::END, quiet);
+            let bands = region.process(dry.map(|x| x * trim));
             let shaped = self.output.process(bands);
             [*l, *r] = self.noise.output(math::mix(dry, shaped, wet), precision);
         }

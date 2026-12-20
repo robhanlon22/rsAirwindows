@@ -25,6 +25,8 @@ struct State {
 }
 
 impl Kernel<3> for State {
+    const GROUP_TICKS: bool = true;
+
     fn render(
         &mut self,
         precision: Precision,
@@ -39,8 +41,7 @@ impl Kernel<3> for State {
         self.band.retune(&settings);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let band = self.band.process(input, &settings);
-            self.band.bound::<16>();
+            let band = self.band.process_bounded::<16>(input, &settings);
             let output = parametric::mix(input, band, 1.0);
             [*l, *r] = self.noise.output(output, precision);
         }

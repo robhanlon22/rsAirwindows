@@ -486,12 +486,10 @@ impl<
         self.converter.start_at_zero(rate);
         let len = left.len();
         assert!(len <= 32);
-        if T::GROUP_RUNS
-            && T::GROUP_TICKS
-            && P::zero_dry::<R>()
-            && len.is_multiple_of(4)
-            && self.converter.paired(len)
-        {
+        if len == 0 {
+            return;
+        }
+        if T::GROUP_RUNS && T::GROUP_TICKS {
             let mut runs = [crate::TickRun {
                 controls: curve[0],
                 len: 0,
@@ -499,15 +497,14 @@ impl<
             }; 4];
             let mut pending = 0;
             let mut first = 0;
-            return convert_pairs::<N, R, HZ, P, WET, DRY, true>(
+            return convert_slice::<32, TICKS, N, R, HZ, P, WET, DRY, true>(
                 &mut self.post,
+                &mut self.last,
                 &mut self.converter,
                 curve,
                 true,
                 [left, right],
-                &mut |controls, a, b, range| {
-                    let changed = self.last.as_ref().is_some_and(|old| old != controls);
-                    self.last = Some(*controls);
+                |controls, a, b, changed, range| {
                     runs[pending] = crate::TickRun {
                         controls: *controls,
                         len: range.len(),
@@ -522,7 +519,7 @@ impl<
                             &mut a[first..end],
                             &mut b[first..end],
                         );
-                        first = end;
+                        first = if end == a.len() { 0 } else { end };
                         pending = 0;
                     }
                 },
@@ -535,7 +532,9 @@ impl<
             curve,
             T::GROUP_TICKS,
             [left, right],
-            |controls, a, b, changed| self.wet.render_ticks(HZ as f64, controls, a, b, changed),
+            separate(|controls, a, b, changed| {
+                self.wet.render_ticks(HZ as f64, controls, a, b, changed);
+            }),
         );
     }
     fn reset(&mut self) {
@@ -604,7 +603,9 @@ impl<
             curve,
             T::GROUP_TICKS,
             [left, &mut [0.; 32][..len]],
-            |controls, a, _b, changed| self.wet.render_ticks(HZ as f64, controls, a, changed),
+            separate(|controls, a, _b, changed| {
+                self.wet.render_ticks(HZ as f64, controls, a, changed);
+            }),
         );
     }
     fn reset(&mut self) {
@@ -667,6 +668,7 @@ fn convert<
     right: &mut [f64],
     run_kernel: impl FnMut(&[f32; N], &mut [f64], &mut [f64], bool),
 ) {
+    let run_kernel = separate(run_kernel);
     // Automation usually advances exactly one frame. Size the scratch
     // arrays for just that call, preserving the original grouping of ticks.
     if left.len() == 1 {
@@ -702,6 +704,13 @@ fn convert<
     );
 }
 
+#[inline]
+fn separate<const N: usize>(
+    mut render: impl FnMut(&[f32; N], &mut [f64], &mut [f64], bool),
+) -> impl FnMut(&[f32; N], &mut [f64], &mut [f64], bool, std::ops::Range<usize>) {
+    move |p, a, b, changed, span| render(p, &mut a[span.clone()], &mut b[span], changed)
+}
+
 fn convert_slice<
     const BLOCK: usize,
     const TICKS: usize,
@@ -719,7 +728,7 @@ fn convert_slice<
     curve: &[[f32; N]],
     group_ticks: bool,
     [left, right]: [&mut [f64]; 2],
-    mut run_kernel: impl FnMut(&[f32; N], &mut [f64], &mut [f64], bool),
+    mut run_kernel: impl FnMut(&[f32; N], &mut [f64], &mut [f64], bool, std::ops::Range<usize>),
 ) {
     let (delay, offset) = if P::LOOKAHEAD {
         super::alignment::<HZ, 1>(converter.rate())
@@ -729,10 +738,10 @@ fn convert_slice<
     // Some cores still interpolate coefficients over their callback.
     // The last tick of a control ramp can share a run with held ticks.
     // Commit an edit on its own tick before batching the constant tail.
-    let mut render = |controls: &[f32; N], a: &mut [f64], b: &mut [f64]| {
+    let mut render = |controls: &[f32; N], a: &mut [f64], b: &mut [f64], range| {
         let changed = last.as_ref().is_some_and(|old| old != controls);
         *last = Some(*controls);
-        run_kernel(controls, a, b, changed);
+        run_kernel(controls, a, b, changed, range);
     };
     // Keep the same bounded scratch arrays. At 192 kHz the maximum
     // 16-frame burst is ceil(16 * 192000 / 44100) = 70 design ticks.
@@ -753,7 +762,7 @@ fn convert_slice<
                 dry[i] = [x, y, post.level(controls, converter.indices())];
                 [left[i], right[i]] = R::send(raw);
             }
-            render(controls, left, right);
+            render(controls, left, right, 0..left.len());
             for i in 0..left.len() {
                 let [x, y, g] = dry[i];
                 [left[i], right[i]] = R::finish([x + left[i] * g, y + right[i] * g]);
@@ -772,7 +781,7 @@ fn convert_slice<
                 curve,
                 group_ticks,
                 [left, right],
-                &mut |p, a, b, range| render(p, &mut a[range.clone()], &mut b[range]),
+                &mut render,
             );
             continue;
         }
@@ -835,7 +844,7 @@ fn convert_slice<
                 let controls = post.controls(controls, converter.input_at_tick(frame));
                 if run != controls {
                     if start < count {
-                        render(&run, &mut a[start..count], &mut b[start..count]);
+                        render(&run, &mut a[..], &mut b[..], start..count);
                     }
                     start = count;
                     run = controls;
@@ -856,7 +865,7 @@ fn convert_slice<
                 tick = converter.next();
             }
             if DENSE && !group_ticks && start < count {
-                render(&run, &mut a[start..count], &mut b[start..count]);
+                render(&run, &mut a[..], &mut b[..], start..count);
                 start = count;
             }
             [*l, *r] = if P::zero_dry::<R>() {
@@ -869,7 +878,7 @@ fn convert_slice<
             end[i] = count;
         }
         if start < count {
-            render(&run, &mut a[start..count], &mut b[start..count]);
+            render(&run, &mut a[..count], &mut b[..count], start..count);
         }
         let mut pushed = 0;
         let mut index = 0;
@@ -1085,7 +1094,7 @@ mod tests {
                 }
             }
             fn render(&mut self, _: Precision, _: f64, _: &[f32; 2], _: &mut [f64], _: &mut [f64]) {
-                panic!("the clock must stay at twice the host rate");
+                panic!("the converter must call render_ticks");
             }
         }
         // Same transfer on both paths. One explicitly retains the
@@ -1102,18 +1111,18 @@ mod tests {
             }
         }
 
-        fn check<const GROUP: bool>() {
+        fn check<const GROUP: bool>(rate: f64) {
             #[derive(Default)]
             struct General;
             impl Routing<2> for General {}
-            let clock = crate::Preparation::new(48000.);
+            let clock = crate::Preparation::new(rate);
             let mut fast = Calibrated::<Probe<GROUP>, 2, Ceiling<true>, 96000>::prepared(clock);
             let mut ordinary =
                 Calibrated::<Probe<GROUP>, 2, Ceiling<false>, 96000, General>::prepared(clock);
             for pass in 0..2 {
                 fast.reset();
                 ordinary.reset();
-                for (i, n) in [24, 1, 4, 32, 32, 19, 32, 12, 3, 28, 24, 32]
+                for (i, n) in [0, 24, 1, 4, 32, 32, 19, 32, 12, 3, 28, 24, 32]
                     .into_iter()
                     .enumerate()
                 {
@@ -1138,16 +1147,10 @@ mod tests {
                     let mut b = a.map(|x| x * x - 0.8);
                     let (mut x, mut y) = (a, b);
                     if i % 3 == 1 {
-                        fast.render(
-                            Precision::Double,
-                            48000.,
-                            &curve[0],
-                            &mut a[..n],
-                            &mut b[..n],
-                        );
+                        fast.render(Precision::Double, rate, &curve[0], &mut a[..n], &mut b[..n]);
                         ordinary.render(
                             Precision::Double,
-                            48000.,
+                            rate,
                             &curve[0],
                             &mut x[..n],
                             &mut y[..n],
@@ -1155,14 +1158,14 @@ mod tests {
                     } else {
                         fast.render_curve(
                             Precision::Double,
-                            48000.,
+                            rate,
                             &curve[..n],
                             &mut a[..n],
                             &mut b[..n],
                         );
                         ordinary.render_curve(
                             Precision::Double,
-                            48000.,
+                            rate,
                             &curve[..n],
                             &mut x[..n],
                             &mut y[..n],
@@ -1173,8 +1176,12 @@ mod tests {
                 }
             }
         }
-        check::<false>();
-        check::<true>();
+        // Exercise exact pairs, nonintegral runs and decimation,
+        // including blocks with no design tick and partial runs.
+        for rate in [48000., 44100., 88200., 192000.] {
+            check::<false>(rate);
+            check::<true>(rate);
+        }
     }
 
     #[derive(Default)]

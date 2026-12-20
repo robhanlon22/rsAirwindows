@@ -58,7 +58,7 @@ impl Band {
     /// Each section emits its unmodified output before bounding the
     /// history. No later section consults this history until the next tick.
     #[inline]
-    pub(crate) fn process_bounded<const LIMIT: u16>(
+    pub fn process_bounded<const LIMIT: u16>(
         &mut self,
         input: [f64; 2],
         tuning: &Tuning,

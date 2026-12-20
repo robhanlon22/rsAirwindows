@@ -2,6 +2,7 @@
 use super::{
     Bandpass, Coefficients, Lowpass,
     direct::{Direct, Silence},
+    feedback::Swept,
 };
 use crate::{Precision, clip, math, noise, ramp, stages};
 
@@ -52,7 +53,6 @@ impl<T: crate::Kernel<5>> crate::Kernel<5> for Endpoint<T> {
 #[derive(Debug, Clone, Copy)]
 struct Band {
     warped: f64,
-    radius: f64,
     tuning: Coefficients,
     compensation: f64,
     drive: f64,
@@ -95,19 +95,37 @@ impl Bands {
         let spread = 1.001 - (first - last).abs();
         let [a, b, c, d] = math::stage_mix(poles);
         let levels = [1.0, a, b, c, d];
-        Self(std::array::from_fn(|i| {
-            let frequency = (points[i].powf(3.0) * 20000.0 / 44100.).max(9e-05);
+        let design = |point: f64, mix| {
+            let frequency = (point.powf(3.0) * 20000.0 / 44100.).max(9e-05);
+            let drive = 0.75 + frequency * poles * 37.0;
+            // A suspended band tracks drive only. Its stored tuning still
+            // belongs to the last active sample and controls the release.
+            if mix == 0. {
+                return Band {
+                    drive,
+                    mix,
+                    warped: 0.,
+                    tuning: Coefficients::default(),
+                    compensation: 0.,
+                };
+            }
             let warped = (std::f64::consts::PI * (frequency / math::scale(rate))).tan();
-            let tuning = Coefficients::from_warped::<Bandpass>(warped, super::REGION_Q);
             Band {
                 warped,
-                radius: tuning.pole_radius(),
-                tuning,
+                tuning: Coefficients::from_warped::<Bandpass>(warped, super::REGION_Q),
                 compensation: frequency.sqrt() * 6.4 * spread,
-                drive: 0.75 + frequency * poles * 37.0,
-                mix: levels[i],
+                drive,
+                mix,
             }
-        }))
+        };
+        // When First and Last coincide each section has exactly the same
+        // center. The depth, histories and gain transfers remain independent.
+        if first == last {
+            let band = design(first, 1.);
+            Self(levels.map(|mix| Band { mix, ..band }))
+        } else {
+            Self(std::array::from_fn(|i| design(points[i], levels[i])))
+        }
     }
 }
 
@@ -175,7 +193,8 @@ pub struct RegionBlock<'a> {
 impl RegionBlock<'_> {
     pub fn process(&mut self, mut frame: [f64; 2]) -> [f64; 2] {
         let (bands, idle) = self.bands.0.split_at(self.active.len());
-        self.silence.advance(frame, self.idle, |i| idle[i].radius);
+        self.silence
+            .advance(frame, self.idle, |i| idle[i].tuning.pole_radius());
         for (stage, band) in self.active.iter_mut().zip(bands) {
             let input = frame.map(|x| clip::sine(x * band.drive));
             let filtered = stage
@@ -188,94 +207,77 @@ impl RegionBlock<'_> {
     }
 }
 
-/// ZRegion2 ramps filter coefficients even when a section is bypassed.
-/// Drive and compensation must follow the same ramp as the poles.
+/// ZRegion2 receives each point of the continuous ramp at the design
+/// rate. It always consumed the coefficient endpoint. Transfer each active
+/// section once at that point, then run every sample through the same poles.
 #[derive(Debug, Default)]
-pub struct RampedRegion {
-    levels: [ramp::Targets<3>; 5],
-    // Only a band with signal history has a nonzero compensation.
+pub struct TransposedRegion {
+    // A zero compensation marks a section that has no active history.
     last: [[f64; 3]; 5],
-    steady: bool,
-    stages: [super::sections::RampedSection; 5],
+    stages: [Swept; 5],
     depth: stages::DampedDepth<5, 2>,
 }
-impl RampedRegion {
-    #[inline]
-    fn retune_levels(
-        &mut self,
-        gains: &[ramp::Block<3>; 5],
-        ramp: ramp::Ramp,
-        mixes: [f64; 5],
-        count: usize,
-    ) {
-        let mut downstream = 1.;
-        for i in (0..5).rev() {
-            let next @ [drive, compensation, _] = gains[i].at_or_hold(ramp);
-            if i >= count {
-                // Keep the active compensation and center. The drive follows depth.
-                self.last[i][0] = drive;
-                continue;
-            }
-            let old @ [_, old_compensation, _] = std::mem::replace(&mut self.last[i], next);
-            if old_compensation == 0. {
-                downstream *= super::retune::upstream_gain(1., drive / compensation, mixes[i]);
-            } else {
-                let gain = carry_gain(old, next, mixes[i], &mut downstream);
-                self.stages[i].attenuate(gain);
-            }
-        }
-    }
 
-    pub fn tune(&mut self, bands: &Bands) -> [ramp::Block<3>; 5] {
-        self.tune_in(ramp::Span::default(), bands)
-    }
-
-    pub fn tune_in(&mut self, span: ramp::Span, bands: &Bands) -> [ramp::Block<3>; 5] {
-        let gains = std::array::from_fn(|i| {
-            let band = &bands.0[i];
-            self.stages[i].retune(band.tuning);
-            self.levels[i].update_in(span, band.levels())
-        });
-        self.steady = gains
-            .iter()
-            .all(|block| block.stationary().iter().all(Option::is_some));
-        gains
-    }
-
-    pub fn process(
-        &mut self,
-        mut frame: [f64; 2],
-        gains: &[ramp::Block<3>; 5],
-        poles: f64,
-        ramp: ramp::Ramp,
+impl TransposedRegion {
+    pub fn prepare<'a>(
+        &'a mut self,
+        bands: &'a Bands,
+        frames: usize,
         quiet: [usize; 2],
-    ) -> [f64; 2] {
-        let [a, b, c, d] = math::stage_mix(poles);
-        let levels = [1., a, b, c, d];
-        let count = stages::count(&levels);
-        // On the first frame or after a depth change, a newly active
-        // band still needs its own gain even at a fixed cutoff.
-        let retune = !self.steady || count != self.depth.active_count();
-        if let Some((idle, missed)) = self.depth.advance(count, 1, quiet, |i| {
-            self.stages[i].clear();
+    ) -> TransposedBlock<'a> {
+        let count = bands.0.iter().take_while(|b| b.mix > 0.).count();
+        if let Some((idle, missed)) = self.depth.advance(count, frames, quiet, |i| {
+            self.stages[i].clear_history();
             self.last[i] = [0.; 3];
         }) {
             for stage in &mut self.stages[idle] {
                 stage.release(missed);
             }
         }
-        if retune {
-            self.retune_levels(gains, ramp, levels, count);
+        for (old, next) in self.last[count..].iter_mut().zip(&bands.0[count..]) {
+            old[0] = next.drive;
         }
-        for ((stage, [drive, compensation, _]), level) in self.stages[..count]
-            .iter_mut()
-            .zip(self.last.iter().copied())
-            .zip(levels)
-        {
-            let input = frame.map(|x| clip::sine(x * drive));
-            let filtered = stage.filter(input, ramp).map(|x| x / compensation);
-            stage.bound::<4096>();
-            frame = math::mix(frame, filtered, level);
+        let mut downstream = 1.;
+        let active = &mut self.stages[..count];
+        for ((stage, last), band) in active.iter_mut().zip(&mut self.last).zip(&bands.0).rev() {
+            let next = band.levels();
+            if downstream == 1. && *last == next {
+                continue;
+            }
+            if last[1] == 0. {
+                downstream *=
+                    super::retune::upstream_gain(1., band.drive / band.compensation, band.mix);
+            } else {
+                let gain = carry_gain(*last, next, band.mix, &mut downstream);
+                for z in &mut stage.state.history {
+                    z.z1 *= gain;
+                    z.z2 *= gain;
+                }
+            }
+            *last = next;
+            stage.retune(band.tuning);
+        }
+        TransposedBlock { active, bands }
+    }
+}
+
+#[derive(Debug)]
+pub struct TransposedBlock<'a> {
+    active: &'a mut [Swept],
+    bands: &'a Bands,
+}
+
+impl TransposedBlock<'_> {
+    #[inline]
+    pub fn process(&mut self, mut frame: [f64; 2]) -> [f64; 2] {
+        for (stage, band) in self.active.iter_mut().zip(&self.bands.0) {
+            let input = frame.map(|x| clip::sine(x * band.drive));
+            let filtered = stage
+                .state
+                .filter(input, stage.coefficients)
+                .map(|x| x / band.compensation);
+            stage.state.bound::<4096>();
+            frame = math::mix(frame, filtered, band.mix);
         }
         frame
     }
@@ -328,6 +330,41 @@ impl Isolator {
 #[cfg(test)]
 mod tests {
     use super::{Bands, Region};
+
+    #[test]
+    fn transposed_blocks_match_individual_endpoints_across_depth_changes() {
+        use super::TransposedRegion;
+        let mut blocks = TransposedRegion::default();
+        let mut ticks = TransposedRegion::default();
+        for (index, (first, last, depth, len)) in [
+            (0.5, 0.5, 1., 40),
+            (0.38, 0.7, 0.25, 109),
+            (0.7, 0.04, 0.75, 81),
+            (0.25, 0.1875, 0., 2047),
+            (0.25, 0.3125, 1., 43),
+            (0.1, 0.5, 0.2, 2048),
+            (0.4, 0.4, 1., 64),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let bands = Bands::new(44_100., first, last, depth);
+            let quiet = [usize::from(index % 2 == 1), usize::from(index % 3 == 2)];
+            let mut block = blocks.prepare(&bands, len, quiet.map(|x| x * len));
+            for i in 0..len {
+                let input = std::array::from_fn(|ch| {
+                    if quiet[ch] > 0 {
+                        -0.
+                    } else {
+                        (i as f64 * 0.137).sin()
+                    }
+                });
+                let expected = ticks.prepare(&bands, 1, quiet).process(input);
+                let actual = block.process(input);
+                assert_eq!(actual.map(f64::to_bits), expected.map(f64::to_bits));
+            }
+        }
+    }
 
     #[test]
     fn skipped_bands_keep_their_last_active_tuning() {

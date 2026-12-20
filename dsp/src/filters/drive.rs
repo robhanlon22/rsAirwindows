@@ -255,6 +255,7 @@ pub struct OutputTuning {
 
 #[derive(Debug, Default)]
 pub struct OutputStage {
+    tuning: [f64; 2],
     dc: [f64; 2],
     lowpass: Coefficients,
     before: Direct,
@@ -263,16 +264,22 @@ pub struct OutputStage {
 
 impl OutputStage {
     pub fn prepare(&mut self, rate: f64, (frequency, q): (f64, f64), gain: f64) -> OutputTuning {
-        let next = Coefficients::tune::<Lowpass>(frequency / rate, q);
-        if self.lowpass.feedforward[0] != 0. && self.lowpass.feedback != next.feedback {
-            self.before.retune(self.lowpass, next, 1.);
-            self.after.retune(self.lowpass, next, 1.);
+        // Z's ultrasonic stages depend only on their design and the clock.
+        // Input, output and moving resonance controls leave them untouched.
+        let design = [frequency / rate, q];
+        if self.tuning != design {
+            let next = Coefficients::tune::<Lowpass>(design[0], q);
+            if self.lowpass.feedforward[0] != 0. && self.lowpass.feedback != next.feedback {
+                self.before.retune(self.lowpass, next, 1.);
+                self.after.retune(self.lowpass, next, 1.);
+            }
+            self.lowpass = next;
+            self.tuning = design;
         }
-        self.lowpass = next;
         OutputTuning {
             dc_amount: 0.00069 / math::scale(rate),
             gain,
-            lowpass: next,
+            lowpass: self.lowpass,
         }
     }
 

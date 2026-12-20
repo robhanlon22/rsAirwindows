@@ -339,17 +339,6 @@ impl RampedSection {
         self.coefficients.end = target;
     }
 
-    pub(super) fn attenuate(&mut self, gain: f64) {
-        for z in &mut self.section.state.history {
-            z.z1 *= gain;
-            z.z2 *= gain;
-        }
-    }
-
-    pub(super) fn release(&mut self, quiet: [usize; 2]) {
-        self.section.release(quiet);
-    }
-
     /// Clear signal history without discarding the coefficient ramp.
     pub fn clear(&mut self) {
         self.section = MovingSection::default();
@@ -424,8 +413,7 @@ impl IsolatorBank {
 #[derive(Debug, Default)]
 pub struct AmpUltrasonic {
     cutoff: f64,
-    coefficients: [Coefficients; 6],
-    stages: [MovingSection; 6],
+    stages: [Swept; 6],
 }
 
 impl AmpUltrasonic {
@@ -439,18 +427,16 @@ impl AmpUltrasonic {
         // The amps omit the fifth resonance of the seven-section bank.
         let [a, b, c, d, _, e, f] = super::limits::SEVEN;
         let warped = (std::f64::consts::PI * cutoff).tan();
-        self.coefficients =
-            [a, b, c, d, e, f].map(|q| Coefficients::from_warped::<Lowpass>(warped, q));
-        for (stage, coefficients) in self.stages.iter_mut().zip(self.coefficients) {
-            stage.retune(coefficients);
+        for (stage, q) in self.stages.iter_mut().zip([a, b, c, d, e, f]) {
+            stage.retune(Coefficients::from_warped::<Lowpass>(warped, q));
         }
     }
 
     #[inline]
     pub fn stage(&mut self, index: usize, input: Frame) -> Frame {
-        let stage = &mut self.stages[index].state;
-        let frame = stage.filter(input, self.coefficients[index]);
-        stage.bound::<64>();
+        let stage = &mut self.stages[index];
+        let frame = stage.state.filter(input, stage.coefficients);
+        stage.state.bound::<64>();
         frame
     }
 }

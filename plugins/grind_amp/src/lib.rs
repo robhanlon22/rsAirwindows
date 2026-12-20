@@ -3,9 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, Precision, convolution::cabinets, filters::sections::AmpUltrasonic, guitar::amp, noise,
-};
+use airwindows_dsp::{convolution::cabinets, filters::sections::AmpUltrasonic, guitar::amp};
 
 airwindows_dsp::plugin!(
     stereo,
@@ -79,53 +77,14 @@ impl Channel {
     }
 }
 
-impl State {
-    fn amplify(&mut self, dry: [f64; 2], random: [f64; 2], settings: &Settings) -> [f64; 2] {
-        let mut frame = self.ultrasonic.stage(0, amp::preamp_input(dry));
-        for (x, channel) in frame.iter_mut().zip(&mut self.channels) {
-            *x = channel.preamp[0].preamp(*x, 0.92, settings);
-        }
-        // The bass side chain starts before the second preamp stage.
-        let mut bass = frame;
-        frame = self.ultrasonic.stage(1, frame);
-        for (x, channel) in frame.iter_mut().zip(&mut self.channels) {
-            *x = channel.preamp[1].preamp(*x, 0.79, settings);
-        }
-        for (filter, stages) in [0..1, 1..2, 2..4, 4..6, 6..7].into_iter().enumerate() {
-            if filter > 0 {
-                frame = self.ultrasonic.stage(filter + 1, frame);
-            }
-            for stage in stages {
-                for ch in 0..2 {
-                    frame[ch] =
-                        self.channels[ch].driven[stage].drive(frame[ch], &mut bass[ch], settings);
-                }
-            }
-        }
-        std::array::from_fn(|ch| self.channels[ch].power(frame[ch], bass[ch], random[ch], settings))
-    }
-}
+impl amp::Model for Drive {
+    type Settings = Settings;
+    const RESPONSE: &'static [airwindows_dsp::convolution::Tap] = cabinets::HP_STACK;
+    // GrindAmp uses a different smoothing depth on each side.
+    const VARIATION: [f64; 2] = [0.044, 0.04];
 
-#[derive(Debug, Default)]
-struct State {
-    channels: [Channel; 2],
-    ultrasonic: AmpUltrasonic,
-    cabinets: amp::Cabinets<{ cabinets::HP_STACK.len() }>,
-    noise: noise::Stereo,
-}
-
-impl Kernel<4> for State {
-    const GROUP_TICKS: bool = true;
-
-    fn render(
-        &mut self,
-        precision: Precision,
-        rate: f64,
-        params: &[f32; 4],
-        left: &mut [f64],
-        right: &mut [f64],
-    ) {
-        let [gain, tone, output, wet] = params.map(f64::from);
+    fn tune(&mut self, rate: f64, params: &[f32; 4]) -> Self::Settings {
+        let [gain, tone, output, _] = params.map(f64::from);
 
         let tone_eq = (1.1 - tone) / 1.2;
         let trim = (1.1 - tone) / 50.0 + 0.165;
@@ -137,23 +96,45 @@ impl Kernel<4> for State {
             bass_drive: amp::LIMIT * (2.5 - tone_eq),
             output,
         };
-        // This cabinet uses a slightly different smoothing depth on each side.
 
-        let mix = amp::Mix {
-            response: cabinets::HP_STACK,
-            variation: [0.044, 0.04],
-            output,
-            wet,
-        };
         self.ultrasonic
             .tune(((18000.0 + tone * 1000.0) / rate).clamp(0.001, 0.49));
-        self.cabinets.configure(rate);
-        for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.high_gain_input(*l, *r);
-            let random = amp::fractions(&self.noise);
-            let driven = self.amplify(dry, random, &settings);
-            let frame = self.cabinets.process(dry, driven, random, &mix);
-            [*l, *r] = self.noise.output(frame, precision);
-        }
+
+        settings
     }
+
+    fn amplify(&mut self, dry: [f64; 2], random: [f64; 2], settings: &mut Settings) -> [f64; 2] {
+        let mut frame = self.ultrasonic.stage(0, amp::preamp_input(dry));
+        for (x, channel) in frame.iter_mut().zip(&mut self.channels) {
+            *x = channel.preamp[0].preamp(*x, 0.92, settings);
+        }
+        // The bass side chain starts before the second preamp stage.
+        let mut bass = frame;
+        frame = self.ultrasonic.stage(1, frame);
+        for (x, channel) in frame.iter_mut().zip(&mut self.channels) {
+            *x = channel.preamp[1].preamp(*x, 0.79, settings);
+        }
+        // Keep the seven drive stages in their original groups.
+        // Each low-pass updates the same two-channel side chain.
+        let mut drive = |frame: [f64; 2], stage: usize| {
+            std::array::from_fn(|ch| {
+                self.channels[ch].driven[stage].drive(frame[ch], &mut bass[ch], settings)
+            })
+        };
+        frame = drive(frame, 0);
+        frame = drive(self.ultrasonic.stage(2, frame), 1);
+        frame = drive(self.ultrasonic.stage(3, frame), 2);
+        frame = drive(frame, 3);
+        frame = drive(self.ultrasonic.stage(4, frame), 4);
+        frame = drive(frame, 5);
+        frame = drive(self.ultrasonic.stage(5, frame), 6);
+        std::array::from_fn(|ch| self.channels[ch].power(frame[ch], bass[ch], random[ch], settings))
+    }
+}
+
+type State = amp::Chain<Drive, { cabinets::HP_STACK.len() }>;
+#[derive(Debug, Default)]
+struct Drive {
+    channels: [Channel; 2],
+    ultrasonic: AmpUltrasonic,
 }

@@ -34,7 +34,17 @@ impl Kernel<2> for State {
                     -2. * weight * amount
                 }
             });
-        for (l, r) in left.iter_mut().zip(right) {
+        let (l, lt) = left.as_chunks_mut::<2>();
+        let (r, rt) = right.as_chunks_mut::<2>();
+        for (l, r) in l.iter_mut().zip(r) {
+            let mut next = self.noise.clone();
+            next.advance();
+            let dry = [self.noise.input(l[0], r[0]), next.input(l[1], r[1])];
+            for (i, frame) in self.filter.process_pair(dry).into_iter().enumerate() {
+                [l[i], r[i]] = self.noise.output(frame, precision);
+            }
+        }
+        for (l, r) in lt.iter_mut().zip(rt) {
             let input = self.noise.input(*l, *r);
             let frame = self.filter.process(input);
             [*l, *r] = self.noise.output(frame, precision);

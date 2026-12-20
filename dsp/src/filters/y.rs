@@ -3,8 +3,8 @@
 //! together before computing a stable pair of poles. The Y series still
 //! interpolates gain and exponent after their curves. The YNot series
 //! smooths all six normalized controls before their curves.
-use super::{Coefficients, MovingSection, Response, tune_pair};
-use crate::{Kernel, Precision, biquad::Stereo, math, noise, ramp};
+use super::{Coefficients, MovingSection, Response, UltrasonicPair};
+use crate::{Kernel, Precision, math, noise, ramp};
 
 /// The fixed pair of 20 kHz filters, compander and resonant feedback are
 /// one network. A host-rate dry path avoids filtering the parallel signal.
@@ -79,7 +79,7 @@ fn shape(sample: f64, power: f64) -> f64 {
 #[derive(Debug)]
 pub struct Filter<R, const N: usize> {
     controls: [ramp::Level; N],
-    ultrasonic: [Stereo; 2],
+    ultrasonic: UltrasonicPair,
     resonant: MovingSection,
     noise: noise::Stereo,
     response: std::marker::PhantomData<R>,
@@ -102,14 +102,12 @@ impl<R, const N: usize> Default for Filter<R, N> {
 
 impl<R, const N: usize> Filter<R, N> {
     fn process(&mut self, dry: [f64; 2], settings: Settings) -> [f64; 2] {
-        let [pre, post] = &mut self.ultrasonic;
-        let input = pre.frame(dry.map(|x| x * settings.input));
+        let input = self.ultrasonic.before(dry.map(|x| x * settings.input));
         let encoded = input.map(|x| shape(x, settings.power));
-        self.resonant.retune(settings.coefficients);
         let filtered = self.resonant.state.filter(encoded, settings.coefficients);
         self.resonant.state.bound::<4096>();
         let decoded = filtered.map(|x| shape(x, 1.0 / settings.power) * settings.output);
-        post.frame(decoded)
+        self.ultrasonic.after(decoded)
     }
 }
 
@@ -127,8 +125,13 @@ impl<R: YResponse, const N: usize> Kernel<6> for Filter<R, N> {
         right: &mut [f64],
     ) {
         let target = Settings::new::<R>(rate, params);
+        // All gain and exponent motion occurs outside the resonator.
+        // A block with no samples must not project a ringing section.
+        if !left.is_empty() {
+            self.resonant.retune(target.coefficients);
+        }
         let wet = f64::from(params[5]);
-        tune_pair(&mut self.ultrasonic, 20000.0 / rate, 0.7071);
+        self.ultrasonic.tune(20000.0 / rate, 0.7071);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.high_gain_input(*l, *r);
             let settings = target.smooth(&mut self.controls, rate);
