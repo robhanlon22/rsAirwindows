@@ -1089,7 +1089,7 @@
     "effects": [
       "kRockstar2"
     ],
-    "note": "Raising Distance after the reverb faded could bring back a burst of the earlier sound. The filters now follow the current level when they come back in."
+    "note": "Raising Distance after the reverb faded could bring back a burst of the earlier sound. Both banks now keep following the signal at every distance."
   },
   {
     "records": [
@@ -5937,5 +5937,37 @@
       "PitchDelay"
     ],
     "note": "The start of a speed change follows the recorded waveform. Large moves still bend the pitch."
+  },
+  {
+    "records": [
+      "U207"
+    ],
+    "effects": [
+      "kCyberCity",
+      "kRockstar",
+      "kRockstar2",
+      "VerbSevens"
+    ],
+    "note": "First reflections and decay keep the same timing across session rates."
+  },
+  {
+    "records": [
+      "U219"
+    ],
+    "effects": [
+      "kCyberCity",
+      "kRockstar",
+      "kRockstar2"
+    ],
+    "note": "Position takes effect even during sustained stereo passages. Reflections move without waiting for silence."
+  },
+  {
+    "records": [
+      "U191"
+    ],
+    "effects": [
+      "kRockstar2"
+    ],
+    "note": "Distance follows the current sound as you change direction. The inner and outer filters each use their own update rate."
   }
 ]
