@@ -27,6 +27,13 @@ struct State {
 }
 
 impl Kernel<3> for State {
+    fn reset(&mut self) {
+        self.envelope.reset();
+        self.clip_l = Default::default();
+        self.clip_r = Default::default();
+        self.noise = Default::default();
+    }
+
     fn render(
         &mut self,
         precision: airwindows_dsp::Precision,

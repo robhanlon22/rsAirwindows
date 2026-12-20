@@ -36,7 +36,7 @@ pub trait GatedVoice: Default + Send {
 impl<T: GatedVoice> crate::Kernel<10> for Gated<T> {
     fn reset(&mut self) {
         self.voice.reset();
-        self.clock = Default::default();
+        self.clock.reset();
     }
 
     fn render(

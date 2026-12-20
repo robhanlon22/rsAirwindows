@@ -47,6 +47,15 @@ struct Voice {
 }
 
 impl Kernel<2> for State {
+    fn reset(&mut self) {
+        self.generator.reset();
+        self.seeds = Default::default();
+        self.lane = 0;
+        self.algorithm = Default::default();
+        self.voices = Default::default();
+        self.noise = Default::default();
+    }
+
     fn render(
         &mut self,
         precision: Precision,

@@ -36,7 +36,10 @@ impl Bandwidth {
             *tap = window * (2.0 * cutoff * angle).sin() / angle;
             gain += 2.0 * *tap;
         }
-        taps.map(|tap| tap / gain)
+        for tap in &mut taps {
+            *tap /= gain;
+        }
+        taps
     }
 }
 
@@ -48,16 +51,26 @@ struct Tuning {
     taps: [f64; MAX_RADIUS + 1],
 }
 
-impl Tuning {
-    fn new(rate: f64) -> Self {
-        let (band, cutoff) = Bandwidth::design(rate);
+impl Default for Tuning {
+    fn default() -> Self {
         Self {
-            timing: slew::Timing::new(rate),
-            stages: band.stages,
-            delay: band.delay(),
-            radius: band.radius,
-            taps: band.lowpass(cutoff),
+            timing: Default::default(),
+            stages: 0,
+            delay: 0,
+            radius: 0,
+            taps: [0.; MAX_RADIUS + 1],
         }
+    }
+}
+
+impl Tuning {
+    fn prepare(&mut self, rate: f64) {
+        let (band, cutoff) = Bandwidth::design(rate);
+        self.timing.prepare(rate);
+        self.stages = band.stages;
+        self.delay = band.delay();
+        self.radius = band.radius;
+        self.taps = band.lowpass(cutoff);
     }
 }
 
@@ -103,10 +116,11 @@ impl Default for Channel {
 
 impl Channel {
     fn reset(&mut self) {
-        self.up_down = Oversampler::slew();
+        self.up_down.reset();
         // Reuse the four long window banks on reset and a live rate change.
         for phase in &mut self.phases {
-            **phase = Phase::default();
+            phase.detector = Default::default();
+            phase.windows.reset();
         }
         self.dry.fill(0.);
         self.residual.fill(0.);
@@ -151,14 +165,13 @@ impl Position {
 
 #[derive(Default)]
 struct State {
-    tuning: Option<Tuning>,
+    tuning: Tuning,
     position: Position,
     channels: [Channel; 2],
 }
 
 impl Kernel<1> for State {
     fn reset(&mut self) {
-        self.tuning = None;
         self.position = Position::default();
         self.channels.iter_mut().for_each(Channel::reset);
     }
@@ -171,14 +184,13 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        if self
-            .tuning
-            .as_ref()
-            .is_some_and(|tuning| tuning.timing.rate != rate)
-        {
-            self.reset();
+        if self.tuning.timing.rate != rate {
+            if self.tuning.timing.rate != 0. {
+                self.reset();
+            }
+            self.tuning.prepare(rate);
         }
-        let tuning = self.tuning.get_or_insert_with(|| Tuning::new(rate));
+        let tuning = &self.tuning;
         let scale = slew::depth_scale(params[0]);
         for (l, r) in left.iter_mut().zip(right) {
             *l = self.channels[0].process(*l, scale, tuning, &self.position);

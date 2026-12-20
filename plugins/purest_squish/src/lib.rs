@@ -66,6 +66,12 @@ impl Channel {
 }
 
 impl Kernel<4> for State {
+    fn reset(&mut self) {
+        self.clock.reset();
+        self.channels = Default::default();
+        self.noise = Default::default();
+    }
+
     fn render(
         &mut self,
         precision: Precision,

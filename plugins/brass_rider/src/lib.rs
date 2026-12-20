@@ -78,7 +78,7 @@ impl State {
 
 impl Kernel<2> for State {
     fn reset(&mut self) {
-        self.clock = Sidechain::default();
+        self.clock.reset();
         self.detectors = Default::default();
         self.control.reset();
         self.gain_window.reset();

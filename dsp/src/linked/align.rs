@@ -17,6 +17,11 @@ impl<const N: usize, const M: usize, const TRIGGER: bool> Default for Aligned<N,
     }
 }
 impl<const N: usize, const M: usize, const TRIGGER: bool> Aligned<N, M, TRIGGER> {
+    pub fn reset(&mut self) {
+        self.sidechain.reset();
+        self.values.fill([0.; M]);
+    }
+
     #[inline]
     pub fn frame(
         &mut self,

@@ -19,17 +19,25 @@ struct State {
     seed: u32,
 }
 
+const SEED: u32 = 123_456_789;
+
 impl Default for State {
     fn default() -> Self {
         Self {
             envelope: TimedEnvelope::default(),
             clip: TimedClipOnly2::default(),
-            seed: 123_456_789,
+            seed: SEED,
         }
     }
 }
 
 impl MonoKernel<3> for State {
+    fn reset(&mut self) {
+        self.envelope.reset();
+        self.clip = Default::default();
+        self.seed = SEED;
+    }
+
     fn render_mono(
         &mut self,
         _precision: airwindows_dsp::Precision,

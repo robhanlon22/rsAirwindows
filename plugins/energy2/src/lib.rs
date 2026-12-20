@@ -114,6 +114,14 @@ struct State {
 }
 
 impl Kernel<9> for State {
+    fn reset(&mut self) {
+        self.gains = Default::default();
+        self.mix = Default::default();
+        self.bands = Default::default();
+        self.converter.reset();
+        self.noise = Default::default();
+    }
+
     fn render(
         &mut self,
         precision: Precision,

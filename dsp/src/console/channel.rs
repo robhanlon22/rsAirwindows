@@ -72,6 +72,13 @@ impl<T: Strip> Fader<T> {
 }
 
 impl<T: Strip> crate::Kernel<1> for Fader<T> {
+    fn reset(&mut self) {
+        self.channel = T::default();
+        self.noise = Default::default();
+        self.gain = Default::default();
+        self.converter.reset();
+    }
+
     fn render(
         &mut self,
         precision: crate::Precision,

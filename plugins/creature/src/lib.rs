@@ -6,11 +6,8 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, noise, stages::StereoDepth};
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect = airwindows_dsp::ramp::Continuous<
-    airwindows_dsp::resample::Calibrated<State, 3, airwindows_dsp::resample::Linear<2, true>>,
-    3,
-    0b100,
->;
+type Effect =
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Driven<State, 3, 2, true>, 3, 0b100>;
 
 // The original has one base stage plus 32 at its unity ratio.
 // Rate conversion must not add nonlinear stages or change parity.

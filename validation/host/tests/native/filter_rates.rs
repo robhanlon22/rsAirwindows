@@ -579,3 +579,84 @@ fn character_direct_paths_keep_the_host_bandwidth_and_declared_latency() {
         }
     }
 }
+
+#[test]
+fn gain_cascades_do_not_amplify_conversion_images_into_new_notes() {
+    // The carrier level alone can hide an image. At 48 kHz a 19.65 kHz
+    // tone also excited Edge at 15.75 kHz, while the phase table added
+    // a 270 Hz tone to Creature. At 53.97 kHz the latter folds to DC.
+    for (name, params, tone, rate, image, limit) in [
+        (
+            "Edge",
+            &[0.68, 0.68, 0.68, 0.68, 1.][..],
+            19_650,
+            48_000,
+            15_750,
+            0.0006,
+        ),
+        ("Creature", &[0.57, 0.87, 0.75], 9_870, 48_000, 270, 0.0001),
+        ("Creature", &[1., 1., 1.], 9_870, 53_970, 0, 0.0001),
+        ("Creature", &[1., 1., 1.], 9_870, 54_000, 30, 0.0001),
+    ] {
+        let d = find(name);
+        let hz = rate as f64;
+        let n = rate / 10;
+        let delay = d.latency_at(hz) as usize;
+        assert_eq!(delay, 2 * (28_usize * rate).div_ceil(44_100));
+        for single in [false, true] {
+            let (mut left, mut right): (Vec<_>, Vec<_>) = (0..3 * n + delay)
+                .map(|i| {
+                    let w = 0.5
+                        - 0.5
+                            * (std::f64::consts::PI * (i as f64 / (rate / 100) as f64).min(1.))
+                                .cos();
+                    let (a, b) = (TAU * (i % n) as f64 * f64::from(tone) / hz).sin_cos();
+                    (0.5 * w * a, 0.41 * w * b)
+                })
+                .unzip();
+            // At full depth Creature has 2^33 small-signal gain near DC.
+            // Even a cast to f32 encodes audible sidebands. Compare both
+            // paths on the very same waveform before inspecting the bins.
+            let rounded = if single {
+                let quantized =
+                    |v: &[f64]| v.iter().map(|&x| f64::from(x as f32)).collect::<Vec<_>>();
+                let (mut l, mut r) = (quantized(&left), quantized(&right));
+                super::render_in_blocks(d, params, false, hz, 127, &mut l, &mut r);
+                Some([l, r])
+            } else {
+                None
+            };
+            super::render_in_blocks(d, params, single, hz, 127, &mut left, &mut right);
+            for (channel, x) in [left, right].iter().enumerate() {
+                if let Some(ref reference) = rounded {
+                    for (&v, &expected) in x.iter().zip(&reference[channel]) {
+                        assert_eq!(v as f32, expected as f32, "{name} {hz} {channel}");
+                    }
+                }
+                let (mut sine, mut cosine, mut power) = (0., 0., 0.);
+                for (i, &v) in x[2 * n + delay..].iter().enumerate() {
+                    let (a, b) = (TAU * i as f64 * f64::from(image) / hz).sin_cos();
+                    sine += v * a;
+                    cosine += v * b;
+                    power += v * v;
+                }
+                let scale = if image == 0 { 1. } else { 2. };
+                let level = scale * sine.hypot(cosine) / n as f64;
+                // Project the Float32 input onto the 44.1 kHz grid by
+                // direct convolution with the fitted window (no phase
+                // table), then run the unmodified C++ at 44.1 kHz.
+                // Its last two full-depth bins amplify input roundoff.
+                let expected = match (single, name, rate) {
+                    (true, "Creature", 48000) => [0.00417063, 0.00077380][channel],
+                    (true, "Creature", 53970) => [0.00658708, 0.38621396][channel],
+                    (true, "Creature", 54000) => [0.56866091, 0.03828801][channel],
+                    _ => 0.,
+                };
+                assert!(
+                    (level - expected).abs() < limit && power > 1e-6 * n as f64,
+                    "{name} {rate} Hz channel {channel}, single={single}, {image} Hz {level}, power {power}"
+                );
+            }
+        }
+    }
+}

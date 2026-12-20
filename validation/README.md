@@ -831,6 +831,8 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | BassAmp, BassKit, DubCenter, DubSub, FathomFive | Use the original samples between design instants to distinguish silence and the polarity of the first excitation from ringing. Keep isolated zero crossings, a single intervening impulse and the original FathomFive signal path. Check the phase of a full 17 periods at 85 Hz. |
 | HipCrush, ConsoleHChannel, ConsoleHPre | Taper the trigger and quantized contribution between half and one spacing above unity in double precision. Preserve the hold, release and prominent noise on live input. |
 | DeRez, DeRez2 | Taper the quantizer excitation between half and one spacing above unity in double precision. Use the same floor when checking for an empty design interval. Keep between-tick transients and deliberate away-from-zero quantization. |
+| Edge, Creature | Use a 28-period window on each converter leg, a fitted stopband and cubic interpolation between phases. Edge’s image fell from −30.63 to −61.83 dB and Creature’s from −16.13 to −143.98 dB in the double-precision probes. Allow 62 frames at 48 kHz and 122 at 96 kHz. The 44.1 kHz design still runs directly. Genuine float input rounding can still drive Creature’s 33 layers. |
+| BassAmp, BassKit, DubCenter, DubSub, FathomFive | Partition the input at the right endpoints of consecutive design brackets, counting the first crossing exactly once in both implementations. The pulse now matches within 0.003 dB across six rates. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 

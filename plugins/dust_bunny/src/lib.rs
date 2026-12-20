@@ -60,6 +60,13 @@ struct State {
 }
 
 impl Kernel<1> for State {
+    fn reset(&mut self) {
+        self.noise = Default::default();
+        self.channels = Default::default();
+        self.clock.reset();
+        self.mask = Default::default();
+    }
+
     fn render(
         &mut self,
         _precision: Precision,

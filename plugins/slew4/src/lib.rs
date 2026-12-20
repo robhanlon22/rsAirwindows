@@ -55,11 +55,19 @@ impl Channel {
 #[derive(Default)]
 struct State {
     channels: [Channel; 2],
-    timing: Option<slew::Timing>,
+    timing: slew::Timing,
     noise: noise::Stereo,
 }
 
 impl Kernel<1> for State {
+    fn reset(&mut self) {
+        for channel in &mut self.channels {
+            channel.windows.reset();
+            channel.detector = Default::default();
+        }
+        self.noise = Default::default();
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -68,17 +76,12 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let timing = self
-            .timing
-            .get_or_insert_with(|| slew::Timing::new(sample_rate));
-        if timing.rate != sample_rate {
-            *timing = slew::Timing::new(sample_rate);
-        }
+        self.timing.prepare(sample_rate);
         let amount = slew::depth_scale(params[0]);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let frame =
-                std::array::from_fn(|ch| self.channels[ch].process(dry[ch], amount, timing));
+                std::array::from_fn(|ch| self.channels[ch].process(dry[ch], amount, &self.timing));
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

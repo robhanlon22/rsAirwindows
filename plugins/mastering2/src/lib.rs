@@ -19,6 +19,11 @@ struct State {
 }
 
 impl Kernel<7> for State {
+    fn reset(&mut self) {
+        self.side = Default::default();
+        self.stereo.reset();
+    }
+
     fn render(
         &mut self,
         precision: airwindows_dsp::Precision,

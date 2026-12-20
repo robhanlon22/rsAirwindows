@@ -23,7 +23,7 @@ use vst3::Steinberg::Vst::{
     IComponent, IComponentTrait, IEditController, IEditControllerTrait, IParamValueQueue,
     IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, MediaTypes_,
     ParameterInfo_::ParameterFlags_::{kCanAutomate, kIsList},
-    ProcessData, ProcessModes_, ProcessSetup, SymbolicSampleSizes_,
+    ProcessData, ProcessModes_, ProcessSetup, SymbolicSampleSizes_, kInfiniteTail,
 };
 use vst3::Steinberg::{
     IPluginBaseTrait, IPluginFactory, IPluginFactory2, IPluginFactory2Trait, IPluginFactoryTrait,
@@ -199,6 +199,12 @@ fn render(
     // SAFETY: The processor is still active and owned by this component.
     unsafe {
         assert_eq!(processor.getLatencySamples(), latency, "{setting:?}");
+        assert_eq!(
+            processor.getTailSamples(),
+            desc.tail_at(rate).unwrap_or(kInfiniteTail),
+            "{} tail at {rate} Hz",
+            desc.name
+        );
         assert_eq!(processor.setProcessing(0), kResultOk);
         assert_eq!(processor.setupProcessing(&raw mut setup), kResultFalse);
         assert_eq!(component.setActive(0), kResultOk);

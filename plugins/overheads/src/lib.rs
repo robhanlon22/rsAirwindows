@@ -51,7 +51,7 @@ impl Kernel<3> for State {
         self.gain = 1.;
         self.levels = Default::default();
         self.offset = Default::default();
-        self.clock = Default::default();
+        self.clock.reset();
         self.silence = SilentFrames::default();
     }
 

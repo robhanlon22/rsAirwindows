@@ -128,12 +128,28 @@ fn maximum_finite_float_cannot_produce_invalid_host_samples() {
 
 #[test]
 fn float_subnormals_cannot_trigger_a_full_quantizer_step() {
-    // At the coarsest DeRez setting, normal samples round away from zero.
-    let mut left = [f64::from(f32::from_bits(1)); 256];
-    let mut right = [-f64::from(f32::MIN_POSITIVE); 256];
-    load_small(find("DeRez")).process_f32(48_000.0, &[1.0, 0.0], &mut left, &mut right);
-    assert!(left.iter().all(|x| x.abs() < f64::from(f32::EPSILON)));
-    assert!(right[255] < -0.05, "a normal sample should still quantize");
+    // The float boundary must preserve the smallest normal. A linear
+    // gain distinguishes it from a subnormal before the crush gate.
+    let normal = f64::from(f32::MIN_POSITIVE);
+    let tiny = f64::from(f32::from_bits(1));
+    let mut left = [tiny; 256];
+    let mut right = [-normal; 256];
+    load_small(find("BitShiftGain")).process_f32(48_000., &[0.53125], &mut left, &mut right);
+    assert_eq!(left, [0.; 256]);
+    assert_eq!(right, [-2. * normal; 256]);
+
+    // Both are below the quantizer's new full-scale roundoff floor.
+    // Just above that floor the coarsest DeRez setting must still
+    // round away from zero on both channels, even after conversion.
+    for residue in [tiny, normal, 1e-21] {
+        for sign in [-1., 1.] {
+            left.fill(sign * residue);
+            right.fill(-sign * 2. * f64::EPSILON);
+            load_small(find("DeRez")).process_f32(48_000., &[1., 0.], &mut left, &mut right);
+            assert!(left.iter().all(|x| x.abs() < f64::from(f32::EPSILON)));
+            assert!(sign * right[255] < -0.05, "lost the first quantized step");
+        }
+    }
 }
 
 #[test]

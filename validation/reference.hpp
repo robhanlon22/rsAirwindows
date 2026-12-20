@@ -1215,31 +1215,71 @@ struct ParallelCorrection {
     double rate, hz, phase = 0.;
     int half;
     int origin = 0;
+    bool highGain=false;
 
     explicit ParallelCorrection(double r, double clock=44100.) : rate(r), hz(clock),
         half(r==hz ? 0 : (r<hz ? 24 : int(ceil(24.*r/hz)))) {}
-    static double weight(double x) {
-        static const auto table = [] {
-            std::vector<double> a(24*1024+1);
+    static double weight(double x, bool driven=false) {
+        auto make=[](bool driven) {
+            // The reference uses the same fitted coefficients as the
+            // converter, evaluating the full input history at each tick.
+            constexpr double c[]={
+                1.9933742613811114,
+                -1.0187521523220635,
+                -0.23960981853013524,
+                0.54873087880192783,
+                -0.48704514398778537,
+                0.31411436489676314,
+                -0.15345961685514548,
+                0.048218660583258605,
+                0.0021750682827565218,
+                -0.015996216612284536,
+                0.012934796073134434,
+                -0.0063454495349613387,
+                0.0019586923945674392,
+                -0.00029832457114232006
+            };
+            const int radius=driven ? 28 : 24;
+            std::vector<double> a(radius*1024+2);
             a[0]=1.;
-            for(int i=1;i<24*1024;++i) {
-                const double t=M_PI*i/1024.;
-                a[i]=sin(t)/t*(0.42+0.5*cos(t/24.)+0.08*cos(t/12.));
+            for(int i=1;i<radius*1024;++i) {
+                const double t=M_PI*i/1024., y=cos(t/radius);
+                double window=0.42+0.5*y+0.08*cos(t/12.);
+                if(driven) {
+                    double last=0., older=0.;
+                    for(int k=13;k>0;--k) {
+                        const double next=2.*y*last-older+c[k];
+                        older=last;
+                        last=next;
+                    }
+                    const double factor=(1.+y)*.5;
+                    window=(c[0]+y*last-older)*(factor*factor)*(factor*factor);
+                }
+                a[i]=sin(t)/t*window;
             }
             return a;
-        }();
+        };
+        static const auto ordinary=make(false);
+        static const auto cascade=make(true);
+        const auto& table=driven ? cascade : ordinary;
         const double root=std::round(x);
         if(root!=0. && fabs(x-root)<=64.*std::numeric_limits<double>::epsilon()) return 0.;
         double index=fabs(x)*1024.;
-        if(index>=24*1024) return 0.;
+        if(index>=(driven ? 28 : 24)*1024) return 0.;
         int lo=int(index);
-        return table[lo]+(table[lo+1]-table[lo])*(index-lo);
+        const double u=index-lo;
+        double value=table[lo]+(table[lo+1]-table[lo])*u;
+        if(driven) {
+            const double a=table[abs(lo-1)], b=table[lo], c=table[lo+1], d=table[lo+2];
+            value+=u*(u-1.)*((2.-u)*(a-2.*b+c)+(u+1.)*(b-2.*c+d))/6.;
+        }
+        return value;
     }
-    static Frame at(const std::vector<Frame> &v,int count,double step,double center) {
+    static Frame at(const std::vector<Frame> &v,int count,double step,double center,bool driven=false) {
         Frame value{};
         double total=0.;
         for(int i=0;i<count;++i) {
-            double w=weight(i*step-center);
+            double w=weight(i*step-center,driven);
             if(i<int(v.size())) {
                 const auto &s=v[v.size()-1-i];
                 value[0]+=s[0]*w;
@@ -1262,7 +1302,7 @@ struct ParallelCorrection {
         controls=settings[std::max(0,n-half-int(phase>0.))];
         if(half) {
             double base=std::min(rate,hz);
-            auto in=at(input,2*half+2,base/rate,half*(base/rate)+phase/rate*(base/hz));
+            auto in=at(input,2*half+2,base/rate,half*(base/rate)+phase/rate*(base/hz),highGain);
             l=in[0]; r=in[1];
         }
         return true;
@@ -1275,7 +1315,7 @@ struct ParallelCorrection {
         if(preDelayed)align=0;
         Frame direct=n>=2*half+align ? dry[n-2*half-align] : Frame{};
         double step=std::min(rate,hz)/hz;
-        auto result=half ? at(wet,int(ceil(48./step))+2,step,(half*hz-phase)/rate*step) : wet.back();
+        auto result=half ? at(wet,int(ceil((highGain ? 56. : 48.)/step))+2,step,(half*hz-phase)/rate*step,highGain) : wet.back();
         l=result[0]; r=result[1]; dl=direct[0]; dr=direct[1];
     }
 };
@@ -1856,7 +1896,11 @@ struct DesignClock : ParallelCorrection<37> {
         chased+=(target-chased)*-expm1(-log1p(1./speed)*dt);
         return chased;
     }
-    DesignClock(double r,std::string_view name) : ParallelCorrection(r,frequency(name,r)), effect(name) { origin=half; }
+    DesignClock(double r,std::string_view name) : ParallelCorrection(r,frequency(name,r)), effect(name) {
+        highGain=name=="Edge" || name=="Creature";
+        if(highGain && half) half=int(ceil(28.*r/hz));
+        origin=half;
+    }
 
     static bool strip(std::string_view name) {
         return name=="ConsoleHChannel" || name=="ConsoleHPre" || name=="ConsoleHBuss" ||
@@ -2696,11 +2740,11 @@ struct DesignClock : ParallelCorrection<37> {
             }
             if (half && (effect=="FathomFive" || effect=="BassKit" || effect=="BassAmp" ||
                          effect=="DubCenter" || effect=="DubSub")) {
-                // Count the original input frames between the last
-                // design instant and this one, before the sinc filter.
+                // The right endpoints of consecutive interpolation
+                // brackets partition the raw host input as (prev, head].
                 const int head=int(input.size())-1-half;
                 const int center=head-int(phase>0.);
-                const int prev=head-int(ceil((phase+rate)/hz));
+                const int prev=head-int((phase+rate)/hz);
                 for(int j=0;j<2;++j) {
                     auto at=[&](int i){return i<0 ? 0. : input[i][j];};
                     double &sample=j?r:l;
@@ -2709,8 +2753,9 @@ struct DesignClock : ParallelCorrection<37> {
                         if(at(center)==0. && at(center+1)==0.) trigger=0.;
                     } else {
                         int i=prev+1;
-                        while(i<center && at(i)==0.) ++i;
-                        if(at(i)==0. || std::signbit(at(i))!=std::signbit(trigger)) trigger=at(i);
+                        while(i<head && at(i)==0.) ++i;
+                        if(at(i)==0. || std::signbit(at(i))!=std::signbit(trigger))
+                            trigger=at(i);
                     }
                     if(effect=="FathomFive")
                         dividerTrigger[j]=fabs(trigger)<1.18e-23 ? 1. : trigger;

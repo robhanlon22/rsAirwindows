@@ -2,7 +2,8 @@
 mod automation;
 pub use automation::{Moving, silken_latency};
 
-use std::sync::{Arc, Mutex, Weak};
+use crate::shared::{Cache, Shared};
+use std::sync::Arc;
 
 type Frame = [f64; 2];
 const TAPS: usize = 998;
@@ -19,28 +20,23 @@ pub const UNPRIME: [u16; TAPS] = crate::taps::Positions::BetweenOddPrimes.starti
 struct Windows(Box<[f64]>);
 
 impl Windows {
-    fn shared(length: usize) -> Arc<Self> {
+    fn shared(length: usize) -> Arc<Shared<Self>> {
         // The two processors design at most 258 taps. A caller using the
         // full public Filter API may still request up to 998.
-        static DESIGN: Mutex<Weak<Windows>> = Mutex::new(Weak::new());
-        static FULL: Mutex<Weak<Windows>> = Mutex::new(Weak::new());
+        static DESIGN: Cache<Windows> = Cache::new();
+        static FULL: Cache<Windows> = Cache::new();
         let shared = if length == TAPS { &FULL } else { &DESIGN };
         // Only Filter::new enters this section. Rendering and resetting
         // use the existing reference without locking or cloning the Arc.
-        let mut bank = shared.lock().expect("window setup failed");
-        if let Some(windows) = bank.upgrade() {
-            return windows;
-        }
-
-        let mut samples = Vec::with_capacity(Self::start(length + 1));
-        for length in 1..=length {
-            samples.extend(
-                (0..length).map(|i| (i as f64 / length as f64 * std::f64::consts::PI).sin()),
-            );
-        }
-        let windows = Arc::new(Self(samples.into_boxed_slice()));
-        *bank = Arc::downgrade(&windows);
-        windows
+        shared.acquire(|| {
+            let mut samples = Vec::with_capacity(Self::start(length + 1));
+            for length in 1..=length {
+                samples.extend(
+                    (0..length).map(|i| (i as f64 / length as f64 * std::f64::consts::PI).sin()),
+                );
+            }
+            Self(samples.into_boxed_slice())
+        })
     }
 
     // Row n follows rows containing 1 + 2 + ... + (n - 1) samples.
@@ -104,7 +100,7 @@ impl Tuning {
 #[derive(Debug)]
 pub struct Filter {
     offsets: &'static [u16; TAPS],
-    windows: Arc<Windows>,
+    windows: Arc<Shared<Windows>>,
     history: History,
     tuning: Option<Tuning>,
     lobes: Box<[f64]>,

@@ -76,7 +76,7 @@ impl Kernel<5> for State {
         self.upper = Interpolator::default();
         self.lower = Interpolator::default();
         self.input.reset();
-        self.clock = Default::default();
+        self.clock.reset();
         self.low_mid.reset();
         self.low.reset();
         self.noise = Default::default();

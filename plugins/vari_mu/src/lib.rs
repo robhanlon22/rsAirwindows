@@ -45,6 +45,10 @@ struct Channel {
 }
 
 impl Channel {
+    fn stereo() -> [Self; 2] {
+        [Self::new(0, 123456789), Self::new(850010, 987654321)]
+    }
+
     fn new(noise: i32, seed: u32) -> Self {
         Self {
             envelopes: [Envelope::default(); 2],
@@ -89,9 +93,10 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
+        let [left, right] = Channel::stereo();
         Self {
-            left: Channel::new(0, 123456789),
-            right: Channel::new(850010, 987654321),
+            left,
+            right,
             lane: 0,
             detector: Default::default(),
         }
@@ -99,6 +104,12 @@ impl Default for State {
 }
 
 impl Kernel<4> for State {
+    fn reset(&mut self) {
+        [self.left, self.right] = Channel::stereo();
+        self.lane = 0;
+        self.detector.reset();
+    }
+
     fn render(
         &mut self,
         precision: Precision,

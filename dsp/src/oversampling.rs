@@ -270,6 +270,13 @@ impl Oversampler {
         }
     }
 
+    /// Keep the chosen half-band filters and clear their sample histories.
+    pub fn reset(&mut self) {
+        for stage in &mut self.stages[..self.filters.len()] {
+            *stage = Stage::default();
+        }
+    }
+
     pub fn process(
         &mut self,
         stages: usize,
@@ -315,6 +322,12 @@ mod tests {
         ] {
             for (level, &delay) in delays.iter().enumerate() {
                 let mut resampler = make();
+                // Warm every history, then check that a reset preserves
+                // this filter's gain and delay with no residual signal.
+                for _ in 0..HISTORY {
+                    resampler.process(level, 0.5, |_, x| x);
+                }
+                resampler.reset();
                 let impulse: [f64; 200] = std::array::from_fn(|i| {
                     resampler.process(level, if i == 0 { 1.0 } else { 0.0 }, |_, x| x)
                 });

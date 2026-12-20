@@ -34,6 +34,12 @@ struct Chase {
     velocity: f64,
 }
 impl Chase {
+    fn reset(&mut self) {
+        self.clock.reset();
+        self.acceleration = 0.;
+        self.velocity = 0.;
+    }
+
     fn sense<const N: usize>(&mut self, input: [f64; N], s: &Settings) -> Option<(f64, Settings)> {
         let (frame, [intensity, attack, decay]) = self.clock.input(
             [input[0], input[N - 1]],
@@ -69,6 +75,11 @@ pub struct Tide {
 }
 impl Dynamics<3> for Tide {
     type Settings = Settings;
+    fn reset(&mut self) {
+        self.chase.reset();
+        self.level = 0.;
+    }
+
     fn prepare<const N: usize>(&mut self, rate: f64, &[node, speed, wet]: &[f32; 3]) -> Settings {
         Settings::new(rate, f64::from(node), f64::from(speed), wet)
     }
@@ -91,6 +102,13 @@ pub struct Surge {
 }
 impl Dynamics<2> for Surge {
     type Settings = Settings;
+    fn reset(&mut self) {
+        self.chase.reset();
+        self.slope = 0.;
+        self.level = 0.;
+        self.maximum = 0.;
+    }
+
     fn prepare<const N: usize>(&mut self, rate: f64, &[surge, wet]: &[f32; 2]) -> Settings {
         let intensity = (1.0 - (1.0 - f64::from(surge)).powf(2.0)) * 0.7;
         Settings::new(rate, intensity, intensity, wet)

@@ -201,7 +201,7 @@ impl Kernel<4> for State {
         self.history.reset();
         self.channels = std::array::from_fn(|_| Default::default());
         self.phase = 0;
-        self.clock = Clock::default();
+        self.clock.reset();
         self.fade = Default::default();
         self.noise = Default::default();
     }

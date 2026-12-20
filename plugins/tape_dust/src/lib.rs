@@ -16,6 +16,15 @@ struct State {
 }
 
 impl Kernel<2> for State {
+    fn reset(&mut self) {
+        self.noise = Default::default();
+        self.random = Default::default();
+        self.positive = false;
+        for draw in &mut self.draws {
+            draw.reset();
+        }
+    }
+
     fn render(
         &mut self,
         precision: Precision,

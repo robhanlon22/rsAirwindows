@@ -32,6 +32,17 @@ impl<const N: usize> Routing<N> for Upscale {
     const NATIVE_ABOVE: bool = true;
 }
 
+/// Use the longer conversion window on both sides of the gain cascade.
+/// Keep the dry signal aligned to the additional four periods per side.
+pub type Driven<T, const N: usize, const MIX: usize, const CENTER: bool = false> =
+    Calibrated<T, N, Linear<MIX, CENTER>, 44100, HighGain>;
+
+#[derive(Debug, Default)]
+pub struct HighGain;
+impl<const N: usize> Routing<N> for HighGain {
+    const HIGH_GAIN: bool = true;
+}
+
 /// For bass synthesizers whose low-band zero crossings drive a divider.
 pub type Divided<T, const N: usize, R = T> = Calibrated<T, N, R, 44100, Divider>;
 
@@ -112,6 +123,7 @@ pub(crate) trait Routing<const N: usize>: Default + Send {
     const PER_TICK: bool = false;
     const NATIVE_ABOVE: bool = false;
     const DIVIDER: bool = false;
+    const HIGH_GAIN: bool = false;
     /// Advance any analysis-side control history while the design kernel
     /// runs directly, in case the host changes rate without a reset.
     fn native(&mut self, _: &[f32; N], _: usize) {}
@@ -360,7 +372,7 @@ impl<const N: usize, Law: Balance<N>> Routing<N> for Levels<Law> {
 }
 
 /// Only kernels with independent sample updates can use this path.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Calibrated<
     T,
     const N: usize,
@@ -374,6 +386,20 @@ pub struct Calibrated<
     last: Option<[f32; N]>,
     converter: Bridge<[f32; N], HZ, WET>,
     routing: std::marker::PhantomData<R>,
+}
+
+impl<T: Default, const N: usize, R, const HZ: usize, P: Routing<N>, const WET: usize> Default
+    for Calibrated<T, N, R, HZ, P, WET>
+{
+    fn default() -> Self {
+        Self {
+            wet: T::default(),
+            post: P::default(),
+            last: None,
+            converter: Bridge::new(P::HIGH_GAIN),
+            routing: std::marker::PhantomData,
+        }
+    }
 }
 
 impl<T, const N: usize, R, const HZ: usize, P, const WET: usize> Calibrated<T, N, R, HZ, P, WET> {
@@ -390,7 +416,7 @@ impl<T: Kernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>,
 {
     fn reset(&mut self) {
         self.wet.reset();
-        self.converter = Bridge::default();
+        self.converter.reset();
         self.post = P::default();
         self.last = None;
     }
@@ -439,7 +465,7 @@ impl<
 {
     fn reset(&mut self) {
         self.wet.reset();
-        self.converter = Bridge::default();
+        self.converter.reset();
         self.post = P::default();
         self.last = None;
     }

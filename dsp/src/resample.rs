@@ -2,10 +2,10 @@
 mod parallel;
 mod wet;
 pub(crate) use parallel::GainReturn;
-pub use parallel::{Detector, Generator, Parallel, latency, parallel_latency};
+pub use parallel::{Detector, Generator, Parallel, driven_latency, latency, parallel_latency};
 pub(crate) use wet::Routing;
 pub use wet::{
-    Balance, Blend, Calibrated, Direct, Divided, Linear, Lookahead, MinimumRate, Ramped,
+    Balance, Blend, Calibrated, Direct, Divided, Driven, Linear, Lookahead, MinimumRate, Ramped,
     RampedSplit, Return, Serial, Switched, Tapered, Wet, minimum_latency,
 };
 

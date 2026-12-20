@@ -7,7 +7,7 @@ use airwindows_dsp::{Kernel, Precision, biquad, console, math, noise};
 
 airwindows_dsp::plugin!(
     stereo,
-    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Wet<State, 5, 4, 44100>, 5>,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Driven<State, 5, 4>, 5>,
     metadata::METADATA
 );
 

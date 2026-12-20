@@ -198,6 +198,20 @@ struct State {
 }
 
 impl Kernel<6> for State {
+    fn reset(&mut self) {
+        self.window = 0;
+        self.channels = Default::default();
+        self.cabinet = Default::default();
+        self.band = Default::default();
+        self.previous = None;
+        self.clock.reset();
+        self.mode = Default::default();
+        self.levels = Default::default();
+        self.size = Default::default();
+        self.quiet = 0;
+        self.noise = Default::default();
+    }
+
     fn render(
         &mut self,
         precision: Precision,

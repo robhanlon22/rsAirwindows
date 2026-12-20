@@ -289,3 +289,36 @@ fn subnormal_inputs_match_silence_before_quantization() {
         }
     }
 }
+
+// On Darwin the late-loaded image can have no thread-local key left.
+// Two instances entering a blocking Rust queue at that point aborted in
+// _tlv_bootstrap_error. Retain the other modules while racing activation.
+#[cfg(target_os = "macos")]
+#[test]
+fn concurrent_activation_after_loading_the_catalog() {
+    let d = find("ToTape8");
+    let _others: Vec<_> = CATALOG
+        .iter()
+        .filter(|other| other.name != d.name)
+        .map(load_small)
+        .collect();
+    let parameters: Vec<_> = d.params.iter().map(|p| p.default).collect();
+    let ready = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    let opened = super::Vst3::with_capacity(d, 1024);
+                    ready.wait();
+                    let mut effect = opened.unwrap();
+                    let mut left = [0.25; 128];
+                    let mut right = [-0.125; 128];
+                    effect.process(48000., &parameters, &mut left, &mut right);
+                    (left, right)
+                })
+            })
+            .collect();
+        let rendered: Vec<_> = workers.into_iter().map(|job| job.join().unwrap()).collect();
+        assert!(rendered.windows(2).all(|pair| pair[0] == pair[1]));
+    });
+}

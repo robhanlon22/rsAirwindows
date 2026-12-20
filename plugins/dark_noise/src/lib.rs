@@ -165,7 +165,7 @@ struct State {
 
 impl Kernel<4> for State {
     fn reset(&mut self) {
-        self.generator = Default::default();
+        self.generator.reset();
         self.seeds = Default::default();
         self.reservoir.reset();
         self.smoother = Default::default();

@@ -16,7 +16,7 @@ use metadata::MODES;
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 5, 0b1111>, metadata::METADATA);
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Clipper {
     phases: [Stereo; PHASES],
     tick: usize,
@@ -26,14 +26,14 @@ struct Clipper {
 impl Default for Clipper {
     fn default() -> Self {
         Self {
-            phases: std::array::from_fn(|_| Stereo::default()),
+            phases: [Stereo::default(); PHASES],
             tick: 0,
             pending: None,
         }
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Output {
     wet: [f64; 2],
     dry: [f64; 2],
@@ -58,14 +58,14 @@ struct State {
     noise: noise::Stereo,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Copy)]
 struct Stereo {
     left: Channel,
     right: Channel,
     previous_gain: Option<f64>,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Copy)]
 struct Channel {
     clipper: Lookahead,
     dry: f64,
@@ -119,7 +119,26 @@ impl Channel {
     }
 }
 
+impl State {
+    fn clear_clips(&mut self) {
+        // Only the selected phases can run. A change of spacing clears
+        // the newly selected range before either monitor can read it.
+        for clip in &mut self.clips {
+            clip.phases[..self.clock.phases()].fill(Stereo::default());
+            clip.tick = 0;
+            clip.pending = None;
+        }
+    }
+}
+
 impl Kernel<5> for State {
+    fn reset(&mut self) {
+        self.clock.reset();
+        self.clear_clips();
+        self.fade = Default::default();
+        self.noise = Default::default();
+    }
+
     fn render(
         &mut self,
         _precision: Precision,
@@ -129,7 +148,7 @@ impl Kernel<5> for State {
         right: &mut [f64],
     ) {
         if self.clock.prepare(sample_rate) {
-            self.clips = Default::default();
+            self.clear_clips();
         }
         let settings = Settings::new(*params);
         let mode = match MODES.index(params[4]) {

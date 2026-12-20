@@ -71,6 +71,13 @@ impl<const N: usize> Default for Sidechain<N> {
     }
 }
 impl<const N: usize> Sidechain<N> {
+    /// Clear signal and control histories without acquiring another converter.
+    pub fn reset(&mut self) {
+        self.clock.reset();
+        self.settings.fill([0.; N]);
+        self.write = 0;
+    }
+
     #[inline]
     pub fn input(
         &mut self,
@@ -95,6 +102,11 @@ pub trait Dynamics<const P: usize>: Default + Send {
     type Settings;
     const DECORRELATE: bool = false;
     const HIGH_GAIN: bool = false;
+    /// Override when a detector owns storage or shared coefficient tables.
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
     /// Track the input before replacing near-zero samples with noise.
     fn observe_input<const N: usize>(&mut self, _raw: [f64; N]) {}
     fn prepare<const N: usize>(&mut self, rate: f64, params: &[f32; P]) -> Self::Settings;
@@ -117,6 +129,11 @@ pub struct Stereo<T> {
 }
 
 impl<T: Dynamics<P>, const P: usize> Kernel<P> for Stereo<T> {
+    fn reset(&mut self) {
+        self.processor.reset();
+        self.noise = Default::default();
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -148,15 +165,22 @@ pub struct Mono<T> {
     processor: T,
     seed: u32,
 }
+const MONO_SEED: u32 = 123_456_789;
+
 impl<T: Default> Default for Mono<T> {
     fn default() -> Self {
         Self {
             processor: T::default(),
-            seed: 123_456_789,
+            seed: MONO_SEED,
         }
     }
 }
 impl<T: Dynamics<P>, const P: usize> MonoKernel<P> for Mono<T> {
+    fn reset(&mut self) {
+        self.processor.reset();
+        self.seed = MONO_SEED;
+    }
+
     fn render_mono(
         &mut self,
         _precision: Precision,

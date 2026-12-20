@@ -46,6 +46,11 @@ struct Analog {
 }
 
 impl Analog {
+    fn reset(&mut self) {
+        self.clock.reset();
+        self.tone = None;
+    }
+
     #[inline]
     fn process(
         &mut self,
@@ -135,6 +140,13 @@ pub struct Stereo {
 }
 
 impl Stereo {
+    pub fn reset(&mut self) {
+        self.analog.reset();
+        self.left = Default::default();
+        self.right = Default::default();
+        self.noise = Default::default();
+    }
+
     pub fn process_block(
         &mut self,
         left: &mut [f64],
@@ -187,6 +199,11 @@ pub struct Mono {
 }
 
 impl Mono {
+    pub fn reset(&mut self) {
+        self.analog.reset();
+        self.channel = Default::default();
+    }
+
     pub fn mono_block(&mut self, samples: &mut [f64], settings: &Settings, seed: &mut u32) {
         if samples.is_empty() {
             return;

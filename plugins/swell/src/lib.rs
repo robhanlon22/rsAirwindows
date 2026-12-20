@@ -19,6 +19,15 @@ struct State {
 }
 
 impl Kernel<3> for State {
+    fn reset(&mut self) {
+        self.clock.reset();
+        self.noise = Default::default();
+        self.swell_l = 0.;
+        self.swell_r = 0.;
+        self.louder_l = false;
+        self.louder_r = false;
+    }
+
     fn render(
         &mut self,
         precision: Precision,

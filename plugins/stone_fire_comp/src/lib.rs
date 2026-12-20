@@ -68,7 +68,7 @@ impl State {
 
 impl Kernel<10> for State {
     fn reset(&mut self) {
-        self.clock = Parallel::default();
+        self.clock.reset();
         self.gains.reset();
         self.bass = Default::default();
         self.fire = Compressor::default();

@@ -114,6 +114,15 @@ impl Channel {
 }
 
 impl Kernel<5> for State {
+    fn reset(&mut self) {
+        self.noise = Default::default();
+        self.converter.reset();
+        self.channels = Default::default();
+        self.mix = Default::default();
+        self.bands = Default::default();
+        self.alternate = Default::default();
+    }
+
     fn render(
         &mut self,
         precision: Precision,

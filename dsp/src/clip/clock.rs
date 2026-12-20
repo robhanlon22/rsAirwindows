@@ -44,17 +44,22 @@ pub struct Clock<const LIMIT: usize = PHASES> {
 }
 
 impl<const LIMIT: usize> Clock<LIMIT> {
+    /// Clear the interpolation history. The factorization depends on the
+    /// host rate alone, so a stop and restart need no new design.
+    pub fn reset(&mut self) {
+        self.history.fill([0.; 2]);
+        self.started = false;
+    }
+
     pub fn prepare(&mut self, rate: f64) -> bool {
         if rate == self.rate {
             return false;
         }
         let (phases, steps) = spacing::<LIMIT>(rate, STEPS, 0.001);
-        *self = Self {
-            rate,
-            phases,
-            steps,
-            ..Self::default()
-        };
+        self.reset();
+        self.rate = rate;
+        self.phases = phases;
+        self.steps = steps;
         if steps > 1 {
             self.design();
         }
@@ -158,4 +163,28 @@ impl<const LIMIT: usize> Clock<LIMIT> {
         }
         &buffer[..self.steps]
     }
+}
+
+#[test]
+fn restarting_reuses_the_fit_without_replaying_the_old_input() {
+    fn check<const LIMIT: usize>() {
+        let mut clock = Clock::<LIMIT>::default();
+        for rate in [192000., 44100., 47952.048, 96000., 192000.] {
+            let mut fresh = Clock::<LIMIT>::default();
+            fresh.prepare(rate);
+            clock.prepare(rate);
+            let (mut a, mut b) = ([[0.; 2]; STEPS], [[0.; 2]; STEPS]);
+            for _ in 0..TAPS {
+                clock.samples([0.7, -0.8], &mut a);
+            }
+            clock.reset();
+            assert!(!clock.prepare(rate));
+            for i in 0..2 * TAPS {
+                let input = [(i as f64 * 0.19).cos(), -0.2];
+                assert_eq!(clock.samples(input, &mut a), fresh.samples(input, &mut b));
+            }
+        }
+    }
+    check::<13>();
+    check::<PHASES>();
 }

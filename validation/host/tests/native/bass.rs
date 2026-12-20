@@ -147,3 +147,84 @@ fn a_hard_stop_cannot_add_an_octave_divider_crossing() {
         }
     }
 }
+
+#[test]
+fn a_quiet_leading_sample_cannot_invert_the_sub_octave() {
+    // At 48 kHz design tick 2 sees a negative sinc lobe before
+    // the positive step. Counting it inverts the entire sustained note.
+    let d = find("FathomFive");
+    for rate in [44100., 47952.048, 48000., 96000., 192000.] {
+        for single in [false, true] {
+            let render = |block| {
+                let mut left = vec![0.5; 1536];
+                left[..4].copy_from_slice(&[0., 0., 0., 0.001]);
+                let mut right = left.iter().map(|x| -x).collect::<Vec<_>>();
+                super::render_in_blocks(
+                    d,
+                    &[0., 1., 0.5, 1.],
+                    single,
+                    rate,
+                    block,
+                    &mut left,
+                    &mut right,
+                );
+                [left, right]
+            };
+            let note = render(1536);
+            assert_eq!(note, render(1), "{rate} Hz, single={single}");
+            // Neither side has a negative-to-positive transition.
+            // Both settle at the negative 44.1 kHz reference level.
+            let settled = d.latency_at(rate) as usize + 1027;
+            for channel in &note {
+                let y = channel[settled];
+                assert!(
+                    (y + 0.90246).abs() < 0.001,
+                    "{rate} Hz, single={single}: {y}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_fractional_divider_tick_cannot_count_the_same_onset_twice() {
+    // The leading lobe of this pulse straddles the first pair of
+    // nonzero host samples at 96 kHz. An extra crossing cancels most
+    // of the low band, changing the peak by more than 12 dB.
+    let d = find("FathomFive");
+    for rate in [44_100, 48_000, 88_200, 96_000, 176_400, 192_000] {
+        let hz = f64::from(rate);
+        for single in [false, true] {
+            let mut left: Vec<_> = (0..rate / 5)
+                .map(|i| {
+                    let t = (f64::from(i) - f64::from(rate / 10)) / hz;
+                    if t == 0. {
+                        return 0.42;
+                    }
+                    if t.abs() >= 0.0025 {
+                        return 0.;
+                    }
+                    let arg = TAU * 16500. * t;
+                    let window = 0.5 * (1. + (std::f64::consts::PI * t / 0.0025).cos());
+                    0.42 * window * (arg.sin() / arg)
+                })
+                .collect();
+            let mut right = left.iter().map(|x| x * 0.63).collect::<Vec<_>>();
+            super::render_in_blocks(
+                d,
+                &[0.57, 0.87, 0.75, 1.],
+                single,
+                hz,
+                257,
+                &mut left,
+                &mut right,
+            );
+            let peak = left.iter().map(|x| x.abs()).fold(0., f64::max);
+            let db = 20. * peak.log10();
+            assert!(
+                (db + 19.429).abs() < 0.01,
+                "{rate} Hz single={single}, {db} dB"
+            );
+        }
+    }
+}

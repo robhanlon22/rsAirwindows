@@ -43,6 +43,13 @@ pub struct TimedEnvelope {
     program: crate::resample::GainReturn,
 }
 impl TimedEnvelope {
+    /// Retain the converter's initialized tables when the host stops.
+    pub fn reset(&mut self) {
+        self.clock.reset();
+        self.envelope = Envelope::default();
+        self.program = Default::default();
+    }
+
     pub fn latency(rate: f64) -> u32 {
         crate::resample::parallel_latency(rate) + crate::clip::TimedClipOnly2::latency(rate)
     }

@@ -73,7 +73,7 @@ impl Kernel<2> for State {
         self.line.reset();
         self.sweep = START;
         self.emphasis = Emphasis::default();
-        self.converter = Default::default();
+        self.converter.reset();
         self.voices = Default::default();
         self.speed = Default::default();
         self.noise = Default::default();

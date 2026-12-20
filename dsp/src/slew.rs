@@ -16,7 +16,7 @@ pub fn depth_scale(compres: f32) -> f64 {
 
 /// Per-rate coefficients shared by both channels and all oversampling
 /// phases. One 18-point window spans 75 host frames before interpolation at 192 kHz.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Timing {
     pub rate: f64,
     // A 17-tap fit starts at zero below 50 kHz. The shorter
@@ -30,21 +30,30 @@ pub struct Timing {
 
 impl Timing {
     pub fn new(rate: f64) -> Self {
+        let mut timing = Self::default();
+        timing.prepare(rate);
+        timing
+    }
+
+    /// Tune the nine FIRs in place, without putting a second bank on
+    /// the callback stack. Signal reset does not invalidate the weights.
+    pub fn prepare(&mut self, rate: f64) {
+        if rate == self.rate {
+            return;
+        }
         let scale = crate::math::scale(rate);
         let delay = lookahead(rate);
-        Self {
-            rate,
-            acceleration: crate::delay::Weights::with_moments(rate, 44100., [1., -2., 1.]),
-            residual: f64::from(delay) - 2. * scale,
-            delay: delay as usize,
-            decay: 0.9_f64.powf(1. / scale),
-            windows: std::array::from_fn(|i| {
-                crate::delay::Weights::with_moments(
-                    rate,
-                    44100.,
-                    std::iter::repeat_n(1., 2 * (i + 1)),
-                )
-            }),
+        self.rate = rate;
+        self.acceleration = crate::delay::Weights::with_moments(rate, 44100., [1., -2., 1.]);
+        self.residual = f64::from(delay) - 2. * scale;
+        self.delay = delay as usize;
+        self.decay = 0.9_f64.powf(1. / scale);
+        for (i, weights) in self.windows.iter_mut().enumerate() {
+            *weights = crate::delay::Weights::with_moments(
+                rate,
+                44100.,
+                std::iter::repeat_n(1., 2 * (i + 1)),
+            );
         }
     }
 }
@@ -53,6 +62,12 @@ impl Timing {
 pub struct Windows([crate::delay::Fir<128, 1>; MAX_DEPTH]);
 
 impl Windows {
+    pub fn reset(&mut self) {
+        for fir in &mut self.0 {
+            *fir = Default::default();
+        }
+    }
+
     /// Keep the input history warm without filtering a discarded output.
     #[inline]
     pub fn warm(&mut self, stage: usize, input: f64) {
@@ -273,14 +288,19 @@ mod tests {
 
     #[test]
     fn windows_advance_through_two_full_periods() {
+        let mut timing = Timing::default();
+        let mut windows = Windows::default();
         for rate in [
             44100., 44100.1, 48000., 49000., 50000., 53000., 56000., 60000., 64000., 88200.,
             96000., 192000.,
         ] {
-            let timing = Timing::new(rate);
+            timing.prepare(rate);
+            windows.reset();
+            for stage in 0..MAX_DEPTH {
+                assert_eq!(windows.sum(stage, 0., &timing), 0.);
+            }
             let slope = std::array::from_fn(|i| i as f64 * 0.125);
             assert!(timing.acceleration.differences(&slope).abs() < 1e-13);
-            let mut windows = Windows::default();
             for position in 0..=10_080 {
                 for stage in 0..MAX_DEPTH {
                     let sum = windows.sum(stage, f64::from(position), &timing);

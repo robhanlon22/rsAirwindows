@@ -35,6 +35,12 @@ impl airwindows_dsp::filters::menu::Select for State {
 }
 
 impl Kernel<5> for Output {
+    fn reset(&mut self) {
+        self.state.reset();
+        self.clock.reset();
+        self.wet = 1.;
+    }
+
     fn render(
         &mut self,
         precision: Precision,

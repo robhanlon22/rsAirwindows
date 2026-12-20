@@ -369,7 +369,10 @@ impl<T: PartialEq + Copy> Crossfade<T> {
             // A slow network can complete a change in a single tick.
             // Only promote a second state if it actually ran.
             if a != old && old != other {
-                states.swap(0, 1);
+                // Only the winner runs now. The next fade will fork
+                // from it again, so the old primary needs no backup.
+                // A swap puts a whole filter bank on the audio stack.
+                states[0] = states[1].clone();
             } else if a != b && b != other {
                 states[1] = states[0].clone();
             }
@@ -635,6 +638,39 @@ mod tests {
         assert_eq!(render(6, 1000.), 19.);
         assert_eq!(render(6, 500.), 25.);
         assert_eq!(render(1, 250.), 26.);
+    }
+
+    #[test]
+    fn a_finished_fade_never_reads_the_retired_bank() {
+        // All nine-edit sequences of three choices, including reversals
+        // and requests for a third setting while both paths are live.
+        for mut sequence in 0..3_u32.pow(9) {
+            let mut fade = super::Crossfade::default();
+            let mut states = [0_u32, u32::MAX];
+            for _ in 0..9 {
+                let choice = sequence % 3;
+                sequence /= 3;
+                let previous = fade.endpoints;
+                let before = states;
+                let (a, b, _) = fade.prepare(choice, 1500., &mut states);
+                if let Some((x, y)) = previous {
+                    // A continuing path keeps its own history. A newly
+                    // opened path inherits the current primary history.
+                    assert_eq!(states[0], before[usize::from(a != x && a == y)]);
+                    if a != b {
+                        assert_eq!(states[1], before[usize::from(b == y)]);
+                    }
+                }
+                // Append the processed choice to each path's history
+                // and poison any dormant copy before the next edit.
+                states[0] = 4 * states[0] + a + 1;
+                states[1] = if a == b {
+                    u32::MAX
+                } else {
+                    4 * states[1] + b + 1
+                };
+            }
+        }
     }
 
     #[test]

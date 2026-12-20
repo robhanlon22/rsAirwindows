@@ -9,13 +9,15 @@ pub struct SoftGate {
     memory: [f64; 2],
     gate: f64,
 }
+const OPEN: f64 = 1.1;
+
 impl Default for SoftGate {
     fn default() -> Self {
         Self {
             previous: [0.0; 2],
             clock: Default::default(),
             memory: [0.; 2],
-            gate: 1.1,
+            gate: OPEN,
         }
     }
 }
@@ -41,6 +43,13 @@ fn lowpass(previous: &mut f64, x: f64, gate: f64, rate: f64) -> f64 {
 }
 impl Dynamics<3> for SoftGate {
     type Settings = Settings;
+    fn reset(&mut self) {
+        self.clock.reset();
+        self.previous = [0.; 2];
+        self.memory = [0.; 2];
+        self.gate = OPEN;
+    }
+
     fn prepare<const N: usize>(&mut self, sample_rate: f64, params: &[f32; 3]) -> Settings {
         let &[control_thresh, control_darken, control_silence] = params;
         Settings {
@@ -69,7 +78,7 @@ impl Dynamics<3> for SoftGate {
                     *gate = (*gate - baseline) * invrec + baseline;
                 }
                 if peak(diff) > threshold {
-                    *gate = 1.1;
+                    *gate = OPEN;
                 } else {
                     *gate *= invrec;
                     if threshold > 0. {

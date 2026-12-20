@@ -92,6 +92,11 @@ impl Limiter {
 }
 
 impl Kernel<1> for Limiter {
+    fn reset(&mut self) {
+        self.path.reset();
+        self.rate = 0.;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
