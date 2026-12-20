@@ -5243,6 +5243,36 @@
     "note": "The anti-alias filter retains fixed cutoff frequencies and the host compensates the filter and lookahead delays together."
   },
   {
+    "records": [],
+    "effects": [
+      "SlewSonic"
+    ],
+    "note": "Repeated overload reserves reconstruction headroom. Compare a hard cymbal and a quiet note immediately afterward."
+  },
+  {
+    "records": [],
+    "effects": [
+      "Slew4Mod"
+    ],
+    "note": "The separate channel detectors use the same window timing and upper-band calibration as Slew4."
+  },
+  {
+    "records": [],
+    "effects": [
+      "Point"
+    ],
+    "note": "Returning toward the center releases the previous ratio, even if the controller stops just short of center."
+  },
+  {
+    "records": [],
+    "effects": [
+      "XRegion",
+      "ZRegion",
+      "ZRegion2"
+    ],
+    "note": "At zero Depth the remaining bands finish fading, including the final step to bypass."
+  },
+  {
     "records": [
       "U061"
     ],
@@ -8912,5 +8942,214 @@
       "GuitarConditioner"
     ],
     "note": "Check a quiet rimshot and a bright pick attack while raising the slew control. The extra low note on fast reversals is reduced."
+  },
+  {
+    "records": [
+      "U238"
+    ],
+    "effects": [
+      "SlewOnly",
+      "Ditherbox",
+      "Monitoring",
+      "Monitoring2",
+      "Monitoring3"
+    ],
+    "note": "Compare the slope of a quiet click and the level of a high tone in Slew mode."
+  },
+  {
+    "records": [
+      "U375"
+    ],
+    "effects": [
+      "Monitoring",
+      "Monitoring2",
+      "Monitoring3"
+    ],
+    "note": "Try the small speakers, Peaks and headphones with the same wide stereo mix in different sessions."
+  },
+  {
+    "records": [
+      "U376"
+    ],
+    "effects": [
+      "Monitoring",
+      "Monitoring2",
+      "Monitoring3",
+      "Ditherbox"
+    ],
+    "note": "Switch between audition modes and back halfway through a fade. The disconnected side settles to silence."
+  },
+  {
+    "records": [
+      "U377"
+    ],
+    "effects": [
+      "Ditherbox"
+    ],
+    "note": "The Silhouette monitor keeps the shape of the input envelope."
+  },
+  {
+    "records": [
+      "U378"
+    ],
+    "effects": [
+      "Flipity",
+      "MoNoam"
+    ],
+    "note": "Flip a side twice quickly. The polarity change passes through the current mix."
+  },
+  {
+    "records": [
+      "U379"
+    ],
+    "effects": [
+      "VoiceOfTheStarship"
+    ],
+    "note": "Move Algorithm back and forth while holding the generator at a low level."
+  },
+  {
+    "records": [
+      "U380"
+    ],
+    "effects": [
+      "ADClip7",
+      "ADClip8",
+      "ADClip9"
+    ],
+    "note": "Change the monitor or clipping depth during a sustained note. Check the return to Normal."
+  },
+  {
+    "records": [
+      "U281"
+    ],
+    "effects": [
+      "ADClip7",
+      "ADClip8",
+      "ADClip9"
+    ],
+    "note": "Listen for a change in clipped treble as you switch session rates. The latency still follows each edition."
+  },
+  {
+    "records": [
+      "U381"
+    ],
+    "effects": [
+      "BeziComp",
+      "BeziCompMono"
+    ],
+    "note": "Check short pulses and a steady low note with a fast compressor setting."
+  },
+  {
+    "records": [
+      "U382"
+    ],
+    "effects": [
+      "Point"
+    ],
+    "note": "Compare the fast expansion and compression attacks on high percussion."
+  },
+  {
+    "records": [
+      "I032"
+    ],
+    "effects": [
+      "BiquadPlus"
+    ],
+    "note": "Compare all four modes at a fixed frequency. Highpass and notch keep the high band open. Allow for 54 frames of host compensation at 48 kHz."
+  },
+  {
+    "records": [
+      "U383"
+    ],
+    "effects": [
+      "GoldenSlew"
+    ],
+    "note": "Listen for lower folded tones under bright clipped material. The higher internal rate adds compensation away from 192 kHz."
+  },
+  {
+    "records": [
+      "U299"
+    ],
+    "effects": [
+      "Slew4"
+    ],
+    "note": "Compare a hard treble burst and the return to the dry signal at different rates."
+  },
+  {
+    "records": [
+      "U384"
+    ],
+    "effects": [
+      "HardVacuum"
+    ],
+    "note": "Sweep Drive through the midpoint with Warmth and Aura high. Each additional stage starts at the preceding stage’s output."
+  },
+  {
+    "records": [
+      "U385"
+    ],
+    "effects": [
+      "DitherFloat"
+    ],
+    "note": "High Offset Exponent settings can produce extremely loud noise and DC. Check them offline with monitoring muted. Exponent changes blend the two rounding grids."
+  },
+  {
+    "records": [
+      "U386"
+    ],
+    "effects": [
+      "ConsoleHPre",
+      "ConsoleHChannel",
+      "ConsoleHBuss",
+      "ConsoleXPre",
+      "ConsoleXChannel",
+      "ConsoleXBuss",
+      "ConsoleX2Pre",
+      "ConsoleX2Channel"
+    ],
+    "note": "Move the cut or tape control just off bypass. The first nonzero seven-bit controller value still engages the full circuit."
+  },
+  {
+    "records": [
+      "U387"
+    ],
+    "effects": [
+      "AngleEQ",
+      "ConsoleX3",
+      "ConsoleX3Mono",
+      "ChimeyGuitar",
+      "ChimeyGuitar2",
+      "PointyGuitar",
+      "PunchyGuitar"
+    ],
+    "note": "Nudge Depth or the speaker controls around their old steps. Compare to a steady note one controller step away."
+  },
+  {
+    "records": [
+      "U388"
+    ],
+    "effects": [
+      "GlitchShifter",
+      "TripleSpread"
+    ],
+    "note": "Hold a low note while moving very slightly above unison. Sweep Tightness with the shifted voice isolated."
+  },
+  {
+    "records": [
+      "U389"
+    ],
+    "effects": [
+      "GlitchShifter",
+      "TripleSpread",
+      "StereoChorus",
+      "Chorus",
+      "ChorusEnsemble",
+      "Ensemble",
+      "ADT",
+      "Vibrato",
+      "Doublelay",
+      "StereoDoubler"
+    ],
+    "note": "Sweep the delay or pitch slowly on a bright note. Whole-sample crossings no longer add a separate tick."
   }
 ]
