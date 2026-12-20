@@ -682,6 +682,24 @@ fn cabinet_switches_and_stereo_depth_overlap_live_histories() {
     }
 }
 
+#[test]
+fn moving_tape_heads_and_repeated_bias_edits_remain_continuous() {
+    for rate in [44_100., 96_000.] {
+        for (name, parameters, limit) in [
+            ("ToTape5", &[2, 3][..], 0.033),
+            ("ToTape6", &[0, 4], 0.038),
+            ("Flutter", &[0], 0.018),
+            ("Flutter2", &[0, 1], 0.019),
+            ("ToTape7", &[5], 0.022),
+            ("ToTape8", &[5], 0.022),
+            ("ToTape9", &[5], 0.022),
+        ] {
+            let p: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+            repeated_sweep(name, parameters, &p, limit, rate);
+        }
+    }
+}
+
 fn repeated_sweep(name: &str, parameters: &[usize], controls: &[f32], limit: f64, hz: f64) {
     let mut fx = load(find(name));
     let lead = 48000;

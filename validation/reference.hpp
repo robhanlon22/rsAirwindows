@@ -905,12 +905,13 @@ struct DesignClock : ParallelCorrection<10> {
         return name=="XLowpass" || name=="XHighpass" || name=="XBandpass" ||
             name=="BassKit" || name=="FathomFive" || name=="BassAmp" ||
             name=="DubSub" || name=="DubCenter" || name=="DarkNoise" ||
-            name=="Texturize" || name=="TexturizeMS";
+            name=="Texturize" || name=="TexturizeMS" || name=="ToTape5" || name=="ToTape6";
     }
 
     Frame direct(double l,double r,const Settings &p) const {
         double dry = 1.-p[3];
         if (effect=="DubSub" || effect=="DubCenter") dry=1.-p[9];
+        if (effect=="ToTape5" || effect=="ToTape6") dry=1.-p[5];
         if (effect=="BassKit") dry=1.;
         if (effect=="BassAmp") dry=p[1];
         if (effect=="FathomFive") dry=fmin(1.,2.-2.*p[3]);

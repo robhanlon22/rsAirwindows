@@ -477,6 +477,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | VariMu, Pop | Read the same detection window and the Pop delay at fractional host ages. Preserve one design sample of feedback delay including the host frame already elapsed. |
 | Overheads | Measure at 44.1 kHz and interpolate the linked gain in the power domain. Keep the audio at host rate. Count any active input in a detector period and release promptly at zero compression. |
 | Overheads | Compare both samples at the current trim. Ramp the actual gain and blend, and overlap both detector positions during Sharpness changes. |
+| ToTape5, ToTape6 | Run the coupled tape model at its 44.1 kHz design rate. Above that rate, resample the wet contribution and align the full-band dry signal with the reported delay. |
+| ToTape5 | Advance the one- and two-sample feedback recurrences continuously and crossfade the three output choices. Taper the third tap to zero at both ends, preserving the midpoint. |
+| ToTape5, ToTape6, ToTape7, ToTape7Mono, ToTape8, ToTape8Mono, ToTape9, ToTape9Mono, Flutter, Flutter2 | Ramp the selected gains, transport and tone controls independently over a millisecond. Use the original targets immediately on reset. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 

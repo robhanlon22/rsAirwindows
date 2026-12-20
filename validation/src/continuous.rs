@@ -73,7 +73,13 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "BassKit"
         | "DubCenter"
         | "DubSub"
+        | "ToTape5"
+        | "ToTape6"
+        | "Flutter"
+        | "Flutter2"
         | "FathomFive" => u64::MAX,
+        "ToTape7" | "ToTape7Mono" => 0b1100111111,
+        "ToTape8" | "ToTape8Mono" | "ToTape9" | "ToTape9Mono" => 0b100111111,
         "XHighpass" | "XLowpass" | "XBandpass" | "XNotch" | "ZLowpass" | "ZHighpass" | "ZNotch"
         | "ZBandpass" | "SmoothEQ2" | "BezEQ3" | "BezEQ4" => 0b1111,
         "Distortion" | "BitGlitter" => 0b1101,
@@ -113,5 +119,5 @@ fn continuous_control_selection_excludes_menus() {
             }
         }
     }
-    assert_eq!(selected, 421);
+    assert_eq!(selected, 481);
 }

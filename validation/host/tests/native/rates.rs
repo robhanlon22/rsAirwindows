@@ -1101,6 +1101,12 @@ fn bass_dividers_and_noise_sequences_keep_their_rate_and_level() {
 }
 
 #[test]
+fn tape_head_and_rolloff_are_tuned_to_the_same_clock() {
+    check_response("ToTape5", &rate_controls("ToTape5"), 9.629, 0.012);
+    check_response("ToTape6", &rate_controls("ToTape6"), 13.450, 0.012);
+}
+
+#[test]
 fn bass_and_texture_keep_full_bandwidth_on_the_direct_signal() {
     for (name, controls) in [
         ("DubSub", &[0.; 10][..]),
@@ -1110,6 +1116,8 @@ fn bass_and_texture_keep_full_bandwidth_on_the_direct_signal() {
         ("Texturize", &[0.; 3]),
         ("TexturizeMS", &[0.; 6]),
         ("DarkNoise", &[0.; 4]),
+        ("ToTape5", &[0.; 6]),
+        ("ToTape6", &[0.; 6]),
     ] {
         let mut fx = load(find(name));
         for rate in [44100usize, 48000, 95999, 192000] {

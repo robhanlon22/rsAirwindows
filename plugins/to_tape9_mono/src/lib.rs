@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{MonoKernel, Precision, clip, math, tape};
 
-airwindows_dsp::plugin!(mono, State, metadata::METADATA);
+airwindows_dsp::plugin!(mono, airwindows_dsp::ramp::Continuous<State,9,0b100111111>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {

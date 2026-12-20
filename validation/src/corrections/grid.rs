@@ -38,6 +38,7 @@ pub(super) fn applies(name: &str) -> bool {
                 | "ResEQ"
                 | "ResEQ2"
                 | "ToneSlant"
+                | "ToTape5"
                 | "PurestEcho"
                 | "ADT"
                 | "CStrip"
@@ -90,6 +91,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "Hull2" => hull(name, source),
         "ResEQ2" => peak(name, source),
         "ToneSlant" => tone_slant(name, source),
+        "ToTape5" => tape5(name, source),
         "PurestEcho" => echo(name, source),
         "ADT" => doubling(name, source),
         "CStrip" => strip_shift(name, source),
@@ -176,6 +178,46 @@ fn span(name: &str, source: &mut String, start: &str, end: &str, code: &str) -> 
     }
     source.replace_range(i..j + end.len(), code);
     Ok(())
+}
+
+fn tape5(name: &str, source: &mut String) -> io::Result<()> {
+    for ch in ["L", "R"] {
+        check_occurrences(name, source, &format!("e{ch}[hcount] = HeadBump{ch};"), 1)?;
+        replace(
+            name,
+            source,
+            &format!("d{ch}[count+2] * (offset-floor(offset))"),
+            1,
+            &format!("d{ch}[count+2] * (2.*(offset-floor(offset))*(1.-(offset-floor(offset))))"),
+        )?;
+    }
+    // Run three copies of the original circular delay independently.
+    // The Rust version factors out the feedback shared by lengths 0 and 1.
+    span(
+        name,
+        source,
+        "allpasstemp = hcount - 1;",
+        "HeadBumpR += (eR[hcount]);",
+        r"
+        static double linesL[3][3]{}, linesR[3][3]{};
+        static int cursor[3]{};
+        static SettingFade mode;
+        mode.follow(maxdelay,getSampleRate());
+        double outL[3],outR[3];
+        for(int n=0;n<3;++n) {
+            int write=cursor[n], read=write>0?write-1:n;
+            linesL[n][write]=HeadBumpL-linesL[n][read]*fpOld;
+            linesR[n][write]=HeadBumpR-linesR[n][read]*fpOld;
+            outL[n]=linesL[n][write]+linesL[n][read];
+            outR[n]=linesR[n][write]+linesR[n][read];
+            cursor[n]=read;
+        }
+        HeadBumpL=outL[mode.a]*(1.-mode.mix)+outL[mode.b]*mode.mix;
+        HeadBumpR=outR[mode.a]*(1.-mode.mix)+outR[mode.b]*mode.mix;
+        inputSampleL*=fpOld;
+        inputSampleR*=fpOld;
+    ",
+    )
 }
 
 fn strip_shift(name: &str, source: &mut String) -> io::Result<()> {

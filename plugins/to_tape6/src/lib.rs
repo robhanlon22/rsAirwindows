@@ -12,7 +12,8 @@ use airwindows_dsp::{
     tape::{self, tone},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Clocked = airwindows_dsp::resample::Wet<State, 6, 5>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked,6>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
@@ -122,20 +123,20 @@ impl Kernel<6> for State {
         right: &mut [f64],
     ) {
         let &[input, soften, head, flutter, output, wet] = params;
-        let scale = math::scale(sample_rate);
+        debug_assert_eq!(sample_rate, 44_100.);
         let gain = 10.0_f64.powf((f64::from(input) - 0.5) * 24.0 / 20.0);
         // Attenuate before flutter. Apply positive drive only to the filtered signal.
         let trim = gain.min(1.0);
         let settings = Settings {
             gain: gain.max(1.0),
-            roll: (1.0 - f64::from(soften).powf(2.0) * 0.45) / scale,
+            roll: 1.0 - f64::from(soften).powf(2.0) * 0.45,
             depth: f64::from(head) * 0.25 * gain,
-            damping: 0.12 / scale,
-            resonance: Coefficients::tune::<Bandpass>(0.007 / scale, 0.0009),
-            signal: Coefficients::tune::<Bandpass>(0.032 / scale, 0.0007),
+            damping: 0.12,
+            resonance: Coefficients::tune::<Bandpass>(0.007, 0.0009),
+            signal: Coefficients::tune::<Bandpass>(0.032, 0.0007),
             output: 10.0_f64.powf((f64::from(output) - 0.5) * 24.0 / 20.0),
         };
-        let motion = tape::LinkedSettings::new(flutter, scale);
+        let motion = tape::LinkedSettings::new(flutter, 1.);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let input = self
