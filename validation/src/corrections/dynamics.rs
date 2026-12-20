@@ -13,7 +13,9 @@ pub(super) fn applies(name: &str) -> bool {
             | "Pressure5"
             | "VariMu"
             | "Thunder"
+            | "Overheads"
             | "Pop"
+            | "Pop2"
             | "PurestSquish"
             | "BlockParty"
             | "Dynamics2"
@@ -65,7 +67,8 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "Pressure4" | "Pressure4Mono" | "Pressure5" | "Thunder" => {
             pressure(name, source, &[""], "AB")
         }
-        "VariMu" | "Pop" => pressure(name, source, &["L", "R"], "AB"),
+        "Overheads" => overheads(source),
+        "VariMu" | "Pop" | "Pop2" => pressure(name, source, &["L", "R"], "AB"),
         "PurestSquish" | "BlockParty" => pressure(name, source, &["L", "R"], "ABCDE"),
         "Dynamics" | "DynamicsMono" | "CStrip" | "PointyGuitar" | "PunchyGuitar" => {
             let channels: &[&str] = if name == "DynamicsMono" {
@@ -544,22 +547,192 @@ fn recover(
 }
 
 fn pressure(name: &str, source: &mut String, channels: &[&str], banks: &str) -> io::Result<()> {
+    let moving = matches!(name, "PurestSquish" | "BlockParty");
+    let pop2 = name == "Pop2";
+    let scale = if name == "VariMu" {
+        "(overallscale*0.5)"
+    } else {
+        "overallscale"
+    };
+    if moving {
+        for ch in channels {
+            replace(
+                name,
+                source,
+                &format!("release{ch} /= overallscale;"),
+                1,
+                "",
+            )?;
+        }
+        if name == "BlockParty" {
+            replace(
+                name,
+                source,
+                "if (overallscale > 0.0) voicing /= overallscale;",
+                1,
+                "",
+            )?;
+        } else {
+            replace(
+                name,
+                source,
+                "pow(B,4)/overallscale",
+                1,
+                "1.-pow(1.-pow(B,4),1./overallscale)",
+            )?;
+        }
+    } else if pop2 {
+        replace(name, source, ")*overallscale;", 2, ");")?;
+    } else {
+        let normalized = if name == "VariMu" {
+            "release /= 2.;"
+        } else {
+            ""
+        };
+        replace(name, source, "release /= overallscale;", 1, normalized)?;
+        if name == "Pressure5" {
+            replace(name, source, "fastest /= overallscale;", 1, "")?;
+        }
+    }
     for ch in channels {
         for bank in banks.chars() {
             let speed = format!("muSpeed{bank}{ch}");
             let step = format!("muNewSpeed{ch} / {speed}");
-            let mut upper = format!("({speed}+10000.)");
-            if !matches!(name, "PurestSquish" | "BlockParty") {
-                upper = format!("fmin({upper},fmax(10000.,40.*release+fastest))");
+            for (expression, count) in [
+                (format!("sqrt(fabs({speed}))"), 1),
+                (format!("({speed} * {speed})"), 2),
+            ] {
+                replace(
+                    name,
+                    source,
+                    &expression,
+                    count,
+                    &format!("detectorDuration({expression},{scale})"),
+                )?;
+            }
+            let mut next = if pop2 {
+                step.clone()
+            } else {
+                format!("fmax(1.,fmin({step},{speed}+10000.))")
+            };
+            next = format!("detectorStep({speed},{next},{scale})");
+            if !moving && !pop2 {
+                next = format!("fmin({next},40.*release+fastest)");
             }
             replace(
                 name,
                 source,
                 &format!("{speed} = {step};"),
-                1,
-                &format!("{speed} = fmax(1.,fmin({step},{upper}));"),
+                if pop2 { 2 } else { 1 },
+                &format!("{speed} = {next};"),
             )?;
+        }
+        if matches!(name, "Pop" | "VariMu") {
+            let first = if name == "Pop" {
+                format!("double lowestSample{ch} = inputSample{ch};")
+            } else {
+                format!("if (fabs(inputSample{ch}) > fabs(previous{ch}))")
+            };
+            let mut window = format!(
+                "static TimedHistory recent{ch}; recent{ch}.data.push_back(inputSample{ch});
+                previous{ch}=recent{ch}.read({scale});"
+            );
+            if name == "Pop" {
+                for n in 2..=5 {
+                    write!(window, "previous{n}{ch}=recent{ch}.read({n}*{scale});")
+                        .expect("write into string");
+                }
+                replace(
+                    name,
+                    source,
+                    &format!("d{ch}[delay] * (1.0-thicken{ch})"),
+                    1,
+                    &format!("history{ch}.push(inputSample{ch},1450.*{scale}) * (1.0-thicken{ch})"),
+                )?;
+                replace(
+                    name,
+                    source,
+                    &format!("d{ch}[delay] = inputSample{ch};"),
+                    1,
+                    &format!("static TimedHistory history{ch};"),
+                )?;
+                let assign = format!("thicken{ch} = (1.0-wet)+(wet*thicken{ch});");
+                replace(name,source,&assign,1,
+                    &format!("{assign} static std::vector<double> punch{ch}(5,1.);
+                         punch{ch}.push_back(thicken{ch});
+                         const double lag{ch}={scale}-1.; const auto i{ch}=punch{ch}.size()-1-int(lag{ch});
+                         const double frac{ch}=lag{ch}-int(lag{ch});
+                         thicken{ch}=punch{ch}[i{ch}]*(1.-frac{ch})+punch{ch}[i{ch}-1]*frac{ch};"))?;
+            }
+            replace(name, source, &first, 1, &format!("{window}{first}"))?;
         }
     }
     Ok(())
+}
+
+fn overheads(source: &mut String) -> io::Result<()> {
+    let name = "Overheads";
+    replace(name, source, "16.0 * overallscale", 1, "16.0")?;
+    replace(name,source,"double inputSampleR = *in2;",1,
+        "double inputSampleR = *in2;
+         static unsigned quiet = 0; static bool silent = true;
+         static GainRamp amount,blend;
+         double drive=amount.follow(ovhTrim,int(0.002*getSampleRate()));
+         double mix=blend.follow(wet,int(0.002*getSampleRate()));
+         double ovhTrim=drive,wet=mix;
+         silent &= fmax(fabs(inputSampleL),fabs(inputSampleR)) < std::numeric_limits<float>::epsilon();")?;
+    replace(
+        name,
+        source,
+        "ovhCount--;",
+        1,
+        "static AnalysisClock clock;
+         static SettingFade sharp;
+         static bool started=false;
+         if (!started) { clock.push(1.); clock.push(1.); started=true; }
+         double analysisL=drySampleL, analysisR=drySampleR;
+         if (clock.tick(analysisL,analysisR,getSampleRate())) {
+             quiet = silent ? std::min(quiet+1,2049u) : 0; silent=true;
+             sharp.follow(offset,44100.);
+             ovhCount--;",
+    )?;
+    for ch in ["L", "R"] {
+        let tap = |offset: &str| {
+            format!("ovh{ch}[(ovhCount+{offset})-(((ovhCount+{offset}) > 128)?129:0)]")
+        };
+        replace(
+            name,
+            source,
+            &format!("ovh{ch}[ovhCount] = inputSample{ch};"),
+            1,
+            &format!("ovh{ch}[ovhCount] = analysis{ch};"),
+        )?;
+        replace(
+            name,
+            source,
+            &format!("inputSample{ch} - {}", tap("offset")),
+            1,
+            &format!(
+                "analysis{ch}*ovhTrim - ({}*(1.-sharp.mix)+{}*sharp.mix)*ovhTrim",
+                tap("sharp.a"),
+                tap("sharp.b")
+            ),
+        )?;
+    }
+    replace(name,source,"double ovhClamp = sin(",1,
+        "if (ovhTrim==1. || quiet>2048) {
+             double difference=ovhGain-1.;
+             ovhGain=fabs(difference)<1.e-12 ? 1. : 1.+difference*(ovhTrim==1. ? 47./48. : 127./128.);
+         } else { double ovhClamp = sin(")?;
+    replace(
+        name,
+        source,
+        "inputSampleL *= ovhGain; inputSampleR *= ovhGain;",
+        1,
+        "    }
+             clock.push(ovhGain*ovhGain);
+         }
+         const double linkedGain=sqrt(fmax(0.,clock.output()));
+         inputSampleL*=linkedGain; inputSampleR*=linkedGain;",
+    )
 }

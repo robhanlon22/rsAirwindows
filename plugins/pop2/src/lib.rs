@@ -40,8 +40,8 @@ impl Kernel<5> for State {
         let [amount, attack, release, drive, wet] = params.map(f64::from);
         let scale = math::scale(sample_rate);
         let threshold = 1.0 - (1.0 - (1.0 - amount).powf(2.0)) * 0.9;
-        let attack = (attack.powf(4.0) * 100000.0 + 10.0) * scale;
-        let release = (release.powf(5.0) * 2000000.0 + 20.0) * scale;
+        let attack = attack.powf(4.0) * 100000.0 + 10.0;
+        let release = release.powf(5.0) * 2000000.0 + 20.0;
         let pre = 1.0 / threshold;
         let makeup = pre.sqrt() * drive;
         for (l, r) in left.iter_mut().zip(right) {
@@ -50,7 +50,7 @@ impl Kernel<5> for State {
             self.active ^= 1;
             let frame = std::array::from_fn(|i| {
                 let input = dry[i] * pre;
-                let gain = bank[i].track_pop2(input.abs(), threshold, attack, release);
+                let gain = bank[i].track_pop2_at(input.abs(), threshold, attack, release, scale);
                 self.clips[i].process(input * gain.powf(2.0) * makeup)
             });
             // Track the clipper's pending frame even at full wet.

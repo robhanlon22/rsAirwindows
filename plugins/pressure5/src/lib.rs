@@ -21,8 +21,7 @@ struct State {
 
 struct Settings {
     threshold: f64,
-    release: f64,
-    fastest: f64,
+    timing: pressure::Ballistics,
     character: f64,
     sensitivity: f64,
 }
@@ -30,7 +29,7 @@ struct Settings {
 impl State {
     fn gain(&mut self, [l, r]: [f64; 2], s: &Settings) -> f64 {
         let level = l.abs().max(r.abs());
-        let gain = self.detectors[self.active].track(level, s.threshold, s.release, s.fastest);
+        let gain = self.detectors[self.active].track_at(level, s.threshold, s.timing);
         self.active ^= 1;
         pressure::shape_gain(gain, (s.character + self.slew * s.sensitivity).sin())
     }
@@ -65,8 +64,7 @@ impl Kernel<6> for State {
         let release = (1.28 - speed).powf(5.0) * 32768.0;
         let settings = Settings {
             threshold,
-            release: release / scale,
-            fastest: release.sqrt() / scale,
+            timing: pressure::Ballistics::new(release, scale),
             character,
             sensitivity: -(paw_claw - 0.5) * 1.618033988749895,
         };

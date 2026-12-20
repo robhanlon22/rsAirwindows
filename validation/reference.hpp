@@ -148,6 +148,13 @@ struct TapFade : SettingFade {
 };
 
 // A moving target starts its next ramp at the last rendered value.
+inline double detectorStep(double old,double next,double scale) {
+    return scale==1. ? next : old+(next-old)/scale;
+}
+inline double detectorDuration(double frames,double scale) {
+    return (frames-0.5)*scale+0.5;
+}
+
 struct ControlRamp {
     double current = 0., target = 0., increment = 0.;
     int left = 0;

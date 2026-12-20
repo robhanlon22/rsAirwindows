@@ -42,18 +42,18 @@ impl FractionalTap {
 /// Keep one continuous input timeline per channel. At 192 kHz,
 /// 115 design lags plus interpolation support fit in 512 frames.
 #[derive(Debug)]
-pub struct TapHistory<const N: usize, const C: usize = 2> {
-    samples: [[f64; C]; 512],
+pub struct TapHistory<const N: usize, const C: usize = 2, const CAPACITY: usize = 512> {
+    samples: [[f64; C]; CAPACITY],
     position: usize,
     taps: [FractionalTap; N],
     scale: f64,
 }
 
-impl<const N: usize, const C: usize> Default for TapHistory<N, C> {
+impl<const N: usize, const C: usize, const CAPACITY: usize> Default for TapHistory<N, C, CAPACITY> {
     fn default() -> Self {
-        const { assert!(N > 0 && N <= 115 && C > 0) }
+        const { assert!(N > 0 && C > 0 && N * 192000 / 44100 + 2 < CAPACITY) }
         let mut state = Self {
-            samples: [[0.; C]; 512],
+            samples: [[0.; C]; CAPACITY],
             position: 0,
             taps: [FractionalTap::default(); N],
             scale: 0.,
@@ -63,7 +63,7 @@ impl<const N: usize, const C: usize> Default for TapHistory<N, C> {
     }
 }
 
-impl<const N: usize, const C: usize> TapHistory<N, C> {
+impl<const N: usize, const C: usize, const CAPACITY: usize> TapHistory<N, C, CAPACITY> {
     pub fn prepare(&mut self, scale: f64) {
         if self.scale != scale {
             self.scale = scale;
@@ -80,7 +80,7 @@ impl<const N: usize, const C: usize> TapHistory<N, C> {
 
     #[inline]
     pub fn push(&mut self, input: [f64; C]) {
-        self.position = (self.position + 511) % 512;
+        self.position = (self.position + CAPACITY - 1) % CAPACITY;
         self.samples[self.position] = input;
     }
 
@@ -88,7 +88,7 @@ impl<const N: usize, const C: usize> TapHistory<N, C> {
     #[inline]
     pub fn frames(&self) -> impl Iterator<Item = [f64; C]> + '_ {
         self.taps.iter().map(|tap| {
-            std::array::from_fn(|ch| tap.read(|i| self.samples[(self.position + i) % 512][ch]))
+            std::array::from_fn(|ch| tap.read(|i| self.samples[(self.position + i) % CAPACITY][ch]))
         })
     }
 }

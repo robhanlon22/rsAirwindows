@@ -846,3 +846,39 @@ fn driven_cutoff_sweeps_smooth_steps_between_submitted_values() {
         }
     }
 }
+
+#[test]
+fn overheads_measures_the_waveform_without_detecting_its_own_trim() {
+    let mut fx = load(find("Overheads"));
+    for hz in [44100., 48000., 96000., 192000.] {
+        for process in [Vst3::process, Vst3::process_f32] {
+            fx.reset();
+            process(
+                &mut fx,
+                hz,
+                &[0., 1., 1.],
+                &mut [0.125; 512],
+                &mut [-0.125; 512],
+            );
+            let (mut left, mut right) = ([0.125; 512], [-0.125; 512]);
+            process(&mut fx, hz, &[1., 1., 1.], &mut left, &mut right);
+            for (side, sign) in [(left, 1.), (right, -1.)] {
+                let mut previous = 0.125;
+                for value in side {
+                    let step = value * sign - previous;
+                    // Consecutive single-precision dither draws can
+                    // move in opposite directions as gain settles.
+                    assert!(
+                        (-2. * f64::from(f32::EPSILON)..0.01).contains(&step),
+                        "{hz} Hz, {step}"
+                    );
+                    previous = value * sign;
+                }
+                assert!((previous - 0.5).abs() < 1e-7);
+            }
+        }
+    }
+    // The periodic detector has sharp peaks at static settings too.
+    // The original automation produced a 0.425 step on this passage.
+    repeated_sweep("Overheads", &[0], &[0., 0.5, 1.], 0.065, 48000.);
+}

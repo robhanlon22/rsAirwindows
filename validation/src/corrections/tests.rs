@@ -814,6 +814,23 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
             .map(|&(marker, _)| marker)
             .collect::<Vec<_>>()
             .join("\n");
+        if name == "Pop2" {
+            use std::fmt::Write as _;
+            method.push_str("attack=()*overallscale; release=()*overallscale;");
+            for ch in ["L", "R"] {
+                for bank in ["A", "B"] {
+                    let speed = format!("muSpeed{bank}{ch}");
+                    writeln!(
+                        method,
+                        "sqrt(fabs({speed})) ({speed} * {speed}) ({speed} * {speed})"
+                    )
+                    .unwrap();
+                    for _ in 0..2 {
+                        writeln!(method, "{speed} = muNewSpeed{ch} / {speed};").unwrap();
+                    }
+                }
+            }
+        }
         if name == "NonlinearSpace" {
             add_nonlinear_space_markers(&mut method);
             for marker in ["treZ--", "allpasstemp", "dpreL[onepre]", "rowpassSampleG ="] {

@@ -64,7 +64,7 @@ impl Kernel<4> for State {
         let scale = math::scale(sample_rate);
         let threshold = squish::threshold(amount);
         let bass_amount = f64::from(bass).powf(4.0);
-        let cutoff = bass_amount / scale;
+        let cutoff = 1. - (1. - bass_amount).powf(1. / scale);
         // A coefficient of 1/2,048 at 44.1 kHz puts the two detector
         // corners at about 1.7 and 1.1 Hz. Keep higher settings intact.
         let (cutoff, weight) = if 1.0 - cutoff == 1.0 {

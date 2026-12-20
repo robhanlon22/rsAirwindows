@@ -1138,3 +1138,21 @@ fn bass_and_texture_keep_full_bandwidth_on_the_direct_signal() {
         }
     }
 }
+
+#[test]
+fn variable_speed_detectors_preserve_their_working_levels() {
+    for (name, db, tolerance) in [
+        ("Pressure4", 2.1837, 0.05),
+        ("Pressure4Mono", 2.1257, 0.11),
+        ("Pressure5", 10.4103, 0.22),
+        ("VariMu", 2.2471, 0.15),
+        ("Pop", -2.0087, 0.66),
+        ("Pop2", 3.2698, 0.08),
+        ("Thunder", 0.7834, 0.28),
+        ("PurestSquish", 1.908, 0.80),
+        ("BlockParty", 6.8613, 0.56),
+        ("Overheads", -12.4101, 0.28),
+    ] {
+        check_response(name, &rate_controls(name), db, tolerance);
+    }
+}

@@ -345,23 +345,6 @@ fn reconstruction(name: &str) -> &'static [Edit] {
 
 fn envelopes(name: &str) -> &'static [Edit] {
     match name {
-        "Overheads" => &[
-            (
-                "double inputSampleR = *in2;",
-                "double inputSampleR = *in2;
-             quiet = fmax(fabs(inputSampleL), fabs(inputSampleR)) < std::numeric_limits<float>::epsilon() ?
-                     std::min(quiet + 1, 2049u) : 0;",
-            ),
-            (
-                "double ovhClamp = sin(",
-                "if (ovhTrim == 1.0 || quiet > 2048) {
-                 double difference = ovhGain - 1.0;
-                 ovhGain = fabs(difference) < 1.0e-12 ? 1.0 : 1.0 + difference * (127.0 / 128.0);
-             } else {
-             double ovhClamp = sin(",
-            ),
-            ("inputSampleL *= ovhGain;", "} inputSampleL *= ovhGain;"),
-        ],
         "ConsoleX3Mono" => &[(
             "double ctrl = fmin(inputSampleL,sqrThresh*",
             "double ctrl = fmin(fabs(inputSampleL),sqrThresh*",

@@ -625,7 +625,6 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             "float lastSampleL[100];",
             "float lastSampleL[100]; unsigned idleL = 0, idleR = 0; float previousScale = 0.f;",
         )),
-        "Overheads" => Some(("double ovhGain;", "double ovhGain; unsigned quiet = 0;")),
         "PitchNasty" => Some((
             "int inCount;",
             "int inCount; uint64_t written[10002] = {}, clock = 0, valid = 0;",

@@ -223,7 +223,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Dynamics2 and Dynamics2Mono | Compare the input to a fixed gate threshold. Use a target of 3 at all rates and scale the attack coefficient. Keep the closing step at or above 0.00001 divided by the sample rate relative to 44.1 kHz. |
 | DeNoise | Restore each disabled band to at least unity before the gain is applied. Clear enabled gains below 1.18e−23. Keep the shared envelope updates across all nine passes. |
 | SoftGate and SoftGateMono | Let the output filter discharge as its coefficient approaches zero. Keep the original detector and mix. |
-| Pressure4, Pressure4Mono, Pressure5, VariMu, Pop, Thunder, BlockParty and PurestSquish | Keep each smoothing duration at least one sample. Limit its growth to 10,000 samples per update. For fixed thresholds, also bound it by the larger of 10,000 and 40 times the release factor plus its shortest duration. |
+| Pressure4, Pressure4Mono, Pressure5, VariMu, Pop, Thunder, BlockParty and PurestSquish | Keep the speed state in 44.1 kHz ticks. Bound its growth to 10,000 ticks per design update. Cap fixed detectors at the equilibrium for 40 times the release factor plus the shortest duration, even at the fastest settings. |
 | Dynamics3, Dynamics4 and their mono versions | Start the detector at unity so the first sample reaches the mix. |
 | Dynamics3, ConsoleX3 and their mono versions | Run the release with zero detector input while the compressor is bypassed, until the envelope and interpolation history have drained. Lower the input noise floor before inverse compression. |
 | Dynamics3Mono | Use the magnitude of the driven sample for the detector, preserving the signed sample in the signal path. |
@@ -298,7 +298,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | BiquadStack, Parametric, ConsoleXBuss, ConsoleXChannel, ConsoleXPre and Exciter | Carry both residuals through the new pole angle. Use each interpolated pair in BiquadStack and the block coefficients in the other effects. Keep the original input-dependent numerator and drive timing. |
 | ConsoleR and ConsoleRMono | Smooth the level numerator separately, then divide by the square root of the current frequency times Q. Account for the treble integrator's two half steps at lower rates. |
 | MidBump, ConsoleR and ConsoleRMono | Solve for each resonator's old pole angle and convert its delays to the new angle. Reduce the stored values, including the smoothing taps, when the tuning increases makeup gain. Use the actual smoothed controls in both ConsoleR versions. |
-| Overheads | Return the linked gain to unity when Compr reaches zero or after 2,048 frames with both inputs below one 24-bit step. Keep writing the detector delay. |
+| Overheads | Return the linked gain to unity when Compr reaches zero or after 2,048 detector updates with both inputs below one 24-bit step. Keep recording the input. Interpolate gain in the power domain. |
 | PitchNasty | Discard both interpolation taps and the direct tap independently when their samples are older than the longest grain. After a rate increase, only new writes can extend the available history. With feedback active, keep the dry noise guard out of the loop. |
 | Aura | When the feedback factor changes, reduce the stored velocity and correction taps by the absolute change. When raising feedback above 0.99, reduce motion further in proportion to the remaining damping. After 2,048 silent samples on one channel, cap its feedback at 0.99. |
 | SmoothEQ and SmoothEQ2 | Project both residuals of each crossover into the new pole coordinates before the first sample at the new cutoff. Apply the existing paired history bound after each channel update. |
@@ -473,6 +473,10 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | CStrip, PurestEcho, ADT | Index the original weighted taps in 44.1 kHz samples on a continuous stereo recording. Scale the ADT glide by elapsed time. Exercise both voices and all four echoes at eleven rates. |
 | Vibrato | Read the original curved tap at fractional ages on the same 44.1 kHz grid. Correct emphasis and the advances of both oscillators, including the fractional integral of the FM sweep. |
 | CStrip, PurestEcho, ADT, Vibrato | Overlap both read positions on a shared history. Keep small ADT moves gliding, and ramp the echo levels and Vibrato FM and mix settings independently. |
+| Pressure4, Pressure4Mono, Pressure5, VariMu, Pop, Pop2, Thunder, PurestSquish, BlockParty | Keep each speed in design updates and scale the attack and release averaging times independently. Advance the speed by the elapsed fraction of a design interval. Use the original BlockParty curve and preserve the PurestSquish bass decay per second. |
+| VariMu, Pop | Read the same detection window and the Pop delay at fractional host ages. Preserve one design sample of feedback delay including the host frame already elapsed. |
+| Overheads | Measure at 44.1 kHz and interpolate the linked gain in the power domain. Keep the audio at host rate. Count any active input in a detector period and release promptly at zero compression. |
+| Overheads | Compare both samples at the current trim. Ramp the actual gain and blend, and overlap both detector positions during Sharpness changes. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 

@@ -7,16 +7,62 @@ pub struct Envelope {
     gain: f64,
 }
 
+/// Keep the detector's speed in 44.1 kHz updates. The same state
+/// controls the square-root attack and the squared release. Scaling
+/// the state itself cannot give both the right duration.
+#[derive(Debug, Clone, Copy)]
+pub struct Ballistics {
+    release: f64,
+    fastest: f64,
+    scale: f64,
+}
+
+impl Ballistics {
+    pub fn new(release: f64, scale: f64) -> Self {
+        Self {
+            release,
+            fastest: release.sqrt(),
+            scale,
+        }
+    }
+}
+
+// Scale the midpoint time constant of a one-pole average while
+// retaining its exact update at the design rate.
+fn duration(frames: f64, scale: f64) -> f64 {
+    (frames - 0.5) * scale + 0.5
+}
+
+fn advance(before: f64, next: f64, scale: f64) -> f64 {
+    if scale == 1. {
+        next
+    } else {
+        before + (next - before) / scale
+    }
+}
+
 impl Envelope {
     const INITIAL_SPEED: f64 = 10000.;
 
     pub fn track(&mut self, power: f64, threshold: f64, release: f64, fastest: f64) -> f64 {
+        self.track_at(
+            power,
+            threshold,
+            Ballistics {
+                release,
+                fastest,
+                scale: 1.,
+            },
+        )
+    }
+
+    pub fn track_at(&mut self, power: f64, threshold: f64, timing: Ballistics) -> f64 {
         let target = (power > threshold).then(|| (threshold / power).max(threshold));
-        self.follow(power, target, release, fastest);
+        self.follow(power, target, timing);
         // With fixed controls this converges to power * release + fastest.
         // Allow twice full scale at Pressure's maximum 20x makeup. The
         // moving thresholds in BlockParty and PurestSquish use follow directly.
-        let longest = (40. * release + fastest).max(Self::INITIAL_SPEED);
+        let longest = 40. * timing.release + timing.fastest;
         self.speed = self.speed.min(longest);
         self.gain
     }
@@ -27,31 +73,34 @@ impl Envelope {
 
     /// A fixed detector and a moving limiter can request different attack
     /// targets for the same input level. Both release towards unity.
-    pub(super) fn follow(
-        &mut self,
-        power: f64,
-        target: Option<f64>,
-        release: f64,
-        fastest: f64,
-    ) -> f64 {
-        self.smooth(target);
+    pub(super) fn follow(&mut self, power: f64, target: Option<f64>, timing: Ballistics) -> f64 {
+        let Ballistics {
+            release,
+            fastest,
+            scale,
+        } = timing;
+        self.smooth(target, scale);
         let speed = self.speed;
         // At high sample rates and maximum Speed, the target can be below one
         // sample. Negative smoothing weights then amplify previous gain errors.
         let next = speed * (speed - 1.0) + power * release + fastest;
         // One peak can increase this duration by orders of magnitude.
         // The original release can only remove one frame per update.
-        self.speed = (next / speed).clamp(1., speed + Self::INITIAL_SPEED);
+        self.speed = advance(
+            speed,
+            (next / speed).clamp(1., speed + Self::INITIAL_SPEED),
+            scale,
+        );
         self.gain
     }
 
-    fn smooth(&mut self, target: Option<f64>) {
+    fn smooth(&mut self, target: Option<f64>, scale: f64) {
         let speed = self.speed;
         if let Some(target) = target {
-            let attack = speed.sqrt();
+            let attack = duration(speed.sqrt(), scale);
             self.gain = (self.gain * (attack - 1.0) + target) / attack;
         } else {
-            let release = speed * speed;
+            let release = duration(speed * speed, scale);
             self.gain = (self.gain * (release - 1.0) + 1.0) / release;
         }
     }
@@ -66,13 +115,24 @@ impl Envelope {
     /// Pop2 uses the release setting above threshold and caps the speed
     /// only on that branch. Quieter samples use the attack setting.
     pub fn track_pop2(&mut self, level: f64, threshold: f64, attack: f64, release: f64) -> f64 {
+        self.track_pop2_at(level, threshold, attack, release, 1.)
+    }
+
+    pub fn track_pop2_at(
+        &mut self,
+        level: f64,
+        threshold: f64,
+        attack: f64,
+        release: f64,
+        scale: f64,
+    ) -> f64 {
         let target = (level > threshold).then(|| (threshold / level).max(threshold));
-        self.smooth(target);
+        self.smooth(target, scale);
         let next = self.speed * (self.speed - 1.0);
         self.speed = if target.is_some() {
-            ((next + release) / self.speed).min(release * 4.0)
+            advance(self.speed, (next + release) / self.speed, scale).min(release * 4.)
         } else {
-            (next + attack) / self.speed
+            advance(self.speed, (next + attack) / self.speed, scale)
         };
         self.gain
     }
@@ -96,8 +156,7 @@ pub struct Pressure4 {
 pub struct PressureSettings {
     threshold: f64,
     makeup: f64,
-    release: f64,
-    fastest: f64,
+    timing: Ballistics,
     character: f64,
     output: f64,
 }
@@ -132,20 +191,19 @@ impl Dynamics<4> for Pressure4 {
         &[pressure, speed, character, output]: &[f32; 4],
     ) -> PressureSettings {
         let threshold = 1.0 - f64::from(pressure) * 0.95;
-        let release = (1.28 - f64::from(speed)).powf(5.0) * 32768.0 / crate::math::scale(rate);
+        let release = (1.28 - f64::from(speed)).powf(5.0) * 32768.0;
         let character = control::<N>(f64::from(character) * 2.0 - 1.0);
         PressureSettings {
             threshold,
             makeup: 1.0 / threshold,
-            release,
-            fastest: release.sqrt(),
+            timing: Ballistics::new(release, crate::math::scale(rate)),
             character,
             output: f64::from(output),
         }
     }
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &PressureSettings) -> [f64; N] {
         let driven = dry.map(|x| x * s.makeup);
-        let gain = self.detectors[self.lane].track(peak(driven), s.threshold, s.release, s.fastest);
+        let gain = self.detectors[self.lane].track_at(peak(driven), s.threshold, s.timing);
         // Only the original mono path alternates its two detectors.
         if N == 1 {
             self.lane ^= 1;
@@ -228,7 +286,32 @@ impl Dynamics<2> for Pressure6 {
 
 #[cfg(test)]
 mod tests {
-    use super::Envelope;
+    use super::{Ballistics, Envelope};
+
+    #[test]
+    fn one_speed_holds_both_attack_and_release_time() {
+        // This constant level and release put speed at equilibrium.
+        // Change only the threshold to test attack and release separately.
+        for scale in 1..=4 {
+            let timing = Ballistics::new(16., f64::from(scale));
+            let mut bank = Envelope {
+                gain: 1.,
+                speed: 16.,
+            };
+            for _ in 0..4 * scale {
+                bank.track_at(0.75, 0.375, timing);
+            }
+            let attack = 0.5 + 0.5 * 0.75_f64.powi(4);
+            assert!((bank.gain() - attack).abs() < 0.002);
+            let reduced = bank.gain();
+            for _ in 0..256 * scale {
+                bank.track_at(0.75, 1., timing);
+            }
+            let released = 1. - (1. - reduced) * (255_f64 / 256.).powi(256);
+            assert!((bank.gain() - released).abs() < 1e-6);
+            assert_eq!(bank.speed, 16.);
+        }
+    }
 
     #[test]
     fn one_peak_cannot_freeze_either_gain_detector() {

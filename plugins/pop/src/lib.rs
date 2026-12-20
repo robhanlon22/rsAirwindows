@@ -3,7 +3,12 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, delay::History, linked::pressure::Envelope, math, noise};
+use airwindows_dsp::{
+    Kernel, Precision,
+    delay::{FractionalTap, History, TapHistory},
+    linked::pressure::{Ballistics, Envelope},
+    math, noise,
+};
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 3>, metadata::METADATA);
 
@@ -12,50 +17,54 @@ const MAX_DELAY: usize = DELAY_AT_44100 * 192_000 / 44_100;
 
 struct Channel {
     detectors: [Envelope; 2],
-    history: [f64; 5],
+    history: TapHistory<5, 1, 32>,
     thicken: f64,
+    punch: [f64; 5],
 }
 impl Default for Channel {
     fn default() -> Self {
         Self {
             detectors: Default::default(),
-            history: [0.0; 5],
+            history: TapHistory::default(),
             thicken: 1.0,
+            punch: [1.; 5],
         }
     }
 }
 struct Settings {
     threshold: f64,
     makeup: f64,
-    release: f64,
-    fastest: f64,
+    timing: Ballistics,
+    age: f64,
     offset: f64,
     wet: f64,
 }
 impl Channel {
     fn quietest(&mut self, x: f64) -> f64 {
-        let mut lowest = if x.abs() > self.history[0].abs() {
-            self.history[0]
-        } else {
-            x
-        };
-        for (&sample, divisor) in self.history[1..].iter().zip([1.99, 1.98, 1.97, 1.96]) {
+        self.history.push([x]);
+        let mut history = self.history.frames();
+        let [last] = history.next().unwrap_or([x]);
+        let mut lowest = if x.abs() > last.abs() { last } else { x };
+        for ([sample], divisor) in history.zip([1.99, 1.98, 1.97, 1.96]) {
             if lowest.abs() > sample.abs() {
                 lowest = (lowest + sample) / divisor;
             }
         }
-        self.history.rotate_right(1);
-        self.history[0] = x;
         lowest.abs()
     }
     fn process(&mut self, dry: f64, delayed: f64, lane: usize, s: &Settings) -> f64 {
         let x = dry * self.thicken + delayed * (1.0 - self.thicken);
         let quiet = self.quietest(x);
-        let gain = self.detectors[lane].track(quiet, s.threshold, s.release, s.fastest);
+        let gain = self.detectors[lane].track_at(quiet, s.threshold, s.timing);
         let coefficient = s.offset + gain.powf(2.0);
         let driven = x * s.makeup;
         let punch = (0.95 - (driven * 0.08).abs()).max(0.65);
-        self.thicken = 1.0 - s.wet + s.wet * (coefficient / 5.0 + punch);
+        // Feedback already incurs one host frame. Delay only the remainder.
+        self.punch.copy_within(..4, 1);
+        self.punch[0] = 1.0 - s.wet + s.wet * (coefficient / 5.0 + punch);
+        let i = s.age as usize;
+        let f = s.age.fract();
+        self.thicken = self.punch[i] * (1. - f) + self.punch[i + 1] * f;
         saturate(driven * coefficient, coefficient)
     }
 }
@@ -74,7 +83,7 @@ struct State {
     noise: noise::Stereo,
     channels: [Channel; 2],
     lane: usize,
-    delay: History<[f64; 2], { MAX_DELAY + 1 }>,
+    delay: History<[f64; 2], { MAX_DELAY + 3 }>,
 }
 
 impl Kernel<3> for State {
@@ -97,25 +106,26 @@ impl Kernel<3> for State {
         let high_gain_offset = f64::powf(f64::from(control_intenst), 2.0) * 0.023;
         let threshold: f64 = 1.001 - (1.0 - f64::powf(1.0 - f64::from(control_intenst), 5.0));
         let mu_makeup_gain = f64::sqrt(1.0 / threshold);
-        let mut release = f64::from(control_intenst) * 100000.0 + 300000.0;
-        let delay = ((DELAY_AT_44100 as f64 * overallscale) as usize).min(MAX_DELAY);
-        release /= overallscale;
-        let fastest = f64::sqrt(release);
+        let release = f64::from(control_intenst) * 100000.0 + 300000.0;
+        let delay = FractionalTap::new(DELAY_AT_44100 as f64 * overallscale);
         let output = f64::from(control_output);
         let wet = f64::from(control_dry_wet);
 
+        for channel in &mut self.channels {
+            channel.history.prepare(overallscale);
+        }
         let settings = Settings {
             threshold,
+            age: overallscale - 1.,
             makeup: mu_makeup_gain,
-            release,
-            fastest,
+            timing: Ballistics::new(release, overallscale),
             offset: high_gain_offset,
             wet,
         };
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             self.delay.push(dry);
-            let delayed = self.delay.at(delay);
+            let delayed: [f64; 2] = std::array::from_fn(|ch| delay.read(|i| self.delay.at(i)[ch]));
             let frame = std::array::from_fn(|i| {
                 self.channels[i].process(dry[i], delayed[i], self.lane, &settings) * output
             });

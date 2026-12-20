@@ -206,7 +206,10 @@ fn continuous_automation_preserves_the_processors_float32_values() {
 #[test]
 fn readouts_match_the_signal_path() {
     for (name, i, x, value, unit) in [
-        ("ADT", 1, 0.5, "299.375", "samples"),
+        ("ADT", 1, 0.5, "6.7885", "ms"),
+        ("ADT", 3, 1.0, "108.6168", "ms"),
+        ("CStrip", 10, 1.0, "15.873", "ms"),
+        ("PurestEcho", 0, 1.0, "740.7778", "ms"),
         ("ADT", 5, 1.0, "100", "%"),
         ("BitGlitter", 0, 1.0, "25.7143", "dB"),
         // The subtraction still rounds to -16 in processor precision.

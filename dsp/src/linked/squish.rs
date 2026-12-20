@@ -1,7 +1,7 @@
 //! BlockParty and PurestSquish combine one detector on a three-sample
 //! cycle with one on a two-sample cycle. The previous combined gain
 //! steers both the release time and the next pair of corrections.
-use super::pressure::Envelope;
+use super::pressure::{Ballistics, Envelope};
 
 pub fn threshold(amount: f32) -> f64 {
     1.01 - (1.0 - (1.0 - f64::from(amount) * 0.5).powf(4.0))
@@ -58,15 +58,14 @@ impl Compressor {
         scale: f64,
         mut detect: impl FnMut(usize) -> (f64, Option<f64>),
     ) -> f64 {
-        let release = self.gain.combined * 32768.0 / scale;
-        let fastest = release.sqrt();
+        let timing = Ballistics::new(self.gain.combined * 32768., scale);
         let primary = self.phase % 3;
         let secondary = self.phase % 2;
         self.phase = (self.phase + 1) % 6;
         let (level, target) = detect(primary);
-        let a = self.primary[primary].follow(level, target, release, fastest);
+        let a = self.primary[primary].follow(level, target, timing);
         let (level, target) = detect(secondary + 3);
-        let b = self.secondary[secondary].follow(level, target, release, fastest);
+        let b = self.secondary[secondary].follow(level, target, timing);
         self.gain.combine(a, b, self.secondary[1].gain())
     }
 }

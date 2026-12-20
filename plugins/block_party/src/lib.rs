@@ -63,7 +63,7 @@ impl Kernel<2> for State {
         let &[pound, wet] = params;
         let scale = math::scale(sample_rate);
         let target = squish::threshold(pound);
-        let voicing = (0.6180339887498949 / scale).clamp(0.0, 1.0);
+        let voicing = 0.6180339887498949;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let frame =
