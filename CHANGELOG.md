@@ -4,7 +4,7 @@
 
 - On macOS, different AU, CLAP and VST3 plug-ins in the same process can now share identical sample-rate conversion filters. Each plug-in still works on its own. Closing the first instance leaves the filters available to the remaining instances.
 - Reduced the cost of rate conversion and fast automation, especially on the ConsoleX and ConsoleH strips, short averaging filters and groove wear effects. Control ramps still advance at the original resolution.
-- Guitar stages, cabinets, EQs and modulation effects can process adjacent samples together. Stereo convolution uses a single copy of the audio history. ADClip8 and ADClip9 spend less time on intermediate clipping stages.
+- Guitar stages, cabinets, EQs and modulation effects can process adjacent samples together. Stereo convolution uses a single copy of the audio history. ADClip7, ADClip8 and ADClip9 share more work across interpolation phases or skip intermediate outputs that cannot be heard.
 - Mono editions hosted in stereo share control and conversion work while keeping independent channel dynamics. PrimeFIR, Silken and the shared wet and mix paths reserve shorter histories where the project rate allows.
 
 ## 0.3.0
