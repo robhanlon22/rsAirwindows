@@ -87,7 +87,7 @@
   "Cider": "Colors tracks with MCI-inspired preamp saturation and level-sensitive filtering.",
   "ClearCoat": "Selects bright, short spaces that add reflections separately to each channel.",
   "ClipOnly": "Takes the brittle edge off clipped peaks with a fixed one-sample lookahead.",
-  "ClipOnly2": "Rounds the edges of clipped peaks with one sample of lookahead.",
+  "ClipOnly2": "Rounds clipped peaks with about 23 microseconds of lookahead.",
   "ClipOnly3": "Varies the rounding of clipped peaks and lowers the ceiling on rapid transitions.",
   "ClipOnly3Mod": "Rounds consecutive clipped peaks separately and can lower the ceiling on sharp attacks.",
   "ClipSoftly": "Rounds peaks progressively with a soft knee and no controls to set.",

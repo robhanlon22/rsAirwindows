@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, clip, filters::sections::IsolatorBank, math, noise, ramp};
+use airwindows_dsp::{Kernel, Precision, clip, filters::sections::IsolatorBank, noise, ramp};
 
 airwindows_dsp::plugin!(
     stereo,
@@ -25,7 +25,7 @@ impl Kernel<2> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _sample_rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
@@ -33,8 +33,10 @@ impl Kernel<2> for State {
         let [iso, q] = params.map(f64::from);
         let lower = ((iso * 2.0 - 1.0) * (1.0 - q) + iso * q).max(0.0);
         let upper = (iso * 2.0 * (1.0 - q) + iso * q).min(1.0);
-        let exponent = 2.0 * math::scale(sample_rate).sqrt();
-        let cutoff = |position: f64| (position.powf(exponent) * 0.4999).max(0.00025);
+        // Lookahead always feeds the bank at 44.1 kHz. The exponent is
+        // exactly two. A runtime pow and its optimized square can round
+        // differently, particularly after blending the two controls.
+        let cutoff = |position: f64| (position * position * 0.4999).max(0.00025);
         let lower = cutoff(lower);
         if let Some(old) = self.previous.replace(lower)
             && old > lower
