@@ -29,35 +29,39 @@ fn galactic_vibe_returns_the_impulse_at_frame_two_after_phase_wrap() {
 fn doublelay_returns_one_echo_per_channel_at_the_requested_time() {
     let desc = find("Doublelay");
     for single in [false, true] {
-        for (rate, period, taps) in [
-            (44_100., 1, [5_512, 11_024]),
-            (96_000., 2, [5_999, 11_999]),
-            (132_300., 3, [5_512, 11_024]),
-            (192_000., 4, [5_999, 11_999]),
+        for rate in [
+            44_100., 48_000., 88_199., 88_200., 96_000., 132_300., 192_000.,
         ] {
-            // Align the impulse with the internal clock. At higher rates the host
-            // interpolator reaches each new endpoint one tick later.
-            let mut left = vec![0.; 15_000 * period];
-            left[period - 1] = 0.25;
-            let mut right = left.clone();
-            render_in_blocks(
-                desc,
-                &[0.5, 0.125, 0.25, 0., 1.],
-                single,
-                rate,
-                127,
-                &mut left,
-                &mut right,
-            );
-            for (out, tap) in [&left, &right].into_iter().zip(taps) {
-                let expected = (tap + 2 + usize::from(period > 1)) * period - 1;
-                assert!(out[..=expected - period].iter().all(|x| x.abs() < 1e-4));
-                assert!(out[expected].abs() > 0.2);
-                assert!(
-                    out[expected + 1800 * period..]
-                        .iter()
-                        .all(|x| x.abs() < 0.005)
+            // Cover every input phase of the old clock, including a
+            // transient just before and just after a block boundary.
+            for origin in 125..129 {
+                let mut left = vec![0.; (rate * 0.32) as usize];
+                left[origin] = 0.25;
+                let mut right = left.clone();
+                render_in_blocks(
+                    desc,
+                    &[0.5, 0.125, 0.25, 0., 1.],
+                    single,
+                    rate,
+                    127,
+                    &mut left,
+                    &mut right,
                 );
+                for (out, time) in [(&left, 0.125), (&right, 0.25)] {
+                    let expected = origin + (time * rate) as usize;
+                    let radius = (rate * 0.00004).ceil() as usize;
+                    assert!(out[..expected - radius].iter().all(|x| x.abs() < 1e-4));
+                    let peak = out[expected - radius..=expected + radius]
+                        .iter()
+                        .map(|x| x.abs())
+                        .fold(0., f64::max);
+                    assert!(peak > 0.15, "{rate} Hz phase {origin}, peak {peak}");
+                    assert!(
+                        out[expected + (rate * 0.04) as usize..]
+                            .iter()
+                            .all(|x| x.abs() < 0.005)
+                    );
+                }
             }
         }
     }

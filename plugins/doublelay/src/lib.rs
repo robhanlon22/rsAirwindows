@@ -5,21 +5,41 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, clip,
-    delay::{History, modulation::Emphasis},
+    delay::{Recording, modulation::Emphasis},
     math, noise,
-    pitch::detune::{Voice, speeds},
-    resample,
+    pitch::detune::{Timing, Voice, speeds},
+    ramp::{Control, Crossfade},
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-const DELAY_FRAMES: usize = 48005;
+// One second at the highest supported host rate.
+const DELAY_FRAMES: usize = 192_000;
 
-type Delay = History<[f64; 2], DELAY_FRAMES>;
+#[derive(Debug, Default)]
+struct Delay {
+    history: Recording<[f64; 2], DELAY_FRAMES>,
+    heads: [Crossfade<usize>; 2],
+}
 
-fn delayed_pair(history: &mut Delay, input: [f64; 2], taps: [usize; 2]) -> [f64; 2] {
-    history.push(input);
-    std::array::from_fn(|i| history.at(taps[i])[i])
+impl Delay {
+    fn reset(&mut self) {
+        self.heads = Default::default();
+        self.history.reset();
+    }
+
+    fn process(&mut self, input: [f64; 2], taps: [usize; 2], rate: f64) -> [f64; 2] {
+        self.history.push(input);
+        std::array::from_fn(|ch| {
+            let (a, b, mix) = self.heads[ch].advance(taps[ch], rate);
+            let read = |d| self.history.at(d)[ch];
+            if a == b {
+                read(a)
+            } else {
+                read(a) * (1. - mix) + read(b) * mix
+            }
+        })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -47,7 +67,7 @@ struct State {
     voices: [Voice; 2],
     delay: Delay,
     feedback: Feedback,
-    interpolation: resample::Interpolator,
+    mix: Control,
     noise: noise::Stereo,
 }
 
@@ -59,7 +79,7 @@ impl Kernel<5> for State {
         }
         self.feedback = Feedback::default();
         self.emphasis = Emphasis::default();
-        self.interpolation = resample::Interpolator::default();
+        self.mix = Control::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -72,49 +92,48 @@ impl Kernel<5> for State {
         right: &mut [f64],
     ) {
         let &[detune, left_time, right_time, feedback, wet] = params;
-        let period = self.interpolation.configure(math::scale(rate));
-        // The original tap lengths use the internal rate rounded to f32.
-        let scale = (f64::from(rate as f32 / period as f32) / 48001.0).clamp(0.0, 0.99999);
-        let range = (48000.0 * scale) as usize as f32;
+        // At 44.1 kHz the longest tap is 44,099 frames and the
+        // unison voice supplies the last sample of the echo.
+        let range = (rate * (44099. / 44100.)).round() as f32;
         let taps = [left_time, right_time].map(|t| (t * range) as usize);
+        let timing = Timing::new(rate);
         let [speed_l, speed_r] = speeds(detune);
-        let dc_cut = std::f64::consts::TAU * 5.0 * f64::from(period) / rate;
+        let dc_cut = std::f64::consts::TAU * 5.0 / rate;
         let direct = f64::from(feedback) * 0.6180339887498949;
         let cross = f64::from(feedback) * (1.0 - 0.6180339887498949);
         let wet = f64::from(wet);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if self.interpolation.advance() {
-                let [a, b] = self.emphasis.process(dry);
-                let [fl, fr] = self.feedback.returns(dc_cut, direct, cross);
-                let input = [a + fl, b + fr];
-                let [a, b] = delayed_pair(&mut self.delay, input, taps);
-                self.feedback.previous = [
-                    self.voices[0].process(a, speed_l),
-                    self.voices[1].process(b, speed_r),
-                ];
-                self.interpolation.push(self.feedback.previous);
-            }
-            let frame = math::mix(dry, self.interpolation.frame(), wet);
+            let [a, b] = self.emphasis.process(dry);
+            let [fl, fr] = self.feedback.returns(dc_cut, direct, cross);
+            let input = [a + fl, b + fr];
+            let [a, b] = self.delay.process(input, taps, rate);
+            self.feedback.previous = [
+                self.voices[0].at_rate(a, speed_l, &timing),
+                self.voices[1].at_rate(b, speed_r, &timing),
+            ];
+            let frame = math::mix(dry, self.feedback.previous, self.mix.at_rate(wet, rate));
             [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{DELAY_FRAMES, Delay, delayed_pair};
-
-    #[test]
-    fn changing_taps_keeps_stereo_history_across_wrap() {
-        let mut delay = Delay::default();
-        for _ in 1..DELAY_FRAMES {
-            delayed_pair(&mut delay, [0.0; 2], [1, 1]);
-        }
-        assert_eq!(delayed_pair(&mut delay, [1., 2.], [0, 1]), [1., 0.]);
-        assert_eq!(delayed_pair(&mut delay, [3., 4.], [1, 0]), [1., 4.]);
-        assert_eq!(delayed_pair(&mut delay, [0., 0.], [1, 2]), [3., 2.]);
-        delay.reset();
-        assert_eq!(delayed_pair(&mut delay, [0., 0.], [1, 2]), [0., 0.]);
+#[test]
+fn changing_a_tap_keeps_the_other_channel_and_the_recent_lap() {
+    let mut delay = Delay::default();
+    for _ in 1..DELAY_FRAMES {
+        delay.process([0.; 2], [0, 1], 44100.);
+    }
+    assert_eq!(delay.process([1., 2.], [0, 1], 44100.), [1., 0.]);
+    let [l, r] = delay.process([3., 4.], [1, 1], 44100.);
+    assert!(l > 2.97 && l < 3.);
+    assert_eq!(r, 2.);
+    assert_eq!(delay.process([5., 6.], [0, 1], 44100.), [5., 4.]);
+    delay.reset();
+    for _ in 0..DELAY_FRAMES {
+        assert_eq!(
+            delay.process([0.; 2], [DELAY_FRAMES - 1, 2], 44100.),
+            [0.; 2]
+        );
     }
 }

@@ -106,6 +106,61 @@ fn detune(name: &str, source: &mut String) -> io::Result<()> {
         )?;
     }
     source.replace_range(start..stop, SPLICE);
+    host_voices(name, source)
+}
+
+// Keep the original eight heads and mirrored addressing. At host
+// rate the one-second delay and its splice buffers need more storage.
+fn host_voices(name: &str, source: &mut String) -> io::Result<()> {
+    replace(
+        name,
+        source,
+        "overallscale *= getSampleRate();",
+        1,
+        "overallscale = 1.;",
+    )?;
+    replace(
+        name,
+        source,
+        "int width = 2300;",
+        1,
+        "static double pL[20032]={},pR[20032]={};
+         int width = int(round(2300.*(getSampleRate()/44100.)));",
+    )?;
+    replace(
+        name,
+        source,
+        "double adjust = 1100;",
+        1,
+        "double adjust = round(1100.*(getSampleRate()/44100.));",
+    )?;
+    if name == "Doublelay" {
+        replace(
+            name,
+            source,
+            "if (dcount < 1 || dcount > 48005) dcount = 48005;",
+            1,
+            "static double dL[192001]={},dR[192001]={};
+            if (dcount < 1 || dcount > 192000) dcount = 192000;",
+        )?;
+        replace(
+            name,
+            source,
+            "(int)(48000.0*delayTrim)",
+            2,
+            "(int)round(getSampleRate()*(44099./44100.))",
+        )?;
+        for ch in ['L', 'R'] {
+            let read = format!(
+                "inputSample{ch} = d{ch}[count+delay{ch}-((count+delay{ch}>48005)?48005:0)];"
+            );
+            replace(name,source,&read,1,&format!("
+                static SettingFade tap{ch};
+                tap{ch}.follow(delay{ch},getSampleRate());
+                auto read{ch}=[&](int age) {{ return d{ch}[(count+age-1)%192000+1]; }};
+                inputSample{ch}=read{ch}(tap{ch}.a)*(1.-tap{ch}.mix)+read{ch}(tap{ch}.b)*tap{ch}.mix;"))?;
+        }
+    }
     Ok(())
 }
 
@@ -181,6 +236,21 @@ const SPLICE: &str = r"
                 }
                 if (tick == window*2) { head = next; tick = 0; }
                 else if (tick) ++tick;
+                static double lag[2][5]={}, state[2]={};
+                const double d = (getSampleRate()/44100.-1.)*1.0625;
+                const double f = d-floor(d);
+                for(int t=4;t>0;--t) lag[side][t]=lag[side][t-1];
+                lag[side][0]=y;
+                double delayed=lag[side][int(d)];
+                const double a=(1.-f)/(1.+f);
+                if (f<1./64.) {
+                    state[side]=0.;
+                    y=delayed*(1.-f)+lag[side][int(d)+1]*f;
+                } else {
+                    y=a*delayed + state[side];
+                    state[side]=delayed-a*y;
+                    if(fabs(state[side])<1.18e-23) state[side]=0.;
+                }
                 if (side) inputSampleR = y; else inputSampleL = y;
             }";
 

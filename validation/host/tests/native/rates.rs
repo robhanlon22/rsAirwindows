@@ -606,3 +606,39 @@ fn classic_rooms_keep_their_onset_predelay_and_passband() {
     }
     check_first_reflection("kChamberAR", &[1., 1., 0.5, 0., 1.], 1001.791);
 }
+
+#[test]
+fn doubler_timing_keeps_the_wet_voice_in_phase_at_unison() {
+    check_first_reflection("Doublelay", &[0.5, 1., 1., 0., 1.], 1000.);
+    for (name, p) in [
+        ("Doublelay", &[0.5, 0., 0., 0., 0.5][..]),
+        ("StereoDoubler", &[0.5, 0.5][..]),
+    ] {
+        check_response(name, p, -0.67, 0.03);
+        // A whole-sample error can carve a notch into a half-wet
+        // signal while a fully wet reading still looks correct.
+        let mut fx = load(find(name));
+        for rate in RATES {
+            for process in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                let hz = rate as f64;
+                let dry: Vec<_> = (0..rate / 5)
+                    .map(|i| 0.2 * (TAU * 5070. * i as f64 / hz).sin())
+                    .collect();
+                let mut l = dry.clone();
+                let mut r = l.clone();
+                for (a, b) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
+                    process(&mut fx, hz, p, a, b);
+                }
+                let start = rate / 10;
+                for ch in [l, r] {
+                    let change = level(&ch[start..]) - level(&dry[start..]);
+                    assert!(
+                        (change + 0.65).abs() < 0.015,
+                        "{name} {rate} Hz, {change} dB"
+                    );
+                }
+            }
+        }
+    }
+}

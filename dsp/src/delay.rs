@@ -4,7 +4,7 @@ mod history;
 pub mod modulation;
 pub mod transport;
 
-pub use history::History;
+pub use history::{History, Recording};
 
 use crate::{noise, ramp};
 

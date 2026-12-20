@@ -65,6 +65,9 @@ impl Mix {
             };
             replace(name, source, dither, 1, &format!("{mix}\n        {dither}"))?;
         }
+        if matches!(self, Self::Doubler) {
+            super::automation::smooth(name, source, "double drySampleL = inputSampleL;", &["wet"])?;
+        }
         Ok(())
     }
 }

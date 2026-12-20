@@ -282,7 +282,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | GalacticVibe, Galactic, Galactic3, MatrixVerb and Reverb | Round the modulation offset down before adding the write cursor. The interpolation weights still use the original fraction. |
 | ChorusEnsemble | Limit the four read heads to the most recent write when Range is short. |
 | BigAmp, MidAmp, FireAmp, LeadAmp and CrickBass | Use two fixed delays for each speaker tap, weighted by how often the original read each age. The 129-step cursor and 128-frame mirror used to repeat one sample and skip another. Keep the combo path in CrickBass unchanged. |
-| BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp, MidAmp, Doublelay and StereoDoubler | Interpolate only the effect return. Blend the input before the cabinet and apply Output to both branches. Add the dry contribution before final dither. |
+| BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp, MidAmp, Doublelay and StereoDoubler | Keep the final dry mix at host rate. For the amplifiers blend the input before the cabinet and apply Output to both branches. Add the dry contribution before final dither. |
 | BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp and MidAmp | On the dry branch entering the cabinet, ease magnitudes above 2 toward 2.5 before applying the Dry/Wet weights. Preserve the final dry contribution. |
 | BigAmp, MidAmp, LilAmp, CrickBass, GrindAmp and LeadAmp | Before the first ultrasonic filter, ease magnitudes above 8 toward 16. Where present, the dry branch bypasses this curve. |
 | BigAmp, MidAmp, LilAmp, CrickBass, GrindAmp, LeadAmp and FireAmp | Match the Rust ultrasonic bank. When a delay pair exceeds 64 in magnitude, rescale both values together on that channel, leaving the current output intact. |
@@ -424,6 +424,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | kAlienSpaceship, kCathedral5, kGuitarHall2, kStation, kWoodRoom | Read two positions from a continuous recording in each of the eighteen lines. Overlap the listener positions for two milliseconds and preserve each stereo tap order. |
 | kPlateA, kPlateB, kPlateC, kPlateD, kChamberAR, kCathedral, kCathedral2 | Feed the entire 44.1 kHz path with the area of every input phase. Include the detector, random modulation, output filtering and decoding before interpolation. Keep the wet and dry gains on the host clock. |
 | kPlateA, kPlateB, kPlateC, kPlateD | Blend two read positions in a continuous half-second history. On reset invalidate old positions using the write count. |
+| Doublelay, StereoDoubler | Scale the eight-head ring, search and fade lengths with sample rate. Run at host rate and compensate the 17/16-sample group delay of the emphasis and unison interpolation. Keep the extra fractional read linear near zero to avoid ringing. |
+| Doublelay | Keep a one-second stereo recording and overlap each channel’s old and new taps independently. Invalidate stored audio on reset without clearing the full recording. |
+| Doublelay, StereoDoubler | Keep the dry and wet signals running independently during a two-millisecond blend. Apply each gain to the corresponding host frame. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 
