@@ -34,11 +34,7 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "kPlate240" => Some(|source| plate_delays(source, "kPlate240")),
         "BrightAmbience" => Some(bright_ambience),
         "BrightAmbience2" => Some(bright_ambience2),
-        "Verbity" => Some(|source| {
-            tone_filters(source, "Verbity")?;
-            room_delays(source, "Verbity", 'L', "int(7607.0 * 1.87)")
-        }),
-        "Verbity2" => Some(|source| room_delays(source, "Verbity2", 'Y', "5003")),
+        "Verbity" => Some(|source| tone_filters(source, "Verbity")),
         "Galactic" => Some(|source| galactic_taps(source, "Galactic")),
         "Galactic3" => Some(|source| galactic_taps(source, "Galactic3")),
         "GalacticVibe" => Some(|source| fractional_taps(source, "GalacticVibe", "M")),
@@ -54,8 +50,7 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
                 "highpass",
                 ["iirCL", "iirCR"].into_iter().map(String::from),
             )?;
-            tone_filters(source, "Chamber")?;
-            room_delays(source, "Chamber", 'L', "19900")
+            tone_filters(source, "Chamber")
         }),
         "FastDistance" => Some(|source| distance_steps(source, "FastDistance")),
         "FastDistance2" => Some(|source| distance(source, "FastDistance2", ['l', 'r'])),

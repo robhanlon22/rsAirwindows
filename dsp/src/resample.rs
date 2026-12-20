@@ -91,6 +91,21 @@ impl WetClock {
         output
     }
 
+    /// Four-point reconstruction of a tank without a separate monitor
+    /// head. Preserve the original same-sample path at the design rate.
+    pub fn smooth(&self) -> [f64; 2] {
+        if self.rate <= Self::BASE && self.position == 0. {
+            return self.returns[0];
+        }
+        let x = self.position / self.rate;
+        let a = (1. - x) * (2. - x);
+        let b = (1. + x) * x;
+        std::array::from_fn(|i| {
+            a * (self.returns[2][i] * (1. + x) * 0.5 - self.returns[3][i] * x / 6.)
+                + b * (self.returns[1][i] * (2. - x) * 0.5 - self.returns[0][i] * (1. - x) / 6.)
+        })
+    }
+
     /// Interpolate after the tick. At the tuning rate use the original
     /// same-frame signal, with no interpolation or additional latency.
     #[inline]

@@ -328,3 +328,47 @@ fn chorus_modulation_agrees_at_common_wall_clock_positions() {
         }
     }
 }
+
+fn check_first_reflection(name: &str, params: &[f32], expected_ms: f64) {
+    let mut fx = load(find(name));
+    for rate in RATES
+        .into_iter()
+        .chain([88199, 95999, 132299, 132300, 176399, 191999])
+    {
+        let hz = rate as f64;
+        let origin = rate / 100;
+        for process in [Vst3::process, Vst3::process_f32] {
+            fx.reset();
+            let mut left = vec![0.; origin + ((expected_ms + 0.5) * hz / 1000.).ceil() as usize];
+            let mut right = left.clone();
+            left[origin] = 0.5;
+            right[origin] = 0.25;
+            for (l, r) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
+                process(&mut fx, hz, params, l, r);
+            }
+            let first = left[origin..]
+                .iter()
+                .position(|x| x.abs() > 1e-5)
+                .unwrap_or_else(|| panic!("{name}, lost transient at {rate} Hz"));
+            let time = first as f64 * 1000. / hz;
+            assert!(
+                (time - expected_ms).abs() < 0.1,
+                "{name}, first return at {time} ms at {rate} Hz"
+            );
+        }
+    }
+}
+
+#[test]
+fn changing_the_host_rate_by_one_hertz_cannot_resize_the_tank() {
+    for (name, ms) in [
+        ("Galactic", 104.104),
+        ("Galactic3", 205.397),
+        ("Verbity2", 17.551),
+    ] {
+        let controls: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+        check_first_reflection(name, &controls, ms);
+    }
+    check_first_reflection("Verbity", &[0., 0., 0., 1.], 238000. / 44100.);
+    check_first_reflection("Chamber", &[0., 0., 0., 0., 1.], 545000. / 44100.);
+}

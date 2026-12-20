@@ -209,6 +209,13 @@ impl WetDry {
     }
 
     #[inline]
+    #[must_use]
+    pub fn ramped(&self, controls: &mut crate::ramp::Controls<2>, rate: f64) -> Self {
+        let [wet, dry] = controls.follow([self.wet, self.dry], rate);
+        Self { wet, dry }
+    }
+
+    #[inline]
     pub fn mix(&self, wet: [f64; 2], dry: [f64; 2]) -> [f64; 2] {
         std::array::from_fn(|ch| wet[ch] * self.wet + dry[ch] * self.dry)
     }

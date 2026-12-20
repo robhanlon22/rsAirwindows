@@ -392,3 +392,65 @@ fn retuned_prime_taps_and_moving_heads_overlap() {
         compare(name, 1, 1, 1037, [0.98828125, 0.9873047], 0, 0.012);
     }
 }
+
+#[test]
+fn changing_size_preserves_the_in_flight_reflections() {
+    for (name, id, stride, frame, low) in [
+        ("Chamber", 0, 32, 3670, 4.376859e-1_f32),
+        ("Chamber2", 0, 1, 3946, 1.473625e-1),
+        ("Chamber2", 0, 32, 3968, 1.4893377e-1),
+        ("Chamber2", 2, 1, 2696, 6.3217616e-1),
+        ("Galactic3", 4, 32, 1891, 1.8154292e-1),
+        ("Verbity", 0, 1, 1537, 4.9927652e-1),
+        ("Verbity", 0, 32, 1540, 5.0033784e-1),
+    ] {
+        for lag in 0..=3 {
+            compare(name, id, stride, frame, [low, low.next_up()], lag, 0.012);
+        }
+    }
+}
+
+#[test]
+fn repeated_chamber_edits_cannot_splice_an_earlier_recording() {
+    // A long preroll removes the initial attack. A single sweep can
+    // finish before the read reaches a cut made on a previous lap.
+    let mut fx = load(find("Chamber2"));
+    let lead = 48000;
+    for process in [Vst3::process, Vst3::process_f32] {
+        for param in [0, 2] {
+            for stride in [1, 32] {
+                fx.reset();
+                let (mut left, mut right): (Vec<_>, Vec<_>) = (0..lead + 40960)
+                    .map(|i| <(f64, f64)>::from(input(i)))
+                    .unzip();
+                let mut p = [0.34, 0., 0.28, 1.];
+                p[param] = 0.;
+                for (l, r) in left[..lead]
+                    .chunks_mut(512)
+                    .zip(right[..lead].chunks_mut(512))
+                {
+                    process(&mut fx, 48000., &p, l, r);
+                }
+                for i in (0..40960).step_by(stride) {
+                    let k = i % 2048;
+                    p[param] = k.min(2048 - k) as f32 / 1024.;
+                    let j = lead + i;
+                    process(
+                        &mut fx,
+                        48000.,
+                        &p,
+                        &mut left[j..j + stride],
+                        &mut right[j..j + stride],
+                    );
+                }
+                for out in [left, right] {
+                    let step = out[lead..]
+                        .windows(2)
+                        .map(|w| (w[0] - w[1]).abs())
+                        .fold(0., f64::max);
+                    assert!(step < 0.02, "control {param}, stride {stride}, step {step}");
+                }
+            }
+        }
+    }
+}

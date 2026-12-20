@@ -6,6 +6,9 @@ use std::io;
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
         "MV" | "MV2" => mv(name, source),
+        "Chamber" | "Chamber2" | "Verbity" | "Verbity2" | "Galactic" | "Galactic3" => {
+            tank(name, source)
+        }
         "StarChild" | "StarChild2" => grain(name, source),
         "BrightAmbience2" | "BrightAmbience3" => ambience(name, source),
         _ => Ok(()),
@@ -291,5 +294,65 @@ fn grain(name: &str, source: &mut String) -> io::Result<()> {
         "
     );
     source.replace_range(begin..end, &next);
+    Ok(())
+}
+
+// Run the original loop, including its tone filters and modulation, at
+// its design rate. The original dry signal and dither run at host rate.
+fn tank(name: &str, source: &mut String) -> io::Result<()> {
+    let last = match name {
+        "Verbity2" => 'Y',
+        "Chamber2" => 'M',
+        _ => 'L',
+    };
+    for n in 'A'..=last {
+        let marker = format!("count{n}++; if (count{n} < 0 || count{n} > delay{n}) count{n} = 0;");
+        let recall = name == "Chamber2";
+        replace(
+            name,
+            source,
+            &marker,
+            1,
+            &format!(
+                "static RoomTape tape{n}; tape{n}.tick(count{n},delay{n},a{n}L,a{n}R,{recall});"
+            ),
+        )?;
+    }
+    replace(
+        name,
+        source,
+        "overallscale *= getSampleRate();",
+        1,
+        "overallscale = 1.;",
+    )?;
+    let begin = "double drySampleR = inputSampleR;";
+    let i = unique_offset(name, source, begin)? + begin.len();
+    let j = unique_offset(name, source, "if (wet < 1.0) {")?;
+    let body = &source[i..j];
+    let dry = if name.starts_with("Galactic") {
+        ""
+    } else {
+        "static ControlRamp direct;
+        double d=direct.follow(dry,span),dry=d;"
+    };
+    source.replace_range(
+        i..j,
+        &format!(
+            "static WetClock monitor;
+        static uint32_t randL=fpdL,randR=fpdR;
+        if (monitor.tick(inputSampleL,inputSampleR,getSampleRate())) {{
+            uint32_t &fpdL=randL,&fpdR=randR;
+            {body}
+            monitor.push(inputSampleL,inputSampleR);
+            for(auto s: {{&randL,&randR}}) {{ *s^=*s<<13; *s^=*s>>17; *s^=*s<<5; }}
+        }}
+        monitor.smooth(inputSampleL,inputSampleR);
+        static ControlRamp roomMix;
+        int span=int(getSampleRate()*0.002);
+        double w=roomMix.follow(wet,span),wet=w;
+        {dry}
+        "
+        ),
+    );
     Ok(())
 }

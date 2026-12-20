@@ -304,6 +304,17 @@ struct WetClock {
         }
         histL[0]=left; histR[0]=right;
     }
+    template<class T> void smooth(T& left, T& right) {
+        if (host == 44100. && phase == 0.) {
+            left=histL[0]; right=histR[0]; return;
+        }
+        const double x=phase/host;
+        auto point = [x](const double *s) {
+            return (1.-x)*(2.-x)*(s[2]*(1.+x)*0.5-s[3]*x/6.)
+                 + (1.+x)*x*(s[1]*(2.-x)*0.5-s[0]*(1.-x)/6.);
+        };
+        left = point(histL); right = point(histR);
+    }
     template<class T> void aligned(T& left, T& right) {
         if (host == 44100.) {
             left=histL[0]; right=histR[0]; return;
@@ -327,6 +338,50 @@ struct WetClock {
             left=histL[1]+(histL[0]-histL[1])*(phase/host);
             right=histR[1]+(histR[0]-histR[1])*(phase/host);
         }
+    }
+};
+
+// Use absolute write times in the oracle. In Chamber2 a change of lap
+// length can cause multiple jumps in the recording long after the edit.
+struct RoomTape {
+    using Frame = std::array<double,2>;
+    std::vector<Frame> data;
+    std::vector<int64_t> stamps;
+    Frame previous{},anchor{};
+    int pos=1;
+    int64_t now=0, prior=-1;
+    double weight=1.;
+    SettingFade fade;
+    template<class T,size_t N>
+    void tick(int& cursor, int delay,T (&left)[N],T (&right)[N],bool recall) {
+        if (data.empty()) {
+            data.resize(N);
+            if (recall) stamps.assign(N,-1);
+        }
+        data.at(pos)={left[cursor],right[cursor]};
+        Frame a,b;
+        double mix;
+        if (recall) {
+            stamps.at(pos)=now++;
+            pos=pos>=delay?0:pos+1;
+            auto next=stamps.at(pos);
+            if (next!=prior+1 && (prior!=-1 || next!=-1)) {
+                anchor=previous;
+                weight=0.;
+            }
+            prior=next;
+            weight=fmin(1.,weight+500./44100.);
+            a=anchor; b=data.at(pos); mix=weight;
+        } else {
+            fade.follow(delay,44100.);
+            a=data.at((pos+N-fade.a)%N);
+            b=data.at((pos+N-fade.b)%N);
+            pos=(pos+1)%N;
+            mix=fade.mix;
+        }
+        cursor=0;
+        left[0]=previous[0]=a[0]*(1.-mix)+b[0]*mix;
+        right[0]=previous[1]=a[1]*(1.-mix)+b[1]*mix;
     }
 };
 

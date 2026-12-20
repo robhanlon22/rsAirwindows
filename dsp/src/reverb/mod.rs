@@ -9,6 +9,8 @@ pub mod four;
 pub mod galactic;
 pub mod hall;
 mod history;
+mod retime;
+pub use retime::RoomTap;
 pub mod infinity;
 pub mod matrix;
 pub mod modulated;
