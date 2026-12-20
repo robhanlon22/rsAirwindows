@@ -89,6 +89,29 @@ impl FractionalTap {
         self.whole - 1..self.whole + 3
     }
 
+    /// Apply the same interpolation at consecutive frames. Each frame
+    /// after the first reuses the previous three overlapping reads.
+    #[inline]
+    pub(crate) fn consecutive<const N: usize>(
+        &self,
+        at: impl Fn(usize, usize) -> [f64; 2],
+    ) -> [[f64; 2]; N] {
+        let i = self.whole;
+        let [a, b, c, d] = self.weights;
+        if c == 0. && b == 1. {
+            return std::array::from_fn(|k| at(i, k));
+        }
+        let mut y = at(i, 0);
+        let mut z = at(i + 1, 0);
+        let mut w = at(i + 2, 0);
+        std::array::from_fn(|k| {
+            let x = at(i - 1, k);
+            let out = std::array::from_fn(|ch| x[ch] * a + y[ch] * b + z[ch] * c + w[ch] * d);
+            (y, z, w) = (x, y, z);
+            out
+        })
+    }
+
     #[inline]
     pub fn read(&self, at: impl Fn(usize) -> f64) -> f64 {
         let i = self.whole;

@@ -199,7 +199,7 @@ impl Window {
     }
 }
 
-pub type Parallel<T> = Bridge<T, 44100>;
+pub type Parallel<T> = Bridge<T, 44100, 64>;
 
 /// Size storage for the two complete interpolation windows.
 /// Unprepared processors keep the original extent for live rate changes.
@@ -264,13 +264,15 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         Self::fixed(false, clock)
     }
     pub(super) fn fixed(high_gain: bool, clock: crate::Preparation) -> Self {
-        // The return window spans 2 × 24 design periods at or below
-        // the host clock. Only the 192 kHz path needs a 256-frame ring.
+        // At 44.1 kHz the longer window spans 56 ticks. Four host
+        // frames add at most three earlier ticks to a grouped return.
+        // Higher design clocks may require 128 or 256 ticks instead.
         const {
             assert!(WET.is_power_of_two());
             assert!(DRY == HOST || DRY == 0);
             assert!((DRIVEN_RADIUS * 192000).div_ceil(44100) + 2 <= HOST / 2);
-            assert!(WET >= (2 * RADIUS * HZ).div_ceil(44100) + 2);
+            assert!(WET >= ((2 * RADIUS + 3) * HZ).div_ceil(44100) + 2);
+            assert!(2 * DRIVEN_RADIUS + 3 + 2 <= 64);
         }
         // A tick selects the control at the window center or the
         // preceding frame. Include the control written this instant.
@@ -979,21 +981,59 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         self.capture_ready(input, dry, controls, None)
     }
 
-    // Predict exactly four design ticks and their span in host frames.
+    // A prepared 2:1 clock has just two phases, the centered input
+    // and a midpoint. Other ratios use the general phase schedule.
+    #[inline]
+    pub(super) fn doubled(&self) -> bool {
+        HZ >= 96000 && self.source.rate * 2. == HZ as f64 && self.source.tables.bank.is_some()
+    }
+
+    // Predict four filtered ticks and their span in host frames.
     // Bank construction checks that writing this many input frames can
     // never evict a required tap. Controls, divider state and the kernel
     // still advance one host frame at a time.
-    #[inline]
+    #[inline(never)]
     pub(super) fn forecast(
         &mut self,
         len: usize,
         next: impl Fn(usize) -> Frame,
     ) -> Option<([Frame; 4], usize)> {
+        let doubled = self.doubled();
         let s = &mut self.source;
         let table = s.tables.bank.as_ref()?;
         let rows = &table.down;
-        if rows.width == 0 || s.wait > 0 {
+        if s.wait > 0 {
             return None;
+        }
+        if rows.width == 0 {
+            if !doubled || s.phase != 0. || len < 4 {
+                return None;
+            }
+            // Each new host frame supplies an interpolated midpoint
+            // followed by the original sample. Only forecast midpoints.
+            for i in 0..4 {
+                s.input[s.host + 1 + i] = next(i);
+            }
+            debug_assert!(2 * s.delay + 5 <= s.input.0.len());
+            let row = &rows.rows[1];
+            debug_assert_eq!(row.offset & Row::REVERSED, 0);
+            let start = row.base as usize;
+            let taps = &rows.gains[start..start + row.count as usize];
+            // The half-grid taps are identical for all four frames.
+            // Shift the shared history by one per tap, in original order.
+            let h = (s.host + 4).wrapping_sub(row.offset as usize);
+            let at = |i| s.input[h.wrapping_sub(i)];
+            let (mut a, mut b, mut c) = (at(0), at(1), at(2));
+            let mut sum = [[0.; 2]; 4];
+            for (i, &gain) in taps.iter().enumerate() {
+                let d = at(i + 3);
+                for (out, x) in sum.iter_mut().zip([d, c, b, a]) {
+                    out[0] += x[0] * gain;
+                    out[1] += x[1] * gain;
+                }
+                (a, b, c) = (b, c, d);
+            }
+            return Some((sum.map(|v| v.map(|x| x / row.sum)), 4));
         }
         // Cached analysis is integral. Each design tick occurs at the
         // first host frame reaching its threshold. The overshoot selects
@@ -1073,6 +1113,13 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
     pub(super) fn next(&mut self) -> Option<(Frame, T)> {
         if self.source.wait > 0 || !self.source.next_tick() {
             return None;
+        }
+        // The second tick of a doubled design rate lands on the
+        // integer center. Its only nonzero tap and its sum are both
+        // one. Keep the addition to positive zero for signed silence.
+        if self.doubled() && self.source.phase == 0. {
+            let sample = self.source.input[self.source.host.wrapping_sub(self.source.delay)];
+            return Some((sample.map(|x| 0. + x), self.parameters()));
         }
         Some((self.source.downsample(), self.parameters()))
     }
@@ -1270,7 +1317,7 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
 }
 
 #[derive(Debug)]
-struct Synthesis<const WET: usize = 128> {
+struct Synthesis<const WET: usize = 64> {
     frames: [Frame; WET],
     tick: usize,
 }
@@ -1794,6 +1841,56 @@ mod tests {
         check::<44100>(true);
         check::<48000>(false);
         check::<96000>(false);
+    }
+
+    #[test]
+    fn doubled_clock_midpoints_match_scalar_reads_through_wraps() {
+        fn check<const HZ: usize, const WET: usize>() {
+            let rate = HZ as f64 * 0.5;
+            // Host rates within four ulps of an exact millihertz are
+            // already canonicalized by Preparation and the block input.
+            for distance in [0, 1, 4, 5, 6, 1024] {
+                for neighbor in [rate.to_bits() - distance, rate.to_bits() + distance] {
+                    let clock = crate::Preparation::new(f64::from_bits(neighbor));
+                    let mut probe = Bridge::<usize, HZ, WET>::prepared(clock);
+                    probe.start_at_zero(clock.rate().unwrap());
+                    assert_eq!(probe.doubled(), distance <= 4);
+                }
+            }
+            let mut grouped = Bridge::<usize, HZ, WET>::prepared(crate::Preparation::new(rate));
+            let mut scalar = Bridge::<usize, HZ, WET>::default();
+            for _ in 0..2 {
+                grouped.reset();
+                scalar.reset();
+                grouped.start_at_zero(rate);
+                scalar.start_at_zero(rate);
+                let sample = |i: usize| match i % 23 {
+                    0 => [-0., 0.],
+                    1 => [3., -2.],
+                    _ => [(i as f64 * 0.31).sin(), (i as f64 * 1.57).cos()],
+                };
+                let first = grouped.source.delay + 1;
+                for i in 0..first {
+                    let x = sample(i);
+                    assert_eq!(grouped.capture(x, x, i), scalar.capture(x, x, i));
+                }
+                for i in (first..first + 512).step_by(4) {
+                    assert!(grouped.forecast(3, |_| panic!("read ahead")).is_none());
+                    let (frames, span) = grouped.forecast(4, |j| sample(i + j)).unwrap();
+                    assert_eq!(span, 4);
+                    for (j, frame) in frames.into_iter().enumerate() {
+                        let x = sample(i + j);
+                        let bits = |(v, k): (Frame, usize)| (v.map(f64::to_bits), k);
+                        let midpoint = grouped.capture_ready(x, x, i + j, Some(frame));
+                        assert_eq!(midpoint.map(bits), scalar.capture(x, x, i + j).map(bits));
+                        assert_eq!(grouped.next().map(bits), scalar.next().map(bits));
+                        assert!(grouped.next().is_none());
+                    }
+                }
+            }
+        }
+        check::<96000, 128>();
+        check::<192000, 256>();
     }
 
     #[test]

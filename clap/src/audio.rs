@@ -23,7 +23,6 @@ pub struct Processor<'a> {
     left: Vec<f64>,
     right: Vec<f64>,
     delay: DryDelay,
-    dry: Vec<[f64; 2]>,
     bypassed: Vec<bool>,
     failed: bool,
 }
@@ -65,7 +64,6 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Processor<'a> {
             left: vec![0.; frames],
             right: vec![0.; frames],
             delay: DryDelay::new(latency),
-            dry: vec![[0.; 2]; frames],
             bypassed: vec![false; frames],
             failed: false,
             cursor: main.cursor.take(),
@@ -156,17 +154,37 @@ impl Processor<'_> {
             &mut self.right,
         )?;
         self.failed = true;
-        self.render(frames, S::SINGLE, events);
+        // Both inputs are now private. The host outputs can hold the
+        // delayed dry samples even for in-place processing. Only wet
+        // positions are overwritten after the effect has run.
+        let has_dry = self.render(frames, S::SINGLE, events, |i, [l, r]| {
+            left[i] = S::output(l);
+            right[i] = S::output(r);
+        });
         self.failed = false;
         for (out, source) in [(left, &self.left), (right, &self.right)] {
-            for (sample, &x) in out.iter_mut().zip(source) {
-                *sample = S::output(x);
+            if has_dry {
+                for (i, sample) in out.iter_mut().enumerate() {
+                    if !self.bypassed[i] {
+                        *sample = S::output(source[i]);
+                    }
+                }
+            } else {
+                for (sample, &x) in out.iter_mut().zip(source) {
+                    *sample = S::output(x);
+                }
             }
         }
         Ok(())
     }
 
-    fn render(&mut self, frames: usize, single: bool, events: &InputEvents<'_>) {
+    fn render(
+        &mut self,
+        frames: usize,
+        single: bool,
+        events: &InputEvents<'_>,
+        write_dry: impl FnMut(usize, [f64; 2]),
+    ) -> bool {
         let desc = self.shared.desc;
         let bank = self.shared.slots.begin_block(&mut self.cursor);
         let setup = desc.setup_parameter();
@@ -181,9 +199,7 @@ impl Processor<'_> {
         // a bypass event later in the block needs the original dry history.
         if bypass || !events.is_empty() {
             self.delay
-                .capture(&self.left[..frames], &self.right[..frames], |i, pair| {
-                    self.dry[i] = pair;
-                });
+                .capture(&self.left[..frames], &self.right[..frames], write_dry);
         } else {
             self.delay
                 .advance(&self.left[..frames], &self.right[..frames]);
@@ -237,15 +253,11 @@ impl Processor<'_> {
         }
         if dry_start == 0 && !bypass {
             self.wet(wet_start..frames, single);
-            return;
+            return false;
         }
         self.bypassed[dry_start..frames].fill(bypass);
         self.wet(wet_start..frames, single);
-        for i in 0..frames {
-            if self.bypassed[i] {
-                [self.left[i], self.right[i]] = self.dry[i];
-            }
-        }
+        true
     }
 
     fn wet(&mut self, range: Range<usize>, single: bool) {

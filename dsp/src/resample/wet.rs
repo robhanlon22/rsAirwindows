@@ -36,7 +36,7 @@ impl<const N: usize> Routing<N> for Upscale {
 /// Use the longer conversion window on both sides of the gain cascade.
 /// Keep the dry signal aligned to the additional four periods per side.
 pub type Driven<T, const N: usize, const MIX: usize, const CENTER: bool = false> =
-    Calibrated<T, N, Linear<MIX, CENTER>, 44100, HighGain>;
+    Calibrated<T, N, Linear<MIX, CENTER>, 44100, HighGain, 64>;
 
 #[derive(Debug, Default)]
 pub struct HighGain;
@@ -307,7 +307,7 @@ impl<const N: usize> Routing<N> for Delay {
 /// the host, preserving the curve and the order of the original faders.
 /// The kernel supplies only the wet return. An input send, if present,
 /// still uses the settings at each design tick.
-pub type Ramped<T, const N: usize, Law, R = ()> = Calibrated<T, N, R, 44100, Levels<Law>>;
+pub type Ramped<T, const N: usize, Law, R = ()> = Calibrated<T, N, R, 44100, Levels<Law>, 64>;
 
 pub trait Balance<const N: usize>: Send {
     /// Wet and dry gains, before smoothing.
@@ -682,17 +682,21 @@ fn convert_slice<
         let mut count = 0;
         let mut start = 0;
         let mut run = curve[0];
+        // Only the midpoint needs a forecast when each host frame
+        // supplies two ticks. The integral tick is read by next().
+        let doubled = converter.doubled();
         let mut ready = None;
         let mut next = 0;
         let mut first = 0;
         for i in 0..left.len() {
+            let position = if doubled { i } else { count };
             if BLOCK >= 4 && i == next {
                 ready = converter.forecast(left.len() - i, |j| {
                     R::send(R::admit([left[i + j], right[i + j]]))
                 });
                 if let Some((_, span)) = ready {
                     next = i + span;
-                    first = count;
+                    first = position;
                 }
             }
             let (l, r) = (&mut left[i], &mut right[i]);
@@ -710,7 +714,7 @@ fn convert_slice<
                 R::send(raw),
                 direct,
                 *params,
-                ready.as_ref().map(|(frames, _)| frames[count - first]),
+                ready.as_ref().map(|(frames, _)| frames[position - first]),
             );
             while let Some((frame, controls)) = tick {
                 let controls = post.controls(controls, converter.input_at_tick(frame));

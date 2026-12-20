@@ -11,6 +11,23 @@ Compare the [0.2.0 baseline](https://github.com/robhanlon22/rsAirwindows/tree/7d
 - The [conversion tests](dsp/src/resample/parallel.rs) compare four-frame reads against separate dot products across phase boundaries, startup and ring wrap. A reversed pair shares coefficients only when every bit matches. Each phase keeps its own normalization sum. The tests cover the longer driven filter as well as the regular filters.
 - Duration-based histories reserve the maximum tap age for the active rate, including rounding, interpolation support and any alignment lag. At 192 kHz, the two detune heads in StereoDoubler and Doublelay need up to 10,021 slots each, and PitchNasty needs all 5,877 slots. At fractional rates the allocated duration rounds up while tap selection still uses the actual clock.
 - A separate regression compares [ConsoleX3Mono](plugins/console_x3_mono/src/lib.rs) in stereo with two independent single-channel processors. The AU continues to use one channel. [ADClip7](plugins/ad_clip7/src/lib.rs) checks consecutive phase reads against the same history advanced one phase at a time, including wrap.
+- [ToTape9Mono](plugins/to_tape9_mono/src/lib.rs) compares paired processing with two independent mono instances. The tracks use different input and silence schedules. [Transport](dsp/src/tape/transport.rs) checks the shorter tape histories against the full ring at maximum flutter. [ADClip8](plugins/ad_clip8/src/lib.rs) checks that each stage applies the gain from the correct incoming frame at every depth.
+- The [half-band test](dsp/src/resample/parallel.rs) moves a stereo impulse over every history position at 2:1 and 1:2. The four outputs must match four independent reads bit for bit. The optimization requires a single phase with exact zeros at all the taps it skips. [ConsoleMC and MD](dsp/src/console/m.rs) also check the sign of zero at a master gain endpoint.
+
+### Comparison with 0.2.0
+
+The offline comparison found no sample differences, nonfinite output or tracked allocations during rendering and reset. Each stereo frame contributes two channel samples. In both precisions the reported delay and tail matched at every metadata comparison.
+
+| Test | Cases | Channel samples |
+| --- | ---: | ---: |
+| Fixed activation at 11 host rates | 12,540 | 229,793,488 |
+| Direct Rust processor with a rate change near the end | 12,540 | 229,793,488 |
+| Signed zero, tiny positive controls and the nearest value below one | 6,840 | 125,329,632 |
+| Long histories through wrap and fast tap changes | 96 | 31,157,320 |
+
+The first two schedules cover all 570 effects. Each uses seven standard rates, 47,952.048, 69,999.5123, 44,100.1 and a value one representable step above 48,000 Hz. The long test covers ADT, BezEQ2, Doublelay, PurestEcho, StereoEnsemble and Vibrato. All 4,420 fast automation measurements matched the saved 0.2.0 results.
+
+A separate test used 11 threads to compare the prepared and reference processors at concurrent rates. All 50,061,820 channel samples matched. Instrumenting the coefficient cache across 5,130 lifecycle cases found no cache entry during rendering or reset, no hot allocations and no retained heap after dropping both instances. The cache instrumentation was excluded from the timing builds.
 
 ## 0.2.0
 
