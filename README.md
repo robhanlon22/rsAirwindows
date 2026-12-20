@@ -129,13 +129,19 @@ defaults and units reported by each plug-in. A percentage describes control
 travel unless the control specifies a different reference. A bipolar
 percentage reads 0% at the center. A gain of 0 dB is unity and −∞ dB is silence.
 
-The [VST3 plug-ins](vst3/README.md#interface-and-state) report an infinite
-tail. Set an explicit export end time if your host normally waits for the
-tail to finish.
+Each effect has a [design-rate record](validation/design-rates.csv) explaining
+its tuning, timing and comparison with Airwindows. Enable delay compensation.
+Some effects convert part or all of their signal to a fixed rate. That can
+add latency, limit the wet signal’s bandwidth and increase CPU use.
+Keep a render of an existing mix before moving to 0.2.0.
+
+[AU](au/README.md) and [VST3](vst3/README.md#interface-and-state) report a
+tail bound for nine effects. The remaining VST3s report an infinite tail.
+If your host waits for silence, choose an explicit export end time.
 
 ## Verify
 
-All 570 Audio Units passed Apple’s `auval` on Apple silicon. The native
+An earlier build of all 570 Audio Units passed Apple’s `auval` on Apple silicon. The native
 [AU](au/README.md), [VST3](vst3/README.md) and [CLAP](clap/README.md) checks
 compare the plug-ins with their Rust processors at 44.1, 48, 88.2, 96, 132.3 and 192 kHz. See the [test results and limits](VALIDATION.md)
 and [how to compare renders with Airwindows](validation/README.md).

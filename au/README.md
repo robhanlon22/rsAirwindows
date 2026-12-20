@@ -71,7 +71,12 @@ change. Only an actual change starts a new processing interval, so repeating
 a value cannot shorten a filter ramp.
 A cached or failed pull discards its schedule, including frame-zero events.
 Direct parameter writes survive a cached pull. The unit does not advertise
-ramps or a fixed tail length.
+ramps.
+
+BitDualPan, BitShiftGain, BitShiftPan, Flipity, LeftoMono and RightoMono
+advertise zero tail. Meltdown, SampleDelay and SampleUndelay report a
+rate-dependent bound in seconds. The other 561 effects omit the Tail Time
+property because they have no declared bound.
 
 Madoggy marks Oversampling as non-real-time and rejects changes at nonzero
 sample offsets. Setting it directly or recalling a preset updates the

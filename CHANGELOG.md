@@ -8,6 +8,9 @@ Existing projects and presets keep their plug-in identifiers, control order and 
 - Filter changes, moving delays, monitor switches and stage selections now overlap or ramp through the transition. Stepped controls still reach their selected values.
 - Corrected rate-dependent delays, modulation, filter tuning and capture timing. PitchNasty keeps the requested pitch as the read and write heads wrap. Chamber2 retains its deliberate recalled echo.
 - Fixed stale audio, incorrect channel routing, unstable feedback and recovery after large or nonfinite samples.
+- Each effect has a [design-rate record](validation/design-rates.csv). Controls that tracked the project rate, including some upstream sample counts and fractions of Nyquist, now keep a fixed physical calibration. Some wet paths have a bandwidth limit at the chosen rate. Timing, gain and filter changes can also increase CPU use.
+- Keep host delay compensation on. For example, Edge and Creature run directly at 44.1 kHz and add 62 frames at 48 kHz or 122 at 96 kHz. Meltdown now uses a fixed 256-frame interval at 44.1 kHz regardless of the host block size.
+- AU and VST3 report bounded tails where known. Fixed a Mac crash when many different plug-ins were loaded and multiple instances started at once.
 - BezEQ2 now reports about 92.83 ms of crossover delay plus any rate conversion delay. Silken reports a fixed delay for the session rate. Enable host delay compensation when using either on a parallel path.
 - BussColors4 shows the actual trim range of about ±25.7 dB. Fracture shows intermediate fold settings. The saved control values keep their meaning.
 

@@ -10176,5 +10176,27 @@
       "DeRez2"
     ],
     "note": "A decaying sound can come to rest without a stray full step from numerical residue. Deliberate low-resolution distortion remains."
+  },
+  {
+    "records": [],
+    "effects": [
+      "Edge",
+      "Creature"
+    ],
+    "note": "At high drive the conversion filters suppress extra tones before the nonlinear stages. Allow 62 frames of delay at 48 kHz and 122 at 96 kHz. There is no conversion at 44.1 kHz."
+  },
+  {
+    "records": [],
+    "effects": [
+      "Creature"
+    ],
+    "note": "At maximum Depth the 33 layers can turn the rounding noise of a 32-bit input into audible bass. Compare sustained notes with the drive turned down first."
+  },
+  {
+    "records": [],
+    "effects": [
+      "MultiBandDistortion"
+    ],
+    "note": "Maximum gain in both bands can produce peaks many times full scale, especially near the top of the audible band. Test extreme settings offline with monitoring muted."
   }
 ]
