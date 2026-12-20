@@ -485,6 +485,15 @@ impl Default for State {
     }
 }
 impl Kernel<4> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            tank: airwindows_dsp::Kernel::prepared(c),
+            gate: Default::default(),
+            peak: [1.; 2],
+            gating: Default::default(),
+            rate: 0.,
+        }
+    }
     fn reset(&mut self) {
         self.tank.reset();
         self.gate.reset();

@@ -72,7 +72,7 @@ impl Kernel<2> for State {
                     let [near, far] =
                         bank.tune(grid, [a, b], || [[a, a + 1, a + 2], [b, b + 7, b + 14]]);
                     let read = |row: &[airwindows_dsp::delay::DelayTap; 3]| {
-                        std::array::from_fn::<_, 3, _>(|i| row[i].stereo(|j| self.history.at(j)))
+                        std::array::from_fn::<_, 3, _>(|i| self.history.recorded().stereo(&row[i]))
                     };
                     let near = read(near);
                     let far = read(far);

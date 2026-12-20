@@ -66,6 +66,19 @@ fn advance(phase: &mut f64, step: f64) {
 }
 
 impl Kernel<5> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            grid: Default::default(),
+            tone: emphasis::Tuning::new(airwindows_dsp::delay::ALIGNMENT_HZ),
+
+            line: modulation::ModulatedDelay::prepared(c),
+            motion: Default::default(),
+            voices: Default::default(),
+            sweep_b: std::f64::consts::FRAC_PI_2,
+            emphasis: Default::default(),
+            noise: noise::Stereo::default(),
+        }
+    }
     fn reset(&mut self) {
         self.line.reset();
         self.motion = Default::default();

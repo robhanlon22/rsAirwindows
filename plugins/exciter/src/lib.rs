@@ -17,6 +17,9 @@ struct Output(
 );
 
 impl Kernel<2> for Output {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self(airwindows_dsp::Kernel::prepared(c))
+    }
     fn reset(&mut self) {
         self.0.reset();
     }

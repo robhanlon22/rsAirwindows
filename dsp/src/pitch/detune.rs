@@ -195,7 +195,7 @@ fn tap(
     // Positions just below 1 share their first slot with WIDTH.
     let base = position as usize;
     let age = (write + WIDTH - base) % WIDTH;
-    let at = |i| history.at(i);
+    let frames = history.recorded();
     let fraction = position - base as f64;
     let mut read = |age: usize| {
         // Increasing positions read towards the writer. At age two
@@ -207,7 +207,11 @@ fn tap(
         } else {
             ([z, y, x], Some(w))
         };
-        curved_tap(fraction, taps.map(|k| k.read(at)), next.map(|k| k.read(at))) * 0.5
+        curved_tap(
+            fraction,
+            taps.map(|k| frames.mono(k)),
+            next.map(|k| frames.mono(k)),
+        ) * 0.5
     };
     if age >= 2 {
         *previous_lap = None;
@@ -232,11 +236,11 @@ fn tap(
         return read(WIDTH + age);
     }
     let [a, b, c, _] = bank.sequence(&timing.grid, 0);
-    let recent = curved_tap(0., [a, b, c].map(|k| k.read(at)), None) * 0.5;
+    let recent = curved_tap(0., [a, b, c].map(|k| frames.mono(k)), None) * 0.5;
     if *mix == 0.0 {
         return recent;
     }
-    let [a, b, c, d] = std::array::from_fn(|i| timing.grid.tap(WIDTH + age - i).read(at));
+    let [a, b, c, d] = std::array::from_fn(|i| frames.mono(&timing.grid.tap(WIDTH + age - i)));
     recent * (1. - *mix) + curved_tap(fraction, [a, b, c], Some(d)) * 0.5 * *mix
 }
 

@@ -14,7 +14,7 @@ pub fn pole(hz: f64, rate: f64) -> crate::math::Lowpass {
     let angle = std::f64::consts::PI * hz;
     let k = 2. - (2. * angle / 96_000.).cos();
     let pole = k - (k * k - 1.).sqrt();
-    let ratio = if hz == 0. {
+    let ratio = if hz == 0. || rate == 96_000. {
         1.
     } else {
         (angle / 96_000.).tan() / (angle / rate).tan()
@@ -25,6 +25,17 @@ pub fn pole(hz: f64, rate: f64) -> crate::math::Lowpass {
 #[derive(Debug)]
 pub struct Tuning<const N: usize>([Coefficients; N]);
 impl<const N: usize> Tuning<N> {
+    /// All passes in SmoothEQ2 share the same crossover frequencies.
+    /// Prewarp once per band, retaining each pass's own resonance.
+    pub fn passes<const P: usize>(frequencies: [f64; N], resonances: [[f64; N]; P]) -> [Self; P] {
+        let warped = frequencies.map(|f| (std::f64::consts::PI * f).tan());
+        resonances.map(|q| {
+            Self(std::array::from_fn(|i| {
+                Coefficients::from_warped::<Lowpass>(warped[i], q[i])
+            }))
+        })
+    }
+
     pub fn new(frequencies: [f64; N], resonances: [f64; N]) -> Self {
         Self(std::array::from_fn(|i| {
             Coefficients::tune::<Lowpass>(frequencies[i], resonances[i])

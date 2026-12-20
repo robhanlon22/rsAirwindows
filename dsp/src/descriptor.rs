@@ -1,6 +1,6 @@
 //! Static catalog metadata. The array length binds the processor's parameter
 //! count to its controls so a host can never supply a stale declared count.
-use crate::processor::{Dual, Effect, Kernel, MonoKernel, Single, clock_rate, make};
+use crate::processor::{Dual, Effect, Kernel, MonoKernel, Single, activate, clock_rate, make};
 
 /// Vendor shown in plug-in browsers for all formats.
 pub const VENDOR: &str = "rsAirwindows";
@@ -36,6 +36,8 @@ pub struct Descriptor {
     pub metadata: Metadata,
     /// Allocate one fresh processor. Call before entering the audio callback.
     pub create: fn() -> Box<dyn Effect>,
+    /// Preallocate for hosts which reactivate when the sample rate changes.
+    pub activate: fn(f64) -> Box<dyn Effect>,
 }
 
 /// Declare a plug-in's [`Descriptor`], enabled host entry points and processor tests.
@@ -97,6 +99,7 @@ impl Descriptor {
         Self {
             metadata,
             create: make::<K, N>,
+            activate: activate::<K, N>,
         }
     }
 
@@ -113,6 +116,7 @@ impl Descriptor {
         Self {
             metadata,
             create: make::<Dual<K>, N>,
+            activate: activate::<Dual<K>, N>,
         }
     }
 
@@ -122,6 +126,7 @@ impl Descriptor {
     pub const fn mono_unit<K: MonoKernel<N> + 'static, const N: usize>(metadata: Metadata) -> Self {
         let mut unit = Self::mono::<K, N>(metadata);
         unit.create = make::<Single<K>, N>;
+        unit.activate = activate::<Single<K>, N>;
         unit
     }
 }

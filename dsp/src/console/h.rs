@@ -9,6 +9,7 @@ use crate::{
 
 #[derive(Debug, Default)]
 struct Crossover {
+    frequency: f64,
     biquad: Coefficients,
     poles: [TransposedState; 2],
     decay: f64,
@@ -17,6 +18,10 @@ struct Crossover {
 
 impl Crossover {
     fn tune(&mut self, frequency: f64) {
+        if self.frequency == frequency {
+            return;
+        }
+        self.frequency = frequency;
         let next = Coefficients::tune::<Lowpass>(frequency, 1.0);
         Feedback::transfer(self.biquad.feedback, next.feedback, &mut self.poles);
         self.biquad = next;
@@ -99,6 +104,7 @@ impl SmoothEq {
 pub struct Equalizer {
     smooth: SmoothEq,
     bands: crush::Bank<4>,
+    tuning: Option<([[f64; 3]; 4], f64)>,
     crush_idle: DampedIdle,
     blend: f64,
 }
@@ -151,14 +157,18 @@ impl Equalizer {
     ) {
         self.smooth.tune(gains, rate, frames, quiet);
         match self.crush_idle.advance(blend > 0.0, frames, quiet) {
-            Resume::Reset => self.bands = crush::Bank::default(),
+            Resume::Reset => {
+                self.bands = crush::Bank::default();
+                self.tuning = None;
+            }
             Resume::Release(missed) => self.bands.release(missed),
             Resume::Hold => {}
         }
         self.blend = blend;
-        if blend == 0.0 {
+        if blend == 0.0 || self.tuning == Some((bands, rate)) {
             return;
         }
+        self.tuning = Some((bands, rate));
         // Frequency law, span, offset in Hz and minimum normalized cutoff.
         let ranges = [
             (2.0, 16000.0, 1000.0, 0.0001),

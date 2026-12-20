@@ -36,6 +36,14 @@ struct State {
 }
 
 impl Kernel<12> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            gate: Default::default(),
+            gate_idle: Default::default(),
+            silence: Default::default(),
+            core: airwindows_dsp::Kernel::prepared(c),
+        }
+    }
     fn reset(&mut self) {
         self.gate = Default::default();
         self.gate_idle = DampedIdle::default();

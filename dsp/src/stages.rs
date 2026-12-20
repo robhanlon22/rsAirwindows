@@ -100,6 +100,12 @@ impl<const N: usize> Selection<N> {
         end
     }
 
+    /// An integral target already selected in full needs no more
+    /// crossfade steps until a control changes.
+    pub fn holds(&self, depth: f64) -> bool {
+        self.loaded && self.full == self.end && self.full as f64 == depth
+    }
+
     pub(crate) fn settled(&self) -> bool {
         self.full == self.end
     }

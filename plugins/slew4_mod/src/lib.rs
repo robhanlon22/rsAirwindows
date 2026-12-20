@@ -7,7 +7,7 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     oversampling::{Oversampler, slew_latency},
-    slew::{self, Curvature, MAX_DEPTH},
+    slew::{self, Curvature},
 };
 use metadata::{Bandwidth, MAX_RADIUS};
 use std::f64::consts::PI;
@@ -74,30 +74,45 @@ impl Tuning {
     }
 }
 
+// The largest normalized control requests 0.95² × 8 = 7.22.
+// Interpolation therefore needs level 8 but never level 9.
+const CASCADE: usize = 8;
+
 #[derive(Default)]
-struct Phase {
-    detector: Curvature,
-    windows: slew::Windows,
+struct Phases {
+    detectors: [Curvature; 2],
+    windows: slew::Windows<2>,
 }
 
-impl Phase {
+impl Phases {
     // Unlike Slew4, every window receives the preceding window's output.
-    fn residual(&mut self, input: f64, scale: f64, timing: &slew::Timing) -> f64 {
-        let (dry, depth) = self.detector.push(input, scale, timing);
-        let mut levels = [dry; MAX_DEPTH + 1];
-        for stage in 0..MAX_DEPTH {
+    // Calculate both phases together while advancing all the histories,
+    // including those that aren't selected by the depth control right now.
+    fn residual(&mut self, input: [f64; 2], scale: f64, timing: &slew::Timing) -> [f64; 2] {
+        let [a, b] = &mut self.detectors;
+        let (even, x) = a.push(input[0], scale, timing);
+        let (odd, y) = b.push(input[1], scale, timing);
+        let dry = [even, odd];
+        let mut levels = [dry; CASCADE + 1];
+        for stage in 0..CASCADE {
             let width = 2 * (stage + 1);
-            levels[stage + 1] = self.windows.sum(stage, levels[stage], timing) / width as f64;
+            levels[stage + 1] = self
+                .windows
+                .sums(stage, levels[stage], timing)
+                .map(|v| v / width as f64);
         }
-        let lower = (depth as usize).min(MAX_DEPTH - 1);
-        let mix = depth - lower as f64;
-        levels[lower] * (1.0 - mix) + levels[lower + 1] * mix - dry
+        std::array::from_fn(|i| {
+            let depth = [x, y][i];
+            let lower = (depth as usize).min(CASCADE - 1);
+            let mix = depth - lower as f64;
+            levels[lower][i] * (1.0 - mix) + levels[lower + 1][i] * mix - dry[i]
+        })
     }
 }
 
 struct Channel {
     up_down: Oversampler,
-    phases: [Box<Phase>; 4],
+    phases: [Box<Phases>; 2],
     dry: [f64; MAX_DELAY],
     // Duplicate the ring to keep each FIR window contiguous across a wrap.
     residual: [f64; 2 * MAX_TAPS],
@@ -117,9 +132,9 @@ impl Default for Channel {
 impl Channel {
     fn reset(&mut self) {
         self.up_down.reset();
-        // Reuse the four long window banks on reset and a live rate change.
+        // Reuse the long window banks on reset and a live rate change.
         for phase in &mut self.phases {
-            phase.detector = Default::default();
+            phase.detectors = Default::default();
             phase.windows.reset();
         }
         self.dry.fill(0.);
@@ -140,9 +155,18 @@ impl Channel {
 
     fn process(&mut self, input: f64, scale: f64, tuning: &Tuning, position: &Position) -> f64 {
         let dry = std::mem::replace(&mut self.dry[position.dry], input);
-        let change = self.up_down.process(tuning.stages, input, |index, x| {
-            self.phases[index].residual(x, scale, &tuning.timing)
-        });
+        let change = self
+            .up_down
+            .process_phases(tuning.stages, input, |samples| {
+                for (pair, phase) in samples
+                    .as_chunks_mut::<2>()
+                    .0
+                    .iter_mut()
+                    .zip(&mut self.phases)
+                {
+                    *pair = phase.residual(*pair, scale, &tuning.timing);
+                }
+            });
         dry + self.filtered_change(change, position.residual, tuning)
     }
 }
@@ -231,19 +255,21 @@ mod tests {
 
     #[test]
     fn changing_depth_does_not_contaminate_the_next_stage() {
-        let mut phases = [Box::<Phase>::default(), Box::<Phase>::default()];
+        let maximum = slew::depth_scale(1.);
+        assert_eq!(maximum.ceil() as usize, CASCADE);
+        let mut phases = [Box::<Phases>::default(), Box::<Phases>::default()];
         let timing = slew::Timing::new(44_100.);
         for i in 0..300 {
             let input = (f64::from(i) * 0.47).sin();
-            let idle = phases[0].residual(input, 0.0, &timing);
-            phases[1].residual(input, 10.0, &timing);
-            assert_eq!(idle, 0.0);
+            let idle = phases[0].residual([input, -input], 0.0, &timing);
+            phases[1].residual([input, -input], maximum, &timing);
+            assert_eq!(idle, [0.0; 2]);
         }
         let [a, b] = phases
             .each_mut()
-            .map(|phase| phase.residual(-1.0, 10.0, &timing));
+            .map(|phase| phase.residual([-1.0, 1.0], maximum, &timing));
         assert_eq!(a, b);
-        assert_ne!(a, 0.0);
+        assert_ne!(a, [0.0; 2]);
     }
 
     fn peak_db(samples: &[f64], frequency: f64) -> f64 {

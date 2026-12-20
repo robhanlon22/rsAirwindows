@@ -22,6 +22,9 @@ airwindows_dsp::plugin!(stereo, Monitor, metadata::METADATA);
 struct Monitor(airwindows_dsp::ramp::Continuous<Clocked, 5, 0b11101>);
 
 impl Kernel<5> for Monitor {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self(airwindows_dsp::Kernel::prepared(c))
+    }
     fn reset(&mut self) {
         self.0.reset();
     }

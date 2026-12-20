@@ -53,13 +53,13 @@ struct Tables {
 }
 
 impl Tables {
-    fn shared<const HZ: usize>(high_gain: bool) -> Arc<Shared<Self>> {
+    fn shared<const HZ: usize>(high_gain: bool, clock: crate::Preparation) -> Arc<Shared<Self>> {
         // Statics in generic functions are shared across instantiations.
-        static LEGACY: Cache<Tables> = Cache::new();
-        static STUDIO: Cache<Tables> = Cache::new();
-        static DOUBLE: Cache<Tables> = Cache::new();
-        static QUAD: Cache<Tables> = Cache::new();
-        static DRIVEN: Cache<Tables> = Cache::new();
+        static LEGACY: [Cache<Tables>; 8] = [const { Cache::new() }; 8];
+        static STUDIO: [Cache<Tables>; 8] = [const { Cache::new() }; 8];
+        static DOUBLE: [Cache<Tables>; 8] = [const { Cache::new() }; 8];
+        static QUAD: [Cache<Tables>; 8] = [const { Cache::new() }; 8];
+        static DRIVEN: [Cache<Tables>; 8] = [const { Cache::new() }; 8];
         let slot = match HZ {
             44100 if high_gain => &DRIVEN,
             44100 => &LEGACY,
@@ -68,9 +68,24 @@ impl Tables {
             192000 => &QUAD,
             _ => unreachable!(),
         };
-        slot.acquire(|| {
-            let window = Window::new(high_gain);
-            let banks = Bank::build::<HZ>(&window);
+        let host_rate = clock.hz();
+        slot[clock.0].acquire(|| {
+            // At the design clock neither interpolation path can be reached.
+            if host_rate == HZ {
+                return Self {
+                    window: Window {
+                        radius: if high_gain { DRIVEN_RADIUS } else { RADIUS },
+                        samples: Box::default(),
+                    },
+                    banks: Vec::new(),
+                };
+            }
+            let mut window = Window::new(high_gain);
+            let banks = Bank::build::<HZ>(&window, host_rate);
+            if [44100, 48000, 88200, 96000, 132300, 176400, 192000].contains(&host_rate) {
+                // Only for an adapter prepared with a fixed, exact host rate.
+                window.samples = Box::default();
+            }
             Self { window, banks }
         })
     }
@@ -139,36 +154,89 @@ impl Window {
 
 pub type Parallel<T> = Bridge<T, 44100>;
 
+/// Size storage for the two complete interpolation windows.
+/// Unprepared processors keep the original extent for live rate changes.
+fn capacity<const HZ: usize>(high_gain: bool, host: usize) -> usize {
+    if host == 0 {
+        return HOST;
+    }
+    let delay =
+        group_delay::<HZ>(host as f64, if high_gain { DRIVEN_RADIUS } else { RADIUS }) as usize;
+    if delay == 0 {
+        1
+    } else {
+        (delay + 2).next_power_of_two().min(HOST)
+    }
+}
 #[derive(Debug)]
-pub struct Bridge<T, const HZ: usize, const WET: usize = 128> {
-    source: Analysis<HOST, HZ>,
-    dry: [Frame; HOST],
-    settings: [Option<T>; HOST / 2],
-    wet: Synthesis<WET>,
-    initial: Option<T>,
+struct Circular<T>(Box<[T]>);
+impl<T: Copy> Circular<T> {
+    fn new(v: T, len: usize) -> Self {
+        Self(vec![v; len].into_boxed_slice())
+    }
+    fn fill(&mut self, v: T) {
+        self.0.fill(v);
+    }
+}
+impl<T> std::ops::Index<usize> for Circular<T> {
+    type Output = T;
+    #[inline]
+    fn index(&self, i: usize) -> &T {
+        &self.0[i & (self.0.len() - 1)]
+    }
+}
+impl<T> std::ops::IndexMut<usize> for Circular<T> {
+    #[inline]
+    fn index_mut(&mut self, i: usize) -> &mut T {
+        let offset = i & (self.0.len() - 1);
+        &mut self.0[offset]
+    }
 }
 
-impl<T: Copy, const HZ: usize, const WET: usize> Default for Bridge<T, HZ, WET> {
+#[derive(Debug)]
+pub struct Bridge<T, const HZ: usize, const WET: usize = 128, const DRY: usize = HOST> {
+    source: Analysis<HOST, HZ>,
+    dry: Circular<Frame>,
+    settings: Circular<Option<T>>,
+    initial: Option<T>,
+    wet: Synthesis<WET>,
+}
+
+impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Default
+    for Bridge<T, HZ, WET, DRY>
+{
     fn default() -> Self {
         Self::new(false)
     }
 }
 
-impl<T: Copy, const HZ: usize, const WET: usize> Bridge<T, HZ, WET> {
+impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ, WET, DRY> {
     pub(super) fn new(high_gain: bool) -> Self {
+        Self::fixed(high_gain, Default::default())
+    }
+    pub fn prepared(clock: crate::Preparation) -> Self {
+        Self::fixed(false, clock)
+    }
+    pub(super) fn fixed(high_gain: bool, clock: crate::Preparation) -> Self {
         // The return window spans 2 × 24 design periods at or below
         // the host clock. Only the 192 kHz path needs a 256-frame ring.
         const {
             assert!(WET.is_power_of_two());
+            assert!(DRY == HOST || DRY == 0);
             assert!((DRIVEN_RADIUS * 192000).div_ceil(44100) + 2 <= HOST / 2);
             assert!(WET >= (2 * RADIUS * HZ).div_ceil(44100) + 2);
         }
         Self {
-            source: Analysis::new(high_gain),
-            dry: [[0.; 2]; HOST],
-            settings: [None; HOST / 2],
-            wet: Synthesis::default(),
+            source: Analysis::fixed(high_gain, clock),
+            dry: Circular::new([0.; 2], DRY.min(capacity::<HZ>(high_gain, clock.hz()))),
+            settings: Circular::new(
+                None,
+                (capacity::<HZ>(high_gain, clock.hz()) / 2 + 1)
+                    .next_power_of_two()
+                    .min(HOST / 2),
+            ),
             initial: None,
+            wet: Synthesis::default(),
         }
     }
 }
@@ -179,7 +247,7 @@ impl<T: Copy, const HZ: usize, const WET: usize> Bridge<T, HZ, WET> {
 struct Analysis<const N: usize = HOST, const HZ: usize = 44100> {
     tables: Arc<Shared<Tables>>,
     table: Option<usize>,
-    input: [Frame; N],
+    input: Circular<Frame>,
     host: usize,
     rate: f64,
     delay: usize,
@@ -195,10 +263,13 @@ impl<const N: usize, const HZ: usize> Default for Analysis<N, HZ> {
 
 impl<const N: usize, const HZ: usize> Analysis<N, HZ> {
     fn new(high_gain: bool) -> Self {
+        Self::fixed(high_gain, Default::default())
+    }
+    fn fixed(high_gain: bool, clock: crate::Preparation) -> Self {
         Self {
-            tables: Tables::shared::<HZ>(high_gain),
+            tables: Tables::shared::<HZ>(high_gain, clock),
             table: None,
-            input: [[0.; 2]; N],
+            input: Circular::new([0.; 2], N.min(capacity::<HZ>(high_gain, clock.hz()))),
             host: 0,
             rate: 0.,
             delay: 0,
@@ -243,16 +314,170 @@ fn coefficient(window: &Window, position: f64) -> f64 {
 #[derive(Debug)]
 struct Bank {
     rate: f64,
-    unit: usize,
-    down: Box<[f64]>,
-    up: Box<[f64]>,
+    mult: u64,
+    down: Rows,
+    up: Rows,
+}
+
+#[derive(Debug)]
+struct Rows {
+    width: usize,
+    gap: usize,
+    gains: Box<[f64]>,
+    rows: Box<[Row]>,
+}
+#[derive(Debug)]
+struct Row {
+    sum: f64,
+    base: u32,
+    offset: u16,
+    count: u16,
+}
+impl Rows {
+    fn new<I: Iterator<Item = f64>>(
+        rows: std::ops::Range<usize>,
+        gap: usize,
+        mut row: impl FnMut(usize) -> I,
+    ) -> Self {
+        // Four adjacent outputs can have different history heads. Include
+        // enough zeroes between rows to shift each window back by the
+        // largest possible head difference. Both window builders already
+        // include a final zero, so only gap - 1 extra taps are required.
+        let grouped = gap != 0;
+        let taps = if grouped { row(0).count() } else { 0 };
+        let width = if grouped {
+            (taps + gap - 1).next_multiple_of(4)
+        } else {
+            0
+        };
+        let mut gains = Vec::with_capacity(width * rows.len() + gap);
+        if grouped {
+            gains.resize(gap, 0.);
+        }
+        let rows = rows
+            .map(|n| {
+                let start = gains.len();
+                let mut base = start;
+                let mut offset = 0;
+                let mut sum = 0.;
+                for value in row(n) {
+                    sum += value;
+                    if value == 0. && gains.len() == base {
+                        offset += 1;
+                        if !grouped {
+                            continue;
+                        }
+                        base += 1;
+                    }
+                    gains.push(value);
+                }
+                while gains.len() > base && gains.last() == Some(&0.) {
+                    gains.pop();
+                }
+                let count = gains.len() - base;
+                if grouped {
+                    assert!(gains.len() - start + gap <= width);
+                    gains.resize(start + width, 0.);
+                }
+                Row {
+                    base: base as u32,
+                    count: count as u16,
+                    offset,
+                    sum,
+                }
+            })
+            .collect();
+        Self {
+            width,
+            gap,
+            gains: gains.into_boxed_slice(),
+            rows,
+        }
+    }
+
+    // A single history load feeds four independent stereo sums. Advancing
+    // in tap order gives the same rounding as four calls to read().
+    #[inline]
+    fn read4<const N: usize>(
+        &self,
+        history: &[Frame; N],
+        head: usize,
+        ids: [usize; 4],
+        lag: [usize; 4],
+    ) -> [Frame; 4] {
+        let [a, b, c, d] = std::array::from_fn(|i| {
+            let index = ids[i];
+            let start = index * self.width + self.gap - lag[i];
+            let row = &self.gains[start..start + self.width];
+            row.as_chunks::<4>().0
+        });
+        let mut x = [0.; 2];
+        let mut y = [0.; 2];
+        let mut z = [0.; 2];
+        let mut w = [0.; 2];
+        let mut h = head;
+        for (((a, b), c), d) in a.iter().zip(b).zip(c).zip(d) {
+            for i in 0..4 {
+                let frame = history[h.wrapping_sub(i) & (N - 1)];
+                x[0] += frame[0] * a[i];
+                x[1] += frame[1] * a[i];
+                y[0] += frame[0] * b[i];
+                y[1] += frame[1] * b[i];
+                z[0] += frame[0] * c[i];
+                z[1] += frame[1] * c[i];
+                w[0] += frame[0] * d[i];
+                w[1] += frame[1] * d[i];
+            }
+            h = h.wrapping_sub(4);
+        }
+        [
+            x.map(|v| v / self.rows[ids[0]].sum),
+            y.map(|v| v / self.rows[ids[1]].sum),
+            z.map(|v| v / self.rows[ids[2]].sum),
+            w.map(|v| v / self.rows[ids[3]].sum),
+        ]
+    }
+
+    #[inline]
+    fn read<const N: usize>(&self, history: &[Frame; N], head: usize, index: usize) -> Frame {
+        let row = &self.rows[index];
+        let base = row.base as usize;
+        let coefficients = &self.gains[base..base + row.count as usize];
+        let head = head.wrapping_sub(row.offset as usize);
+        let mut sum = [0.; 2];
+        let (chunks, tail) = coefficients.as_chunks::<8>();
+        let mut h = head;
+        for gains in chunks {
+            for i in 0..8 {
+                let frame = history[h.wrapping_sub(i) & (N - 1)];
+                sum[0] += frame[0] * gains[i];
+                sum[1] += frame[1] * gains[i];
+            }
+            h = h.wrapping_sub(8);
+        }
+        for (age, &gain) in tail.iter().enumerate() {
+            let frame = history[h.wrapping_sub(age) & (N - 1)];
+            sum[0] += frame[0] * gain;
+            sum[1] += frame[1] * gain;
+        }
+        sum.map(|v| v / row.sum)
+    }
 }
 
 impl Bank {
-    fn build<const HZ: usize>(window: &Window) -> Vec<Self> {
+    // For the cached rational clocks the accumulator is integral and below
+    // 192,000. Rounding the multiplier up introduces less than 1/unit of
+    // error since (192000 * 192000) < 2^36. This returns the same index as
+    // division, including at the exact phase wrap and during pre-roll.
+    #[inline]
+    fn row(&self, phase: f64) -> usize {
+        ((phase as u64 * self.mult) >> 36) as usize
+    }
+
+    fn build<const HZ: usize>(window: &Window, host_rate: usize) -> Vec<Self> {
         [44100usize, 48000, 88200, 96000, 132300, 176400, 192000]
             .into_iter()
-            .filter(|&rate| rate != HZ)
+            .filter(|&rate| rate != HZ && (host_rate == 0 || host_rate == rate))
             .map(|host| {
                 let (mut unit, mut remainder) = (host, HZ);
                 while remainder != 0 {
@@ -260,23 +485,40 @@ impl Bank {
                 }
                 let rate = host as f64;
                 let delay = group_delay::<HZ>(rate, window.radius) as usize / 2;
-                let down = (0..HZ / unit)
-                    .flat_map(|row| {
+                // Four ticks can span ceil(4 * host / HZ) host frames.
+                // Leave the full analysis window live across those writes.
+                let down = Rows::new(
+                    0..HZ / unit,
+                    if host > HZ
+                        && 2 * delay + 1 + (4 * host).div_ceil(HZ)
+                            <= capacity::<HZ>(window.radius == DRIVEN_RADIUS, host_rate)
+                    {
+                        (3 * host).div_ceil(HZ)
+                    } else {
+                        0
+                    },
+                    |row| {
                         let (count, step, start) =
                             analysis_window::<HZ>(delay, rate, (row * unit) as f64);
                         (0..count).map(move |i| coefficient(window, i as f64 * step - start))
-                    })
-                    .collect();
-                let up = (0..host / unit)
-                    .flat_map(|row| {
+                    },
+                );
+                let up = Rows::new(
+                    0..host / unit,
+                    if host > HZ {
+                        3
+                    } else {
+                        (3 * HZ).div_ceil(host)
+                    },
+                    |row| {
                         let (count, step, start) =
                             synthesis_window::<HZ>(delay, rate, (row * unit) as f64, window.radius);
                         (0..count).map(move |i| coefficient(window, i as f64 * step - start))
-                    })
-                    .collect();
+                    },
+                );
                 Self {
                     rate,
-                    unit,
+                    mult: (1u64 << 36).div_ceil(unit as u64),
                     down,
                     up,
                 }
@@ -380,15 +622,22 @@ impl<const HZ: usize> Analysis<HOST, HZ> {
         let (taps, spacing, center) = analysis_window::<HZ>(self.delay, self.rate, self.phase);
         if let Some(index) = self.table {
             let table = &self.tables.banks[index];
-            let start = self.phase as usize / table.unit * taps;
-            interpolate(
-                &self.input,
-                self.host,
-                table.down[start..start + taps].iter().copied(),
-            )
+            let row = table.row(self.phase);
+            let frames = &*self.input.0;
+            match frames.len() {
+                64 => table
+                    .down
+                    .read::<64>(frames.try_into().unwrap(), self.host, row),
+                128 => table
+                    .down
+                    .read::<128>(frames.try_into().unwrap(), self.host, row),
+                _ => table
+                    .down
+                    .read::<256>(frames.try_into().unwrap(), self.host, row),
+            }
         } else {
             interpolate(
-                &self.input,
+                <&[Frame; HOST]>::try_from(&*self.input.0).unwrap(),
                 self.host,
                 (0..taps).map(|i| coefficient(&self.tables.window, i as f64 * spacing - center)),
             )
@@ -406,6 +655,11 @@ pub struct Detector {
 }
 
 impl Detector {
+    pub fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            source: Analysis::fixed(false, c),
+        }
+    }
     pub fn reset(&mut self) {
         self.source.reset();
     }
@@ -463,7 +717,7 @@ impl Detector {
     }
 }
 
-impl<T: Copy, const HZ: usize, const WET: usize> Bridge<T, HZ, WET> {
+impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ, WET, DRY> {
     /// Reset the clock and all histories in place, retaining coefficients.
     pub fn reset(&mut self) {
         self.source.reset();
@@ -510,15 +764,80 @@ impl<T: Copy, const HZ: usize, const WET: usize> Bridge<T, HZ, WET> {
     /// the next host frame must never affect an earlier design tick.
     #[inline]
     pub fn capture(&mut self, input: Frame, dry: Frame, controls: T) -> Option<(Frame, T)> {
+        self.capture_ready(input, dry, controls, None)
+    }
+
+    // Predict exactly four design ticks and their span in host frames.
+    // Bank construction checks that writing this many input frames can
+    // never evict a required tap. Controls, divider state and the kernel
+    // still advance one host frame at a time.
+    #[inline]
+    pub(super) fn forecast(
+        &mut self,
+        len: usize,
+        next: impl Fn(usize) -> Frame,
+    ) -> Option<([Frame; 4], usize)> {
+        let s = &mut self.source;
+        let table = &s.tables.banks[s.table?];
+        let rows = &table.down;
+        if rows.width == 0 || s.wait > 0 {
+            return None;
+        }
+        let mut phase = s.phase;
+        let mut span = 0;
+        let mut positions = [0; 4];
+        let ids = std::array::from_fn(|n| {
+            while phase < s.rate {
+                phase += HZ as f64;
+                span += 1;
+            }
+            phase -= s.rate;
+            positions[n] = span;
+            table.row(phase)
+        });
+        if span > len {
+            return None;
+        }
+        for i in 0..span {
+            s.input[s.host + 1 + i] = next(i);
+        }
+        let frames = &*s.input.0;
+        let head = s.host + span;
+        let lag = positions.map(|time| span - time);
+        Some((
+            match frames.len() {
+                64 => rows.read4::<64>(frames.try_into().unwrap(), head, ids, lag),
+                128 => rows.read4::<128>(frames.try_into().unwrap(), head, ids, lag),
+                _ => rows.read4::<256>(frames.try_into().unwrap(), head, ids, lag),
+            },
+            span,
+        ))
+    }
+
+    #[inline]
+    pub(super) fn capture_ready(
+        &mut self,
+        input: Frame,
+        dry: Frame,
+        controls: T,
+        ready: Option<Frame>,
+    ) -> Option<(Frame, T)> {
         if self.source.delay == 0 {
-            self.dry[self.source.host] = dry;
+            if DRY > 0 {
+                self.dry[self.source.host] = dry;
+            }
             return Some((input, controls));
         }
         self.source.record(input);
-        self.dry[self.source.host] = dry;
-        self.settings[self.source.host & (HOST / 2 - 1)] = Some(controls);
+        if DRY > 0 {
+            self.dry[self.source.host] = dry;
+        }
+        self.settings[self.source.host] = Some(controls);
         self.initial.get_or_insert(controls);
-        let sample = self.source.sample()?;
+        if !self.source.tick() {
+            return None;
+        }
+        let sample = ready.unwrap_or_else(|| self.source.downsample());
         Some((sample, self.parameters()))
     }
 
@@ -553,9 +872,9 @@ impl<T: Copy, const HZ: usize, const WET: usize> Bridge<T, HZ, WET> {
 
     fn parameters(&self) -> T {
         let age = self.source.delay + usize::from(self.source.phase > 0.);
-        self.settings[self.source.host.wrapping_sub(age) & (HOST / 2 - 1)]
+        self.settings[self.source.host.wrapping_sub(age)]
             .or(self.initial)
-            .expect("capture records the initial controls")
+            .expect("controls")
     }
 
     #[inline]
@@ -664,7 +983,11 @@ impl<T: Copy, const HZ: usize, const WET: usize> Bridge<T, HZ, WET> {
     }
 
     pub(super) fn direct(&self) -> Frame {
-        self.dry[self.indices().1]
+        if DRY == 0 {
+            [0.; 2]
+        } else {
+            self.dry[self.indices().1]
+        }
     }
 
     pub(super) fn phase(&self) -> f64 {
@@ -673,7 +996,25 @@ impl<T: Copy, const HZ: usize, const WET: usize> Bridge<T, HZ, WET> {
 
     #[inline]
     pub(super) fn delayed_direct(&self, frames: usize) -> Frame {
-        self.dry[self.indices().1.wrapping_sub(frames) & (HOST - 1)]
+        if DRY == 0 {
+            [0.; 2]
+        } else {
+            self.dry[self.indices().1.wrapping_sub(frames) & (HOST - 1)]
+        }
+    }
+
+    #[inline]
+    pub(super) fn grouped_return(&self) -> bool {
+        let s = &self.source;
+        s.table.is_some_and(|i| s.tables.banks[i].up.width != 0)
+    }
+
+    #[inline]
+    pub(super) fn reconstruct4(&self, phase: [f64; 4], lag: [usize; 4]) -> [Frame; 4] {
+        let s = &self.source;
+        let table = &s.tables.banks[s.table.unwrap()];
+        let ids = phase.map(|p| table.row(p));
+        table.up.read4(&self.wet.frames, self.wet.tick, ids, lag)
     }
 
     #[inline]
@@ -738,12 +1079,7 @@ impl<const WET: usize> Synthesis<WET> {
             synthesis_window::<HZ>(clock.delay, clock.rate, phase, clock.tables.window.radius);
         if let Some(index) = clock.table {
             let table = &clock.tables.banks[index];
-            let start = phase as usize / table.unit * taps;
-            interpolate(
-                &self.frames,
-                tick,
-                table.up[start..start + taps].iter().copied(),
-            )
+            table.up.read(&self.frames, tick, table.row(phase))
         } else {
             interpolate(
                 &self.frames,
@@ -825,6 +1161,12 @@ pub struct Generator {
 }
 
 impl Generator {
+    pub fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            clock: Analysis::fixed(false, c),
+            output: Default::default(),
+        }
+    }
     pub fn reset(&mut self) {
         self.clock.reset();
         self.output.reset();

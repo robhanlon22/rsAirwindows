@@ -41,18 +41,24 @@ impl Kernel<10> for State {
         let guitar::Deluxe { gains, drive, pad } =
             guitar::Deluxe::tilted(params, f64::from(params[0]) * 2.0);
         let poles = 14;
-        for (l, r) in left.iter_mut().zip(right) {
-            self.eq.discharge([*l, *r]);
-            let mut frame = self.noise.high_gain_input(*l, *r);
-            for stage in 0..poles {
+        self.eq.cascade::<true, true, _>(
+            &self.noise,
+            left,
+            right,
+            poles,
+            (&gains, frequency, tuning),
+            |stage, mut frame| {
                 for (ch, x) in frame.iter_mut().enumerate() {
                     let driven = *x * drive;
                     let limited = driven.clamp(-1.0, 1.0);
                     let shaped = limited - limited * (limited * 0.654) * (limited * 0.654);
                     *x = self.stages[ch][stage].apply(driven, shaped);
                 }
-                frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
-            }
+                frame
+            },
+        );
+        for (l, r) in left.iter_mut().zip(right) {
+            let frame = [*l, *r];
             let output = std::array::from_fn(|ch| {
                 let x = frame[ch] * pad;
                 self.finish[ch].apply(x, purest::channel(x)) * pad

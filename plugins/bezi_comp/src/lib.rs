@@ -27,6 +27,14 @@ struct State {
 }
 
 impl Kernel<3> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            envelope: TimedEnvelope::prepared(c),
+            clip_l: Default::default(),
+            clip_r: Default::default(),
+            noise: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.envelope.reset();
         self.clip_l = Default::default();

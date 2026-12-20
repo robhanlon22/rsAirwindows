@@ -59,15 +59,28 @@ impl Timing {
 }
 
 #[derive(Debug, Default)]
-pub struct Windows([crate::delay::Fir<128, 1>; MAX_DEPTH]);
+pub struct Windows<const C: usize = 1>([crate::delay::Fir<128, C>; MAX_DEPTH]);
 
-impl Windows {
+impl<const C: usize> Windows<C> {
     pub fn reset(&mut self) {
         for fir in &mut self.0 {
             *fir = Default::default();
         }
     }
 
+    /// Each lane has its own history. Their shared cursor lets a
+    /// single pass over the weights evaluate synchronous phases.
+    #[inline]
+    pub fn sums(&mut self, stage: usize, input: [f64; C], timing: &Timing) -> [f64; C] {
+        if timing.rate == 44100. {
+            self.0[stage].process(input, &timing.windows[stage])
+        } else {
+            self.0[stage].lanes(input, &timing.windows[stage])
+        }
+    }
+}
+
+impl Windows {
     /// Keep the input history warm without filtering a discarded output.
     #[inline]
     pub fn warm(&mut self, stage: usize, input: f64) {
@@ -77,11 +90,7 @@ impl Windows {
     /// Evaluate the full sum, leaving reciprocal rounding to the caller.
     #[inline]
     pub fn sum(&mut self, stage: usize, input: f64, timing: &Timing) -> f64 {
-        if timing.rate == 44100. {
-            self.0[stage].process([input], &timing.windows[stage])[0]
-        } else {
-            self.0[stage].lanes(input, &timing.windows[stage])
-        }
+        self.sums(stage, [input], timing)[0]
     }
 }
 

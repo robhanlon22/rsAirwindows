@@ -395,7 +395,9 @@ impl AmpUltrasonic {
     pub fn tune(&mut self, cutoff: f64) {
         // The amps omit the fifth resonance of the seven-section bank.
         let [a, b, c, d, _, e, f] = super::limits::SEVEN;
-        self.coefficients = [a, b, c, d, e, f].map(|q| Coefficients::tune::<Lowpass>(cutoff, q));
+        let warped = (std::f64::consts::PI * cutoff).tan();
+        self.coefficients =
+            [a, b, c, d, e, f].map(|q| Coefficients::from_warped::<Lowpass>(warped, q));
         for (stage, coefficients) in self.stages.iter_mut().zip(self.coefficients) {
             stage.retune(coefficients);
         }

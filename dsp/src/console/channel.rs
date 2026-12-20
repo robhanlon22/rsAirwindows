@@ -72,6 +72,14 @@ impl<T: Strip> Fader<T> {
 }
 
 impl<T: Strip> crate::Kernel<1> for Fader<T> {
+    fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            channel: Default::default(),
+            noise: Default::default(),
+            gain: Default::default(),
+            converter: crate::resample::Parallel::prepared(c),
+        }
+    }
     fn reset(&mut self) {
         self.channel = T::default();
         self.noise = Default::default();

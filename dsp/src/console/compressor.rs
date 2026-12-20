@@ -18,7 +18,7 @@ pub(crate) fn ratio(control: f64) -> f64 {
     (1.0 - control).powf(PHI)
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Response {
     pub(super) rate: f64,
     attack: Timing,

@@ -329,9 +329,47 @@ impl<const ALIGNED: bool> Moving<ALIGNED> {
                 (&history.frames[start..], &weights[..count]),
                 (&history.frames[..], &weights[count..]),
             ] {
-                for (i, (pair, &gain)) in frames.iter().zip(w).enumerate() {
-                    partial[i & 3][0] += pair[0] * gain;
-                    partial[i & 3][1] += pair[1] * gain;
+                // Each of the four independent stereo sums stays in the same
+                // lane, including the restart when the span wraps.
+                let (samples, tail) = frames[..w.len()].as_chunks::<4>();
+                let (gains, last) = w.as_chunks::<4>();
+                for (x, g) in samples.iter().zip(gains) {
+                    for lane in 0..4 {
+                        partial[lane][0] += x[lane][0] * g[lane];
+                        partial[lane][1] += x[lane][1] * g[lane];
+                    }
+                }
+                for ((sum, pair), &gain) in partial.iter_mut().zip(tail).zip(last) {
+                    sum[0] += pair[0] * gain;
+                    sum[1] += pair[1] * gain;
+                }
+            }
+        } else if !ALIGNED && self.rate == 44100. {
+            // At the design clock each interpolation kernel selects its
+            // center sample exactly. PrimeFIR always runs on this clock.
+            for (bank, live) in self.live.iter().enumerate() {
+                let (weights, tail) = self.current[live.clone()].as_chunks::<4>();
+                let mut start = live.start;
+                let sample = |index: usize| {
+                    let age = if bank == 0 {
+                        index
+                    } else {
+                        usize::from(PRIME[index - WIDTH])
+                    };
+                    history.frames[(write + age) & mask]
+                };
+                for w in weights {
+                    for lane in 0..4 {
+                        let [l, r] = sample(start + lane);
+                        partial[lane][0] += l * w[lane];
+                        partial[lane][1] += r * w[lane];
+                    }
+                    start += 4;
+                }
+                for (lane, &gain) in tail.iter().enumerate() {
+                    let [l, r] = sample(start + lane);
+                    partial[lane][0] += l * gain;
+                    partial[lane][1] += r * gain;
                 }
             }
         } else {

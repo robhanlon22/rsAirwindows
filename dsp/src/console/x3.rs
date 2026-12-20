@@ -11,7 +11,7 @@ use crate::{
     stages::SilentFrames,
 };
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 struct Compression {
     response: Response,
     compress: bool,
@@ -28,7 +28,7 @@ impl Compression {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 struct Levels {
     gain: [f64; 4],
     width: [f64; 3],
@@ -90,7 +90,7 @@ impl Levels {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Settings {
     targets: Levels,
     smoothing: Timing,
@@ -231,6 +231,7 @@ impl Channel {
 #[derive(Debug)]
 pub struct Strip<const N: usize> {
     smoother: Option<Smoother>,
+    prepared: Option<([f32; 20], f64, Settings, [f64; 2])>,
     compressor: Detector,
     tape_mix: crate::ramp::Switch,
     channels: [Channel; N],
@@ -240,6 +241,7 @@ impl<const N: usize> Default for Strip<N> {
     fn default() -> Self {
         Self {
             smoother: None,
+            prepared: None,
             compressor: Detector::default(),
             tape_mix: Default::default(),
             channels: std::array::from_fn(|_| Channel::default()),
@@ -250,6 +252,7 @@ impl<const N: usize> Default for Strip<N> {
 impl<const N: usize> Strip<N> {
     pub fn reset(&mut self) {
         self.smoother = None;
+        self.prepared = None;
         self.compressor = Detector::default();
         self.tape_mix = Default::default();
         for channel in &mut self.channels {
@@ -270,6 +273,29 @@ impl<const N: usize> Strip<N> {
         output: [f64; 2],
         audio: [&[f64]; N],
     ) -> Settings {
+        // Adjacent design ticks often share a host control frame. Reuse
+        // only the control mapping. Both silence and pole depths must
+        // advance on every call, even while all controls are stationary.
+        let (mut settings, [low_poles, high_poles]) = match self.prepared {
+            Some((previous, hz, settings, poles)) if hz == rate && previous == *controls => {
+                (settings, poles)
+            }
+            _ => {
+                let (settings, poles) = Self::map_controls(rate, controls, output);
+                self.prepared = Some((*controls, rate, settings, poles));
+                (settings, poles)
+            }
+        };
+        settings.targets.output = output;
+        for (channel, samples) in self.channels.iter_mut().zip(audio) {
+            let quiet = channel.silence.count_block(samples);
+            channel.lowpass.prepare(low_poles, samples.len(), quiet);
+            channel.highpass.prepare(high_poles, samples.len(), quiet);
+        }
+        settings
+    }
+
+    fn map_controls(rate: f64, controls: &[f32; 20], output: [f64; 2]) -> (Settings, [f64; 2]) {
         let [
             high,
             upper,
@@ -319,12 +345,7 @@ impl<const N: usize> Strip<N> {
         let poles = |q: f64| (q * 3.0).powf(3.0) + 1.0;
         let low_poles = poles(low_q);
         let high_poles = poles(high_q);
-        for (channel, samples) in self.channels.iter_mut().zip(audio) {
-            let quiet = channel.silence.count_block(samples);
-            channel.lowpass.prepare(low_poles, samples.len(), quiet);
-            channel.highpass.prepare(high_poles, samples.len(), quiet);
-        }
-        Settings {
+        let settings = Settings {
             targets,
             smoothing: Timing::smoothing(scale, smooth),
             crossovers: [top, middle, bottom].map(|x| Timing::new(x / scale)),
@@ -332,7 +353,8 @@ impl<const N: usize> Strip<N> {
             input: input * 2.0,
             mode,
             tape: tape >= 0.0001,
-        }
+        };
+        (settings, [low_poles, high_poles])
     }
 
     pub fn process(&mut self, frame: [f64; N], settings: &Settings) -> [f64; N] {

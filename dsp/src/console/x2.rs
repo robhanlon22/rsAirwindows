@@ -143,6 +143,7 @@ impl Section {
 
 #[derive(Debug, Default)]
 struct Crossover {
+    tuning: [f64; 3],
     sections: [Section; 3],
     cutoff: f64,
     coefficient: f64,
@@ -151,6 +152,11 @@ struct Crossover {
 
 impl Crossover {
     fn tune(&mut self, frequency: f64, q: f64, rate: f64) {
+        let tuning = [frequency, q, rate];
+        if self.tuning == tuning {
+            return;
+        }
+        self.tuning = tuning;
         let normalized = frequency.powf(3.0) * 20000.0 / rate;
         // Only the three biquads clamp the cutoff. The one-pole tail
         // always follows the frequency that came from the controls.

@@ -47,6 +47,16 @@ struct Voice {
 }
 
 impl Kernel<2> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            generator: airwindows_dsp::resample::Generator::prepared(c),
+            seeds: Default::default(),
+            lane: Default::default(),
+            algorithm: Default::default(),
+            voices: Default::default(),
+            noise: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.generator.reset();
         self.seeds = Default::default();

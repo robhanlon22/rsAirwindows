@@ -90,14 +90,21 @@ impl Kernel<10> for State {
         let steps = (1.0 / (pad * drive * 0.0005 / scale)).trunc();
         let step = 1.0 / steps;
         let trim = 1.0 - step * (steps / (steps + 1.0));
-        for (l, r) in left.iter_mut().zip(right) {
-            let mut frame = self.noise.high_gain_input(*l, *r);
-            for stage in 0..poles {
-                frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
+        self.eq.cascade::<false, false, _>(
+            &self.noise,
+            left,
+            right,
+            poles,
+            (&gains, frequency, tuning),
+            |stage, mut frame| {
                 for (ch, x) in frame.iter_mut().enumerate() {
                     *x = self.compressors[ch][stage].compress(*x, step, trim, drive);
                 }
-            }
+                frame
+            },
+        );
+        for (l, r) in left.iter_mut().zip(right) {
+            let frame = [*l, *r];
             let output = frame.map(|x| (x / drive * pad).clamp(-1.0, 1.0));
             [*l, *r] = self.noise.output(output, precision);
         }

@@ -79,9 +79,9 @@ impl<const N: usize> Playback<N> {
         std::array::from_fn(|ch| {
             let age = ages[ch];
             let [first, second] = self.bank[ch].sequence(grid, age as usize);
-            let at = |j| self.history.at(j)[ch];
-            let a = first.read(at);
-            let b = second.read(at);
+            let frames = self.history.recorded();
+            let a = frames.channel(first, ch);
+            let b = frames.channel(second, ch);
             let fraction = age.fract();
             let out = a * (1. - fraction) + b * fraction;
             dry[ch] * (1. - wet) + out * wet
@@ -101,9 +101,12 @@ pub fn advance_phase(phase: &mut f64, speed: f64) {
 /// Double-precision delay for ADT and Vibrato. Both read the same
 /// curved tap. ADT applies voice levels and Vibrato halves the result.
 #[derive(Default, Debug)]
-pub struct ModulatedDelay<const SPAN: usize>(super::Recording<[f64; 2], SPAN>);
+pub struct ModulatedDelay<const SPAN: usize>(super::PreparedHistory<[f64; 2], SPAN>);
 
 impl<const SPAN: usize> ModulatedDelay<SPAN> {
+    pub fn prepared(c: crate::Preparation) -> Self {
+        Self(super::PreparedHistory::prepared(c))
+    }
     pub fn reset(&mut self) {
         self.0.reset();
     }
@@ -127,8 +130,8 @@ impl<const SPAN: usize> ModulatedDelay<SPAN> {
         let fraction = delay - base;
         let i = base as usize;
         let [a, b, c, d] = bank.sequence(grid, i);
-        let frames = [a, b, c].map(|tap| tap.stereo(|age| self.0.at(age)));
-        let next = (fraction != 0.).then(|| d.stereo(|age| self.0.at(age)));
+        let frames = [a, b, c].map(|tap| self.0.recorded().stereo(tap));
+        let next = (fraction != 0.).then(|| self.0.recorded().stereo(d));
         std::array::from_fn(|ch| {
             curved_tap(
                 fraction,

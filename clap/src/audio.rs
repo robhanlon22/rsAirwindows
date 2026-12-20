@@ -61,7 +61,7 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Processor<'a> {
             shared,
             rate,
             params,
-            effect: (desc.create)(),
+            effect: (desc.activate)(rate),
             left: vec![0.; frames],
             right: vec![0.; frames],
             delay: DryDelay::new(latency),

@@ -48,6 +48,15 @@ fn approach(mut delay: f64, target: f64, step: f64) -> Option<f64> {
 }
 
 impl Kernel<6> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            grid: Default::default(),
+            line: modulation::ModulatedDelay::prepared(c),
+            heads: Default::default(),
+            banks: Default::default(),
+            noise: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.line.reset();
         self.heads = Default::default();

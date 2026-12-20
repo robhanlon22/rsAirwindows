@@ -53,7 +53,8 @@ impl Tape {
             return math::mix(at(a), at(b), delay.fract());
         }
         let [a, b] = taps.sequence(grid, index);
-        math::mix(a.stereo(at), b.stereo(at), delay.fract())
+        let frames = self.line.recorded(self.valid);
+        math::mix(frames.stereo(a), frames.stereo(b), delay.fract())
     }
 
     fn splice(

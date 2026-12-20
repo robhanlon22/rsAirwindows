@@ -288,6 +288,122 @@ impl DelayTap {
         }
     }
 }
+/// The valid parts of a ring, ordered newest first. Most fractional
+/// taps fit in a contiguous run. Check that once per tap so the dot
+/// product never needs to wrap an index or inspect the write count.
+#[derive(Debug, Clone, Copy)]
+pub struct Recorded<'a, T> {
+    newer: &'a [T],
+    older: &'a [T],
+    limit: usize,
+}
+
+impl<T: Copy + Default, const N: usize> super::History<T, N> {
+    #[inline]
+    pub fn recorded(&self, valid: usize) -> Recorded<'_, T> {
+        Recorded::new(self.as_slices(), valid, usize::MAX)
+    }
+}
+
+impl<T: Copy + Default, const N: usize> super::PreparedHistory<T, N> {
+    #[inline]
+    pub fn recorded(&self) -> Recorded<'_, T> {
+        let (older, newer) = self.data.split_at(self.index);
+        Recorded::new((newer, older), self.filled, self.data.len())
+    }
+}
+
+impl<'a, T: Copy + Default> Recorded<'a, T> {
+    #[inline]
+    fn new((newer, older): (&'a [T], &'a [T]), valid: usize, limit: usize) -> Self {
+        Self {
+            newer: &newer[..valid.min(newer.len())],
+            older: &older[..valid.saturating_sub(newer.len())],
+            limit,
+        }
+    }
+
+    #[inline]
+    fn tail(&self, age: usize) -> &[T] {
+        if age < self.newer.len() {
+            &self.newer[age..]
+        } else {
+            self.older.get(age - self.newer.len()..).unwrap_or_default()
+        }
+    }
+
+    #[inline]
+    fn at(&self, age: usize) -> T {
+        self.tail(age).first().copied().unwrap_or_default()
+    }
+
+    #[inline]
+    fn apply<const N: usize, const C: usize>(
+        &self,
+        k: &Kernel<N>,
+        extract: impl Fn(T) -> [f64; C],
+    ) -> [f64; C] {
+        // A prepared ring must contain the entire support even when
+        // its samples have not been written since reset.
+        let end = k.start + if k.weights.is_some() { N } else { 1 };
+        assert!(end <= self.limit, "tap exceeds prepared history");
+        let Some(weights) = &k.weights else {
+            return extract(self.at(k.start));
+        };
+        let run = self.tail(k.start);
+        if run.is_empty() {
+            return [0.; C];
+        }
+        // Match Iterator::sum in the mono path and the explicit zero
+        // initialization in Kernel::stereo, including signed zeros.
+        let mut out = if C == 1 { [-0.; C] } else { [0.; C] };
+        let mut add = |w: f64, sample| {
+            let frame = extract(sample);
+            for c in 0..C {
+                out[c] += w * frame[c];
+            }
+        };
+        if let Some(frames) = run.first_chunk::<N>() {
+            for (w, frame) in weights.iter().zip(frames) {
+                add(*w, *frame);
+            }
+        } else {
+            // A wrap or a tap straddling the first recorded sample.
+            for (i, w) in weights.iter().enumerate() {
+                add(*w, self.at(k.start + i));
+            }
+        }
+        out
+    }
+
+    #[inline]
+    fn read<const C: usize>(&self, tap: &DelayTap, extract: impl Fn(T) -> [f64; C]) -> [f64; C] {
+        match tap {
+            DelayTap::Near(k) => self.apply(k, extract),
+            DelayTap::Causal(k) => self.apply(k, extract),
+            DelayTap::Wide(k) => self.apply(k, extract),
+        }
+    }
+}
+
+impl Recorded<'_, [f64; 2]> {
+    #[inline]
+    pub fn stereo(&self, tap: &DelayTap) -> [f64; 2] {
+        self.read(tap, |frame| frame)
+    }
+    #[inline]
+    pub fn channel(&self, tap: &DelayTap, ch: usize) -> f64 {
+        self.read(tap, |frame| [frame[ch]])[0]
+    }
+}
+
+impl Recorded<'_, f64> {
+    #[inline]
+    pub fn mono(&self, tap: &DelayTap) -> f64 {
+        self.read(tap, |sample| [sample])[0]
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Tuning<P> {
     Parameter(P),
@@ -561,27 +677,31 @@ impl<const N: usize, const C: usize> Fir<N, C> {
         }
         result
     }
-}
 
-impl<const N: usize> Fir<N, 1> {
     /// Longer phase windows tolerate reassociation. Four independent
     /// partial sums remove the dependency chain through consecutive taps.
     #[inline]
-    pub(crate) fn lanes(&mut self, input: f64, kernel: &Weights<N>) -> f64 {
-        self.push([input]);
-        let mut sums = [0.; 4];
+    pub(crate) fn lanes(&mut self, input: [f64; C], kernel: &Weights<N>) -> [f64; C] {
+        self.push(input);
+        let mut sums = [[0.; C]; 4];
         let (chunks, tail) = kernel.values[..kernel.length].as_chunks::<4>();
         let mut index = self.head;
         for chunk in chunks {
             for i in 0..4 {
-                sums[i] += chunk[i] * self.samples[(index + i) % N][0];
+                let frame = self.samples[(index + i) % N];
+                for c in 0..C {
+                    sums[i][c] += chunk[i] * frame[c];
+                }
             }
             index += 4;
         }
         for (i, w) in tail.iter().enumerate() {
-            sums[0] += w * self.samples[(index + i) % N][0];
+            let frame = self.samples[(index + i) % N];
+            for c in 0..C {
+                sums[0][c] += w * frame[c];
+            }
         }
-        sums.into_iter().sum()
+        std::array::from_fn(|c| sums.iter().map(|s| s[c]).sum())
     }
 }
 
@@ -710,6 +830,49 @@ impl MidPeak {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recorded_reads_preserve_wrapped_and_partially_written_taps() {
+        let mut stereo = crate::delay::Recording::<[f64; 2], 97>::default();
+        let mut mono = crate::delay::Recording::<f64, 97>::default();
+        for rate in [44100., 44100.1, 48000., 69999., 70000., 96000., 192000.] {
+            let grid = DelayGrid::new(rate);
+            stereo.reset();
+            mono.reset();
+            for i in 0..240 {
+                if i == 111 {
+                    stereo.reset();
+                    mono.reset();
+                }
+                let x = if i % 4 == 0 {
+                    -0.
+                } else {
+                    (i as f64 * 0.59).sin()
+                };
+                stereo.push([x, 0.5 - x]);
+                mono.push(x);
+                for delay in [0, 1, 7, 8, 12, 19] {
+                    let tap = grid.tap(delay);
+                    let frames = stereo.recorded();
+                    let expected = tap.stereo(|age| stereo.at(age));
+                    assert_eq!(
+                        frames.stereo(&tap).map(f64::to_bits),
+                        expected.map(f64::to_bits)
+                    );
+                    assert_eq!(
+                        mono.recorded().mono(&tap).to_bits(),
+                        tap.read(|age| mono.at(age)).to_bits()
+                    );
+                    for c in 0..2 {
+                        assert_eq!(
+                            frames.channel(&tap, c).to_bits(),
+                            tap.read(|age| stereo.at(age)[c]).to_bits()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn moving_heads_reuse_only_their_own_adjacent_taps() {
         let mut bank = TapBank::<1, 4>::default();

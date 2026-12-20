@@ -77,6 +77,15 @@ impl State {
 }
 
 impl Kernel<2> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            clock: airwindows_dsp::linked::Sidechain::prepared(c),
+            detectors: Default::default(),
+            control: Default::default(),
+            gain_window: Default::default(),
+            noise: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.clock.reset();
         self.detectors = Default::default();

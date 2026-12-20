@@ -67,6 +67,16 @@ impl State {
 }
 
 impl Kernel<10> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            clock: airwindows_dsp::resample::Parallel::prepared(c),
+            gains: Default::default(),
+            bass: Default::default(),
+            fire: Default::default(),
+            stone: Default::default(),
+            noise: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.clock.reset();
         self.gains.reset();

@@ -1,5 +1,26 @@
 //! Host-independent lifecycle and in-place block processing.
 
+/// Inactive key zero keeps the full changing-rate implementation.
+/// Other keys correspond to fixed rational clocks prepared by the host.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Preparation(pub(crate) usize);
+impl Preparation {
+    const SUPPORTED: [usize; 8] = [0, 44100, 48000, 88200, 96000, 132300, 176400, 192000];
+    fn new(rate: f64) -> Self {
+        let rate = clock_rate(rate);
+        Self(
+            Self::SUPPORTED
+                .iter()
+                .position(|r| rate == *r as f64)
+                .unwrap_or(0),
+        )
+    }
+    /// Zero means that the host can change clocks without reactivation.
+    pub fn hz(self) -> usize {
+        Self::SUPPORTED[self.0]
+    }
+}
+
 /// A stateful processor that replaces both channels of a stereo block in place.
 ///
 /// Pass equal-length slices and a sample rate in Hz from 44,100 through 192,000.
@@ -70,6 +91,25 @@ impl Precision {
 /// The [descriptor](crate::Descriptor) binds `N` to the control array length.
 /// Allocate delay lines in [`Default`] so rendering can run without allocation.
 pub trait Kernel<const N: usize>: Default + Send {
+    /// Allocate the histories needed by one activation, before the first callback.
+    fn prepared(_clock: Preparation) -> Self {
+        Self::default()
+    }
+    #[doc(hidden)]
+    fn accepts_curve(_rate: f64) -> bool {
+        false
+    }
+    #[doc(hidden)]
+    fn render_curve(
+        &mut self,
+        _rate: f64,
+        _curve: &[[f32; N]],
+        _left: &mut [f64],
+        _right: &mut [f64],
+    ) {
+        unreachable!("opt-in only")
+    }
+
     /// Before rendering a partial block, supply the number of samples that
     /// follow this segment in the same host callback. Block ramps use this
     /// to retain their time base across unrelated automation boundaries.
@@ -96,6 +136,19 @@ pub trait Kernel<const N: usize>: Default + Send {
 /// A single channel of audio with its own history and random generator.
 /// The host supplies the same controls to both instances of a stereo pair.
 pub trait MonoKernel<const N: usize>: Default + Send {
+    /// Allocate the histories needed by one activation, before the first callback.
+    fn prepared(_clock: Preparation) -> Self {
+        Self::default()
+    }
+    #[doc(hidden)]
+    fn accepts_curve(_rate: f64) -> bool {
+        false
+    }
+    #[doc(hidden)]
+    fn render_curve(&mut self, _rate: f64, _curve: &[[f32; N]], _samples: &mut [f64]) {
+        unreachable!("opt-in only")
+    }
+
     /// Before rendering a partial block, supply the number of samples that
     /// follow this segment in the same host callback. Block ramps use this
     /// to retain their time base across unrelated automation boundaries.
@@ -121,6 +174,9 @@ pub trait MonoKernel<const N: usize>: Default + Send {
 pub(crate) struct Single<T>(T);
 
 impl<T: MonoKernel<N>, const N: usize> Kernel<N> for Single<T> {
+    fn prepared(c: Preparation) -> Self {
+        Self(T::prepared(c))
+    }
     fn set_block_tail(&mut self, frames: usize) {
         self.0.set_block_tail(frames);
     }
@@ -147,6 +203,9 @@ impl<T: MonoKernel<N>, const N: usize> Kernel<N> for Single<T> {
 pub struct Dual<T>(T, T);
 
 impl<T: MonoKernel<N>, const N: usize> Kernel<N> for Dual<T> {
+    fn prepared(c: Preparation) -> Self {
+        Self(T::prepared(c), T::prepared(c))
+    }
     fn set_block_tail(&mut self, frames: usize) {
         self.0.set_block_tail(frames);
         self.1.set_block_tail(frames);
@@ -169,10 +228,14 @@ impl<T: MonoKernel<N>, const N: usize> Kernel<N> for Dual<T> {
     }
 }
 
-struct Processor<T, const N: usize>(T);
+struct Processor<T, const N: usize>(T, usize);
+pub(crate) fn activate<T: Kernel<N> + 'static, const N: usize>(rate: f64) -> Box<dyn Effect> {
+    let c = Preparation::new(rate);
+    Box::new(Processor::<T, N>(T::prepared(c), c.hz()))
+}
 
 pub(crate) fn make<T: Kernel<N> + 'static, const N: usize>() -> Box<dyn Effect> {
-    Box::new(Processor::<T, N>(T::default()))
+    Box::new(Processor::<T, N>(T::default(), 0))
 }
 
 impl<T: Kernel<N>, const N: usize> Effect for Processor<T, N> {
@@ -200,6 +263,9 @@ impl<T: Kernel<N>, const N: usize> Effect for Processor<T, N> {
         let Some((rate, controls)) = block_controls::<N>(rate, params, left, right) else {
             return;
         };
+        if self.1 != 0 && rate != self.1 as f64 {
+            return;
+        }
         self.0
             .render(Precision::Single, rate, &controls, left, right);
     }
@@ -217,6 +283,9 @@ impl<T: Kernel<N>, const N: usize> Processor<T, N> {
         let Some((rate, controls)) = block_controls::<N>(rate, params, left, right) else {
             return;
         };
+        if self.1 != 0 && rate != self.1 as f64 {
+            return;
+        }
         prepare(left, precision);
         prepare(right, precision);
         self.0.render(precision, rate, &controls, left, right);

@@ -251,3 +251,61 @@ mod tests {
         assert_eq!(position, 4.75);
     }
 }
+
+// Prepared adapter backing store for six long host-rate histories.
+// Direct API rate zero retains all storage. Extra support covers interpolation.
+#[derive(Debug)]
+pub struct PreparedHistory<T, const MAX: usize> {
+    data: Box<[T]>,
+    index: usize,
+    filled: usize,
+}
+impl<T: Copy + Default, const MAX: usize> Default for PreparedHistory<T, MAX> {
+    fn default() -> Self {
+        Self::prepared(Default::default())
+    }
+}
+impl<T: Copy + Default, const MAX: usize> PreparedHistory<T, MAX> {
+    pub fn prepared(clock: crate::Preparation) -> Self {
+        let hz = clock.hz();
+        let capacity = if hz == 0 {
+            MAX
+        } else {
+            MAX.min((MAX * hz).div_ceil(192000) + 64)
+        };
+        Self {
+            data: vec![T::default(); capacity].into_boxed_slice(),
+            index: 0,
+            filled: 0,
+        }
+    }
+}
+impl<T: Copy + Default, const MAX: usize> PreparedHistory<T, MAX> {
+    pub fn reset(&mut self) {
+        self.filled = 0;
+    }
+    #[inline]
+    pub fn push(&mut self, v: T) {
+        self.index = self.index.checked_sub(1).unwrap_or(self.data.len() - 1);
+        self.data[self.index] = v;
+        self.filled = (self.filled + 1).min(self.data.len());
+    }
+    #[inline]
+    pub fn at(&self, delay: usize) -> T {
+        assert!(
+            delay < self.data.len(),
+            "tap {} exceeds prepared history {}",
+            delay,
+            self.data.len()
+        );
+        if delay >= self.filled {
+            return T::default();
+        }
+        let index = self.index + delay;
+        self.data[if index >= self.data.len() {
+            index - self.data.len()
+        } else {
+            index
+        }]
+    }
+}

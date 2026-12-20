@@ -19,6 +19,16 @@ struct State {
 }
 
 impl Kernel<3> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            noise: Default::default(),
+            clock: Aligned::prepared(c),
+            swell_l: Default::default(),
+            swell_r: Default::default(),
+            louder_l: Default::default(),
+            louder_r: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.clock.reset();
         self.noise = Default::default();

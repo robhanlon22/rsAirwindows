@@ -64,7 +64,7 @@ impl Timing {
 struct State {
     upper: Interpolator,
     lower: Interpolator,
-    input: History<[f64; 2], INPUT>,
+    input: airwindows_dsp::delay::PreparedHistory<[f64; 2], INPUT>,
     clock: Parallel<[f32; 5]>,
     low_mid: Band,
     low: Band,
@@ -72,6 +72,17 @@ struct State {
 }
 
 impl Kernel<5> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            upper: Default::default(),
+            lower: Default::default(),
+            input: airwindows_dsp::delay::PreparedHistory::prepared(c),
+            clock: airwindows_dsp::resample::Parallel::prepared(c),
+            low_mid: Default::default(),
+            low: Default::default(),
+            noise: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.upper = Interpolator::default();
         self.lower = Interpolator::default();

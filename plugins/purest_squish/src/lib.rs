@@ -66,6 +66,13 @@ impl Channel {
 }
 
 impl Kernel<4> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            channels: Default::default(),
+            clock: airwindows_dsp::linked::Sidechain::prepared(c),
+            noise: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.clock.reset();
         self.channels = Default::default();

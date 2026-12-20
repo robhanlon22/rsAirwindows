@@ -60,6 +60,14 @@ struct State {
 }
 
 impl Kernel<1> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            noise: Default::default(),
+            channels: Default::default(),
+            clock: airwindows_dsp::resample::Parallel::prepared(c),
+            mask: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.noise = Default::default();
         self.channels = Default::default();

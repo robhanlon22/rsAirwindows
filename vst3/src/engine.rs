@@ -117,10 +117,14 @@ impl Engine {
 
     pub(crate) fn activate(&mut self, desc: &Descriptor) -> bool {
         self.delay.reset();
-        self.active = catch_unwind(desc.create).ok().map(|effect| ActiveEffect {
-            effect,
-            failed: false,
-        });
+        let rate = self.rate;
+        let activate = desc.activate;
+        self.active = catch_unwind(|| activate(rate))
+            .ok()
+            .map(|effect| ActiveEffect {
+                effect,
+                failed: false,
+            });
         self.active.is_some()
     }
 

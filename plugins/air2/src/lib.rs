@@ -114,6 +114,16 @@ impl Channel {
 }
 
 impl Kernel<5> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            noise: Default::default(),
+            converter: airwindows_dsp::resample::Parallel::prepared(c),
+            channels: Default::default(),
+            mix: Default::default(),
+            bands: Default::default(),
+            alternate: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.noise = Default::default();
         self.converter.reset();

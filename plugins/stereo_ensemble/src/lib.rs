@@ -5,13 +5,55 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    delay::{DelayGrid, History, TapBank},
+    delay::{DelayGrid, TapBank},
     noise, ramp,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 type Frame = [f64; 2];
+struct Ring {
+    data: Box<[Frame]>,
+    index: usize,
+}
+impl Default for Ring {
+    fn default() -> Self {
+        Self::prepared(Default::default())
+    }
+}
+impl Ring {
+    fn prepared(clock: airwindows_dsp::Preparation) -> Self {
+        let hz = clock.hz();
+        // 7523 * (0.66 + 1/3) < 7473. Include the longest FIR support.
+        let capacity = if hz == 0 {
+            32768
+        } else {
+            ((7473 * hz).div_ceil(44100) + 16)
+                .next_power_of_two()
+                .min(32768)
+        };
+        Self {
+            data: vec![[0.; 2]; capacity].into_boxed_slice(),
+            index: 0,
+        }
+    }
+}
+impl Ring {
+    fn reset(&mut self) {
+        self.data.fill([0.; 2]);
+        self.index = 0;
+    }
+    #[inline]
+    fn push(&mut self, v: Frame) {
+        self.index = self.index.wrapping_sub(1) & (self.data.len() - 1);
+        self.data[self.index] = v;
+    }
+    #[inline]
+    fn at(&self, offset: usize) -> Frame {
+        assert!(offset < self.data.len());
+        self.data[(self.index + offset) & (self.data.len() - 1)]
+    }
+}
 
 // Each pair has its own lengths and levels. Only the right voice receives
 // both taps. The original mix accumulates the left tap into the right.
@@ -37,7 +79,7 @@ const LEVELS: [Frame; 6] = [
 #[derive(Default)]
 struct State {
     grid: DelayGrid,
-    history: History<Frame, 32768>,
+    history: Ring,
     voices: ramp::Crossfade<f64>,
     taps: [TapBank<6, 2>; 2],
     wet: ramp::Control,
@@ -71,6 +113,16 @@ impl State {
 }
 
 impl Kernel<2> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            grid: Default::default(),
+            history: Ring::prepared(c),
+            voices: Default::default(),
+            taps: Default::default(),
+            wet: Default::default(),
+            noise: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.history.reset();
         self.voices = Default::default();

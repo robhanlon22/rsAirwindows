@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, clip,
-    delay::{Recording, emphasis},
+    delay::{PreparedHistory as Recording, emphasis},
     math, noise,
     pitch::detune::{Timing, Voice, speeds},
     ramp::{Control, Crossfade},
@@ -39,12 +39,13 @@ impl Delay {
         self.history.push(input);
         std::array::from_fn(|ch| {
             let (a, b, mix) = self.heads[ch].advance(taps[ch], rate);
-            let at = |i| self.history.at(i)[ch];
-            let first = self.banks[ch][0].sequence(grid, a)[0].read(at);
+            let frames = self.history.recorded();
+            let first = frames.channel(&self.banks[ch][0].sequence(grid, a)[0], ch);
             if a == b {
                 first
             } else {
-                first * (1. - mix) + self.banks[ch][1].sequence(grid, b)[0].read(at) * mix
+                first * (1. - mix)
+                    + frames.channel(&self.banks[ch][1].sequence(grid, b)[0], ch) * mix
             }
         })
     }
@@ -87,6 +88,21 @@ struct State {
 }
 
 impl Kernel<5> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            timing: Default::default(),
+            emphasis: Default::default(),
+            voices: Default::default(),
+            delay: Delay {
+                history: Recording::prepared(c),
+                heads: Default::default(),
+                banks: Default::default(),
+            },
+            feedback: Default::default(),
+            mix: Default::default(),
+            noise: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.delay.reset();
         for voice in &mut self.voices {

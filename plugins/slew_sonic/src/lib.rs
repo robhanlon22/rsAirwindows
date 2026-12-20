@@ -24,6 +24,12 @@ struct SlewSonic {
 }
 
 impl Kernel<2> for SlewSonic {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            last_active_mute: Default::default(),
+            path: airwindows_dsp::Kernel::prepared(c),
+        }
+    }
     fn reset(&mut self) {
         self.last_active_mute = 0.;
         self.path.reset();

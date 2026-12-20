@@ -198,12 +198,27 @@ impl<const N: usize> Gains<N> {
 
 impl<const N: usize, R: Retarget<N>> Motion<N, R> {
     #[inline]
+    #[cfg(test)]
     fn render<const MASK: u64>(
         &mut self,
         params: &[f32; N],
         rate: f64,
         len: usize,
         mut process: impl FnMut(&[f32; N], Range<usize>, usize),
+    ) {
+        self.walk::<MASK>(params, rate, len, false, |run, range, tail| {
+            process(&run[0], range, tail)
+        })
+    }
+
+    #[inline]
+    fn walk<const MASK: u64>(
+        &mut self,
+        params: &[f32; N],
+        rate: f64,
+        len: usize,
+        batch: bool,
+        mut process: impl FnMut(&[[f32; N]], Range<usize>, usize),
     ) {
         const {
             assert!(
@@ -241,21 +256,43 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
         let frames = (rate * 0.001) as usize;
         let mut p = *params;
         let mut i = 0;
-        while self.moving != 0 && i < len {
-            let mut pending = self.moving;
+        let advance = |this: &mut Self, p: &mut [f32; N]| {
+            let mut pending = this.moving;
             while pending != 0 {
                 let j = pending.trailing_zeros() as usize;
                 pending &= pending - 1;
-                p[j] = self.gains.step(j, f64::from(params[j]), frames) as f32;
-                if !self.gains.moving(j) {
-                    self.moving &= !(1 << j);
+                p[j] = this.gains.step(j, f64::from(params[j]), frames) as f32;
+                if !this.gains.moving(j) {
+                    this.moving &= !(1 << j);
                 }
             }
-            process(&p, i..i + 1, tail.saturating_add(len - i - 1));
-            i += 1;
+        };
+        if batch && len > 1 && self.moving != 0 {
+            // Keep the exact f32 control at each instant. The converter can
+            // now process an edit burst with one set of scratch buffers.
+            let mut curve = [[0.; N]; 32];
+            while self.moving != 0 && i < len {
+                let first = i;
+                while i - first < 32 && self.moving != 0 && i < len {
+                    advance(self, &mut p);
+                    curve[i - first] = p;
+                    i += 1;
+                }
+                process(&curve[..i - first], first..i, tail.saturating_add(len - i));
+            }
+        } else {
+            while self.moving != 0 && i < len {
+                advance(self, &mut p);
+                process(
+                    std::slice::from_ref(&p),
+                    i..i + 1,
+                    tail.saturating_add(len - i - 1),
+                );
+                i += 1;
+            }
         }
         if i < len {
-            process(params, i..len, tail);
+            process(std::slice::from_ref(params), i..len, tail);
         }
     }
 }
@@ -263,6 +300,12 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
 impl<T: Kernel<N>, const N: usize, const MASK: u64, R: Retarget<N>> Kernel<N>
     for Continuous<T, N, MASK, R>
 {
+    fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            kernel: T::prepared(c),
+            motion: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.motion = Motion::default();
         self.kernel.reset();
@@ -279,8 +322,21 @@ impl<T: Kernel<N>, const N: usize, const MASK: u64, R: Retarget<N>> Kernel<N>
         right: &mut [f64],
     ) {
         self.motion.rule.observe(left, right);
-        self.motion
-            .render::<MASK>(params, rate, left.len(), |values, range, tail| {
+        self.motion.walk::<MASK>(
+            params,
+            rate,
+            left.len(),
+            T::accepts_curve(rate),
+            |curve, range, tail| {
+                if curve.len() > 1 {
+                    return self.kernel.render_curve(
+                        rate,
+                        curve,
+                        &mut left[range.clone()],
+                        &mut right[range],
+                    );
+                }
+                let values = &curve[0];
                 self.kernel.set_block_tail(tail);
                 self.kernel.render(
                     precision,
@@ -289,13 +345,20 @@ impl<T: Kernel<N>, const N: usize, const MASK: u64, R: Retarget<N>> Kernel<N>
                     &mut left[range.clone()],
                     &mut right[range],
                 );
-            });
+            },
+        );
     }
 }
 
 impl<T: MonoKernel<N>, const N: usize, const MASK: u64, R: Retarget<N>> MonoKernel<N>
     for Continuous<T, N, MASK, R>
 {
+    fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            kernel: T::prepared(c),
+            motion: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.motion = Motion::default();
         self.kernel.reset();
@@ -311,12 +374,21 @@ impl<T: MonoKernel<N>, const N: usize, const MASK: u64, R: Retarget<N>> MonoKern
         samples: &mut [f64],
     ) {
         self.motion.rule.observe(samples, samples);
-        self.motion
-            .render::<MASK>(params, rate, samples.len(), |values, range, tail| {
+        self.motion.walk::<MASK>(
+            params,
+            rate,
+            samples.len(),
+            T::accepts_curve(rate),
+            |curve, range, tail| {
+                if curve.len() > 1 {
+                    return self.kernel.render_curve(rate, curve, &mut samples[range]);
+                }
+                let values = &curve[0];
                 self.kernel.set_block_tail(tail);
                 self.kernel
                     .render_mono(precision, rate, values, &mut samples[range]);
-            });
+            },
+        );
     }
 }
 

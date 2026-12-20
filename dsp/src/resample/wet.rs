@@ -19,12 +19,13 @@ pub type Return<
 /// The entire signal passes through a coupled network with no dry term.
 /// A 192 kHz design needs WET = 256 to cover 48 periods at 44.1 kHz.
 pub type Serial<T, const N: usize, const HZ: usize, const WET: usize = 128> =
-    Calibrated<T, N, (), HZ, (), WET>;
+    Calibrated<T, N, (), HZ, (), WET, 0>;
 
 /// Only upsample at hosts slower than the reference. Short averaging
 /// and resonator taps require two quadratures below their design rate.
 /// A native FIR can already project them at or above it.
-pub type MinimumRate<T, const N: usize, const HZ: usize> = Calibrated<T, N, (), HZ, Upscale>;
+pub type MinimumRate<T, const N: usize, const HZ: usize> =
+    Calibrated<T, N, (), HZ, Upscale, 128, 0>;
 
 #[derive(Debug, Default)]
 pub struct Upscale;
@@ -380,16 +381,24 @@ pub struct Calibrated<
     const HZ: usize = 44100,
     P = (),
     const WET: usize = 128,
+    const DRY: usize = HOST,
 > {
     wet: T,
     post: P,
     last: Option<[f32; N]>,
-    converter: Bridge<[f32; N], HZ, WET>,
+    converter: Bridge<[f32; N], HZ, WET, DRY>,
     routing: std::marker::PhantomData<R>,
 }
 
-impl<T: Default, const N: usize, R, const HZ: usize, P: Routing<N>, const WET: usize> Default
-    for Calibrated<T, N, R, HZ, P, WET>
+impl<
+    T: Default,
+    const N: usize,
+    R,
+    const HZ: usize,
+    P: Routing<N>,
+    const WET: usize,
+    const DRY: usize,
+> Default for Calibrated<T, N, R, HZ, P, WET, DRY>
 {
     fn default() -> Self {
         Self {
@@ -402,7 +411,9 @@ impl<T: Default, const N: usize, R, const HZ: usize, P: Routing<N>, const WET: u
     }
 }
 
-impl<T, const N: usize, R, const HZ: usize, P, const WET: usize> Calibrated<T, N, R, HZ, P, WET> {
+impl<T, const N: usize, R, const HZ: usize, P, const WET: usize, const DRY: usize>
+    Calibrated<T, N, R, HZ, P, WET, DRY>
+{
     /// Initialize the analysis window at the first non-silent input.
     /// Only use this before the wet state is active. This leaves the
     /// native foreground, output gains and sample clock untouched.
@@ -411,9 +422,47 @@ impl<T, const N: usize, R, const HZ: usize, P, const WET: usize> Calibrated<T, N
     }
 }
 
-impl<T: Kernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>, const WET: usize>
-    Kernel<N> for Calibrated<T, N, R, HZ, P, WET>
+impl<
+    T: Kernel<N>,
+    const N: usize,
+    R: Direct<N>,
+    const HZ: usize,
+    P: Routing<N>,
+    const WET: usize,
+    const DRY: usize,
+> Kernel<N> for Calibrated<T, N, R, HZ, P, WET, DRY>
 {
+    fn prepared(clock: crate::Preparation) -> Self {
+        Self {
+            wet: T::default(),
+            post: P::default(),
+            last: None,
+            converter: Bridge::fixed(P::HIGH_GAIN, clock),
+            routing: std::marker::PhantomData,
+        }
+    }
+    #[inline]
+    fn accepts_curve(rate: f64) -> bool {
+        HZ <= 96000 && rate != HZ as f64 && !(P::NATIVE_ABOVE && rate > HZ as f64)
+    }
+    #[inline]
+    fn render_curve(&mut self, rate: f64, curve: &[[f32; N]], left: &mut [f64], right: &mut [f64]) {
+        self.converter.start_at_zero(rate);
+        let len = left.len();
+        assert!(len <= 32);
+        convert_slice::<32, TICKS, N, R, HZ, P, WET, DRY, true>(
+            &mut self.post,
+            &mut self.last,
+            &mut self.converter,
+            curve,
+            left,
+            right,
+            |controls, a, b| {
+                self.wet
+                    .render(Precision::Double, HZ as f64, controls, a, b)
+            },
+        );
+    }
     fn reset(&mut self) {
         self.wet.reset();
         self.converter.reset();
@@ -439,7 +488,7 @@ impl<T: Kernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>,
             self.wet.render(precision, rate, params, left, right);
             return;
         }
-        convert::<N, R, HZ, P, WET>(
+        convert::<N, R, HZ, P, WET, DRY>(
             &mut self.post,
             &mut self.last,
             &mut self.converter,
@@ -461,8 +510,40 @@ impl<
     const HZ: usize,
     P: Routing<N>,
     const WET: usize,
-> MonoKernel<N> for Calibrated<T, N, R, HZ, P, WET>
+    const DRY: usize,
+> MonoKernel<N> for Calibrated<T, N, R, HZ, P, WET, DRY>
 {
+    fn prepared(clock: crate::Preparation) -> Self {
+        Self {
+            wet: T::default(),
+            post: P::default(),
+            last: None,
+            converter: Bridge::fixed(P::HIGH_GAIN, clock),
+            routing: std::marker::PhantomData,
+        }
+    }
+    #[inline]
+    fn accepts_curve(rate: f64) -> bool {
+        HZ <= 96000 && rate != HZ as f64 && !(P::NATIVE_ABOVE && rate > HZ as f64)
+    }
+    #[inline]
+    fn render_curve(&mut self, rate: f64, curve: &[[f32; N]], left: &mut [f64]) {
+        self.converter.start_at_zero(rate);
+        let len = left.len();
+        assert!(len <= 32);
+        convert_slice::<32, TICKS, N, R, HZ, P, WET, DRY, true>(
+            &mut self.post,
+            &mut self.last,
+            &mut self.converter,
+            curve,
+            left,
+            &mut [0.; 32][..len],
+            |controls, a, _b| {
+                self.wet
+                    .render_mono(Precision::Double, HZ as f64, controls, a)
+            },
+        );
+    }
     fn reset(&mut self) {
         self.wet.reset();
         self.converter.reset();
@@ -488,7 +569,7 @@ impl<
         }
         for left in samples.chunks_mut(BLOCK) {
             let mut empty = [0.; BLOCK];
-            convert::<N, R, HZ, P, WET>(
+            convert::<N, R, HZ, P, WET, DRY>(
                 &mut self.post,
                 &mut self.last,
                 &mut self.converter,
@@ -510,11 +591,72 @@ impl<
 const BLOCK: usize = 32;
 const TICKS: usize = (BLOCK * 96000).div_ceil(44100);
 
-fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>, const WET: usize>(
+fn convert<
+    const N: usize,
+    R: Direct<N>,
+    const HZ: usize,
+    P: Routing<N>,
+    const WET: usize,
+    const DRY: usize,
+>(
     post: &mut P,
     last: &mut Option<[f32; N]>,
-    converter: &mut Bridge<[f32; N], HZ, WET>,
+    converter: &mut Bridge<[f32; N], HZ, WET, DRY>,
     params: &[f32; N],
+    left: &mut [f64],
+    right: &mut [f64],
+    run_kernel: impl FnMut(&[f32; N], &mut [f64], &mut [f64]),
+) {
+    // Automation usually advances exactly one frame. Size the scratch
+    // arrays for just that call, preserving the original grouping of ticks.
+    if left.len() == 1 {
+        if HZ <= 44100 || converter.rate() >= HZ as f64 {
+            return convert_slice::<1, 1, N, R, HZ, P, WET, DRY, false>(
+                post,
+                last,
+                converter,
+                std::slice::from_ref(params),
+                left,
+                right,
+                run_kernel,
+            );
+        }
+        return convert_slice::<1, 5, N, R, HZ, P, WET, DRY, false>(
+            post,
+            last,
+            converter,
+            std::slice::from_ref(params),
+            left,
+            right,
+            run_kernel,
+        );
+    }
+    convert_slice::<BLOCK, TICKS, N, R, HZ, P, WET, DRY, false>(
+        post,
+        last,
+        converter,
+        std::slice::from_ref(params),
+        left,
+        right,
+        run_kernel,
+    );
+}
+
+fn convert_slice<
+    const BLOCK: usize,
+    const TICKS: usize,
+    const N: usize,
+    R: Direct<N>,
+    const HZ: usize,
+    P: Routing<N>,
+    const WET: usize,
+    const DRY: usize,
+    const DENSE: bool,
+>(
+    post: &mut P,
+    last: &mut Option<[f32; N]>,
+    converter: &mut Bridge<[f32; N], HZ, WET, DRY>,
+    curve: &[[f32; N]],
     left: &mut [f64],
     right: &mut [f64],
     mut run_kernel: impl FnMut(&[f32; N], &mut [f64], &mut [f64]),
@@ -538,7 +680,11 @@ fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>, const W
     };
     // Keep the same bounded scratch arrays. At 192 kHz the maximum
     // 16-frame burst is ceil(16 * 192000 / 44100) = 70 design ticks.
-    let block = if HZ > 96000 { BLOCK / 2 } else { BLOCK };
+    let block = if HZ > 96000 && BLOCK > 1 {
+        BLOCK / 2
+    } else {
+        BLOCK
+    };
     for (left, right) in left.chunks_mut(block).zip(right.chunks_mut(block)) {
         let mut a = [0.; TICKS];
         let mut b = [0.; TICKS];
@@ -548,8 +694,22 @@ fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>, const W
         let mut end = [0; BLOCK];
         let mut count = 0;
         let mut start = 0;
-        let mut run = *params;
-        for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+        let mut run = curve[0];
+        let mut ready = None;
+        let mut next = 0;
+        let mut first = 0;
+        for i in 0..left.len() {
+            if BLOCK >= 4 && i == next {
+                ready = converter.forecast(left.len() - i, |j| {
+                    R::send(R::admit([left[i + j], right[i + j]]))
+                });
+                if let Some((_, span)) = ready {
+                    next = i + span;
+                    first = count;
+                }
+            }
+            let (l, r) = (&mut left[i], &mut right[i]);
+            let params = if DENSE { &curve[i] } else { &curve[0] };
             let raw = R::admit([*l, *r]);
             // A per-bank control can require the tick loop even at
             // unity rate. There is no resampling to compensate then.
@@ -559,7 +719,12 @@ fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>, const W
             } else {
                 [0.; 2]
             };
-            let mut tick = converter.capture(R::send(raw), direct, *params);
+            let mut tick = converter.capture_ready(
+                R::send(raw),
+                direct,
+                *params,
+                ready.as_ref().map(|(frames, _)| frames[count - first]),
+            );
             while let Some((frame, controls)) = tick {
                 let controls = post.controls(controls, converter.input_at_tick(frame));
                 if run != controls {
@@ -581,6 +746,10 @@ fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>, const W
                 count += 1;
                 tick = converter.next();
             }
+            if DENSE && start < count {
+                render(&run, &mut a[start..count], &mut b[start..count]);
+                start = count;
+            }
             [*l, *r] = converter.delayed_direct(delay);
             gain[i] = post.level(params, converter.indices());
             phase[i] = converter.phase();
@@ -590,7 +759,30 @@ fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>, const W
             render(&run, &mut a[start..count], &mut b[start..count]);
         }
         let mut pushed = 0;
-        for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
+        let mut index = 0;
+        // The final tick of each group is the common read head. Earlier
+        // lanes use their own phase and a lag measured in design ticks.
+        // Lookahead also has a fractional offset, so it stays scalar.
+        if BLOCK >= 4 && !P::LOOKAHEAD && converter.grouped_return() {
+            while index + 4 <= left.len() {
+                let last = end[index + 3];
+                while pushed < last {
+                    let [dl, dr] = subtract[pushed];
+                    converter.push([a[pushed] - dl, b[pushed] - dr]);
+                    pushed += 1;
+                }
+                let times = std::array::from_fn(|j| phase[index + j]);
+                let lag = std::array::from_fn(|j| last - end[index + j]);
+                let wet = converter.reconstruct4(times, lag);
+                for (j, [x, y]) in wet.into_iter().enumerate() {
+                    let i = index + j;
+                    [left[i], right[i]] =
+                        R::finish([left[i] + x * gain[i], right[i] + y * gain[i]]);
+                }
+                index += 4;
+            }
+        }
+        for (i, (l, r)) in left.iter_mut().zip(right).enumerate().skip(index) {
             while pushed < end[i] {
                 let [dl, dr] = subtract[pushed];
                 converter.push([a[pushed] - dl, b[pushed] - dr]);
@@ -606,6 +798,58 @@ fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>, const W
 mod tests {
     use super::*;
     use crate::resample::latency;
+
+    #[test]
+    fn grouped_windows_match_single_frames_bit_for_bit() {
+        #[derive(Default)]
+        struct Probe([f64; 2]);
+        impl Kernel<1> for Probe {
+            fn render(
+                &mut self,
+                _: Precision,
+                _: f64,
+                p: &[f32; 1],
+                left: &mut [f64],
+                right: &mut [f64],
+            ) {
+                for (l, r) in left.iter_mut().zip(right) {
+                    let a = 0.7 * self.0[0] + *l * f64::from(p[0]);
+                    let b = -0.31 * self.0[1] + *r - a * 0.13;
+                    self.0 = [a, b];
+                    [*l, *r] = self.0;
+                }
+            }
+        }
+        fn check<const HZ: usize, const WET: usize>(host: f64) {
+            let render = |step| {
+                let mut fx = Serial::<Probe, 1, HZ, WET>::default();
+                let mut a: [f64; 2077] = std::array::from_fn(|i| (i as f64 * 0.73).sin());
+                let mut b = a.map(|v| v * v - 0.25);
+                // Vary control boundaries and force partial groups across the ring wrap.
+                for (i, (x, y)) in a.chunks_mut(67).zip(b.chunks_mut(67)).enumerate() {
+                    for (l, r) in x.chunks_mut(step).zip(y.chunks_mut(step)) {
+                        fx.render(Precision::Double, host, &[(i % 11) as f32 / 10.], l, r);
+                    }
+                }
+                (a.map(f64::to_bits), b.map(f64::to_bits))
+            };
+            let reference = render(1);
+            for step in [7, 32] {
+                assert!(
+                    reference == render(step),
+                    "{HZ} Hz design at {host} Hz, block {step}"
+                );
+            }
+        }
+        for host in [
+            44100., 48000., 88200., 96000., 132300., 176400., 192000., 47952.048,
+        ] {
+            check::<44100, 64>(host);
+            check::<48000, 64>(host);
+            check::<96000, 128>(host);
+            check::<192000, 256>(host);
+        }
+    }
 
     #[derive(Default)]
     struct Nonlinear;

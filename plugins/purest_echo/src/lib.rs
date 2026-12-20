@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    delay::{DelayGrid, Recording, TapBank},
+    delay::{DelayGrid, PreparedHistory as Recording, TapBank},
     noise,
     ramp::{Continuous, Crossfade},
 };
@@ -39,12 +39,18 @@ fn echoes(
             [i, i.saturating_sub(1), i + 1]
         })
     });
+    let frames = history.recorded();
     for ((age, level), [mid, early, late]) in ages.into_iter().zip(levels).zip(taps) {
         if level == 0. {
             continue;
         }
         let fraction = age.fract();
-        let [a, b, c] = [mid, early, late].map(|head| head.stereo(|i| history.at(i)));
+        let [a, b, c] = if let Some([i, j]) = grid.exact_pair(age as usize) {
+            let previous = if i == 0 { 0 } else { i - (j - i) };
+            [i, previous, j].map(|index| history.at(index))
+        } else {
+            [mid, early, late].map(|head| frames.stereo(head))
+        };
         for (ch, total) in sum.iter_mut().enumerate() {
             let sides = b[ch] * (1. - fraction) + c[ch] * fraction;
             *total += (a[ch] + sides) * level;
@@ -54,6 +60,15 @@ fn echoes(
 }
 
 impl Kernel<5> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            grid: Default::default(),
+            history: Echoes::prepared(c),
+            span: Default::default(),
+            taps: Default::default(),
+            noise: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.history.reset();
         self.span = Crossfade::default();

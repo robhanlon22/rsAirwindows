@@ -37,7 +37,6 @@ struct Settings {
     adjust: f64,
     calibration: f64,
     subs: f64,
-    treble: [f64; 3],
 }
 struct Channel {
     previous: f64,
@@ -62,7 +61,10 @@ fn signed_sine(x: f64, gain: f64) -> f64 {
 impl Channel {
     fn treble(&self, s: &Settings, taps: &[Frame; 6], channel: usize) -> f64 {
         let mut high = 0.0;
-        for (offset, sign) in s.treble.into_iter().zip([-1.0, 1.0, -1.0]) {
+        for (offset, sign) in [1.84_f64 * 2.7, 1.84 * 1.9, 1.84]
+            .into_iter()
+            .zip([-1.0, 1.0, -1.0])
+        {
             let index = offset as usize;
             let fraction = offset.fract();
             let [a, b, c] = std::array::from_fn(|i| taps[index - 1 + i][channel]);
@@ -99,15 +101,25 @@ impl Channel {
         self.previous = clip::soften_pair(self.previous, x, self.ceiling, softness, || {}).1;
         self.previous
     }
-    fn process(&mut self, input: f64, s: &Settings, taps: &[Frame; 6], channel: usize) -> [f64; 2] {
+    fn process(
+        &mut self,
+        input: f64,
+        s: &Settings,
+        taps: Option<&[Frame; 6]>,
+        channel: usize,
+    ) -> [f64; 2] {
         let mut x = input * s.gain;
         let excess = (x.abs() - self.ceiling).max(0.0);
         let high = if s.enhance > 0. {
-            self.treble(s, taps, channel)
+            taps.map_or(-0., |frames| self.treble(s, frames, channel))
         } else {
             0.
         };
-        self.bass(s);
+        if self.low == 0. && self.filters == [0.; 2] {
+            self.low = -0.;
+        } else {
+            self.bass(s);
+        }
         if s.enhance > 0. {
             x += high * (1.0 - (x * (1.0 - s.softness)).abs());
             // The bass filter can still hold a large signal when
@@ -153,29 +165,40 @@ impl Taps {
     }
 
     #[inline]
-    fn read(&self, history: &Excess, channels: &mut [Channel; 2], s: &Settings) -> [Frame; 6] {
+    fn read(
+        &self,
+        history: &Excess,
+        channels: &mut [Channel; 2],
+        s: &Settings,
+        quiet: usize,
+    ) -> Option<[Frame; 6]> {
         if s.enhance == 0. {
-            return [[0.; 2]; 6];
+            return None;
         }
         // Add both sides while the tap is in cache. Retain the original
         // order of operations in each feedback loop.
         let mut low = channels.each_ref().map(|c| c.low);
+        // quiet counts consecutive zero excess frames, including the
+        // newest frame. The taps in each bass bank run oldest first.
         for (bank, sign) in self.bass.iter().zip([-1., 1.]) {
             low = low.map(|x| x * s.subs);
-            for &age in bank {
-                let [l, r] = history.at(age);
-                low[0] += sign * f64::from(l);
-                low[1] += sign * f64::from(r);
+            if quiet <= bank[0] {
+                for &age in bank {
+                    let [l, r] = history.at(age);
+                    low[0] += sign * f64::from(l);
+                    low[1] += sign * f64::from(r);
+                }
             }
             low = low.map(|x| x * s.subs);
         }
         [channels[0].low, channels[1].low] = low;
-        self.treble.map(|age| history.at(age))
+        (quiet <= self.treble[5]).then(|| self.treble.map(|age| history.at(age)))
     }
 }
 
 struct State {
     history: Excess,
+    quiet: usize,
     taps: Taps,
     phase: usize,
     clock: Clock<PHASES>,
@@ -187,6 +210,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             history: Default::default(),
+            quiet: HISTORY,
             taps: Taps::default(),
             phase: 0,
             clock: Default::default(),
@@ -199,6 +223,7 @@ impl Default for State {
 impl Kernel<4> for State {
     fn reset(&mut self) {
         self.history.reset();
+        self.quiet = HISTORY;
         self.channels = std::array::from_fn(|_| Default::default());
         self.phase = 0;
         self.clock.reset();
@@ -216,6 +241,7 @@ impl Kernel<4> for State {
         let &[control_boost, control_soften, control_enhance, control_mode] = params;
         if self.clock.prepare(sample_rate) {
             self.history.reset();
+            self.quiet = HISTORY;
             self.taps = Taps::new(sample_rate, self.clock.steps());
             self.channels = std::array::from_fn(|_| Default::default());
             self.phase = 0;
@@ -227,7 +253,6 @@ impl Kernel<4> for State {
 
         let lift = 0.307 * f64::from(control_enhance);
         let calibration = 0.796 * f64::from(control_enhance) / 53.0;
-        let high = 1.84;
         let mut settings = Settings {
             gain: input_gain,
             softness,
@@ -236,7 +261,6 @@ impl Kernel<4> for State {
             adjust: lift.powf(3.0) * 0.416,
             calibration,
             subs: 0.81 + calibration * 2.0,
-            treble: [high * 2.7, high * 1.9, high],
         };
         let mode = MODES.index(control_mode) + 1;
         let spacing = self.clock.phases();
@@ -246,17 +270,25 @@ impl Kernel<4> for State {
             settings.mode = self.fade.advance(mode, sample_rate);
             let mut out = [0.; 2];
             for input in self.clock.samples(dry, &mut frames) {
-                let taps = self
-                    .taps
-                    .read(&self.history, &mut self.channels[self.phase], &settings);
+                let taps = self.taps.read(
+                    &self.history,
+                    &mut self.channels[self.phase],
+                    &settings,
+                    self.quiet,
+                );
                 let [a, b] = &mut self.channels[self.phase];
-                let [l, over_l] = a.process(input[0], &settings, &taps, 0);
-                let [r, over_r] = b.process(input[1], &settings, &taps, 1);
+                let [l, over_l] = a.process(input[0], &settings, taps.as_ref(), 0);
+                let [r, over_r] = b.process(input[1], &settings, taps.as_ref(), 1);
                 out = [l, r];
                 self.phase += 1;
                 if self.phase == spacing {
                     self.phase = 0;
                 }
+                self.quiet = if over_l == 0. && over_r == 0. {
+                    self.quiet.saturating_add(1)
+                } else {
+                    0
+                };
                 self.history
                     .push([over_l, over_r].map(|x| x.min(f64::from(f32::MAX) * 0.5) as f32));
             }

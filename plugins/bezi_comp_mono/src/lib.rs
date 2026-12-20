@@ -32,6 +32,13 @@ impl Default for State {
 }
 
 impl MonoKernel<3> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            envelope: TimedEnvelope::prepared(c),
+            clip: TimedClipOnly2::default(),
+            seed: SEED,
+        }
+    }
     fn reset(&mut self) {
         self.envelope.reset();
         self.clip = Default::default();

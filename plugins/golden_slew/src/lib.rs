@@ -92,6 +92,16 @@ impl Limiter {
 }
 
 impl Kernel<1> for Limiter {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            path: airwindows_dsp::Kernel::prepared(c),
+            incoming: [([0.; 2], 0.); DELAY],
+            cursor: 0,
+            rate: 0.,
+            previous: [0.; 2],
+            output: [0.; 2],
+        }
+    }
     fn reset(&mut self) {
         self.path.reset();
         self.rate = 0.;

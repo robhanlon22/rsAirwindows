@@ -50,12 +50,10 @@ impl Kernel<8> for State {
         let hz = [high, mid, low].map(|f| f.powf(3.0) * 20000.0);
         let poles = hz.map(|f| pole(f, rate));
         let widths = [b - a, c - b, d - c].map(|diff| (1.0 + diff).clamp(0.125, 4.0));
-        let tuning = [2.2469796, 0.80193774, 0.55495813].map(|q| {
-            Tuning::new(
-                hz.map(|f| (f.max(24.) / rate).min(0.4999)),
-                widths.map(|w| q * w),
-            )
-        });
+        let tuning = Tuning::passes(
+            hz.map(|f| (f.max(24.) / rate).min(0.4999)),
+            [2.2469796, 0.80193774, 0.55495813].map(|q| widths.map(|w| q * w)),
+        );
         let stages = self.stages.retune(&tuning);
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.high_gain_input(*l, *r);
